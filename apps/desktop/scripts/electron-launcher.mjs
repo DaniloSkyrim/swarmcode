@@ -7,18 +7,33 @@ import * as NodeURL from "node:url";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
+const isBotsFlavor = process.env.T3CODE_APP_FLAVOR?.trim().toLowerCase() === "bots";
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 export const desktopDir = NodePath.resolve(__dirname, "..");
 const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "T3 Code (Dev)" : "T3 Code (Beta)";
-const APP_BUNDLE_ID = isDevelopment
-  ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
-  : "com.t3tools.t3code";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 20;
+const APP_DISPLAY_NAME = isBotsFlavor
+  ? isDevelopment
+    ? "T3 Bots (Dev)"
+    : "T3 Bots"
+  : isDevelopment
+    ? "T3 Code (Dev)"
+    : "T3 Code (Beta)";
+const APP_BUNDLE_ID = isBotsFlavor
+  ? isDevelopment
+    ? `com.rohit3a.t3bots.dev.${devBundleIdSuffix || "local"}`
+    : "com.rohit3a.t3bots"
+  : isDevelopment
+    ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
+    : "com.t3tools.t3code";
+const APP_PROTOCOL_SCHEMES = isBotsFlavor
+  ? ["t3bots"]
+  : isDevelopment
+    ? ["t3code-dev"]
+    : ["t3code"];
+const LAUNCHER_VERSION = 21;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -111,6 +126,7 @@ export function makeDevelopmentEnvironmentScript(environment) {
     ["VITE_DEV_SERVER_URL", environment.VITE_DEV_SERVER_URL],
     ["T3CODE_PORT", environment.T3CODE_PORT],
     ["T3CODE_HOME", environment.T3CODE_HOME],
+    ["T3CODE_APP_FLAVOR", environment.T3CODE_APP_FLAVOR],
     ["T3CODE_COMMIT_HASH", environment.T3CODE_COMMIT_HASH],
     ["T3CODE_OTLP_TRACES_URL", environment.T3CODE_OTLP_TRACES_URL],
     ["T3CODE_OTLP_EXPORT_INTERVAL_MS", environment.T3CODE_OTLP_EXPORT_INTERVAL_MS],

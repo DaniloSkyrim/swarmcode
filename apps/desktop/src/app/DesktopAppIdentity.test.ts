@@ -1,4 +1,9 @@
-import * as NodePath from "@effect/platform-node/NodePath";
+// @effect-diagnostics nodeBuiltinImport:off - packaged flavor metadata tests write a real package.json fixture.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodePathPlatform from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -90,7 +95,7 @@ const layerEnvironment = (overrides: TestEnvironmentInput = {}) => {
     Layer.provide(
       Layer.mergeAll(
         NodeServices.layer,
-        NodePath.layerPosix,
+        NodePathPlatform.layerPosix,
         DesktopConfig.layerTest({
           ...env,
         }),
@@ -126,7 +131,7 @@ const withIdentity = <A, E, R>(
   return effect.pipe(
     Effect.provide(
       DesktopAppIdentity.layer.pipe(
-        Layer.provide(NodePath.layerPosix),
+        Layer.provide(NodePathPlatform.layerPosix),
         Layer.provideMerge(
           FileSystem.layerNoop({
             exists: (path) =>
@@ -205,6 +210,90 @@ describe("DesktopAppIdentity", () => {
         assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `T3 Code (${stage})`);
       }),
       { calls, environment },
+    );
+  });
+  it.effect("uses the fully isolated bots identity in production", () => {
+    const calls: ElectronAppCalls = {
+      setAboutPanelOptions: [],
+      setDockIcon: [],
+      setName: [],
+    };
+
+    return withIdentity(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+        yield* identity.configure;
+
+        assert.equal(environment.appFlavor, "bots");
+        assert.equal(environment.appProtocol, "t3bots");
+        assert.equal(environment.baseDir, "/Users/alice/.t3-bots");
+        assert.equal(environment.stateDir, "/Users/alice/.t3-bots/userdata");
+        assert.equal(environment.displayName, "T3 Bots (Beta)");
+        assert.equal(environment.appUserModelId, "com.rohit3a.t3bots");
+        assert.equal(
+          yield* identity.resolveUserDataPath,
+          "/Users/alice/Library/Application Support/t3code-bots",
+        );
+        assert.equal(calls.setName[0], "T3 Bots Beta");
+        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "T3 Bots (Beta)");
+      }),
+      {
+        calls,
+        environment: { env: { T3CODE_APP_FLAVOR: "bots" } },
+      },
+    );
+  });
+
+  it.effect("uses isolated bots paths and protocol in development", () =>
+    withIdentity(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+
+        assert.equal(environment.appProtocol, "t3bots");
+        assert.equal(environment.stateDir, "/Users/alice/.t3-bots/dev");
+        assert.equal(environment.appUserModelId, "com.rohit3a.t3bots.dev");
+        assert.equal(
+          yield* identity.resolveUserDataPath,
+          "/Users/alice/Library/Application Support/t3code-bots-dev",
+        );
+      }),
+      {
+        environment: {
+          env: {
+            T3CODE_APP_FLAVOR: "bots",
+            VITE_DEV_SERVER_URL: "http://localhost:5173",
+          },
+        },
+      },
+    ),
+  );
+
+  it.effect("reads the baked bots flavor from packaged app metadata", () => {
+    const appRoot = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), "t3-bots-packaged-metadata-"),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(appRoot, "package.json"),
+      JSON.stringify({ t3codeAppFlavor: "bots", t3codeCommitHash: "abcdef1234567890" }),
+    );
+
+    return withIdentity(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+
+        assert.equal(environment.appFlavor, "bots");
+        assert.equal(environment.appProtocol, "t3bots");
+        assert.equal(environment.baseDir, "/Users/alice/.t3-bots");
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            NodeFS.rmSync(appRoot, { recursive: true, force: true });
+          }),
+        ),
+      ),
+      { environment: { appPath: appRoot } },
     );
   });
 });

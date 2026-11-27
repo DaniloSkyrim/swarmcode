@@ -556,6 +556,55 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("uses the isolated bots artifact identity without an update feed", () =>
+    Effect.gen(function* () {
+      const bots = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+        false,
+        "arm64",
+        "bots",
+      );
+      const standard = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.equal(bots.productName, "T3 Bots");
+      assert.equal(bots.appId, "com.rohit3a.t3bots");
+      assert.equal(bots.artifactName, "T3-Bots-${version}-${arch}.${ext}");
+      assert.isNull(bots.publish);
+      assert.deepStrictEqual(
+        (bots.mac as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
+        ["t3bots"],
+      );
+
+      assert.equal(standard.productName, "T3 Code (Beta)");
+      assert.equal(standard.appId, "com.t3tools.t3code");
+      assert.equal(standard.artifactName, "T3-Code-${version}-${arch}.${ext}");
+      assert.deepStrictEqual(
+        (standard.mac as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
+        ["t3code", "t3code-dev"],
+      );
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("names the Electron window class in the Linux desktop entry", () =>
     Effect.gen(function* () {
       const linux = yield* createBuildConfig(
@@ -1899,6 +1948,33 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.signed, false);
       assert.equal(resolved.verbose, false);
       assert.equal(resolved.mockUpdates, false);
+    }),
+  );
+  it.effect("resolves the bots flavor from CLI input before environment fallbacks", () =>
+    Effect.gen(function* () {
+      const resolved = yield* resolveBuildOptions({
+        platform: Option.some("mac"),
+        target: Option.none(),
+        arch: Option.some("arm64"),
+        flavor: Option.some("bots"),
+        buildVersion: Option.none(),
+        outputDir: Option.some("release-test"),
+        skipBuild: Option.none(),
+        keepStage: Option.none(),
+        signed: Option.none(),
+        verbose: Option.none(),
+        mockUpdates: Option.none(),
+        mockUpdateServerPort: Option.none(),
+        wslRuntime: Option.none(),
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_FLAVOR: "standard" } }),
+          ),
+        ),
+      );
+
+      assert.equal(resolved.flavor, "bots");
     }),
   );
 });

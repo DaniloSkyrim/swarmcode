@@ -354,7 +354,11 @@ function getAutoUpdateDisabledReason(args: {
   isDebPackage: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
+  appFlavor: string;
 }): string | null {
+  if (args.appFlavor === "bots") {
+    return "Automatic updates are not available in T3 Bots builds.";
+  }
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
   }
@@ -496,6 +500,7 @@ export const make = Effect.gen(function* () {
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig: hasFeedConfig,
+        appFlavor: environment.appFlavor,
       }),
     );
   });

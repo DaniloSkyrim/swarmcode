@@ -9,6 +9,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as Electron from "electron";
+
+import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
@@ -18,7 +20,6 @@ import {
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
-import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
 export interface DesktopPreReadyCommandLineReader {
   readonly hasSwitch: (switchName: string) => boolean;
@@ -37,15 +38,37 @@ function readCommandLineSwitchValue(
   return value.length > 0 ? value : null;
 }
 
+function resolvePackagedBotsAppFlavor(): "bots" | undefined {
+  if (!Electron.app.isPackaged) return undefined;
+  try {
+    const packageJson: unknown = JSON.parse(
+      NodeFS.readFileSync(NodePath.posix.join(Electron.app.getAppPath(), "package.json"), "utf8"),
+    );
+    return typeof packageJson === "object" &&
+      packageJson !== null &&
+      "t3codeAppFlavor" in packageJson &&
+      packageJson.t3codeAppFlavor === "bots"
+      ? "bots"
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
-): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
-  DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
-    env: process.env,
+): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions => {
+  const env =
+    process.env.T3CODE_APP_FLAVOR === undefined && resolvePackagedBotsAppFlavor() === "bots"
+      ? { ...process.env, T3CODE_APP_FLAVOR: "bots" }
+      : process.env;
+  return DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
+    env,
     homeDirectory,
     joinPath: NodePath.posix.join,
     readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
   });
+};
 
 export class DesktopPreReadyElectronOptions extends Context.Service<
   DesktopPreReadyElectronOptions,
@@ -145,6 +168,7 @@ export const make = Effect.gen(function* () {
             displayName: resolveDesktopAppBranding({
               isDevelopment: linux.isDevelopment,
               appVersion: Electron.app.getVersion(),
+              flavor: linux.appFlavor,
             }).displayName,
             execTarget:
               Option.getOrUndefined(
@@ -153,7 +177,7 @@ export const make = Effect.gen(function* () {
                   () => linuxDesktopEntryConfig.appImagePath,
                 ),
               ) ?? process.execPath,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+            scheme: linux.appProtocol,
             ...(iconPath === undefined ? {} : { iconPath }),
           }),
           "utf8",

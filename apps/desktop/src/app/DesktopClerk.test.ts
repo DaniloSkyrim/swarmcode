@@ -70,6 +70,7 @@ const layerDesktopClerk = (
     stateDir,
     isDevelopment,
     appDataDirectory: "/tmp/app-data",
+    appProtocol: isDevelopment ? "t3code-dev" : "t3code",
     platform,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 

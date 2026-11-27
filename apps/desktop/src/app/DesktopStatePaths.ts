@@ -1,5 +1,12 @@
 import * as Option from "effect/Option";
 
+const DESKTOP_APP_FLAVORS = ["standard", "bots"] as const;
+export type DesktopAppFlavor = (typeof DESKTOP_APP_FLAVORS)[number];
+
+export function normalizeDesktopAppFlavor(value: string | null | undefined): DesktopAppFlavor {
+  return value?.trim().toLowerCase() === "bots" ? "bots" : "standard";
+}
+
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
 function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
@@ -14,9 +21,10 @@ export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
+  readonly appFlavor?: DesktopAppFlavor;
 }): string {
   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".t3"),
+    input.joinPath(input.homeDirectory, input.appFlavor === "bots" ? ".t3-bots" : ".t3"),
   );
 }
 

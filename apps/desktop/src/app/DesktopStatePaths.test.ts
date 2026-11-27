@@ -1,0 +1,66 @@
+import { assert, it } from "@effect/vitest";
+import * as Option from "effect/Option";
+
+import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
+
+const joinPath = (first: string, ...segments: string[]) => [first, ...segments].join("/");
+
+it.each([
+  {
+    flavor: undefined,
+    expectedBase: "/home/alice/.t3",
+    expectedDevState: "/home/alice/.t3/dev",
+    expectedProdState: "/home/alice/.t3/userdata",
+  },
+  {
+    flavor: "standard" as const,
+    expectedBase: "/home/alice/.t3",
+    expectedDevState: "/home/alice/.t3/dev",
+    expectedProdState: "/home/alice/.t3/userdata",
+  },
+  {
+    flavor: "bots" as const,
+    expectedBase: "/home/alice/.t3-bots",
+    expectedDevState: "/home/alice/.t3-bots/dev",
+    expectedProdState: "/home/alice/.t3-bots/userdata",
+  },
+])(
+  "resolves isolated state paths for flavor $flavor",
+  ({ flavor, expectedBase, expectedDevState, expectedProdState }) => {
+    const baseDir = resolveDesktopBaseDir({
+      homeDirectory: "/home/alice",
+      joinPath,
+      t3Home: Option.none(),
+      ...(flavor === undefined ? {} : { appFlavor: flavor }),
+    });
+
+    assert.equal(baseDir, expectedBase);
+    assert.equal(
+      resolveDesktopStateDir({ baseDir, isDevelopment: true, joinPath, t3Home: Option.none() }),
+      expectedDevState,
+    );
+    assert.equal(
+      resolveDesktopStateDir({ baseDir, isDevelopment: false, joinPath, t3Home: Option.none() }),
+      expectedProdState,
+    );
+  },
+);
+
+it.each(["standard" as const, "bots" as const])(
+  "keeps an explicit T3CODE_HOME override authoritative for %s",
+  (flavor) => {
+    const t3Home = Option.some("/tmp/t3-custom");
+    const baseDir = resolveDesktopBaseDir({
+      homeDirectory: "/home/alice",
+      joinPath,
+      t3Home,
+      appFlavor: flavor,
+    });
+
+    assert.equal(baseDir, "/tmp/t3-custom");
+    assert.equal(
+      resolveDesktopStateDir({ baseDir, isDevelopment: true, joinPath, t3Home }),
+      "/tmp/t3-custom/userdata",
+    );
+  },
+);
