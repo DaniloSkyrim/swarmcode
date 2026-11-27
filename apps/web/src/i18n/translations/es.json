@@ -6600,7 +6600,7 @@
   "a0fd24f965eb070b": "No se pudo importar el historial de hilos.",
   "a506c135c2183ac3": "{count, plural, one {{count} carpeta} other {{count} carpetas}}",
   "efc48b9736a534bc": "ahora",
-  "edf393ff951b533a": "Te damos la bienvenida a T3 Code",
+  "e5d2246b43bc9bfd": "Te damos la bienvenida a {app}",
   "3cc77f9daa7eeafd": [
     "Configurando",
     " ",
