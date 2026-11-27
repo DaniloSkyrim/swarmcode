@@ -155,7 +155,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
   if (props.loading) return <MemorySkeleton />;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {props.identityDrift ? (
         <div className="rounded-lg border border-warning/32 bg-warning-surface px-3 py-2.5 text-warning-foreground">
           <div className="flex items-start gap-2">
@@ -234,7 +234,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
               return (
                 <button
                   className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                    "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors",
                     selected
                       ? "border-border bg-accent text-foreground"
                       : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -260,7 +260,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
         )}
       </section>
 
-      <section className="rounded-lg border border-border bg-card p-3">
+      <section className="rounded-lg border border-border bg-card p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold text-foreground">
@@ -287,7 +287,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
               onChange={(event) =>
                 setDrafts((current) => ({ ...current, [editorPath]: event.target.value }))
               }
-              rows={12}
+              rows={16}
               value={editorContent}
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -307,7 +307,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
         )}
       </section>
 
-      <section className="rounded-lg border border-border bg-card p-3">
+      <section className="rounded-lg border border-border bg-card p-4">
         <div className="space-y-2">
           <Label htmlFor="bot-memory-topic-name">
             <T>New topic note</T>

@@ -151,9 +151,6 @@ export function useCreateBot() {
 export function useUpdateBot() {
   return useBotCommand<BotUpdateInput, unknown, unknown>(botEnvironment.update);
 }
-export function useDeleteBot() {
-  return useBotCommand<{ id: BotId }, unknown, unknown>(botEnvironment.delete);
-}
 export function useEnsureBotMainThread() {
   return useBotCommand<{ botId: BotId }, BotEnsureMainThreadResult, unknown>(
     botEnvironment.ensureMainThread,

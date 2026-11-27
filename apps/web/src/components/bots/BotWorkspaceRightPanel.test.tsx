@@ -1,12 +1,14 @@
 import {
   BotHandoffId,
   BotId,
+  BotInboxItemId,
   BotPlaybookId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
   type BotHandoff,
+  type BotInboxItem,
   type BotMemoryFile,
   type BotPlaybook,
   type BotSummary,
@@ -109,6 +111,25 @@ const handoff: BotHandoff = {
   completedAt: null,
 };
 
+const activityItem: BotInboxItem = {
+  id: BotInboxItemId.make("inbox:run-complete"),
+  botId: bot.id,
+  kind: "run_completed",
+  status: "pending",
+  threadId,
+  projectId,
+  runtimeRequestId: null,
+  runId: null,
+  turnItemId: null,
+  handoffId: null,
+  title: "Run completed",
+  summary: "The repository audit finished cleanly.",
+  payloadJson: null,
+  createdAt: at,
+  updatedAt: at,
+  resolvedAt: null,
+};
+
 const memoryFile: BotMemoryFile = {
   relativePath: "IDENTITY.md",
   kind: "identity",
@@ -190,6 +211,8 @@ function panelMarkup(
           setup: connectedAppSetup,
         },
       ]}
+      activityItems={[activityItem]}
+      activityThreadContextByThreadId={() => ({ title: "Fix flaky tests" })}
       handoffs={[handoff]}
       managedThreads={[managedThread]}
       memoryFiles={[memoryFile]}
@@ -201,6 +224,7 @@ function panelMarkup(
         },
       ]}
       onConfigureApp={vi.fn()}
+      onDismissActivityItem={vi.fn()}
       onLaunchThread={vi.fn()}
       onOpenThread={vi.fn()}
       playbooks={[playbook]}
@@ -266,16 +290,25 @@ describe("bot workspace helpers", () => {
 describe("BotWorkspaceRightPanel", () => {
   it("renders the inspector tabs and managed thread work", () => {
     const html = panelMarkup();
-    expect(html).toContain("Bot workspace inspector");
-    expect(html).toContain("Threads");
+    expect(html).toContain("Bot workspace manager");
+    expect(html).toContain("Threads &amp; Activity");
     expect(html).toContain("Memory");
-    expect(html).toContain("Browser");
+    expect(html).toContain("Browser &amp; Show Me");
     expect(html).toContain("Playbooks");
     expect(html).toContain("Schedules");
-    expect(html).toContain("Ecosystem");
+    expect(html).toContain("Apps &amp; Ecosystem");
     expect(html).toContain("Fix flaky tests");
     expect(html).toContain("Continue the fix");
     expect(html).toContain("Launch thread in repo");
+  });
+
+  it("renders informational inbox updates inside Threads & Activity", () => {
+    const html = panelMarkup();
+    expect(html).toContain("Recent activity");
+    expect(html).toContain("Run completed");
+    expect(html).toContain("The repository audit finished cleanly.");
+    expect(html).toContain("Open thread");
+    expect(html).toContain("Dismiss");
   });
 
   it("renders identity drift and memory editing state", () => {

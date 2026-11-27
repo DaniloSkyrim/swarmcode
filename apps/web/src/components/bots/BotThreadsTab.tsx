@@ -1,6 +1,13 @@
-import type { BotHandoff, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { BotHandoff, BotInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react";
-import { ArrowRightLeft, MessagesSquare, Send } from "lucide-react";
+import {
+  ArrowRightLeft,
+  CircleCheck,
+  CircleX,
+  GitBranch,
+  MessagesSquare,
+  Send,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { Badge } from "~/components/ui/badge";
@@ -23,14 +30,26 @@ import type {
   BotWorkspaceProject,
 } from "./BotWorkspaceRightPanel";
 
+export interface BotActivityThreadContext {
+  readonly title: string;
+  readonly projectTitle?: string | undefined;
+}
+
 export interface BotThreadsTabProps {
   readonly projects: readonly BotWorkspaceProject[];
   readonly managedThreads: readonly BotManagedThread[];
   readonly handoffs: readonly BotHandoff[];
+  readonly activityItems?: readonly BotInboxItem[] | undefined;
+  readonly activityThreadContextByThreadId?:
+    | ((threadId: ThreadId) => BotActivityThreadContext | undefined)
+    | undefined;
+  readonly activityDisabled?: boolean | undefined;
+  readonly activityRespondingItemIds?: ReadonlySet<string> | undefined;
   readonly loading?: boolean | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onLaunchThread: (projectId: ProjectId, message: string) => BotWorkspaceActionResult;
   readonly onOpenHandoff?: ((handoff: BotHandoff) => void) | undefined;
+  readonly onDismissActivityItem?: ((item: BotInboxItem) => void) | undefined;
 }
 
 export function botThreadStatusVariant(status: string) {
@@ -108,6 +127,73 @@ function EmptyHandoffs() {
         <T>No active or recent handoffs.</T>
       </p>
     </div>
+  );
+}
+
+function EmptyActivity() {
+  return (
+    <div className="rounded-lg border border-dashed border-border px-3 py-4 text-center">
+      <CircleCheck className="mx-auto size-4 text-muted-foreground" />
+      <p className="mt-2 text-xs text-muted-foreground">
+        <T>No recent updates.</T>
+      </p>
+    </div>
+  );
+}
+
+function activityPresentation(kind: BotInboxItem["kind"]) {
+  if (kind === "run_completed") return { icon: CircleCheck, tone: "text-success-foreground" };
+  if (kind === "run_failed") return { icon: CircleX, tone: "text-error-foreground" };
+  if (kind === "pr_update") return { icon: GitBranch, tone: "text-info-foreground" };
+  return { icon: ArrowRightLeft, tone: "text-muted-foreground" };
+}
+
+function ActivityRow(props: {
+  readonly item: BotInboxItem;
+  readonly context: BotActivityThreadContext | undefined;
+  readonly disabled: boolean;
+  readonly locale: string | undefined;
+  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onDismiss?: ((item: BotInboxItem) => void) | undefined;
+}) {
+  const item = props.item;
+  const presentation = activityPresentation(item.kind);
+  const Icon = presentation.icon;
+  return (
+    <article className="rounded-lg border border-border bg-card px-3 py-2.5">
+      <div className="flex min-w-0 items-start gap-3">
+        <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", presentation.tone)} />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{item.title}</h4>
+            <span className="text-xs text-muted-foreground">
+              {formatBotThreadTime(item.updatedAt, props.locale)}
+            </span>
+          </div>
+          {item.summary ? (
+            <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.summary}</p>
+          ) : null}
+          {props.context?.title ? (
+            <p className="mt-1 truncate text-xs text-muted-foreground">{props.context.title}</p>
+          ) : null}
+        </div>
+      </div>
+      <div className="mt-3 flex justify-end gap-2">
+        <Button onClick={() => props.onOpenThread(item.threadId)} size="xs" variant="outline">
+          <T>Open thread</T>
+        </Button>
+        {props.onDismiss ? (
+          <Button
+            disabled={props.disabled}
+            onClick={() => props.onDismiss?.(item)}
+            size="xs"
+            variant="ghost-muted"
+          >
+            <T>Dismiss</T>
+          </Button>
+        ) : null}
+      </div>
+    </article>
   );
 }
 
@@ -215,6 +301,7 @@ export function BotThreadsTab(props: BotThreadsTabProps) {
   const firstProject = props.projects[0];
   const selectedProject =
     props.projects.find((project) => project.id === selectedProjectId) ?? firstProject;
+  const activityItems = props.activityItems ?? [];
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -289,6 +376,39 @@ export function BotThreadsTab(props: BotThreadsTabProps) {
             <T>Launch thread</T>
           </Button>
         </form>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            <T>Recent activity</T>
+          </h3>
+          <Badge size="sm" variant="outline">
+            {activityItems.length}
+          </Badge>
+        </div>
+        {props.loading ? (
+          <ListSkeleton />
+        ) : activityItems.length === 0 ? (
+          <EmptyActivity />
+        ) : (
+          <div className="space-y-2">
+            {activityItems.map((item) => (
+              <ActivityRow
+                context={props.activityThreadContextByThreadId?.(item.threadId)}
+                disabled={
+                  props.activityDisabled === true ||
+                  props.activityRespondingItemIds?.has(item.id) === true
+                }
+                item={item}
+                key={item.id}
+                locale={locale}
+                onDismiss={props.onDismissActivityItem}
+                onOpenThread={props.onOpenThread}
+              />
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="space-y-2">

@@ -25,7 +25,8 @@ import {
   botHandoffTargetBots,
   filterBotHandoffTargets,
 } from "./BotHandoffDialog";
-import { BotMentionBar } from "./BotMentionBar";
+import { BotInboxStrip } from "./BotInboxStrip";
+import { BotWorkspaceView } from "./BotWorkspaceView";
 import {
   botPreferredModelOptions,
   botSchedulesForBot,
@@ -54,6 +55,167 @@ vi.mock(import("gt-react"), async (importOriginal) => {
     useMessages: (() => resolve) as never,
   };
 });
+
+const workspaceViewFixture = vi.hoisted(() => {
+  const bot = {
+    id: "bot:a",
+    name: "Ada",
+    handle: "ada",
+    title: "Repository operator",
+    rolePrompt: "You are Ada.",
+    identityHash: "a".repeat(64),
+    avatar: { kind: "monogram", value: "AD", color: "blue" },
+    preferredModelSelection: { instanceId: "claude", model: "sonnet" },
+    defaultRuntimeMode: "full-access",
+    assignedProjectIds: ["project:a"],
+    skillNames: [],
+    connectedAppIds: [],
+    browserProfileId: null,
+    mainThreadId: "thread:a",
+    memoryRoot: "/tmp/ada",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: null,
+    activity: "idle",
+    pendingApprovalsCount: 0,
+    pendingQuestionsCount: 0,
+    activeThreadsCount: 0,
+    unreadCount: 0,
+    identityDrift: false,
+  };
+  const threadShell = {
+    id: "thread:a",
+    title: "Ada main thread",
+    projectId: "project:a",
+    runtime: { status: "idle" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    modelSelection: { instanceId: "claude", model: "sonnet" },
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  return { bot, navigate: vi.fn(), threadShell };
+});
+
+vi.mock("@effect/atom-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@effect/atom-react")>()),
+  useAtomValue: () => [workspaceViewFixture.bot],
+}));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => workspaceViewFixture.navigate,
+}));
+
+vi.mock("~/components/ChatView", () => ({ default: () => "chat-view" }));
+vi.mock("~/components/ThreadRouteView", () => ({ useOpenThreadFamily: () => undefined }));
+vi.mock("~/components/preview/openPreviewSession", () => ({
+  openPreviewSession: vi.fn(async () => ({ _tag: "Success", value: { tabId: "tab:a" } })),
+}));
+vi.mock("~/components/preview/usePreviewSession", () => ({ usePreviewSession: () => undefined }));
+vi.mock("~/components/ui/sidebar", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/components/ui/sidebar")>()),
+  SidebarInset: ({ children, className }: { children?: ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
+  ),
+}));
+vi.mock("~/components/ui/toast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/components/ui/toast")>()),
+  toastManager: { add: vi.fn() },
+}));
+vi.mock("~/hooks/useSettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/hooks/useSettings")>()),
+  useClientSettings: (selector: (settings: { browserProfiles: [] }) => unknown) =>
+    selector({ browserProfiles: [] }),
+}));
+vi.mock("~/previewStateStore", () => ({ useThreadPreviewState: () => ({ activeTabId: null }) }));
+vi.mock("~/rightPanelStore", () => ({
+  useRightPanelStore: { getState: () => ({ openBrowser: vi.fn() }) },
+}));
+vi.mock("~/state/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/entities")>()),
+  useProjects: () => [{ id: "project:a", title: "t3code" }],
+  useQuietThreadShell: () => workspaceViewFixture.threadShell,
+  useQuietThreadShells: () => [workspaceViewFixture.threadShell],
+  useServerConfigs: () => new Map(),
+}));
+vi.mock("~/state/environments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/environments")>()),
+  useEnvironmentProviders: () => new Map(),
+  usePrimaryEnvironmentId: () => "environment:a",
+}));
+vi.mock("~/state/preview", () => ({ previewEnvironment: { open: {} } }));
+vi.mock("~/state/server", () => ({
+  serverEnvironment: { scheduledTasksLive: () => ({ kind: "scheduled-tasks" }) },
+}));
+vi.mock("~/state/threads", () => ({
+  threadEnvironment: { startTurn: {} },
+  useEnvironmentThread: () => ({ data: { _tag: "None" } }),
+}));
+vi.mock("~/state/use-atom-command", () => ({
+  useAtomCommand: () => vi.fn(async () => ({ _tag: "Success", value: {} })),
+}));
+vi.mock("~/state/use-orchestration-command", () => ({
+  useOrchestrationCommand: () => vi.fn(async () => ({ _tag: "Success", value: {} })),
+}));
+vi.mock("~/state/query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/query")>()),
+  useEnvironmentQuery: (query: null | { kind?: string }) => {
+    const data =
+      query?.kind === "inbox"
+        ? { items: [] }
+        : query?.kind === "memory"
+          ? { files: [], identityDrift: false }
+          : query?.kind === "playbooks"
+            ? { playbooks: [] }
+            : query?.kind === "handoffs"
+              ? { handoffs: [] }
+              : query?.kind === "managed-threads"
+                ? { threadIds: ["thread:a"] }
+                : query?.kind === "connected-apps"
+                  ? { apps: [] }
+                  : query?.kind === "scheduled-tasks"
+                    ? { tasks: [] }
+                    : undefined;
+    return { data, isPending: false, refresh: vi.fn() };
+  },
+}));
+vi.mock("~/state/bots", () => {
+  const command = () => vi.fn(async () => ({ _tag: "Success", value: {} }));
+  return {
+    botConnectedAppsCatalogAtom: { kind: "connected-apps" },
+    botHandoffsAtom: () => ({ kind: "handoffs" }),
+    botInboxAtom: () => ({ kind: "inbox" }),
+    botManagedThreadsAtom: () => ({ kind: "managed-threads" }),
+    botMemoryAtom: () => ({ kind: "memory" }),
+    botPlaybooksAtom: () => ({ kind: "playbooks" }),
+    botsListAtom: {},
+    useBotsSupported: () => true,
+    useCreateBotHandoff: command,
+    useCreateBrowserProfileForBot: () => vi.fn(async () => null),
+    useDeleteBotScheduledTask: command,
+    useDismissBotInbox: command,
+    useEnsureBotMainThread: command,
+    useLaunchBotThread: command,
+    useRespondToBotInbox: command,
+    useRunBotScheduledTaskNow: command,
+    useSaveBotPlaybook: command,
+    useStartBotWorkflow: command,
+    useStopBotWorkflow: command,
+    useToggleBotScheduledTask: command,
+    useUpdateBot: command,
+    useUpsertBotScheduledTask: command,
+    useWriteBotMemoryFile: command,
+  };
+});
+vi.mock("~/providerInstances", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/providerInstances")>()),
+  deriveProviderEntriesByEnvironment: () => new Map(),
+}));
+vi.mock("./BotWorkspaceRightPanel", () => ({
+  BotWorkspaceRightPanel: () => "manage-panel",
+}));
 
 const at = "2026-01-01T00:00:00.000Z";
 const projectId = ProjectId.make("project:a");
@@ -152,6 +314,23 @@ const playbook: BotPlaybook = {
   updatedAt: at,
 };
 
+describe("BotWorkspaceView chrome", () => {
+  it("renders a minimal header with the manage drawer closed by default", () => {
+    const html = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+
+    expect(html).toContain("Ada");
+    expect(html).toContain("@ada");
+    expect(html).toContain("Manage");
+    expect(html).toContain("Bot actions");
+    expect(html).toContain("chat-view");
+    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html).not.toContain("manage-panel");
+    expect(html).not.toContain("Handoff to another bot");
+    expect(html).not.toContain("Edit bot details");
+    expect(html).not.toContain("Recent updates");
+  });
+});
+
 describe("botPreferredModelOptions", () => {
   it("builds enabled provider model choices with stable ids and labels", () => {
     expect(
@@ -179,44 +358,55 @@ describe("botPreferredModelOptions", () => {
   });
 });
 
-describe("BotMentionBar", () => {
-  it("renders up to six active target chips and overflow for the rest", () => {
-    const targets = Array.from({ length: 7 }, (_, index) => ({
-      ...targetBot,
-      id: BotId.make(`bot:target-${index}`),
-      name: `Target ${index}`,
-      handle: `target-${index}`,
-      ...(index === 0 ? { title: "QA lead" } : {}),
-    }));
-    const archivedTarget = {
-      ...targetBot,
-      id: BotId.make("bot:archived-target"),
-      handle: "archived-target",
-      archivedAt: at,
+describe("BotInboxStrip", () => {
+  it("renders nothing for informational updates without an action item", () => {
+    const updateItem: BotInboxItem = {
+      ...inboxItem,
+      id: BotInboxItemId.make("inbox:update"),
+      kind: "run_completed",
+      title: "Repository audit completed",
+    };
+
+    expect(
+      renderToStaticMarkup(
+        <BotInboxStrip items={[updateItem]} onOpenThread={vi.fn()} onRespond={vi.fn()} />,
+      ),
+    ).toBe("");
+  });
+
+  it("renders only pending approvals and questions as action-required cards", () => {
+    const approvalItem: BotInboxItem = {
+      ...inboxItem,
+      id: BotInboxItemId.make("inbox:approval"),
+      kind: "permission_approval",
+      title: "Approve the shell command",
+    };
+    const updateItem: BotInboxItem = {
+      ...inboxItem,
+      id: BotInboxItemId.make("inbox:update"),
+      kind: "pr_update",
+      title: "Pull request updated",
+    };
+    const resolvedQuestion: BotInboxItem = {
+      ...inboxItem,
+      id: BotInboxItemId.make("inbox:resolved"),
+      status: "resolved",
+      title: "Resolved question",
     };
 
     const html = renderToStaticMarkup(
-      <BotMentionBar
-        bots={[bot, archivedTarget, ...targets]}
-        onSelectBot={vi.fn()}
-        sourceBotId={bot.id}
+      <BotInboxStrip
+        items={[approvalItem, updateItem, resolvedQuestion]}
+        onOpenThread={vi.fn()}
+        onRespond={vi.fn()}
       />,
     );
 
-    expect(html).toContain("Handoff to");
-    expect(html).toContain("@target-0");
-    expect(html).toContain("@target-5");
-    expect(html).not.toContain("@target-6");
-    expect(html).not.toContain("@archived-target");
-    expect(html).toContain("+1");
-  });
-
-  it("renders nothing when there is no other active bot", () => {
-    expect(
-      renderToStaticMarkup(
-        <BotMentionBar bots={[bot]} onSelectBot={vi.fn()} sourceBotId={bot.id} />,
-      ),
-    ).toBe("");
+    expect(html).toContain("Action required");
+    expect(html).toContain("Approve the shell command");
+    expect(html).not.toContain("Recent updates");
+    expect(html).not.toContain("Pull request updated");
+    expect(html).not.toContain("Resolved question");
   });
 });
 

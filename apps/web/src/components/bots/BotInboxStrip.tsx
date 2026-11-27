@@ -17,28 +17,19 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT } from "gt-react";
-import {
-  ArrowRightLeftIcon,
-  ChevronDownIcon,
-  CircleCheckIcon,
-  CircleXIcon,
-  ExternalLinkIcon,
-  GitBranchIcon,
-} from "lucide-react";
+import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
-import { cn } from "~/lib/utils";
 import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
 import { ComposerPendingUserInputPanel } from "../chat/ComposerPendingUserInputPanel";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Textarea } from "../ui/textarea";
 
 export interface BotInboxThreadContext {
   readonly title: string;
-  readonly projectTitle?: string;
+  readonly projectTitle?: string | undefined;
   readonly cwd?: string;
   readonly threadRef?: ScopedThreadRef;
 }
@@ -592,74 +583,6 @@ function QuestionCard(props: {
   );
 }
 
-const UPDATE_PRESENTATION = {
-  pr_update: { icon: GitBranchIcon, className: "border-border bg-card text-card-foreground" },
-  run_completed: {
-    icon: CircleCheckIcon,
-    className: "border-success/30 bg-success-surface text-success-foreground",
-  },
-  run_failed: {
-    icon: CircleXIcon,
-    className: "border-error/30 bg-error-surface text-error-foreground",
-  },
-  handoff: { icon: ArrowRightLeftIcon, className: "border-border bg-card text-card-foreground" },
-} as const;
-
-function UpdateChip({
-  item,
-  context,
-  disabled,
-  onOpenThread,
-  onRespond,
-}: {
-  readonly item: BotInboxItem;
-  readonly context: BotInboxThreadContext | undefined;
-  readonly disabled: boolean;
-  readonly onOpenThread: (item: BotInboxItem) => void;
-  readonly onRespond: BotInboxStripProps["onRespond"];
-}) {
-  const gt = useGT();
-  const presentation =
-    item.kind === "pr_update" ||
-    item.kind === "run_completed" ||
-    item.kind === "run_failed" ||
-    item.kind === "handoff"
-      ? UPDATE_PRESENTATION[item.kind]
-      : UPDATE_PRESENTATION.handoff;
-  const Icon = presentation.icon;
-  return (
-    <article className={cn("rounded-md border p-2", presentation.className)}>
-      <div className="flex min-w-0 items-start gap-2">
-        <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-medium">{item.title}</p>
-          {item.summary ? (
-            <p className="mt-0.5 line-clamp-2 text-2xs text-muted-foreground">{item.summary}</p>
-          ) : null}
-          {context?.title ? (
-            <p className="mt-0.5 truncate text-2xs text-muted-foreground">{context.title}</p>
-          ) : null}
-        </div>
-      </div>
-      <div className="mt-2 flex justify-end gap-1.5">
-        <Button type="button" size="xs" variant="outline" onClick={() => onOpenThread(item)}>
-          <T>Open thread</T>
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost-muted"
-          disabled={disabled}
-          aria-label={gt("Dismiss update")}
-          onClick={() => onRespond(item, { status: "dismissed" })}
-        >
-          <T>Dismiss</T>
-        </Button>
-      </div>
-    </article>
-  );
-}
-
 export function BotInboxStrip({
   items,
   threadContextByThreadId,
@@ -669,85 +592,49 @@ export function BotInboxStrip({
   onRespond,
 }: BotInboxStripProps) {
   const gt = useGT();
-  const [updatesExpanded, setUpdatesExpanded] = useState(false);
-  const pendingItems = items.filter((item) => item.status === "pending");
-  const approvals = pendingItems.filter((item) => item.kind === "permission_approval");
-  const questions = pendingItems.filter((item) => item.kind === "user_question");
-  const updates = pendingItems.filter(
+  const pendingActionItems = items.filter(
     (item) =>
-      item.kind === "pr_update" ||
-      item.kind === "run_completed" ||
-      item.kind === "run_failed" ||
-      item.kind === "handoff",
+      item.status === "pending" &&
+      (item.kind === "permission_approval" || item.kind === "user_question"),
   );
+  const approvals = pendingActionItems.filter((item) => item.kind === "permission_approval");
+  const questions = pendingActionItems.filter((item) => item.kind === "user_question");
   const contextFor = (item: BotInboxItem) => threadContextByThreadId?.(item.threadId);
-  if (pendingItems.length === 0) return null;
+  if (pendingActionItems.length === 0) return null;
   return (
-    <section aria-label={gt("Bot inbox")} className="space-y-3">
-      {approvals.length + questions.length > 0 ? (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              <T>Action required</T>
-            </h2>
-            <Badge size="sm" variant="warning">
-              {approvals.length + questions.length}
-            </Badge>
-          </div>
-          {approvals.map((item) => (
-            <ApprovalCard
-              key={item.id}
-              item={item}
-              context={contextFor(item)}
-              responding={respondingItemIds?.has(item.id) === true}
-              disabled={disabled}
-              onOpenThread={onOpenThread}
-              onRespond={onRespond}
-            />
-          ))}
-          {questions.map((item) => (
-            <QuestionCard
-              key={item.id}
-              item={item}
-              context={contextFor(item)}
-              responding={respondingItemIds?.has(item.id) === true}
-              disabled={disabled}
-              onOpenThread={onOpenThread}
-              onRespond={onRespond}
-            />
-          ))}
-        </div>
-      ) : null}
-      {updates.length > 0 ? (
-        <Collapsible open={updatesExpanded} onOpenChange={setUpdatesExpanded}>
-          <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-            <span className="min-w-0 flex-1 truncate">
-              <T>Recent updates</T>
-            </span>
-            <Badge size="sm" variant="outline">
-              {updates.length}
-            </Badge>
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("size-3.5 transition-transform", updatesExpanded && "rotate-180")}
-            />
-          </CollapsibleTrigger>
-          <CollapsiblePanel>
-            <div className="grid gap-2 pt-2 sm:grid-cols-2">
-              {updates.map((item) => (
-                <UpdateChip
-                  key={item.id}
-                  item={item}
-                  context={contextFor(item)}
-                  disabled={disabled}
-                  onOpenThread={onOpenThread}
-                  onRespond={onRespond}
-                />
-              ))}
-            </div>
-          </CollapsiblePanel>
-        </Collapsible>
-      ) : null}
+    <section aria-label={gt("Bot action required")} className="space-y-3">
+      <div className="flex items-center gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <T>Action required</T>
+        </h2>
+        <Badge size="sm" variant="warning">
+          {pendingActionItems.length}
+        </Badge>
+      </div>
+      <div className="space-y-2">
+        {approvals.map((item) => (
+          <ApprovalCard
+            key={item.id}
+            item={item}
+            context={contextFor(item)}
+            responding={respondingItemIds?.has(item.id) === true}
+            disabled={disabled}
+            onOpenThread={onOpenThread}
+            onRespond={onRespond}
+          />
+        ))}
+        {questions.map((item) => (
+          <QuestionCard
+            key={item.id}
+            item={item}
+            context={contextFor(item)}
+            responding={respondingItemIds?.has(item.id) === true}
+            disabled={disabled}
+            onOpenThread={onOpenThread}
+            onRespond={onRespond}
+          />
+        ))}
+      </div>
     </section>
   );
 }

@@ -60,6 +60,7 @@ import {
   AuthOrchestrationOperateScope,
   resolveBrowserProfiles,
   type BotCreateInput,
+  type BotId,
   type BotUpdateInput,
   type ContextMenuSource,
   ProjectId,
@@ -169,6 +170,11 @@ import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orc
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { BotEditorDialog } from "./bots/BotEditorDialog";
+import {
+  SidebarBotModeTree,
+  filterOutBotOwnedSidebarThreads,
+  groupSidebarBotThreads,
+} from "./sidebar/SidebarBotModeTree";
 import { SidebarBotsSection } from "./sidebar/SidebarBotsSection";
 import {
   botConnectedAppsCatalogAtom,
@@ -1108,11 +1114,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
   const botsSupported = useBotsSupported();
   const sidebarBots = useAtomValue(botsListAtom);
-  const [sidebarBotsExpanded, setSidebarBotsExpanded] = useLocalStorage(
-    "t3code:sidebar-bots-expanded",
+  const [sidebarBotModeEnabled, setSidebarBotModeEnabled] = useLocalStorage(
+    "r3code:sidebar-bot-mode-enabled",
     false,
     Schema.Boolean,
   );
+  const sidebarBotModeActive = botsSupported && sidebarBotModeEnabled;
+  const toggleSidebarBotMode = useStableCallback(() =>
+    setSidebarBotModeEnabled((current) => !current),
+  );
+  const exitSidebarBotMode = useStableCallback(() => setSidebarBotModeEnabled(false));
+  const openBotWorkspace = useStableCallback((botId: BotId) => {
+    setOpenMobile(false);
+    void router.navigate({ to: "/bots/$botId", params: { botId } });
+  });
   const [botEditorOpen, setBotEditorOpen] = useState(false);
   const createBot = useCreateBot();
   const createBrowserProfileForBot = useCreateBrowserProfileForBot();
@@ -1135,11 +1150,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   const sidebarPathname = useLocation({ select: (location) => location.pathname });
   const selectedSidebarBotId = /^\/bots\/([^/]+)\/?$/.exec(sidebarPathname)?.[1] ?? null;
-  const sidebarBotNeedsAttention = sidebarBots.some(
-    (bot) => bot.pendingApprovalsCount + bot.pendingQuestionsCount > 0,
-  );
-  const effectiveSidebarBotsExpanded = sidebarBotsExpanded || sidebarBotNeedsAttention;
-
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
   const setProjectScopeKeys = (keys: readonly string[]) => {
@@ -1183,6 +1193,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const sidebarUserThreads = filterOutBotOwnedSidebarThreads(listedThreads, sidebarBots);
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1420,7 +1431,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: sidebarUserThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -1523,6 +1534,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  const showSidebarBotModeTree = sidebarBotModeActive && !isSearchingThreads;
+  const sidebarBotModeNavigationThreads = showSidebarBotModeTree
+    ? groupSidebarBotThreads(sidebarBots, listedThreads).flatMap((group) => group.threads)
+    : [];
+  const keyboardOrderedRowKeys = showSidebarBotModeTree
+    ? sidebarBotModeNavigationThreads.map(threadShellKey)
+    : orderedRowKeys;
+  const keyboardThreadByKey = showSidebarBotModeTree
+    ? new Map(
+        sidebarBotModeNavigationThreads.map((thread) => [threadShellKey(thread), thread] as const),
+      )
+    : threadByKey;
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -1549,6 +1572,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       params: buildThreadRouteParams(threadRef),
     });
   };
+  const openSidebarBotManagedThread = useStableCallback((thread: EnvironmentThreadShell) => {
+    void navigateToThread(scopeThreadRef(thread.environmentId, thread.id));
+  });
 
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
     const dropId = queuePendingFileDrop({ threadRef, files });
@@ -3042,7 +3068,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
-        const targetThread = threadByKey.get(targetRowKey);
+        const targetThread = keyboardThreadByKey.get(targetRowKey);
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
@@ -3055,7 +3081,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (traversalDirection !== null) {
         navigateToRowKey(
           resolveAdjacentThreadId({
-            threadIds: orderedRowKeys,
+            threadIds: keyboardOrderedRowKeys,
             currentThreadId: routeRowKey,
             direction: traversalDirection,
           }),
@@ -3064,7 +3090,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       const jumpIndex = threadJumpIndexFromCommand(command ?? "");
       if (jumpIndex === null) return;
-      navigateToRowKey(orderedRowKeys[jumpIndex] ?? null);
+      navigateToRowKey(keyboardOrderedRowKeys[jumpIndex] ?? null);
     };
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
@@ -3073,10 +3099,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keybindings,
     navigateToDraft,
     navigateToThread,
-    orderedRowKeys,
+    keyboardOrderedRowKeys,
+    keyboardThreadByKey,
     routeRowKey,
     routeThreadRef,
-    threadByKey,
   ]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
@@ -3393,14 +3419,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarGroup className="shrink-0">
             <SidebarBotsSection
               bots={sidebarBots}
-              expanded={effectiveSidebarBotsExpanded}
+              botModeEnabled={sidebarBotModeActive}
+              onToggleBotMode={toggleSidebarBotMode}
               onCreateBot={() => setBotEditorOpen(true)}
-              onSelectBot={(botId) => {
-                setOpenMobile(false);
-                void router.navigate({ to: "/bots/$botId", params: { botId } });
-              }}
-              onToggleExpanded={() => setSidebarBotsExpanded(!sidebarBotsExpanded)}
-              selectedBotId={selectedSidebarBotId as never}
+              onSelectBot={openBotWorkspace}
+              selectedBotId={(selectedSidebarBotId as BotId | null) ?? null}
             />
           </SidebarGroup>
         ) : null}
@@ -3483,6 +3506,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
+          !showSidebarBotModeTree &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +
@@ -3534,7 +3558,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads ? (
+          {!isSearchingThreads && showSidebarBotModeTree ? (
+            <SidebarBotModeTree
+              bots={sidebarBots}
+              threads={listedThreads}
+              selectedBotId={(selectedSidebarBotId as BotId | null) ?? null}
+              activeThreadKey={routeRowThreadKey}
+              projectByKey={projectByKey}
+              projectDisplayNameByKey={projectDisplayNameByKey}
+              onExitBotMode={exitSidebarBotMode}
+              onOpenBot={openBotWorkspace}
+              onOpenThread={openSidebarBotManagedThread}
+            />
+          ) : null}
+          {!isSearchingThreads && !showSidebarBotModeTree ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}

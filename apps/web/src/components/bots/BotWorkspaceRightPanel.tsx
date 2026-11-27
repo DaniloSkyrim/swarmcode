@@ -1,6 +1,7 @@
 import type {
   BotConnectedAppConfigureInput,
   BotHandoff,
+  BotInboxItem,
   BotMemoryFile,
   BotPlaybook,
   BotSummary,
@@ -14,34 +15,25 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
-import {
-  Blocks,
-  BookOpen,
-  Bot as BotIcon,
-  Brain,
-  Clock3,
-  Globe2,
-  MessagesSquare,
-} from "lucide-react";
-import { createElement, useState } from "react";
+import { Blocks, BookOpen, Brain, Clock3, Globe2, MessagesSquare } from "lucide-react";
+import { useState } from "react";
 
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { cn } from "~/lib/utils";
-import { lucideIconByName } from "~/lib/lucideIconByName";
 import { Badge } from "~/components/ui/badge";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { Separator } from "~/components/ui/separator";
 import { useConfigureBotConnectedApp } from "~/state/bots";
 
+import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotBrowserTab } from "./BotBrowserTab";
 import { BotEcosystemTab, type BotEcosystemTabProps } from "./BotEcosystemTab";
 import { BotMemoryTab } from "./BotMemoryTab";
 import { BotPlaybooksTab } from "./BotPlaybooksTab";
 import { BotSchedulesTab } from "./BotSchedulesTab";
-import { BotThreadsTab } from "./BotThreadsTab";
+import { BotThreadsTab, type BotActivityThreadContext } from "./BotThreadsTab";
 
 export type BotWorkspaceTabId =
   | "threads"
@@ -164,6 +156,13 @@ export interface BotWorkspaceRightPanelProps {
   readonly projects: readonly BotWorkspaceProject[];
   readonly managedThreads: readonly BotManagedThread[];
   readonly handoffs: readonly BotHandoff[];
+  readonly activityItems?: readonly BotInboxItem[] | undefined;
+  readonly activityThreadContextByThreadId?:
+    | ((threadId: ThreadId) => BotActivityThreadContext | undefined)
+    | undefined;
+  readonly activityDisabled?: boolean | undefined;
+  readonly activityRespondingItemIds?: ReadonlySet<string> | undefined;
+  readonly onDismissActivityItem?: ((item: BotInboxItem) => void) | undefined;
   readonly memoryFiles: readonly BotMemoryFile[];
   readonly playbooks: readonly BotPlaybook[];
   readonly schedules: readonly ScheduledTask[];
@@ -209,27 +208,12 @@ export interface BotWorkspaceRightPanelProps {
 }
 
 const WORKSPACE_TABS = [
-  {
-    id: "threads",
-    label: msg("Threads"),
-    fullLabel: msg("Threads & Handoffs"),
-    icon: MessagesSquare,
-  },
-  { id: "memory", label: msg("Memory"), fullLabel: msg("Memory"), icon: Brain },
-  {
-    id: "browser",
-    label: msg("Browser"),
-    fullLabel: msg("Browser & Show Me"),
-    icon: Globe2,
-  },
-  { id: "playbooks", label: msg("Playbooks"), fullLabel: msg("Playbooks"), icon: BookOpen },
-  { id: "schedules", label: msg("Schedules"), fullLabel: msg("Schedules"), icon: Clock3 },
-  {
-    id: "ecosystem",
-    label: msg("Ecosystem"),
-    fullLabel: msg("Ecosystem & Apps"),
-    icon: Blocks,
-  },
+  { id: "threads", label: msg("Threads & Activity"), icon: MessagesSquare },
+  { id: "memory", label: msg("Memory"), icon: Brain },
+  { id: "browser", label: msg("Browser & Show Me"), icon: Globe2 },
+  { id: "playbooks", label: msg("Playbooks"), icon: BookOpen },
+  { id: "schedules", label: msg("Schedules"), icon: Clock3 },
+  { id: "ecosystem", label: msg("Apps & Ecosystem"), icon: Blocks },
 ] as const;
 
 const ACTIVITY_LABELS: Record<BotSummary["activity"], string> = {
@@ -245,11 +229,6 @@ function activityVariant(activity: BotSummary["activity"]) {
   if (activity === "needs_approval" || activity === "needs_input") return "warning" as const;
   if (activity === "error") return "error" as const;
   return "outline" as const;
-}
-
-function BotAvatarGlyph({ avatar }: { readonly avatar: BotSummary["avatar"] }) {
-  if (avatar.kind !== "icon") return <span className="text-sm font-medium">{avatar.value}</span>;
-  return createElement(lucideIconByName(avatar.value) ?? BotIcon, { className: "size-4" });
 }
 
 function recordingCount(recording: BotShowMeRecordingState): number {
@@ -276,6 +255,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
   );
   const [schedulePrefill, setSchedulePrefill] = useState<BotPlaybook | null>(null);
   const activeTab = props.activeTab ?? uncontrolledTab;
+  const activityItems = props.activityItems ?? [];
 
   const selectTab = (tab: BotWorkspaceTabId) => {
     if (props.activeTab === undefined) setUncontrolledTab(tab);
@@ -289,7 +269,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
   };
 
   const counts: Record<BotWorkspaceTabId, number> = {
-    threads: props.managedThreads.length,
+    threads: props.managedThreads.length + activityItems.length,
     memory: props.memoryFiles.filter((file) => file.kind !== "playbook").length,
     browser: recordingCount(props.recording),
     playbooks: props.playbooks.length,
@@ -299,34 +279,32 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
 
   return (
     <section
-      aria-label={gt("Bot workspace inspector")}
+      aria-label={gt("Bot workspace manager")}
       className={cn("flex h-full min-h-0 flex-col bg-background", props.className)}
     >
-      <header className="shrink-0 px-3 pt-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-secondary-foreground">
-            <BotAvatarGlyph avatar={props.bot.avatar} />
-          </div>
+      <header className="shrink-0 border-b border-border px-4 py-4 pe-12 sm:px-5 sm:pe-12">
+        <div className="flex min-w-0 items-center gap-3">
+          <BotAvatarBadge avatar={props.bot.avatar} size="lg" />
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <h2 className="min-w-0 truncate text-sm font-semibold text-foreground">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h2 className="min-w-0 truncate text-base font-semibold text-foreground">
                 {props.bot.name}
               </h2>
               <Badge variant={activityVariant(props.bot.activity)} size="sm">
                 {messages(ACTIVITY_LABELS[props.bot.activity])}
               </Badge>
             </div>
-            <p className="truncate text-xs text-muted-foreground">
+            <p className="mt-0.5 truncate text-sm text-muted-foreground">
               {props.bot.title ?? `@${props.bot.handle}`}
             </p>
           </div>
         </div>
       </header>
 
-      <div className="shrink-0 px-2 py-2">
-        <div
+      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <nav
           aria-label={gt("Bot workspace sections")}
-          className="flex gap-1 overflow-x-auto pb-1"
+          className="flex shrink-0 flex-wrap gap-1 border-b border-border p-2 sm:w-44 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-e sm:p-3"
           role="tablist"
         >
           {WORKSPACE_TABS.map((tab) => {
@@ -336,10 +314,10 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
             return (
               <button
                 aria-controls={`bot-workspace-panel-${tab.id}`}
-                aria-label={messages(tab.fullLabel)}
+                aria-label={messages(tab.label)}
                 aria-selected={selected}
                 className={cn(
-                  "flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
+                  "flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors sm:w-full",
                   selected
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -350,8 +328,8 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 role="tab"
                 type="button"
               >
-                <Icon className="size-3.5" />
-                <span className="max-w-24 truncate">{messages(tab.label)}</span>
+                <Icon className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1 leading-snug">{messages(tab.label)}</span>
                 {count > 0 ? (
                   <Badge size="sm" variant={selected ? "secondary" : "outline"}>
                     {count}
@@ -360,143 +338,147 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               </button>
             );
           })}
-        </div>
-      </div>
-      <Separator />
+        </nav>
 
-      <div className="min-h-0 flex-1">
-        <ScrollArea className="h-full">
-          <div className="p-3">
-            {activeTab === "threads" ? (
-              <div
-                aria-labelledby="bot-workspace-tab-threads"
-                id="bot-workspace-panel-threads"
-                role="tabpanel"
-              >
-                <BotThreadsTab
-                  handoffs={props.handoffs}
-                  loading={props.loading}
-                  managedThreads={props.managedThreads}
-                  onLaunchThread={props.onLaunchThread}
-                  onOpenHandoff={props.onOpenHandoff}
-                  onOpenThread={props.onOpenThread}
-                  projects={props.projects}
-                />
-              </div>
-            ) : null}
-            {activeTab === "memory" ? (
-              <div
-                aria-labelledby="bot-workspace-tab-memory"
-                id="bot-workspace-panel-memory"
-                role="tabpanel"
-              >
-                <BotMemoryTab
-                  files={props.memoryFiles}
-                  identityDrift={props.bot.identityDrift}
-                  loading={props.loading}
-                  onSaveFile={props.onSaveMemoryFile}
-                  onSyncIdentity={props.onSyncIdentityFromDisk}
-                  saveError={props.memorySaveError ?? null}
-                />
-              </div>
-            ) : null}
-            {activeTab === "browser" ? (
-              <div
-                aria-labelledby="bot-workspace-tab-browser"
-                id="bot-workspace-panel-browser"
-                role="tabpanel"
-              >
-                <BotBrowserTab
-                  browserProfileId={props.bot.browserProfileId}
-                  loading={props.loading}
-                  onCreateDedicatedProfile={props.onCreateDedicatedBrowserProfile}
-                  onOpenBrowserTab={props.onOpenBrowserTab}
-                  onOpenEphemeralTab={props.onOpenEphemeralBrowserTab}
-                  onSavePlaybook={props.onSavePlaybook}
-                  onSelectProfile={props.onSelectBrowserProfile}
-                  onStartRecording={props.onStartShowMeRecording}
-                  onStopRecording={props.onStopShowMeRecording}
-                  profiles={props.browserProfiles}
-                  recording={props.recording}
-                />
-              </div>
-            ) : null}
-            {activeTab === "playbooks" ? (
-              <div
-                aria-labelledby="bot-workspace-tab-playbooks"
-                id="bot-workspace-panel-playbooks"
-                role="tabpanel"
-              >
-                <BotPlaybooksTab
-                  loading={props.loading}
-                  onRunPlaybook={props.onRunPlaybook}
-                  onSavePlaybook={props.onSavePlaybook}
-                  onSchedulePlaybook={schedulePlaybook}
-                  playbooks={props.playbooks}
-                />
-              </div>
-            ) : null}
-            {activeTab === "schedules" ? (
-              <div
-                aria-labelledby="bot-workspace-tab-schedules"
-                id="bot-workspace-panel-schedules"
-                role="tabpanel"
-              >
-                <BotSchedulesTab
-                  assignedProjectIds={props.bot.assignedProjectIds}
-                  loading={props.loading}
-                  onCreateSchedule={props.onCreateSchedule}
-                  onDeleteSchedule={props.onDeleteSchedule}
-                  onRunSchedule={props.onRunSchedule}
-                  onToggleSchedule={props.onToggleSchedule}
-                  prefillPlaybook={schedulePrefill}
-                  projects={props.projects}
-                  schedules={props.schedules}
-                />
-              </div>
-            ) : null}
-            {activeTab === "ecosystem" ? (
-              <div
-                aria-labelledby="bot-workspace-tab-ecosystem"
-                id="bot-workspace-panel-ecosystem"
-                role="tabpanel"
-              >
-                {props.onConfigureApp === undefined ? (
-                  <BotEcosystemTabWithConfigure
-                    bot={props.bot}
-                    connectedApps={props.connectedApps}
+        <div className="min-h-0 min-w-0 flex-1">
+          <ScrollArea className="h-full">
+            <div className="p-4 sm:p-5">
+              {activeTab === "threads" ? (
+                <div
+                  aria-labelledby="bot-workspace-tab-threads"
+                  id="bot-workspace-panel-threads"
+                  role="tabpanel"
+                >
+                  <BotThreadsTab
+                    activityDisabled={props.activityDisabled}
+                    activityRespondingItemIds={props.activityRespondingItemIds}
+                    activityItems={activityItems}
+                    activityThreadContextByThreadId={props.activityThreadContextByThreadId}
+                    handoffs={props.handoffs}
                     loading={props.loading}
-                    modelOptions={props.modelOptions ?? []}
-                    onAddSkill={props.onAddSkill}
-                    onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
-                    onRemoveSkill={props.onRemoveSkill}
-                    onSetConnectedAppGranted={props.onSetConnectedAppGranted}
-                    onToggleProject={props.onToggleProject}
-                    onUpdatePreferredModel={props.onUpdatePreferredModel}
-                    onUpdateRuntimeMode={props.onUpdateRuntimeMode}
+                    managedThreads={props.managedThreads}
+                    onDismissActivityItem={props.onDismissActivityItem}
+                    onLaunchThread={props.onLaunchThread}
+                    onOpenHandoff={props.onOpenHandoff}
+                    onOpenThread={props.onOpenThread}
                     projects={props.projects}
                   />
-                ) : (
-                  <BotEcosystemTab
-                    bot={props.bot}
-                    connectedApps={props.connectedApps}
+                </div>
+              ) : null}
+              {activeTab === "memory" ? (
+                <div
+                  aria-labelledby="bot-workspace-tab-memory"
+                  id="bot-workspace-panel-memory"
+                  role="tabpanel"
+                >
+                  <BotMemoryTab
+                    files={props.memoryFiles}
+                    identityDrift={props.bot.identityDrift}
                     loading={props.loading}
-                    modelOptions={props.modelOptions ?? []}
-                    onAddSkill={props.onAddSkill}
-                    onConfigureApp={props.onConfigureApp}
-                    onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
-                    onRemoveSkill={props.onRemoveSkill}
-                    onSetConnectedAppGranted={props.onSetConnectedAppGranted}
-                    onToggleProject={props.onToggleProject}
-                    onUpdatePreferredModel={props.onUpdatePreferredModel}
-                    onUpdateRuntimeMode={props.onUpdateRuntimeMode}
-                    projects={props.projects}
+                    onSaveFile={props.onSaveMemoryFile}
+                    onSyncIdentity={props.onSyncIdentityFromDisk}
+                    saveError={props.memorySaveError ?? null}
                   />
-                )}
-              </div>
-            ) : null}
-          </div>
-        </ScrollArea>
+                </div>
+              ) : null}
+              {activeTab === "browser" ? (
+                <div
+                  aria-labelledby="bot-workspace-tab-browser"
+                  id="bot-workspace-panel-browser"
+                  role="tabpanel"
+                >
+                  <BotBrowserTab
+                    browserProfileId={props.bot.browserProfileId}
+                    loading={props.loading}
+                    onCreateDedicatedProfile={props.onCreateDedicatedBrowserProfile}
+                    onOpenBrowserTab={props.onOpenBrowserTab}
+                    onOpenEphemeralTab={props.onOpenEphemeralBrowserTab}
+                    onSavePlaybook={props.onSavePlaybook}
+                    onSelectProfile={props.onSelectBrowserProfile}
+                    onStartRecording={props.onStartShowMeRecording}
+                    onStopRecording={props.onStopShowMeRecording}
+                    profiles={props.browserProfiles}
+                    recording={props.recording}
+                  />
+                </div>
+              ) : null}
+              {activeTab === "playbooks" ? (
+                <div
+                  aria-labelledby="bot-workspace-tab-playbooks"
+                  id="bot-workspace-panel-playbooks"
+                  role="tabpanel"
+                >
+                  <BotPlaybooksTab
+                    loading={props.loading}
+                    onRunPlaybook={props.onRunPlaybook}
+                    onSavePlaybook={props.onSavePlaybook}
+                    onSchedulePlaybook={schedulePlaybook}
+                    playbooks={props.playbooks}
+                  />
+                </div>
+              ) : null}
+              {activeTab === "schedules" ? (
+                <div
+                  aria-labelledby="bot-workspace-tab-schedules"
+                  id="bot-workspace-panel-schedules"
+                  role="tabpanel"
+                >
+                  <BotSchedulesTab
+                    assignedProjectIds={props.bot.assignedProjectIds}
+                    loading={props.loading}
+                    onCreateSchedule={props.onCreateSchedule}
+                    onDeleteSchedule={props.onDeleteSchedule}
+                    onRunSchedule={props.onRunSchedule}
+                    onToggleSchedule={props.onToggleSchedule}
+                    prefillPlaybook={schedulePrefill}
+                    projects={props.projects}
+                    schedules={props.schedules}
+                  />
+                </div>
+              ) : null}
+              {activeTab === "ecosystem" ? (
+                <div
+                  aria-labelledby="bot-workspace-tab-ecosystem"
+                  id="bot-workspace-panel-ecosystem"
+                  role="tabpanel"
+                >
+                  {props.onConfigureApp === undefined ? (
+                    <BotEcosystemTabWithConfigure
+                      bot={props.bot}
+                      connectedApps={props.connectedApps}
+                      loading={props.loading}
+                      modelOptions={props.modelOptions ?? []}
+                      onAddSkill={props.onAddSkill}
+                      onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
+                      onRemoveSkill={props.onRemoveSkill}
+                      onSetConnectedAppGranted={props.onSetConnectedAppGranted}
+                      onToggleProject={props.onToggleProject}
+                      onUpdatePreferredModel={props.onUpdatePreferredModel}
+                      onUpdateRuntimeMode={props.onUpdateRuntimeMode}
+                      projects={props.projects}
+                    />
+                  ) : (
+                    <BotEcosystemTab
+                      bot={props.bot}
+                      connectedApps={props.connectedApps}
+                      loading={props.loading}
+                      modelOptions={props.modelOptions ?? []}
+                      onAddSkill={props.onAddSkill}
+                      onConfigureApp={props.onConfigureApp}
+                      onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
+                      onRemoveSkill={props.onRemoveSkill}
+                      onSetConnectedAppGranted={props.onSetConnectedAppGranted}
+                      onToggleProject={props.onToggleProject}
+                      onUpdatePreferredModel={props.onUpdatePreferredModel}
+                      onUpdateRuntimeMode={props.onUpdateRuntimeMode}
+                      projects={props.projects}
+                    />
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </ScrollArea>
+        </div>
       </div>
     </section>
   );

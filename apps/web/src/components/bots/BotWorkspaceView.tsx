@@ -20,7 +20,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
-import { ArrowRightLeft, PanelRightClose, PanelRightOpen, Pencil, Trash2 } from "lucide-react";
+import { ArrowRightLeft, MoreHorizontal, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import ChatView from "~/components/ChatView";
@@ -31,9 +31,12 @@ import { openPreviewSession } from "~/components/preview/openPreviewSession";
 import { usePreviewSession } from "~/components/preview/usePreviewSession";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
+import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "~/components/ui/sheet";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
 import { newMessageId } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
@@ -61,7 +64,6 @@ import {
   useBotsSupported,
   useCreateBotHandoff,
   useCreateBrowserProfileForBot,
-  useDeleteBot,
   useDeleteBotScheduledTask,
   useDismissBotInbox,
   useEnsureBotMainThread,
@@ -77,10 +79,10 @@ import {
   useWriteBotMemoryFile,
 } from "~/state/bots";
 import { useEnvironmentQuery } from "~/state/query";
-import { cn } from "~/lib/utils";
 import { deriveProviderEntriesByEnvironment } from "~/providerInstances";
 
 import { BotAvatarBadge } from "./BotAvatarBadge";
+import { BotStatusDot } from "./BotStatusDot";
 import { BotEditorDialog } from "./BotEditorDialog";
 import {
   BotHandoffDialog,
@@ -88,7 +90,6 @@ import {
   type BotHandoffSubmitInput,
 } from "./BotHandoffDialog";
 import { BotInboxStrip, type BotInboxResolutionInput } from "./BotInboxStrip";
-import { BotMentionBar } from "./BotMentionBar";
 import {
   BotWorkspaceRightPanel,
   type BotManagedThread,
@@ -143,7 +144,6 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   );
   const ensureMainThread = useEnsureBotMainThread();
   const updateBot = useUpdateBot();
-  const deleteBot = useDeleteBot();
   const respondToInbox = useRespondToBotInbox();
   const dismissInbox = useDismissBotInbox();
   const launchThread = useLaunchBotThread();
@@ -167,7 +167,7 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
     null,
   );
   const [handoffDialogVersion, setHandoffDialogVersion] = useState(0);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [manageOpen, setManageOpen] = useState(false);
   const [recording, setRecording] = useState<BotShowMeRecordingState>({ status: "idle" });
   const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(new Set());
   const [ensuredMainThread, setEnsuredMainThread] = useState<{
@@ -205,6 +205,14 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       : null,
   );
   const inboxItems = queryData(inboxQuery, { items: [] as readonly BotInboxItem[] }).items;
+  const pendingInboxItems = inboxItems.filter((item) => item.status === "pending");
+  const actionableInboxItems = pendingInboxItems.filter(
+    (item) => item.kind === "permission_approval" || item.kind === "user_question",
+  );
+  const activityInboxItems = pendingInboxItems
+    .filter((item) => item.kind !== "permission_approval" && item.kind !== "user_question")
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const manageAttentionCount = actionableInboxItems.length + activityInboxItems.length;
   const memoryFiles = queryData(memoryQuery, {
     files: [],
     identityDrift: false,
@@ -307,6 +315,15 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
     };
   });
 
+  const inboxThreadContextByThreadId = (threadId: ThreadId) => {
+    const shell = threadShells.find((thread) => thread.id === threadId);
+    if (!shell) return undefined;
+    return {
+      title: shell.title,
+      projectTitle: projects.find((project) => project.id === shell.projectId)?.title,
+    };
+  };
+
   const openThread = (threadId: ThreadId) => {
     if (environmentId === null) return;
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
@@ -353,6 +370,24 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
     commandPromise(updateBot({ id: bot.id, ...patch })).catch((error: unknown) => {
       showActionError(gt("Could not update bot"), error);
     });
+
+  const archiveBot = () => {
+    const confirmation = requestConfirmDialog(
+      gt(
+        "Archive @{handle}?\nThis bot will stop receiving new work. Its threads and memory stay available.",
+        { handle: bot.handle },
+      ),
+      { variant: "destructive" },
+    );
+    if (!confirmation) return;
+    void confirmation.then((confirmed) => {
+      if (!confirmed) return;
+      return commandPromise(updateBot({ id: bot.id, archived: true })).then(
+        () => navigate({ to: "/" }),
+        (error: unknown) => showActionError(gt("Could not archive bot"), error),
+      );
+    });
+  };
 
   const botSchedules = botSchedulesForBot(scheduledTasks, bot.id);
 
@@ -496,59 +531,70 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       {mainThreadRef === null ? null : <BotPreviewSessionSync threadRef={mainThreadRef} />}
       <div className="flex h-full min-h-0">
         <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
-            <BotAvatarBadge avatar={bot.avatar} size="md" />
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h1 className="truncate text-base font-semibold">{bot.name}</h1>
-                <span className="text-sm text-muted-foreground">@{bot.handle}</span>
-                {bot.title ? <Badge variant="outline">{bot.title}</Badge> : null}
-                <Badge variant="outline">
-                  {bot.assignedProjectIds.length}{" "}
-                  {bot.assignedProjectIds.length === 1 ? gt("repo") : gt("repos")}
-                </Badge>
-                {bot.preferredModelSelection ? (
-                  <Badge variant="outline">{bot.preferredModelSelection.model}</Badge>
-                ) : null}
-              </div>
+          <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
+            <BotAvatarBadge avatar={bot.avatar} size="sm" />
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <h1 className="truncate text-sm font-semibold sm:text-base">{bot.name}</h1>
+              <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:inline">
+                @{bot.handle}
+              </span>
+              <BotStatusDot status={bot.activity} />
             </div>
-            <Button
-              disabled={handoffTargets.length === 0}
-              onClick={() => openHandoff()}
-              size="sm"
-              variant="outline"
-            >
-              <ArrowRightLeft />
-              <T>Handoff</T>
-            </Button>
-            <Button onClick={() => setEditorOpen(true)} size="sm" variant="outline">
-              <Pencil />
-              <T>Edit Bot</T>
-            </Button>
-            <Button
-              aria-label={gt("Archive bot")}
-              onClick={() => {
-                void commandPromise(deleteBot({ id: bot.id })).then(
-                  () => navigate({ to: "/" }),
-                  (error: unknown) => showActionError(gt("Could not archive bot"), error),
-                );
-              }}
-              size="icon-sm"
-              variant="ghost-destructive"
-            >
-              <Trash2 />
-            </Button>
-            <Button
-              aria-label={rightPanelOpen ? gt("Close bot inspector") : gt("Open bot inspector")}
-              onClick={() => setRightPanelOpen((open) => !open)}
-              size="icon-sm"
-              variant="outline"
-            >
-              {rightPanelOpen ? <PanelRightClose /> : <PanelRightOpen />}
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                aria-expanded={manageOpen}
+                aria-haspopup="dialog"
+                onClick={() => setManageOpen(true)}
+                size="sm"
+                variant="outline"
+              >
+                <SlidersHorizontal />
+                <T>Manage</T>
+                {manageAttentionCount > 0 ? (
+                  <Badge size="sm" variant={actionableInboxItems.length > 0 ? "warning" : "info"}>
+                    {manageAttentionCount}
+                  </Badge>
+                ) : null}
+              </Button>
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button aria-label={gt("Bot actions")} size="icon-sm" variant="ghost">
+                      <MoreHorizontal />
+                    </Button>
+                  }
+                />
+                <MenuPopup align="end">
+                  <MenuItem disabled={handoffTargets.length === 0} onClick={() => openHandoff()}>
+                    <ArrowRightLeft />
+                    <T>Handoff to another bot…</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => setEditorOpen(true)}>
+                    <Pencil />
+                    <T>Edit bot details…</T>
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem variant="destructive" onClick={archiveBot}>
+                    <Trash2 />
+                    <T>Archive bot</T>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            </div>
           </header>
 
           <div className="flex min-h-0 flex-1 flex-col">
+            {actionableInboxItems.length > 0 ? (
+              <div className="shrink-0 border-b border-border bg-background px-4 py-3">
+                <BotInboxStrip
+                  items={actionableInboxItems}
+                  onOpenThread={(item) => openThread(item.threadId)}
+                  onRespond={respond}
+                  respondingItemIds={respondingIds}
+                  threadContextByThreadId={inboxThreadContextByThreadId}
+                />
+              </div>
+            ) : null}
             {mainThreadRef === null || !mainThreadHydrated ? (
               <div className="flex flex-1 items-center justify-center p-6">
                 <div className="w-full max-w-md space-y-3">
@@ -578,33 +624,18 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
                 </BackgroundThreadContext>
               </div>
             )}
-            <div className="shrink-0 border-t border-border bg-background">
-              <BotMentionBar
-                bots={bots}
-                onSelectBot={(targetBotId) => openHandoff(targetBotId)}
-                sourceBotId={bot.id}
-              />
-              <BotInboxStrip
-                items={inboxItems}
-                onOpenThread={(item) => openThread(item.threadId)}
-                onRespond={respond}
-                respondingItemIds={respondingIds}
-                threadContextByThreadId={(threadId) => {
-                  const title = threadShells.find((thread) => thread.id === threadId)?.title;
-                  return title === undefined ? undefined : { title };
-                }}
-              />
-            </div>
           </div>
         </main>
 
-        {rightPanelOpen ? (
-          <aside
-            className={cn(
-              "hidden w-[var(--thread-details-panel-width)] shrink-0 border-l border-border bg-background lg:block",
-            )}
-          >
+        <Sheet onOpenChange={(open) => setManageOpen(open)} open={manageOpen}>
+          <SheetPopup className="max-w-3xl" side="right">
+            <SheetHeader className="sr-only">
+              <SheetTitle>{gt("Manage {name}", { name: bot.name })}</SheetTitle>
+            </SheetHeader>
             <BotWorkspaceRightPanel
+              activityItems={activityInboxItems}
+              activityRespondingItemIds={respondingIds}
+              activityThreadContextByThreadId={inboxThreadContextByThreadId}
               bot={bot}
               browserProfiles={browserProfiles}
               connectedApps={connectedApps}
@@ -624,6 +655,7 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
                 );
               }}
               onCreateSchedule={createSchedule}
+              onDismissActivityItem={(item) => respond(item, { status: "dismissed" })}
               onDeleteSchedule={removeSchedule}
               onOpenBrowserTab={openBrowserTab}
               onOpenEphemeralBrowserTab={() => openBrowserTab(INCOGNITO_BROWSER_PROFILE_ID)}
@@ -664,8 +696,8 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
               recording={recording}
               schedules={botSchedules}
             />
-          </aside>
-        ) : null}
+          </SheetPopup>
+        </Sheet>
       </div>
       <BotHandoffDialog
         initialTargetBotId={handoffInitialTargetId}
