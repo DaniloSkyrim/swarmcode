@@ -110,20 +110,19 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
   });
 }
 
-function resolveDesktopProtocolFlavor(): "standard" | "bots" {
+function resolveDesktopProtocolFlavor(): "standard" | "r3" {
   const configured = process.env.T3CODE_APP_FLAVOR?.trim().toLowerCase();
-  if (configured) return configured === "bots" ? "bots" : "standard";
+  if (configured) return configured === "r3" || configured === "bots" ? "r3" : "standard";
   if (!Electron.app.isPackaged) return "standard";
   try {
     const packageJson: unknown = JSON.parse(
       NodeFS.readFileSync(`${Electron.app.getAppPath()}/package.json`, "utf8"),
     );
-    return typeof packageJson === "object" &&
-      packageJson !== null &&
-      "t3codeAppFlavor" in packageJson &&
-      packageJson.t3codeAppFlavor === "bots"
-      ? "bots"
-      : "standard";
+    const flavor =
+      typeof packageJson === "object" && packageJson !== null && "t3codeAppFlavor" in packageJson
+        ? packageJson.t3codeAppFlavor
+        : undefined;
+    return flavor === "r3" || flavor === "bots" ? "r3" : "standard";
   } catch {
     return "standard";
   }
@@ -131,10 +130,10 @@ function resolveDesktopProtocolFlavor(): "standard" | "bots" {
 
 // Must run synchronously before Electron emits ready.
 function registerDesktopSchemePrivilegesSync(): void {
-  if (resolveDesktopProtocolFlavor() === "bots") {
+  if (resolveDesktopProtocolFlavor() === "r3") {
     Electron.protocol.registerSchemesAsPrivileged([
       {
-        scheme: "t3bots",
+        scheme: "r3code",
         privileges: {
           standard: true,
           secure: true,

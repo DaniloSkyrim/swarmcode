@@ -43,9 +43,9 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
 );
 
 it.effect.each([
-  { isDevelopment: false, expected: "t3code-bots" },
-  { isDevelopment: true, expected: "t3code-bots-dev" },
-])("isolates the bots userData profile as $expected", ({ isDevelopment, expected }) =>
+  { isDevelopment: false, expected: "r3code" },
+  { isDevelopment: true, expected: "r3code-dev" },
+])("isolates the R3 Code userData profile as $expected", ({ isDevelopment, expected }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -57,7 +57,7 @@ it.effect.each([
       appDataDirectory: appData,
       isDevelopment,
       platform: "darwin",
-      appFlavor: "bots",
+      appFlavor: "r3",
     });
 
     assert.equal(userDataPath, path.join(appData, expected));

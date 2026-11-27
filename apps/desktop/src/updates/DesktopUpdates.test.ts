@@ -139,8 +139,8 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("disables automatic updates in the bots flavor even when a feed exists", () => {
-    const harness = makeHarness({ env: { T3CODE_APP_FLAVOR: "bots" } });
+  it.effect("disables automatic updates in the R3 flavor even when a feed exists", () => {
+    const harness = makeHarness({ env: { T3CODE_APP_FLAVOR: "r3" } });
 
     return Effect.scoped(
       Effect.gen(function* () {
@@ -150,10 +150,10 @@ describe("DesktopUpdates", () => {
         const state = yield* updates.getState;
         assert.equal(state.enabled, false);
         assert.equal(state.status, "disabled");
-        assert.equal(state.message, "Automatic updates are not available in T3 Bots builds.");
+        assert.equal(state.message, "Automatic updates are not available in R3 Code builds.");
         assert.deepEqual(
           yield* updates.disabledReason,
-          Option.some("Automatic updates are not available in T3 Bots builds."),
+          Option.some("Automatic updates are not available in R3 Code builds."),
         );
         assert.equal(harness.checkCount(), 0);
       }),

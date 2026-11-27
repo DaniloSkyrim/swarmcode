@@ -64,13 +64,18 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
-const BOTS_DESKTOP_APP_ID = "com.rohit3a.t3bots";
+const R3_DESKTOP_APP_ID = "com.rohit3a.r3code";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
-const DesktopAppFlavor = Schema.Literals(["standard", "bots"]);
-type DesktopAppFlavor = typeof DesktopAppFlavor.Type;
+const DesktopAppFlavorInput = Schema.Literals(["standard", "r3", "bots"]);
+type DesktopAppFlavorInput = typeof DesktopAppFlavorInput.Type;
+type DesktopAppFlavor = "standard" | "r3";
+
+function normalizeDesktopBuildFlavor(flavor: DesktopAppFlavorInput): DesktopAppFlavor {
+  return flavor === "bots" ? "r3" : flavor;
+}
 
 const DESKTOP_FLAVOR_IDENTITIES = {
   standard: {
@@ -79,12 +84,12 @@ const DESKTOP_FLAVOR_IDENTITIES = {
     protocolName: "T3 Code",
     protocolSchemes: ["t3code", "t3code-dev"],
   },
-  bots: {
-    appId: BOTS_DESKTOP_APP_ID,
-    artifactName: "T3-Bots-${version}-${arch}.${ext}",
-    productName: "T3 Bots",
-    protocolName: "T3 Bots",
-    protocolSchemes: ["t3bots"],
+  r3: {
+    appId: R3_DESKTOP_APP_ID,
+    artifactName: "R3-Code-${version}-${arch}.${ext}",
+    productName: "R3 Code",
+    protocolName: "R3 Code",
+    protocolSchemes: ["r3code"],
   },
 } as const;
 
@@ -147,6 +152,7 @@ export const readWorkspaceConfig = Effect.fn("readWorkspaceConfig")(function* ()
 
 interface DesktopBuildIconAssets {
   readonly macIconPng: string;
+  readonly macIconIcns?: string;
   readonly linuxIconPng: string;
   readonly windowsIconIco: string;
 }
@@ -199,7 +205,7 @@ interface BuildCliInput {
   readonly platform: Option.Option<typeof BuildPlatform.Type>;
   readonly target: Option.Option<string>;
   readonly arch: Option.Option<typeof BuildArch.Type>;
-  readonly flavor?: Option.Option<DesktopAppFlavor>;
+  readonly flavor?: Option.Option<DesktopAppFlavorInput>;
   readonly buildVersion: Option.Option<string>;
   readonly outputDir: Option.Option<string>;
   readonly skipBuild: Option.Option<boolean>;
@@ -1675,8 +1681,8 @@ const BuildEnvConfig = Config.all({
   platform: Config.schema(BuildPlatform, "T3CODE_DESKTOP_PLATFORM").pipe(Config.option),
   target: Config.String("T3CODE_DESKTOP_TARGET").pipe(Config.option),
   arch: Config.schema(BuildArch, "T3CODE_DESKTOP_ARCH").pipe(Config.option),
-  flavor: Config.schema(DesktopAppFlavor, "T3CODE_DESKTOP_FLAVOR").pipe(Config.option),
-  appFlavor: Config.schema(DesktopAppFlavor, "T3CODE_APP_FLAVOR").pipe(Config.option),
+  flavor: Config.schema(DesktopAppFlavorInput, "T3CODE_DESKTOP_FLAVOR").pipe(Config.option),
+  appFlavor: Config.schema(DesktopAppFlavorInput, "T3CODE_APP_FLAVOR").pipe(Config.option),
   version: Config.String("T3CODE_DESKTOP_VERSION").pipe(Config.option),
   outputDir: Config.String("T3CODE_DESKTOP_OUTPUT_DIR").pipe(Config.option),
   skipBuild: Config.Boolean("T3CODE_DESKTOP_SKIP_BUILD").pipe(Config.withDefault(false)),
@@ -1742,10 +1748,12 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   const target = mergeOptions(input.target, env.target, PLATFORM_CONFIG[platform].defaultTarget);
   const defaultArch = yield* getDefaultArch(platform);
   const arch = mergeOptions(input.arch, env.arch, defaultArch);
-  const flavor = mergeOptions<DesktopAppFlavor>(
-    input.flavor ?? Option.none(),
-    env.flavor,
-    Option.getOrElse(env.appFlavor, (): DesktopAppFlavor => "standard"),
+  const flavor = normalizeDesktopBuildFlavor(
+    mergeOptions<DesktopAppFlavorInput>(
+      input.flavor ?? Option.none(),
+      env.flavor,
+      Option.getOrElse(env.appFlavor, (): DesktopAppFlavorInput => "standard"),
+    ),
   );
   const supportedArchitectures = PLATFORM_CONFIG[platform].archChoices;
   if (!supportedArchitectures.includes(arch)) {
@@ -2570,6 +2578,7 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
   stageResourcesDir: string,
   sourcePng: string,
   verbose: boolean,
+  sourceIcns?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -2592,7 +2601,17 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
     verbose,
   });
 
-  yield* generateMacIconSet(sourcePng, iconIcnsPath, tmpRoot, path, verbose);
+  if (sourceIcns !== undefined) {
+    if (!(yield* fs.exists(sourceIcns))) {
+      return yield* new DesktopIconSourceMissingError({
+        platform: "mac",
+        sourcePath: sourceIcns,
+      });
+    }
+    yield* fs.copyFile(sourceIcns, iconIcnsPath);
+  } else {
+    yield* generateMacIconSet(sourcePng, iconIcnsPath, tmpRoot, path, verbose);
+  }
 });
 
 export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(function* (
@@ -2797,7 +2816,18 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
   return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
+export function resolveDesktopBuildIconAssets(
+  version: string,
+  flavor: DesktopAppFlavor = "standard",
+): DesktopBuildIconAssets {
+  if (flavor === "r3") {
+    return {
+      macIconPng: "assets/r3code/icon.png",
+      macIconIcns: "assets/r3code/icon.icns",
+      linuxIconPng: "assets/r3code/icon.png",
+      windowsIconIco: "assets/r3code/favicon.ico",
+    };
+  }
   if (resolveDesktopUpdateChannel(version) === "nightly") {
     return {
       macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
@@ -2812,6 +2842,32 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
 }
+
+const R3_WEB_ICON_FILES = [
+  "favicon.ico",
+  "favicon-16x16.png",
+  "favicon-32x32.png",
+  "apple-touch-icon.png",
+  "icon-192x192.png",
+  "icon-512x512.png",
+] as const;
+
+export const applyR3WebBrandAssets = Effect.fn("applyR3WebBrandAssets")(function* (
+  targetDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const repoRoot = yield* RepoRoot;
+  yield* Effect.forEach(
+    R3_WEB_ICON_FILES,
+    (fileName) =>
+      fs.copyFile(
+        path.join(repoRoot, "assets/r3code", fileName),
+        path.join(path.resolve(repoRoot, targetDirectory), fileName),
+      ),
+    { concurrency: "unbounded" },
+  );
+});
 
 export function resolveMockUpdateServerUrl(mockUpdateServerPort: number | undefined): string {
   return `http://localhost:${mockUpdateServerPort ?? 3000}`;
@@ -2832,7 +2888,7 @@ export function resolveDesktopProductName(
   version: string,
   flavor: DesktopAppFlavor = "standard",
 ): string {
-  if (flavor === "bots") return DESKTOP_FLAVOR_IDENTITIES.bots.productName;
+  if (flavor === "r3") return DESKTOP_FLAVOR_IDENTITIES.r3.productName;
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "T3 Code (Nightly)"
     : (desktopPackageJson.productName ?? "T3 Code");
@@ -2896,7 +2952,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (flavor !== "bots" && !isDesktopPreviewVersion(version)) {
+  if (flavor !== "r3" && !isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -2940,7 +2996,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
-        ...(flavor === "bots"
+        ...(flavor === "r3"
           ? {}
           : {
               CFBundleDocumentTypes: [
@@ -2958,7 +3014,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           name: flavorIdentity.protocolName,
           schemes: [...flavorIdentity.protocolSchemes],
         },
-        ...(flavor === "bots"
+        ...(flavor === "r3"
           ? []
           : [
               {
@@ -3005,11 +3061,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
       target: target === "AppImage" ? [target, "deb"] : [target],
-      executableName: flavor === "bots" ? "t3bots" : "t3code",
+      executableName: flavor === "r3" ? "r3code" : "t3code",
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: flavor === "r3" ? "Rohit3A" : "T3 Tools <hello@t3.codes>",
       protocols: [
         {
           name: flavorIdentity.protocolName,
@@ -3019,7 +3075,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: flavor === "bots" ? "com.rohit3a.T3Bots" : "com.t3tools.T3Code",
+          StartupWMClass: flavor === "r3" ? "com.rohit3a.r3code" : "com.t3tools.T3Code",
         },
       },
     };
@@ -3033,8 +3089,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.deb = {
       // FPM runs outside the staged app directory, so source paths must be absolute.
       fpm: [
-        `${path.join(repoRoot, "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml")}=/usr/share/metainfo/com.t3tools.t3code.metainfo.xml`,
-        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/t3code/copyright`,
+        flavor === "r3"
+          ? `${path.join(repoRoot, "assets/r3code/com.rohit3a.r3code.metainfo.xml")}=/usr/share/metainfo/com.rohit3a.r3code.metainfo.xml`
+          : `${path.join(repoRoot, "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml")}=/usr/share/metainfo/com.t3tools.t3code.metainfo.xml`,
+        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/${flavor === "r3" ? "r3code" : "t3code"}/copyright`,
       ],
       // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
       depends: [
@@ -3091,7 +3149,7 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   verbose: boolean,
 ) {
   if (platform === "mac") {
-    yield* stageMacIcons(stageResourcesDir, iconAssets.macIconPng, verbose);
+    yield* stageMacIcons(stageResourcesDir, iconAssets.macIconPng, verbose, iconAssets.macIconIcns);
     return;
   }
 
@@ -3785,7 +3843,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   const appVersion =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
-  const iconAssets = resolveDesktopBuildIconAssets(appVersion);
+  const iconAssets = resolveDesktopBuildIconAssets(appVersion, options.flavor);
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
@@ -3875,6 +3933,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
   yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
   yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
+  if (options.flavor === "r3") {
+    yield* applyR3WebBrandAssets("apps/server/dist/client");
+    yield* Effect.log("[desktop-artifact] Applied R3 Code web client icons.");
+  }
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
 
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
@@ -3942,6 +4004,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     stageResourcesDir,
     {
       macIconPng: path.join(repoRoot, iconAssets.macIconPng),
+      ...(iconAssets.macIconIcns
+        ? { macIconIcns: path.join(repoRoot, iconAssets.macIconIcns) }
+        : {}),
       linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
       windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
     },
@@ -4021,10 +4086,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      options.flavor === "r3"
+        ? "R3 Code is an unofficial fork based on the T3 Code source code. It is a desktop app for coding agents with project review, commands, and remote access."
+        : "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://t3.codes",
-    author: "T3 Tools",
+    homepage: options.flavor === "r3" ? "https://github.com/rohit3a/t3code" : "https://t3.codes",
+    author: options.flavor === "r3" ? "Rohit3A" : "T3 Tools",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,
@@ -4304,9 +4371,9 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.withDescription("Build arch, for example arm64/x64/universal (env: T3CODE_DESKTOP_ARCH)."),
     Flag.optional,
   ),
-  flavor: Flag.Literals("flavor", DesktopAppFlavor.literals).pipe(
+  flavor: Flag.Literals("flavor", DesktopAppFlavorInput.literals).pipe(
     Flag.withDescription(
-      "Desktop app flavor, standard or bots (env: T3CODE_DESKTOP_FLAVOR, fallback T3CODE_APP_FLAVOR).",
+      "Desktop app flavor, standard or r3; bots remains a backwards-compatible alias (env: T3CODE_DESKTOP_FLAVOR, fallback T3CODE_APP_FLAVOR).",
     ),
     Flag.optional,
   ),

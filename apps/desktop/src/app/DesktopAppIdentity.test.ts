@@ -212,7 +212,7 @@ describe("DesktopAppIdentity", () => {
       { calls, environment },
     );
   });
-  it.effect("uses the fully isolated bots identity in production", () => {
+  it.effect("uses the fully isolated R3 Code identity in production", () => {
     const calls: ElectronAppCalls = {
       setAboutPanelOptions: [],
       setDockIcon: [],
@@ -225,18 +225,18 @@ describe("DesktopAppIdentity", () => {
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
         yield* identity.configure;
 
-        assert.equal(environment.appFlavor, "bots");
-        assert.equal(environment.appProtocol, "t3bots");
-        assert.equal(environment.baseDir, "/Users/alice/.t3-bots");
-        assert.equal(environment.stateDir, "/Users/alice/.t3-bots/userdata");
-        assert.equal(environment.displayName, "T3 Bots (Beta)");
-        assert.equal(environment.appUserModelId, "com.rohit3a.t3bots");
+        assert.equal(environment.appFlavor, "r3");
+        assert.equal(environment.appProtocol, "r3code");
+        assert.equal(environment.baseDir, "/Users/alice/.r3-code");
+        assert.equal(environment.stateDir, "/Users/alice/.r3-code/userdata");
+        assert.equal(environment.displayName, "R3 Code (Beta)");
+        assert.equal(environment.appUserModelId, "com.rohit3a.r3code");
         assert.equal(
           yield* identity.resolveUserDataPath,
-          "/Users/alice/Library/Application Support/t3code-bots",
+          "/Users/alice/Library/Application Support/r3code",
         );
-        assert.equal(calls.setName[0], "T3 Bots Beta");
-        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "T3 Bots (Beta)");
+        assert.equal(calls.setName[0], "R3 Code Beta");
+        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "R3 Code (Beta)");
       }),
       {
         calls,
@@ -245,24 +245,24 @@ describe("DesktopAppIdentity", () => {
     );
   });
 
-  it.effect("uses isolated bots paths and protocol in development", () =>
+  it.effect("uses isolated R3 Code paths and protocol in development", () =>
     withIdentity(
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
 
-        assert.equal(environment.appProtocol, "t3bots");
-        assert.equal(environment.stateDir, "/Users/alice/.t3-bots/dev");
-        assert.equal(environment.appUserModelId, "com.rohit3a.t3bots.dev");
+        assert.equal(environment.appProtocol, "r3code");
+        assert.equal(environment.stateDir, "/Users/alice/.r3-code/dev");
+        assert.equal(environment.appUserModelId, "com.rohit3a.r3code.dev");
         assert.equal(
           yield* identity.resolveUserDataPath,
-          "/Users/alice/Library/Application Support/t3code-bots-dev",
+          "/Users/alice/Library/Application Support/r3code-dev",
         );
       }),
       {
         environment: {
           env: {
-            T3CODE_APP_FLAVOR: "bots",
+            T3CODE_APP_FLAVOR: "r3",
             VITE_DEV_SERVER_URL: "http://localhost:5173",
           },
         },
@@ -270,22 +270,20 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect("reads the baked bots flavor from packaged app metadata", () => {
-    const appRoot = NodeFS.mkdtempSync(
-      NodePath.join(NodeOS.tmpdir(), "t3-bots-packaged-metadata-"),
-    );
+  it.effect("reads the baked R3 flavor from packaged app metadata", () => {
+    const appRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "r3-packaged-metadata-"));
     NodeFS.writeFileSync(
       NodePath.join(appRoot, "package.json"),
-      JSON.stringify({ t3codeAppFlavor: "bots", t3codeCommitHash: "abcdef1234567890" }),
+      JSON.stringify({ t3codeAppFlavor: "r3", t3codeCommitHash: "abcdef1234567890" }),
     );
 
     return withIdentity(
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
 
-        assert.equal(environment.appFlavor, "bots");
-        assert.equal(environment.appProtocol, "t3bots");
-        assert.equal(environment.baseDir, "/Users/alice/.t3-bots");
+        assert.equal(environment.appFlavor, "r3");
+        assert.equal(environment.appProtocol, "r3code");
+        assert.equal(environment.baseDir, "/Users/alice/.r3-code");
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {

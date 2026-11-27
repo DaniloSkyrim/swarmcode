@@ -44,6 +44,7 @@ import {
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   resolveBuildOptions,
+  resolveDesktopBuildIconAssets,
   stageWslRuntimeArchive,
   ancestorNodeModulesPaths,
   copyDirectoryPreservingSymlinks,
@@ -556,9 +557,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("uses the isolated bots artifact identity without an update feed", () =>
+  it.effect("uses the isolated R3 artifact identity without an update feed", () =>
     Effect.gen(function* () {
-      const bots = yield* createBuildConfig(
+      const r3 = yield* createBuildConfig(
         "mac",
         "dmg",
         "1.2.3",
@@ -568,7 +569,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
         false,
         "arm64",
-        "bots",
+        "r3",
       );
       const standard = yield* createBuildConfig(
         "mac",
@@ -580,15 +581,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
-      assert.equal(bots.productName, "T3 Bots");
-      assert.equal(bots.appId, "com.rohit3a.t3bots");
-      assert.equal(bots.artifactName, "T3-Bots-${version}-${arch}.${ext}");
-      assert.isNull(bots.publish);
-      assert.deepStrictEqual((bots.mac as { protocols: unknown[] }).protocols, [
-        { name: "T3 Bots", schemes: ["t3bots"] },
+      assert.equal(r3.productName, "R3 Code");
+      assert.equal(r3.appId, "com.rohit3a.r3code");
+      assert.equal(r3.artifactName, "R3-Code-${version}-${arch}.${ext}");
+      assert.isNull(r3.publish);
+      assert.deepStrictEqual((r3.mac as { protocols: unknown[] }).protocols, [
+        { name: "R3 Code", schemes: ["r3code"] },
       ]);
       assert.notProperty(
-        (bots.mac as { extendInfo: Record<string, unknown> }).extendInfo,
+        (r3.mac as { extendInfo: Record<string, unknown> }).extendInfo,
         "CFBundleDocumentTypes",
       );
 
@@ -1957,7 +1958,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.mockUpdates, false);
     }),
   );
-  it.effect("resolves the bots flavor from CLI input before environment fallbacks", () =>
+  it.effect("resolves the legacy bots CLI flavor alias before environment fallbacks", () =>
     Effect.gen(function* () {
       const resolved = yield* resolveBuildOptions({
         platform: Option.some("mac"),
@@ -1981,8 +1982,21 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       );
 
-      assert.equal(resolved.flavor, "bots");
+      assert.equal(resolved.flavor, "r3");
     }),
+  );
+});
+
+it("uses custom R3 Code icon assets only for the fork flavor", () => {
+  assert.deepEqual(resolveDesktopBuildIconAssets("1.2.3", "r3"), {
+    macIconPng: "assets/r3code/icon.png",
+    macIconIcns: "assets/r3code/icon.icns",
+    linuxIconPng: "assets/r3code/icon.png",
+    windowsIconIco: "assets/r3code/favicon.ico",
+  });
+  assert.equal(
+    resolveDesktopBuildIconAssets("1.2.3", "standard").macIconPng,
+    "assets/prod/black-macos-1024.png",
   );
 });
 

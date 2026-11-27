@@ -42,11 +42,8 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    if (input.appFlavor === "bots") {
-      return path.join(
-        input.appDataDirectory,
-        input.isDevelopment ? "t3code-bots-dev" : "t3code-bots",
-      );
+    if (input.appFlavor === "r3") {
+      return path.join(input.appDataDirectory, input.isDevelopment ? "r3code-dev" : "r3code");
     }
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }

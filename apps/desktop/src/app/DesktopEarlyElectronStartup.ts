@@ -38,8 +38,8 @@ export const resolveLinuxDesktopEntryName = (
   isDevelopment: boolean,
   appFlavor: DesktopAppFlavor = "standard",
 ): string => {
-  if (appFlavor === "bots") {
-    return isDevelopment ? "com.rohit3a.T3Bots.Development.desktop" : "com.rohit3a.T3Bots.desktop";
+  if (appFlavor === "r3") {
+    return isDevelopment ? "com.rohit3a.r3code.Development.desktop" : "com.rohit3a.r3code.desktop";
   }
   return isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";
 };
@@ -160,7 +160,7 @@ export function resolveEarlyLinuxElectronOptions(
   return {
     isDevelopment,
     appFlavor,
-    appProtocol: appFlavor === "bots" ? "t3bots" : isDevelopment ? "t3code-dev" : "t3code",
+    appProtocol: appFlavor === "r3" ? "r3code" : isDevelopment ? "t3code-dev" : "t3code",
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, appFlavor),
     passwordStore: resolveLinuxPasswordStoreSwitch({
       preference,

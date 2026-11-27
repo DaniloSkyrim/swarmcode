@@ -37,6 +37,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
+import { migrateR3ServerState } from "./DesktopStatePaths.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
@@ -399,6 +400,25 @@ const startup = Effect.gen(function* () {
   }
   const userDataPath = yield* appIdentity.resolveUserDataPath;
   yield* electronApp.setPath("userData", userDataPath);
+  const carriedForwardState = yield* migrateR3ServerState({
+    appFlavor: environment.appFlavor,
+    baseDir: environment.baseDir,
+    stateDir: environment.stateDir,
+    homeDirectory: environment.homeDirectory,
+    isDevelopment: environment.isDevelopment,
+    joinPath: environment.path.join,
+  }).pipe(
+    Effect.catch((error) =>
+      logStartupError("could not carry forward existing R3 Code state", { error }).pipe(
+        Effect.as(false),
+      ),
+    ),
+  );
+  if (carriedForwardState) {
+    yield* logStartupInfo("carried forward existing R3 Code state", {
+      stateDir: environment.stateDir,
+    });
+  }
   yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
   yield* desktopSettings.load;
 

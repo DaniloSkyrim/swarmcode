@@ -38,17 +38,18 @@ function readCommandLineSwitchValue(
   return value.length > 0 ? value : null;
 }
 
-function resolvePackagedBotsAppFlavor(): "bots" | undefined {
+function resolvePackagedR3AppFlavor(): "r3" | undefined {
   if (!Electron.app.isPackaged) return undefined;
   try {
     const packageJson: unknown = JSON.parse(
       NodeFS.readFileSync(NodePath.posix.join(Electron.app.getAppPath(), "package.json"), "utf8"),
     );
-    return typeof packageJson === "object" &&
+    return (typeof packageJson === "object" &&
       packageJson !== null &&
       "t3codeAppFlavor" in packageJson &&
-      packageJson.t3codeAppFlavor === "bots"
-      ? "bots"
+      (packageJson as { readonly t3codeAppFlavor?: unknown }).t3codeAppFlavor === "r3") ||
+      (packageJson as { readonly t3codeAppFlavor?: unknown }).t3codeAppFlavor === "bots"
+      ? "r3"
       : undefined;
   } catch {
     return undefined;
@@ -59,8 +60,8 @@ export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions => {
   const env =
-    process.env.T3CODE_APP_FLAVOR === undefined && resolvePackagedBotsAppFlavor() === "bots"
-      ? { ...process.env, T3CODE_APP_FLAVOR: "bots" }
+    process.env.T3CODE_APP_FLAVOR === undefined && resolvePackagedR3AppFlavor() === "r3"
+      ? { ...process.env, T3CODE_APP_FLAVOR: "r3" }
       : process.env;
   return DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
     env,

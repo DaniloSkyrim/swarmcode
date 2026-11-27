@@ -102,10 +102,10 @@ const DESKTOP_APP_FLAVOR_IDENTITIES = {
     baseName: "T3 Code",
     protocol: "t3code",
   },
-  bots: {
-    appId: "com.rohit3a.t3bots",
-    baseName: "T3 Bots",
-    protocol: "t3bots",
+  r3: {
+    appId: "com.rohit3a.r3code",
+    baseName: "R3 Code",
+    protocol: "r3code",
   },
 } as const;
 
@@ -263,7 +263,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     appDataDirectory,
     appFlavor,
     appProtocol:
-      appFlavor === "bots"
+      appFlavor === "r3"
         ? flavorIdentity.protocol
         : isDevelopment
           ? "t3code-dev"

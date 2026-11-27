@@ -356,8 +356,8 @@ function getAutoUpdateDisabledReason(args: {
   hasUpdateFeedConfig: boolean;
   appFlavor: string;
 }): string | null {
-  if (args.appFlavor === "bots") {
-    return "Automatic updates are not available in T3 Bots builds.";
+  if (args.appFlavor === "r3") {
+    return "Automatic updates are not available in R3 Code builds.";
   }
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
