@@ -1,6 +1,7 @@
 import {
   type BotHandoff,
   type BotId,
+  type BotRecord,
   type BotInboxItem,
   type BotInboxItemId,
   type BotInboxRespondInput,
@@ -21,6 +22,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -30,7 +32,9 @@ import * as Stream from "effect/Stream";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
+import * as BotMemoryUpkeepService from "./BotMemoryUpkeepService.ts";
 import * as BotStore from "./BotStore.ts";
 
 const BOT_ROUTER_CURSOR_KEY = "orchestration-events";
@@ -44,6 +48,9 @@ const APPROVAL_KINDS = new Set<OrchestrationV2RuntimeRequest["kind"]>([
   "dynamic_tool_call",
 ]);
 const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>(["completed", "failed"]);
+const isTerminalRunStatus = (
+  status: OrchestrationV2Run["status"],
+): status is "completed" | "failed" => TERMINAL_RUN_STATUSES.has(status);
 
 export class BotEventRouterError extends Schema.TaggedError<
   BotEventRouterError,
@@ -153,16 +160,18 @@ const latestAssistantText = (
   runId: OrchestrationV2Run["id"],
 ) => messages.findLast((message) => message.role === "assistant" && message.runId === runId)?.text;
 
+const runOutputText = (run: OrchestrationV2Run) => {
+  const output = run.output?.value;
+  return typeof output === "string" ? output : output === undefined ? undefined : jsonText(output);
+};
+
 const runSummary = (
   thread: OrchestrationV2AppThread,
   run: OrchestrationV2Run,
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
 ) => {
-  const output = run.output?.value;
-  const outputText =
-    typeof output === "string" ? output : output === undefined ? undefined : jsonText(output);
   return (
-    summaryText(outputText) ??
+    summaryText(runOutputText(run)) ??
     summaryText(latestAssistantText(messages, run.id)) ??
     (run.status === "completed"
       ? `Run completed in "${thread.title}".`
@@ -170,11 +179,20 @@ const runSummary = (
   );
 };
 
+const runMemorySummary = (
+  run: OrchestrationV2Run,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  fallback: string,
+) => runOutputText(run) ?? latestAssistantText(messages, run.id) ?? fallback;
+
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const store = yield* BotStore.BotStore;
   const handoffs = yield* BotHandoffService.BotHandoffService;
+  const memoryUpkeep = yield* Effect.serviceOption(BotMemoryUpkeepService.BotMemoryUpkeepService);
+  const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const serviceScope = yield* Effect.scope;
   const inboxChanges = yield* PubSub.unbounded<BotInboxItem>();
 
   const publish = Effect.fnUntraced(function* (item: BotInboxItem) {
@@ -303,11 +321,38 @@ const make = Effect.gen(function* () {
     yield* updateInboxStatus(item.id, request.status === "resolved" ? "resolved" : "expired");
   });
 
+  const projectTitleFor = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+    if (Option.isNone(projectStore)) return thread.projectId;
+    return yield* projectStore.value.getShell(thread.projectId).pipe(
+      Effect.map((project) => (Option.isSome(project) ? project.value.title : thread.projectId)),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not read a bot thread's project title", {
+          threadId: thread.id,
+          projectId: thread.projectId,
+          error,
+        }).pipe(Effect.as(thread.projectId)),
+      ),
+    );
+  });
+
+  const memoryUpkeepBotsForThread = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+    const managedByBotId = managedByBotIdOf(thread);
+    if (managedByBotId !== null) {
+      const bot = yield* store
+        .getBot(managedByBotId)
+        .pipe(Effect.mapError(routerError("memoryUpkeep.botGet")));
+      return bot === null || bot.archivedAt !== null ? [] : [bot];
+    }
+    const bots = yield* store.listBots().pipe(Effect.mapError(routerError("memoryUpkeep.botList")));
+    return bots.filter((bot) => bot.mainThreadId === thread.id && bot.archivedAt === null);
+  });
+
   const finishTargetHandoffs = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
     run: OrchestrationV2Run,
     summary: string,
   ) {
+    const finishedHandoffs: Array<BotHandoff> = [];
     const active = yield* store.listActiveHandoffs.pipe(
       Effect.mapError(routerError("handoffs.listActive")),
     );
@@ -318,6 +363,7 @@ const make = Effect.gen(function* () {
           ? handoffs.complete(handoff.id, outcome)
           : handoffs.fail(handoff.id, outcome);
       const finished = yield* finish.pipe(Effect.mapError(routerError("handoff.finish")));
+      finishedHandoffs.push(handoff);
       yield* upsertInboxItem({
         id: BotInboxItemIdSchema.make(`bot-inbox:handoff-completion:${handoff.id}`),
         botId: handoff.fromBotId,
@@ -345,6 +391,57 @@ const make = Effect.gen(function* () {
         resolvedAt: null,
       });
     }
+    return finishedHandoffs;
+  });
+
+  const scheduleMemoryUpkeep = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+    memorySummary: string,
+    finishedHandoffs: ReadonlyArray<BotHandoff>,
+    recordThreadOwner: boolean,
+  ) {
+    if (Option.isNone(memoryUpkeep) || !isTerminalRunStatus(run.status)) return;
+    const bots = new Map<BotId, BotRecord>();
+    if (recordThreadOwner) {
+      for (const bot of yield* memoryUpkeepBotsForThread(thread)) bots.set(bot.id, bot);
+    }
+    for (const handoff of finishedHandoffs) {
+      for (const botId of [handoff.fromBotId, handoff.toBotId]) {
+        if (bots.has(botId)) continue;
+        const bot = yield* store
+          .getBot(botId)
+          .pipe(Effect.mapError(routerError("memoryUpkeep.handoffBotGet")));
+        if (bot !== null && bot.archivedAt === null) bots.set(bot.id, bot);
+      }
+    }
+    if (bots.size === 0) return;
+    const projectTitle = yield* projectTitleFor(thread);
+    const linkedPrUrls = visiblePullRequests(thread).map((link) => link.url);
+    for (const bot of bots.values()) {
+      yield* memoryUpkeep.value
+        .recordRunOutcome({
+          bot,
+          threadId: thread.id,
+          runId: run.id,
+          threadTitle: thread.title,
+          projectTitle,
+          status: run.status,
+          summary: memorySummary,
+          linkedPrUrls,
+        })
+        .pipe(
+          Effect.andThen(memoryUpkeep.value.tidyMemory(bot)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("bot memory upkeep failed", {
+              botId: bot.id,
+              threadId: thread.id,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
+    }
   });
 
   const upsertTerminalRun = Effect.fnUntraced(function* (
@@ -352,6 +449,7 @@ const make = Effect.gen(function* () {
     run: OrchestrationV2Run,
     messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
     updatedAt: string,
+    includeThreadOwnerInMemory: boolean,
   ) {
     if (!TERMINAL_RUN_STATUSES.has(run.status)) return;
     const summary = runSummary(thread, run, messages);
@@ -381,7 +479,23 @@ const make = Effect.gen(function* () {
         resolvedAt: null,
       });
     }
-    yield* finishTargetHandoffs(thread, run, summary);
+    const finishedHandoffs = yield* finishTargetHandoffs(thread, run, summary);
+    yield* scheduleMemoryUpkeep(
+      thread,
+      run,
+      runMemorySummary(run, messages, summary),
+      finishedHandoffs,
+      includeThreadOwnerInMemory,
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("scheduling bot memory upkeep failed", {
+          threadId: thread.id,
+          runId: run.id,
+          cause,
+        }),
+      ),
+      Effect.forkIn(serviceScope),
+    );
   });
 
   const upsertPullRequest = Effect.fnUntraced(function* (
@@ -465,6 +579,7 @@ const make = Effect.gen(function* () {
           event.payload,
           records.messages,
           DateTime.formatIso(event.occurredAt),
+          true,
         );
         return;
       }
@@ -526,7 +641,7 @@ const make = Effect.gen(function* () {
         );
       }
       for (const run of records.runs) {
-        yield* upsertTerminalRun(thread, run, records.messages, nowIso);
+        yield* upsertTerminalRun(thread, run, records.messages, nowIso, false);
       }
       yield* Effect.forEach(
         visiblePullRequests(thread),
@@ -539,7 +654,7 @@ const make = Effect.gen(function* () {
       .filter((run) => TERMINAL_RUN_STATUSES.has(run.status))
       .toSorted((left, right) => right.ordinal - left.ordinal)[0];
     if (terminal !== undefined) {
-      yield* upsertTerminalRun(thread, terminal, records.messages, nowIso);
+      yield* upsertTerminalRun(thread, terminal, records.messages, nowIso, false);
     }
   });
 

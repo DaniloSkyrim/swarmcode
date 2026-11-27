@@ -603,6 +603,10 @@ export const startBotWorkflow = (input: EnvironmentRpcInput<typeof WS_METHODS.bo
 export const stopBotWorkflow = (input: EnvironmentRpcInput<typeof WS_METHODS.botsWorkflowStop>) =>
   requestGuarded(WS_METHODS.botsWorkflowStop, input);
 
+export const configureBotConnectedApp = (
+  input: EnvironmentRpcInput<typeof WS_METHODS.botsConnectedAppsConfigure>,
+) => requestGuarded(WS_METHODS.botsConnectedAppsConfigure, input);
+
 export const request = <TTag extends Exclude<EnvironmentUnaryRpcTag, ClientGuardedRpcTag>>(
   tag: TTag,
   input: EnvironmentRpcInput<TTag>,

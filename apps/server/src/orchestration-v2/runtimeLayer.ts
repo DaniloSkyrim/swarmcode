@@ -68,6 +68,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as BotDatabase from "../bots/BotDatabase.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as BotMemoryService from "../bots/BotMemoryService.ts";
+import * as BotMemoryUpkeepService from "../bots/BotMemoryUpkeepService.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotHandoffService from "../bots/BotHandoffService.ts";
 import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
@@ -193,6 +194,9 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 
 const layerBotStoreProvided = BotStore.layer.pipe(Layer.provide(BotDatabase.layerConfig));
 const layerBotMemoryProvided = BotMemoryService.layer;
+const layerBotMemoryUpkeepProvided = BotMemoryUpkeepService.layer.pipe(
+  Layer.provideMerge(layerBotMemoryProvided),
+);
 const layerBotServiceProvided = BotService.layer.pipe(
   Layer.provideMerge(layerBotStoreProvided),
   Layer.provideMerge(layerBotMemoryProvided),
@@ -203,6 +207,7 @@ const layerBotHandoffServiceProvided = BotHandoffService.layer.pipe(
 export const layerBotsCore = Layer.mergeAll(
   layerBotServiceProvided,
   layerBotHandoffServiceProvided,
+  layerBotMemoryUpkeepProvided,
   BotConnectedAppsService.layer,
 );
 
@@ -464,7 +469,9 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
 ).pipe(
   Layer.provideMerge(BotEventRouter.layer),
   Layer.provideMerge(layerBotsCore),
-  Layer.provide(Layer.merge(layerOrchestratorProvided, ProjectionStore.layer)),
+  Layer.provide(
+    Layer.mergeAll(layerOrchestratorProvided, ProjectionStore.layer, ProjectStore.layer),
+  ),
 );
 
 export const layerProduction = Layer.mergeAll(

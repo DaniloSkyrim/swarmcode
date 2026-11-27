@@ -1,4 +1,5 @@
 import type {
+  BotConnectedAppConfigureInput,
   BotHandoff,
   BotMemoryFile,
   BotPlaybook,
@@ -24,14 +25,19 @@ import {
 } from "lucide-react";
 import { createElement, useState } from "react";
 
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { cn } from "~/lib/utils";
 import { lucideIconByName } from "~/lib/lucideIconByName";
 import { Badge } from "~/components/ui/badge";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Separator } from "~/components/ui/separator";
+import { useConfigureBotConnectedApp } from "~/state/bots";
 
 import { BotBrowserTab } from "./BotBrowserTab";
-import { BotEcosystemTab } from "./BotEcosystemTab";
+import { BotEcosystemTab, type BotEcosystemTabProps } from "./BotEcosystemTab";
 import { BotMemoryTab } from "./BotMemoryTab";
 import { BotPlaybooksTab } from "./BotPlaybooksTab";
 import { BotSchedulesTab } from "./BotSchedulesTab";
@@ -199,6 +205,7 @@ export interface BotWorkspaceRightPanelProps {
   readonly onAddSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onRemoveSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onSetConnectedAppGranted?: (appId: string, granted: boolean) => BotWorkspaceActionResult;
+  readonly onConfigureApp?: (input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult;
 }
 
 const WORKSPACE_TABS = [
@@ -249,6 +256,16 @@ function recordingCount(recording: BotShowMeRecordingState): number {
   if (recording.status === "recording") return recording.stepCount ?? 1;
   if (recording.status === "review") return recording.steps.length;
   return 0;
+}
+
+function BotEcosystemTabWithConfigure(props: Omit<BotEcosystemTabProps, "onConfigureApp">) {
+  const configureConnectedApp = useConfigureBotConnectedApp();
+  const onConfigureApp = async (input: BotConnectedAppConfigureInput) => {
+    const result = await configureConnectedApp(input);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    throw squashAtomCommandFailure(result);
+  };
+  return <BotEcosystemTab {...props} onConfigureApp={onConfigureApp} />;
 }
 
 export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
@@ -444,20 +461,38 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 id="bot-workspace-panel-ecosystem"
                 role="tabpanel"
               >
-                <BotEcosystemTab
-                  bot={props.bot}
-                  connectedApps={props.connectedApps}
-                  loading={props.loading}
-                  modelOptions={props.modelOptions ?? []}
-                  onAddSkill={props.onAddSkill}
-                  onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
-                  onRemoveSkill={props.onRemoveSkill}
-                  onSetConnectedAppGranted={props.onSetConnectedAppGranted}
-                  onToggleProject={props.onToggleProject}
-                  onUpdatePreferredModel={props.onUpdatePreferredModel}
-                  onUpdateRuntimeMode={props.onUpdateRuntimeMode}
-                  projects={props.projects}
-                />
+                {props.onConfigureApp === undefined ? (
+                  <BotEcosystemTabWithConfigure
+                    bot={props.bot}
+                    connectedApps={props.connectedApps}
+                    loading={props.loading}
+                    modelOptions={props.modelOptions ?? []}
+                    onAddSkill={props.onAddSkill}
+                    onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
+                    onRemoveSkill={props.onRemoveSkill}
+                    onSetConnectedAppGranted={props.onSetConnectedAppGranted}
+                    onToggleProject={props.onToggleProject}
+                    onUpdatePreferredModel={props.onUpdatePreferredModel}
+                    onUpdateRuntimeMode={props.onUpdateRuntimeMode}
+                    projects={props.projects}
+                  />
+                ) : (
+                  <BotEcosystemTab
+                    bot={props.bot}
+                    connectedApps={props.connectedApps}
+                    loading={props.loading}
+                    modelOptions={props.modelOptions ?? []}
+                    onAddSkill={props.onAddSkill}
+                    onConfigureApp={props.onConfigureApp}
+                    onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
+                    onRemoveSkill={props.onRemoveSkill}
+                    onSetConnectedAppGranted={props.onSetConnectedAppGranted}
+                    onToggleProject={props.onToggleProject}
+                    onUpdatePreferredModel={props.onUpdatePreferredModel}
+                    onUpdateRuntimeMode={props.onUpdateRuntimeMode}
+                    projects={props.projects}
+                  />
+                )}
               </div>
             ) : null}
           </div>

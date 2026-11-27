@@ -3,6 +3,8 @@ import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   BROWSER_PROFILE_MAX_COUNT,
   resolveBrowserProfiles,
+  type BotConnectedAppConfigureInput,
+  type BotConnectedAppConfigureResult,
   type BotCreateInput,
   type BotEnsureMainThreadResult,
   type BotHandoffCreateInput,
@@ -178,6 +180,11 @@ export function useWriteBotMemoryFile() {
 }
 export function useSaveBotPlaybook() {
   return useBotCommand<BotPlaybookSaveInput, unknown, unknown>(botEnvironment.savePlaybook);
+}
+export function useConfigureBotConnectedApp() {
+  return useBotCommand<BotConnectedAppConfigureInput, BotConnectedAppConfigureResult, unknown>(
+    botEnvironment.configureConnectedApp,
+  );
 }
 export function useStartBotWorkflow() {
   return useBotCommand<BotWorkflowStartInput, BotWorkflowStartResult, unknown>(

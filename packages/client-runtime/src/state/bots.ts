@@ -1,7 +1,8 @@
 import { WS_METHODS } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
 
-import { startBotWorkflow, stopBotWorkflow } from "../rpc/client.ts";
+import { configureBotConnectedApp, startBotWorkflow, stopBotWorkflow } from "../rpc/client.ts";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -32,6 +33,11 @@ export function createBotEnvironmentAtoms<R, E>(
   });
   const liveSignal = (environmentId: Parameters<typeof live>[0]["environmentId"]) =>
     live({ environmentId, input: {} }) as Atom.Atom<unknown>;
+  const connectedAppsCatalog = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:connected-apps-catalog",
+    tag: WS_METHODS.botsConnectedAppsCatalog,
+    staleTimeMs: 5 * 60_000,
+  });
 
   return {
     live,
@@ -77,11 +83,7 @@ export function createBotEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
       refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
     }),
-    connectedAppsCatalog: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "environment-data:bots:connected-apps-catalog",
-      tag: WS_METHODS.botsConnectedAppsCatalog,
-      staleTimeMs: 5 * 60_000,
-    }),
+    connectedAppsCatalog,
     connectedAppSetupRecipe: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:connected-app-setup-recipe",
       tag: WS_METHODS.botsConnectedAppsSetupRecipe,
@@ -147,6 +149,15 @@ export function createBotEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botsPlaybooksSave,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+    }),
+    configureConnectedApp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:connected-app-configure",
+      tag: WS_METHODS.botsConnectedAppsConfigure,
+      execute: (input) => configureBotConnectedApp(input),
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(connectedAppsCatalog({ environmentId, input: {} }))),
     }),
     workflowStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:workflow-start",

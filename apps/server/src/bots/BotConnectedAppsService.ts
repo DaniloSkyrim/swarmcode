@@ -1,15 +1,25 @@
 import {
+  type BotConnectedAppConfigureInput,
   IssueTrackerKind,
   isSecretReference,
   type ServerSettings,
   type ServerSettingsError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import { issueTrackerSecretName } from "../issue/IssueTrackerHostLive.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 
@@ -179,6 +189,7 @@ const CONNECTED_APP_ENV_VARS: Readonly<Record<string, ReadonlyArray<string>>> = 
 const MCP_CONTAINER_KEYS = ["mcpApps", "mcp_apps", "mcpServers", "mcp_servers", "mcp"] as const;
 const INTERNAL_MCP_IDS = new Set(["t3", "t3code", "t3_code"]);
 const BUILT_IN_APP_IDS = new Set<string>(CONNECTED_APP_CATALOG.map((app) => app.id));
+const COMPOSIO_BACKED_APP_IDS = new Set(["gmail", "slack", "notion", "linear", "google_calendar"]);
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -205,6 +216,44 @@ interface ConnectorCandidate {
   readonly path: string;
 }
 
+export class BotConnectedAppConfigurationError extends Schema.TaggedError<
+  BotConnectedAppConfigurationError,
+  { readonly brand: unique symbol }
+>()("BotConnectedAppConfigurationError", {
+  operation: Schema.String,
+  appId: Schema.String,
+  detail: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+type BotConnectedAppsServiceFailure = ServerSettingsError | BotConnectedAppConfigurationError;
+
+const PersistedConnectedApp = Schema.Struct({
+  appId: Schema.String,
+  mcpUrl: Schema.optionalKey(Schema.String),
+  hasSecret: Schema.Boolean,
+  updatedAt: Schema.String,
+});
+type PersistedConnectedApp = typeof PersistedConnectedApp.Type;
+
+const PersistedConnectedAppsFile = Schema.Struct({
+  version: Schema.Literal(1),
+  apps: Schema.Record(Schema.String, PersistedConnectedApp),
+});
+type PersistedConnectedAppsFile = typeof PersistedConnectedAppsFile.Type;
+const decodeConnectedAppsFile = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PersistedConnectedAppsFile),
+);
+const encodeConnectedAppsFile = Schema.encodeEffect(
+  fromJsonStringPretty(PersistedConnectedAppsFile),
+);
+
+const EMPTY_CONNECTED_APPS_FILE: PersistedConnectedAppsFile = { version: 1, apps: {} };
+
 const asRecord = (value: unknown): UnknownRecord | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as UnknownRecord)
@@ -223,6 +272,25 @@ const canonicalConnectedAppId = (value: string): string =>
     .replace(/[^a-z0-9_]/g, "")
     .replace(/_+/g, "_")
     .replace(/^_+|_+$/g, "");
+
+const validQuickConnectMcpUrl = (value: string): string | null => {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const localHttp =
+    url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+  if (url.protocol !== "https:" && !localHttp) return null;
+  if (url.username.length > 0 || url.password.length > 0) return null;
+  for (const key of url.searchParams.keys()) {
+    if (/(?:secret|token|api[-_]?key|authorization|auth)/i.test(key)) return null;
+  }
+  return trimmed;
+};
 
 const humanizeAppId = (id: string): string =>
   id
@@ -487,8 +555,17 @@ const builtInStatus = (
   environment: ConnectorEnvironment,
   settings: ServerSettings,
   discovered: ReadonlyMap<string, DiscoveredMcpApp>,
+  savedApps: Readonly<Record<string, PersistedConnectedApp>>,
 ): BotConnectedAppStatus => {
-  const discoveredApp = discovered.get(canonicalConnectedAppId(app.id));
+  const canonicalId = canonicalConnectedAppId(app.id);
+  const discoveredApp = discovered.get(canonicalId);
+  if (savedApps[canonicalId]?.mcpUrl !== undefined) return "connected";
+  if (
+    COMPOSIO_BACKED_APP_IDS.has(app.id) &&
+    savedApps[canonicalConnectedAppId("composio")]?.mcpUrl !== undefined
+  ) {
+    return "connected";
+  }
   if (discoveredApp?.configured === true && discoveredApp.enabled) return "connected";
   if (environment.configuredAppIds.has(app.id)) return "connected";
 
@@ -506,12 +583,28 @@ const builtInStatus = (
   return environment.composioConfigured ? "available" : "needs_config";
 };
 
-const buildCatalog = (settings: ServerSettings, environment: ConnectorEnvironment) => {
+const savedCustomCatalogEntry = (config: PersistedConnectedApp): BotConnectedAppCatalogEntry => ({
+  id: config.appId,
+  name: humanizeAppId(config.appId),
+  category: inferCustomCategory(config.appId),
+  description: "Custom MCP server configured in T3 Code.",
+  icon: "plug",
+  authKind: "mcp",
+  status: config.mcpUrl === undefined ? "needs_config" : "connected",
+  setupHint: "Configured with Quick Connect; credentials stay in the server secret store.",
+  defaultScope: "read",
+});
+
+const buildCatalog = (
+  settings: ServerSettings,
+  environment: ConnectorEnvironment,
+  savedApps: Readonly<Record<string, PersistedConnectedApp>> = {},
+) => {
   const discovered = discoverMcpApps(settings);
   const entries = CONNECTED_APP_CATALOG.map((app): BotConnectedAppCatalogEntry => {
     const entry: BotConnectedAppCatalogEntry = {
       ...app,
-      status: builtInStatus(app, environment, settings, discovered),
+      status: builtInStatus(app, environment, settings, discovered, savedApps),
     };
     return {
       ...entry,
@@ -522,11 +615,35 @@ const buildCatalog = (settings: ServerSettings, environment: ConnectorEnvironmen
     .filter((app) => !BUILT_IN_APP_IDS.has(app.canonicalId))
     .sort((left, right) => left.id.localeCompare(right.id))
     .map((app) => {
+      const saved = savedApps[app.canonicalId];
       const entry = customCatalogEntry(app);
-      return { ...entry, setup: recipeFor(entry, app) };
+      const merged =
+        saved?.mcpUrl === undefined
+          ? entry
+          : {
+              ...entry,
+              status: "connected" as const,
+              setupHint:
+                "Configured with Quick Connect; credentials stay in the server secret store.",
+            };
+      return { ...merged, setup: recipeFor(merged, app) };
+    });
+  const discoveredCanonicalIds = new Set(discovered.keys());
+  const savedCustomEntries = Object.values(savedApps)
+    .filter(
+      (config) => !BUILT_IN_APP_IDS.has(config.appId) && !discoveredCanonicalIds.has(config.appId),
+    )
+    .sort((left, right) => left.appId.localeCompare(right.appId))
+    .map((config) => {
+      const entry = savedCustomCatalogEntry(config);
+      return { ...entry, setup: recipeFor(entry, undefined) };
     });
   return {
-    entries: [...entries, ...customEntries] as ReadonlyArray<BotConnectedAppCatalogEntry>,
+    entries: [
+      ...entries,
+      ...customEntries,
+      ...savedCustomEntries,
+    ] as ReadonlyArray<BotConnectedAppCatalogEntry>,
     discovered,
   };
 };
@@ -711,27 +828,138 @@ export class BotConnectedAppsService extends Context.Service<
   {
     readonly listCatalog: () => Effect.Effect<
       ReadonlyArray<BotConnectedAppCatalogEntry>,
-      ServerSettingsError
+      BotConnectedAppsServiceFailure
     >;
     readonly resolveForBot: (
       connectedAppIds: ReadonlyArray<string>,
       appScopes?: Readonly<Record<string, BotConnectedAppScope>>,
-    ) => Effect.Effect<BotConnectedAppsResolution, ServerSettingsError>;
+    ) => Effect.Effect<BotConnectedAppsResolution, BotConnectedAppsServiceFailure>;
     readonly getSetupRecipe: (
       appId: string,
-    ) => Effect.Effect<BotConnectedAppSetupRecipe | null, ServerSettingsError>;
+    ) => Effect.Effect<BotConnectedAppSetupRecipe | null, BotConnectedAppsServiceFailure>;
+    readonly configureApp: (
+      input: BotConnectedAppConfigureInput,
+    ) => Effect.Effect<BotConnectedAppCatalogEntry, BotConnectedAppsServiceFailure>;
   }
 >()("t3/bots/BotConnectedAppsService") {}
 
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const configureLock = yield* Semaphore.make(1);
+  const connectedAppsDirectory = path.join(serverConfig.stateDir, "bots");
+  const connectedAppsPath = path.join(connectedAppsDirectory, "connected-apps.json");
+  const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
+  const configurationError = (operation: string, appId: string, detail: string, cause?: unknown) =>
+    new BotConnectedAppConfigurationError({
+      operation,
+      appId,
+      detail,
+      ...(cause === undefined ? {} : { cause }),
+    });
+
+  const readConnectedAppsFile = Effect.fnUntraced(function* () {
+    const contents = yield* fileSystem
+      .readFileString(connectedAppsPath)
+      .pipe(
+        Effect.catch((cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.succeed(null)
+            : Effect.fail(
+                configurationError(
+                  "read",
+                  "connected-apps",
+                  "Failed to read the connected app configuration.",
+                  cause,
+                ),
+              ),
+        ),
+      );
+    if (contents === null || contents.trim().length === 0) return EMPTY_CONNECTED_APPS_FILE;
+    return yield* decodeConnectedAppsFile(contents).pipe(
+      Effect.mapError((cause) =>
+        configurationError(
+          "read",
+          "connected-apps",
+          "The connected app configuration is invalid.",
+          cause,
+        ),
+      ),
+    );
+  });
+
+  const writeConnectedAppsFile = Effect.fnUntraced(function* (next: PersistedConnectedAppsFile) {
+    yield* fileSystem
+      .makeDirectory(connectedAppsDirectory, { recursive: true })
+      .pipe(
+        Effect.mapError((cause) =>
+          configurationError(
+            "write",
+            "connected-apps",
+            "Failed to prepare the connected app configuration directory.",
+            cause,
+          ),
+        ),
+      );
+    const temporaryPath = `${connectedAppsPath}.${yield* random
+      .uuidV4()
+      .pipe(
+        Effect.mapError((cause) =>
+          configurationError(
+            "write",
+            "connected-apps",
+            "Failed to prepare the connected app configuration write.",
+            cause,
+          ),
+        ),
+      )}.tmp`;
+    const serialized = yield* encodeConnectedAppsFile(next).pipe(
+      Effect.mapError((cause) =>
+        configurationError(
+          "write",
+          "connected-apps",
+          "Failed to encode the connected app configuration.",
+          cause,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      yield* fileSystem.writeFileString(
+        temporaryPath,
+        `${serialized}
+`,
+        {
+          mode: 0o600,
+        },
+      );
+      yield* fileSystem.chmod(temporaryPath, 0o600);
+      yield* fileSystem.rename(temporaryPath, connectedAppsPath);
+      yield* fileSystem.chmod(connectedAppsPath, 0o600);
+    }).pipe(
+      Effect.mapError((cause) =>
+        configurationError(
+          "write",
+          "connected-apps",
+          "Failed to save the connected app configuration.",
+          cause,
+        ),
+      ),
+      Effect.ensuring(fileSystem.remove(temporaryPath).pipe(Effect.ignore)),
+    );
+  });
 
   const catalog = Effect.fnUntraced(function* () {
     const settings = yield* serverSettings.getSettings;
     const environment = yield* readConnectorEnvironment();
+    const connectedApps = yield* readConnectedAppsFile();
     return buildCatalog(
       settings,
       withLinearSecretStatus(environment, yield* linearConfiguredInSecretStore()),
+      connectedApps.apps,
     );
   });
 
@@ -798,7 +1026,162 @@ const make = Effect.gen(function* () {
       : (entry.setup ?? recipeFor(entry, discovered.get(canonicalConnectedAppId(entry.id))));
   });
 
-  return BotConnectedAppsService.of({ listCatalog, resolveForBot, getSetupRecipe });
+  const configureApp: BotConnectedAppsService["Service"]["configureApp"] = Effect.fn(
+    "BotConnectedAppsService.configureApp",
+  )(function* (input) {
+    const appId = canonicalConnectedAppId(input.appId);
+    if (appId.length === 0) {
+      return yield* configurationError(
+        "validate",
+        input.appId,
+        "Choose a connected app before saving its connection.",
+      );
+    }
+
+    return yield* configureLock.withPermits(1)(
+      Effect.gen(function* () {
+        const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+        const secretName = `bot-connected-app:${appId}:api-key`;
+        const file = yield* readConnectedAppsFile();
+        const existing = file.apps[appId];
+
+        if (input.clear === true) {
+          if (Option.isSome(secretStore)) {
+            yield* secretStore.value
+              .remove(secretName)
+              .pipe(
+                Effect.mapError((cause) =>
+                  configurationError(
+                    "secret",
+                    appId,
+                    "Failed to remove the connected app credential securely.",
+                    cause,
+                  ),
+                ),
+              );
+          }
+          const apps = { ...file.apps };
+          delete apps[appId];
+          yield* writeConnectedAppsFile({ version: 1, apps });
+          const { entries } = yield* catalog();
+          const entry = entries.find(
+            (candidate) => canonicalConnectedAppId(candidate.id) === appId,
+          );
+          if (entry !== undefined) return entry;
+          if (BUILT_IN_APP_IDS.has(appId)) {
+            return yield* configurationError(
+              "read",
+              appId,
+              "The connected app could not be reloaded after disconnecting.",
+            );
+          }
+          const disconnected = savedCustomCatalogEntry({
+            appId,
+            hasSecret: false,
+            updatedAt: yield* nowIso,
+          });
+          return { ...disconnected, setup: recipeFor(disconnected, undefined) };
+        }
+
+        const explicitUrl =
+          input.mcpUrl === undefined ? undefined : validQuickConnectMcpUrl(input.mcpUrl);
+        if (input.mcpUrl !== undefined && explicitUrl === undefined) {
+          return yield* configurationError(
+            "validate",
+            appId,
+            "Use an https MCP endpoint, or an http endpoint on localhost or 127.0.0.1. Credentials and secret-bearing query parameters are not allowed in the URL.",
+          );
+        }
+        const apiKey = input.apiKey === undefined ? undefined : input.apiKey.trim();
+        if (apiKey !== undefined && apiKey.length === 0) {
+          return yield* configurationError(
+            "validate",
+            appId,
+            "The API key or bearer token cannot be empty.",
+          );
+        }
+        if (input.mcpUrl === undefined && input.apiKey === undefined) {
+          return yield* configurationError(
+            "validate",
+            appId,
+            "Provide an MCP endpoint URL or an API key before saving the connection.",
+          );
+        }
+
+        const current = (yield* catalog()).entries.find(
+          (candidate) => canonicalConnectedAppId(candidate.id) === appId,
+        );
+        const recipeUrl = current?.setup?.mcpServer?.url;
+        const mcpUrl =
+          explicitUrl ??
+          existing?.mcpUrl ??
+          (recipeUrl === undefined ? undefined : (validQuickConnectMcpUrl(recipeUrl) ?? undefined));
+        if (mcpUrl === undefined) {
+          return yield* configurationError(
+            "validate",
+            appId,
+            "Provide an MCP endpoint URL for this connection.",
+          );
+        }
+
+        let hasSecret = existing?.hasSecret ?? false;
+        if (apiKey !== undefined) {
+          if (Option.isNone(secretStore)) {
+            return yield* configurationError(
+              "secret",
+              appId,
+              "The server secret store is unavailable; refusing to save the credential in plain text.",
+            );
+          }
+          yield* secretStore.value
+            .set(secretName, new TextEncoder().encode(apiKey))
+            .pipe(
+              Effect.mapError((cause) =>
+                configurationError(
+                  "secret",
+                  appId,
+                  "Failed to store the connected app credential securely.",
+                  cause,
+                ),
+              ),
+            );
+          hasSecret = true;
+        }
+
+        const updatedAt = yield* nowIso;
+        yield* writeConnectedAppsFile({
+          version: 1,
+          apps: {
+            ...file.apps,
+            [appId]: {
+              appId,
+              mcpUrl,
+              hasSecret,
+              updatedAt,
+            },
+          },
+        });
+
+        const { entries } = yield* catalog();
+        const entry = entries.find((candidate) => canonicalConnectedAppId(candidate.id) === appId);
+        if (entry === undefined) {
+          return yield* configurationError(
+            "read",
+            appId,
+            "The connected app could not be reloaded after saving.",
+          );
+        }
+        return entry;
+      }),
+    );
+  });
+
+  return BotConnectedAppsService.of({
+    listCatalog,
+    resolveForBot,
+    getSetupRecipe,
+    configureApp,
+  });
 });
 
 export const layer = Layer.effect(BotConnectedAppsService, make);

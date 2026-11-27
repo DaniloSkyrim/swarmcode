@@ -164,6 +164,14 @@ it.effect("syncs identity, detects drift, parses playbooks and bounds prompt mem
       assert.include(context, rolePrompt);
       assert.include(context, "topics/project.md");
       assert.include(context, "playbooks/weekly-review.md");
+      assert.include(
+        context,
+        "`MEMORY.md` is auto-loaded every turn; `topics/recent-activity.md` tracks recent managed runs.",
+      );
+      assert.include(
+        context,
+        "When you learn durable user preferences, repo quirks, or key decisions, persist them with `bot_memory_write`.",
+      );
       assert.notInclude(context, "TAIL");
 
       yield* memory.writeFile(subject, {

@@ -1,9 +1,16 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import { afterEach, vi } from "vite-plus/test";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as BotConnectedAppsService from "./BotConnectedAppsService.ts";
 
@@ -36,11 +43,20 @@ const clearConnectorEnvironment = () => {
 
 const layerForSettings = (settings: ServerSettings) =>
   BotConnectedAppsService.layer.pipe(
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(
       Layer.mock(ServerSettingsService.ServerSettingsService)({
         getSettings: Effect.succeed(settings),
       }),
     ),
+    Layer.provideMerge(
+      Layer.fresh(
+        ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3code-connected-apps-test-",
+        }),
+      ),
+    ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
 it.effect("lists the built-in app connector catalog with safe default statuses", () =>
@@ -205,5 +221,69 @@ it.effect("returns composio setup metadata without secrets and null for unknown 
     });
     expect(JSON.stringify(recipe)).not.toContain("secret-token");
     expect(unknown).toBeNull();
+  }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
+);
+
+it.effect("configures and clears a connected app without persisting the raw secret", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    const secretStore = yield* ServerSecretStore.ServerSecretStore;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const secret = "wave-10c-test-secret";
+    const connectedAppsPath = path.join(serverConfig.stateDir, "bots", "connected-apps.json");
+
+    expect((yield* service.listCatalog()).find((entry) => entry.id === "composio")?.status).toBe(
+      "needs_config",
+    );
+
+    const configured = yield* service.configureApp({
+      appId: "composio",
+      mcpUrl: "https://connect.composio.dev/mcp",
+      apiKey: secret,
+    });
+
+    expect(configured).toMatchObject({ id: "composio", status: "connected" });
+    const contents = yield* fileSystem.readFileString(connectedAppsPath);
+    expect(contents).toContain("https://connect.composio.dev/mcp");
+    expect(contents).toContain('"hasSecret": true');
+    expect(contents).not.toContain(secret);
+    const stored = yield* secretStore.get("bot-connected-app:composio:api-key");
+    expect(Option.isSome(stored)).toBe(true);
+    if (Option.isSome(stored)) {
+      expect(new TextDecoder().decode(stored.value)).toBe(secret);
+    }
+    const connectedCatalog = yield* service.listCatalog();
+    expect(connectedCatalog.find((entry) => entry.id === "gmail")?.status).toBe("connected");
+    expect(JSON.stringify(connectedCatalog)).not.toContain(secret);
+
+    const disconnected = yield* service.configureApp({ appId: "composio", clear: true });
+
+    expect(disconnected).toMatchObject({ id: "composio", status: "needs_config" });
+    expect(Option.isNone(yield* secretStore.get("bot-connected-app:composio:api-key"))).toBe(true);
+    const clearedContents = yield* fileSystem.readFileString(connectedAppsPath);
+    expect(clearedContents).not.toContain(secret);
+    expect(clearedContents).not.toContain("https://connect.composio.dev/mcp");
+    expect((yield* service.listCatalog()).find((entry) => entry.id === "gmail")?.status).toBe(
+      "needs_config",
+    );
+  }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
+);
+
+it.effect("configures and clears a custom MCP app id", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+    const configured = yield* service.configureApp({
+      appId: "custom-tool",
+      mcpUrl: "http://127.0.0.1:8787/mcp",
+    });
+
+    expect(configured).toMatchObject({ id: "custom_tool", status: "connected" });
+    const disconnected = yield* service.configureApp({ appId: "custom-tool", clear: true });
+    expect(disconnected).toMatchObject({ id: "custom_tool", status: "needs_config" });
   }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
 );

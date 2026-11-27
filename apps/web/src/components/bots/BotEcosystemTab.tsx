@@ -1,4 +1,10 @@
-import type { BotSummary, ModelSelection, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type {
+  BotConnectedAppConfigureInput,
+  BotSummary,
+  ModelSelection,
+  ProjectId,
+  RuntimeMode,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   Blocks,
@@ -65,6 +71,9 @@ export interface BotEcosystemTabProps {
   readonly onRemoveSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
   readonly onSetConnectedAppGranted?:
     | ((appId: string, granted: boolean) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onConfigureApp?:
+    | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
     | undefined;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
 }
@@ -210,6 +219,173 @@ export function BotConnectedAppSetupActions({
         <T>Open Integrations Settings</T>
       </Button>
     </>
+  );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function buildBotConnectedAppQuickConnectInput({
+  appId,
+  mcpUrl,
+  apiKey,
+}: {
+  readonly appId: string;
+  readonly mcpUrl: string;
+  readonly apiKey: string;
+}): BotConnectedAppConfigureInput {
+  const url = mcpUrl.trim();
+  const secret = apiKey.trim();
+  return {
+    appId,
+    ...(url.length === 0 ? {} : { mcpUrl: url }),
+    ...(secret.length === 0 ? {} : { apiKey: secret }),
+  };
+}
+
+export function botConnectedAppQuickConnectAction({
+  action,
+  appId,
+  mcpUrl,
+  apiKey,
+  onConfigureApp,
+}: {
+  readonly action: "save" | "disconnect";
+  readonly appId: string;
+  readonly mcpUrl: string;
+  readonly apiKey: string;
+  readonly onConfigureApp?:
+    | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
+    | undefined;
+}): BotWorkspaceActionResult {
+  if (!onConfigureApp) return;
+  return onConfigureApp(
+    action === "disconnect"
+      ? { appId, clear: true }
+      : buildBotConnectedAppQuickConnectInput({ appId, mcpUrl, apiKey }),
+  );
+}
+
+export function BotConnectedAppQuickConnectForm({
+  app,
+  onConfigureApp,
+}: {
+  readonly app: BotConnectedAppItem;
+  readonly onConfigureApp?:
+    | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
+    | undefined;
+}) {
+  const gt = useGT();
+  const [mcpUrl, setMcpUrl] = useState(app.setup?.mcpServer?.url ?? "");
+  const [apiKey, setApiKey] = useState("");
+  const [pendingAction, setPendingAction] = useState<"save" | "disconnect" | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const connected = app.status === "connected";
+  const endpointPlaceholder = app.setup?.mcpServer?.url ?? "https://example.com/mcp";
+
+  const run = (action: "save" | "disconnect") => {
+    if (!onConfigureApp || pendingAction !== null) return;
+    setPendingAction(action);
+    setLocalError(null);
+    void Promise.resolve(
+      botConnectedAppQuickConnectAction({ action, appId: app.id, mcpUrl, apiKey, onConfigureApp }),
+    )
+      .then(() => {
+        if (action === "save") setApiKey("");
+      })
+      .catch((error: unknown) => {
+        setLocalError(errorMessage(error));
+      })
+      .finally(() => {
+        setPendingAction(null);
+      });
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    run("save");
+  };
+
+  const disconnect = () => {
+    run("disconnect");
+  };
+
+  return (
+    <div className="mt-3 rounded-md border border-border px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-foreground">
+          <T>Quick Connect</T>
+        </p>
+        {connected ? (
+          <Badge size="sm" variant="success">
+            <T>Connected</T>
+          </Badge>
+        ) : null}
+      </div>
+      <form className="mt-2 space-y-2" onSubmit={submit}>
+        <div className="space-y-1">
+          <Label htmlFor={`connected-app-url-${app.id}`}>
+            <T>MCP Endpoint URL</T>
+          </Label>
+          <Input
+            disabled={!onConfigureApp || pendingAction !== null}
+            font="mono"
+            id={`connected-app-url-${app.id}`}
+            inputMode="url"
+            onChange={(event) => setMcpUrl(event.target.value)}
+            placeholder={endpointPlaceholder}
+            size="sm"
+            value={mcpUrl}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`connected-app-key-${app.id}`}>
+            <T>API Key / Bearer Token</T>
+          </Label>
+          <Input
+            autoComplete="off"
+            disabled={!onConfigureApp || pendingAction !== null}
+            font="mono"
+            id={`connected-app-key-${app.id}`}
+            onChange={(event) => setApiKey(event.target.value)}
+            placeholder={gt("Paste a new key or token")}
+            size="sm"
+            spellCheck={false}
+            type="password"
+            value={apiKey}
+          />
+          <p className="text-xs text-muted-foreground">
+            <T>The token is stored only in the server secret store and is never shown again.</T>
+          </p>
+        </div>
+        {localError ? <p className="text-xs text-destructive">{localError}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            disabled={
+              !onConfigureApp ||
+              pendingAction !== null ||
+              (mcpUrl.trim().length === 0 && apiKey.trim().length === 0)
+            }
+            size="xs"
+            type="submit"
+          >
+            {pendingAction === "save" ? gt("Saving…") : gt("Save connection")}
+          </Button>
+          {connected ? (
+            <Button
+              disabled={!onConfigureApp || pendingAction !== null}
+              onClick={disconnect}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              {pendingAction === "disconnect" ? gt("Disconnecting…") : gt("Disconnect")}
+            </Button>
+          ) : null}
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -604,6 +780,11 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
                         </div>
                       </div>
                     ) : null}
+                    <BotConnectedAppQuickConnectForm
+                      app={app}
+                      key={`${app.id}-quick-connect`}
+                      onConfigureApp={props.onConfigureApp}
+                    />
                     <div className="mt-3 flex flex-wrap gap-2">
                       <BotConnectedAppSetupActions
                         onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}

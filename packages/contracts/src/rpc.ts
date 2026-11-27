@@ -462,6 +462,8 @@ import {
 } from "./scheduledTask.ts";
 import {
   BotConnectedAppCatalogResult,
+  BotConnectedAppConfigureInput,
+  BotConnectedAppConfigureResult,
   BotConnectedAppSetupRecipeInput,
   BotConnectedAppSetupRecipeResult,
   BotCreateInput,
@@ -719,6 +721,7 @@ export const WS_METHODS = {
   botsHandoffsCreate: "bots.handoffs.create",
   botsConnectedAppsCatalog: "bots.connectedApps.catalog",
   botsConnectedAppsSetupRecipe: "bots.connectedApps.setupRecipe",
+  botsConnectedAppsConfigure: "bots.connectedApps.configure",
   botsWorkflowStart: "bots.workflowStart",
   botsWorkflowStop: "bots.workflowStop",
 
@@ -2600,6 +2603,12 @@ const WsBotsConnectedAppsSetupRecipeRpc = Rpc.make(WS_METHODS.botsConnectedAppsS
   error: BotRpcError,
 });
 
+const WsBotsConnectedAppsConfigureRpc = Rpc.make(WS_METHODS.botsConnectedAppsConfigure, {
+  payload: BotConnectedAppConfigureInput,
+  success: BotConnectedAppConfigureResult,
+  error: BotRpcError,
+});
+
 const WsBotsWorkflowStartRpc = Rpc.make(WS_METHODS.botsWorkflowStart, {
   payload: BotWorkflowStartInput,
   success: BotWorkflowStartResult,
@@ -2819,6 +2828,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsHandoffsCreateRpc,
   WsBotsConnectedAppsCatalogRpc,
   WsBotsConnectedAppsSetupRecipeRpc,
+  WsBotsConnectedAppsConfigureRpc,
   WsBotsWorkflowStartRpc,
   WsBotsWorkflowStopRpc,
   WsScheduledTasksSubscribeRpc,

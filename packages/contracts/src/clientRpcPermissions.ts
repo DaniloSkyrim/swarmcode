@@ -116,6 +116,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsHandoffsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsConnectedAppsCatalog]: AuthOrchestrationReadScope,
   [WS_METHODS.botsConnectedAppsSetupRecipe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsConnectedAppsConfigure]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,

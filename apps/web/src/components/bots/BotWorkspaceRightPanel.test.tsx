@@ -17,7 +17,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { botWorkflowStepTarget } from "./BotBrowserTab";
-import { BotConnectedAppSetupActions, buildConnectedAppSetupSnippet } from "./BotEcosystemTab";
+import {
+  BotConnectedAppQuickConnectForm,
+  BotConnectedAppSetupActions,
+  botConnectedAppQuickConnectAction,
+  buildConnectedAppSetupSnippet,
+} from "./BotEcosystemTab";
 import { botMemoryTopicPath } from "./BotMemoryTab";
 import { botPlaybookSlugFromTitle } from "./BotPlaybooksTab";
 import { botScheduleLabel } from "./BotSchedulesTab";
@@ -195,6 +200,7 @@ function panelMarkup(
           selection: { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" },
         },
       ]}
+      onConfigureApp={vi.fn()}
       onLaunchThread={vi.fn()}
       onOpenThread={vi.fn()}
       playbooks={[playbook]}
@@ -337,5 +343,50 @@ describe("BotWorkspaceRightPanel", () => {
     expect(html).toContain("Not granted");
     expect(html).toContain("read-only");
     expect(html).toContain("Setup");
+  });
+
+  it("renders Quick Connect for a connected app and submits clean payloads", async () => {
+    const html = renderToStaticMarkup(
+      <BotConnectedAppQuickConnectForm
+        app={{
+          id: "composio",
+          name: "Composio",
+          description: "Connect the app catalog.",
+          status: "connected",
+          scope: "read",
+          setup: connectedAppSetup,
+        }}
+        onConfigureApp={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain("Quick Connect");
+    expect(html).toContain("MCP Endpoint URL");
+    expect(html).toContain("API Key / Bearer Token");
+    expect(html).toContain('type="password"');
+    expect(html).toContain("Save connection");
+    expect(html).toContain("Disconnect");
+    expect(html).toContain("https://connect.composio.dev/mcp");
+    const onConfigureApp = vi.fn().mockResolvedValue(undefined);
+    await botConnectedAppQuickConnectAction({
+      action: "save",
+      appId: "composio",
+      mcpUrl: " https://connect.composio.dev/mcp ",
+      apiKey: " secret-token ",
+      onConfigureApp,
+    });
+    expect(onConfigureApp).toHaveBeenCalledWith({
+      appId: "composio",
+      mcpUrl: "https://connect.composio.dev/mcp",
+      apiKey: "secret-token",
+    });
+    await botConnectedAppQuickConnectAction({
+      action: "disconnect",
+      appId: "composio",
+      mcpUrl: "",
+      apiKey: "",
+      onConfigureApp,
+    });
+    expect(onConfigureApp).toHaveBeenLastCalledWith({ appId: "composio", clear: true });
   });
 });

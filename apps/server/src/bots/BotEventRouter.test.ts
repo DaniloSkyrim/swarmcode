@@ -14,6 +14,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -24,7 +25,9 @@ import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as BotEventRouter from "./BotEventRouter.ts";
+import * as BotMemoryUpkeepService from "./BotMemoryUpkeepService.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotStore from "./BotStore.ts";
 
@@ -132,6 +135,8 @@ const withRouter = <A, E, R>(
     readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly runs?: ReadonlyArray<OrchestrationV2Run>;
     readonly dispatched?: Array<OrchestrationV2ServerCommand>;
+    readonly memoryUpkeep?: BotMemoryUpkeepService.BotMemoryUpkeepService["Service"];
+    readonly projectTitle?: string;
   },
   use: Effect.Effect<
     A,
@@ -186,14 +191,146 @@ const withRouter = <A, E, R>(
       Layer.provideMerge(storeLayer),
       Layer.provideMerge(platform),
     );
+    const memoryUpkeepLayer =
+      input.memoryUpkeep === undefined
+        ? Layer.empty
+        : Layer.succeed(BotMemoryUpkeepService.BotMemoryUpkeepService, input.memoryUpkeep);
+    const projectTitle = input.projectTitle;
+    const projectLayer =
+      projectTitle === undefined
+        ? Layer.empty
+        : Layer.mock(ProjectStore.ProjectStoreV2)({
+            getShell: () => Effect.succeedSome({ title: projectTitle } as never),
+          });
     const routerLayer = BotEventRouter.layer.pipe(
       Layer.provideMerge(storeLayer),
       Layer.provideMerge(handoffLayer),
       Layer.provideMerge(projectionLayer),
       Layer.provideMerge(orchestratorLayer),
+      Layer.provideMerge(memoryUpkeepLayer),
+      Layer.provideMerge(projectLayer),
     );
     return yield* Effect.provide(use, Layer.mergeAll(routerLayer, storeLayer, handoffLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
+
+type RecordRunOutcomeInput = Parameters<
+  BotMemoryUpkeepService.BotMemoryUpkeepService["Service"]["recordRunOutcome"]
+>[0];
+type TidyMemoryBot = Parameters<
+  BotMemoryUpkeepService.BotMemoryUpkeepService["Service"]["tidyMemory"]
+>[0];
+
+const memoryUpkeepHarness = (expectedInvocations: number) => {
+  const recorded: Array<RecordRunOutcomeInput> = [];
+  const tidied: Array<TidyMemoryBot> = [];
+  const recordDone = Deferred.makeUnsafe<void>();
+  const tidyDone = Deferred.makeUnsafe<void>();
+  const service: BotMemoryUpkeepService.BotMemoryUpkeepService["Service"] = {
+    recordRunOutcome: (input) =>
+      Effect.gen(function* () {
+        recorded.push(input);
+        if (recorded.length >= expectedInvocations) {
+          yield* Deferred.succeed(recordDone, undefined);
+        }
+      }),
+    tidyMemory: (bot) =>
+      Effect.gen(function* () {
+        tidied.push(bot);
+        if (tidied.length >= expectedInvocations) {
+          yield* Deferred.succeed(tidyDone, undefined);
+        }
+      }),
+  };
+  return { recorded, tidied, recordDone, tidyDone, service };
+};
+
+it.effect("schedules non-blocking memory upkeep for a managed terminal bot run", () => {
+  const upkeep = memoryUpkeepHarness(1);
+  const releaseMemory = Deferred.makeUnsafe<void>();
+  const gatedUpkeep: BotMemoryUpkeepService.BotMemoryUpkeepService["Service"] = {
+    ...upkeep.service,
+    recordRunOutcome: (input) =>
+      Effect.gen(function* () {
+        yield* Deferred.await(releaseMemory);
+        yield* upkeep.service.recordRunOutcome(input);
+      }),
+  };
+  const prUrl = "https://github.com/owner/repo/pull/42";
+  const linkedThread = {
+    ...thread(),
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "owner/repo",
+        number: 42,
+        url: prUrl,
+        source: "agent",
+        linkedAt: at,
+        snapshot: { state: "open", title: "Add bots" },
+      },
+    ],
+  } as unknown as OrchestrationV2AppThread;
+  const run = {
+    ...terminalRun("completed"),
+    output: {
+      value: "Done.\nRemember: prefer regression tests",
+      submittedAt: at,
+    },
+  } as unknown as OrchestrationV2Run;
+  return withRouter(
+    {
+      threads: [linkedThread],
+      memoryUpkeep: gatedUpkeep,
+      projectTitle: "Project One",
+    },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot(bot(botId, "manager"));
+      yield* router.handle(event("run.updated", run));
+      assert.equal(upkeep.recorded.length, 0);
+      yield* Deferred.succeed(releaseMemory, undefined);
+      yield* Deferred.await(upkeep.recordDone);
+      yield* Deferred.await(upkeep.tidyDone);
+
+      assert.equal(upkeep.recorded.length, 1);
+      assert.equal(upkeep.tidied.length, 1);
+      const outcome = upkeep.recorded[0];
+      assert.equal(outcome?.bot.id, botId);
+      assert.equal(outcome?.threadId, threadId);
+      assert.equal(outcome?.runId, run.id);
+      assert.equal(outcome?.threadTitle, "Managed work");
+      assert.equal(outcome?.projectTitle, "Project One");
+      assert.equal(outcome?.status, "completed");
+      assert.equal(outcome?.summary, "Done.\nRemember: prefer regression tests");
+      assert.deepStrictEqual(outcome?.linkedPrUrls, [prUrl]);
+      assert.equal(upkeep.tidied[0]?.id, botId);
+    }),
+  );
+});
+
+it.effect("schedules memory upkeep when a bot's main thread reaches a terminal run", () => {
+  const upkeep = memoryUpkeepHarness(1);
+  return withRouter(
+    {
+      threads: [thread(threadId, null)],
+      memoryUpkeep: upkeep.service,
+    },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot({ ...bot(botId, "manager"), mainThreadId: threadId });
+      yield* router.handle(event("run.updated", terminalRun("failed")));
+      yield* Deferred.await(upkeep.recordDone);
+      yield* Deferred.await(upkeep.tidyDone);
+
+      assert.equal(upkeep.recorded.length, 1);
+      assert.equal(upkeep.recorded[0]?.bot.id, botId);
+      assert.equal(upkeep.recorded[0]?.status, "failed");
+      assert.equal(upkeep.tidied[0]?.id, botId);
+    }),
+  );
+});
 
 it.effect(
   "routes pending runtime requests and settles them when the child thread resolves them",
@@ -348,9 +485,14 @@ it.effect("reconciles pending requests, terminal runs, and pull requests from pr
   ),
 );
 
-it.effect("completes an active handoff and notifies its source bot for a terminal target run", () =>
-  withRouter(
-    { threads: [thread(threadId, null), thread(ThreadId.make("thread:source"), botId)] },
+it.effect("records handoff memory when reconciliation completes an active handoff", () => {
+  const upkeep = memoryUpkeepHarness(2);
+  return withRouter(
+    {
+      threads: [thread(threadId, null), thread(ThreadId.make("thread:source"), botId)],
+      runs: [terminalRun("completed")],
+      memoryUpkeep: upkeep.service,
+    },
     Effect.gen(function* () {
       const store = yield* BotStore.BotStore;
       const handoffs = yield* BotHandoffService.BotHandoffService;
@@ -364,12 +506,58 @@ it.effect("completes an active handoff and notifies its source bot for a termina
         prompt: "Finish the migration",
       });
       yield* handoffs.start(handoff.id, threadId);
-      yield* router.handle(event("run.updated", terminalRun("completed")));
-      const updated = yield* store.getHandoff(handoff.id);
-      assert.equal(updated?.status, "completed");
-      const notifications = yield* store.listInboxItems({ botId });
-      assert.equal(notifications[0]?.kind, "handoff");
-      assert.equal(notifications[0]?.handoffId, handoff.id);
+
+      yield* router.reconcileNow();
+      yield* Deferred.await(upkeep.recordDone);
+      yield* Deferred.await(upkeep.tidyDone);
+
+      assert.equal((yield* store.getHandoff(handoff.id))?.status, "completed");
+      assert.deepStrictEqual(
+        upkeep.recorded.map((outcome) => outcome.bot.id).toSorted(),
+        [botId, otherBotId].toSorted(),
+      );
+      assert.equal(upkeep.recorded.length, 2);
     }),
-  ),
+  );
+});
+
+it.effect(
+  "completes an active handoff and notifies its source bot for a terminal target run",
+  () => {
+    const upkeep = memoryUpkeepHarness(2);
+    return withRouter(
+      {
+        threads: [thread(threadId, null), thread(ThreadId.make("thread:source"), botId)],
+        memoryUpkeep: upkeep.service,
+      },
+      Effect.gen(function* () {
+        const store = yield* BotStore.BotStore;
+        const handoffs = yield* BotHandoffService.BotHandoffService;
+        const router = yield* BotEventRouter.BotEventRouter;
+        yield* store.createBot(bot(botId, "manager"));
+        yield* store.createBot(bot(otherBotId, "worker"));
+        const handoff = yield* handoffs.create({
+          fromBotId: botId,
+          toBotId: otherBotId,
+          sourceThreadId: ThreadId.make("thread:source"),
+          prompt: "Finish the migration",
+        });
+        yield* handoffs.start(handoff.id, threadId);
+        yield* router.handle(event("run.updated", terminalRun("completed")));
+        const updated = yield* store.getHandoff(handoff.id);
+        assert.equal(updated?.status, "completed");
+        const notifications = yield* store.listInboxItems({ botId });
+        assert.equal(notifications[0]?.kind, "handoff");
+        assert.equal(notifications[0]?.handoffId, handoff.id);
+
+        yield* Deferred.await(upkeep.recordDone);
+        yield* Deferred.await(upkeep.tidyDone);
+        assert.deepStrictEqual(
+          upkeep.recorded.map((outcome) => outcome.bot.id).toSorted(),
+          [botId, otherBotId].toSorted(),
+        );
+        assert.equal(upkeep.tidied.length, 2);
+      }),
+    );
+  },
 );

@@ -7,6 +7,7 @@ import {
   MessageId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
+  type BotConnectedAppConfigureInput,
   type BotInboxRespondInput,
   type BotThreadsLaunchInput,
   type BotUpdateInput,
@@ -547,6 +548,11 @@ export function makeBotsRpcHandlers(deps: {
           steps: result.steps,
           markdown: result.markdown,
         })),
+      ),
+    [WS_METHODS.botsConnectedAppsConfigure]: (input: BotConnectedAppConfigureInput) =>
+      botConnectedApps.configureApp(input).pipe(
+        Effect.map((entry) => ({ entry })),
+        Effect.mapError(operationError("Failed to configure the connected app.")),
       ),
     [WS_METHODS.botsConnectedAppsCatalog]: (_input: Record<string, never>) =>
       botConnectedApps.listCatalog().pipe(

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   BotInboxRespondInput,
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
@@ -16,10 +17,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { afterEach, vi } from "vite-plus/test";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
 import * as BotEventRouter from "../bots/BotEventRouter.ts";
 import * as BotHandoffService from "../bots/BotHandoffService.ts";
 import * as BotMemoryService from "../bots/BotMemoryService.ts";
@@ -27,6 +32,7 @@ import * as BotService from "../bots/BotService.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { makeBotsRpcHandlers } from "./botsRpcHandlers.ts";
 
@@ -39,10 +45,15 @@ const modelSelection = {
 } as const;
 const decodeBotInboxRespondInput = Schema.decodeUnknownSync(BotInboxRespondInput);
 
+afterEach(() => vi.unstubAllEnvs());
+
 it.effect(
   "bot WS handlers integrate CRUD, threads, memory, playbooks, apps, inbox and workflows",
   () =>
     Effect.gen(function* () {
+      vi.stubEnv("COMPOSIO_MCP_URL", "");
+      vi.stubEnv("COMPOSIO_API_KEY", "");
+      vi.stubEnv("COMPOSIO_CONSUMER_API_KEY", "");
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bots-ws-" });
@@ -61,6 +72,15 @@ it.effect(
       const handoffLayer = BotHandoffService.layer.pipe(
         Layer.provideMerge(storeLayer),
         Layer.provideMerge(platform),
+      );
+      const serverSettingsLayer = Layer.mock(ServerSettingsService.ServerSettingsService)({
+        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      });
+      const secretStoreLayer = ServerSecretStore.layer.pipe(Layer.provideMerge(configLayer));
+      const connectedAppsLayer = BotConnectedAppsService.layer.pipe(
+        Layer.provideMerge(secretStoreLayer),
+        Layer.provide(serverSettingsLayer),
+        Layer.provideMerge(configLayer),
       );
 
       const threads = new Map<string, unknown>();
@@ -100,6 +120,9 @@ it.effect(
         const botStore = yield* BotStore.BotStore;
         const botHandoffs = yield* BotHandoffService.BotHandoffService;
         const botEventRouter = yield* BotEventRouter.BotEventRouter;
+        const botConnectedApps = yield* BotConnectedAppsService.BotConnectedAppsService;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const secretStore = yield* ServerSecretStore.ServerSecretStore;
         const launched: Array<{
           readonly managedByBotId?: unknown;
           readonly initialMessage?: unknown;
@@ -112,12 +135,7 @@ it.effect(
           bots,
           botMemory,
           botHandoffs,
-          botConnectedApps: {
-            listCatalog: () =>
-              Effect.succeed([{ id: "github", name: "GitHub", status: "connected" }]),
-            resolveForBot: () => Effect.die("unused"),
-            getSetupRecipe: () => Effect.succeed(null),
-          } as never,
+          botConnectedApps,
           botEventRouter,
           botStore,
           projections,
@@ -266,10 +284,33 @@ it.effect(
           (yield* handlers[WS_METHODS.botsPlaybooksList]({ botId: bot.id })).playbooks[0]?.id,
           playbook.playbook.id,
         );
+        const connectedAppsCatalog = yield* handlers[WS_METHODS.botsConnectedAppsCatalog]({});
         assert.equal(
-          (yield* handlers[WS_METHODS.botsConnectedAppsCatalog]({})).apps[0]?.id,
+          connectedAppsCatalog.apps.find((entry) => entry.id === "github")?.id,
           "github",
         );
+        const configuredApp = yield* handlers[WS_METHODS.botsConnectedAppsConfigure]({
+          appId: "composio",
+          mcpUrl: "https://connect.composio.dev/mcp",
+          apiKey: "secret-token",
+        });
+        assert.equal(configuredApp.entry.id, "composio");
+        assert.equal(configuredApp.entry.status, "connected");
+        const connectedAppsPath = path.join(serverConfig.stateDir, "bots", "connected-apps.json");
+        const connectedAppsJson = yield* fs.readFileString(connectedAppsPath);
+        assert.include(connectedAppsJson, "https://connect.composio.dev/mcp");
+        assert.notInclude(connectedAppsJson, "secret-token");
+        const storedApiKey = yield* secretStore.get("bot-connected-app:composio:api-key");
+        assert.isTrue(Option.isSome(storedApiKey));
+        if (Option.isSome(storedApiKey)) {
+          assert.equal(new TextDecoder().decode(storedApiKey.value), "secret-token");
+        }
+        const clearedApp = yield* handlers[WS_METHODS.botsConnectedAppsConfigure]({
+          appId: "composio",
+          clear: true,
+        });
+        assert.equal(clearedApp.entry.status, "needs_config");
+        assert.isTrue(Option.isNone(yield* secretStore.get("bot-connected-app:composio:api-key")));
 
         const shell = threads.get(`${ensured.threadId}:shell`) as Record<string, unknown>;
         threads.set(ensured.threadId, {
@@ -372,7 +413,14 @@ it.effect(
 
       return yield* use.pipe(
         Effect.provide(
-          Layer.mergeAll(serviceLayer, memoryLayer, storeLayer, handoffLayer, routerLayer),
+          Layer.mergeAll(
+            serviceLayer,
+            memoryLayer,
+            storeLayer,
+            handoffLayer,
+            routerLayer,
+            connectedAppsLayer,
+          ),
         ),
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),

@@ -527,6 +527,19 @@ export const BotConnectedAppSetupRecipeResult = Schema.Struct({
 });
 export type BotConnectedAppSetupRecipeResult = typeof BotConnectedAppSetupRecipeResult.Type;
 
+export const BotConnectedAppConfigureInput = Schema.Struct({
+  appId: TrimmedNonEmptyString,
+  mcpUrl: Schema.optional(Schema.String),
+  apiKey: Schema.optional(Schema.String),
+  clear: Schema.optional(Schema.Boolean),
+});
+export type BotConnectedAppConfigureInput = typeof BotConnectedAppConfigureInput.Type;
+
+export const BotConnectedAppConfigureResult = Schema.Struct({
+  entry: BotConnectedAppCatalogEntryContract,
+});
+export type BotConnectedAppConfigureResult = typeof BotConnectedAppConfigureResult.Type;
+
 export class BotOperationError extends Schema.TaggedError<BotOperationError>()(
   "BotOperationError",
   {
