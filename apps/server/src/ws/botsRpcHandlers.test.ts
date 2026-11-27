@@ -1,6 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import {
   BotInboxRespondInput,
@@ -29,7 +28,6 @@ import * as BotStore from "../bots/BotStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import BotsMigration from "../persistence/Migrations/120_Bots.ts";
 import { makeBotsRpcHandlers } from "./botsRpcHandlers.ts";
 
 const at = "2026-01-01T00:00:00.000Z";
@@ -49,10 +47,8 @@ it.effect(
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bots-ws-" });
       const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-      const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
-      const storeLayer = BotStore.layer.pipe(
-        Layer.provideMerge(Layer.effectDiscard(BotsMigration)),
-        Layer.provideMerge(database),
+      const storeLayer = BotStore.layerTest(path.join(directory, "bots.sqlite")).pipe(
+        Layer.provide(platform),
       );
       const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platform));
       const configLayer = ServerConfig.ServerConfig.layerTest(
@@ -107,6 +103,7 @@ it.effect(
         const launched: Array<{
           readonly managedByBotId?: unknown;
           readonly initialMessage?: unknown;
+          readonly modelSelection?: unknown;
         }> = [];
         const sent: Array<unknown> = [];
         const workflowCalls: Array<{ readonly operation: string; readonly tabId?: string }> = [];
@@ -158,8 +155,31 @@ it.effect(
           managedFolders: {
             ensureScratchProject: Effect.succeed({ projectId }),
           } as never,
+          projectService: {
+            getById: () =>
+              Effect.succeed({
+                _tag: "Some",
+                value: { id: projectId, defaultModelSelection: null },
+              }),
+          } as never,
+          providerRegistry: {
+            getProviders: Effect.succeed([
+              {
+                instanceId: modelSelection.instanceId,
+                enabled: true,
+                status: "ready",
+                models: [{ slug: modelSelection.model, isDefault: true, isCustom: false }],
+              },
+            ]),
+          } as never,
           serverSettings: {
-            getSettings: Effect.succeed({ defaultModelSelection: modelSelection }),
+            getSettings: Effect.succeed({
+              defaultModelSelection: null,
+              projectSettingsOverrides: {},
+              projectSettingsFolded: true,
+              providerInstances: {},
+              providerModelPreferences: {},
+            }),
           } as never,
           serverEnvironment: {
             getEnvironmentId: Effect.succeed(EnvironmentId.make("env:test")),
@@ -212,6 +232,18 @@ it.effect(
         assert.equal(spawned.threadId, ThreadId.make("thread:launched:2"));
         assert.equal(launched[1]?.managedByBotId, bot.id);
         assert.isDefined(launched[1]?.initialMessage);
+
+        const defaultBotCreated = yield* handlers[WS_METHODS.botsCreate]({
+          name: "Workspace Default Bot",
+          rolePrompt: "Use the workspace model.",
+          assignedProjectIds: [projectId],
+          preferredModelSelection: null,
+        } as never);
+        const defaultBotEnsured = yield* handlers[WS_METHODS.botsEnsureMainThread]({
+          botId: defaultBotCreated.bot.id,
+        });
+        assert.equal(defaultBotEnsured.threadId, ThreadId.make("thread:launched:3"));
+        assert.deepEqual(launched[2]?.modelSelection, modelSelection);
 
         const written = yield* handlers[WS_METHODS.botsMemoryWrite]({
           botId: bot.id,
@@ -334,6 +366,7 @@ it.effect(
 
         const deleted = yield* handlers[WS_METHODS.botsDelete]({ id: bot.id });
         assert.equal(deleted.id, bot.id);
+        yield* handlers[WS_METHODS.botsDelete]({ id: defaultBotCreated.bot.id });
         assert.equal((yield* handlers[WS_METHODS.botsList]({})).bots.length, 0);
       });
 

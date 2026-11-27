@@ -1,6 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import { type BotRecord, BotId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -8,7 +7,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import BotsMigration from "../persistence/Migrations/120_Bots.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotStore from "./BotStore.ts";
 
@@ -43,12 +41,7 @@ const withService = <A, E>(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-handoff-" });
-    const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
-    const migrated = Layer.effectDiscard(BotsMigration);
-    const storeLayer = BotStore.layer.pipe(
-      Layer.provideMerge(migrated),
-      Layer.provideMerge(database),
-    );
+    const storeLayer = BotStore.layerTest(path.join(directory, "bots.sqlite"));
     return yield* Effect.provide(use, BotHandoffService.layer.pipe(Layer.provideMerge(storeLayer)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
 

@@ -2073,6 +2073,8 @@ export const layerWsRpc = (
         threadLaunch,
         threadManagement,
         managedFolders,
+        projectService,
+        providerRegistry,
         serverSettings,
         serverEnvironment,
         previewAutomation,

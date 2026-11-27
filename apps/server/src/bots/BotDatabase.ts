@@ -1,0 +1,247 @@
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Context from "effect/Context";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+
+import * as ServerConfig from "../config.ts";
+
+export interface BotDatabaseOptions {
+  readonly filename: string;
+  /** Legacy pre-isolation database to copy local bot rows from once, when present. */
+  readonly legacyStateDbPath?: string | undefined;
+}
+
+/**
+ * The bots database client. It is deliberately a SqlClient value under a
+ * separate service key so bots never share the statev2 client's schema or migrations.
+ */
+export class BotDatabase extends Context.Service<BotDatabase, SqlClient.SqlClient>()(
+  "t3/bots/BotDatabase",
+) {}
+
+const sqliteString = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* sql`PRAGMA busy_timeout = 5000`;
+  yield* sql`PRAGMA foreign_keys = ON`;
+  yield* sql`PRAGMA journal_mode = WAL`;
+  yield* sql`PRAGMA synchronous = NORMAL`;
+  yield* sql`PRAGMA temp_store = MEMORY`;
+
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS bots (
+        id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        archived_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
+  yield* sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS bots_handle_active ON bots (handle)
+      WHERE archived_at IS NULL
+    `;
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_inbox_items (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        runtime_request_id TEXT,
+        run_id TEXT,
+        handoff_id TEXT,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        resolved_at TEXT
+      )
+    `;
+  yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_inbox_items_bot_status_created
+      ON bot_inbox_items (bot_id, status, created_at)
+    `;
+  yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_inbox_items_thread_runtime_request
+      ON bot_inbox_items (thread_id, runtime_request_id)
+    `;
+  yield* sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS bot_inbox_items_runtime_request_active
+      ON bot_inbox_items (bot_id, thread_id, runtime_request_id)
+      WHERE runtime_request_id IS NOT NULL
+    `;
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_handoffs (
+        id TEXT PRIMARY KEY,
+        from_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        to_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        source_thread_id TEXT NOT NULL,
+        target_thread_id TEXT,
+        status TEXT NOT NULL,
+        depth INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT
+      )
+    `;
+  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_from_bot ON bot_handoffs (from_bot_id)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_to_bot ON bot_handoffs (to_bot_id)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_target_thread ON bot_handoffs (target_thread_id)`;
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_router_cursor (
+        key TEXT PRIMARY KEY,
+        last_sequence INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_schedule_links (
+        scheduled_task_id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
+  yield* sql`CREATE INDEX IF NOT EXISTS bot_schedule_links_bot_id ON bot_schedule_links (bot_id)`;
+});
+
+const botsDatabaseEmpty = Effect.fn("BotDatabase.empty")(function* (sql: SqlClient.SqlClient) {
+  const rows = yield* sql<{ readonly count: number | bigint }>`
+      SELECT (
+        (SELECT COUNT(*) FROM bots) +
+        (SELECT COUNT(*) FROM bot_inbox_items) +
+        (SELECT COUNT(*) FROM bot_handoffs) +
+        (SELECT COUNT(*) FROM bot_router_cursor) +
+        (SELECT COUNT(*) FROM bot_schedule_links)
+      ) AS count
+    `;
+  return Number(rows[0]?.count ?? 0) === 0;
+});
+
+const copyLegacyRows = Effect.fn("BotDatabase.copyLegacyRows")(function* (
+  sql: SqlClient.SqlClient,
+  legacyStateDbPath: string | undefined,
+) {
+  if (legacyStateDbPath === undefined) return;
+  if (!(yield* botsDatabaseEmpty(sql))) return;
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(legacyStateDbPath))) return;
+
+  const attach = sql.unsafe(
+    `ATTACH DATABASE ${sqliteString(legacyStateDbPath)} AS legacy_bots_state`,
+  );
+  const detach = sql
+    .unsafe(`DETACH DATABASE legacy_bots_state`)
+    .pipe(Effect.catchCause(() => Effect.void));
+  yield* Effect.acquireUseRelease(
+    attach,
+    () =>
+      Effect.gen(function* () {
+        const legacyBots = yield* sql`
+            SELECT 1 FROM legacy_bots_state.sqlite_schema
+            WHERE type = 'table' AND name = 'bots' LIMIT 1
+          `;
+        if (legacyBots.length === 0) return;
+
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+                INSERT OR IGNORE INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
+                SELECT id, handle, payload_json, archived_at, created_at, updated_at
+                FROM legacy_bots_state.bots
+              `;
+            yield* sql`
+                INSERT OR IGNORE INTO bot_inbox_items (
+                  id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
+                  payload_json, created_at, updated_at, resolved_at
+                )
+                SELECT id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
+                       payload_json, created_at, updated_at, resolved_at
+                FROM legacy_bots_state.bot_inbox_items
+              `;
+            yield* sql`
+                INSERT OR IGNORE INTO bot_handoffs (
+                  id, from_bot_id, to_bot_id, source_thread_id, target_thread_id, status, depth,
+                  payload_json, created_at, updated_at, completed_at
+                )
+                SELECT id, from_bot_id, to_bot_id, source_thread_id, target_thread_id, status, depth,
+                       payload_json, created_at, updated_at, completed_at
+                FROM legacy_bots_state.bot_handoffs
+              `;
+            yield* sql`
+                INSERT OR IGNORE INTO bot_router_cursor (key, last_sequence, updated_at)
+                SELECT key, last_sequence, updated_at FROM legacy_bots_state.bot_router_cursor
+              `;
+
+            const scheduledTaskColumns = yield* sql<{ readonly name: string }>`
+                PRAGMA legacy_bots_state.table_info(scheduled_tasks)
+              `;
+            if (scheduledTaskColumns.some((column) => column.name === "managed_by_bot_id")) {
+              const copiedAt = DateTime.formatIso(yield* DateTime.now);
+              yield* sql`
+                  INSERT OR IGNORE INTO bot_schedule_links (scheduled_task_id, bot_id, updated_at)
+                  SELECT task_id, managed_by_bot_id, ${copiedAt}
+                  FROM legacy_bots_state.scheduled_tasks
+                  WHERE managed_by_bot_id IS NOT NULL
+                `;
+            }
+          }),
+        );
+      }),
+    () => detach,
+  );
+});
+
+const make = Effect.fn("BotDatabase.make")(function* (options: BotDatabaseOptions) {
+  if (options.filename !== ":memory:" && options.filename !== "") {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.dirname(options.filename), { recursive: true });
+  }
+  const sql = yield* SqlClient.SqlClient;
+  yield* bootstrapSchema(sql);
+
+  const version = yield* sql<{ readonly user_version: number | bigint }>`PRAGMA user_version`;
+  if (Number(version[0]?.user_version ?? 0) === 0) {
+    yield* copyLegacyRows(sql, options.legacyStateDbPath).pipe(
+      Effect.andThen(sql`PRAGMA user_version = 1`),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not copy legacy bot rows into the bots database", { cause }),
+      ),
+    );
+  }
+  return sql;
+});
+
+export const layer = (options: BotDatabaseOptions) =>
+  Layer.effect(BotDatabase, make(options)).pipe(
+    Layer.provide(
+      NodeSqliteClient.layer({
+        filename: options.filename,
+        readerWorker: options.filename !== ":memory:",
+        writerWorker: options.filename !== ":memory:",
+        spanAttributes: {
+          "db.name": "bots.sqlite",
+          "service.name": "t3code-server",
+        },
+      }),
+    ),
+  );
+
+export const layerConfig = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return layer({
+      filename: path.join(config.stateDir, "bots.sqlite"),
+      legacyStateDbPath: config.dbPath,
+    });
+  }),
+);

@@ -7,6 +7,7 @@ import {
   type BotInboxItemId,
   type BotInboxItemStatus,
   type BotRecord,
+  type ScheduledTaskId,
   BotHandoff as BotHandoffSchema,
   BotInboxItem as BotInboxItemSchema,
   BotRecord as BotRecordSchema,
@@ -16,7 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
+import * as BotDatabase from "./BotDatabase.ts";
 
 export class BotStoreError extends Schema.TaggedError<
   BotStoreError,
@@ -78,6 +79,12 @@ export interface BotHandoffListFilter {
   readonly activeOnly?: boolean | undefined;
 }
 
+export interface BotScheduleBotLink {
+  readonly scheduledTaskId: ScheduledTaskId;
+  readonly botId: BotId;
+  readonly updatedAt: string;
+}
+
 export class BotStore extends Context.Service<
   BotStore,
   {
@@ -116,6 +123,18 @@ export class BotStore extends Context.Service<
     /** False when no row with the handoff's id exists. */
     readonly updateHandoff: (handoff: BotHandoff) => Effect.Effect<boolean, BotStoreError>;
 
+    readonly setScheduleBotLink: (
+      scheduledTaskId: ScheduledTaskId,
+      botId: BotId,
+    ) => Effect.Effect<void, BotStoreError>;
+    readonly deleteScheduleBotLink: (
+      scheduledTaskId: ScheduledTaskId,
+    ) => Effect.Effect<void, BotStoreError>;
+    readonly listScheduleBotLinks: () => Effect.Effect<
+      ReadonlyArray<BotScheduleBotLink>,
+      BotStoreError
+    >;
+
     readonly getRouterCursor: (key: string) => Effect.Effect<number, BotStoreError>;
     /** Advances monotonically; a stale sequence never moves the cursor backwards. */
     readonly advanceRouterCursor: (
@@ -141,7 +160,7 @@ const storeError = (operation: string) => (cause: unknown) =>
 const activeHandoffStatuses: ReadonlyArray<BotHandoffStatus> = ["pending", "working"];
 
 const make = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
+  const sql = yield* BotDatabase.BotDatabase;
 
   const decodeBotRow = Effect.fnUntraced(function* (row: BotRow) {
     return yield* decodeBot(row.payload_json).pipe(Effect.mapError(storeError("bots.decode")));
@@ -389,6 +408,42 @@ const make = Effect.gen(function* () {
       return rows.length > 0;
     }),
 
+    setScheduleBotLink: Effect.fn("BotStore.setScheduleBotLink")(
+      function* (scheduledTaskId, botId) {
+        const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+        INSERT INTO bot_schedule_links (scheduled_task_id, bot_id, updated_at)
+        VALUES (${scheduledTaskId}, ${botId}, ${updatedAt})
+        ON CONFLICT (scheduled_task_id) DO UPDATE SET
+          bot_id = excluded.bot_id,
+          updated_at = excluded.updated_at
+      `.pipe(Effect.mapError(storeError("bot_schedule_links.set")));
+      },
+    ),
+
+    deleteScheduleBotLink: Effect.fn("BotStore.deleteScheduleBotLink")(function* (scheduledTaskId) {
+      yield* sql`
+        DELETE FROM bot_schedule_links WHERE scheduled_task_id = ${scheduledTaskId}
+      `.pipe(Effect.mapError(storeError("bot_schedule_links.delete")));
+    }),
+
+    listScheduleBotLinks: Effect.fn("BotStore.listScheduleBotLinks")(function* () {
+      const rows = yield* sql<{
+        readonly scheduled_task_id: string;
+        readonly bot_id: string;
+        readonly updated_at: string;
+      }>`
+        SELECT scheduled_task_id, bot_id, updated_at
+        FROM bot_schedule_links
+        ORDER BY scheduled_task_id ASC
+      `.pipe(Effect.mapError(storeError("bot_schedule_links.list")));
+      return rows.map((row) => ({
+        scheduledTaskId: row.scheduled_task_id as ScheduledTaskId,
+        botId: row.bot_id as BotId,
+        updatedAt: row.updated_at,
+      }));
+    }),
+
     getRouterCursor: Effect.fn("BotStore.getRouterCursor")(function* (key) {
       const rows = yield* sql<{ readonly last_sequence: number | bigint }>`
         SELECT last_sequence FROM bot_router_cursor WHERE key = ${key}
@@ -420,3 +475,6 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(BotStore, make);
+
+export const layerTest = (filename = ":memory:") =>
+  layer.pipe(Layer.provideMerge(BotDatabase.layer({ filename })));

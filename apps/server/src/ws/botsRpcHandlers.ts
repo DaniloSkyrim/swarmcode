@@ -14,6 +14,7 @@ import {
   type BotWorkflowStopInput,
   type PreviewAutomationWorkflowStartResult,
   type PreviewAutomationWorkflowResult,
+  type Project,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -30,6 +31,10 @@ import type * as BotConnectedAppsService from "../bots/BotConnectedAppsService.t
 import type * as BotEventRouter from "../bots/BotEventRouter.ts";
 import type * as BotStore from "../bots/BotStore.ts";
 import type * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import type * as ProjectService from "../project/ProjectService.ts";
+import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { resolveBotDefaultModelSelection } from "../bots/BotModelSelection.ts";
+import * as Option from "effect/Option";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -69,6 +74,8 @@ export function makeBotsRpcHandlers(deps: {
   readonly threadLaunch: ThreadLaunchService.ThreadLaunchService["Service"];
   readonly threadManagement: ThreadManagementService.ThreadManagementService["Service"];
   readonly managedFolders: ManagedProjectFolders.ManagedProjectFolders["Service"];
+  readonly projectService: ProjectService.ProjectService["Service"];
+  readonly providerRegistry: ProviderRegistry.ProviderRegistry["Service"];
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly serverEnvironment: ServerEnvironment.ServerEnvironment["Service"];
   readonly previewAutomation: PreviewAutomationBroker.PreviewAutomationBroker["Service"];
@@ -86,6 +93,8 @@ export function makeBotsRpcHandlers(deps: {
     threadLaunch,
     threadManagement,
     managedFolders,
+    projectService,
+    providerRegistry,
     serverSettings,
     serverEnvironment,
     previewAutomation,
@@ -112,34 +121,47 @@ export function makeBotsRpcHandlers(deps: {
   const projectForBot = Effect.fn("BotsRpcHandlers.projectForBot")(function* (
     bot: BotRecord,
     projectId?: ProjectId,
-  ) {
-    if (projectId !== undefined) {
-      if (bot.assignedProjectIds.length > 0 && !bot.assignedProjectIds.includes(projectId)) {
-        return yield* new BotOperationError({
-          message: "That project is not assigned to this bot.",
-          botId: bot.id,
-        });
+  ): Effect.fn.Return<
+    { readonly projectId: ProjectId; readonly project: Project | null },
+    BotOperationError
+  > {
+    const resolvedProjectId = yield* Effect.gen(function* () {
+      if (projectId !== undefined) {
+        if (bot.assignedProjectIds.length > 0 && !bot.assignedProjectIds.includes(projectId)) {
+          return yield* new BotOperationError({
+            message: "That project is not assigned to this bot.",
+            botId: bot.id,
+          });
+        }
+        return projectId;
       }
-      return projectId;
-    }
-    const assigned = bot.assignedProjectIds[0];
-    if (assigned !== undefined) return assigned;
-    return (yield* managedFolders.ensureScratchProject.pipe(
-      Effect.mapError(operationError("Failed to prepare a project for this bot.", bot.id)),
-    )).projectId;
+      const assigned = bot.assignedProjectIds[0];
+      if (assigned !== undefined) return assigned;
+      return (yield* managedFolders.ensureScratchProject.pipe(
+        Effect.mapError(operationError("Failed to prepare a project for this bot.", bot.id)),
+      )).projectId;
+    });
+    const project = yield* projectService
+      .getById(resolvedProjectId)
+      .pipe(
+        Effect.mapError(operationError("Failed to load the bot project.", bot.id)),
+        Effect.map(Option.getOrNull),
+      );
+    return { projectId: resolvedProjectId, project };
   });
 
   const modelForBot = Effect.fn("BotsRpcHandlers.modelForBot")(function* (
     bot: BotRecord,
+    project: Project | null,
     explicit?: BotThreadsLaunchInput["modelSelection"],
   ) {
     if (explicit !== undefined) return explicit;
-    if (bot.preferredModelSelection !== null) return bot.preferredModelSelection;
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(operationError("Failed to resolve a model for this bot.", bot.id)),
-    );
-    if (settings.defaultModelSelection !== null) return settings.defaultModelSelection;
-    return yield* missingModelSelection(bot.id);
+    const [settings, providers] = yield* Effect.all(
+      [serverSettings.getSettings, providerRegistry.getProviders],
+      { concurrency: 1 },
+    ).pipe(Effect.mapError(operationError("Failed to resolve a model for this bot.", bot.id)));
+    const resolved = resolveBotDefaultModelSelection({ bot, project, settings, providers });
+    return resolved ?? (yield* missingModelSelection(bot.id));
   });
 
   const liveThread = Effect.fn("BotsRpcHandlers.liveThread")(function* (threadId: ThreadId | null) {
@@ -159,8 +181,9 @@ export function makeBotsRpcHandlers(deps: {
     readonly modelSelection?: BotThreadsLaunchInput["modelSelection"] | undefined;
   }) {
     const bot = input.bot;
-    const projectId = yield* projectForBot(bot, input.projectId);
-    const modelSelection = yield* modelForBot(bot, input.modelSelection);
+    const target = yield* projectForBot(bot, input.projectId);
+    const projectId = target.projectId;
+    const modelSelection = yield* modelForBot(bot, target.project, input.modelSelection);
     const commandId = yield* newCommandId;
     const result = yield* threadLaunch
       .launch({

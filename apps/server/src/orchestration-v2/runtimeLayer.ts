@@ -65,6 +65,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as BotDatabase from "../bots/BotDatabase.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as BotMemoryService from "../bots/BotMemoryService.ts";
 import * as BotService from "../bots/BotService.ts";
@@ -190,7 +191,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   ),
 );
 
-const layerBotStoreProvided = BotStore.layer;
+const layerBotStoreProvided = BotStore.layer.pipe(Layer.provide(BotDatabase.layerConfig));
 const layerBotMemoryProvided = BotMemoryService.layer;
 const layerBotServiceProvided = BotService.layer.pipe(
   Layer.provideMerge(layerBotStoreProvided),
@@ -367,6 +368,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerThreadManagementProvided,
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
+      layerBotStoreProvided,
     ),
   ),
 );

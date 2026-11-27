@@ -8,16 +8,17 @@ import {
   BotHandoffId,
   BotId,
   BotInboxItemId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import BotsMigration from "../persistence/Migrations/120_Bots.ts";
+import * as BotDatabase from "./BotDatabase.ts";
 import * as BotStore from "./BotStore.ts";
 
 const at = "2026-01-01T00:00:00.000Z";
@@ -78,23 +79,18 @@ const handoff = (id: string): BotHandoff => ({
   completedAt: null,
 });
 
-const withStore = <A, E>(use: Effect.Effect<A, E, BotStore.BotStore | SqlClient.SqlClient>) =>
+const withStore = <A, E>(use: Effect.Effect<A, E, BotStore.BotStore | BotDatabase.BotDatabase>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-store-" });
-    const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
-    const migrated = Layer.effectDiscard(BotsMigration);
-    return yield* Effect.provide(
-      use,
-      BotStore.layer.pipe(Layer.provideMerge(migrated), Layer.provideMerge(database)),
-    );
+    return yield* Effect.provide(use, BotStore.layerTest(path.join(directory, "bots.sqlite")));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
 
 it.effect("migration creates the bot tables and indexes and bot CRUD round-trips", () =>
   withStore(
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
+      const sql = yield* BotDatabase.BotDatabase;
       const rows = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE name IN (
           'bots', 'bot_inbox_items', 'bot_handoffs', 'bot_router_cursor',
@@ -202,4 +198,65 @@ it.effect("handoffs and router cursor round-trip", () =>
       assert.equal(yield* store.getRouterCursor("router"), 41);
     }),
   ),
+);
+
+it.effect("schedule bot links round-trip through the dedicated bots database", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const taskId = ScheduledTaskId.make("task:linked");
+      yield* store.setScheduleBotLink(taskId, botId("a"));
+      assert.equal((yield* store.listScheduleBotLinks())[0]?.botId, botId("a"));
+      yield* store.setScheduleBotLink(taskId, botId("b"));
+      assert.deepEqual(
+        (yield* store.listScheduleBotLinks()).map((link) => [link.scheduledTaskId, link.botId]),
+        [[taskId, botId("b")]],
+      );
+      yield* store.deleteScheduleBotLink(taskId);
+      assert.deepEqual(yield* store.listScheduleBotLinks(), []);
+    }),
+  ),
+);
+
+it.effect("copies legacy statev2 bot rows and schedule links once", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-legacy-copy-" });
+    const legacyDbPath = path.join(directory, "statev2.sqlite");
+    const legacyBot = bot("legacy", "atlas");
+    const linkedTaskId = ScheduledTaskId.make("task:legacy-linked");
+
+    const seedLegacy = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE bots (id TEXT PRIMARY KEY, handle TEXT NOT NULL, payload_json TEXT NOT NULL, archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`;
+      yield* sql`CREATE TABLE bot_inbox_items (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, thread_id TEXT NOT NULL, runtime_request_id TEXT, run_id TEXT, handoff_id TEXT, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT)`;
+      yield* sql`CREATE TABLE bot_handoffs (id TEXT PRIMARY KEY, from_bot_id TEXT NOT NULL, to_bot_id TEXT NOT NULL, source_thread_id TEXT NOT NULL, target_thread_id TEXT, status TEXT NOT NULL, depth INTEGER NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT)`;
+      yield* sql`CREATE TABLE bot_router_cursor (key TEXT PRIMARY KEY, last_sequence INTEGER NOT NULL, updated_at TEXT NOT NULL)`;
+      yield* sql`CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY, managed_by_bot_id TEXT)`;
+      yield* sql`INSERT INTO bots VALUES (${legacyBot.id}, ${legacyBot.handle}, ${JSON.stringify(legacyBot)}, null, ${legacyBot.createdAt}, ${legacyBot.updatedAt})`;
+      yield* sql`INSERT INTO bot_router_cursor VALUES ('router', 42, ${at})`;
+      yield* sql`INSERT INTO scheduled_tasks VALUES (${linkedTaskId}, ${legacyBot.id})`;
+    });
+    yield* seedLegacy.pipe(Effect.provide(NodeSqliteClient.layer({ filename: legacyDbPath })));
+
+    const botsDbPath = path.join(directory, "bots.sqlite");
+    yield* Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      assert.deepEqual(yield* store.getBot(legacyBot.id), legacyBot);
+      assert.equal(yield* store.getRouterCursor("router"), 42);
+      assert.deepEqual(
+        (yield* store.listScheduleBotLinks()).map((link) => [link.scheduledTaskId, link.botId]),
+        [[linkedTaskId, legacyBot.id]],
+      );
+    }).pipe(
+      Effect.provide(
+        BotStore.layer.pipe(
+          Layer.provideMerge(
+            BotDatabase.layer({ filename: botsDbPath, legacyStateDbPath: legacyDbPath }),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

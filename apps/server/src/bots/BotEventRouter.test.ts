@@ -1,6 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import {
   type BotRecord,
@@ -25,7 +24,6 @@ import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import BotsMigration from "../persistence/Migrations/120_Bots.ts";
 import * as BotEventRouter from "./BotEventRouter.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotStore from "./BotStore.ts";
@@ -146,10 +144,8 @@ const withRouter = <A, E, R>(
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-router-" });
     const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-    const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
-    const storeLayer = BotStore.layer.pipe(
-      Layer.provideMerge(Layer.effectDiscard(BotsMigration)),
-      Layer.provideMerge(database),
+    const storeLayer = BotStore.layerTest(path.join(directory, "bots.sqlite")).pipe(
+      Layer.provide(platform),
     );
     const threads = new Map((input.threads ?? []).map((record) => [record.id, record]));
     const projectionLayer = Layer.mock(ProjectionStore.ProjectionStoreV2)({
