@@ -4,6 +4,7 @@ import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it, vi } from "@effect/vitest";
 import {
+  BotId,
   CommandId,
   ProjectId,
   ProviderInstanceId,
@@ -348,6 +349,53 @@ it.effect(
         }),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("persists managedByBotId through SQL save and reload", () =>
+  Effect.gen(function* () {
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const sql = yield* SqlClient.SqlClient;
+      const managedByBotId = BotId.make("bot:test");
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:managed-by-bot"),
+        title: "Managed bot task",
+        prompt: "Run bot task",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadId: null,
+        managedByBotId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      assert.equal(task.managedByBotId, managedByBotId);
+      const rows = yield* sql<{ readonly managed_by_bot_id: string | null }>`
+        SELECT managed_by_bot_id FROM scheduled_tasks WHERE task_id = ${task.id}
+      `;
+      assert.equal(rows[0]?.managed_by_bot_id, managedByBotId);
+      const reloaded = (yield* service.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(reloaded?.managedByBotId, managedByBotId);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>

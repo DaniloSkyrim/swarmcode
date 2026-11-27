@@ -1,0 +1,209 @@
+import { expect, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { afterEach, vi } from "vite-plus/test";
+
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as BotConnectedAppsService from "./BotConnectedAppsService.ts";
+
+afterEach(() => vi.unstubAllEnvs());
+
+const CONNECTOR_ENV_VARS = [
+  "GMAIL_MCP_URL",
+  "GMAIL_MCP_COMMAND",
+  "SLACK_MCP_URL",
+  "SLACK_MCP_COMMAND",
+  "GITHUB_MCP_URL",
+  "GITHUB_MCP_COMMAND",
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "NOTION_MCP_URL",
+  "NOTION_MCP_COMMAND",
+  "LINEAR_MCP_URL",
+  "LINEAR_MCP_COMMAND",
+  "LINEAR_API_KEY",
+  "GOOGLE_CALENDAR_MCP_URL",
+  "GOOGLE_CALENDAR_MCP_COMMAND",
+  "COMPOSIO_MCP_URL",
+  "COMPOSIO_API_KEY",
+  "COMPOSIO_CONSUMER_API_KEY",
+] as const;
+
+const clearConnectorEnvironment = () => {
+  for (const name of CONNECTOR_ENV_VARS) vi.stubEnv(name, "");
+};
+
+const layerForSettings = (settings: ServerSettings) =>
+  BotConnectedAppsService.layer.pipe(
+    Layer.provide(
+      Layer.mock(ServerSettingsService.ServerSettingsService)({
+        getSettings: Effect.succeed(settings),
+      }),
+    ),
+  );
+
+it.effect("lists the built-in app connector catalog with safe default statuses", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+    const catalog = yield* service.listCatalog();
+
+    expect(catalog.map((entry) => entry.id).slice(0, 7)).toEqual([
+      "gmail",
+      "slack",
+      "github",
+      "notion",
+      "linear",
+      "google_calendar",
+      "composio",
+    ]);
+    expect(catalog.find((entry) => entry.id === "gmail")).toMatchObject({
+      name: "Gmail",
+      authKind: "composio",
+      status: "needs_config",
+      defaultScope: "read",
+    });
+    expect(catalog.find((entry) => entry.id === "github")).toMatchObject({
+      authKind: "builtin",
+      status: "available",
+    });
+    expect(catalog.find((entry) => entry.id === "composio")).toMatchObject({
+      authKind: "composio",
+      status: "needs_config",
+    });
+    expect(catalog.find((entry) => entry.id === "gmail")?.setup).toMatchObject({
+      appId: "gmail",
+      authKind: "composio",
+      settingsPath: "mcpServers.composio",
+      mcpServer: {
+        transport: "streamable-http",
+        url: "https://connect.composio.dev/mcp",
+      },
+    });
+    expect(JSON.stringify(catalog)).not.toContain("x-consumer-api-key: ");
+  }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
+);
+
+const DISCOVERED_MCP_SETTINGS = {
+  ...DEFAULT_SERVER_SETTINGS,
+  mcpServers: {
+    gmail: { url: "https://mcp.example.test/gmail?token=secret-token" },
+    "custom-tool": {
+      name: "Custom Tool",
+      command: "custom-mcp",
+      description: "Custom workspace tools.",
+    },
+    "disabled-tool": { command: "disabled-mcp", enabled: false },
+  },
+  providerInstances: {
+    customProvider: {
+      driver: "custom",
+      config: {
+        mcpApps: {
+          custom_tool: { command: "other-custom-mcp" },
+          "another-tool": { url: "https://mcp.example.test/another" },
+        },
+      },
+    },
+  },
+} as unknown as ServerSettings;
+
+it.effect("merges discovered MCP servers without duplicates or endpoint disclosure", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+    const catalog = yield* service.listCatalog();
+
+    const ids = catalog.map((entry) => entry.id);
+    expect(ids.filter((id) => id === "gmail")).toHaveLength(1);
+    expect(ids.filter((id) => id === "custom-tool")).toHaveLength(1);
+    expect(ids).toContain("another-tool");
+    expect(catalog.find((entry) => entry.id === "gmail")?.status).toBe("connected");
+    expect(catalog.find((entry) => entry.id === "custom-tool")).toMatchObject({
+      name: "Custom Tool",
+      authKind: "mcp",
+      status: "connected",
+      defaultScope: "read",
+    });
+    expect(catalog.find((entry) => entry.id === "disabled-tool")?.status).toBe("needs_config");
+    expect(JSON.stringify(catalog)).not.toContain("secret-token");
+  }).pipe(Effect.provide(layerForSettings(DISCOVERED_MCP_SETTINGS))),
+);
+
+it.effect("denies every connected app by default", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+    const resolution = yield* service.resolveForBot([]);
+
+    expect(resolution.apps).toEqual([]);
+    expect(resolution.unknownAppIds).toEqual([]);
+    expect(resolution.inactiveAppIds).toEqual([]);
+    expect(resolution.promptInstructions).toContain("deny-by-default");
+    expect(resolution.promptInstructions).toContain("No connected apps are granted");
+  }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
+);
+
+it.effect("generates read and write scope instructions with an outbound confirmation guard", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    vi.stubEnv("GMAIL_MCP_URL", "https://mcp.example.test/gmail");
+    vi.stubEnv("SLACK_MCP_URL", "https://mcp.example.test/slack");
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+    const resolution = yield* service.resolveForBot(["slack", "gmail", "missing-app"], {
+      slack: "write",
+    });
+
+    expect(resolution.apps.map((app) => [app.id, app.scope])).toEqual([
+      ["slack", "write"],
+      ["gmail", "read"],
+    ]);
+    expect(resolution.unknownAppIds).toEqual(["missing-app"]);
+    expect(resolution.inactiveAppIds).toEqual([]);
+    expect(resolution.promptInstructions).toContain("slack");
+    expect(resolution.promptInstructions).toContain("externally visible or outbound action");
+    expect(resolution.promptInstructions).toContain("read-only: read/search/list only");
+    expect(resolution.promptInstructions).not.toContain("missing-app");
+  }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
+);
+
+it.effect("ignores unknown app ids without failing resolution", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+    const resolution = yield* service.resolveForBot(["unknown", "also-unknown"]);
+
+    expect(resolution.apps).toEqual([]);
+    expect(resolution.unknownAppIds).toEqual(["unknown", "also-unknown"]);
+    expect(resolution.promptInstructions).toContain("No connected apps are granted");
+  }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
+);
+
+it.effect("returns composio setup metadata without secrets and null for unknown apps", () =>
+  Effect.gen(function* () {
+    clearConnectorEnvironment();
+    const service = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+    const recipe = yield* service.getSetupRecipe("composio");
+    const unknown = yield* service.getSetupRecipe("unknown-app");
+
+    expect(recipe).toMatchObject({
+      appId: "composio",
+      authKind: "composio",
+      settingsPath: "mcpServers.composio",
+      mcpServer: {
+        transport: "streamable-http",
+        url: "https://connect.composio.dev/mcp",
+        headers: [{ name: "x-consumer-api-key", valueFromEnvVar: "COMPOSIO_CONSUMER_API_KEY" }],
+      },
+    });
+    expect(JSON.stringify(recipe)).not.toContain("secret-token");
+    expect(unknown).toBeNull();
+  }).pipe(Effect.provide(layerForSettings(DEFAULT_SERVER_SETTINGS))),
+);

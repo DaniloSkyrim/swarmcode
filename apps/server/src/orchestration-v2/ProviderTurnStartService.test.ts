@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
+  BotId,
   CheckpointScopeId,
   CommandId,
   ContextHandoffId,
@@ -30,6 +31,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
+  type BotRecord,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
@@ -67,6 +69,9 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as BotMemoryService from "../bots/BotMemoryService.ts";
+import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -515,6 +520,12 @@ function makeLocalCommandHarness(input: {
     /** Puts the running turn on an attempt a steering restart superseded. */
     readonly supersededTurn?: boolean;
   };
+  readonly bot?: {
+    readonly id: BotId;
+    readonly memoryContext: string;
+    readonly connectedAppInstructions: string;
+    readonly mainThread?: boolean;
+  };
   /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
    * the provider, or an earlier run that delivered it. `nativeForkFrom` plans a native fork of the
@@ -544,6 +555,28 @@ function makeLocalCommandHarness(input: {
   const oldProviderThreadId = ProviderThreadId.make("existing-native-provider-thread");
   const oldInstanceId = ProviderInstanceId.make("antigravity-personal");
   const newInstanceId = ProviderInstanceId.make("codex-personal");
+  const botRecord: BotRecord | undefined =
+    input.bot === undefined
+      ? undefined
+      : {
+          id: input.bot.id,
+          name: "Relay Bot",
+          handle: "relay-bot",
+          rolePrompt: "Coordinate relay work.",
+          identityHash: "0".repeat(64),
+          avatar: { kind: "emoji", value: "🤖", color: "blue" },
+          preferredModelSelection: null,
+          defaultRuntimeMode: null,
+          assignedProjectIds: [],
+          skillNames: [],
+          connectedAppIds: ["github"],
+          browserProfileId: null,
+          mainThreadId: input.bot.mainThread === true ? threadId : null,
+          memoryRoot: "/tmp/relay-bot-memory",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          archivedAt: null,
+        };
   const checkpointScopeId = CheckpointScopeId.make("scope-native-account-command");
   const messageId = MessageId.make("message-native-account-command");
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
@@ -605,6 +638,9 @@ function makeLocalCommandHarness(input: {
       projectId: ProjectId.make("project-native-account-command"),
       runtimeMode: "full-access",
       interactionMode: "default",
+      ...(input.bot === undefined || input.bot.mainThread === true
+        ? {}
+        : { managedByBotId: input.bot.id }),
       branch: input.worktreePath === undefined ? null : "feature/restore",
       worktreePath: input.worktreePath ?? null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
@@ -1401,6 +1437,23 @@ function makeLocalCommandHarness(input: {
               createWorktree,
             })
           : Layer.succeed(GitWorkflow.GitWorkflowService, input.gitWorkflow),
+        Layer.succeed(BotService.BotService, {
+          get: ({ id }: { readonly id: BotId }) =>
+            Effect.succeed(botRecord?.id === id ? botRecord : null),
+          list: () => Effect.succeed(botRecord === undefined ? [] : [botRecord]),
+        } as unknown as BotService.BotService["Service"]),
+        Layer.succeed(BotMemoryService.BotMemoryService, {
+          buildBotPromptContext: () => Effect.succeed(input.bot?.memoryContext ?? ""),
+        } as unknown as BotMemoryService.BotMemoryService["Service"]),
+        Layer.succeed(BotConnectedAppsService.BotConnectedAppsService, {
+          resolveForBot: () =>
+            Effect.succeed({
+              apps: [],
+              unknownAppIds: [],
+              inactiveAppIds: [],
+              promptInstructions: input.bot?.connectedAppInstructions ?? "",
+            }),
+        } as unknown as BotConnectedAppsService.BotConnectedAppsService["Service"]),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
             Effect.succeedSome({
@@ -2481,6 +2534,60 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
     yield* harness.start;
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("New steering instruction");
     expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
+  }),
+);
+
+effectIt.effect("adds bot persona memory and connected-app context to the provider turn", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("bot-provider-turn");
+    const harness = makeLocalCommandHarness({
+      text: "Continue the relay work",
+      manualContinuation: true,
+      steeringRestart: true,
+      nativeResumeUnsupported: true,
+      sideChat: { contextRun: "delivered" },
+      bot: {
+        id: botId,
+        memoryContext: "## Bot identity\nRelay identity",
+        connectedAppInstructions: "## Connected apps\nUse GitHub read-only.",
+      },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].appContext).toEqual([
+      expect.objectContaining({
+        key: `bot_persona_${botId}`,
+        text: expect.stringContaining("Relay identity"),
+      }),
+    ]);
+    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain(
+      "Use GitHub read-only.",
+    );
+  }),
+);
+
+effectIt.effect("adds bot context for a bot main thread without stored thread ownership", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("bot-main-thread-provider-turn");
+    const harness = makeLocalCommandHarness({
+      text: "Continue the main bot thread",
+      manualContinuation: true,
+      steeringRestart: true,
+      nativeResumeUnsupported: true,
+      sideChat: { contextRun: "delivered" },
+      bot: {
+        id: botId,
+        memoryContext: "## Bot identity\nMain relay identity",
+        connectedAppInstructions: "",
+        mainThread: true,
+      },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]).toEqual(
+      expect.objectContaining({
+        key: `bot_persona_${botId}`,
+        text: expect.stringContaining("Main relay identity"),
+      }),
+    );
   }),
 );
 

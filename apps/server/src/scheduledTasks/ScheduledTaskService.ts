@@ -141,10 +141,10 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
   },
 ) {}
 
-class WebhookDeliverySkipped extends Schema.TaggedError<WebhookDeliverySkipped>()(
-  "WebhookDeliverySkipped",
-  { reason: Schema.String },
-) {}
+class WebhookDeliverySkipped extends Schema.TaggedError<
+  WebhookDeliverySkipped,
+  { readonly brand: unique symbol }
+>()("WebhookDeliverySkipped", { reason: Schema.String }) {}
 
 interface RateWindow {
   readonly accepted: ReadonlyArray<{ readonly at: number }>;
@@ -233,6 +233,7 @@ interface ScheduledTaskRow {
   readonly project_id: string;
   readonly thread_id: string | null;
   readonly thread_mode: string;
+  readonly managed_by_bot_id: string | null;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
   readonly runtime_mode: string;
@@ -424,6 +425,7 @@ const decodeRow = Effect.fnUntraced(
       projectId: row.project_id,
       threadId: row.thread_id,
       threadMode: row.thread_mode,
+      ...(row.managed_by_bot_id === null ? {} : { managedByBotId: row.managed_by_bot_id }),
       workspaceStrategy,
       modelSelection,
       runtimeMode: row.runtime_mode,
@@ -548,6 +550,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        managed_by_bot_id,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -590,6 +593,7 @@ export const layer = Layer.effect(
         project_id,
         thread_id,
         thread_mode,
+        managed_by_bot_id,
         workspace_strategy_json,
         model_selection_json,
         runtime_mode,
@@ -670,6 +674,7 @@ export const layer = Layer.effect(
           project_id,
           thread_id,
           thread_mode,
+          managed_by_bot_id,
           workspace_strategy_json,
           model_selection_json,
           runtime_mode,
@@ -695,6 +700,7 @@ export const layer = Layer.effect(
           ${task.projectId},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
+          ${task.managedByBotId ?? null},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
@@ -727,6 +733,7 @@ export const layer = Layer.effect(
             ELSE COALESCE(excluded.thread_id, NULLIF(scheduled_tasks.thread_id, ${unboundThreadId}))
           END,
           thread_mode = excluded.thread_mode,
+          managed_by_bot_id = excluded.managed_by_bot_id,
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
@@ -1134,6 +1141,9 @@ export const layer = Layer.effect(
                     modelSelection: active.modelSelection,
                     runtimeMode: active.runtimeMode,
                     interactionMode: active.interactionMode,
+                    ...(active.managedByBotId === undefined
+                      ? {}
+                      : { managedByBotId: active.managedByBotId }),
                     workspaceStrategy: active.workspaceStrategy,
                     initialMessage: {
                       messageId,
@@ -1610,6 +1620,11 @@ export const layer = Layer.effect(
         projectId: input.projectId,
         threadId,
         threadMode,
+        ...(input.managedByBotId === undefined
+          ? existingTask?.managedByBotId === undefined
+            ? {}
+            : { managedByBotId: existingTask.managedByBotId }
+          : { managedByBotId: input.managedByBotId }),
         workspaceStrategy,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,

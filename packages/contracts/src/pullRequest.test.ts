@@ -16,8 +16,10 @@ import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 // Clients decode the detail inside the RPC's Exit, as the JSON serialization does.
 const decodeDetailExit = Schema.decodeUnknownSync(
-  Schema.toCodecJson(Rpc.exitSchema(WsRpcGroup.requests.get(WS_METHODS.pullRequestsDetail)!)),
-);
+  Schema.toCodecJson(
+    Rpc.exitSchema(WsRpcGroup.requests.get(WS_METHODS.pullRequestsDetail)!),
+  ) as never,
+) as (value: unknown) => Exit.Exit<unknown, unknown>;
 const decodeDetail = (value: unknown): PullRequestDetail => {
   const exit = decodeDetailExit({ _tag: "Success", value });
   if (!Exit.isSuccess(exit)) throw new Error("expected a successful exit");

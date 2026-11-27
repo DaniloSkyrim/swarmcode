@@ -460,6 +460,50 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  BotConnectedAppCatalogResult,
+  BotConnectedAppSetupRecipeInput,
+  BotConnectedAppSetupRecipeResult,
+  BotCreateInput,
+  BotDeleteInput,
+  BotDeleteResult,
+  BotEnsureMainThreadInput,
+  BotEnsureMainThreadResult,
+  BotGetInput,
+  BotGetResult,
+  BotHandoffCreateInput,
+  BotHandoffListInput,
+  BotHandoffListResult,
+  BotHandoffMutationResult,
+  BotInboxDismissInput,
+  BotInboxListInput,
+  BotInboxListResult,
+  BotInboxRespondInput,
+  BotInboxRespondResult,
+  BotListInput,
+  BotListResult,
+  BotMemoryListInput,
+  BotMemoryListResult,
+  BotMemoryReadInput,
+  BotMemoryReadResult,
+  BotMemoryWriteInput,
+  BotMemoryWriteResult,
+  BotMutationResult,
+  BotOperationError,
+  BotPlaybookListInput,
+  BotPlaybookListResult,
+  BotPlaybookSaveInput,
+  BotPlaybookSaveResult,
+  BotThreadsLaunchInput,
+  BotThreadsLaunchResult,
+  BotThreadsListInput,
+  BotThreadsListResult,
+  BotUpdateInput,
+  BotWorkflowStartInput,
+  BotWorkflowStartResult,
+  BotWorkflowStopInput,
+  BotWorkflowStopResult,
+} from "./bots.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -653,6 +697,30 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+
+  botsSubscribe: "bots.subscribe",
+  botsList: "bots.list",
+  botsGet: "bots.get",
+  botsCreate: "bots.create",
+  botsUpdate: "bots.update",
+  botsDelete: "bots.delete",
+  botsEnsureMainThread: "bots.ensureMainThread",
+  botsInboxList: "bots.inbox.list",
+  botsInboxRespond: "bots.inbox.respond",
+  botsInboxDismiss: "bots.inbox.dismiss",
+  botsThreadsList: "bots.threads.list",
+  botsThreadsLaunch: "bots.threads.launch",
+  botsMemoryList: "bots.memory.list",
+  botsMemoryRead: "bots.memory.read",
+  botsMemoryWrite: "bots.memory.write",
+  botsPlaybooksList: "bots.playbooks.list",
+  botsPlaybooksSave: "bots.playbooks.save",
+  botsHandoffsList: "bots.handoffs.list",
+  botsHandoffsCreate: "bots.handoffs.create",
+  botsConnectedAppsCatalog: "bots.connectedApps.catalog",
+  botsConnectedAppsSetupRecipe: "bots.connectedApps.setupRecipe",
+  botsWorkflowStart: "bots.workflowStart",
+  botsWorkflowStop: "bots.workflowStop",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2403,6 +2471,147 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const BotRpcError = Schema.Union([BotOperationError, EnvironmentAuthorizationError]);
+
+const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
+  payload: BotListInput,
+  success: BotListResult,
+  error: BotRpcError,
+  stream: true,
+});
+
+const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
+  payload: BotListInput,
+  success: BotListResult,
+  error: BotRpcError,
+});
+
+const WsBotsGetRpc = Rpc.make(WS_METHODS.botsGet, {
+  payload: BotGetInput,
+  success: BotGetResult,
+  error: BotRpcError,
+});
+
+const WsBotsCreateRpc = Rpc.make(WS_METHODS.botsCreate, {
+  payload: BotCreateInput,
+  success: BotMutationResult,
+  error: BotRpcError,
+});
+
+const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
+  payload: BotUpdateInput,
+  success: BotMutationResult,
+  error: BotRpcError,
+});
+
+const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
+  payload: BotDeleteInput,
+  success: BotDeleteResult,
+  error: BotRpcError,
+});
+
+const WsBotsEnsureMainThreadRpc = Rpc.make(WS_METHODS.botsEnsureMainThread, {
+  payload: BotEnsureMainThreadInput,
+  success: BotEnsureMainThreadResult,
+  error: BotRpcError,
+});
+
+const WsBotsInboxListRpc = Rpc.make(WS_METHODS.botsInboxList, {
+  payload: BotInboxListInput,
+  success: BotInboxListResult,
+  error: BotRpcError,
+});
+
+const WsBotsInboxRespondRpc = Rpc.make(WS_METHODS.botsInboxRespond, {
+  payload: BotInboxRespondInput,
+  success: BotInboxRespondResult,
+  error: BotRpcError,
+});
+
+const WsBotsInboxDismissRpc = Rpc.make(WS_METHODS.botsInboxDismiss, {
+  payload: BotInboxDismissInput,
+  success: BotInboxRespondResult,
+  error: BotRpcError,
+});
+
+const WsBotsThreadsListRpc = Rpc.make(WS_METHODS.botsThreadsList, {
+  payload: BotThreadsListInput,
+  success: BotThreadsListResult,
+  error: BotRpcError,
+});
+
+const WsBotsThreadsLaunchRpc = Rpc.make(WS_METHODS.botsThreadsLaunch, {
+  payload: BotThreadsLaunchInput,
+  success: BotThreadsLaunchResult,
+  error: BotRpcError,
+});
+
+const WsBotsMemoryListRpc = Rpc.make(WS_METHODS.botsMemoryList, {
+  payload: BotMemoryListInput,
+  success: BotMemoryListResult,
+  error: BotRpcError,
+});
+
+const WsBotsMemoryReadRpc = Rpc.make(WS_METHODS.botsMemoryRead, {
+  payload: BotMemoryReadInput,
+  success: BotMemoryReadResult,
+  error: BotRpcError,
+});
+
+const WsBotsMemoryWriteRpc = Rpc.make(WS_METHODS.botsMemoryWrite, {
+  payload: BotMemoryWriteInput,
+  success: BotMemoryWriteResult,
+  error: BotRpcError,
+});
+
+const WsBotsPlaybooksListRpc = Rpc.make(WS_METHODS.botsPlaybooksList, {
+  payload: BotPlaybookListInput,
+  success: BotPlaybookListResult,
+  error: BotRpcError,
+});
+
+const WsBotsPlaybooksSaveRpc = Rpc.make(WS_METHODS.botsPlaybooksSave, {
+  payload: BotPlaybookSaveInput,
+  success: BotPlaybookSaveResult,
+  error: BotRpcError,
+});
+
+const WsBotsHandoffsListRpc = Rpc.make(WS_METHODS.botsHandoffsList, {
+  payload: BotHandoffListInput,
+  success: BotHandoffListResult,
+  error: BotRpcError,
+});
+
+const WsBotsHandoffsCreateRpc = Rpc.make(WS_METHODS.botsHandoffsCreate, {
+  payload: BotHandoffCreateInput,
+  success: BotHandoffMutationResult,
+  error: BotRpcError,
+});
+
+const WsBotsConnectedAppsCatalogRpc = Rpc.make(WS_METHODS.botsConnectedAppsCatalog, {
+  payload: Schema.Struct({}),
+  success: BotConnectedAppCatalogResult,
+  error: BotRpcError,
+});
+
+const WsBotsConnectedAppsSetupRecipeRpc = Rpc.make(WS_METHODS.botsConnectedAppsSetupRecipe, {
+  payload: BotConnectedAppSetupRecipeInput,
+  success: BotConnectedAppSetupRecipeResult,
+  error: BotRpcError,
+});
+
+const WsBotsWorkflowStartRpc = Rpc.make(WS_METHODS.botsWorkflowStart, {
+  payload: BotWorkflowStartInput,
+  success: BotWorkflowStartResult,
+  error: BotRpcError,
+});
+
+const WsBotsWorkflowStopRpc = Rpc.make(WS_METHODS.botsWorkflowStop, {
+  payload: BotWorkflowStopInput,
+  success: BotWorkflowStopResult,
+  error: BotRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2589,6 +2798,29 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsBotsSubscribeRpc,
+  WsBotsListRpc,
+  WsBotsGetRpc,
+  WsBotsCreateRpc,
+  WsBotsUpdateRpc,
+  WsBotsDeleteRpc,
+  WsBotsEnsureMainThreadRpc,
+  WsBotsInboxListRpc,
+  WsBotsInboxRespondRpc,
+  WsBotsInboxDismissRpc,
+  WsBotsThreadsListRpc,
+  WsBotsThreadsLaunchRpc,
+  WsBotsMemoryListRpc,
+  WsBotsMemoryReadRpc,
+  WsBotsMemoryWriteRpc,
+  WsBotsPlaybooksListRpc,
+  WsBotsPlaybooksSaveRpc,
+  WsBotsHandoffsListRpc,
+  WsBotsHandoffsCreateRpc,
+  WsBotsConnectedAppsCatalogRpc,
+  WsBotsConnectedAppsSetupRecipeRpc,
+  WsBotsWorkflowStartRpc,
+  WsBotsWorkflowStopRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

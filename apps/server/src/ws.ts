@@ -134,7 +134,16 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotMemoryService from "./bots/BotMemoryService.ts";
+import * as BotHandoffService from "./bots/BotHandoffService.ts";
+import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
+import * as BotEventRouter from "./bots/BotEventRouter.ts";
+import * as BotStore from "./bots/BotStore.ts";
+import { makeBotsRpcHandlers } from "./ws/botsRpcHandlers.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -159,7 +168,10 @@ import {
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
-import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
+import {
+  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  ProjectionStoreV2,
+} from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
@@ -746,6 +758,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
+  "bots",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -1597,6 +1610,15 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const bots = yield* BotService.BotService;
+      const botMemory = yield* BotMemoryService.BotMemoryService;
+      const botHandoffs = yield* BotHandoffService.BotHandoffService;
+      const botConnectedApps = yield* BotConnectedAppsService.BotConnectedAppsService;
+      const botEventRouter = yield* BotEventRouter.BotEventRouter;
+      const botStore = yield* BotStore.BotStore;
+      const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const mcpProviderSessions = yield* McpProviderSessions.McpProviderSessions;
+      const projections = yield* ProjectionStoreV2;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
@@ -2040,7 +2062,26 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      const botsRpcHandlers = makeBotsRpcHandlers({
+        bots,
+        botMemory,
+        botHandoffs,
+        botConnectedApps,
+        botEventRouter,
+        botStore,
+        projections,
+        threadLaunch,
+        threadManagement,
+        managedFolders,
+        serverSettings,
+        serverEnvironment,
+        previewAutomation,
+        mcpProviderSessions,
+        newCommandId: serverCommandId("bot"),
+      });
+
       const handlers = ServerWsRpcGroup.of({
+        ...botsRpcHandlers,
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -2276,6 +2317,9 @@ export const layerWsRpc = (
                           modelSelection: input.modelSelection,
                           runtimeMode: input.runtimeMode,
                           interactionMode: input.interactionMode,
+                          ...(input.managedByBotId === undefined
+                            ? {}
+                            : { managedByBotId: input.managedByBotId }),
                           workspaceStrategy: input.workspaceStrategy,
                           ...(input.initialMessage === undefined
                             ? {}

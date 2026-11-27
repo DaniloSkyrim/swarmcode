@@ -47,6 +47,9 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as BotMemoryService from "../bots/BotMemoryService.ts";
+import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -95,20 +98,23 @@ import {
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
 
-export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
-  "ProviderTurnStartError",
-  {
-    runId: RunId,
-    cause: Schema.optional(Schema.Defect()),
-    attemptId: Schema.optional(RunAttemptId),
-    rootNodeId: Schema.optional(NodeId),
-  },
-) {}
+export class ProviderTurnStartError extends Schema.TaggedError<
+  ProviderTurnStartError,
+  { readonly brand: unique symbol }
+>()("ProviderTurnStartError", {
+  runId: RunId,
+  cause: Schema.optional(Schema.Defect()),
+  attemptId: Schema.optional(RunAttemptId),
+  rootNodeId: Schema.optional(NodeId),
+}) {}
 
-class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScriptFailedError>()(
-  "WorktreeSetupScriptFailedError",
-  { worktreePath: Schema.String, exitCode: Schema.NullOr(Schema.Number) },
-) {
+class WorktreeSetupScriptFailedError extends Schema.TaggedError<
+  WorktreeSetupScriptFailedError,
+  { readonly brand: unique symbol }
+>()("WorktreeSetupScriptFailedError", {
+  worktreePath: Schema.String,
+  exitCode: Schema.NullOr(Schema.Number),
+}) {
   override get message(): string {
     return `Setup script exited with ${this.exitCode ?? "no exit code"} in '${this.worktreePath}'.`;
   }
@@ -326,12 +332,12 @@ const nativeSessionMissesKeptTurns = (
 };
 
 /** Missing execution records cannot be repaired by retrying a start. */
-export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<ProviderTurnStartRunStateMissingError>()(
-  "ProviderTurnStartRunStateMissingError",
-  {
-    runId: RunId,
-  },
-) {}
+export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<
+  ProviderTurnStartRunStateMissingError,
+  { readonly brand: unique symbol }
+>()("ProviderTurnStartRunStateMissingError", {
+  runId: RunId,
+}) {}
 
 export const isProviderTurnStartRunStateMissingError = Schema.is(
   ProviderTurnStartRunStateMissingError,
@@ -413,6 +419,11 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const botServices = yield* Effect.all({
+      bots: Effect.serviceOption(BotService.BotService),
+      memory: Effect.serviceOption(BotMemoryService.BotMemoryService),
+      connectedApps: Effect.serviceOption(BotConnectedAppsService.BotConnectedAppsService),
+    });
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -500,6 +511,94 @@ export const layer: Layer.Layer<
             ),
       };
     };
+
+    const mergeAppContext = (
+      appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
+      additions: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
+    ): ProviderAdapter.ProviderAdapterV2TurnInput["appContext"] => {
+      const merged = [...(appContext ?? []), ...(additions ?? [])];
+      return merged.length === 0 ? undefined : merged;
+    };
+
+    const botPromptContext = Effect.fnUntraced(function* (
+      thread: OrchestrationV2ThreadProjection["thread"],
+    ) {
+      const bots = Option.getOrUndefined(botServices.bots);
+      const memory = Option.getOrUndefined(botServices.memory);
+      const connectedApps = Option.getOrUndefined(botServices.connectedApps);
+      if (bots === undefined || memory === undefined || connectedApps === undefined) return [];
+      const bot =
+        thread.managedByBotId !== undefined
+          ? yield* bots.get({ id: thread.managedByBotId }).pipe(Effect.orElseSucceed(() => null))
+          : ((yield* bots.list().pipe(Effect.orElseSucceed(() => [] as const))).find(
+              (candidate) => candidate.mainThreadId === thread.id && candidate.archivedAt === null,
+            ) ?? null);
+      if (bot === null || bot.archivedAt !== null) return [];
+      const memoryContext = yield* memory.buildBotPromptContext(bot).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not build bot memory prompt context", {
+            botId: bot.id,
+            threadId: thread.id,
+            error,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      const connected = yield* connectedApps.resolveForBot(bot.connectedAppIds).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not resolve bot connected apps", {
+            botId: bot.id,
+            threadId: thread.id,
+            error,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      if (memoryContext === null && connected === null) return [];
+      const text = [
+        `<bot_persona name=${quoteJsonString(bot.name)} handle=${quoteJsonString(bot.handle)}>`,
+        `You are running as the bot ${bot.name} (@${bot.handle}). Stay in this persona unless the user explicitly changes it.`,
+        ...(memoryContext === null ? [] : [memoryContext]),
+        ...(connected === null ? [] : [connected.promptInstructions]),
+        "</bot_persona>",
+      ].join("\n\n");
+      return [{ key: `bot_persona_${bot.id}`, text, updatedAt: bot.updatedAt }];
+    });
+
+    const withBotPromptContext = <
+      Input extends {
+        readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+      },
+    >(
+      thread: OrchestrationV2ThreadProjection["thread"],
+      input: Input,
+      start: (input: Input) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>,
+    ) =>
+      botPromptContext(thread).pipe(
+        Effect.flatMap((additions) =>
+          additions.length === 0
+            ? start(input)
+            : start({ ...input, appContext: mergeAppContext(input.appContext, additions) }),
+        ),
+      );
+
+    const makeBotContextSession = (
+      session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      thread: OrchestrationV2ThreadProjection["thread"],
+    ): ProviderAdapter.ProviderAdapterV2SessionRuntime => ({
+      ...session,
+      startTurn: (input) => withBotPromptContext(thread, input, session.startTurn),
+      ...(session.resumeTurn === undefined
+        ? {}
+        : {
+            resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+              withBotPromptContext(thread, input, session.resumeTurn!),
+          }),
+      ...(session.compactThread === undefined
+        ? {}
+        : {
+            compactThread: (input: Parameters<typeof session.startTurn>[0]) =>
+              withBotPromptContext(thread, input, session.compactThread!),
+          }),
+    });
 
     const makeDeliverySession = (
       session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
@@ -2487,7 +2586,7 @@ export const layer: Layer.Layer<
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
-        session: deliverySession,
+        session: makeBotContextSession(deliverySession, projection.thread),
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,
@@ -2675,3 +2774,4 @@ export const layer: Layer.Layer<
     });
   }),
 );
+const quoteJsonString = (value: string): string => JSON.stringify(value);

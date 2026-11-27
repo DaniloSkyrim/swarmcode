@@ -1,0 +1,413 @@
+import {
+  BOT_HANDLE_PATTERN,
+  type BotCreateInput,
+  type BotDeleteInput,
+  type BotGetInput,
+  type BotId,
+  type BotInboxItem,
+  type BotListInput,
+  type BotRecord,
+  type BotSetMainThreadInput,
+  type BotSummary,
+  type BotUpdateInput,
+  BotId as BotIdSchema,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../config.ts";
+import * as BotMemoryService from "./BotMemoryService.ts";
+import * as BotStore from "./BotStore.ts";
+
+export class BotServiceError extends Schema.TaggedError<
+  BotServiceError,
+  { readonly brand: unique symbol }
+>()("BotServiceError", {
+  operation: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "A bot operation failed.";
+  }
+}
+
+export class BotNotFoundError extends Schema.TaggedError<
+  BotNotFoundError,
+  { readonly brand: unique symbol }
+>()("BotNotFoundError", {
+  botId: Schema.String,
+}) {
+  override get message(): string {
+    return "That bot no longer exists.";
+  }
+}
+
+export class BotHandleTakenError extends Schema.TaggedError<
+  BotHandleTakenError,
+  { readonly brand: unique symbol }
+>()("BotHandleTakenError", { handle: Schema.String }) {
+  override get message(): string {
+    return "That bot handle is already in use.";
+  }
+}
+
+export class BotHandleInvalidError extends Schema.TaggedError<
+  BotHandleInvalidError,
+  { readonly brand: unique symbol }
+>()("BotHandleInvalidError", { handle: Schema.String }) {
+  override get message(): string {
+    return "Bot handles use lowercase letters, numbers, hyphens and underscores, and start with a letter or number.";
+  }
+}
+
+type BotServiceFailure =
+  | BotServiceError
+  | BotNotFoundError
+  | BotHandleTakenError
+  | BotHandleInvalidError;
+
+/** Slug-normalizes a display name or handle without making it unique. */
+function normalizeBotHandle(value: string): string {
+  const normalized = value
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9-_]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .replace(/[-_]+$/, "")
+    .slice(0, 32)
+    .replace(/[-_]+$/, "");
+  return BOT_HANDLE_PATTERN.test(normalized) ? normalized : "";
+}
+
+const serviceError = (operation: string) => (cause: unknown) =>
+  new BotServiceError({ operation, cause });
+
+const monogramFor = (name: string) => {
+  const letters = name
+    .match(/[\p{L}\p{N}]/gu)
+    ?.slice(0, 2)
+    .join("")
+    .toUpperCase();
+  return letters === undefined || letters === "" ? "B" : letters;
+};
+
+const liveActivity = (pending: ReadonlyArray<BotInboxItem>): BotSummary["activity"] => {
+  if (pending.some((item) => item.kind === "run_failed")) return "error";
+  if (pending.some((item) => item.kind === "permission_approval")) return "needs_approval";
+  if (pending.some((item) => item.kind === "user_question")) return "needs_input";
+  return pending.length > 0 ? "working" : "idle";
+};
+
+export class BotService extends Context.Service<
+  BotService,
+  {
+    readonly create: (input: BotCreateInput) => Effect.Effect<BotRecord, BotServiceFailure>;
+    readonly update: (input: BotUpdateInput) => Effect.Effect<BotRecord, BotServiceFailure>;
+    readonly get: (input: BotGetInput) => Effect.Effect<BotRecord | null, BotServiceError>;
+    readonly getSummary: (input: BotGetInput) => Effect.Effect<BotSummary | null, BotServiceError>;
+    readonly list: (
+      input?: BotListInput,
+    ) => Effect.Effect<ReadonlyArray<BotRecord>, BotServiceError>;
+    readonly listSummaries: (
+      input?: BotListInput,
+    ) => Effect.Effect<ReadonlyArray<BotSummary>, BotServiceError>;
+    readonly archive: (
+      id: BotId,
+      archived?: boolean,
+    ) => Effect.Effect<BotRecord, BotServiceFailure>;
+    readonly delete: (input: BotDeleteInput) => Effect.Effect<boolean, BotServiceError>;
+    readonly setMainThreadId: (
+      input: BotSetMainThreadInput,
+    ) => Effect.Effect<BotRecord, BotServiceFailure>;
+    /** The live summaries now and after every bot write, with subscription ordered before the read. */
+    readonly streamBotUpdates: (
+      input?: BotListInput,
+    ) => Stream.Stream<ReadonlyArray<BotSummary>, BotServiceError>;
+  }
+>()("t3/bots/BotService") {}
+
+const make = Effect.gen(function* () {
+  const store = yield* BotStore.BotStore;
+  const memory = yield* BotMemoryService.BotMemoryService;
+  const config = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
+  const changes = yield* PubSub.sliding<void>(1);
+
+  const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+  const sha256 = (content: string) =>
+    digest
+      .digest(Digest.sha256, new TextEncoder().encode(content))
+      .pipe(Effect.map(Hex.encode), Effect.mapError(serviceError("hash")));
+  const publish = PubSub.publish(changes, undefined);
+
+  const requireValidHandle = (handle: string, original: string) =>
+    BOT_HANDLE_PATTERN.test(handle)
+      ? Effect.succeed(handle)
+      : Effect.fail(new BotHandleInvalidError({ handle: original }));
+
+  const uniqueHandle = Effect.fnUntraced(function* (
+    base: string,
+    input: { readonly explicit: boolean; readonly excludingId?: BotId | undefined },
+  ) {
+    for (let suffix = 1; suffix < 1000; suffix += 1) {
+      const suffixText = suffix === 1 ? "" : `-${suffix}`;
+      const candidate = `${base.slice(0, 32 - suffixText.length)}${suffixText}`.replace(
+        /[-_]+$/,
+        "",
+      );
+      if (!BOT_HANDLE_PATTERN.test(candidate)) {
+        return yield* new BotHandleInvalidError({ handle: base });
+      }
+      const existing = yield* store
+        .getBotByHandle(candidate)
+        .pipe(Effect.mapError(serviceError("bots.lookupHandle")));
+      if (existing === null || existing.id === input.excludingId) return candidate;
+      if (input.explicit) return yield* new BotHandleTakenError({ handle: candidate });
+    }
+    return yield* new BotHandleTakenError({ handle: base });
+  });
+
+  const summarize = Effect.fnUntraced(function* (bot: BotRecord) {
+    const pending = yield* store
+      .listInboxItems({ botId: bot.id, status: "pending" })
+      .pipe(Effect.mapError(serviceError("bots.listInbox")));
+    const identityDrift = yield* memory
+      .identityDrift(bot)
+      .pipe(Effect.mapError(serviceError("bots.identityDrift")));
+    return {
+      ...bot,
+      activity: liveActivity(pending),
+      pendingApprovalsCount: pending.filter((item) => item.kind === "permission_approval").length,
+      pendingQuestionsCount: pending.filter((item) => item.kind === "user_question").length,
+      activeThreadsCount: new Set(pending.map((item) => item.threadId)).size,
+      unreadCount: pending.length,
+      identityDrift,
+    } satisfies BotSummary;
+  });
+
+  const listSummaries: BotService["Service"]["listSummaries"] = Effect.fn(
+    "BotService.listSummaries",
+  )(function* (input) {
+    const bots = yield* store
+      .listBots({ includeArchived: input?.includeArchived === true })
+      .pipe(Effect.mapError(serviceError("bots.list")));
+    return yield* Effect.forEach(bots, summarize);
+  });
+
+  const syncAndPublish = Effect.fnUntraced(function* (bot: BotRecord) {
+    yield* memory.syncIdentity(bot).pipe(Effect.mapError(serviceError("bots.syncIdentity")));
+    yield* publish;
+    return bot;
+  });
+
+  return BotService.of({
+    create: Effect.fn("BotService.create")(function* (input) {
+      const uuid = yield* random.uuidV4().pipe(Effect.mapError(serviceError("bots.createId")));
+      const id = BotIdSchema.make(uuid);
+      const baseHandle = normalizeBotHandle(input.handle ?? input.name);
+      if (baseHandle === "") {
+        return yield* new BotHandleInvalidError({ handle: input.handle ?? input.name });
+      }
+      yield* requireValidHandle(baseHandle, input.handle ?? input.name);
+      const handle = yield* uniqueHandle(baseHandle, { explicit: input.handle !== undefined });
+      const rolePrompt = input.rolePrompt ?? "";
+      const identityHash = yield* sha256(rolePrompt);
+      const at = yield* nowIso;
+      const bot: BotRecord = {
+        id,
+        name: input.name,
+        handle,
+        ...(input.title == null ? {} : { title: input.title }),
+        ...(input.description == null ? {} : { description: input.description }),
+        rolePrompt,
+        identityHash,
+        avatar: input.avatar ?? {
+          kind: "monogram",
+          value: monogramFor(input.name),
+          color: "blue",
+        },
+        preferredModelSelection: input.preferredModelSelection ?? null,
+        defaultRuntimeMode: input.defaultRuntimeMode ?? null,
+        assignedProjectIds: input.assignedProjectIds ?? [],
+        skillNames: input.skillNames ?? [],
+        connectedAppIds: input.connectedAppIds ?? [],
+        browserProfileId: input.browserProfileId ?? null,
+        mainThreadId: input.mainThreadId ?? null,
+        memoryRoot: path.join(config.stateDir, "bots", id),
+        createdAt: at,
+        updatedAt: at,
+        archivedAt: null,
+      };
+      yield* store.createBot(bot).pipe(Effect.mapError(serviceError("bots.create")));
+      yield* memory
+        .writeFile(bot, { relativePath: "MEMORY.md", content: "", expectedSha256: null })
+        .pipe(Effect.mapError(serviceError("bots.createMemory")));
+      return yield* syncAndPublish(bot);
+    }),
+
+    update: Effect.fn("BotService.update")(function* (input) {
+      const existing = yield* store
+        .getBot(input.id)
+        .pipe(Effect.mapError(serviceError("bots.get")));
+      if (existing === null) return yield* new BotNotFoundError({ botId: input.id });
+      const at = yield* nowIso;
+      const handleSource = input.handle;
+      const handle =
+        handleSource === undefined
+          ? existing.handle
+          : yield* uniqueHandle(
+              yield* requireValidHandle(normalizeBotHandle(handleSource), handleSource),
+              {
+                explicit: true,
+                excludingId: input.id,
+              },
+            );
+      const rolePrompt = input.rolePrompt ?? existing.rolePrompt;
+      const title = input.title === undefined ? existing.title : (input.title ?? undefined);
+      const description =
+        input.description === undefined ? existing.description : (input.description ?? undefined);
+      const archivedAt =
+        input.archived === undefined
+          ? existing.archivedAt
+          : input.archived
+            ? (existing.archivedAt ?? at)
+            : null;
+      if (input.archived === false) {
+        const conflicting = yield* store
+          .getBotByHandle(handle)
+          .pipe(Effect.mapError(serviceError("bots.lookupHandle")));
+        if (conflicting !== null && conflicting.id !== input.id) {
+          return yield* new BotHandleTakenError({ handle });
+        }
+      }
+      const { title: _existingTitle, description: _existingDescription, ...base } = existing;
+      const bot: BotRecord = {
+        ...base,
+        name: input.name ?? existing.name,
+        handle,
+        ...(title === undefined ? {} : { title }),
+        ...(description === undefined ? {} : { description }),
+        rolePrompt,
+        identityHash:
+          rolePrompt === existing.rolePrompt ? existing.identityHash : yield* sha256(rolePrompt),
+        avatar: input.avatar ?? existing.avatar,
+        preferredModelSelection:
+          input.preferredModelSelection === undefined
+            ? existing.preferredModelSelection
+            : input.preferredModelSelection,
+        defaultRuntimeMode:
+          input.defaultRuntimeMode === undefined
+            ? existing.defaultRuntimeMode
+            : input.defaultRuntimeMode,
+        assignedProjectIds: input.assignedProjectIds ?? existing.assignedProjectIds,
+        skillNames: input.skillNames ?? existing.skillNames,
+        connectedAppIds: input.connectedAppIds ?? existing.connectedAppIds,
+        browserProfileId:
+          input.browserProfileId === undefined ? existing.browserProfileId : input.browserProfileId,
+        mainThreadId: input.mainThreadId === undefined ? existing.mainThreadId : input.mainThreadId,
+        updatedAt: at,
+        archivedAt,
+      };
+      const updated = yield* store
+        .updateBot(bot)
+        .pipe(Effect.mapError(serviceError("bots.update")));
+      if (!updated) return yield* new BotNotFoundError({ botId: input.id });
+      return yield* syncAndPublish(bot);
+    }),
+
+    get: Effect.fn("BotService.get")(function* (input) {
+      return yield* store.getBot(input.id).pipe(Effect.mapError(serviceError("bots.get")));
+    }),
+
+    getSummary: Effect.fn("BotService.getSummary")(function* (input) {
+      const bot = yield* store.getBot(input.id).pipe(Effect.mapError(serviceError("bots.get")));
+      return bot === null ? null : yield* summarize(bot);
+    }),
+
+    list: Effect.fn("BotService.list")(function* (input) {
+      return yield* store
+        .listBots({ includeArchived: input?.includeArchived === true })
+        .pipe(Effect.mapError(serviceError("bots.list")));
+    }),
+
+    listSummaries,
+
+    archive: Effect.fn("BotService.archive")(function* (id, archived = true) {
+      const existing = yield* store.getBot(id).pipe(Effect.mapError(serviceError("bots.get")));
+      if (existing === null) return yield* new BotNotFoundError({ botId: id });
+      if (!archived) {
+        const conflicting = yield* store
+          .getBotByHandle(existing.handle)
+          .pipe(Effect.mapError(serviceError("bots.lookupHandle")));
+        if (conflicting !== null && conflicting.id !== id) {
+          return yield* new BotHandleTakenError({ handle: existing.handle });
+        }
+      }
+      const at = yield* nowIso;
+      const bot: BotRecord = {
+        ...existing,
+        updatedAt: at,
+        archivedAt: archived ? (existing.archivedAt ?? at) : null,
+      };
+      const updated = yield* store
+        .updateBot(bot)
+        .pipe(Effect.mapError(serviceError("bots.update")));
+      if (!updated) return yield* new BotNotFoundError({ botId: id });
+      yield* publish;
+      return bot;
+    }),
+
+    delete: Effect.fn("BotService.delete")(function* (input) {
+      const deleted = yield* store
+        .deleteBot(input.id)
+        .pipe(Effect.mapError(serviceError("bots.delete")));
+      if (deleted) yield* publish;
+      return deleted;
+    }),
+
+    setMainThreadId: Effect.fn("BotService.setMainThreadId")(function* (input) {
+      const existing = yield* store
+        .getBot(input.id)
+        .pipe(Effect.mapError(serviceError("bots.get")));
+      if (existing === null) return yield* new BotNotFoundError({ botId: input.id });
+      const bot: BotRecord = {
+        ...existing,
+        mainThreadId: input.threadId,
+        updatedAt: yield* nowIso,
+      };
+      const updated = yield* store
+        .updateBot(bot)
+        .pipe(Effect.mapError(serviceError("bots.update")));
+      if (!updated) return yield* new BotNotFoundError({ botId: input.id });
+      yield* publish;
+      return bot;
+    }),
+
+    streamBotUpdates: (input) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(changes);
+          return Stream.concat(
+            Stream.fromEffect(listSummaries(input)),
+            Stream.fromSubscription(subscription).pipe(
+              Stream.mapEffect(() => listSummaries(input)),
+            ),
+          );
+        }),
+      ),
+  });
+});
+
+export const layer = Layer.effect(BotService, make);

@@ -4,6 +4,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  type BotId,
   type ChatAttachment,
   type MessageId,
   type ModelSelection,
@@ -113,6 +114,7 @@ export interface ThreadLaunchInput {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly managedByBotId?: BotId;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -156,82 +158,82 @@ export interface ThreadLaunchResult {
   readonly sequence?: number;
 }
 
-export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
-  "ThreadLaunchError",
-  {
-    operation: Schema.Literals([
-      "resolve-project",
-      "read-receipt",
-      "generate-metadata",
-      "provision-worktree",
-      "run-setup-script",
-      "create-thread",
-      "update-thread",
-      "dispatch-message",
-      "release-run",
-      "fail-run",
-    ]),
-    commandId: CommandId,
-    projectId: ProjectId,
-    threadId: Schema.optional(ThreadId),
-    cause: Schema.Defect(),
-  },
-) {
+export class ThreadLaunchError extends Schema.TaggedError<
+  ThreadLaunchError,
+  { readonly brand: unique symbol }
+>()("ThreadLaunchError", {
+  operation: Schema.Literals([
+    "resolve-project",
+    "read-receipt",
+    "generate-metadata",
+    "provision-worktree",
+    "run-setup-script",
+    "create-thread",
+    "update-thread",
+    "dispatch-message",
+    "release-run",
+    "fail-run",
+  ]),
+  commandId: CommandId,
+  projectId: ProjectId,
+  threadId: Schema.optional(ThreadId),
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Thread launch ${this.commandId} failed during ${this.operation}.`;
   }
 }
 
-export class ThreadLaunchBaseRefError extends Schema.TaggedError<ThreadLaunchBaseRefError>()(
-  "ThreadLaunchBaseRefError",
-  {
-    projectId: ProjectId,
-    projectTitle: Schema.String,
-    workspaceRoot: Schema.String,
-    baseRef: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class ThreadLaunchBaseRefError extends Schema.TaggedError<
+  ThreadLaunchBaseRefError,
+  { readonly brand: unique symbol }
+>()("ThreadLaunchBaseRefError", {
+  projectId: ProjectId,
+  projectTitle: Schema.String,
+  workspaceRoot: Schema.String,
+  baseRef: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Base ref "${this.baseRef}" does not resolve to a commit in project "${this.projectTitle}" (${this.workspaceRoot}).`;
   }
 }
 
-export class ThreadLaunchBranchExistsError extends Schema.TaggedError<ThreadLaunchBranchExistsError>()(
-  "ThreadLaunchBranchExistsError",
-  {
-    projectId: ProjectId,
-    projectTitle: Schema.String,
-    branch: Schema.String,
-  },
-) {
+export class ThreadLaunchBranchExistsError extends Schema.TaggedError<
+  ThreadLaunchBranchExistsError,
+  { readonly brand: unique symbol }
+>()("ThreadLaunchBranchExistsError", {
+  projectId: ProjectId,
+  projectTitle: Schema.String,
+  branch: Schema.String,
+}) {
   override get message(): string {
     return `Branch "${this.branch}" already exists in project "${this.projectTitle}".`;
   }
 }
 
-export class ThreadLaunchBranchConflictError extends Schema.TaggedError<ThreadLaunchBranchConflictError>()(
-  "ThreadLaunchBranchConflictError",
-  {
-    projectId: ProjectId,
-    projectTitle: Schema.String,
-    branch: Schema.String,
-    conflictingBranch: Schema.String,
-  },
-) {
+export class ThreadLaunchBranchConflictError extends Schema.TaggedError<
+  ThreadLaunchBranchConflictError,
+  { readonly brand: unique symbol }
+>()("ThreadLaunchBranchConflictError", {
+  projectId: ProjectId,
+  projectTitle: Schema.String,
+  branch: Schema.String,
+  conflictingBranch: Schema.String,
+}) {
   override get message(): string {
     return `Branch "${this.branch}" cannot be created in project "${this.projectTitle}": branch "${this.conflictingBranch}" exists.`;
   }
 }
 
-export class ThreadLaunchNotRepositoryError extends Schema.TaggedError<ThreadLaunchNotRepositoryError>()(
-  "ThreadLaunchNotRepositoryError",
-  {
-    projectId: ProjectId,
-    projectTitle: Schema.String,
-    workspaceRoot: Schema.String,
-  },
-) {
+export class ThreadLaunchNotRepositoryError extends Schema.TaggedError<
+  ThreadLaunchNotRepositoryError,
+  { readonly brand: unique symbol }
+>()("ThreadLaunchNotRepositoryError", {
+  projectId: ProjectId,
+  projectTitle: Schema.String,
+  workspaceRoot: Schema.String,
+}) {
   override get message(): string {
     return `Project "${this.projectTitle}" (${this.workspaceRoot}) is not a Git repository.`;
   }
@@ -1576,6 +1578,9 @@ const make = Effect.gen(function* () {
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,
                 interactionMode: input.interactionMode,
+                ...(input.managedByBotId === undefined
+                  ? {}
+                  : { managedByBotId: input.managedByBotId }),
                 branch: initialBranch,
                 worktreePath: initialWorktreePath,
                 ...(input.importedNativeThread === undefined

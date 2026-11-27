@@ -26,7 +26,9 @@ const runServerCommand = Effect.fnUntraced(function* (
   },
 ) {
   // Before config resolution, which claims a port and creates directories.
-  const { runServer } = yield* Effect.promise(() => import("../server.ts"));
+  const { runServer } = (yield* Effect.promise(() => import("../server.ts"))) as unknown as {
+    readonly runServer: Effect.Effect<void, never, ServerConfig.ServerConfig>;
+  };
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });

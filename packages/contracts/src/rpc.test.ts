@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
+import { CLIENT_GUARDED_RPC_SCOPES } from "./clientRpcPermissions.ts";
 
 describe("WebSocket RPC contracts", () => {
   it("only accepts asset and upload URLs on their own server routes", () => {
@@ -68,6 +69,18 @@ describe("WebSocket RPC contracts", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("registers every bots method and its explicit client permission", () => {
+    const methods = Object.values(WS_METHODS).filter((method) => method.startsWith("bots."));
+    expect(methods.length).toBeGreaterThan(0);
+    for (const method of methods) {
+      expect(WsRpcGroup.requests.has(method), method).toBe(true);
+      expect(
+        CLIENT_GUARDED_RPC_SCOPES[method as keyof typeof CLIENT_GUARDED_RPC_SCOPES],
+        method,
+      ).toBeDefined();
+    }
   });
 
   it("lets the server pick a new worktree's folder", () => {

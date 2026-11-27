@@ -1,0 +1,381 @@
+import { type BotRecord, MessageId, OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
+import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
+import * as BotService from "../../../bots/BotService.ts";
+import * as BotStore from "../../../bots/BotStore.ts";
+import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import { resolveRuntimeMode } from "../../delegatedTaskModes.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { newCommandId, unavailable } from "../../threadAccess.ts";
+import { BotsToolkit } from "./tools.ts";
+
+const botMemoryReadPath = (relativePath: string) =>
+  relativePath === "IDENTITY.md" ||
+  relativePath === "MEMORY.md" ||
+  /^topics\/[a-z0-9][a-z0-9-_]{0,63}\.md$/.test(relativePath);
+
+const botMemoryWritePath = (relativePath: string) =>
+  relativePath === "MEMORY.md" || /^topics\/[a-z0-9][a-z0-9-_]{0,63}\.md$/.test(relativePath);
+
+const invalid = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const botServiceFailure = (_error: BotService.BotServiceError) => unavailable();
+
+const memoryFailure = (
+  error:
+    | BotMemoryService.BotMemoryPathError
+    | BotMemoryService.BotMemoryConflictError
+    | BotMemoryService.BotMemoryIoError,
+) =>
+  error._tag === "BotMemoryIoError"
+    ? unavailable()
+    : new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
+
+const handoffFailure = (
+  error:
+    | BotHandoffService.BotHandoffServiceError
+    | BotHandoffService.BotHandoffNotFoundError
+    | BotHandoffService.BotHandoffTargetError
+    | BotHandoffService.BotHandoffSelfError
+    | BotHandoffService.BotHandoffCycleError
+    | BotHandoffService.BotHandoffDepthError
+    | BotHandoffService.BotHandoffStatusError,
+) =>
+  error._tag === "BotHandoffServiceError"
+    ? unavailable()
+    : new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
+
+const launchFailure = (error: { readonly _tag: string; readonly message?: string }) =>
+  error._tag === "ThreadManagementProviderInstanceDisabledError" && error.message !== undefined
+    ? invalid(error.message)
+    : unavailable();
+
+const requireBot = Effect.fn("mcp.bots.requireBot")(function* (botId: BotRecord["id"]) {
+  const bots = yield* BotService.BotService;
+  const bot = yield* bots.get({ id: botId }).pipe(Effect.mapError(botServiceFailure));
+  if (bot === null) return yield* invalid("The bot was not found.");
+  return bot;
+});
+
+const requireActiveBot = Effect.fn("mcp.bots.requireActiveBot")(function* (botId: BotRecord["id"]) {
+  const bot = yield* requireBot(botId);
+  if (bot.archivedAt !== null) return yield* invalid("An archived bot cannot start new work.");
+  return bot;
+});
+
+const botTitle = (title: string | undefined, message: string) => {
+  if (title !== undefined) return title;
+  const firstLine = message.replace(/\s+/g, " ").trim();
+  return Array.from(firstLine.length === 0 ? "Bot task" : firstLine)
+    .slice(0, 80)
+    .join("");
+};
+
+const handoffPrompt = (fromBot: BotRecord, prompt: string, summary: string | null | undefined) =>
+  [
+    `[Bot handoff from @${fromBot.handle}]`,
+    summary == null || summary.trim() === "" ? null : `Context: ${summary}`,
+    prompt,
+  ]
+    .filter((part) => part !== null)
+    .join("\n\n");
+
+export const layer = McpToolAccess.toLayer(BotsToolkit, {
+  bot_list: McpToolAccess.reads((_input) =>
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const records = yield* bots.list().pipe(Effect.mapError(botServiceFailure));
+      return {
+        bots: records.map((bot) => ({
+          id: bot.id,
+          name: bot.name,
+          handle: bot.handle,
+          ...(bot.title === undefined ? {} : { title: bot.title }),
+          assignedProjectIds: bot.assignedProjectIds,
+          browserProfileId: bot.browserProfileId,
+          preferredModelSelection: bot.preferredModelSelection,
+        })),
+      };
+    }),
+  ),
+
+  bot_spawn_thread: McpToolAccess.startsThreads(
+    (_input) => ({}),
+    (input, { runtimeMode, interactionMode, linkOrigin }) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const bot = yield* requireActiveBot(input.botId);
+        if (
+          bot.assignedProjectIds.length > 0 &&
+          !bot.assignedProjectIds.includes(input.projectId)
+        ) {
+          return yield* invalid(
+            `Project ${input.projectId} is not assigned to bot @${bot.handle}.`,
+          );
+        }
+        const modelSelection = input.modelSelection ?? bot.preferredModelSelection;
+        if (modelSelection === null) {
+          return yield* invalid(`Bot @${bot.handle} has no preferred model. Pass modelSelection.`);
+        }
+        const startedRuntimeMode =
+          bot.defaultRuntimeMode === null
+            ? runtimeMode
+            : yield* resolveRuntimeMode(runtimeMode, bot.defaultRuntimeMode);
+        const commandId = yield* newCommandId();
+        const threadId = ThreadId.make(commandId);
+        const messageId = MessageId.make(commandId);
+        const result = yield* ThreadMessageIntake.launchThread({
+          commandId,
+          threadId,
+          projectId: input.projectId,
+          title: botTitle(input.title, input.message),
+          ...(input.title === undefined ? {} : { titleRenamed: true }),
+          modelSelection,
+          runtimeMode: startedRuntimeMode,
+          interactionMode,
+          managedByBotId: bot.id,
+          workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
+          initialMessage: {
+            messageId,
+            ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
+            text: input.message,
+            attachments: [],
+          },
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(linkOrigin === undefined ? {} : { linkOrigin }),
+        }).pipe(Effect.mapError(launchFailure));
+        return {
+          threadId: result.threadId,
+          link: McpInvocationContext.threadLinkFor(
+            scope,
+            result.threadId,
+            result.projection.thread.title,
+          ),
+          projectId: result.projection.thread.projectId,
+          modelSelection: result.projection.thread.modelSelection,
+        };
+      }),
+    "stamped",
+  ),
+
+  bot_list_threads: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      yield* requireBot(input.botId);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const store = yield* BotStore.BotStore;
+      const decodeShells = yield* projections
+        .readShellSnapshot()
+        .pipe(Effect.mapError(unavailable));
+      const shells = yield* decodeShells.pipe(Effect.mapError(unavailable));
+      const inbox = yield* store
+        .listInboxItems({ botId: input.botId, status: "pending" })
+        .pipe(Effect.mapError(unavailable));
+      const counts = new Map<string, { approvals: number; questions: number }>();
+      for (const item of inbox) {
+        const count = counts.get(item.threadId) ?? { approvals: 0, questions: 0 };
+        if (item.kind === "permission_approval") count.approvals += 1;
+        if (item.kind === "user_question") count.questions += 1;
+        counts.set(item.threadId, count);
+      }
+      const threads = [...shells.threads, ...shells.archivedThreads]
+        .filter(
+          (shell) =>
+            shell.managedByBotId === input.botId &&
+            (input.includeArchived === true || shell.archivedAt === null),
+        )
+        .toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+        )
+        .map((shell) => {
+          const count = counts.get(shell.id) ?? { approvals: 0, questions: 0 };
+          return {
+            threadId: shell.id,
+            projectId: shell.projectId,
+            title: shell.title,
+            status: shell.status,
+            pendingApprovalsCount: count.approvals,
+            pendingQuestionsCount: count.questions,
+            link: McpInvocationContext.threadLinkFor(scope, shell.id, shell.title),
+          };
+        });
+      return { threads };
+    }),
+  ),
+
+  bot_handoff: McpToolAccess.startsThreads(
+    (_input) => ({}),
+    (input, { runtimeMode, interactionMode, linkOrigin }) =>
+      Effect.gen(function* () {
+        if ((input.toBotId !== undefined) === (input.toHandle !== undefined)) {
+          return yield* invalid("Exactly one of toBotId or toHandle is required.");
+        }
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const fromBot = yield* requireActiveBot(input.fromBotId);
+        const handoffs = yield* BotHandoffService.BotHandoffService;
+        const bots = yield* BotService.BotService;
+        const targetBot =
+          input.toBotId !== undefined
+            ? yield* requireActiveBot(input.toBotId)
+            : yield* bots.list().pipe(
+                Effect.mapError(botServiceFailure),
+                Effect.flatMap((records) => {
+                  const target = records.find((bot) => bot.handle === input.toHandle);
+                  return target === undefined
+                    ? invalid("The handoff target bot could not be found.")
+                    : Effect.succeed(target);
+                }),
+              );
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const sourceShell = yield* threads
+          .getThreadShell(input.sourceThreadId)
+          .pipe(Effect.mapError(unavailable));
+        if (sourceShell === null || sourceShell.deletedAt !== null) {
+          return yield* invalid("The handoff source thread was not found.");
+        }
+        const handoff = yield* handoffs
+          .create({
+            fromBotId: input.fromBotId,
+            ...(input.toBotId === undefined ? {} : { toBotId: input.toBotId }),
+            ...(input.toHandle === undefined ? {} : { toHandle: input.toHandle }),
+            sourceThreadId: input.sourceThreadId,
+            prompt: input.prompt,
+            ...(input.summary === undefined ? {} : { summary: input.summary }),
+          })
+          .pipe(Effect.mapError(handoffFailure));
+        const text = handoffPrompt(fromBot, input.prompt, input.summary);
+        const deliver = Effect.gen(function* () {
+          if (targetBot.mainThreadId !== null) {
+            const targetShell = yield* threads
+              .getThreadShell(targetBot.mainThreadId)
+              .pipe(Effect.mapError(unavailable));
+            if (targetShell !== null && targetShell.deletedAt === null) {
+              const commandId = yield* newCommandId();
+              yield* ThreadMessageIntake.sendToThread({
+                projectId: targetShell.projectId,
+                commandId,
+                threadId: targetShell.id,
+                messageId: MessageId.make(commandId),
+                ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
+                text,
+                attachments: [],
+                mode: "auto",
+                createdBy: "agent",
+                creationSource: "mcp",
+              }).pipe(Effect.mapError(launchFailure));
+              return targetShell.id;
+            }
+          }
+          const projectId = targetBot.assignedProjectIds[0] ?? sourceShell.projectId;
+          const modelSelection = targetBot.preferredModelSelection ?? sourceShell.modelSelection;
+          const startedRuntimeMode =
+            targetBot.defaultRuntimeMode === null
+              ? runtimeMode
+              : yield* resolveRuntimeMode(runtimeMode, targetBot.defaultRuntimeMode);
+          const commandId = yield* newCommandId();
+          const threadId = ThreadId.make(commandId);
+          yield* ThreadMessageIntake.launchThread({
+            commandId,
+            threadId,
+            projectId,
+            title: botTitle(undefined, input.prompt),
+            modelSelection,
+            runtimeMode: startedRuntimeMode,
+            interactionMode,
+            managedByBotId: targetBot.id,
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId: MessageId.make(commandId),
+              ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
+              text,
+              attachments: [],
+            },
+            createdBy: "agent",
+            creationSource: "mcp",
+            ...(linkOrigin === undefined ? {} : { linkOrigin }),
+          }).pipe(Effect.mapError(launchFailure));
+          return threadId;
+        });
+        const targetThreadId = yield* deliver.pipe(
+          Effect.tapError(() => handoffs.cancel(handoff.id).pipe(Effect.ignore)),
+        );
+        const started = yield* handoffs
+          .start(handoff.id, targetThreadId)
+          .pipe(Effect.mapError(handoffFailure));
+        return {
+          handoffId: handoff.id,
+          targetBotId: targetBot.id,
+          targetThreadId,
+          status: started.status,
+        };
+      }),
+    "stamped",
+  ),
+
+  bot_memory_read: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      if (!botMemoryReadPath(input.relativePath)) {
+        return yield* invalid("Read IDENTITY.md, MEMORY.md, or topics/<slug>.md.");
+      }
+      const bot = yield* requireBot(input.botId);
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const file = yield* memory
+        .readFile(bot, input.relativePath)
+        .pipe(Effect.mapError(memoryFailure));
+      return { file };
+    }),
+  ),
+
+  bot_memory_write: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      if (!botMemoryWritePath(input.relativePath)) {
+        return yield* invalid("Write MEMORY.md or topics/<slug>.md.");
+      }
+      const bot = yield* requireBot(input.botId);
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const file = yield* memory
+        .writeFile(bot, {
+          relativePath: input.relativePath,
+          content: input.content,
+          ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
+        })
+        .pipe(Effect.mapError(memoryFailure));
+      return { file };
+    }),
+  ),
+
+  bot_playbook_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const bot = yield* requireBot(input.botId);
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const playbooks = yield* memory.listPlaybooks(bot).pipe(Effect.mapError(memoryFailure));
+      return { playbooks };
+    }),
+  ),
+
+  bot_playbook_save: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      const bot = yield* requireBot(input.botId);
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const playbook = yield* memory
+        .savePlaybook(bot, {
+          slug: input.slug,
+          title: input.title,
+          ...(input.description === undefined ? {} : { description: input.description }),
+          content: input.content,
+          ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
+        })
+        .pipe(Effect.mapError(memoryFailure));
+      return { playbook };
+    }),
+  ),
+});

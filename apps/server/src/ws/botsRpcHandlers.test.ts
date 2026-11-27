@@ -1,0 +1,346 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { assert, it } from "@effect/vitest";
+import {
+  BotInboxRespondInput,
+  CommandId,
+  EnvironmentId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ServerCommand,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as BotEventRouter from "../bots/BotEventRouter.ts";
+import * as BotHandoffService from "../bots/BotHandoffService.ts";
+import * as BotMemoryService from "../bots/BotMemoryService.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as BotStore from "../bots/BotStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import BotsMigration from "../persistence/Migrations/120_Bots.ts";
+import { makeBotsRpcHandlers } from "./botsRpcHandlers.ts";
+
+const at = "2026-01-01T00:00:00.000Z";
+const occurredAt = DateTime.makeUnsafe(at);
+const projectId = ProjectId.make("project:one");
+const modelSelection = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-opus",
+} as const;
+const decodeBotInboxRespondInput = Schema.decodeUnknownSync(BotInboxRespondInput);
+
+it.effect(
+  "bot WS handlers integrate CRUD, threads, memory, playbooks, apps, inbox and workflows",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bots-ws-" });
+      const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+      const storeLayer = BotStore.layer.pipe(
+        Layer.provideMerge(Layer.effectDiscard(BotsMigration)),
+        Layer.provideMerge(database),
+      );
+      const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platform));
+      const configLayer = ServerConfig.ServerConfig.layerTest(
+        process.cwd(),
+        path.join(directory, "home"),
+      ).pipe(Layer.provideMerge(platform));
+      const serviceLayer = BotService.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
+      );
+      const handoffLayer = BotHandoffService.layer.pipe(
+        Layer.provideMerge(storeLayer),
+        Layer.provideMerge(platform),
+      );
+
+      const threads = new Map<string, unknown>();
+      const records = new Map<string, unknown>();
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const projections = {
+        findThread: (id: ThreadId) => Effect.succeed(threads.get(id) ?? null),
+        getThreadRecords: (id: ThreadId) =>
+          Effect.succeed(
+            records.get(id) ?? {
+              runtimeRequests: [],
+              turnItems: [],
+              runs: [],
+              messages: [],
+            },
+          ),
+        listActiveThreads: () => Effect.succeed([]),
+        getThreadShell: (id: ThreadId) => Effect.succeed(threads.get(`${id}:shell`) ?? null),
+      } as unknown as ProjectionStore.ProjectionStoreV2["Service"];
+      const orchestrator = {
+        dispatch: (command: OrchestrationV2ServerCommand) => {
+          dispatched.push(command);
+          return Effect.succeed({ commandId: command.commandId, storedEvents: [] });
+        },
+        streamStoredEvents: Stream.never,
+      } as unknown as Orchestrator.OrchestratorV2["Service"];
+      const routerLayer = BotEventRouter.layer.pipe(
+        Layer.provideMerge(storeLayer),
+        Layer.provideMerge(handoffLayer),
+        Layer.provideMerge(Layer.succeed(ProjectionStore.ProjectionStoreV2, projections)),
+        Layer.provideMerge(Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+      );
+
+      const use = Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        const botMemory = yield* BotMemoryService.BotMemoryService;
+        const botStore = yield* BotStore.BotStore;
+        const botHandoffs = yield* BotHandoffService.BotHandoffService;
+        const botEventRouter = yield* BotEventRouter.BotEventRouter;
+        const launched: Array<{
+          readonly managedByBotId?: unknown;
+          readonly initialMessage?: unknown;
+        }> = [];
+        const sent: Array<unknown> = [];
+        const workflowCalls: Array<{ readonly operation: string; readonly tabId?: string }> = [];
+        let nextCommand = 0;
+        const handlers = makeBotsRpcHandlers({
+          bots,
+          botMemory,
+          botHandoffs,
+          botConnectedApps: {
+            listCatalog: () =>
+              Effect.succeed([{ id: "github", name: "GitHub", status: "connected" }]),
+            resolveForBot: () => Effect.die("unused"),
+            getSetupRecipe: () => Effect.succeed(null),
+          } as never,
+          botEventRouter,
+          botStore,
+          projections,
+          threadLaunch: {
+            launch: (input: {
+              threadId?: ThreadId;
+              managedByBotId?: unknown;
+              initialMessage?: unknown;
+            }) => {
+              launched.push(input);
+              const threadId =
+                input.threadId ?? ThreadId.make(`thread:launched:${launched.length}`);
+              threads.set(`${threadId}:shell`, {
+                id: threadId,
+                projectId,
+                title: "Bot thread",
+                modelSelection,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                status: "idle",
+                deletedAt: null,
+                archivedAt: null,
+                managedByBotId: input.managedByBotId,
+                updatedAt: occurredAt,
+              });
+              return Effect.succeed({ threadId, projection: { thread: { projectId } } });
+            },
+          } as never,
+          threadManagement: {
+            sendToThread: (input: unknown) => {
+              sent.push(input);
+              return Effect.succeed({ messageId: "message:one" });
+            },
+          } as never,
+          managedFolders: {
+            ensureScratchProject: Effect.succeed({ projectId }),
+          } as never,
+          serverSettings: {
+            getSettings: Effect.succeed({ defaultModelSelection: modelSelection }),
+          } as never,
+          serverEnvironment: {
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("env:test")),
+          } as never,
+          previewAutomation: {
+            invoke: (input: { operation: string; tabId?: string }) => {
+              workflowCalls.push(input);
+              return input.operation === "workflowStart"
+                ? Effect.succeed({
+                    tabId: "tab-1",
+                    recording: true,
+                    startedAt: at,
+                    startUrl: "https://example.com",
+                  })
+                : Effect.succeed({
+                    steps: [{ type: "navigate", url: "https://example.com", at }],
+                    startedAt: at,
+                    stoppedAt: "2026-01-01T00:00:01.000Z",
+                    startUrl: "https://example.com",
+                    markdown: "# Browser workflow\n",
+                  });
+            },
+          } as never,
+          mcpProviderSessions: { read: () => Effect.succeed(null) } as never,
+          newCommandId: Effect.sync(() => CommandId.make(`bot-command:${++nextCommand}`)),
+        });
+
+        const created = yield* handlers[WS_METHODS.botsCreate]({
+          name: "Research Bot",
+          rolePrompt: "Be careful.",
+          assignedProjectIds: [projectId],
+          preferredModelSelection: modelSelection,
+        } as never);
+        const bot = created.bot;
+        assert.equal(bot.handle, "research-bot");
+        const fetched = yield* handlers[WS_METHODS.botsGet]({ id: bot.id });
+        assert.equal(fetched.bot.id, bot.id);
+        const updated = yield* handlers[WS_METHODS.botsUpdate]({ id: bot.id, title: "Researcher" });
+        assert.equal(updated.bot.title, "Researcher");
+        assert.equal((yield* handlers[WS_METHODS.botsList]({})).bots.length, 1);
+
+        const ensured = yield* handlers[WS_METHODS.botsEnsureMainThread]({ botId: bot.id });
+        assert.equal(ensured.threadId, ThreadId.make("thread:launched:1"));
+        assert.equal(launched[0]?.managedByBotId, bot.id);
+        const spawned = yield* handlers[WS_METHODS.botsThreadsLaunch]({
+          botId: bot.id,
+          projectId,
+          message: "Investigate the bug",
+        } as never);
+        assert.equal(spawned.threadId, ThreadId.make("thread:launched:2"));
+        assert.equal(launched[1]?.managedByBotId, bot.id);
+        assert.isDefined(launched[1]?.initialMessage);
+
+        const written = yield* handlers[WS_METHODS.botsMemoryWrite]({
+          botId: bot.id,
+          relativePath: "MEMORY.md",
+          content: "Remember the project facts.",
+        });
+        const read = yield* handlers[WS_METHODS.botsMemoryRead]({
+          botId: bot.id,
+          relativePath: "MEMORY.md",
+        });
+        assert.equal(read.file?.sha256, written.file.sha256);
+        assert.equal(read.file?.content, "Remember the project facts.");
+        const playbook = yield* handlers[WS_METHODS.botsPlaybooksSave]({
+          botId: bot.id,
+          slug: "weekly-review",
+          title: "Weekly review",
+          content: "1. Inspect\n2. Report",
+        });
+        assert.equal(
+          (yield* handlers[WS_METHODS.botsPlaybooksList]({ botId: bot.id })).playbooks[0]?.id,
+          playbook.playbook.id,
+        );
+        assert.equal(
+          (yield* handlers[WS_METHODS.botsConnectedAppsCatalog]({})).apps[0]?.id,
+          "github",
+        );
+
+        const shell = threads.get(`${ensured.threadId}:shell`) as Record<string, unknown>;
+        threads.set(ensured.threadId, {
+          id: ensured.threadId,
+          projectId,
+          title: "Bot thread",
+          managedByBotId: bot.id,
+          pullRequests: [],
+          updatedAt: occurredAt,
+        });
+        records.set(ensured.threadId, {
+          runtimeRequests: [],
+          turnItems: [
+            {
+              id: "turn-item:approval",
+              threadId: ensured.threadId,
+              runId: "run:one",
+              type: "approval_request",
+              requestId: "request:one",
+              status: "waiting",
+              title: "Run command",
+              prompt: "May I run tests?",
+              options: [{ decision: "accept", label: "Approve" }],
+              createdAt: occurredAt,
+              updatedAt: occurredAt,
+            },
+          ],
+          runs: [],
+          messages: [],
+        });
+        const event = {
+          id: "event:runtime",
+          type: "runtime-request.updated",
+          threadId: ensured.threadId,
+          runId: "run:one",
+          payload: {
+            id: "request:one",
+            threadId: ensured.threadId,
+            nodeId: "node:one",
+            kind: "command",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: occurredAt,
+            updatedAt: occurredAt,
+          },
+          occurredAt,
+        } as unknown as OrchestrationV2DomainEvent;
+        yield* botEventRouter.handle(event);
+        const inbox = yield* handlers[WS_METHODS.botsInboxList]({
+          botId: bot.id,
+          status: "pending",
+        });
+        assert.equal(inbox.items.length, 1);
+        const respondInput = decodeBotInboxRespondInput({
+          id: inbox.items[0]!.id,
+          botId: bot.id,
+          status: "resolved",
+          decision: "accept",
+          feedback: "Approved from the bot inbox.",
+          response: "approve",
+        });
+        assert.equal(respondInput.botId, bot.id);
+        assert.equal(respondInput.decision, "accept");
+        assert.equal(respondInput.feedback, "Approved from the bot inbox.");
+        assert.equal(respondInput.response, "approve");
+        const { botId: _omittedBotId, ...respondWithoutBotId } = respondInput;
+        const answered = yield* handlers[WS_METHODS.botsInboxRespond](respondWithoutBotId);
+        assert.equal(answered.item.status, "resolved");
+        assert.equal(dispatched.length, 1);
+        assert.equal(dispatched[0]?.type, "runtime-request.respond");
+        if (dispatched[0]?.type === "runtime-request.respond") {
+          assert.equal(dispatched[0].requestId, "request:one");
+          assert.equal(dispatched[0].decision, "accept");
+          assert.equal(dispatched[0].feedback, "Approved from the bot inbox.");
+        }
+
+        threads.set(`${ensured.threadId}:shell`, { ...shell, managedByBotId: bot.id });
+        const started = yield* handlers[WS_METHODS.botsWorkflowStart]({
+          botId: bot.id,
+          threadId: ensured.threadId,
+        });
+        assert.equal(started.tabId, "tab-1");
+        const stopped = yield* handlers[WS_METHODS.botsWorkflowStop]({
+          botId: bot.id,
+          threadId: ensured.threadId,
+          tabId: "tab-1",
+        });
+        assert.equal(stopped.markdown, "# Browser workflow\n");
+        assert.equal(stopped.steps.length, 1);
+        assert.deepEqual(
+          workflowCalls.map((call) => call.operation),
+          ["workflowStart", "workflowStop"],
+        );
+
+        const deleted = yield* handlers[WS_METHODS.botsDelete]({ id: bot.id });
+        assert.equal(deleted.id, bot.id);
+        assert.equal((yield* handlers[WS_METHODS.botsList]({})).bots.length, 0);
+      });
+
+      return yield* use.pipe(
+        Effect.provide(
+          Layer.mergeAll(serviceLayer, memoryLayer, storeLayer, handoffLayer, routerLayer),
+        ),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);

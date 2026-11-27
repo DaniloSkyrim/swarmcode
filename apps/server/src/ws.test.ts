@@ -94,6 +94,13 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotMemoryService from "./bots/BotMemoryService.ts";
+import * as BotHandoffService from "./bots/BotHandoffService.ts";
+import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
+import * as BotEventRouter from "./bots/BotEventRouter.ts";
+import * as BotStore from "./bots/BotStore.ts";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -832,6 +839,14 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(DocumentText.DocumentText)({}),
+  Layer.mock(BotService.BotService)({}),
+  Layer.mock(BotMemoryService.BotMemoryService)({}),
+  Layer.mock(BotHandoffService.BotHandoffService)({}),
+  Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({}),
+  Layer.mock(BotEventRouter.BotEventRouter)({}),
+  Layer.mock(BotStore.BotStore)({}),
+  Layer.mock(McpProviderSessions)({}),
+  Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),
@@ -876,6 +891,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ProjectService.ProjectService)({}),
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
   Layer.mock(ProjectStore.ProjectStoreV2)({}),
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
   Layer.mock(ProviderAuthService.ProviderAuthService)({}),
   Layer.mock(ProviderInstallation.ProviderInstallation)({}),
   Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),

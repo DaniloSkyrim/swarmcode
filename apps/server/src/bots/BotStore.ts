@@ -1,0 +1,422 @@
+import {
+  type BotHandoff,
+  type BotHandoffId,
+  type BotHandoffStatus,
+  type BotId,
+  type BotInboxItem,
+  type BotInboxItemId,
+  type BotInboxItemStatus,
+  type BotRecord,
+  BotHandoff as BotHandoffSchema,
+  BotInboxItem as BotInboxItemSchema,
+  BotRecord as BotRecordSchema,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+export class BotStoreError extends Schema.TaggedError<
+  BotStoreError,
+  { readonly brand: unique symbol }
+>()("BotStoreError", {
+  operation: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "A bot database operation failed.";
+  }
+}
+
+interface BotRow {
+  readonly id: string;
+  readonly handle: string;
+  readonly payload_json: string;
+  readonly archived_at: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+interface BotInboxItemRow {
+  readonly id: string;
+  readonly bot_id: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly thread_id: string;
+  readonly runtime_request_id: string | null;
+  readonly run_id: string | null;
+  readonly handoff_id: string | null;
+  readonly payload_json: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly resolved_at: string | null;
+}
+
+interface BotHandoffRow {
+  readonly id: string;
+  readonly from_bot_id: string;
+  readonly to_bot_id: string;
+  readonly source_thread_id: string;
+  readonly target_thread_id: string | null;
+  readonly status: string;
+  readonly depth: number | bigint;
+  readonly payload_json: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly completed_at: string | null;
+}
+
+export interface BotInboxListFilter {
+  readonly botId?: BotId | undefined;
+  readonly status?: BotInboxItemStatus | undefined;
+}
+
+export interface BotHandoffListFilter {
+  readonly botId?: BotId | undefined;
+  readonly activeOnly?: boolean | undefined;
+}
+
+export class BotStore extends Context.Service<
+  BotStore,
+  {
+    readonly createBot: (bot: BotRecord) => Effect.Effect<void, BotStoreError>;
+    readonly getBot: (id: BotId) => Effect.Effect<BotRecord | null, BotStoreError>;
+    readonly getBotByHandle: (handle: string) => Effect.Effect<BotRecord | null, BotStoreError>;
+    readonly listBots: (input?: {
+      readonly includeArchived?: boolean | undefined;
+    }) => Effect.Effect<ReadonlyArray<BotRecord>, BotStoreError>;
+    /** False when no row with the record's id exists. */
+    readonly updateBot: (bot: BotRecord) => Effect.Effect<boolean, BotStoreError>;
+    readonly deleteBot: (id: BotId) => Effect.Effect<boolean, BotStoreError>;
+
+    /**
+     * Writes one logical inbox item once. A runtime request id dedupes provider-originated
+     * items; without one the item id dedupes retries. An item already resolved stays resolved.
+     */
+    readonly upsertInboxItem: (item: BotInboxItem) => Effect.Effect<BotInboxItem, BotStoreError>;
+    readonly getInboxItem: (
+      id: BotInboxItemId,
+    ) => Effect.Effect<BotInboxItem | null, BotStoreError>;
+    readonly listInboxItems: (
+      filter?: BotInboxListFilter,
+    ) => Effect.Effect<ReadonlyArray<BotInboxItem>, BotStoreError>;
+    readonly updateInboxItemStatus: (
+      id: BotInboxItemId,
+      status: BotInboxItemStatus,
+    ) => Effect.Effect<BotInboxItem | null, BotStoreError>;
+
+    readonly createHandoff: (handoff: BotHandoff) => Effect.Effect<void, BotStoreError>;
+    readonly getHandoff: (id: BotHandoffId) => Effect.Effect<BotHandoff | null, BotStoreError>;
+    readonly listHandoffs: (
+      filter?: BotHandoffListFilter,
+    ) => Effect.Effect<ReadonlyArray<BotHandoff>, BotStoreError>;
+    readonly listActiveHandoffs: Effect.Effect<ReadonlyArray<BotHandoff>, BotStoreError>;
+    /** False when no row with the handoff's id exists. */
+    readonly updateHandoff: (handoff: BotHandoff) => Effect.Effect<boolean, BotStoreError>;
+
+    readonly getRouterCursor: (key: string) => Effect.Effect<number, BotStoreError>;
+    /** Advances monotonically; a stale sequence never moves the cursor backwards. */
+    readonly advanceRouterCursor: (
+      key: string,
+      lastSequence: number,
+    ) => Effect.Effect<number, BotStoreError>;
+  }
+>()("t3/bots/BotStore") {}
+
+const BotRecordJson = Schema.fromJsonString(BotRecordSchema);
+const BotInboxItemJson = Schema.fromJsonString(BotInboxItemSchema);
+const BotHandoffJson = Schema.fromJsonString(BotHandoffSchema);
+const encodeBot = Schema.encodeEffect(BotRecordJson);
+const encodeInboxItem = Schema.encodeEffect(BotInboxItemJson);
+const encodeHandoff = Schema.encodeEffect(BotHandoffJson);
+const decodeBot = Schema.decodeUnknownEffect(BotRecordJson);
+const decodeInboxItem = Schema.decodeUnknownEffect(BotInboxItemJson);
+const decodeHandoff = Schema.decodeUnknownEffect(BotHandoffJson);
+
+const storeError = (operation: string) => (cause: unknown) =>
+  new BotStoreError({ operation, cause });
+
+const activeHandoffStatuses: ReadonlyArray<BotHandoffStatus> = ["pending", "working"];
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const decodeBotRow = Effect.fnUntraced(function* (row: BotRow) {
+    return yield* decodeBot(row.payload_json).pipe(Effect.mapError(storeError("bots.decode")));
+  });
+  const decodeInboxRow = Effect.fnUntraced(function* (row: BotInboxItemRow) {
+    return yield* decodeInboxItem(row.payload_json).pipe(
+      Effect.mapError(storeError("bot_inbox_items.decode")),
+    );
+  });
+  const decodeHandoffRow = Effect.fnUntraced(function* (row: BotHandoffRow) {
+    return yield* decodeHandoff(row.payload_json).pipe(
+      Effect.mapError(storeError("bot_handoffs.decode")),
+    );
+  });
+
+  const insertInboxRow = Effect.fnUntraced(function* (item: BotInboxItem, payloadJson: string) {
+    yield* sql`
+      INSERT OR IGNORE INTO bot_inbox_items (
+        id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
+        payload_json, created_at, updated_at, resolved_at
+      ) VALUES (
+        ${item.id}, ${item.botId}, ${item.kind}, ${item.status}, ${item.threadId},
+        ${item.runtimeRequestId}, ${item.runId}, ${item.handoffId}, ${payloadJson},
+        ${item.createdAt}, ${item.updatedAt}, ${item.resolvedAt}
+      )
+    `;
+  });
+
+  const updateInboxRow = Effect.fnUntraced(function* (item: BotInboxItem, payloadJson: string) {
+    yield* sql`
+      UPDATE bot_inbox_items SET
+        bot_id = ${item.botId}, kind = ${item.kind}, status = ${item.status},
+        thread_id = ${item.threadId}, runtime_request_id = ${item.runtimeRequestId},
+        run_id = ${item.runId}, handoff_id = ${item.handoffId}, payload_json = ${payloadJson},
+        created_at = ${item.createdAt}, updated_at = ${item.updatedAt}, resolved_at = ${item.resolvedAt}
+      WHERE id = ${item.id}
+    `;
+  });
+
+  return BotStore.of({
+    createBot: Effect.fn("BotStore.createBot")(function* (bot) {
+      const payloadJson = yield* encodeBot(bot).pipe(Effect.mapError(storeError("bots.encode")));
+      yield* sql`
+        INSERT INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
+        VALUES (
+          ${bot.id}, ${bot.handle}, ${payloadJson}, ${bot.archivedAt}, ${bot.createdAt}, ${bot.updatedAt}
+        )
+      `.pipe(Effect.mapError(storeError("bots.insert")));
+    }),
+
+    getBot: Effect.fn("BotStore.getBot")(function* (id) {
+      const rows = yield* sql<BotRow>`SELECT * FROM bots WHERE id = ${id}`.pipe(
+        Effect.mapError(storeError("bots.get")),
+      );
+      const row = rows[0];
+      return row === undefined ? null : yield* decodeBotRow(row);
+    }),
+
+    getBotByHandle: Effect.fn("BotStore.getBotByHandle")(function* (handle) {
+      const rows = yield* sql<BotRow>`
+        SELECT * FROM bots WHERE handle = ${handle} AND archived_at IS NULL LIMIT 1
+      `.pipe(Effect.mapError(storeError("bots.getByHandle")));
+      const row = rows[0];
+      return row === undefined ? null : yield* decodeBotRow(row);
+    }),
+
+    listBots: Effect.fn("BotStore.listBots")(function* (input) {
+      const rows = yield* sql<BotRow>`
+        SELECT * FROM bots
+        WHERE ${sql.and(input?.includeArchived === true ? [] : [sql`archived_at IS NULL`])}
+        ORDER BY handle ASC, id ASC
+      `.pipe(Effect.mapError(storeError("bots.list")));
+      return yield* Effect.forEach(rows, decodeBotRow);
+    }),
+
+    updateBot: Effect.fn("BotStore.updateBot")(function* (bot) {
+      const payloadJson = yield* encodeBot(bot).pipe(Effect.mapError(storeError("bots.encode")));
+      const rows = yield* sql`
+        UPDATE bots SET
+          handle = ${bot.handle}, payload_json = ${payloadJson}, archived_at = ${bot.archivedAt},
+          created_at = ${bot.createdAt}, updated_at = ${bot.updatedAt}
+        WHERE id = ${bot.id}
+        RETURNING id
+      `.pipe(Effect.mapError(storeError("bots.update")));
+      return rows.length > 0;
+    }),
+
+    deleteBot: Effect.fn("BotStore.deleteBot")(function* (id) {
+      const rows = yield* sql`DELETE FROM bots WHERE id = ${id} RETURNING id`.pipe(
+        Effect.mapError(storeError("bots.delete")),
+      );
+      return rows.length > 0;
+    }),
+
+    upsertInboxItem: Effect.fn("BotStore.upsertInboxItem")(function* (item) {
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const existingRows = yield* sql<BotInboxItemRow>`
+              SELECT * FROM bot_inbox_items
+              WHERE id = ${item.id} OR (
+                ${item.runtimeRequestId !== null} AND bot_id = ${item.botId}
+                AND thread_id = ${item.threadId} AND runtime_request_id = ${item.runtimeRequestId}
+              )
+              ORDER BY created_at ASC, id ASC
+              LIMIT 1
+            `;
+            const existing = existingRows[0];
+            const merged: BotInboxItem =
+              existing === undefined
+                ? item
+                : {
+                    ...item,
+                    id: existing.id as BotInboxItem["id"],
+                    createdAt: existing.created_at,
+                    // Once a person or expiry has closed the item, a retried event does not reopen it.
+                    ...(existing.status === "pending"
+                      ? {}
+                      : {
+                          status: existing.status as BotInboxItem["status"],
+                          resolvedAt: existing.resolved_at,
+                        }),
+                  };
+            const payloadJson = yield* encodeInboxItem(merged);
+            yield* insertInboxRow(merged, payloadJson);
+            yield* updateInboxRow(merged, payloadJson);
+            return merged;
+          }),
+        )
+        .pipe(Effect.mapError(storeError("bot_inbox_items.upsert")));
+    }),
+
+    getInboxItem: Effect.fn("BotStore.getInboxItem")(function* (id) {
+      const rows = yield* sql<BotInboxItemRow>`
+        SELECT * FROM bot_inbox_items WHERE id = ${id}
+      `.pipe(Effect.mapError(storeError("bot_inbox_items.get")));
+      const row = rows[0];
+      return row === undefined ? null : yield* decodeInboxRow(row);
+    }),
+
+    listInboxItems: Effect.fn("BotStore.listInboxItems")(function* (filter) {
+      const rows = yield* sql<BotInboxItemRow>`
+        SELECT * FROM bot_inbox_items
+        WHERE ${sql.and([
+          ...(filter?.botId === undefined ? [] : [sql`bot_id = ${filter.botId}`]),
+          ...(filter?.status === undefined ? [] : [sql`status = ${filter.status}`]),
+        ])}
+        ORDER BY created_at ASC, id ASC
+      `.pipe(Effect.mapError(storeError("bot_inbox_items.list")));
+      return yield* Effect.forEach(rows, decodeInboxRow);
+    }),
+
+    updateInboxItemStatus: Effect.fn("BotStore.updateInboxItemStatus")(function* (id, status) {
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<BotInboxItemRow>`
+              SELECT * FROM bot_inbox_items WHERE id = ${id}
+            `;
+            const row = rows[0];
+            if (row === undefined) return null;
+            const current = yield* decodeInboxItem(row.payload_json);
+            const at = DateTime.formatIso(yield* DateTime.now);
+            const next: BotInboxItem = {
+              ...current,
+              status,
+              updatedAt: at,
+              resolvedAt: status === "pending" ? null : at,
+            };
+            const payloadJson = yield* encodeInboxItem(next);
+            yield* sql`
+              UPDATE bot_inbox_items
+              SET status = ${status}, payload_json = ${payloadJson}, updated_at = ${at},
+                  resolved_at = ${next.resolvedAt}
+              WHERE id = ${id}
+            `;
+            return next;
+          }),
+        )
+        .pipe(Effect.mapError(storeError("bot_inbox_items.updateStatus")));
+    }),
+
+    createHandoff: Effect.fn("BotStore.createHandoff")(function* (handoff) {
+      const payloadJson = yield* encodeHandoff(handoff).pipe(
+        Effect.mapError(storeError("bot_handoffs.encode")),
+      );
+      yield* sql`
+        INSERT INTO bot_handoffs (
+          id, from_bot_id, to_bot_id, source_thread_id, target_thread_id, status, depth,
+          payload_json, created_at, updated_at, completed_at
+        ) VALUES (
+          ${handoff.id}, ${handoff.fromBotId}, ${handoff.toBotId}, ${handoff.sourceThreadId},
+          ${handoff.targetThreadId}, ${handoff.status}, ${handoff.depth}, ${payloadJson},
+          ${handoff.createdAt}, ${handoff.updatedAt}, ${handoff.completedAt}
+        )
+      `.pipe(Effect.mapError(storeError("bot_handoffs.insert")));
+    }),
+
+    getHandoff: Effect.fn("BotStore.getHandoff")(function* (id) {
+      const rows = yield* sql<BotHandoffRow>`
+        SELECT * FROM bot_handoffs WHERE id = ${id}
+      `.pipe(Effect.mapError(storeError("bot_handoffs.get")));
+      const row = rows[0];
+      return row === undefined ? null : yield* decodeHandoffRow(row);
+    }),
+
+    listHandoffs: Effect.fn("BotStore.listHandoffs")(function* (filter) {
+      const activeOnly = filter?.activeOnly === true;
+      const rows = yield* sql<BotHandoffRow>`
+        SELECT * FROM bot_handoffs
+        WHERE ${sql.and([
+          ...(filter?.botId === undefined
+            ? []
+            : [sql`(from_bot_id = ${filter.botId} OR to_bot_id = ${filter.botId})`]),
+          ...(activeOnly ? [sql`status IN ('pending', 'working')`] : []),
+        ])}
+        ORDER BY created_at ASC, id ASC
+      `.pipe(Effect.mapError(storeError("bot_handoffs.list")));
+      return yield* Effect.forEach(rows, decodeHandoffRow);
+    }),
+
+    listActiveHandoffs: Effect.gen(function* () {
+      const rows = yield* sql<BotHandoffRow>`
+        SELECT * FROM bot_handoffs
+        WHERE ${sql.in("status", activeHandoffStatuses)}
+        ORDER BY created_at ASC, id ASC
+      `.pipe(Effect.mapError(storeError("bot_handoffs.listActive")));
+      return yield* Effect.forEach(rows, decodeHandoffRow);
+    }),
+
+    updateHandoff: Effect.fn("BotStore.updateHandoff")(function* (handoff) {
+      const payloadJson = yield* encodeHandoff(handoff).pipe(
+        Effect.mapError(storeError("bot_handoffs.encode")),
+      );
+      const rows = yield* sql`
+        UPDATE bot_handoffs SET
+          from_bot_id = ${handoff.fromBotId}, to_bot_id = ${handoff.toBotId},
+          source_thread_id = ${handoff.sourceThreadId}, target_thread_id = ${handoff.targetThreadId},
+          status = ${handoff.status}, depth = ${handoff.depth}, payload_json = ${payloadJson},
+          created_at = ${handoff.createdAt}, updated_at = ${handoff.updatedAt},
+          completed_at = ${handoff.completedAt}
+        WHERE id = ${handoff.id}
+        RETURNING id
+      `.pipe(Effect.mapError(storeError("bot_handoffs.update")));
+      return rows.length > 0;
+    }),
+
+    getRouterCursor: Effect.fn("BotStore.getRouterCursor")(function* (key) {
+      const rows = yield* sql<{ readonly last_sequence: number | bigint }>`
+        SELECT last_sequence FROM bot_router_cursor WHERE key = ${key}
+      `.pipe(Effect.mapError(storeError("bot_router_cursor.get")));
+      return Number(rows[0]?.last_sequence ?? 0);
+    }),
+
+    advanceRouterCursor: Effect.fn("BotStore.advanceRouterCursor")(function* (key, lastSequence) {
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const at = DateTime.formatIso(yield* DateTime.now);
+            yield* sql`
+              INSERT INTO bot_router_cursor (key, last_sequence, updated_at)
+              VALUES (${key}, ${lastSequence}, ${at})
+              ON CONFLICT (key) DO UPDATE SET
+                last_sequence = MAX(bot_router_cursor.last_sequence, excluded.last_sequence),
+                updated_at = excluded.updated_at
+            `;
+            const rows = yield* sql<{ readonly last_sequence: number | bigint }>`
+              SELECT last_sequence FROM bot_router_cursor WHERE key = ${key}
+            `;
+            return Number(rows[0]?.last_sequence ?? lastSequence);
+          }),
+        )
+        .pipe(Effect.mapError(storeError("bot_router_cursor.advance")));
+    }),
+  });
+});
+
+export const layer = Layer.effect(BotStore, make);

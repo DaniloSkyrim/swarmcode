@@ -3,6 +3,7 @@ import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
+import * as Effect from "effect/Effect";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -64,6 +65,12 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as BotStore from "../bots/BotStore.ts";
+import * as BotMemoryService from "../bots/BotMemoryService.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as BotHandoffService from "../bots/BotHandoffService.ts";
+import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
+import * as BotEventRouter from "../bots/BotEventRouter.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -183,6 +190,21 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   ),
 );
 
+const layerBotStoreProvided = BotStore.layer;
+const layerBotMemoryProvided = BotMemoryService.layer;
+const layerBotServiceProvided = BotService.layer.pipe(
+  Layer.provideMerge(layerBotStoreProvided),
+  Layer.provideMerge(layerBotMemoryProvided),
+);
+const layerBotHandoffServiceProvided = BotHandoffService.layer.pipe(
+  Layer.provideMerge(layerBotStoreProvided),
+);
+export const layerBotsCore = Layer.mergeAll(
+  layerBotServiceProvided,
+  layerBotHandoffServiceProvided,
+  BotConnectedAppsService.layer,
+);
+
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -199,6 +221,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerThreadWorktreeRestore,
     ),
   ),
+  Layer.provideMerge(layerBotsCore),
 );
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
@@ -434,6 +457,14 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
+const layerBotEventRouterStarted = Layer.effectDiscard(
+  BotEventRouter.BotEventRouter.pipe(Effect.flatMap((router) => router.start())),
+).pipe(
+  Layer.provideMerge(BotEventRouter.layer),
+  Layer.provideMerge(layerBotsCore),
+  Layer.provide(Layer.merge(layerOrchestratorProvided, ProjectionStore.layer)),
+);
+
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
@@ -442,6 +473,8 @@ export const layerProduction = Layer.mergeAll(
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerScheduledTaskProvided,
+  layerBotsCore,
+  layerBotEventRouterStarted,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,

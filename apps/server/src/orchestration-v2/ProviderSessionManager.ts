@@ -56,6 +56,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -170,63 +171,63 @@ const activeTurnItemStatuses: ReadonlyArray<OrchestrationV2TurnItem["status"]> =
   "waiting",
 ];
 
-export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSessionOpenError>()(
-  "ProviderSessionOpenError",
-  {
-    instanceId: ProviderInstanceId,
-    providerSessionId: ProviderSessionId,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class ProviderSessionOpenError extends Schema.TaggedError<
+  ProviderSessionOpenError,
+  { readonly brand: unique symbol }
+>()("ProviderSessionOpenError", {
+  instanceId: ProviderInstanceId,
+  providerSessionId: ProviderSessionId,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Failed to open provider instance ${this.instanceId} session ${this.providerSessionId}.`;
   }
 }
 
-export class ProviderSessionLookupError extends Schema.TaggedError<ProviderSessionLookupError>()(
-  "ProviderSessionLookupError",
-  {
-    providerSessionId: ProviderSessionId,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class ProviderSessionLookupError extends Schema.TaggedError<
+  ProviderSessionLookupError,
+  { readonly brand: unique symbol }
+>()("ProviderSessionLookupError", {
+  providerSessionId: ProviderSessionId,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Failed to look up provider session ${this.providerSessionId}.`;
   }
 }
 
-export class ProviderSessionCloseError extends Schema.TaggedError<ProviderSessionCloseError>()(
-  "ProviderSessionCloseError",
-  {
-    providerSessionId: ProviderSessionId,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class ProviderSessionCloseError extends Schema.TaggedError<
+  ProviderSessionCloseError,
+  { readonly brand: unique symbol }
+>()("ProviderSessionCloseError", {
+  providerSessionId: ProviderSessionId,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Failed to close provider session ${this.providerSessionId}.`;
   }
 }
 
-export class ProviderSessionReleaseError extends Schema.TaggedError<ProviderSessionReleaseError>()(
-  "ProviderSessionReleaseError",
-  {
-    providerSessionId: ProviderSessionId,
-    reason: ProviderSessionReleaseReason,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class ProviderSessionReleaseError extends Schema.TaggedError<
+  ProviderSessionReleaseError,
+  { readonly brand: unique symbol }
+>()("ProviderSessionReleaseError", {
+  providerSessionId: ProviderSessionId,
+  reason: ProviderSessionReleaseReason,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Failed to release provider session ${this.providerSessionId}.`;
   }
 }
 
-export class ProviderSessionActivityError extends Schema.TaggedError<ProviderSessionActivityError>()(
-  "ProviderSessionActivityError",
-  {
-    providerSessionId: ProviderSessionId,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class ProviderSessionActivityError extends Schema.TaggedError<
+  ProviderSessionActivityError,
+  { readonly brand: unique symbol }
+>()("ProviderSessionActivityError", {
+  providerSessionId: ProviderSessionId,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return `Failed to update provider session activity for ${this.providerSessionId}.`;
   }
@@ -478,6 +479,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const botStore = yield* Effect.serviceOption(BotStore.BotStore);
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -639,10 +641,22 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.orElseSucceed(() => false),
+                const threadFlags = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.map((thread) => ({
+                    subagent: thread.lineage.relationshipToParent === "subagent",
+                    botManaged: thread.managedByBotId != null,
+                  })),
+                  Effect.orElseSucceed(() => ({ subagent: false, botManaged: false })),
                 );
+                let botManaged = threadFlags.botManaged;
+                if (!botManaged && Option.isSome(botStore)) {
+                  botManaged = yield* botStore.value.listBots().pipe(
+                    Effect.map((bots) => bots.some((bot) => bot.mainThreadId === threadId)),
+                    Effect.orElseSucceed(() => false),
+                  );
+                }
+                if (botManaged) capabilities.add("bots");
+                const subagent = threadFlags.subagent;
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -664,6 +678,7 @@ export const layerWithOptions = (
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("bots") === botManaged &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
