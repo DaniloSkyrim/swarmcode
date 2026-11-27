@@ -88,6 +88,7 @@ import {
   type BotHandoffSubmitInput,
 } from "./BotHandoffDialog";
 import { BotInboxStrip, type BotInboxResolutionInput } from "./BotInboxStrip";
+import { BotMentionBar } from "./BotMentionBar";
 import {
   BotWorkspaceRightPanel,
   type BotManagedThread,
@@ -162,6 +163,9 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   });
   const [editorOpen, setEditorOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffInitialTargetId, setHandoffInitialTargetId] = useState<BotRecord["id"] | null>(
+    null,
+  );
   const [handoffDialogVersion, setHandoffDialogVersion] = useState(0);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [recording, setRecording] = useState<BotShowMeRecordingState>({ status: "idle" });
@@ -308,6 +312,11 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
   };
   const handoffTargets = botHandoffTargetBots(bots, bot.id);
+  const openHandoff = (targetBotId: BotRecord["id"] | null = null) => {
+    setHandoffInitialTargetId(targetBotId);
+    setHandoffDialogVersion((version) => version + 1);
+    setHandoffOpen(true);
+  };
   const openIntegrationsSettings = () => {
     void navigate({ to: "/settings/browser" });
   };
@@ -505,10 +514,7 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
             </div>
             <Button
               disabled={handoffTargets.length === 0}
-              onClick={() => {
-                setHandoffDialogVersion((version) => version + 1);
-                setHandoffOpen(true);
-              }}
+              onClick={() => openHandoff()}
               size="sm"
               variant="outline"
             >
@@ -573,6 +579,11 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
               </div>
             )}
             <div className="shrink-0 border-t border-border bg-background">
+              <BotMentionBar
+                bots={bots}
+                onSelectBot={(targetBotId) => openHandoff(targetBotId)}
+                sourceBotId={bot.id}
+              />
               <BotInboxStrip
                 items={inboxItems}
                 onOpenThread={(item) => openThread(item.threadId)}
@@ -657,6 +668,7 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
         ) : null}
       </div>
       <BotHandoffDialog
+        initialTargetBotId={handoffInitialTargetId}
         key={handoffDialogVersion}
         onClose={() => setHandoffOpen(false)}
         onSubmit={submitHandoff}

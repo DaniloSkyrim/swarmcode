@@ -1,7 +1,7 @@
 import type { BotId, BotSummary, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArrowRightLeft, Check } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type Ref } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -32,6 +32,7 @@ export interface BotHandoffDialogProps {
   readonly open: boolean;
   readonly sourceBot: BotSummary;
   readonly targetBots: readonly BotSummary[];
+  readonly initialTargetBotId?: BotId | null | undefined;
   readonly sourceThreadId: ThreadId | null;
   readonly onClose: () => void;
   readonly onSubmit: (input: BotHandoffSubmitInput) => Promise<void>;
@@ -55,16 +56,32 @@ export function filterBotHandoffTargets(
   );
 }
 
+export function botHandoffInitialTargetId(
+  targetBots: readonly BotSummary[],
+  initialTargetBotId: BotId | null | undefined,
+): BotId | null {
+  if (initialTargetBotId != null && targetBots.some((bot) => bot.id === initialTargetBotId)) {
+    return initialTargetBotId;
+  }
+  return targetBots[0]?.id ?? null;
+}
+
 export function BotHandoffDialogContent({
   sourceBot,
   targetBots,
+  initialTargetBotId,
   sourceThreadId,
   onClose,
   onSubmit,
-}: Omit<BotHandoffDialogProps, "open">) {
+  promptRef,
+}: Omit<BotHandoffDialogProps, "open"> & {
+  readonly promptRef?: Ref<HTMLTextAreaElement>;
+}) {
   const gt = useGT();
   const [query, setQuery] = useState("");
-  const [selectedTargetId, setSelectedTargetId] = useState<BotId | null>(targetBots[0]?.id ?? null);
+  const [selectedTargetId, setSelectedTargetId] = useState<BotId | null>(() =>
+    botHandoffInitialTargetId(targetBots, initialTargetBotId),
+  );
   const [prompt, setPrompt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,6 +205,7 @@ export function BotHandoffDialogContent({
               <T>Task for the target bot</T>
             </Label>
             <Textarea
+              ref={promptRef}
               aria-describedby="bot-handoff-target-help"
               disabled={submitting}
               id="bot-handoff-prompt"
@@ -226,6 +244,7 @@ export function BotHandoffDialogContent({
 }
 
 export function BotHandoffDialog(props: BotHandoffDialogProps) {
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   return (
     <Dialog
       onOpenChange={(nextOpen) => {
@@ -233,10 +252,15 @@ export function BotHandoffDialog(props: BotHandoffDialogProps) {
       }}
       open={props.open}
     >
-      <DialogPopup className="w-full sm:max-w-xl">
+      <DialogPopup
+        className="w-full sm:max-w-xl"
+        {...(props.initialTargetBotId == null ? {} : { initialFocus: promptRef })}
+      >
         <BotHandoffDialogContent
+          initialTargetBotId={props.initialTargetBotId}
           onClose={props.onClose}
           onSubmit={props.onSubmit}
+          promptRef={promptRef}
           sourceBot={props.sourceBot}
           sourceThreadId={props.sourceThreadId}
           targetBots={props.targetBots}

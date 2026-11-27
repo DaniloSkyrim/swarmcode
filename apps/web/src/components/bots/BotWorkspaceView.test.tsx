@@ -21,9 +21,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { Dialog } from "../ui/dialog";
 import {
   BotHandoffDialogContent,
+  botHandoffInitialTargetId,
   botHandoffTargetBots,
   filterBotHandoffTargets,
 } from "./BotHandoffDialog";
+import { BotMentionBar } from "./BotMentionBar";
 import {
   botPreferredModelOptions,
   botSchedulesForBot,
@@ -177,6 +179,47 @@ describe("botPreferredModelOptions", () => {
   });
 });
 
+describe("BotMentionBar", () => {
+  it("renders up to six active target chips and overflow for the rest", () => {
+    const targets = Array.from({ length: 7 }, (_, index) => ({
+      ...targetBot,
+      id: BotId.make(`bot:target-${index}`),
+      name: `Target ${index}`,
+      handle: `target-${index}`,
+      ...(index === 0 ? { title: "QA lead" } : {}),
+    }));
+    const archivedTarget = {
+      ...targetBot,
+      id: BotId.make("bot:archived-target"),
+      handle: "archived-target",
+      archivedAt: at,
+    };
+
+    const html = renderToStaticMarkup(
+      <BotMentionBar
+        bots={[bot, archivedTarget, ...targets]}
+        onSelectBot={vi.fn()}
+        sourceBotId={bot.id}
+      />,
+    );
+
+    expect(html).toContain("Handoff to");
+    expect(html).toContain("@target-0");
+    expect(html).toContain("@target-5");
+    expect(html).not.toContain("@target-6");
+    expect(html).not.toContain("@archived-target");
+    expect(html).toContain("+1");
+  });
+
+  it("renders nothing when there is no other active bot", () => {
+    expect(
+      renderToStaticMarkup(
+        <BotMentionBar bots={[bot]} onSelectBot={vi.fn()} sourceBotId={bot.id} />,
+      ),
+    ).toBe("");
+  });
+});
+
 describe("BotHandoffDialog", () => {
   it("offers only other active bots and searches their identity fields", () => {
     const archivedTarget: BotSummary = {
@@ -216,6 +259,37 @@ describe("BotHandoffDialog", () => {
     expect(html).toContain("@grace will receive this task and report back to this bot");
     expect(html).toContain("Task for the target bot");
     expect(html).toContain("Send handoff");
+  });
+
+  it("uses a valid pre-selected target and falls back when it is unavailable", () => {
+    expect(botHandoffInitialTargetId([targetBot], targetBot.id)).toBe(targetBot.id);
+    expect(botHandoffInitialTargetId([targetBot], BotId.make("bot:missing"))).toBe(targetBot.id);
+    expect(botHandoffInitialTargetId([], targetBot.id)).toBeNull();
+  });
+
+  it("marks the pre-selected target bot as selected", () => {
+    const sentinelBot: BotSummary = {
+      ...targetBot,
+      id: BotId.make("bot:sentinel"),
+      name: "Sentinel",
+      handle: "sentinel",
+    };
+    const html = renderToStaticMarkup(
+      <Dialog open>
+        <BotHandoffDialogContent
+          initialTargetBotId={sentinelBot.id}
+          onClose={vi.fn()}
+          onSubmit={vi.fn(async () => {})}
+          sourceBot={bot}
+          sourceThreadId={threadId}
+          targetBots={[targetBot, sentinelBot]}
+        />
+      </Dialog>,
+    );
+
+    expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+    expect(html.indexOf('aria-selected="true"')).toBeLessThan(html.indexOf("@sentinel"));
+    expect(html.indexOf('aria-selected="true"')).toBeGreaterThan(html.indexOf("@grace"));
   });
 
   it("explains when the main thread is not ready for a handoff", () => {
