@@ -2940,25 +2940,33 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
-        CFBundleDocumentTypes: [
-          {
-            CFBundleTypeName: "Web page",
-            CFBundleTypeRole: "Viewer",
-            LSHandlerRank: "Alternate",
-            LSItemContentTypes: ["public.html", "public.xhtml"],
-          },
-        ],
+        ...(flavor === "bots"
+          ? {}
+          : {
+              CFBundleDocumentTypes: [
+                {
+                  CFBundleTypeName: "Web page",
+                  CFBundleTypeRole: "Viewer",
+                  LSHandlerRank: "Alternate",
+                  LSItemContentTypes: ["public.html", "public.xhtml"],
+                },
+              ],
+            }),
       },
       protocols: [
         {
           name: flavorIdentity.protocolName,
           schemes: [...flavorIdentity.protocolSchemes],
         },
-        {
-          name: "Web site URL",
-          schemes: ["http", "https"],
-          role: "Viewer",
-        },
+        ...(flavor === "bots"
+          ? []
+          : [
+              {
+                name: "Web site URL",
+                schemes: ["http", "https"],
+                role: "Viewer",
+              },
+            ]),
       ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
       ...(macPasskeySigning

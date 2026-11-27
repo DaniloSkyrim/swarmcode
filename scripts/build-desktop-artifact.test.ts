@@ -584,17 +584,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(bots.appId, "com.rohit3a.t3bots");
       assert.equal(bots.artifactName, "T3-Bots-${version}-${arch}.${ext}");
       assert.isNull(bots.publish);
-      assert.deepStrictEqual(
-        (bots.mac as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
-        ["t3bots"],
+      assert.deepStrictEqual((bots.mac as { protocols: unknown[] }).protocols, [
+        { name: "T3 Bots", schemes: ["t3bots"] },
+      ]);
+      assert.notProperty(
+        (bots.mac as { extendInfo: Record<string, unknown> }).extendInfo,
+        "CFBundleDocumentTypes",
       );
 
       assert.equal(standard.productName, "T3 Code (Beta)");
       assert.equal(standard.appId, "com.t3tools.t3code");
       assert.equal(standard.artifactName, "T3-Code-${version}-${arch}.${ext}");
-      assert.deepStrictEqual(
-        (standard.mac as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
-        ["t3code", "t3code-dev"],
+      assert.deepStrictEqual((standard.mac as { protocols: unknown[] }).protocols, [
+        { name: "T3 Code", schemes: ["t3code", "t3code-dev"] },
+        { name: "Web site URL", schemes: ["http", "https"], role: "Viewer" },
+      ]);
+      assert.property(
+        (standard.mac as { extendInfo: Record<string, unknown> }).extendInfo,
+        "CFBundleDocumentTypes",
       );
     }).pipe(
       Effect.provide(
