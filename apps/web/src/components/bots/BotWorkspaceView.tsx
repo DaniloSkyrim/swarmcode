@@ -20,7 +20,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
-import { PanelRightClose, PanelRightOpen, Pencil, Trash2 } from "lucide-react";
+import { ArrowRightLeft, PanelRightClose, PanelRightOpen, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import ChatView from "~/components/ChatView";
@@ -59,6 +59,7 @@ import {
   botPlaybooksAtom,
   botsListAtom,
   useBotsSupported,
+  useCreateBotHandoff,
   useCreateBrowserProfileForBot,
   useDeleteBot,
   useDeleteBotScheduledTask,
@@ -81,6 +82,11 @@ import { deriveProviderEntriesByEnvironment } from "~/providerInstances";
 
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotEditorDialog } from "./BotEditorDialog";
+import {
+  BotHandoffDialog,
+  botHandoffTargetBots,
+  type BotHandoffSubmitInput,
+} from "./BotHandoffDialog";
 import { BotInboxStrip, type BotInboxResolutionInput } from "./BotInboxStrip";
 import {
   BotWorkspaceRightPanel,
@@ -140,6 +146,7 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   const respondToInbox = useRespondToBotInbox();
   const dismissInbox = useDismissBotInbox();
   const launchThread = useLaunchBotThread();
+  const createHandoff = useCreateBotHandoff();
   const writeMemoryFile = useWriteBotMemoryFile();
   const savePlaybook = useSaveBotPlaybook();
   const startWorkflow = useStartBotWorkflow();
@@ -154,6 +161,8 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
     reportFailure: false,
   });
   const [editorOpen, setEditorOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffDialogVersion, setHandoffDialogVersion] = useState(0);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [recording, setRecording] = useState<BotShowMeRecordingState>({ status: "idle" });
   const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(new Set());
@@ -297,6 +306,36 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   const openThread = (threadId: ThreadId) => {
     if (environmentId === null) return;
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+  };
+  const handoffTargets = botHandoffTargetBots(bots, bot.id);
+  const openIntegrationsSettings = () => {
+    void navigate({ to: "/settings/browser" });
+  };
+  const submitHandoff = (input: BotHandoffSubmitInput): Promise<void> => {
+    const target = handoffTargets.find((candidate) => candidate.id === input.toBotId);
+    if (mainThreadId === null) {
+      return Promise.reject(new Error(gt("The bot main thread is not ready.")));
+    }
+    if (!target) {
+      return Promise.reject(new Error(gt("Choose an active target bot for the handoff.")));
+    }
+    return commandPromise(
+      createHandoff({
+        fromBotId: bot.id,
+        toBotId: input.toBotId,
+        sourceThreadId: mainThreadId,
+        prompt: input.prompt,
+      }),
+    ).then(() => {
+      handoffsQuery.refresh();
+      toastManager.add({
+        type: "success",
+        title: gt("Handoff sent"),
+        description: gt("@{handle} will report back to this bot's inbox.", {
+          handle: target.handle,
+        }),
+      });
+    });
   };
   const showActionError = (title: string, error: unknown) => {
     toastManager.add({ type: "error", title, description: errorMessage(error) });
@@ -464,6 +503,18 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
                 ) : null}
               </div>
             </div>
+            <Button
+              disabled={handoffTargets.length === 0}
+              onClick={() => {
+                setHandoffDialogVersion((version) => version + 1);
+                setHandoffOpen(true);
+              }}
+              size="sm"
+              variant="outline"
+            >
+              <ArrowRightLeft />
+              <T>Handoff</T>
+            </Button>
             <Button onClick={() => setEditorOpen(true)} size="sm" variant="outline">
               <Pencil />
               <T>Edit Bot</T>
@@ -565,6 +616,7 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
               onDeleteSchedule={removeSchedule}
               onOpenBrowserTab={openBrowserTab}
               onOpenEphemeralBrowserTab={() => openBrowserTab(INCOGNITO_BROWSER_PROFILE_ID)}
+              onOpenIntegrationsSettings={openIntegrationsSettings}
               onOpenThread={openThread}
               onRunPlaybook={runPlaybook}
               onRunSchedule={runSchedule}
@@ -604,6 +656,15 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
           </aside>
         ) : null}
       </div>
+      <BotHandoffDialog
+        key={handoffDialogVersion}
+        onClose={() => setHandoffOpen(false)}
+        onSubmit={submitHandoff}
+        open={handoffOpen}
+        sourceBot={bot}
+        sourceThreadId={mainThreadId}
+        targetBots={handoffTargets}
+      />
       <BotEditorDialog
         browserProfiles={browserProfiles}
         connectedApps={connectedApps.map((app) => ({

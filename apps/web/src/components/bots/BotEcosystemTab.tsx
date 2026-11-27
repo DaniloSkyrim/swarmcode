@@ -4,7 +4,9 @@ import {
   Blocks,
   BookOpen,
   CalendarDays,
+  Check,
   ChevronDown,
+  Copy,
   Github,
   Mail,
   MessagesSquare,
@@ -32,11 +34,14 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
+import { toastManager } from "~/components/ui/toast";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 
 import type {
   BotConnectedAppItem,
   BotConnectedAppScope,
+  BotConnectedAppSetupRecipeView,
   BotConnectedAppStatus,
   BotPreferredModelOption,
   BotWorkspaceActionResult,
@@ -61,6 +66,7 @@ export interface BotEcosystemTabProps {
   readonly onSetConnectedAppGranted?:
     | ((appId: string, granted: boolean) => BotWorkspaceActionResult)
     | undefined;
+  readonly onOpenIntegrationsSettings?: (() => void) | undefined;
 }
 
 const SYSTEM_VALUE = "system";
@@ -112,6 +118,99 @@ function scopeVariant(scope: BotConnectedAppScope) {
 
 function modelSelectionMatches(left: ModelSelection, right: ModelSelection): boolean {
   return left.instanceId === right.instanceId && left.model === right.model;
+}
+
+export function buildConnectedAppSetupSnippet(
+  setup: BotConnectedAppSetupRecipeView,
+): string | null {
+  const sections: string[] = [];
+  if (setup.mcpServer) {
+    const headers = Object.fromEntries(
+      setup.mcpServer.headers.map((header) => [header.name, `\${${header.valueFromEnvVar}}`]),
+    );
+    sections.push(
+      [
+        "# MCP server JSON",
+        JSON.stringify(
+          {
+            mcpServers: {
+              [setup.mcpServer.name]: {
+                transport: setup.mcpServer.transport,
+                url: setup.mcpServer.url,
+                ...(setup.mcpServer.headers.length > 0 ? { headers } : {}),
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      ].join("\n"),
+    );
+  }
+  if (setup.envVars.length > 0) {
+    sections.push(
+      [
+        "# Environment variables",
+        ...setup.envVars.flatMap((envVar) => [
+          `# ${envVar.required ? "required" : "optional"}${envVar.secret ? " secret" : ""}: ${envVar.description}`,
+          `${envVar.name}=`,
+        ]),
+      ].join("\n"),
+    );
+  }
+  return sections.length > 0 ? sections.join("\n\n") : null;
+}
+
+export function BotConnectedAppSetupActions({
+  setup,
+  onOpenIntegrationsSettings,
+}: {
+  readonly setup: BotConnectedAppSetupRecipeView;
+  readonly onOpenIntegrationsSettings?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const snippet = buildConnectedAppSetupSnippet(setup);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: {
+      target: "connected app setup snippet",
+      unavailableMessage: msg(
+        "Clipboard API is unavailable while copying the connected app setup snippet.",
+      ),
+      failureMessage: msg("Failed to copy the connected app setup snippet to the clipboard."),
+    },
+    onError: (error) => {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not copy setup snippet"),
+        description: error.message,
+      });
+    },
+  });
+
+  return (
+    <>
+      <Button
+        disabled={snippet === null}
+        onClick={() => {
+          if (snippet !== null) copyToClipboard(snippet);
+        }}
+        size="xs"
+        variant="outline"
+      >
+        {isCopied ? <Check /> : <Copy />}
+        {isCopied ? gt("Copied") : gt("Copy MCP / Env Snippet")}
+      </Button>
+      <Button
+        disabled={!onOpenIntegrationsSettings}
+        onClick={() => onOpenIntegrationsSettings?.()}
+        size="xs"
+        variant="outline"
+      >
+        <Settings2 />
+        <T>Open Integrations Settings</T>
+      </Button>
+    </>
+  );
 }
 
 function EcosystemSkeleton() {
@@ -505,18 +604,23 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
                         </div>
                       </div>
                     ) : null}
-                    {app.setup.docsUrl ? (
-                      <Button
-                        className="mt-3"
-                        render={
-                          <a href={app.setup.docsUrl} rel="noreferrer noopener" target="_blank" />
-                        }
-                        size="xs"
-                        variant="outline"
-                      >
-                        <T>Open setup docs</T>
-                      </Button>
-                    ) : null}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <BotConnectedAppSetupActions
+                        onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
+                        setup={app.setup}
+                      />
+                      {app.setup.docsUrl ? (
+                        <Button
+                          render={
+                            <a href={app.setup.docsUrl} rel="noreferrer noopener" target="_blank" />
+                          }
+                          size="xs"
+                          variant="outline"
+                        >
+                          <T>Open setup docs</T>
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
               </article>

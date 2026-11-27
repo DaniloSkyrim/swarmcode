@@ -5,7 +5,9 @@ import {
   resolveBrowserProfiles,
   type BotCreateInput,
   type BotEnsureMainThreadResult,
+  type BotHandoffCreateInput,
   type BotHandoffListInput,
+  type BotHandoffMutationResult,
   type BotId,
   type BotInboxItemId,
   type BotInboxListInput,
@@ -165,6 +167,11 @@ export function useDismissBotInbox() {
 }
 export function useLaunchBotThread() {
   return useBotCommand<BotThreadsLaunchInput, unknown, unknown>(botEnvironment.launchThread);
+}
+export function useCreateBotHandoff() {
+  return useBotCommand<BotHandoffCreateInput, BotHandoffMutationResult, unknown>(
+    botEnvironment.createHandoff,
+  );
 }
 export function useWriteBotMemoryFile() {
   return useBotCommand<BotMemoryWriteInput, unknown, unknown>(botEnvironment.writeMemoryFile);

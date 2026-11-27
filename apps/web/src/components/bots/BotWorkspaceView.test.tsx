@@ -14,8 +14,16 @@ import {
   type ScheduledTask,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { Dialog } from "../ui/dialog";
+import {
+  BotHandoffDialogContent,
+  botHandoffTargetBots,
+  filterBotHandoffTargets,
+} from "./BotHandoffDialog";
 import {
   botPreferredModelOptions,
   botSchedulesForBot,
@@ -25,6 +33,25 @@ import {
   respondToBotInboxItem,
   runBotPlaybookNow,
 } from "./BotWorkspaceView.logic";
+
+vi.mock(import("gt-react"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const resolve = (source: string, variables?: Record<string, unknown>) => {
+    const decoded = actual.decodeOptions(source);
+    const base = typeof decoded?.$_source === "string" ? decoded.$_source : source;
+    const values = typeof decoded?.$_source === "string" ? decoded : (variables ?? {});
+    return base.replace(/\{(\w+)\}/g, (match, key: string) =>
+      key in values ? String(values[key]) : match,
+    );
+  };
+  return {
+    ...actual,
+    T: (({ children }: { readonly children: ReactNode }) => children) as never,
+    useGT: (() => resolve) as never,
+    useLocale: (() => "en-US") as never,
+    useMessages: (() => resolve) as never,
+  };
+});
 
 const at = "2026-01-01T00:00:00.000Z";
 const projectId = ProjectId.make("project:a");
@@ -56,6 +83,16 @@ const bot: BotSummary = {
   activeThreadsCount: 0,
   unreadCount: 0,
   identityDrift: false,
+};
+
+const targetBot: BotSummary = {
+  ...bot,
+  id: BotId.make("bot:b"),
+  name: "Grace",
+  handle: "grace",
+  title: "QA lead",
+  avatar: { kind: "monogram", value: "GR", color: "green" },
+  activity: "working",
 };
 
 function schedule(id: string, managedByBotId: BotId | undefined): ScheduledTask {
@@ -137,6 +174,64 @@ describe("botPreferredModelOptions", () => {
         selection: { instanceId: ProviderInstanceId.make("replay"), model: "showcase" },
       },
     ]);
+  });
+});
+
+describe("BotHandoffDialog", () => {
+  it("offers only other active bots and searches their identity fields", () => {
+    const archivedTarget: BotSummary = {
+      ...targetBot,
+      id: BotId.make("bot:archived"),
+      archivedAt: at,
+    };
+
+    const targets = botHandoffTargetBots([bot, targetBot, archivedTarget], bot.id);
+
+    expect(targets).toEqual([targetBot]);
+    expect(filterBotHandoffTargets(targets, "qa")).toEqual([targetBot]);
+    expect(filterBotHandoffTargets(targets, "grace")).toEqual([targetBot]);
+    expect(filterBotHandoffTargets(targets, "missing")).toEqual([]);
+  });
+
+  it("renders the target picker, status, prompt, and inbox handoff helper", () => {
+    const html = renderToStaticMarkup(
+      <Dialog open>
+        <BotHandoffDialogContent
+          onClose={vi.fn()}
+          onSubmit={vi.fn(async () => {})}
+          sourceBot={bot}
+          sourceThreadId={threadId}
+          targetBots={[targetBot]}
+        />
+      </Dialog>,
+    );
+
+    expect(html).toContain("Hand off to another bot");
+    expect(html).toContain("main conversation of Ada");
+    expect(html).toContain("Search bots");
+    expect(html).toContain("Grace");
+    expect(html).toContain("@grace");
+    expect(html).toContain("QA lead");
+    expect(html).toContain("Working");
+    expect(html).toContain("@grace will receive this task and report back to this bot");
+    expect(html).toContain("Task for the target bot");
+    expect(html).toContain("Send handoff");
+  });
+
+  it("explains when the main thread is not ready for a handoff", () => {
+    const html = renderToStaticMarkup(
+      <Dialog open>
+        <BotHandoffDialogContent
+          onClose={vi.fn()}
+          onSubmit={vi.fn(async () => {})}
+          sourceBot={bot}
+          sourceThreadId={null}
+          targetBots={[targetBot]}
+        />
+      </Dialog>,
+    );
+
+    expect(html).toContain("The bot main thread is still preparing");
   });
 });
 

@@ -174,6 +174,7 @@ export interface BotWorkspaceRightPanelProps {
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onLaunchThread: (projectId: ProjectId, message: string) => BotWorkspaceActionResult;
   readonly onOpenHandoff?: (handoff: BotHandoff) => void;
+  readonly onOpenIntegrationsSettings?: (() => void) | undefined;
   readonly onSaveMemoryFile?: (input: BotMemoryFileSaveInput) => BotWorkspaceActionResult;
   readonly onSyncIdentityFromDisk?: () => BotWorkspaceActionResult;
   readonly onSelectBrowserProfile?: (profileId: BrowserProfile["id"]) => BotWorkspaceActionResult;
@@ -449,6 +450,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                   loading={props.loading}
                   modelOptions={props.modelOptions ?? []}
                   onAddSkill={props.onAddSkill}
+                  onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
                   onRemoveSkill={props.onRemoveSkill}
                   onSetConnectedAppGranted={props.onSetConnectedAppGranted}
                   onToggleProject={props.onToggleProject}

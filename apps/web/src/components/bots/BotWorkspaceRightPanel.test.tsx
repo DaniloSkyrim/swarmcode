@@ -17,6 +17,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { botWorkflowStepTarget } from "./BotBrowserTab";
+import { BotConnectedAppSetupActions, buildConnectedAppSetupSnippet } from "./BotEcosystemTab";
 import { botMemoryTopicPath } from "./BotMemoryTab";
 import { botPlaybookSlugFromTitle } from "./BotPlaybooksTab";
 import { botScheduleLabel } from "./BotSchedulesTab";
@@ -144,6 +145,27 @@ const schedule: ScheduledTask = {
   runCount: 0,
 };
 
+const connectedAppSetup = {
+  summary: "Connect the Composio MCP hub.",
+  steps: ["Add the MCP server."],
+  envVars: [
+    {
+      name: "COMPOSIO_CONSUMER_API_KEY",
+      description: "Composio Connect consumer API key.",
+      required: true,
+      secret: true,
+    },
+  ],
+  settingsPath: "mcpServers.composio",
+  mcpServer: {
+    name: "composio",
+    transport: "streamable-http",
+    url: "https://connect.composio.dev/mcp",
+    headers: [{ name: "x-consumer-api-key", valueFromEnvVar: "COMPOSIO_CONSUMER_API_KEY" }],
+  },
+  docsUrl: "https://docs.example.test/composio",
+} as const;
+
 function panelMarkup(
   activeTab?: Parameters<typeof BotWorkspaceRightPanel>[0]["activeTab"],
   recording: BotShowMeRecordingState = { status: "idle" },
@@ -160,6 +182,7 @@ function panelMarkup(
           description: "Read repositories.",
           status: "connected",
           scope: "read",
+          setup: connectedAppSetup,
         },
       ]}
       handoffs={[handoff]}
@@ -209,6 +232,28 @@ describe("bot workspace helpers", () => {
         selector: "button:nth-child(2)",
       }),
     ).toBe("Save");
+  });
+
+  it("builds a secretless MCP and environment setup snippet", () => {
+    const snippet = buildConnectedAppSetupSnippet(connectedAppSetup);
+
+    expect(snippet).toContain('"url": "https://connect.composio.dev/mcp"');
+    expect(snippet).toContain('"x-consumer-api-key": "${COMPOSIO_CONSUMER_API_KEY}"');
+    expect(snippet).toContain("COMPOSIO_CONSUMER_API_KEY=");
+    expect(snippet).toContain("# required secret: Composio Connect consumer API key.");
+    expect(snippet).not.toContain("secret-token");
+  });
+
+  it("renders copy and integrations settings setup actions", () => {
+    const html = renderToStaticMarkup(
+      <BotConnectedAppSetupActions
+        onOpenIntegrationsSettings={vi.fn()}
+        setup={connectedAppSetup}
+      />,
+    );
+
+    expect(html).toContain("Copy MCP / Env Snippet");
+    expect(html).toContain("Open Integrations Settings");
   });
 });
 
@@ -291,5 +336,6 @@ describe("BotWorkspaceRightPanel", () => {
     expect(html).toContain("GitHub");
     expect(html).toContain("Not granted");
     expect(html).toContain("read-only");
+    expect(html).toContain("Setup");
   });
 });
