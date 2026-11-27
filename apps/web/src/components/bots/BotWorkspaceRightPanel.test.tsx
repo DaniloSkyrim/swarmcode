@@ -1,0 +1,295 @@
+import {
+  BotHandoffId,
+  BotId,
+  BotPlaybookId,
+  ProjectId,
+  ProviderInstanceId,
+  ScheduledTaskId,
+  ThreadId,
+  type BotHandoff,
+  type BotMemoryFile,
+  type BotPlaybook,
+  type BotSummary,
+  type ScheduledTask,
+} from "@t3tools/contracts";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { botWorkflowStepTarget } from "./BotBrowserTab";
+import { botMemoryTopicPath } from "./BotMemoryTab";
+import { botPlaybookSlugFromTitle } from "./BotPlaybooksTab";
+import { botScheduleLabel } from "./BotSchedulesTab";
+import { botThreadStatusVariant, formatBotThreadTime } from "./BotThreadsTab";
+import {
+  BotWorkspaceRightPanel,
+  type BotManagedThread,
+  type BotShowMeRecordingState,
+} from "./BotWorkspaceRightPanel";
+
+vi.mock(import("gt-react"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const resolve = (source: string, variables?: Record<string, unknown>) => {
+    const decoded = actual.decodeOptions(source);
+    const base = typeof decoded?.$_source === "string" ? decoded.$_source : source;
+    const values = typeof decoded?.$_source === "string" ? decoded : (variables ?? {});
+    return base.replace(/\{(\w+)\}/g, (match, key: string) =>
+      key in values ? String(values[key]) : match,
+    );
+  };
+  return {
+    ...actual,
+    T: (({ children }: { readonly children: ReactNode }) => children) as never,
+    useGT: (() => resolve) as never,
+    useLocale: (() => "en-US") as never,
+    useMessages: (() => resolve) as never,
+  };
+});
+
+const at = "2026-01-01T00:00:00.000Z";
+const projectId = ProjectId.make("project:a");
+const threadId = ThreadId.make("thread:a");
+const sha = "a".repeat(64);
+
+const bot: BotSummary = {
+  id: BotId.make("bot:a"),
+  name: "Ada",
+  handle: "ada",
+  title: "Repository operator",
+  rolePrompt: "You are Ada.",
+  identityHash: sha,
+  avatar: { kind: "monogram", value: "AD", color: "blue" },
+  preferredModelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" },
+  defaultRuntimeMode: null,
+  assignedProjectIds: [projectId],
+  skillNames: ["code-review"],
+  connectedAppIds: [],
+  browserProfileId: null,
+  mainThreadId: null,
+  memoryRoot: "/tmp/ada",
+  createdAt: at,
+  updatedAt: at,
+  archivedAt: null,
+  activity: "idle",
+  pendingApprovalsCount: 0,
+  pendingQuestionsCount: 0,
+  activeThreadsCount: 1,
+  unreadCount: 0,
+  identityDrift: true,
+};
+
+const managedThread: BotManagedThread = {
+  threadId,
+  title: "Fix flaky tests",
+  projectTitle: "t3code",
+  status: "working",
+  pendingApprovals: 2,
+  pendingQuestions: 1,
+  updatedAt: at,
+};
+
+const handoff: BotHandoff = {
+  id: BotHandoffId.make("handoff:a"),
+  fromBotId: bot.id,
+  toBotId: BotId.make("bot:b"),
+  sourceThreadId: threadId,
+  targetThreadId: threadId,
+  prompt: "Continue the fix",
+  summary: null,
+  status: "pending",
+  depth: 1,
+  createdAt: at,
+  updatedAt: at,
+  completedAt: null,
+};
+
+const memoryFile: BotMemoryFile = {
+  relativePath: "IDENTITY.md",
+  kind: "identity",
+  content: "# Ada",
+  sha256: sha,
+  updatedAt: at,
+};
+
+const playbook: BotPlaybook = {
+  id: BotPlaybookId.make("playbook:a"),
+  slug: "weekly-review",
+  title: "Weekly review",
+  description: null,
+  relativePath: "playbooks/weekly-review.md",
+  content: "Review the repo.",
+  updatedAt: at,
+};
+
+const schedule: ScheduledTask = {
+  id: ScheduledTaskId.make("schedule:a"),
+  title: "Morning triage",
+  prompt: "Triage issues.",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 3_600_000 },
+  projectId,
+  threadId: null,
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: at,
+  updatedAt: at,
+  nextRunAt: null,
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+};
+
+function panelMarkup(
+  activeTab?: Parameters<typeof BotWorkspaceRightPanel>[0]["activeTab"],
+  recording: BotShowMeRecordingState = { status: "idle" },
+) {
+  return renderToStaticMarkup(
+    <BotWorkspaceRightPanel
+      activeTab={activeTab}
+      bot={bot}
+      browserProfiles={[{ id: "default", name: "Default", kind: "persistent" }]}
+      connectedApps={[
+        {
+          id: "github",
+          name: "GitHub",
+          description: "Read repositories.",
+          status: "connected",
+          scope: "read",
+        },
+      ]}
+      handoffs={[handoff]}
+      managedThreads={[managedThread]}
+      memoryFiles={[memoryFile]}
+      modelOptions={[
+        {
+          id: JSON.stringify([ProviderInstanceId.make("claude"), "sonnet"]),
+          label: "Claude · Sonnet",
+          selection: { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" },
+        },
+      ]}
+      onLaunchThread={vi.fn()}
+      onOpenThread={vi.fn()}
+      playbooks={[playbook]}
+      projects={[{ id: projectId, title: "t3code" }]}
+      recording={recording}
+      schedules={[schedule]}
+    />,
+  );
+}
+
+describe("bot workspace helpers", () => {
+  it("creates safe memory topic paths and playbook slugs", () => {
+    expect(botMemoryTopicPath(" Research Notes! ")).toBe("topics/research-notes.md");
+    expect(botMemoryTopicPath("---")).toBeNull();
+    expect(botPlaybookSlugFromTitle("Weekly Repo Review")).toBe("weekly-repo-review");
+    expect(botPlaybookSlugFromTitle("!!!")).toBeNull();
+  });
+
+  it("formats schedules and thread status presentation", () => {
+    expect(botScheduleLabel({ type: "interval", everyMs: 3_600_000 }, "en-US")).toBe(
+      "Every 60 min",
+    );
+    expect(botScheduleLabel({ type: "webhook", signature: null }, "en-US")).toBe("On webhook");
+    expect(botThreadStatusVariant("needs_approval")).toBe("warning");
+    expect(formatBotThreadTime("not-a-date", "en-US")).toBe("not-a-date");
+  });
+
+  it("prefers accessible workflow step targets", () => {
+    expect(
+      botWorkflowStepTarget({
+        action: "click",
+        url: "https://example.com",
+        timestamp: at,
+        ariaLabel: "Save",
+        selector: "button:nth-child(2)",
+      }),
+    ).toBe("Save");
+  });
+});
+
+describe("BotWorkspaceRightPanel", () => {
+  it("renders the inspector tabs and managed thread work", () => {
+    const html = panelMarkup();
+    expect(html).toContain("Bot workspace inspector");
+    expect(html).toContain("Threads");
+    expect(html).toContain("Memory");
+    expect(html).toContain("Browser");
+    expect(html).toContain("Playbooks");
+    expect(html).toContain("Schedules");
+    expect(html).toContain("Ecosystem");
+    expect(html).toContain("Fix flaky tests");
+    expect(html).toContain("Continue the fix");
+    expect(html).toContain("Launch thread in repo");
+  });
+
+  it("renders identity drift and memory editing state", () => {
+    const html = panelMarkup("memory");
+    expect(html).toContain("Identity drift detected");
+    expect(html).toContain("Sync from disk");
+    expect(html).toContain("IDENTITY.md");
+    expect(html).toContain("SHA-256");
+  });
+
+  it("renders browser profile actions and Show Me review steps", () => {
+    const idleHtml = panelMarkup("browser");
+    expect(idleHtml).toContain("Dedicated browser profile");
+    expect(idleHtml).toContain("Open Browser Tab");
+    expect(idleHtml).toContain("Open Ephemeral Tab");
+    expect(idleHtml).toContain("Start Show Me Recording");
+
+    const reviewHtml = panelMarkup("browser", {
+      status: "review",
+      markdown: "# Recorded workflow",
+      steps: [
+        {
+          action: "click",
+          url: "https://example.com",
+          timestamp: at,
+          ariaLabel: "Save",
+          selector: "button",
+        },
+      ],
+    });
+    expect(reviewHtml).toContain("Playbook title");
+    expect(reviewHtml).toContain("Save as Playbook");
+    expect(reviewHtml).toContain("Save");
+  });
+
+  it("renders playbook editing, run, and scheduling actions", () => {
+    const html = panelMarkup("playbooks");
+    expect(html).toContain("Saved playbooks");
+    expect(html).toContain("Weekly review");
+    expect(html).toContain("Markdown instructions");
+    expect(html).toContain("Run Now");
+    expect(html).toContain("Schedule Routine");
+    expect(html).toContain("New playbook");
+  });
+
+  it("renders schedules and the inline schedule creator", () => {
+    const html = panelMarkup("schedules");
+    expect(html).toContain("Morning triage");
+    expect(html).toContain("Every 60 min");
+    expect(html).toContain("Run Now");
+    expect(html).toContain("New Schedule / Webhook");
+    expect(html).toContain("Repository");
+  });
+
+  it("renders preferred model and runtime labels instead of raw select values", () => {
+    const html = panelMarkup("ecosystem");
+    expect(html).toContain("Claude · Sonnet");
+    expect(html).toContain("Workspace default");
+  });
+
+  it("renders connected app grants as off by default", () => {
+    const html = panelMarkup("ecosystem");
+    expect(html).toContain("Connected apps");
+    expect(html).toContain("GitHub");
+    expect(html).toContain("Not granted");
+    expect(html).toContain("read-only");
+  });
+});

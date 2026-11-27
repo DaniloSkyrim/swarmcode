@@ -58,6 +58,9 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  resolveBrowserProfiles,
+  type BotCreateInput,
+  type BotUpdateInput,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -87,7 +90,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useLocation, useRouter } from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -161,9 +164,19 @@ import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
+import { useEnvironmentQuery } from "../state/query";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { BotEditorDialog } from "./bots/BotEditorDialog";
+import { SidebarBotsSection } from "./sidebar/SidebarBotsSection";
+import {
+  botConnectedAppsCatalogAtom,
+  botsListAtom,
+  useBotsSupported,
+  useCreateBot,
+  useCreateBrowserProfileForBot,
+} from "../state/bots";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import {
@@ -1093,6 +1106,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  const botsSupported = useBotsSupported();
+  const sidebarBots = useAtomValue(botsListAtom);
+  const [sidebarBotsExpanded, setSidebarBotsExpanded] = useLocalStorage(
+    "t3code:sidebar-bots-expanded",
+    false,
+    Schema.Boolean,
+  );
+  const [botEditorOpen, setBotEditorOpen] = useState(false);
+  const createBot = useCreateBot();
+  const createBrowserProfileForBot = useCreateBrowserProfileForBot();
+  const browserProfiles = useClientSettings((settings) =>
+    resolveBrowserProfiles(settings.browserProfiles),
+  );
+  const botConnectedAppsQuery = useEnvironmentQuery(botConnectedAppsCatalogAtom);
+  const botConnectedApps = botConnectedAppsQuery.data?.apps ?? [];
+  const botModelOptions = [
+    ...(providerEntriesByEnvironment.get(primaryEnvironmentId ?? "")?.values() ?? []),
+  ]
+    .filter((entry) => entry.enabled)
+    .flatMap((entry) =>
+      entry.models.map((model) => ({
+        instanceId: entry.instanceId,
+        model: model.slug,
+        label: model.name,
+        providerLabel: entry.displayName,
+      })),
+    );
+  const sidebarPathname = useLocation({ select: (location) => location.pathname });
+  const selectedSidebarBotId = /^\/bots\/([^/]+)\/?$/.exec(sidebarPathname)?.[1] ?? null;
+  const sidebarBotNeedsAttention = sidebarBots.some(
+    (bot) => bot.pendingApprovalsCount + bot.pendingQuestionsCount > 0,
+  );
+  const effectiveSidebarBotsExpanded = sidebarBotsExpanded || sidebarBotNeedsAttention;
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
@@ -3343,6 +3389,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {botsSupported ? (
+          <SidebarGroup className="shrink-0">
+            <SidebarBotsSection
+              bots={sidebarBots}
+              expanded={effectiveSidebarBotsExpanded}
+              onCreateBot={() => setBotEditorOpen(true)}
+              onSelectBot={(botId) => {
+                setOpenMobile(false);
+                void router.navigate({ to: "/bots/$botId", params: { botId } });
+              }}
+              onToggleExpanded={() => setSidebarBotsExpanded(!sidebarBotsExpanded)}
+              selectedBotId={selectedSidebarBotId as never}
+            />
+          </SidebarGroup>
+        ) : null}
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
@@ -3801,6 +3862,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             </DndContext>
           ) : null}
         </SidebarGroup>
+
+        <BotEditorDialog
+          browserProfiles={browserProfiles}
+          connectedApps={botConnectedApps.map((app) => ({
+            id: app.id,
+            name: app.name,
+            description: app.description,
+            status: app.status,
+          }))}
+          modelOptions={botModelOptions}
+          mode="create"
+          onClose={() => setBotEditorOpen(false)}
+          onCreateBrowserProfile={createBrowserProfileForBot}
+          onSubmit={(input: BotCreateInput | BotUpdateInput) => {
+            if ("id" in input) return;
+            void createBot(input).then((result) => {
+              if (result._tag !== "Success") return;
+              const created = (result.value as { bot?: { id?: string } } | undefined)?.bot;
+              if (created?.id !== undefined) {
+                void router.navigate({ to: "/bots/$botId", params: { botId: created.id } });
+              }
+            });
+          }}
+          open={botEditorOpen}
+          projects={projects.map((project) => ({ id: project.id, title: project.title }))}
+        />
       </SidebarContent>
       <SidebarChromeFooter />
     </SidebarFolderDrop>

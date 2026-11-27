@@ -71,6 +71,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeServerConfig
   | typeof WS_METHODS.subscribeServerLifecycle
   | typeof WS_METHODS.scheduledTasksSubscribe
+  | typeof WS_METHODS.botsSubscribe
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.serverGetStorageCleanupReport
@@ -595,6 +596,12 @@ export const refreshVcsBranch = Effect.fn("EnvironmentRpc.refreshVcsBranch")(fun
   }
   // Older hosts retain their existing status stream without adding per-row wake scans.
 });
+
+export const startBotWorkflow = (input: EnvironmentRpcInput<typeof WS_METHODS.botsWorkflowStart>) =>
+  requestGuarded(WS_METHODS.botsWorkflowStart, input);
+
+export const stopBotWorkflow = (input: EnvironmentRpcInput<typeof WS_METHODS.botsWorkflowStop>) =>
+  requestGuarded(WS_METHODS.botsWorkflowStop, input);
 
 export const request = <TTag extends Exclude<EnvironmentUnaryRpcTag, ClientGuardedRpcTag>>(
   tag: TTag,

@@ -1060,6 +1060,55 @@ export function createEnvironmentRpcQueryAtomFamily<
   });
 }
 
+export function createEnvironmentGuardedRpcQueryAtomFamily<
+  R,
+  ER,
+  TTag extends ClientGuardedRpcTag & EnvironmentUnaryRpcTag,
+>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  options: {
+    readonly label: string;
+    readonly tag: TTag;
+    readonly staleTimeMs?: number;
+    readonly idleTtlMs?: number;
+    readonly refreshIntervalMs?: number;
+    readonly refreshTrigger?: (target: {
+      readonly environmentId: EnvironmentIdType;
+      readonly input: EnvironmentRpcInput<TTag>;
+    }) => Atom.Atom<unknown> | undefined;
+    readonly isFinal?: (value: EnvironmentRpcSuccess<TTag>) => boolean;
+    readonly onAnswer?: QueryAnswerHandler<EnvironmentRpcInput<TTag>, EnvironmentRpcSuccess<TTag>>;
+  },
+) {
+  const permissions = createCommandPermissions(runtime, options.tag);
+  return createEnvironmentQueryAtomFamily(runtime, {
+    label: options.label,
+    ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
+    ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
+    ...(options.refreshIntervalMs === undefined
+      ? {}
+      : { refreshIntervalMs: options.refreshIntervalMs }),
+    ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
+    ...(options.isFinal === undefined ? {} : { isFinal: options.isFinal }),
+    ...(options.onAnswer === undefined ? {} : { onAnswer: options.onAnswer }),
+    execute: Effect.fnUntraced(function* (input: EnvironmentRpcInput<TTag>) {
+      const registry = yield* AtomRegistry.AtomRegistry;
+      return yield* requestGuarded(options.tag, input).pipe(
+        Effect.provideService(RpcPermissionGuard, {
+          authorize: (environmentId, method, payload) =>
+            method === options.tag
+              ? permissions.authorize(registry, environmentId, payload)
+              : createCommandPermissions(runtime, method).authorize(
+                  registry,
+                  environmentId,
+                  payload,
+                ),
+        }),
+      );
+    }),
+  });
+}
+
 export function createEnvironmentRpcSubscriptionAtomFamily<
   R,
   ER,

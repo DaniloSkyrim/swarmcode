@@ -1,0 +1,529 @@
+import type { BotSummary, ModelSelection, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import { msg, T, useGT, useMessages } from "gt-react";
+import {
+  Blocks,
+  BookOpen,
+  CalendarDays,
+  ChevronDown,
+  Github,
+  Mail,
+  MessagesSquare,
+  Notebook,
+  Plug,
+  Plus,
+  Settings2,
+  SquareKanban,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { useState, type FormEvent } from "react";
+
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
+import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Switch } from "~/components/ui/switch";
+import { cn } from "~/lib/utils";
+
+import type {
+  BotConnectedAppItem,
+  BotConnectedAppScope,
+  BotConnectedAppStatus,
+  BotPreferredModelOption,
+  BotWorkspaceActionResult,
+  BotWorkspaceProject,
+} from "./BotWorkspaceRightPanel";
+
+export interface BotEcosystemTabProps {
+  readonly bot: BotSummary;
+  readonly projects: readonly BotWorkspaceProject[];
+  readonly modelOptions: readonly BotPreferredModelOption[];
+  readonly connectedApps: readonly BotConnectedAppItem[];
+  readonly loading?: boolean | undefined;
+  readonly onToggleProject?:
+    | ((projectId: ProjectId, assigned: boolean) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onUpdatePreferredModel?:
+    | ((selection: ModelSelection | null) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onUpdateRuntimeMode?: ((mode: RuntimeMode) => BotWorkspaceActionResult) | undefined;
+  readonly onAddSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
+  readonly onRemoveSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
+  readonly onSetConnectedAppGranted?:
+    | ((appId: string, granted: boolean) => BotWorkspaceActionResult)
+    | undefined;
+}
+
+const SYSTEM_VALUE = "system";
+
+const RUNTIME_MODE_OPTIONS = [
+  { value: "approval-required", label: msg("Approval required") },
+  { value: "auto-accept-edits", label: msg("Auto-accept edits") },
+  { value: "auto", label: msg("Auto", { $context: "runtime mode" }) },
+  { value: "full-access", label: msg("Full access") },
+] as const;
+
+const APP_STATUS_LABELS: Record<BotConnectedAppStatus, string> = {
+  connected: msg("Connected"),
+  available: msg("Available"),
+  needs_config: msg("Needs setup"),
+};
+
+const APP_SCOPE_LABELS: Record<BotConnectedAppScope, string> = {
+  read: msg("read-only", { $context: "connected app scope" }),
+  write: msg("write", { $context: "connected app scope" }),
+};
+
+const APP_ICONS: Record<string, LucideIcon> = {
+  blocks: Blocks,
+  "calendar-days": CalendarDays,
+  github: Github,
+  mail: Mail,
+  "messages-square": MessagesSquare,
+  notebook: Notebook,
+  playbooks: BookOpen,
+  plug: Plug,
+  settings: Settings2,
+  "square-kanban": SquareKanban,
+};
+
+function appIcon(app: BotConnectedAppItem): LucideIcon {
+  return (app.icon ? APP_ICONS[app.icon] : undefined) ?? Plug;
+}
+
+function statusVariant(status: BotConnectedAppStatus) {
+  if (status === "connected") return "success" as const;
+  if (status === "available") return "info" as const;
+  return "warning" as const;
+}
+
+function scopeVariant(scope: BotConnectedAppScope) {
+  return scope === "write" ? ("warning" as const) : ("outline" as const);
+}
+
+function modelSelectionMatches(left: ModelSelection, right: ModelSelection): boolean {
+  return left.instanceId === right.instanceId && left.model === right.model;
+}
+
+function EcosystemSkeleton() {
+  return (
+    <div className="space-y-3">
+      <Skeleton className="h-28 w-full" shape="card" />
+      <Skeleton className="h-28 w-full" shape="card" />
+      <Skeleton className="h-40 w-full" shape="card" />
+    </div>
+  );
+}
+
+export function BotEcosystemTab(props: BotEcosystemTabProps) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [skillName, setSkillName] = useState("");
+  const [openSetupAppId, setOpenSetupAppId] = useState<string | null>(null);
+
+  const selectedModelOption = props.bot.preferredModelSelection
+    ? props.modelOptions.find((option) =>
+        modelSelectionMatches(
+          option.selection,
+          props.bot.preferredModelSelection as ModelSelection,
+        ),
+      )
+    : undefined;
+  const modelValue =
+    selectedModelOption?.id ?? (props.bot.preferredModelSelection ? "custom" : SYSTEM_VALUE);
+  const modelLabel =
+    selectedModelOption?.label ??
+    props.bot.preferredModelSelection?.model ??
+    gt("Workspace default");
+  const runtimeValue = props.bot.defaultRuntimeMode ?? SYSTEM_VALUE;
+  const runtimeLabel =
+    runtimeValue === SYSTEM_VALUE
+      ? gt("Workspace default")
+      : messages(
+          RUNTIME_MODE_OPTIONS.find((option) => option.value === runtimeValue)?.label ??
+            msg("Workspace default"),
+        );
+
+  const selectModel = (value: string | null) => {
+    if (value === null || value === "custom") return;
+    if (value === SYSTEM_VALUE) {
+      void props.onUpdatePreferredModel?.(null);
+      return;
+    }
+    const option = props.modelOptions.find((candidate) => candidate.id === value);
+    if (option) void props.onUpdatePreferredModel?.(option.selection);
+  };
+
+  const selectRuntimeMode = (value: string | null) => {
+    if (value === null || value === SYSTEM_VALUE) return;
+    if (RUNTIME_MODE_OPTIONS.some((option) => option.value === value)) {
+      void props.onUpdateRuntimeMode?.(value as RuntimeMode);
+    }
+  };
+
+  const addSkill = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = skillName.trim();
+    if (name.length === 0) return;
+    void props.onAddSkill?.(name);
+    setSkillName("");
+  };
+
+  if (props.loading) return <EcosystemSkeleton />;
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-lg border border-border bg-card p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              <T>Assigned repos / projects</T>
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>Choose which repositories this bot can control.</T>
+            </p>
+          </div>
+          <Badge size="sm" variant="outline">
+            {props.bot.assignedProjectIds.length}
+          </Badge>
+        </div>
+        <div className="mt-3 space-y-1.5">
+          {props.projects.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border px-3 py-4 text-center">
+              <p className="text-sm text-muted-foreground">
+                <T>No projects are available on this machine.</T>
+              </p>
+            </div>
+          ) : (
+            props.projects.map((project) => {
+              const assigned = props.bot.assignedProjectIds.includes(project.id);
+              return (
+                <label
+                  className={cn(
+                    "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors",
+                    assigned
+                      ? "border-border bg-accent/50"
+                      : "border-transparent hover:bg-accent/50",
+                  )}
+                  key={project.id}
+                >
+                  <Checkbox
+                    aria-label={gt("Assign {title}", { title: project.title })}
+                    checked={assigned}
+                    onCheckedChange={(checked) =>
+                      void props.onToggleProject?.(project.id, Boolean(checked))
+                    }
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-foreground">
+                      {project.title}
+                    </span>
+                    {project.environmentLabel || project.path ? (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {project.environmentLabel ?? project.path}
+                      </span>
+                    ) : null}
+                  </span>
+                  {assigned ? (
+                    <Badge size="sm" variant="success">
+                      <T>Assigned</T>
+                    </Badge>
+                  ) : null}
+                </label>
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-border bg-card p-3">
+        <h3 className="text-sm font-semibold text-foreground">
+          <T>Preferred model & runtime mode</T>
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          <T>Set the default execution behavior for work this bot starts.</T>
+        </p>
+        <div className="mt-3 space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="bot-preferred-model">
+              <T>Preferred model</T>
+            </Label>
+            <Select onValueChange={selectModel} value={modelValue}>
+              <SelectTrigger aria-label={gt("Preferred model")} id="bot-preferred-model">
+                <SelectValue>{modelLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value={SYSTEM_VALUE}>
+                  <T>Workspace default</T>
+                </SelectItem>
+                {props.bot.preferredModelSelection && !selectedModelOption ? (
+                  <SelectItem value="custom">{props.bot.preferredModelSelection.model}</SelectItem>
+                ) : null}
+                {props.modelOptions.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="bot-runtime-mode">
+              <T>Runtime mode</T>
+            </Label>
+            <Select onValueChange={selectRuntimeMode} value={runtimeValue}>
+              <SelectTrigger aria-label={gt("Runtime mode")} id="bot-runtime-mode">
+                <SelectValue>{runtimeLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem disabled value={SYSTEM_VALUE}>
+                  <T>Workspace default</T>
+                </SelectItem>
+                {RUNTIME_MODE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {messages(option.label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-border bg-card p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              <T>Skills</T>
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>Skill names available to this bot.</T>
+            </p>
+          </div>
+          <Badge size="sm" variant="outline">
+            {props.bot.skillNames.length}
+          </Badge>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {props.bot.skillNames.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              <T>No skills assigned.</T>
+            </p>
+          ) : (
+            props.bot.skillNames.map((skill) => (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-border bg-background py-1 pl-2.5 pr-1 text-sm text-foreground"
+                key={skill}
+              >
+                {skill}
+                <Button
+                  aria-label={gt("Remove skill {name}", { name: skill })}
+                  disabled={!props.onRemoveSkill}
+                  onClick={() => void props.onRemoveSkill?.(skill)}
+                  size="icon-micro"
+                  variant="ghost-muted"
+                >
+                  <X />
+                </Button>
+              </span>
+            ))
+          )}
+        </div>
+        <form className="mt-3 flex gap-2" onSubmit={addSkill}>
+          <Input
+            aria-label={gt("Skill name")}
+            onChange={(event) => setSkillName(event.target.value)}
+            placeholder={gt("code-review")}
+            value={skillName}
+          />
+          <Button
+            disabled={skillName.trim().length === 0 || !props.onAddSkill}
+            size="sm"
+            type="submit"
+            variant="outline"
+          >
+            <Plus />
+            <T>Add skill</T>
+          </Button>
+        </form>
+      </section>
+
+      <section className="space-y-2">
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">
+            <T>Connected apps</T>
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            <T>
+              Access is off by default. Grant only the apps this bot needs, with the narrowest
+              useful scope.
+            </T>
+          </p>
+        </div>
+        {props.connectedApps.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border px-3 py-5 text-center">
+            <Plug className="mx-auto size-5 text-muted-foreground" />
+            <p className="mt-2 text-sm font-medium text-foreground">
+              <T>No connected apps found</T>
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>Configured app connectors and discovered MCP servers will appear here.</T>
+            </p>
+          </div>
+        ) : (
+          props.connectedApps.map((app) => {
+            const Icon = appIcon(app);
+            const granted = props.bot.connectedAppIds.includes(app.id);
+            const setupOpen = openSetupAppId === app.id;
+            return (
+              <article className="rounded-lg border border-border bg-card p-3" key={app.id}>
+                <div className="flex items-start gap-3">
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
+                    <Icon className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <h4 className="min-w-0 truncate text-sm font-medium text-foreground">
+                        {app.name}
+                      </h4>
+                      <Badge size="sm" variant={statusVariant(app.status)}>
+                        {messages(APP_STATUS_LABELS[app.status])}
+                      </Badge>
+                      <Badge size="sm" variant={scopeVariant(app.scope)}>
+                        {messages(APP_SCOPE_LABELS[app.scope])}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">{app.description}</p>
+                  </div>
+                  <Switch
+                    aria-label={gt("Grant {name} to this bot", { name: app.name })}
+                    checked={granted}
+                    disabled={!props.onSetConnectedAppGranted}
+                    onCheckedChange={(checked) =>
+                      void props.onSetConnectedAppGranted?.(app.id, Boolean(checked))
+                    }
+                  />
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <div className="text-xs text-muted-foreground">
+                    {granted ? <T>Granted to this bot</T> : <T>Not granted</T>}
+                  </div>
+                  {app.setup ? (
+                    <Button
+                      aria-expanded={setupOpen}
+                      onClick={() => setOpenSetupAppId(setupOpen ? null : app.id)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      <ChevronDown className={cn(setupOpen && "rotate-180")} />
+                      <T>Setup</T>
+                    </Button>
+                  ) : null}
+                </div>
+                {app.setup && setupOpen ? (
+                  <div className="mt-3 rounded-lg border border-border bg-background p-3">
+                    <p className="text-sm font-medium text-foreground">{app.setup.summary}</p>
+                    <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-muted-foreground">
+                      {app.setup.steps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
+                    </ol>
+                    {app.setup.envVars.length > 0 ? (
+                      <div className="mt-3 space-y-2">
+                        <p className="text-xs font-medium text-foreground">
+                          <T>Required environment</T>
+                        </p>
+                        {app.setup.envVars.map((envVar) => (
+                          <div
+                            className="rounded-md border border-border px-2.5 py-2"
+                            key={envVar.name}
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <code className="text-xs text-foreground">{envVar.name}</code>
+                              {envVar.required ? (
+                                <Badge size="sm" variant="warning">
+                                  <T>required</T>
+                                </Badge>
+                              ) : (
+                                <Badge size="sm" variant="outline">
+                                  <T>optional</T>
+                                </Badge>
+                              )}
+                              {envVar.secret ? (
+                                <Badge size="sm" variant="info">
+                                  <T>secret</T>
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {envVar.description}
+                            </p>
+                          </div>
+                        ))}
+                        <p className="text-xs text-muted-foreground">
+                          <T>
+                            Secret values stay in the host environment and are never shown here.
+                          </T>
+                        </p>
+                      </div>
+                    ) : null}
+                    {app.setup.settingsPath ? (
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        <T>Settings path</T> <code>{app.setup.settingsPath}</code>
+                      </p>
+                    ) : null}
+                    {app.setup.mcpServer ? (
+                      <div className="mt-3 rounded-md border border-border px-2.5 py-2">
+                        <p className="text-xs font-medium text-foreground">
+                          <T>MCP server recipe</T>
+                        </p>
+                        <div className="mt-1 space-y-1 text-xs text-muted-foreground">
+                          <p>
+                            <T>Name</T> <code>{app.setup.mcpServer.name}</code>
+                          </p>
+                          <p>
+                            <T>Transport</T> <code>{app.setup.mcpServer.transport}</code>
+                          </p>
+                          <p className="break-all">
+                            <T>URL</T> <code>{app.setup.mcpServer.url}</code>
+                          </p>
+                          {app.setup.mcpServer.headers.map((header) => (
+                            <p key={header.name}>
+                              <T>Header</T> <code>{header.name}</code> <T>from</T>{" "}
+                              <code>{header.valueFromEnvVar}</code>
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {app.setup.docsUrl ? (
+                      <Button
+                        className="mt-3"
+                        render={
+                          <a href={app.setup.docsUrl} rel="noreferrer noopener" target="_blank" />
+                        }
+                        size="xs"
+                        variant="outline"
+                      >
+                        <T>Open setup docs</T>
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </article>
+            );
+          })
+        )}
+      </section>
+    </div>
+  );
+}
