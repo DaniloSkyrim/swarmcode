@@ -503,6 +503,10 @@
       "types": "./src/hostClassification.ts",
       "import": "./src/hostClassification.ts"
     },
+    "./r3ReleaseFeed": {
+      "types": "./src/r3/releaseFeed.ts",
+      "import": "./src/r3/releaseFeed.ts"
+    },
     "./cliRelease": {
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"

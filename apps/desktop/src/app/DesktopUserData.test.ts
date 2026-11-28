@@ -42,6 +42,28 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.each([
+  { isDevelopment: false, expected: "r3code" },
+  { isDevelopment: true, expected: "r3code-dev" },
+])("isolates the R3 Code userData profile as $expected", ({ isDevelopment, expected }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const appData = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bots-profile-" });
+    const legacyName = isDevelopment ? "T3 Code (Dev)" : "T3 Code (Alpha)";
+    yield* fs.makeDirectory(path.join(appData, legacyName), { recursive: true });
+
+    const userDataPath = yield* resolveUserDataPath({
+      appDataDirectory: appData,
+      isDevelopment,
+      platform: "darwin",
+      appFlavor: "r3",
+    });
+
+    assert.equal(userDataPath, path.join(appData, expected));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const gpuCacheDirectories = [
   "GPUCache",
   "GrShaderCache",

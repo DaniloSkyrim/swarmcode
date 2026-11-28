@@ -13,6 +13,7 @@ import {
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import {
+  BotId,
   GitRefName,
   CheckpointId,
   CheckpointRef,
@@ -522,6 +523,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+  managedByBotId: Schema.optional(BotId),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
@@ -2448,6 +2450,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+  managedByBotId: Schema.optional(BotId),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3363,6 +3366,8 @@ export const OrchestrationV2Command = Schema.Union([
     swarmLineage: Schema.optional(
       Schema.Struct({ parentThreadId: ThreadId, rootThreadId: ThreadId }),
     ),
+    /** The bot that manages this thread. Optional for older clients and ordinary threads. */
+    managedByBotId: Schema.optional(BotId),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3826,6 +3831,8 @@ export const OrchestrationV2Command = Schema.Union([
     modelSelection: ModelSelection,
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
+    /** Inherits the parent thread's bot manager when omitted. */
+    managedByBotId: Schema.optional(BotId),
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
@@ -4210,6 +4217,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  managedByBotId: Schema.optional(BotId),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   initialMessage: Schema.optional(
     Schema.Struct({

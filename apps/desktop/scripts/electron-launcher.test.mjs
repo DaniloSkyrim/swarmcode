@@ -11,6 +11,7 @@ import {
   makeDevelopmentEnvironmentScript,
   makeDevelopmentLauncherScript,
   resolveElectronBinaryPath,
+  resolveElectronLauncherFlavor,
   resolveMacLauncherPaths,
   writeDevelopmentLauncherScript,
 } from "./electron-launcher.mjs";
@@ -21,6 +22,7 @@ describe("electron development launcher", () => {
       VITE_DEV_SERVER_URL: "http://127.0.0.1:8526",
       T3CODE_PORT: "16566",
       T3CODE_HOME: "/tmp/t3",
+      T3CODE_APP_FLAVOR: "bots",
       T3CODE_OTLP_PROTOCOL: "http/protobuf",
     });
 
@@ -30,9 +32,19 @@ describe("electron development launcher", () => {
     );
     assert.include(
       environmentScript,
+      "if [ -z \"${T3CODE_APP_FLAVOR:-}\" ]; then export T3CODE_APP_FLAVOR='bots'; fi",
+    );
+    assert.include(
+      environmentScript,
       "if [ -z \"${T3CODE_OTLP_PROTOCOL:-}\" ]; then export T3CODE_OTLP_PROTOCOL='http/protobuf'; fi",
     );
     assert.notInclude(environmentScript, "\nexport VITE_DEV_SERVER_URL=");
+  });
+
+  it("keeps the legacy bots flavor as an R3 alias", () => {
+    assert.equal(resolveElectronLauncherFlavor("r3"), "r3");
+    assert.equal(resolveElectronLauncherFlavor("bots"), "r3");
+    assert.equal(resolveElectronLauncherFlavor("standard"), "standard");
   });
 
   it("keeps the launcher script free of volatile environment values", () => {

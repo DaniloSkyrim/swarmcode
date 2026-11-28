@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - scheme privileges must resolve packaged flavor metadata synchronously before Electron is ready.
+import * as NodeFS from "node:fs";
+
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,16 +19,16 @@ export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t3code";
 const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
 
-export function getDesktopScheme(isDevelopment: boolean): string {
+function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 }
 
-export function getDesktopOrigin(isDevelopment: boolean): string {
-  return `${getDesktopScheme(isDevelopment)}://${DESKTOP_HOST}`;
+export function getDesktopOrigin(isDevelopment: boolean, scheme?: string): string {
+  return `${scheme ?? getDesktopScheme(isDevelopment)}://${DESKTOP_HOST}`;
 }
 
-export function getDesktopUrl(isDevelopment: boolean): string {
-  return `${getDesktopOrigin(isDevelopment)}/`;
+export function getDesktopUrl(isDevelopment: boolean, scheme?: string): string {
+  return `${getDesktopOrigin(isDevelopment, scheme)}/`;
 }
 
 export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
@@ -107,8 +110,44 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
   });
 }
 
+function resolveDesktopProtocolFlavor(): "standard" | "r3" {
+  const configured = process.env.T3CODE_APP_FLAVOR?.trim().toLowerCase();
+  if (configured) return configured === "r3" || configured === "bots" ? "r3" : "standard";
+  if (!Electron.app.isPackaged) return "standard";
+  try {
+    const packageJson: unknown = JSON.parse(
+      NodeFS.readFileSync(`${Electron.app.getAppPath()}/package.json`, "utf8"),
+    );
+    const flavor =
+      typeof packageJson === "object" && packageJson !== null && "t3codeAppFlavor" in packageJson
+        ? packageJson.t3codeAppFlavor
+        : undefined;
+    return flavor === "r3" || flavor === "bots" ? "r3" : "standard";
+  } catch {
+    return "standard";
+  }
+}
+
 // Must run synchronously before Electron emits ready.
 function registerDesktopSchemePrivilegesSync(): void {
+  if (resolveDesktopProtocolFlavor() === "r3") {
+    Electron.protocol.registerSchemesAsPrivileged([
+      {
+        scheme: "r3code",
+        privileges: {
+          standard: true,
+          secure: true,
+          supportFetchAPI: true,
+          corsEnabled: true,
+          stream: true,
+          // Custom schemes must opt into V8 caching; dev URLs serve changing code.
+          ...(process.env.VITE_DEV_SERVER_URL ? {} : { codeCache: true }),
+        },
+      },
+    ]);
+    return;
+  }
+
   Electron.protocol.registerSchemesAsPrivileged([
     {
       scheme: DESKTOP_PRODUCTION_SCHEME,

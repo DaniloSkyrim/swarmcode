@@ -1,0 +1,47 @@
+import { BOT_FLEET_LIMIT, FACTORY_THREAD_LIMIT } from "./BotStore.ts";
+
+export const botDesignGuide = `# Designing R3 bots
+
+A bot is a persistent teammate. It has a standing persona, a main thread, and its own memory and playbooks. A thread is one conversation, not a bot. A playbook is a repeatable procedure, not a schedule.
+
+## Design before creating
+
+1. Give the bot one job with a clear trigger, output, and stopping point. Ask only about missing decisions that would change the design.
+2. Use one recognizable voice. Write explicit anti-jobs describing adjacent work it must leave to someone else. Keep quiet on empty results or when there is nothing actionable.
+3. Grant only the projects, apps, and browser access needed to do that job. Describe the exact tools and operations it may use. An instruction about tools is a behavior rule. Actual availability also depends on provider and runtime permissions.
+4. For coding bots, look for code or work you can remove before adding more. Keep changes small and simple, verify the real behavior with focused checks, and report the result and any failed checks without filler.
+5. Show the user the name, job, anti-jobs, tools, and proposed cadence. Use bot_create when the design is settled, then share its returned link. Add scheduling only when requested.
+
+## Bot fields
+
+- **name**, **handle**, **title**, **description** identify the bot. Name is required. R3 can derive the handle from it. Supply a short unique lowercase handle without the @, using letters, digits, hyphens, and underscores. Title is the short role shown in the UI. Description tells teammates when to use it.
+- **rolePrompt** is the standing instruction synced to IDENTITY.md. State the job, anti-jobs, permissions, voice, output shape, silence condition, and verification bar. It is required for bot_create.
+- **avatar** has a kind (icon, emoji, or monogram), a value, and a color. R3 can choose a monogram.
+- **assignedProjectIds** uses project IDs from t3_project_list. Assign only the projects the job needs. An empty list does not pin the bot to a project.
+- **preferredModelSelection** is the provider instance, model, and optional model settings. Use orchestrator_capabilities to see configured choices. Use a fast, economical model for repeatable triage and a stronger model when verification or judgment needs it. Leave it unset to follow the configured bot default or the launch path's fallback. Never guess a model ID.
+- **defaultRuntimeMode** is an optional launch preference. Use approval-required for bots that might perform writes. The factory cannot set a mode broader than the calling thread's. A null preference follows the launch path.
+- **skillNames** lists skill names for reference. R3 displays these names and does not automatically load the skills into turns. Put any essential procedure in the role prompt or a playbook.
+- **connectedAppIds** names explicitly granted apps. Ask for the minimum access and state read and write boundaries in the prompt. **browserProfileId** is a single assigned profile, or null for no dedicated assignment. Omit both on a new bot unless the task needs them.
+- **mainThreadId** points to the bot's ongoing conversation, managed by R3 and configurable through the Bots UI. The factory never rewires it.
+- **id**, **identityHash**, **memoryRoot**, **createdAt**, **updatedAt**, and **archivedAt** are managed by R3. **provenance** records who created the bot and when. **canCreateBots** is an explicit user-controlled grant, enabled initially only for Hatch. **template** identifies a built-in template installed through the UI. Activity, unread counts, pending approvals and input requests, and identity drift are computed from current state.
+
+## Working with a fleet
+
+- **Mentions and threads.** Use the @handle mention picker to reference another bot in chat. Use the bot's main thread for ongoing work and a managed thread for a distinct task. The Bots workspace shows threads and inbox activity. Where available, use bot_list_threads and bot_spawn_thread for managed threads.
+- **Memory.** IDENTITY.md is sourced from rolePrompt. Change it with bot_update or the Bots editor. MEMORY.md is durable working memory. Put longer material in topics/<slug>.md. Read before overwriting. Pass expectedSha256 to bot_memory_write to catch concurrent updates. Keep temporary outputs, credentials, and copied private transcripts out of durable memory.
+- **Playbooks.** Use a short Markdown playbook for each repeatable procedure. Give it a unique slug, title, optional description, and content with inputs, steps, outputs, and stop conditions. Seed them with bot_create or manage them later in the Bots workspace. In bot contexts use bot_playbook_list and bot_playbook_save. A playbook can be run on demand or used as a scheduled prompt.
+- **Handoffs.** In a bot thread, bot_handoff sends a specific task from one bot to another by ID or @handle. Include concise context, expected output, and when to stop. The target receives work in its main thread or a new managed thread. Avoid circles and ping-pong. A mention gives context and does not by itself delegate work.
+- **Scheduled routines.** When the user asks for a cadence, schedule it in the same bot_create call: add a playbook for the recurring job and pass \`routines\`, each running one of those playbooks daily or on chosen weekdays at a local time (weekly is one weekday), or at most hourly. Agree the time with the user in the design. bot_create is the only way a factory can schedule a bot; generic schedule_task makes a plain project prompt that is not linked to the bot, so never use it for a bot's routine. After creation the user can change schedules on the bot's page. Routine threads start fresh in the bot's first assigned project with its preferred model and defaultRuntimeMode, or approval-required when unset, which pauses each tool call for the user. A read-only routine meant to run unattended needs \`auto\`. A routine that reviews or monitors should produce only actionable proposals and stay quiet otherwise. Never treat the schedule as approval to act on its findings.
+
+## Factory limits
+
+bot_create always asks the user to approve the design, whatever the thread's runtime mode, and creates nothing when they decline. bot_update follows the provider and runtime mode. Only a user-created live thread or an explicitly granted bot can use them. R3 limits creation to ${FACTORY_THREAD_LIMIT} successful creations per thread and ${BOT_FLEET_LIMIT} stored bots per environment, including archived bots. You may assign only existing projects. A bot may pass along only its own explicit app and browser-profile grants. A regular thread has no bot-specific grants to transfer. The user can assign access through the Bots UI. Only the user can grant factory access, install a template, or delete a bot. Use bot_update with archived: true to archive. A bot can update only bots it created that do not have the factory grant.
+
+## Worked examples
+
+**Mention Scout (@mention-scout).** One job is to find new unanswered mentions in a named channel. Use the granted channel's read tools. The role prompt says, "Give a dry two-line summary with links for each actionable mention. Skip anything already answered. Stay silent when none qualify." Anti-jobs are posting, replying, and reading other channels. Schedule a weekday scan only if requested.
+
+**Reply Drafter (@reply-drafter).** One job is to draft a response to the message explicitly handed to it. Provide the message and desired outcome in the handoff. Use a warm, plain voice. No app grant is needed when the caller provides the source. Anti-jobs are sending the reply, triaging the inbox, and making commitments on the user's behalf. Run on demand.
+
+**CI Repair (@ci-repair).** One job is to repair a reproducible failing check in one assigned repository. Read the failure, identify the smallest fix, remove redundant code where possible, and rerun the original check through the normal entry point. Give the change and observed test result in two lines. Anti-jobs are feature requests, broad refactors, commits or pushes without a request, and claiming success without a passing check. No connected apps or browser profile are needed.
+`;

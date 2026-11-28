@@ -1,4 +1,4 @@
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { makeMentionContextResolver } from "../bots/BotMentionContext.ts";
 import {
   MessageId,
   type ModelSelection,
@@ -123,6 +123,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const resolveMentionContext = yield* makeMentionContextResolver(projections);
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
@@ -466,10 +467,7 @@ export const layer: Layer.Layer<
                 messageId: message.id,
                 text: withMessageSenderNote(
                   message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
+                  yield* resolveMentionContext(message, input.threadId),
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

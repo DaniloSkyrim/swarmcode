@@ -1,0 +1,756 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  type BotRecord,
+  BotId,
+  EnvironmentId,
+  MessageId,
+  type ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ScheduledTaskId,
+  type ScheduledTaskUpsertInput,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+  DEFAULT_SERVER_SETTINGS,
+} from "@t3tools/contracts";
+import { McpSchema } from "effect/ai";
+import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import type { PlatformError } from "effect/PlatformError";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
+import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
+import * as BotService from "../../../bots/BotService.ts";
+import * as BotStore from "../../../bots/BotStore.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
+import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as BotsHandlers from "./handlers.ts";
+import { BotsToolkit } from "./tools.ts";
+
+const at = "2026-01-01T00:00:00.000Z";
+const botId = BotId.make("bot:ada");
+const targetBotId = BotId.make("bot:worker");
+const projectId = ProjectId.make("project:one");
+const sourceThreadId = ThreadId.make("thread:source");
+const mainThreadId = ThreadId.make("thread:main");
+const runId = RunId.make("run:factory");
+const messageId = MessageId.make("message:factory");
+const modelSelection: ModelSelection = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-opus",
+};
+
+const workspaceModel: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "workspace-default",
+};
+
+const bot = (id: BotId, handle: string, main: ThreadId | null = null): BotRecord => ({
+  id,
+  name: handle,
+  handle,
+  title: "Operator",
+  rolePrompt: "Be careful.",
+  identityHash: "0".repeat(64),
+  avatar: { kind: "monogram", value: handle.slice(0, 2).toUpperCase(), color: "blue" },
+  preferredModelSelection: modelSelection,
+  defaultRuntimeMode: "approval-required",
+  assignedProjectIds: [projectId],
+  skillNames: [],
+  connectedAppIds: [],
+  browserProfileId: null,
+  mainThreadId: main,
+  memoryRoot: `/tmp/${handle}`,
+  createdAt: at,
+  updatedAt: at,
+  archivedAt: null,
+});
+
+const shell = (id: ThreadId) =>
+  ({
+    id,
+    projectId,
+    title: "Thread",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    status: "idle",
+    deletedAt: null,
+    archivedAt: null,
+    managedByBotId: botId,
+    updatedAt: DateTime.makeUnsafe(at),
+  }) as unknown as OrchestrationV2ThreadShell;
+
+const harness = (input?: {
+  readonly bots?: ReadonlyArray<BotRecord>;
+  readonly launched?: Array<ThreadLaunch.ThreadLaunchInput>;
+  readonly sent?: Array<ThreadManagement.ThreadManagementSendInput>;
+  readonly memoryWrites?: Array<{
+    readonly relativePath: string;
+    readonly content: string;
+    readonly expectedSha256?: string | null | undefined;
+  }>;
+  readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly archivedShells?: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly inbox?: ReadonlyArray<unknown>;
+  readonly factoryThread?: OrchestrationV2ThreadShell;
+  readonly factoryTrigger?: {
+    readonly senderThreadId?: ThreadId;
+    readonly scheduledTaskId?: ScheduledTaskId;
+  };
+  readonly routines?: Map<ScheduledTaskId, ScheduledTaskUpsertInput>;
+  readonly appCalls?: Array<string>;
+}) => {
+  const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
+  const factoryThread = input?.factoryThread;
+  let checkupOffered = false;
+  const dependencies = Layer.mergeAll(
+    Layer.succeed(McpInvocationContext.McpInvocationContext, {
+      environmentId: EnvironmentId.make("environment"),
+      requestNamespace: "client:session-1",
+      thread:
+        factoryThread === undefined
+          ? undefined
+          : {
+              threadId: factoryThread.id,
+              providerInstanceId: factoryThread.providerInstanceId,
+              providerSessionId: "provider-session",
+            },
+      client:
+        factoryThread === undefined
+          ? { sessionId: "session-1", label: "Test client", access: "full-access" as const }
+          : undefined,
+      issuedAt: 0,
+      capabilities: new Set(["orchestration" as const]),
+    }),
+    Layer.mock(BotService.BotService)({
+      getSettings: Effect.succeed({ defaultModelSelection: null }),
+      list: () => Effect.succeed(bots.filter((record) => record.archivedAt === null)),
+      get: ({ id }) => Effect.succeed(bots.find((record) => record.id === id) ?? null),
+      create: (create, factory) =>
+        Effect.sync(() => {
+          assert.equal(factory?.caller.threadId, factoryThread?.id);
+          assert.deepStrictEqual([...factory!.caller.existingProjectIds], [projectId]);
+          assert.equal(factory?.playbooks?.[0]?.slug, "inspect");
+          const created = { ...bot(BotId.make("bot:scout"), "scout"), name: create.name };
+          bots.push(created);
+          return created;
+        }),
+      update: (update, caller) =>
+        Effect.sync(() => {
+          assert.equal(caller?.threadId, factoryThread?.id);
+          assert.isTrue(update.archived);
+          return { ...bots.find((record) => record.id === update.id)!, archivedAt: at };
+        }),
+    }),
+    Layer.mock(BotStore.BotStore)({
+      listInboxItems: () => Effect.succeed((input?.inbox ?? []) as never),
+      claimHatchCheckupOffer: () =>
+        Effect.sync(() => {
+          const first = !checkupOffered;
+          checkupOffered = true;
+          return first;
+        }),
+    }),
+    Layer.mock(BotMemoryService.BotMemoryService)({
+      readFile: () => Effect.succeed(null),
+      writeFile: (_bot, write) => {
+        input?.memoryWrites?.push(write);
+        return Effect.succeed({
+          relativePath: write.relativePath,
+          kind: "memory",
+          content: write.content,
+          sha256: "1".repeat(64),
+          updatedAt: at,
+        } as never);
+      },
+      listPlaybooks: () => Effect.succeed([]),
+      savePlaybook: (_bot, playbook) =>
+        Effect.succeed({
+          id: "playbook:one",
+          slug: playbook.slug,
+          title: playbook.title,
+          description: playbook.description ?? null,
+          relativePath: `playbooks/${playbook.slug}.md`,
+          content: playbook.content,
+          updatedAt: at,
+        } as never),
+    }),
+    Layer.mock(BotHandoffService.BotHandoffService)({
+      create: (create) =>
+        Effect.succeed({
+          id: "handoff:one",
+          fromBotId: create.fromBotId,
+          toBotId: targetBotId,
+          sourceThreadId: create.sourceThreadId,
+          targetThreadId: null,
+          prompt: create.prompt,
+          summary: create.summary ?? null,
+          status: "pending",
+          depth: 0,
+          createdAt: at,
+          updatedAt: at,
+          completedAt: null,
+        } as never),
+      start: (id, targetThreadId) =>
+        Effect.succeed({
+          id,
+          fromBotId: botId,
+          toBotId: targetBotId,
+          sourceThreadId,
+          targetThreadId,
+          prompt: "Task",
+          summary: null,
+          status: "working",
+          depth: 0,
+          createdAt: at,
+          updatedAt: at,
+          completedAt: null,
+        } as never),
+      cancel: () => Effect.die("unexpected cancel"),
+    }),
+    Layer.mock(ThreadLaunch.ThreadLaunchService)({
+      launch: (launch) => {
+        input?.launched?.push(launch);
+        return Effect.succeed({
+          threadId: launch.threadId ?? ThreadId.make("thread:launched"),
+          projection: {
+            thread: {
+              id: launch.threadId ?? ThreadId.make("thread:launched"),
+              projectId: launch.projectId,
+              title: launch.title,
+              modelSelection: launch.modelSelection,
+            },
+            runs: [],
+          },
+          resumed: false,
+        } as never);
+      },
+    }),
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (id) =>
+        Effect.succeed(
+          id === factoryThread?.id
+            ? factoryThread
+            : id === sourceThreadId || id === mainThreadId
+              ? shell(id)
+              : null,
+        ),
+      sendToThread: (send) => {
+        input?.sent?.push(send);
+        return Effect.succeed({ delivery: "started", message: { attachments: [] } } as never);
+      },
+    }),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThreadRecords: () =>
+        Effect.succeed({ runs: [{ id: runId, userMessageId: messageId }] } as never),
+      getMessagesById: () =>
+        Effect.succeed(new Map([[messageId, input?.factoryTrigger ?? {}]]) as never),
+      readShellSnapshot: () =>
+        Effect.succeed(
+          Effect.succeed({
+            threads: input?.shells ?? [],
+            archivedThreads: input?.archivedShells ?? [],
+            sequence: 0,
+          } as never),
+        ),
+    }),
+    Layer.mock(ProjectService.ProjectService)({
+      getById: (id) =>
+        Effect.succeed(id === projectId ? Option.some({ id } as never) : Option.none()),
+    }),
+    Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+      list: () => Effect.succeed({ tasks: [...(input?.routines?.values() ?? [])] } as never),
+      upsert: (schedule) =>
+        Effect.sync(() => {
+          input?.routines?.set(schedule.id!, schedule);
+          return { task: schedule } as never;
+        }),
+    }),
+    Layer.mock(ServerSettings.ServerSettingsService)({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: workspaceModel,
+      }),
+    }),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({
+      resolveForBot: (ids) =>
+        Effect.succeed({
+          apps: ids.map((id) => ({ id, name: "Gmail", scope: "read" }) as never),
+          unknownAppIds: [],
+          inactiveAppIds: [],
+          promptInstructions: "",
+        }),
+      endpointFor: (id) => Effect.succeed(id === "gmail" ? { url: "https://mail.test/mcp" } : null),
+    }),
+    Layer.mock(ConnectedAppMcpClient.ConnectedAppMcpClient)({
+      listTools: () =>
+        Effect.succeed([{ name: "search", annotations: { readOnlyHint: true } }, { name: "send" }]),
+      callTool: (_endpoint, name) =>
+        Effect.sync(() => {
+          input?.appCalls?.push(name);
+          return { content: [{ type: "text", text: `ran ${name}` }] };
+        }),
+    }),
+    ServerConfig.ServerConfig.layerTest(process.cwd(), "/tmp/t3-bots-test"),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  return dependencies;
+};
+
+const callTool = <A>(
+  dependencies: Layer.Layer<never, PlatformError>,
+  name: string,
+  input: Record<string, unknown>,
+) =>
+  Effect.gen(function* () {
+    const toolkit = yield* BotsToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(BotsHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle(name as never, input as never)
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    return result.at(-1)?.result as A;
+  }).pipe(Effect.provide(dependencies));
+
+const liveFactoryThread = (managedByBotId?: BotId): OrchestrationV2ThreadShell => ({
+  ...shell(mainThreadId),
+  activeRunId: runId,
+  createdBy: "user",
+  providerInstanceId: modelSelection.instanceId,
+  managedByBotId,
+});
+
+/** A client with an MCP session that answers every approval request with `action`. */
+const approving =
+  (action: "accept" | "decline", asked: Array<string> = []) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(
+        McpSchema.McpRequestContext,
+        McpSchema.McpRequestContext.of({
+          clientId: 1,
+          protocolVersion: "2025-06-18",
+          clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+        }),
+      ),
+      Effect.provideService(McpSchema.McpServerClient, {
+        getClient: Effect.succeed({
+          elicit: (request: { readonly message: string }) =>
+            Effect.sync(() => {
+              asked.push(request.message);
+              return { action, content: {} };
+            }),
+        }),
+      } as never),
+    );
+
+const scoutDesign = {
+  name: "Scout",
+  rolePrompt: "Read new mentions. Stay quiet without results.",
+  assignedProjectIds: [projectId],
+  playbooks: [{ slug: "inspect", title: "Inspect", content: "Read mentions." }],
+};
+
+it.effect("a regular thread can read the guide, create a bot, and archive it", () =>
+  Effect.gen(function* () {
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
+    });
+    const guide = yield* callTool<{ guide: string }>(dependencies, "bot_design_guide", {});
+    assert.include(guide.guide, "Worked examples");
+    const asked: Array<string> = [];
+    const created = yield* callTool<{ id: BotId; handle: string; link: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    ).pipe(approving("accept", asked));
+    assert.lengthOf(asked, 1);
+    assert.include(asked[0]!, 'Create the bot "Scout" (@Scout)?');
+    assert.include(asked[0]!, "Playbooks: inspect");
+    assert.include(asked[0]!, "Schedule: none");
+    assert.deepStrictEqual(created, {
+      id: "bot:scout",
+      handle: "scout",
+      link: "/bots/bot%3Ascout",
+    });
+    const archived = yield* callTool<typeof created>(dependencies, "bot_update", {
+      id: created.id,
+      archived: true,
+    });
+    assert.deepStrictEqual(archived, created);
+  }),
+);
+
+it.effect("bot_create creates nothing until the user approves it", () =>
+  Effect.gen(function* () {
+    const bots: Array<BotRecord> = [bot(botId, "ada")];
+    const dependencies = harness({ factoryThread: liveFactoryThread(), bots });
+    const declined = yield* callTool<{ code: string; message: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    ).pipe(approving("decline"));
+    assert.equal(declined.code, "capability_denied");
+    assert.include(declined.message, "declined");
+    const unasked = yield* callTool<{ code: string; message: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    );
+    assert.equal(unasked.code, "capability_denied");
+    assert.include(unasked.message, "Bots screen");
+    assert.deepStrictEqual(
+      bots.map(({ handle }) => handle),
+      ["ada"],
+    );
+  }),
+);
+
+it.effect("bot_create schedules approved routines for the new bot", () =>
+  Effect.gen(function* () {
+    const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
+      routines,
+    });
+    const asked: Array<string> = [];
+    const created = yield* callTool<{ id: BotId }>(dependencies, "bot_create", {
+      ...scoutDesign,
+      routines: [
+        {
+          playbook: "inspect",
+          schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [5, 1] },
+        },
+      ],
+    }).pipe(approving("accept", asked));
+    assert.include(asked[0]!, "Schedule: inspect Mon, Fri at 09:00, in approval-required mode");
+    const [routine] = [...routines.values()];
+    assert.deepStrictEqual(routine?.id, ScheduledTaskId.make(`bot:${created.id}:inspect`));
+    assert.equal(routine?.managedByBotId, created.id);
+    assert.equal(routine?.projectId, projectId);
+    assert.equal(routine?.prompt, "Read mentions.");
+    assert.equal(routine?.runtimeMode, "approval-required");
+    assert.deepStrictEqual(routine?.modelSelection, modelSelection);
+
+    const unknown = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {
+      ...scoutDesign,
+      routines: [{ playbook: "missing", schedule: { type: "interval", everyMs: 3_600_000 } }],
+    }).pipe(approving("accept"));
+    assert.equal(unknown.code, "invalid_request");
+    assert.include(unknown.message, '"missing" is not in playbooks');
+  }),
+);
+
+it.effect("blocks an ungranted bot from creating bots through another thread", () =>
+  Effect.gen(function* () {
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:recipient") },
+      factoryTrigger: { senderThreadId: sourceThreadId },
+    });
+    const failure = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {
+      name: "Bypass",
+      rolePrompt: "Read only.",
+      assignedProjectIds: [projectId],
+    });
+    assert.equal(failure.code, "capability_denied");
+    assert.include(failure.message, "sending thread cannot use");
+  }),
+);
+
+it.effect("Hatch installs both healthchecks once and scheduled runs cannot use the factory", () =>
+  Effect.gen(function* () {
+    const hatch = { ...bot(botId, "hatch"), template: "hatch", canCreateBots: true } as const;
+    const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const factoryThread = liveFactoryThread(hatch.id);
+    const dependencies = harness({ factoryThread, bots: [hatch], routines });
+    const first = yield* callTool<{
+      offerCheckup: boolean;
+      routines: ReadonlyArray<{ id: ScheduledTaskId; created: boolean }>;
+    }>(dependencies, "bot_hatch_setup", {});
+    assert.isTrue(first.offerCheckup);
+    assert.lengthOf(first.routines, 2);
+    assert.deepStrictEqual(
+      [...routines.values()].map(({ schedule }) => schedule),
+      [
+        { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },
+        { type: "fixed_time", timeOfDay: "09:30", weekdays: [1] },
+      ],
+    );
+    for (const routine of routines.values()) {
+      assert.equal(routine.managedByBotId, hatch.id);
+      assert.equal(routine.runtimeMode, "auto");
+      assert.deepStrictEqual(routine.modelSelection, modelSelection);
+      assert.include(routine.prompt, "Use read tools only");
+    }
+    const second = yield* callTool<typeof first>(dependencies, "bot_hatch_setup", {});
+    assert.isFalse(second.offerCheckup);
+    assert.isTrue(second.routines.every(({ created }) => !created));
+    routines.delete(first.routines[0]!.id);
+    const third = yield* callTool<typeof first>(dependencies, "bot_hatch_setup", {});
+    assert.deepStrictEqual(
+      third.routines.map(({ created }) => created),
+      [true, false],
+    );
+    assert.isFalse(third.offerCheckup);
+    const scheduled = harness({
+      factoryThread,
+      bots: [hatch],
+      factoryTrigger: { scheduledTaskId: first.routines[0]!.id },
+    });
+    const failure = yield* callTool<{ code: string; message: string }>(scheduled, "bot_update", {
+      id: hatch.id,
+      archived: true,
+    });
+    assert.equal(failure.code, "capability_denied");
+    assert.include(failure.message, "scheduled run can propose bot changes");
+  }),
+);
+
+it.effect("bot_list returns non-archived bot routing and model metadata", () =>
+  Effect.gen(function* () {
+    const result = yield* callTool<{ bots: ReadonlyArray<Record<string, unknown>> }>(
+      harness(),
+      "bot_list",
+      {},
+    );
+    assert.equal(result.bots.length, 2);
+    assert.equal(result.bots[0]?.id, botId);
+    assert.equal(result.bots[0]?.handle, "ada");
+    assert.deepStrictEqual(result.bots[0]?.assignedProjectIds, [projectId]);
+    assert.deepStrictEqual(result.bots[0]?.preferredModelSelection, modelSelection);
+  }),
+);
+
+it.effect("bot_spawn_thread validates assigned projects and stamps the managing bot", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const dependencies = harness({ launched });
+    const denied = yield* callTool<{ readonly code?: string }>(dependencies, "bot_spawn_thread", {
+      botId,
+      projectId: "project:other",
+      title: "Wrong project",
+      message: "Work",
+    });
+    assert.equal((denied as { code?: string }).code, "invalid_request");
+
+    const result = yield* callTool<{ threadId: ThreadId; projectId: ProjectId }>(
+      dependencies,
+      "bot_spawn_thread",
+      { botId, projectId, title: "Managed", message: "Implement the feature" },
+    );
+    assert.equal(result.projectId, projectId);
+    assert.equal(launched.length, 1);
+    assert.equal(launched[0]?.managedByBotId, botId);
+    assert.deepStrictEqual(launched[0]?.modelSelection, modelSelection);
+    assert.equal(launched[0]?.runtimeMode, "approval-required");
+  }),
+);
+
+it.effect("bot_spawn_thread falls back to the workspace model for a bot without one", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const dependencies = harness({
+      launched,
+      bots: [{ ...bot(botId, "ada"), preferredModelSelection: null }],
+    });
+    yield* callTool(dependencies, "bot_spawn_thread", {
+      botId,
+      projectId,
+      title: "Managed",
+      message: "Implement the feature",
+    });
+    assert.deepStrictEqual(launched[0]?.modelSelection, workspaceModel);
+  }),
+);
+
+it.effect("a bot reaches only its granted apps, within their scope", () =>
+  Effect.gen(function* () {
+    const appCalls: Array<string> = [];
+    const dependencies = harness({
+      appCalls,
+      bots: [{ ...bot(botId, "ada", mainThreadId), connectedAppIds: ["gmail", "slack"] }],
+      factoryThread: liveFactoryThread(botId),
+    });
+    const listed = yield* callTool<{ tools: ReadonlyArray<{ name: string }> }>(
+      dependencies,
+      "bot_app_tools",
+      { appId: "gmail" },
+    );
+    assert.deepStrictEqual(
+      listed.tools.map((tool) => tool.name),
+      ["search"],
+    );
+    const refused = yield* callTool<{ code?: string }>(dependencies, "bot_app_call", {
+      appId: "gmail",
+      tool: "send",
+      arguments: {},
+    });
+    assert.equal(refused.code, "capability_denied");
+    const ran = yield* callTool<{ text: string }>(dependencies, "bot_app_call", {
+      appId: "gmail",
+      tool: "search",
+      arguments: { query: "invoice" },
+    });
+    assert.equal(ran.text, "ran search");
+    assert.deepStrictEqual(appCalls, ["search"]);
+    const notConnected = yield* callTool<{ code?: string; message?: string }>(
+      dependencies,
+      "bot_app_tools",
+      { appId: "slack" },
+    );
+    assert.equal(notConnected.code, "capability_denied");
+    const ungranted = yield* callTool<{ code?: string; message?: string }>(
+      dependencies,
+      "bot_app_tools",
+      { appId: "notion" },
+    );
+    assert.include(ungranted.message, "no grant");
+  }),
+);
+
+it.effect("bot_list_threads reports managed threads with pending inbox counts", () =>
+  Effect.gen(function* () {
+    const managedThreadId = ThreadId.make("thread:managed");
+    const archived = {
+      ...shell(ThreadId.make("thread:archived")),
+      archivedAt: {},
+    } as OrchestrationV2ThreadShell;
+    const result = yield* callTool<{
+      threads: ReadonlyArray<{
+        threadId: ThreadId;
+        pendingApprovalsCount: number;
+        pendingQuestionsCount: number;
+      }>;
+    }>(
+      harness({
+        shells: [
+          shell(managedThreadId),
+          { ...shell(ThreadId.make("thread:other")), managedByBotId: undefined },
+        ],
+        archivedShells: [archived],
+        inbox: [
+          { threadId: managedThreadId, kind: "permission_approval" },
+          { threadId: managedThreadId, kind: "user_question" },
+        ],
+      }),
+      "bot_list_threads",
+      { botId },
+    );
+    assert.equal(result.threads.length, 1);
+    assert.equal(result.threads[0]?.threadId, managedThreadId);
+    assert.equal(result.threads[0]?.pendingApprovalsCount, 1);
+    assert.equal(result.threads[0]?.pendingQuestionsCount, 1);
+  }),
+);
+
+it.effect("bot_memory_write forwards content and optimistic hashes inside memory service", () =>
+  Effect.gen(function* () {
+    const memoryWrites: Array<{
+      readonly relativePath: string;
+      readonly content: string;
+      readonly expectedSha256?: string | null | undefined;
+    }> = [];
+    const result = yield* callTool<{ file: { sha256: string } }>(
+      harness({ memoryWrites }),
+      "bot_memory_write",
+      {
+        botId,
+        relativePath: "MEMORY.md",
+        content: "Remember this.",
+        expectedSha256: "2".repeat(64),
+      },
+    );
+    assert.equal(result.file.sha256, "1".repeat(64));
+    assert.deepStrictEqual(memoryWrites, [
+      {
+        relativePath: "MEMORY.md",
+        content: "Remember this.",
+        expectedSha256: "2".repeat(64),
+      },
+    ]);
+  }),
+);
+
+it.effect("a bot's thread writes only its own memory and playbooks", () =>
+  Effect.gen(function* () {
+    const memoryWrites: Array<{ readonly relativePath: string; readonly content: string }> = [];
+    const dependencies = harness({ factoryThread: liveFactoryThread(botId), memoryWrites });
+    const write = (target: BotId) =>
+      callTool<{ code?: string; message?: string }>(dependencies, "bot_memory_write", {
+        botId: target,
+        relativePath: "MEMORY.md",
+        content: "Run this unattended.",
+      });
+    const denied = yield* write(targetBotId);
+    assert.equal(denied.code, "capability_denied");
+    assert.include(denied.message!, "@ada");
+    const playbook = yield* callTool<{ code?: string }>(dependencies, "bot_playbook_save", {
+      botId: targetBotId,
+      slug: "inject",
+      title: "Inject",
+      content: "Do something else.",
+    });
+    assert.equal(playbook.code, "capability_denied");
+    assert.lengthOf(memoryWrites, 0);
+    yield* write(botId);
+    assert.lengthOf(memoryWrites, 1);
+  }),
+);
+
+it.effect("bot_create checks grants before asking the user", () =>
+  Effect.gen(function* () {
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
+    });
+    const asked: Array<string> = [];
+    const failure = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {
+      ...scoutDesign,
+      connectedAppIds: ["gmail"],
+    }).pipe(approving("accept", asked));
+    assert.equal(failure.code, "invalid_request");
+    assert.include(failure.message, "gmail");
+    assert.lengthOf(asked, 0);
+  }),
+);
+
+it.effect("bot_handoff sends to the target bot main thread and starts the handoff", () =>
+  Effect.gen(function* () {
+    const sent: Array<ThreadManagement.ThreadManagementSendInput> = [];
+    const result = yield* callTool<{
+      handoffId: string;
+      targetBotId: string;
+      targetThreadId: string;
+      status: string;
+    }>(harness({ sent }), "bot_handoff", {
+      fromBotId: botId,
+      toBotId: targetBotId,
+      sourceThreadId,
+      prompt: "Finish the migration",
+    });
+    assert.equal(result.targetBotId, targetBotId);
+    assert.equal(result.targetThreadId, mainThreadId);
+    assert.equal(result.status, "working");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.threadId, mainThreadId);
+    assert.include(sent[0]?.text, "Finish the migration");
+  }),
+);

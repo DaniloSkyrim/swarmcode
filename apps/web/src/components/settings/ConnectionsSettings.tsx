@@ -95,7 +95,7 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { isCloudConnectUiEnabled } from "~/cloud/publicConfig";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
@@ -775,7 +775,7 @@ function ConnectionsSettingsContent({
   const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
     useState<EnvironmentPresentation | null>(null);
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
+    if (environment.relayManaged && isCloudConnectUiEnabled()) {
       setPendingT3ConnectRemoval(environment);
       return;
     }
@@ -1924,7 +1924,7 @@ function ConnectionsSettingsContent({
           </>
         )}
       </SettingsSection>
-      {hasCloudPublicConfig() ? (
+      {isCloudConnectUiEnabled() ? (
         <RemoveT3ConnectEnvironmentDialog
           environmentLabel={pendingT3ConnectRemoval?.label ?? null}
           environmentId={pendingT3ConnectRemoval?.environmentId ?? null}

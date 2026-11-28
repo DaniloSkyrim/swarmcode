@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
 } from "@t3tools/contracts";
+import { startsR3Work, withR3UpdateAdmission } from "../r3/UpdateDrain.ts";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -4208,6 +4209,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
+      ...(command.managedByBotId === undefined ? {} : { managedByBotId: command.managedByBotId }),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -10282,6 +10284,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
+        ...(command.managedByBotId === undefined ? {} : { managedByBotId: command.managedByBotId }),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {
@@ -17607,7 +17610,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
-    dispatch: dispatchWithReceipt,
+    dispatch: Effect.fn("OrchestratorV2.dispatch")((command) => {
+      const dispatch = dispatchWithReceipt(command);
+      return startsR3Work(command.type)
+        ? withR3UpdateAdmission(
+            dispatch,
+            new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "R3 Code is restarting for an update.",
+            }),
+          )
+        : dispatch;
+    }),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

@@ -36,7 +36,12 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import {
+  APP_VERSION,
+  HOSTED_APP_CHANNEL,
+  HOSTED_APP_CHANNEL_LABEL,
+  IS_R3_CODE,
+} from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -133,6 +138,8 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+import { BotsDefaultModelPicker } from "../bots/BotModelPicker";
+import { useBotsSupported } from "../../state/bots";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -368,7 +375,10 @@ function AboutVersionSection() {
         <SettingsRow
           {...setting("update-track")}
           description={
-            nightlyDeniedBy !== undefined ? (
+            // R3 publishes Nightly builds on its own feed; the switch flow targets T3's npm package.
+            IS_R3_CODE ? (
+              gt("R3 Code follows its own Nightly releases.")
+            ) : nightlyDeniedBy !== undefined ? (
               selectedUpdateChannel === "nightly" ? (
                 gt(
                   "{policy} Nightly builds are not available; switch to Stable to keep getting updates.",
@@ -421,7 +431,7 @@ function AboutVersionSection() {
                 size="sm"
                 className="w-full sm:w-40"
                 aria-label={gt("Update track")}
-                disabled={switchChannel !== null || updateRun !== null}
+                disabled={IS_R3_CODE || switchChannel !== null || updateRun !== null}
               >
                 <SelectValue>{channelSwitchLabel(selectedUpdateChannel, messages)}</SelectValue>
               </SelectTrigger>
@@ -852,6 +862,7 @@ export function GeneralSettingsPanel() {
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
+  const botsSupported = useBotsSupported();
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
@@ -986,6 +997,21 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {botsSupported ? (
+        <SettingsSection id="bots" title={gt("Bots")}>
+          <SettingsRow
+            {...setting("bots-default-model")}
+            description={
+              <T>
+                Any bot without its own preferred model runs on this model and effort. Unset, bots
+                use the workspace default model.
+              </T>
+            }
+            control={<BotsDefaultModelPicker />}
+          />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection id="confirmations" title={gt("Confirmations")}>
         <SettingsRow
@@ -2534,6 +2560,12 @@ export function AboutSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt("App")}>
+        {IS_R3_CODE ? (
+          <SettingsRow
+            title={gt("Fork notice")}
+            description={gt("Unofficial fork based on T3 Code source code.")}
+          />
+        ) : null}
         {primaryPolicy ? (
           <SettingsRow
             title={gt("Organization")}

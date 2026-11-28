@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  BotId,
   CommandId,
   MessageId,
   EventId,
@@ -1246,6 +1247,7 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
+      managedByBotId: BotId.make("bot:parent-pr"),
       branch: "feature/parent-pr",
       worktreePath: "/repo-worktree",
       createdBy: "user",
@@ -1307,6 +1309,8 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
     assert.deepEqual(child.thread.pullRequests, []);
     assert.equal(child.thread.branch, parent.thread.branch);
     assert.equal(child.thread.worktreePath, parent.thread.worktreePath);
+    assert.equal(parent.thread.managedByBotId, BotId.make("bot:parent-pr"));
+    assert.equal(child.thread.managedByBotId, parent.thread.managedByBotId);
     assert.equal(child.thread.lineage.parentThreadId, parentThreadId);
 
     const childPullRequest = {

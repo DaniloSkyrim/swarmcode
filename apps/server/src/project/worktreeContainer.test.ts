@@ -100,6 +100,32 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         assert.isFalse(yield* isWorktreeContainer(outside), "worktrees outside the folder");
       }),
     );
+    it.effect("does not open a .git directory as a file", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-container-test-" });
+        const root = path.join(fixture, "checkout");
+        yield* fileSystem.makeDirectory(root);
+        yield* fileSystem.makeDirectory(path.join(root, ".git"));
+        let readAttempts = 0;
+        const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
+          Effect.provide(
+            FileSystem.layerNoop({
+              stat: (target) => fileSystem.stat(target),
+              readFileString: (target) =>
+                Effect.suspend(() => {
+                  readAttempts += 1;
+                  return fileSystem.readFileString(target);
+                }),
+            }),
+          ),
+        );
+
+        assert.isFalse(yield* isWorktreeContainer(root));
+        assert.equal(readAttempts, 0);
+      }),
+    );
     it.effect("finds a container with Git that rejects worktree list -z", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

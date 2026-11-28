@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - packaged flavor metadata is read synchronously while constructing the environment service.
+import * as NodeFS from "node:fs";
+
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
@@ -14,7 +17,12 @@ import * as Path from "effect/Path";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
-import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
+import {
+  normalizeDesktopAppFlavor,
+  resolveDesktopBaseDir,
+  resolveDesktopStateDir,
+  type DesktopAppFlavor,
+} from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
 
@@ -44,6 +52,8 @@ export class DesktopEnvironment extends Context.Service<
     readonly resourcesPath: string;
     readonly homeDirectory: string;
     readonly appDataDirectory: string;
+    readonly appFlavor: DesktopAppFlavor;
+    readonly appProtocol: string;
     readonly baseDir: string;
     readonly stateDir: string;
     readonly desktopSettingsPath: string;
@@ -86,7 +96,22 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = "T3 Code";
+const DESKTOP_APP_FLAVOR_IDENTITIES = {
+  standard: {
+    appId: "com.t3tools.t3code", // r3-compat: allow (official flavor identity)
+    baseName: "T3 Code",
+    protocol: "t3code",
+  },
+  r3: {
+    appId: "com.rohit3a.r3code",
+    baseName: "R3 Code",
+    protocol: "r3code",
+  },
+} as const;
+
+function resolveDesktopAppFlavorIdentity(flavor: DesktopAppFlavor) {
+  return DESKTOP_APP_FLAVOR_IDENTITIES[flavor];
+}
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -102,13 +127,41 @@ function resolveDesktopAppStageLabel(input: {
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly flavor?: DesktopAppFlavor;
+  readonly appFlavor?: DesktopAppFlavor;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
+  const baseName = resolveDesktopAppFlavorIdentity(
+    input.flavor ?? input.appFlavor ?? "standard",
+  ).baseName;
   return {
-    baseName: APP_BASE_NAME,
+    baseName,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: `${baseName} (${stageLabel})`,
   };
+}
+
+function desktopAppFlavorFromPackageJson(contents: string): DesktopAppFlavor | undefined {
+  try {
+    const parsed: unknown = JSON.parse(contents);
+    if (typeof parsed !== "object" || parsed === null || !("t3codeAppFlavor" in parsed)) {
+      return undefined;
+    }
+    const flavor = (parsed as { readonly t3codeAppFlavor?: unknown }).t3codeAppFlavor;
+    return typeof flavor === "string" ? normalizeDesktopAppFlavor(flavor) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function desktopAppFlavorFromPackageJsonPath(
+  packageJsonPath: string,
+): DesktopAppFlavor | undefined {
+  try {
+    return desktopAppFlavorFromPackageJson(NodeFS.readFileSync(packageJsonPath, "utf8"));
+  } catch {
+    return undefined;
+  }
 }
 
 function normalizeDesktopArch(arch: string): DesktopRuntimeArch {
@@ -146,9 +199,20 @@ const make = Effect.fn("desktop.environment.make")(function* (
 ): Effect.fn.Return<DesktopEnvironment["Service"], Config.ConfigError, Path.Path> {
   const path = yield* Path.Path;
   const config = yield* DesktopConfig.DesktopConfig;
+  const configuredAppFlavor = config.appFlavor;
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
+  const rootDir = path.resolve(input.dirname, "../../..");
+  const appRoot = input.isPackaged ? input.appPath : rootDir;
+  let embeddedAppFlavor: DesktopAppFlavor | undefined;
+  if (Option.isNone(configuredAppFlavor) && input.isPackaged) {
+    embeddedAppFlavor = desktopAppFlavorFromPackageJsonPath(path.join(appRoot, "package.json"));
+  }
+  const appFlavor = Option.isSome(configuredAppFlavor)
+    ? normalizeDesktopAppFlavor(configuredAppFlavor.value)
+    : (embeddedAppFlavor ?? "standard");
+  const flavorIdentity = resolveDesktopAppFlavorIdentity(appFlavor);
   const appDataDirectory =
     input.platform === "win32"
       ? Option.getOrElse(config.appDataDirectory, () =>
@@ -161,9 +225,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
     homeDirectory,
     joinPath: path.join,
     t3Home: config.t3Home,
+    appFlavor,
   });
-  const rootDir = path.resolve(input.dirname, "../../..");
-  const appRoot = input.isPackaged ? input.appPath : rootDir;
   const serverRoot =
     input.isPackaged && input.platform === "win32"
       ? path.join(input.resourcesPath, "server.asar")
@@ -171,6 +234,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const branding = resolveDesktopAppBranding({
     isDevelopment,
     appVersion: input.appVersion,
+    flavor: appFlavor,
   });
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
@@ -197,6 +261,13 @@ const make = Effect.fn("desktop.environment.make")(function* (
     resourcesPath,
     homeDirectory,
     appDataDirectory,
+    appFlavor,
+    appProtocol:
+      appFlavor === "r3"
+        ? flavorIdentity.protocol
+        : isDevelopment
+          ? "t3code-dev"
+          : flavorIdentity.protocol,
     baseDir,
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
@@ -230,9 +301,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     branding,
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
+      isDevelopment ? `${flavorIdentity.appId}.dev` : flavorIdentity.appId,
     ),
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, appFlavor),
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,
     appImagePath: config.appImagePath,

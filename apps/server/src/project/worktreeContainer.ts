@@ -14,6 +14,7 @@ export const parseGitfileTarget = (contents: string): string | undefined => {
 };
 
 const splitNul = (stdout: string) => stdout.split("\0").filter((entry) => entry !== "");
+const WORKTREE_CONTAINER_GIT_TIMEOUT = "2 seconds";
 
 /**
  * Whether a folder only holds a repository's metadata and worktrees: its `.git` file points at
@@ -44,7 +45,13 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
 
   return Effect.fn("ProjectService.isWorktreeContainer")(function* (workspaceRoot: string) {
     // A `.git` directory is an ordinary checkout, so only a gitfile costs any Git process.
-    const gitfileTarget = yield* fileSystem.readFileString(path.join(workspaceRoot, ".git")).pipe(
+    const gitPath = path.join(workspaceRoot, ".git");
+    const gitEntryType = yield* fileSystem.stat(gitPath).pipe(
+      Effect.map((info) => info.type),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (gitEntryType !== "File") return false;
+    const gitfileTarget = yield* fileSystem.readFileString(gitPath).pipe(
       Effect.map(parseGitfileTarget),
       Effect.orElseSucceed(() => undefined),
     );
@@ -60,6 +67,7 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
           command: "git",
           args: ["-C", workspaceRoot, ...args],
           env,
+          timeout: WORKTREE_CONTAINER_GIT_TIMEOUT,
           timeoutBehavior: "timedOutResult",
         })
         .pipe(

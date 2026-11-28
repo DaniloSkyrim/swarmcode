@@ -20,6 +20,7 @@ import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks"
 
 const ALL_MCP_CAPABILITIES = [
   "preview",
+  "bots",
   "orchestration",
   "worktree",
   "device",
@@ -223,6 +224,13 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
   );
+};
+
+/** Hidden from a thread without bot-management tools. */
+export const hiddenWithoutBots = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || scope.capabilities.has("bots");
 };
 
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */

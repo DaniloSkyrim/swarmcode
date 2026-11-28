@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import {
   AGENT_FEEDBACK_INSTRUCTIONS,
@@ -16,6 +17,22 @@ describe("buildRuntimeInstructions", () => {
 
     assert.include(instructions, "through the Antigravity harness, as gemini-3.8-flash.");
     assert.notInclude(instructions, "<pull_request_linking>");
+  });
+
+  it("describes the host app using the server's desktop flavor", () => {
+    vi.stubEnv("T3CODE_APP_FLAVOR", "r3");
+    try {
+      const r3Instructions = buildRuntimeInstructions({ harness: "Codex" });
+      assert.include(r3Instructions, "running in R3 Code through the Codex harness");
+      assert.include(r3Instructions, "in R3 Code's files viewer.");
+      assert.notInclude(r3Instructions, "T3 Code");
+      vi.stubEnv("T3CODE_APP_FLAVOR", "standard");
+      const standardInstructions = buildRuntimeInstructions({ harness: "Codex" });
+      assert.include(standardInstructions, "running in T3 Code through the Codex harness");
+      assert.include(standardInstructions, "in T3 Code's files viewer.");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("links PRs the agent creates, takes over, or pushes to, and no others", () => {

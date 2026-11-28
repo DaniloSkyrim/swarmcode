@@ -7,18 +7,34 @@ import * as NodeURL from "node:url";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
+export function resolveElectronLauncherFlavor(value) {
+  const normalized = value?.trim().toLowerCase();
+  return normalized === "r3" || normalized === "bots" ? "r3" : "standard";
+}
+const launcherFlavor = resolveElectronLauncherFlavor(process.env.T3CODE_APP_FLAVOR);
+const isR3Flavor = launcherFlavor === "r3";
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 export const desktopDir = NodePath.resolve(__dirname, "..");
 const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "T3 Code (Dev)" : "T3 Code (Beta)";
-const APP_BUNDLE_ID = isDevelopment
-  ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
-  : "com.t3tools.t3code";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 20;
+const APP_DISPLAY_NAME = isR3Flavor
+  ? isDevelopment
+    ? "R3 Code (Dev)"
+    : "R3 Code"
+  : isDevelopment
+    ? "T3 Code (Dev)"
+    : "T3 Code (Beta)";
+const APP_BUNDLE_ID = isR3Flavor
+  ? isDevelopment
+    ? `com.rohit3a.r3code.dev.${devBundleIdSuffix || "local"}`
+    : "com.rohit3a.r3code"
+  : isDevelopment
+    ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
+    : "com.t3tools.t3code";
+const APP_PROTOCOL_SCHEMES = isR3Flavor ? ["r3code"] : isDevelopment ? ["t3code-dev"] : ["t3code"];
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -26,6 +42,7 @@ const developmentMacIconPngPath = NodePath.join(
   "blueprint-macos-1024.png",
 );
 const productionMacIconPngPath = NodePath.join(repoRoot, "assets", "prod", "black-macos-1024.png");
+const r3MacIconPngPath = NodePath.join(repoRoot, "assets", "r3code", "icon.png");
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 
@@ -111,6 +128,7 @@ export function makeDevelopmentEnvironmentScript(environment) {
     ["VITE_DEV_SERVER_URL", environment.VITE_DEV_SERVER_URL],
     ["T3CODE_PORT", environment.T3CODE_PORT],
     ["T3CODE_HOME", environment.T3CODE_HOME],
+    ["T3CODE_APP_FLAVOR", environment.T3CODE_APP_FLAVOR],
     ["T3CODE_COMMIT_HASH", environment.T3CODE_COMMIT_HASH],
     ["T3CODE_OTLP_TRACES_URL", environment.T3CODE_OTLP_TRACES_URL],
     ["T3CODE_OTLP_EXPORT_INTERVAL_MS", environment.T3CODE_OTLP_EXPORT_INTERVAL_MS],
@@ -202,11 +220,16 @@ function registerMacLauncherBundle(appBundlePath) {
 
 // Bundle-internal paths are macOS paths whatever host builds them.
 function resolveMacLauncherIconPaths(runtimeDir, development = isDevelopment) {
+  const r3 = isR3Flavor;
   return {
-    sourceIconPath: development ? developmentMacIconPngPath : productionMacIconPngPath,
+    sourceIconPath: r3
+      ? r3MacIconPngPath
+      : development
+        ? developmentMacIconPngPath
+        : productionMacIconPngPath,
     generatedIconPath: NodePath.posix.join(
       runtimeDir,
-      development ? "icon-dev.icns" : "icon-prod.icns",
+      r3 ? "icon-r3.icns" : development ? "icon-dev.icns" : "icon-prod.icns",
     ),
   };
 }
@@ -267,9 +290,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleIdentifier: APP_BUNDLE_ID,
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
-    NSScreenCaptureUsageDescription:
-      "T3 Code captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "T3 Code reads project files you open in the desktop app.",
+    NSScreenCaptureUsageDescription: `${APP_DISPLAY_NAME} captures the active window when you use the snapshot shortcut.`,
+    NSDocumentsFolderUsageDescription: `${APP_DISPLAY_NAME} reads project files you open in the desktop app.`,
   };
 }
 

@@ -82,7 +82,9 @@ export function composerCommandKeyHandler(input: {
   readonly setComposerTrigger: (trigger: ComposerTrigger | null) => void;
   readonly setComposerHighlightedItemId: Dispatch<SetStateAction<string | null>>;
   readonly dismissComposerTrigger: (trigger: ComposerTrigger | null) => void;
-  readonly nudgeComposerMenuHighlight: (key: "ArrowDown" | "ArrowUp") => void;
+  readonly nudgeComposerMenuHighlight: (
+    key: "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight",
+  ) => boolean;
   readonly onSelectComposerItem: (item: ComposerCommandItem) => void;
   readonly resolveActiveComposerTrigger: () => { trigger: ComposerTrigger | null };
   readonly readComposerSnapshot: () => { value: string };
@@ -255,14 +257,19 @@ export function composerCommandKeyHandler(input: {
     ) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
-      if (key === "ArrowDown" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowDown");
+      if ((key === "ArrowDown" || key === "ArrowUp") && currentItems.length > 0) {
+        nudgeComposerMenuHighlight(key);
         return true;
       }
-      if (key === "ArrowUp" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowUp");
+      if (
+        (key === "ArrowLeft" || key === "ArrowRight") &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.isComposing &&
+        nudgeComposerMenuHighlight(key)
+      )
         return true;
-      }
       if ((key === "Enter" || key === "Tab") && selectedItem) {
         onSelectComposerItem(selectedItem);
         return true;

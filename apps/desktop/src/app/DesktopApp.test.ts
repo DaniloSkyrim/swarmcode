@@ -106,15 +106,27 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(ElectronDialog.ElectronDialog, {
           showErrorBox: () => Effect.die("unexpected fatal startup error"),
         } as unknown as ElectronDialog.ElectronDialog["Service"]),
-        Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
-          platform: "linux",
-          isDevelopment: false,
-          isPackaged: true,
-          stateDir: "/isolated/userdata",
-          configuredBackendPort: Option.some(3773),
-          defaultDesktopSettings: { serverExposureMode: "local-only" },
-          ...stub.environment,
-        } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+        Effect.provideServiceEffect(
+          DesktopEnvironment.DesktopEnvironment,
+          Effect.map(
+            Path.Path,
+            (path) =>
+              ({
+                path,
+                platform: "linux",
+                isDevelopment: false,
+                isPackaged: true,
+                appFlavor: "standard",
+                appProtocol: "t3code",
+                homeDirectory: "/isolated",
+                baseDir: "/isolated",
+                stateDir: "/isolated/userdata",
+                configuredBackendPort: Option.some(3773),
+                defaultDesktopSettings: { serverExposureMode: "local-only" },
+                ...stub.environment,
+              }) as unknown as DesktopEnvironment.DesktopEnvironment["Service"],
+          ),
+        ),
         Effect.provideService(DesktopPreReadyPlatform.DesktopPreReadyElectronOptions, {
           linux: null,
           linuxPasswordStoreCommandLine: "basic",

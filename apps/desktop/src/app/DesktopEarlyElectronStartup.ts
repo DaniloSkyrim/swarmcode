@@ -10,8 +10,10 @@ import {
   type LinuxPasswordStorePreference,
 } from "../linuxSecretStorage.ts";
 import {
+  normalizeDesktopAppFlavor,
   resolveDesktopBaseDir,
   resolveDesktopStateDir,
+  type DesktopAppFlavor,
   type JoinPath,
 } from "./DesktopStatePaths.ts";
 
@@ -26,12 +28,21 @@ type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
 
 export interface EarlyLinuxElectronOptions {
   readonly isDevelopment: boolean;
+  readonly appFlavor: DesktopAppFlavor;
+  readonly appProtocol: string;
   readonly linuxDesktopEntryName: string;
   readonly passwordStore: LinuxPasswordStoreSwitch | null;
 }
 
-export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
-  isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";
+export const resolveLinuxDesktopEntryName = (
+  isDevelopment: boolean,
+  appFlavor: DesktopAppFlavor = "standard",
+): string => {
+  if (appFlavor === "r3") {
+    return isDevelopment ? "com.rohit3a.r3code.Development.desktop" : "com.rohit3a.r3code.desktop";
+  }
+  return isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";
+};
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
@@ -54,10 +65,12 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly joinPath: JoinPath;
 }): string {
   const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
+  const appFlavor = normalizeDesktopAppFlavor(input.env.T3CODE_APP_FLAVOR);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
     t3Home,
+    appFlavor,
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,
@@ -143,9 +156,12 @@ export function resolveEarlyLinuxElectronOptions(
 ): EarlyLinuxElectronOptions {
   const preference = resolveEarlyLinuxPasswordStorePreference(input);
   const isDevelopment = isDevelopmentEnvironment(input.env);
+  const appFlavor = normalizeDesktopAppFlavor(input.env.T3CODE_APP_FLAVOR);
   return {
     isDevelopment,
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    appFlavor,
+    appProtocol: appFlavor === "r3" ? "r3code" : isDevelopment ? "t3code-dev" : "t3code",
+    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, appFlavor),
     passwordStore: resolveLinuxPasswordStoreSwitch({
       preference,
       env: input.env,

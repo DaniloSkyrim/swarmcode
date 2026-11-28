@@ -1,5 +1,5 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: Feature request
-    url: https://github.com/pingdotgg/t3code/discussions/categories/ideas
-    about: Suggest an improvement or new capability in Discussions.
+  - name: Stock T3 Code bug
+    url: https://github.com/pingdotgg/t3code/issues
+    about: If it also happens in official T3 Code, report it upstream. Use this repository for R3 Code and Bots.

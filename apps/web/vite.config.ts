@@ -108,6 +108,7 @@ const browserTestProject = {
       "@base-ui/react/autocomplete",
       "@effect/vitest",
       "@pierre/diffs/ssr",
+      "@t3tools/shared > remark-math",
       "effect/testing",
       "saxes",
       "@noble/ciphers/aes.js",

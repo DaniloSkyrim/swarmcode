@@ -512,6 +512,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "bots-default-model",
+    title: msg("Default model for bots"),
+    to: "/settings/general",
+    primaryEnvironmentOnly: true,
+    searchTerms: [msg("bot model effort reasoning automation agent default")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

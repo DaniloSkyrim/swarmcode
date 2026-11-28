@@ -2,8 +2,10 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
 import {
+  BotId,
   CommandId,
   ProjectId,
   ProviderInstanceId,
@@ -19,6 +21,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Fiber from "effect/Fiber";
@@ -36,6 +40,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as BotStore from "../bots/BotStore.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 
@@ -348,6 +353,67 @@ it.effect(
         }),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("persists managedByBotId through SQL save and reload", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scheduled-bot-link-" });
+    const botStoreLayer = BotStore.layerTest(path.join(directory, "bots.sqlite"));
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          botStoreLayer,
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const sql = yield* SqlClient.SqlClient;
+      const managedByBotId = BotId.make("bot:test");
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:managed-by-bot"),
+        title: "Managed bot task",
+        prompt: "Run bot task",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadId: null,
+        managedByBotId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(scheduled_tasks)`;
+      assert.notInclude(
+        columns.map((column) => column.name),
+        "managed_by_bot_id",
+      );
+      const botStore = yield* BotStore.BotStore;
+      const links = yield* botStore.listScheduleBotLinks();
+      assert.deepEqual(
+        links.map((link) => [link.scheduledTaskId, link.botId]),
+        [[task.id, managedByBotId]],
+      );
+      assert.equal(task.managedByBotId, managedByBotId);
+      const reloaded = (yield* service.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(reloaded?.managedByBotId, managedByBotId);
+      yield* service.delete({ id: task.id });
+      assert.deepEqual(yield* botStore.listScheduleBotLinks(), []);
+    }).pipe(Effect.provide(Layer.mergeAll(layer, botStoreLayer)));
+  }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
 );
 
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>

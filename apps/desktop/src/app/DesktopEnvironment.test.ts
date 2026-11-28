@@ -2,7 +2,9 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -71,5 +73,26 @@ describe("DesktopEnvironment", () => {
       assert.equal(development.stateDir, "/Users/alice/.t3/dev");
       assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
     }),
+  );
+
+  it.effect("isolates R3 Code state paths without reading or copying legacy ~/.t3-bots state", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-environment-isolation-" });
+      const legacyStateDir = path.join(home, ".t3-bots", "userdata");
+      yield* fs.makeDirectory(legacyStateDir, { recursive: true });
+      yield* fs.writeFileString(path.join(legacyStateDir, "settings.json"), '{"bots":true}');
+
+      const environment = yield* makeEnvironment(
+        { homeDirectory: home },
+        { T3CODE_APP_FLAVOR: "r3" },
+      );
+
+      assert.equal(environment.appFlavor, "r3");
+      assert.equal(environment.baseDir, path.join(home, ".r3-code"));
+      assert.equal(environment.stateDir, path.join(home, ".r3-code", "userdata"));
+      assert.isFalse(yield* fs.exists(environment.stateDir));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

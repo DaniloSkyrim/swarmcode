@@ -230,6 +230,14 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  /** Server stores and manages bots. */
+  bots: Schema.optionalKey(Schema.Boolean),
+  /** Server exposes bot inbox items. */
+  botInbox: Schema.optionalKey(Schema.Boolean),
+  /** Server accepts bot inbox response and dismissal actions. */
+  botInboxActions: Schema.optionalKey(Schema.Boolean),
+  /** Server honors bot ownership on scheduled tasks. */
+  botSchedules: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

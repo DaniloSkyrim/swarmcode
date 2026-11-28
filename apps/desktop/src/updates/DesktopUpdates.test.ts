@@ -139,6 +139,94 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(harness.layer));
   });
 
+  const r3Feed =
+    "provider: github\nowner: rohit3a\nrepo: r3-code-releases\nchannel: nightly\nupdaterCacheDirName: r3code-updater\n";
+
+  it.effect("requires a packaged R3 feed even with mock updates enabled", () =>
+    Effect.gen(function* () {
+      for (const appUpdateYml of [
+        undefined,
+        "provider: github\nowner: pingdotgg\nrepo: t3code\n",
+        `${r3Feed}host: test.example\n`,
+      ]) {
+        const harness = makeHarness({
+          env: { T3CODE_APP_FLAVOR: "r3" },
+          ...(appUpdateYml === undefined ? {} : { appUpdateYml }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            const state = yield* updates.getState;
+            assert.equal(state.status, "disabled");
+            assert.equal(state.enabled, false);
+            assert.equal(harness.checkCount(), 0);
+            assert.deepEqual(harness.feedUrls(), []);
+          }),
+        ).pipe(Effect.provide(harness.layer));
+      }
+    }),
+  );
+
+  it.effect("offers a signed R3 nightly revision through the standard updater", () => {
+    const harness = makeHarness({
+      env: { T3CODE_APP_FLAVOR: "r3" },
+      appUpdateYml: r3Feed,
+      appVersion: "1.2.3-nightly.20261127.5.r3.1",
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const state = yield* updates.getState;
+        assert.equal(state.status, "idle");
+        assert.equal(state.channel, "nightly");
+        assert.equal(state.enabled, true);
+        assert.deepEqual(harness.feedUrls(), []);
+        const offered = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.3-nightly.20261127.5.r3.2" }),
+        );
+        assert.equal(offered.availableVersion, "1.2.3-nightly.20261127.5.r3.2");
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("updates an R3 AppImage from the R3 feed on Linux", () =>
+    Effect.gen(function* () {
+      const linuxState = (env: Record<string, string>, appUpdateYml: string) => {
+        const harness = makeHarness({
+          platform: "linux",
+          env: { T3CODE_APP_FLAVOR: "r3", ...env },
+          appUpdateYml,
+          appVersion: "1.2.3-nightly.20261127.5.r3.1",
+        });
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            return { state: yield* updates.getState, feedUrls: harness.feedUrls() };
+          }),
+        ).pipe(Effect.provide(harness.layer));
+      };
+      const appImage = { APPIMAGE: "/home/r3/Applications/R3-Code.AppImage" };
+
+      const installed = yield* linuxState(appImage, r3Feed);
+      assert.equal(installed.state.status, "idle");
+      assert.equal(installed.state.channel, "nightly");
+      assert.isTrue(installed.state.enabled);
+      assert.deepEqual(installed.feedUrls, []);
+
+      // The official feed, or a build run outside its AppImage, never updates R3.
+      const official = yield* linuxState(
+        appImage,
+        "provider: github\nowner: pingdotgg\nrepo: t3code\n",
+      );
+      assert.equal(official.state.status, "disabled");
+      const unpacked = yield* linuxState({}, r3Feed);
+      assert.equal(unpacked.state.status, "disabled");
+    }),
+  );
+
   it.effect("re-checks an offered update without announcing it again", () => {
     const harness = makeHarness();
 

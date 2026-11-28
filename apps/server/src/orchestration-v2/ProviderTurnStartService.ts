@@ -48,6 +48,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeMentionContextResolver } from "../bots/BotMentionContext.ts";
+import { makeBotTurnContext } from "../bots/BotTurnContext.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -429,12 +431,14 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const resolveMentionContext = yield* makeMentionContextResolver(projectionStore);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const makeBotContextSession = yield* makeBotTurnContext;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1348,10 +1352,7 @@ export const layer: Layer.Layer<
       });
       const messageText = withMessageSenderNote(
         turnMessage,
-        projectComposerContextForProvider({
-          text: turnMessage.text,
-          records: turnMessage.context?.records ?? [],
-        }),
+        yield* resolveMentionContext(turnMessage, input.threadId),
       );
       const slashCommand = isSlashCommandMessage(turnMessage);
       const goalCommand = goalDriver && parseGoalCommand(turnMessage) !== null;
@@ -2732,7 +2733,7 @@ export const layer: Layer.Layer<
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
-        session: deliverySession,
+        session: makeBotContextSession(deliverySession, projection.thread),
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,

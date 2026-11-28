@@ -512,6 +512,8 @@ describe("thread open stats", () => {
     };
     const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
     const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
+    expect(decode(shell).managedByBotId).toBeUndefined();
+    expect(decode({ ...shell, managedByBotId: "bot-1" }).managedByBotId).toBe("bot-1");
     expect(decode({ ...shell, opens }).opens).toEqual(opens);
     expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
   });

@@ -1,0 +1,383 @@
+import {
+  BotFactoryCreateInput,
+  BotFactoryUpdateInput,
+  BotHandoffCreateInput,
+  BotHandoffId,
+  BotHandoffStatus,
+  BotHandle,
+  BotId,
+  BotMemoryFile,
+  BotMemoryReadInput,
+  BotMemoryWriteInput,
+  BotPlaybook,
+  BotPlaybookSaveInput,
+  BotThreadsLaunchInput,
+  BotThreadsListInput,
+  ModelSelection,
+  NonNegativeInt,
+  OrchestrationV2ShellThreadStatus,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+  ProjectId,
+  ScheduledTaskId,
+  IsoDateTime,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
+import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
+import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
+import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
+import * as BotService from "../../../bots/BotService.ts";
+import * as BotStore from "../../../bots/BotStore.ts";
+import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as DocumentText from "../../../provider/DocumentText.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    BotService.BotService,
+    BotStore.BotStore,
+    BotMemoryService.BotMemoryService,
+    SecureRandom.SecureRandom,
+  ],
+};
+
+const botSummary = Schema.Struct({
+  id: BotId,
+  name: TrimmedNonEmptyString,
+  handle: TrimmedNonEmptyString,
+  title: Schema.optional(TrimmedNonEmptyString),
+  assignedProjectIds: Schema.Array(ProjectId),
+  browserProfileId: Schema.NullOr(Schema.String),
+  preferredModelSelection: Schema.NullOr(ModelSelection),
+  connectedAppIds: Schema.Array(TrimmedNonEmptyString),
+  skillNames: Schema.Array(TrimmedNonEmptyString),
+  canCreateBots: Schema.Boolean,
+});
+
+const BotListTool = Tool.make("bot_list", {
+  ...shared,
+  description:
+    "List non-archived bots with their project, model, app, browser, skill and factory settings.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+  }),
+  success: Schema.Struct({ bots: Schema.Array(botSummary) }),
+})
+  .annotate(Tool.Title, "List bots")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+/** What resolving a bot's model reads: settings, providers and the project. */
+const modelDependencies = [
+  ServerSettings.ServerSettingsService,
+  ProviderRegistry.ProviderRegistry,
+  ProjectService.ProjectService,
+];
+
+const factoryDependencies = [
+  ...shared.dependencies,
+  ProjectionStore.ProjectionStoreV2,
+  ThreadManagementService.ThreadManagementService,
+];
+const factoryResult = Schema.Struct({ id: BotId, handle: BotHandle, link: Schema.String });
+
+const BotCreateTool = Tool.make("bot_create", {
+  ...shared,
+  description:
+    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. The factory cannot grant itself access or install templates.",
+  parameters: BotFactoryCreateInput,
+  success: factoryResult,
+  dependencies: [...factoryDependencies, ...modelDependencies, ScheduledTasks.ScheduledTaskService],
+})
+  .annotate(Tool.Title, "Create an R3 bot")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const BotUpdateTool = Tool.make("bot_update", {
+  ...shared,
+  description:
+    "Update an R3 bot by id. Omitted fields keep their values. archived=true archives it, archived=false restores it. Read bot_design_guide for permissions and field meanings.",
+  parameters: BotFactoryUpdateInput,
+  success: factoryResult,
+  dependencies: [...factoryDependencies, ProjectService.ProjectService],
+})
+  .annotate(Tool.Title, "Update an R3 bot")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const BotDesignGuideTool = Tool.make("bot_design_guide", {
+  ...shared,
+  description:
+    "Read the R3 bot design guide, including field meanings, permissions and worked examples.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: Schema.Struct({ guide: Schema.String }),
+})
+  .annotate(Tool.Title, "Read the R3 bot design guide")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const BotHatchSetupTool = Tool.make("bot_hatch_setup", {
+  ...shared,
+  description:
+    "Set up the built-in Hatch bot's two standing healthchecks from Hatch's interactive thread. Existing routines keep their settings.",
+  parameters: Schema.Struct({ botId: Schema.optional(BotId) }),
+  success: Schema.Struct({
+    routines: Schema.Array(Schema.Struct({ id: ScheduledTaskId, created: Schema.Boolean })),
+    offerCheckup: Schema.Boolean,
+  }),
+  dependencies: [...factoryDependencies, ...modelDependencies, ScheduledTasks.ScheduledTaskService],
+})
+  .annotate(Tool.Title, "Set up Hatch healthchecks")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
+  ...shared,
+  description:
+    "Start a thread managed by a bot in one of its assigned projects. `modelSelection` defaults to the bot's preferred model; omit `workspaceStrategy` for the project root.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotThreadsLaunchInput.fields,
+    workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    link: Schema.optional(Schema.String),
+    projectId: ProjectId,
+    modelSelection: ModelSelection,
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    ...modelDependencies,
+    ThreadLaunchService.ThreadLaunchService,
+    ThreadManagementService.ThreadManagementService,
+    ServerConfig.ServerConfig,
+    DocumentText.DocumentText,
+    FileSystem.FileSystem,
+  ],
+})
+  .annotate(Tool.Title, "Spawn a bot thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const botThread = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  title: TrimmedNonEmptyString,
+  status: OrchestrationV2ShellThreadStatus,
+  updatedAt: IsoDateTime,
+  pendingApprovalsCount: NonNegativeInt,
+  pendingQuestionsCount: NonNegativeInt,
+  link: Schema.optional(Schema.String),
+});
+const BotListThreadsTool = Tool.make("bot_list_threads", {
+  ...shared,
+  description:
+    "List threads managed by a bot, with thread status and pending approval/question counts from its inbox.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotThreadsListInput.fields,
+  }),
+  success: Schema.Struct({ threads: Schema.Array(botThread) }),
+  dependencies: [...shared.dependencies, ProjectionStore.ProjectionStoreV2],
+})
+  .annotate(Tool.Title, "List bot threads")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotHandoffTool = Tool.make("bot_handoff", {
+  ...shared,
+  description:
+    "Hand a task from one bot to another. Exactly one of `toBotId` or `toHandle` is required. The target bot receives it in its main thread or a new managed thread.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    fromBotId: BotHandoffCreateInput.fields.fromBotId,
+    toBotId: BotHandoffCreateInput.fields.toBotId,
+    toHandle: BotHandoffCreateInput.fields.toHandle,
+    sourceThreadId: BotHandoffCreateInput.fields.sourceThreadId,
+    prompt: BotHandoffCreateInput.fields.prompt,
+    summary: BotHandoffCreateInput.fields.summary,
+  }),
+  success: Schema.Struct({
+    handoffId: BotHandoffId,
+    targetBotId: BotId,
+    targetThreadId: ThreadId,
+    status: BotHandoffStatus,
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    ...modelDependencies,
+    BotHandoffService.BotHandoffService,
+    ThreadLaunchService.ThreadLaunchService,
+    ThreadManagementService.ThreadManagementService,
+    ProjectionStore.ProjectionStoreV2,
+    ServerConfig.ServerConfig,
+    DocumentText.DocumentText,
+    FileSystem.FileSystem,
+  ],
+})
+  .annotate(Tool.Title, "Hand off between bots")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotMemoryReadTool = Tool.make("bot_memory_read", {
+  ...shared,
+  description:
+    "Read a bot memory file: IDENTITY.md, MEMORY.md, topics/<slug>.md, or playbooks/<slug>.md.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotMemoryReadInput.fields,
+  }),
+  success: Schema.Struct({ file: Schema.NullOr(BotMemoryFile) }),
+})
+  .annotate(Tool.Title, "Read bot memory")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotMemoryWriteTool = Tool.make("bot_memory_write", {
+  ...shared,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
+  description:
+    "Write MEMORY.md or topics/<slug>.md for a bot. `expectedSha256` enables optimistic concurrency; paths cannot leave the bot memory root.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotMemoryWriteInput.fields,
+  }),
+  success: Schema.Struct({ file: BotMemoryFile }),
+})
+  .annotate(Tool.Title, "Write bot memory")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotPlaybookListTool = Tool.make("bot_playbook_list", {
+  ...shared,
+  description: "List a bot's Markdown playbooks.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    botId: BotId,
+  }),
+  success: Schema.Struct({ playbooks: Schema.Array(BotPlaybook) }),
+})
+  .annotate(Tool.Title, "List bot playbooks")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotPlaybookSaveTool = Tool.make("bot_playbook_save", {
+  ...shared,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
+  description:
+    "Save a Markdown playbook for a bot, with optional `expectedSha256` concurrency checking.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotPlaybookSaveInput.fields,
+  }),
+  success: Schema.Struct({ playbook: BotPlaybook }),
+})
+  .annotate(Tool.Title, "Save a bot playbook")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const appDependencies = [
+  ...factoryDependencies,
+  BotConnectedAppsService.BotConnectedAppsService,
+  ConnectedAppMcpClient.ConnectedAppMcpClient,
+];
+const appId = Schema.String.check(Schema.isMinLength(1));
+
+const BotAppToolsTool = Tool.make("bot_app_tools", {
+  ...shared,
+  description:
+    "List the tools of an app connected to this bot through R3, filtered to the bot's scope for it.",
+  parameters: Schema.Struct({ appId }),
+  success: Schema.Struct({
+    scope: Schema.Literals(["read", "write"]),
+    tools: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        description: Schema.optional(Schema.String),
+        readOnly: Schema.Boolean,
+        inputSchema: Schema.optional(Schema.Unknown),
+      }),
+    ),
+  }),
+  dependencies: appDependencies,
+})
+  .annotate(Tool.Title, "List a connected app's tools")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotAppCallTool = Tool.make("bot_app_call", {
+  ...shared,
+  description:
+    "Call a tool from bot_app_tools on that connected app. Follow the app's scope and confirm outbound actions with the user first.",
+  parameters: Schema.Struct({
+    appId,
+    tool: Schema.String.check(Schema.isMinLength(1)),
+    arguments: Schema.Record(Schema.String, Schema.Unknown),
+  }),
+  success: Schema.Struct({
+    text: Schema.String,
+    isError: Schema.Boolean,
+    structuredContent: Schema.optional(Schema.Unknown),
+  }),
+  dependencies: appDependencies,
+})
+  .annotate(Tool.Title, "Call a connected app's tool")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+export const BotsToolkit = Toolkit.make(
+  BotDesignGuideTool,
+  BotCreateTool,
+  BotUpdateTool,
+  BotHatchSetupTool,
+  BotListTool,
+  BotSpawnThreadTool,
+  BotListThreadsTool,
+  BotHandoffTool,
+  BotMemoryReadTool,
+  BotMemoryWriteTool,
+  BotPlaybookListTool,
+  BotPlaybookSaveTool,
+  BotAppToolsTool,
+  BotAppCallTool,
+);

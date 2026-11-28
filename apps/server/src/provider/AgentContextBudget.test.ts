@@ -4,11 +4,18 @@ import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { McpServer } from "effect/ai";
+import { McpSchema, McpServer } from "effect/ai";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
+import { BotService } from "../bots/BotService.ts";
+import { BotMemoryService } from "../bots/BotMemoryService.ts";
+import { BotHandoffService } from "../bots/BotHandoffService.ts";
+import { ConnectedAppMcpClient } from "../bots/ConnectedAppMcpClient.ts";
+import { BotConnectedAppsService } from "../bots/BotConnectedAppsService.ts";
+import { BotStore } from "../bots/BotStore.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
@@ -18,12 +25,14 @@ import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
@@ -63,6 +72,13 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
+  Layer.mock(BotService)({}),
+  Layer.mock(BotMemoryService)({}),
+  Layer.mock(BotHandoffService)({}),
+  Layer.mock(BotConnectedAppsService)({}),
+  Layer.mock(ConnectedAppMcpClient)({}),
+  Layer.mock(BotStore)({}),
+  Layer.mock(ProjectionStoreV2)({}),
   Layer.mock(EnvironmentThemeService)({}),
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(GitWorkflowService)({}),
@@ -154,13 +170,32 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
 it.effect("agent context matches the committed budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
+    // The factory is available in regular threads. Other bot tools still require a bot context.
+    const factoryTools = new Set(["bot_create", "bot_update", "bot_design_guide"]);
+    const botTools = mcp.tools.filter(({ tool }) => tool.name.startsWith("bot_"));
+    expect(botTools.length).toBeGreaterThan(0);
+    expect(
+      botTools
+        .filter(
+          ({ annotations }) =>
+            Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
+            McpInvocationContext.hiddenWithoutBots,
+        )
+        .map(({ tool }) => tool.name)
+        .toSorted(),
+    ).toEqual([...factoryTools].toSorted());
+    const budgetedTools = mcp.tools.filter(
+      ({ annotations }) =>
+        Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
+        McpInvocationContext.hiddenWithoutBots,
+    );
     const measured = {
       claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
       codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
       // The model sees these fields. outputSchema and annotations are protocol metadata.
       mcpToolListJsonBytes: utf8Bytes(
         JSON.stringify(
-          mcp.tools.map(({ tool }) => ({
+          budgetedTools.map(({ tool }) => ({
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema,

@@ -1,10 +1,7 @@
 import {
   BrowserNavigationTarget,
-  OrchestratorMcpFailure,
-  ToolActivityIcon,
   PreviewAutomationActInput,
   PreviewAutomationDialogInput,
-  PreviewAutomationError,
   PreviewAutomationEvaluateInput,
   PreviewAutomationNavigateInput,
   PreviewAutomationOpenInput,
@@ -26,33 +23,17 @@ import * as FileSystem from "effect/FileSystem";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ServerConfig from "../../../config.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-
-const dependencies = [
-  McpInvocationContext.McpInvocationContext,
-  ThreadManagementService.ThreadManagementService,
-  PreviewAutomationBroker.PreviewAutomationBroker,
-];
-
-const PreviewToolFailure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
-
-const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
+import { R3_PREVIEW_TOOLS } from "./r3Tools.ts";
+import {
+  dependencies,
+  PreviewToolFailure,
+  presentationFields,
+  browserTool,
+  safeBrowserTool,
+} from "./toolSchemas.ts";
 
 const PreviewActionResult = Schema.Struct(presentationFields);
-
-const browserTool = <T extends Tool.Any>(tool: T): T =>
-  tool
-    .annotate(Tool.OpenWorld, true)
-    .annotate(Tool.Destructive, true)
-    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients) as T;
-
-const safeBrowserTool = <T extends Tool.Any>(tool: T): T =>
-  tool
-    .annotate(Tool.OpenWorld, true)
-    .annotate(Tool.Destructive, false)
-    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients) as T;
 
 const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
   safeBrowserTool(tool).annotate(Tool.Readonly, true).annotate(Tool.Idempotent, true) as T;
@@ -241,6 +222,7 @@ export const PreviewToolkit = Toolkit.make(
   PreviewActTool,
   PreviewEvaluateTool,
   PreviewWaitForTool,
+  ...R3_PREVIEW_TOOLS,
   PreviewRecordingStartTool,
   PreviewRecordingStopTool,
 );
@@ -255,6 +237,7 @@ export const PreviewStandardToolkit = Toolkit.make(
   PreviewActTool,
   PreviewEvaluateTool,
   PreviewWaitForTool,
+  ...R3_PREVIEW_TOOLS,
   PreviewRecordingStartTool,
   PreviewRecordingStopTool,
 );

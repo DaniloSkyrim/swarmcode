@@ -86,8 +86,8 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
 ];
 
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
-  const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
-  return channel === "nightly" || channel === "preview" ? channel : "stable";
+  if (/^[^-+]+-nightly\.\d{8}\.\d+(?:\.r3\.[1-9]\d*)?$/.test(version)) return "nightly";
+  return /^[^-+]+-preview\.\d{8}\.\d+$/.test(version) ? "preview" : "stable";
 }
 
 /** Whether updating between these versions crosses Stable and Nightly. Preview builds cross nothing.
@@ -127,7 +127,12 @@ export function acceptsTrackSwitchRelease(
 ): boolean {
   return (
     cliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
-    compareSemverVersions(found, checked) >= 0
+    compareSemverVersions(
+      /^\d+\.\d+\.\d+$/.test(checked)
+        ? found.replace(/^(\d+\.\d+\.\d+)-r3\.[1-9]\d*$/, "$1")
+        : found,
+      checked,
+    ) >= 0
   );
 }
 

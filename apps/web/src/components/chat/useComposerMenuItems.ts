@@ -48,6 +48,7 @@ import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
+import { useComposerMentionSections } from "./composerMentionProviders";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -465,5 +466,24 @@ export function useComposerMenuItems({
       : gt("No matching command.");
   })();
 
-  return { items, isLoading, emptyState };
+  const mentionSections = useComposerMentionSections({
+    environmentId,
+    activeThreadId,
+    query: isPathTrigger ? pathTriggerQuery : null,
+    shells: environmentThreadShells,
+    now,
+  });
+  const remainingItems =
+    mentionSections.length === 0
+      ? items
+      : items.filter((item) => !mentionSections.some((section) => section.replaces?.(item)));
+  return {
+    items:
+      mentionSections.length === 0
+        ? items
+        : [...mentionSections.flatMap((section) => section.items), ...remainingItems],
+    mentionSections,
+    isLoading,
+    emptyState,
+  };
 }

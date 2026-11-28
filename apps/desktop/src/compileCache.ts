@@ -13,7 +13,9 @@ try {
       process.platform === "linux"
         ? process.env.XDG_CACHE_HOME || NodePath.join(NodeOS.homedir(), ".cache")
         : NodeOS.tmpdir();
-    const directory = NodePath.join(cacheRoot, "t3code", "compile-cache");
+    // The server prunes abandoned AppImage caches in this directory, so R3 Code keeps its own.
+    const app = process.env.T3CODE_APP_FLAVOR === "r3" ? "r3code" : "t3code";
+    const directory = NodePath.join(cacheRoot, app, "compile-cache");
     const prepared =
       process.env.ELECTRON_RUN_AS_NODE === "1" &&
       enablePreparedServerCache(process.argv[1] ?? "", directory);

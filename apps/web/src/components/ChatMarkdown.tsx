@@ -96,6 +96,7 @@ import { parseComposerContextHref } from "@t3tools/shared/composerContextReferen
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
+import { MarkdownBotLink, parseBotLinkHref } from "./bots/MarkdownBotLink";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
@@ -1373,6 +1374,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <span>{label ?? gt("Thread")}</span>
       );
     }
+    const botLink = href ? parseBotLinkHref(href) : null;
+    if (botLink) return <MarkdownBotLink botId={botLink} written={hastPlainTextDeep(node)} />;
     const contextReference = href ? parseComposerContextHref(href) : null;
     if (contextReference) {
       const label = hastPlainTextDeep(node) || contextReference.contextId;
