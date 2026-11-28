@@ -179,6 +179,11 @@ check_tests() {
   echo "Fork tests: ${#tests[@]}"
   if (( ${#tests[@]} == 0 )); then return 0; fi
   printf '  %s\n' "${tests[@]}"
+  # Browser-driving server tests (R3 Code's preview work) need Chromium, which runners lack.
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium ||
+      return 1
+  fi
   vp test run --passWithNoTests "${tests[@]}"
 }
 
