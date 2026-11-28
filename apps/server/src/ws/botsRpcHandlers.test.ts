@@ -129,6 +129,7 @@ it.effect(
           readonly modelSelection?: unknown;
         }> = [];
         const sent: Array<unknown> = [];
+        const threadCommands: Array<OrchestrationV2ServerCommand> = [];
         const workflowCalls: Array<{ readonly operation: string; readonly tabId?: string }> = [];
         let nextCommand = 0;
         const handlers = makeBotsRpcHandlers({
@@ -156,6 +157,7 @@ it.effect(
                 runtimeMode: "approval-required",
                 interactionMode: "default",
                 status: "idle",
+                activeRunId: null,
                 deletedAt: null,
                 archivedAt: null,
                 managedByBotId: input.managedByBotId,
@@ -168,6 +170,10 @@ it.effect(
             sendToThread: (input: unknown) => {
               sent.push(input);
               return Effect.succeed({ messageId: "message:one" });
+            },
+            dispatch: (command: OrchestrationV2ServerCommand) => {
+              threadCommands.push(command);
+              return Effect.succeed({ commandId: command.commandId, storedEvents: [] });
             },
           } as never,
           managedFolders: {
@@ -262,6 +268,58 @@ it.effect(
         });
         assert.equal(defaultBotEnsured.threadId, ThreadId.make("thread:launched:3"));
         assert.deepEqual(launched[2]?.modelSelection, modelSelection);
+
+        // The default for all bots outranks workspace defaults and reaches idle main threads.
+        const botsDefault = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-bots",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        };
+        assert.deepEqual((yield* handlers[WS_METHODS.botsSettingsGet]({})).settings, {
+          defaultModelSelection: null,
+        });
+        const savedSettings = yield* handlers[WS_METHODS.botsSettingsUpdate]({
+          defaultModelSelection: botsDefault,
+        });
+        assert.deepEqual(savedSettings.settings.defaultModelSelection, botsDefault);
+        assert.deepEqual(
+          (yield* handlers[WS_METHODS.botsSettingsGet]({})).settings.defaultModelSelection,
+          botsDefault,
+        );
+        assert.deepEqual(
+          threadCommands.map((command) =>
+            command.type === "thread.model-selection.set"
+              ? [command.threadId, command.modelSelection]
+              : null,
+          ),
+          [[ThreadId.make("thread:launched:3"), botsDefault]],
+        );
+        yield* handlers[WS_METHODS.botsThreadsLaunch]({
+          botId: defaultBotCreated.bot.id,
+          projectId,
+          message: "Use the bots default",
+        } as never);
+        assert.deepEqual(launched[3]?.modelSelection, botsDefault);
+
+        // Changing a bot's own model points its idle main thread at it, options included.
+        threadCommands.length = 0;
+        const preferred = {
+          instanceId: modelSelection.instanceId,
+          model: "claude-sonnet",
+          options: [{ id: "effort", value: "max" }],
+        };
+        const repointed = yield* handlers[WS_METHODS.botsUpdate]({
+          id: bot.id,
+          preferredModelSelection: preferred,
+        });
+        assert.deepEqual(repointed.bot.preferredModelSelection, preferred);
+        assert.equal(threadCommands.length, 1);
+        const modelSet = threadCommands[0];
+        assert.equal(modelSet?.type, "thread.model-selection.set");
+        if (modelSet?.type === "thread.model-selection.set") {
+          assert.equal(modelSet.threadId, ThreadId.make("thread:launched:1"));
+          assert.deepEqual(modelSet.modelSelection, preferred);
+        }
 
         const written = yield* handlers[WS_METHODS.botsMemoryWrite]({
           botId: bot.id,

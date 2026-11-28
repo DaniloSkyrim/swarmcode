@@ -10,9 +10,11 @@ import {
   type BotConnectedAppConfigureInput,
   type BotInboxRespondInput,
   type BotThreadsLaunchInput,
+  type BotSettingsUpdateInput,
   type BotUpdateInput,
   type BotWorkflowStartInput,
   type BotWorkflowStopInput,
+  type ModelSelection,
   type PreviewAutomationWorkflowStartResult,
   type PreviewAutomationWorkflowResult,
   type Project,
@@ -57,6 +59,18 @@ const operationError = (message: string, botId?: BotId) => (cause: unknown) =>
       });
 
 const notFound = (botId: BotId) => new BotOperationError({ message: "Bot not found.", botId });
+
+const optionsKey = (selection: ModelSelection) =>
+  JSON.stringify(
+    [...(selection.options ?? [])]
+      .map((option) => [option.id, option.value] as const)
+      .toSorted(([left], [right]) => left.localeCompare(right)),
+  );
+
+const sameModelSelection = (left: ModelSelection, right: ModelSelection) =>
+  left.instanceId === right.instanceId &&
+  left.model === right.model &&
+  optionsKey(left) === optionsKey(right);
 
 const missingModelSelection = (botId: BotId) =>
   new BotOperationError({
@@ -157,11 +171,17 @@ export function makeBotsRpcHandlers(deps: {
     explicit?: BotThreadsLaunchInput["modelSelection"],
   ) {
     if (explicit !== undefined) return explicit;
-    const [settings, providers] = yield* Effect.all(
-      [serverSettings.getSettings, providerRegistry.getProviders],
+    const [settings, providers, botSettings] = yield* Effect.all(
+      [serverSettings.getSettings, providerRegistry.getProviders, bots.getSettings],
       { concurrency: 1 },
     ).pipe(Effect.mapError(operationError("Failed to resolve a model for this bot.", bot.id)));
-    const resolved = resolveBotDefaultModelSelection({ bot, project, settings, providers });
+    const resolved = resolveBotDefaultModelSelection({
+      bot,
+      botSettings,
+      project,
+      settings,
+      providers,
+    });
     return resolved ?? (yield* missingModelSelection(bot.id));
   });
 
@@ -173,6 +193,39 @@ export function makeBotsRpcHandlers(deps: {
     );
     return shell === null || shell.deletedAt !== null || shell.archivedAt !== null ? null : shell;
   });
+
+  /**
+   * Points an idle main thread at the bot's current model, so the next turn after a
+   * model change runs on it. A running turn keeps its model; failures never block the edit.
+   */
+  const syncMainThreadModel = Effect.fn("BotsRpcHandlers.syncMainThreadModel")(function* (
+    bot: BotRecord,
+  ) {
+    const shell = yield* liveThread(bot.mainThreadId);
+    if (shell === null || shell.activeRunId !== null) return;
+    const project = yield* projectService.getById(shell.projectId).pipe(
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+    );
+    const modelSelection = yield* modelForBot(bot, project);
+    if (sameModelSelection(shell.modelSelection, modelSelection)) return;
+    yield* threadManagement.dispatch({
+      type: "thread.model-selection.set",
+      commandId: yield* newCommandId,
+      threadId: shell.id,
+      modelSelection,
+    });
+  });
+
+  const syncMainThreadModelQuietly = (bot: BotRecord) =>
+    syncMainThreadModel(bot).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not apply the bot model to its main thread", {
+          botId: bot.id,
+          cause,
+        }),
+      ),
+    );
 
   const launchBotThread = Effect.fn("BotsRpcHandlers.launchBotThread")(function* (input: {
     readonly bot: BotRecord;
@@ -321,6 +374,11 @@ export function makeBotsRpcHandlers(deps: {
     [WS_METHODS.botsUpdate]: (input: BotUpdateInput) => {
       const { id, ...patch } = input;
       return bots.update({ id, ...patch }).pipe(
+        Effect.tap((bot) =>
+          input.preferredModelSelection === undefined || bot.archivedAt !== null
+            ? Effect.void
+            : syncMainThreadModelQuietly(bot),
+        ),
         Effect.map((bot) => ({ bot })),
         Effect.mapError(operationError("Failed to update bot.", id)),
       );
@@ -548,6 +606,29 @@ export function makeBotsRpcHandlers(deps: {
           steps: result.steps,
           markdown: result.markdown,
         })),
+      ),
+    [WS_METHODS.botsSettingsGet]: (_input: Record<string, never>) =>
+      bots.getSettings.pipe(
+        Effect.map((settings) => ({ settings })),
+        Effect.mapError(operationError("Failed to load bot settings.")),
+      ),
+    [WS_METHODS.botsSettingsUpdate]: (input: BotSettingsUpdateInput) =>
+      bots.updateSettings(input).pipe(
+        // Bots without their own model follow the new default from their next turn.
+        Effect.tap(() =>
+          bots.list().pipe(
+            Effect.flatMap((records) =>
+              Effect.forEach(
+                records.filter((bot) => bot.preferredModelSelection === null),
+                syncMainThreadModelQuietly,
+                { discard: true },
+              ),
+            ),
+            Effect.ignore,
+          ),
+        ),
+        Effect.map((settings) => ({ settings })),
+        Effect.mapError(operationError("Failed to save bot settings.")),
       ),
     [WS_METHODS.botsConnectedAppsConfigure]: (input: BotConnectedAppConfigureInput) =>
       botConnectedApps.configureApp(input).pipe(

@@ -19,6 +19,8 @@ import {
   type BotMemoryWriteInput,
   type BotPlaybookListInput,
   type BotPlaybookSaveInput,
+  type BotSettingsResult,
+  type BotSettingsUpdateInput,
   type BotThreadsLaunchInput,
   type BotThreadsListInput,
   type BotUpdateInput,
@@ -127,6 +129,19 @@ export const botConnectedAppsCatalogAtom = Atom.make((get) => {
   return get(botEnvironment.connectedAppsCatalog({ environmentId, input: {} }));
 }).pipe(Atom.withLabel("web-bot-connected-apps-catalog"));
 
+const EMPTY_BOT_SETTINGS: BotSettingsResult = { settings: { defaultModelSelection: null } };
+const botSettingsAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  if (environmentId === null || !get(botsSupportedAtom)) return emptyResult(EMPTY_BOT_SETTINGS);
+  return get(botEnvironment.settings({ environmentId, input: {} }));
+}).pipe(Atom.withLabel("web-bot-settings"));
+
+/** The default model for every bot without its own, or null while unset or loading. */
+export const botsDefaultModelSelectionAtom = Atom.make((get) => {
+  const result = get(botSettingsAtom);
+  return result._tag === "Success" ? result.value.settings.defaultModelSelection : null;
+}).pipe(Atom.withLabel("web-bots-default-model-selection"));
+
 export function useBotsSupported(): boolean {
   return useAtomValue(botsSupportedAtom);
 }
@@ -150,6 +165,11 @@ export function useCreateBot() {
 }
 export function useUpdateBot() {
   return useBotCommand<BotUpdateInput, unknown, unknown>(botEnvironment.update);
+}
+export function useUpdateBotSettings() {
+  return useBotCommand<BotSettingsUpdateInput, BotSettingsResult, unknown>(
+    botEnvironment.updateSettings,
+  );
 }
 export function useEnsureBotMainThread() {
   return useBotCommand<{ botId: BotId }, BotEnsureMainThreadResult, unknown>(

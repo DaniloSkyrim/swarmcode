@@ -208,11 +208,13 @@ function SidebarBotAvatarStrip({
           ))}
           <SharedTooltipTrigger
             render={
-              <Button
-                size="icon-sm-pill"
-                variant="outline"
+              // Built like the avatar buttons beside it, so it is the same circle at every size.
+              <button
+                type="button"
                 aria-label={gt("Create bot")}
+                data-testid="sidebar-bot-avatar-create"
                 onClick={onCreateBot}
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:size-3.5"
               />
             }
             label={gt("Create bot")}

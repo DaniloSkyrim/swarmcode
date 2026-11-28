@@ -169,6 +169,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { withEffectiveBotActivity } from "./bots/botActivity";
 import { BotEditorDialog } from "./bots/BotEditorDialog";
 import {
   SidebarBotModeTree,
@@ -1136,18 +1137,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const botConnectedAppsQuery = useEnvironmentQuery(botConnectedAppsCatalogAtom);
   const botConnectedApps = botConnectedAppsQuery.data?.apps ?? [];
-  const botModelOptions = [
-    ...(providerEntriesByEnvironment.get(primaryEnvironmentId ?? "")?.values() ?? []),
-  ]
-    .filter((entry) => entry.enabled)
-    .flatMap((entry) =>
-      entry.models.map((model) => ({
-        instanceId: entry.instanceId,
-        model: model.slug,
-        label: model.name,
-        providerLabel: entry.displayName,
-      })),
-    );
   const sidebarPathname = useLocation({ select: (location) => location.pathname });
   const selectedSidebarBotId = /^\/bots\/([^/]+)\/?$/.exec(sidebarPathname)?.[1] ?? null;
   // A selection made under one scope can hold threads the next scope hides.
@@ -1194,6 +1183,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : thread,
         );
   const sidebarUserThreads = filterOutBotOwnedSidebarThreads(listedThreads, sidebarBots);
+  // Unread finished runs are not work; a turn running in a bot thread is, before the server says so.
+  const sidebarBotsWithActivity = withEffectiveBotActivity(sidebarBots, threads);
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -3418,7 +3409,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         {botsSupported ? (
           <SidebarGroup className="shrink-0">
             <SidebarBotsSection
-              bots={sidebarBots}
+              bots={sidebarBotsWithActivity}
               botModeEnabled={sidebarBotModeActive}
               onToggleBotMode={toggleSidebarBotMode}
               onCreateBot={() => setBotEditorOpen(true)}
@@ -3560,7 +3551,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {!isSearchingThreads && showSidebarBotModeTree ? (
             <SidebarBotModeTree
-              bots={sidebarBots}
+              bots={sidebarBotsWithActivity}
               threads={listedThreads}
               selectedBotId={(selectedSidebarBotId as BotId | null) ?? null}
               activeThreadKey={routeRowThreadKey}
@@ -3908,7 +3899,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             description: app.description,
             status: app.status,
           }))}
-          modelOptions={botModelOptions}
           mode="create"
           onClose={() => setBotEditorOpen(false)}
           onCreateBrowserProfile={createBrowserProfileForBot}

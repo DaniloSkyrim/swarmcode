@@ -39,8 +39,16 @@ export function createBotEnvironmentAtoms<R, E>(
     staleTimeMs: 5 * 60_000,
   });
 
+  const settings = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:settings",
+    tag: WS_METHODS.botsSettingsGet,
+    staleTimeMs: 30_000,
+    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+  });
+
   return {
     live,
+    settings,
     get: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:get",
       tag: WS_METHODS.botsGet,
@@ -172,6 +180,14 @@ export function createBotEnvironmentAtoms<R, E>(
       execute: (input) => stopBotWorkflow(input),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+    }),
+    updateSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:settings-update",
+      tag: WS_METHODS.botsSettingsUpdate,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(settings({ environmentId, input: {} }))),
     }),
     createHandoff: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:handoff-create",

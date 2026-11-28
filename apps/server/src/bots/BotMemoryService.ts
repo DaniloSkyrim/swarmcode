@@ -453,6 +453,7 @@ const make = Effect.gen(function* () {
     }),
 
     buildBotPromptContext: Effect.fn("BotMemoryService.buildBotPromptContext")(function* (bot) {
+      const memoryRoot = path.resolve(bot.memoryRoot);
       const identity = yield* readFile(bot, "IDENTITY.md");
       const memory = yield* readFile(bot, "MEMORY.md");
       const entries = yield* listExistingFiles(bot);
@@ -465,6 +466,12 @@ const make = Effect.gen(function* () {
       const sections = [
         "## Bot identity",
         identity?.content ?? bot.rolePrompt,
+        "",
+        "## Bot memory and playbook paths",
+        `Memory root: ${memoryRoot}`,
+        `Playbooks directory: ${path.join(memoryRoot, "playbooks")}`,
+        "Use `bot_memory_read` and `bot_playbook_list` or read directly from the paths above.",
+        "Never search `~` or `$HOME` for bot memory or playbooks. If a file is missing, report it.",
         "",
         "## Always-loaded memory",
         memory === null ? "(none)" : truncateUtf8(memory.content, BOT_MEMORY_CONTEXT_MEMORY_BYTES),

@@ -1,6 +1,14 @@
 import type { BotId, BotWithLiveState, RunId, ThreadId } from "@t3tools/contracts";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
-import { describe, expect, it } from "vite-plus/test";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  resolveEffectiveBotActivity,
+  threadsOwnedByBot,
+  withEffectiveBotActivity,
+} from "./botActivity";
 
 import {
   filterOutBotOwnedSidebarThreads,
@@ -8,11 +16,30 @@ import {
   sidebarThreadManagingBotId,
 } from "../sidebar/SidebarBotModeTree";
 import {
+  SidebarBotsSection,
   nextSidebarBotsDisplayMode,
   sidebarBotDetailKind,
   summarizeSidebarBots,
   visibleSidebarBots,
 } from "../sidebar/SidebarBotsSection";
+
+vi.mock(import("gt-react"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const resolve = (source: string, variables?: Record<string, unknown>) => {
+    const decoded = actual.decodeOptions(source);
+    const base = typeof decoded?.$_source === "string" ? decoded.$_source : source;
+    const values = typeof decoded?.$_source === "string" ? decoded : (variables ?? {});
+    return base.replace(/\{(\w+)\}/g, (match, key: string) =>
+      key in values ? String(values[key]) : match,
+    );
+  };
+  return {
+    ...actual,
+    T: (({ children }: { readonly children: ReactNode }) => children) as never,
+    useGT: (() => resolve) as never,
+    useMessages: (() => resolve) as never,
+  };
+});
 
 function bot(overrides: Partial<BotWithLiveState>): BotWithLiveState {
   return {
@@ -249,5 +276,105 @@ describe("groupSidebarBotThreads", () => {
     expect(groupSidebarBotThreads([owner], [child])[0]?.threads.map((entry) => entry.id)).toEqual([
       "thread-child",
     ]);
+  });
+});
+
+type ActivityThreadFixture = Parameters<typeof resolveEffectiveBotActivity>[1][number];
+
+function activityThread(
+  id: string,
+  options: { readonly runtime?: string | null; readonly managedByBotId?: BotId | null } = {},
+): ActivityThreadFixture {
+  return {
+    id: id as ThreadId,
+    managedByBotId: options.managedByBotId ?? null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    blockedOnThreadWait: false,
+    runtime:
+      options.runtime === null || options.runtime === undefined
+        ? null
+        : ({ status: options.runtime } as never),
+  } as unknown as ActivityThreadFixture;
+}
+
+describe("resolveEffectiveBotActivity", () => {
+  const sentinel = bot({ id: "bot-sentinel" as BotId, mainThreadId: "thread-main" as ThreadId });
+
+  it("shows idle bots whose runs have finished, whatever is unread", () => {
+    expect(
+      resolveEffectiveBotActivity(sentinel, [
+        activityThread("thread-main", { runtime: "completed" }),
+        activityThread("thread-child", { managedByBotId: sentinel.id, runtime: null }),
+      ]),
+    ).toBe("idle");
+  });
+
+  it("shows working while any bot thread is running a turn", () => {
+    expect(
+      resolveEffectiveBotActivity(sentinel, [
+        activityThread("thread-main", { runtime: "completed" }),
+        activityThread("thread-child", { managedByBotId: sentinel.id, runtime: "running" }),
+      ]),
+    ).toBe("working");
+    expect(
+      resolveEffectiveBotActivity({ ...sentinel, activity: "error" }, [
+        activityThread("thread-main", { runtime: "starting" }),
+      ]),
+    ).toBe("working");
+  });
+
+  it("keeps requests waiting on the user ahead of running work", () => {
+    const running = [activityThread("thread-main", { runtime: "running" })];
+    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "needs_approval" }, running)).toBe(
+      "needs_approval",
+    );
+    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "needs_input" }, running)).toBe(
+      "needs_input",
+    );
+  });
+
+  it("falls back to the server's working handoff and unrecovered errors", () => {
+    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "working" }, [])).toBe("working");
+    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "error" }, [])).toBe("error");
+  });
+
+  it("only counts threads the bot owns", () => {
+    const owned = threadsOwnedByBot(sentinel, [
+      activityThread("thread-main"),
+      activityThread("thread-child", { managedByBotId: sentinel.id }),
+      activityThread("thread-other", { managedByBotId: "bot-other" as BotId, runtime: "running" }),
+      activityThread("thread-user", { runtime: "running" }),
+    ]);
+    expect(owned.map((entry) => entry.id)).toEqual(["thread-main", "thread-child"]);
+    const [updated, untouched] = withEffectiveBotActivity(
+      [sentinel, bot({ id: "bot-other" as BotId })],
+      [activityThread("thread-child", { managedByBotId: sentinel.id, runtime: "running" })],
+    );
+    expect(updated?.activity).toBe("working");
+    expect(untouched?.activity).toBe("idle");
+  });
+});
+
+describe("SidebarBotsSection avatar strip", () => {
+  it("renders the create button as a circle matching the avatars", () => {
+    const html = renderToStaticMarkup(
+      <SidebarBotsSection
+        bots={[bot({})]}
+        botModeEnabled={false}
+        onToggleBotMode={() => undefined}
+        onSelectBot={() => undefined}
+        onCreateBot={() => undefined}
+      />,
+    );
+    const createButton = /<button[^>]*data-testid="sidebar-bot-avatar-create"[^>]*>/.exec(
+      html,
+    )?.[0];
+    expect(createButton).toBeDefined();
+    expect(createButton).toContain("rounded-full");
+    expect(createButton).toContain("size-7");
+    expect(createButton).not.toMatch(/rounded-(md|lg|\[var)/);
   });
 });

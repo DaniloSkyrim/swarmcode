@@ -1,4 +1,5 @@
 import type {
+  BotGlobalSettings,
   BotRecord,
   ModelSelection,
   Project,
@@ -22,14 +23,20 @@ const providerFallbackModelSelection = (
   return null;
 };
 
-/** Resolves the effective "Workspace default" for a bot: bot, project, environment, then provider. */
+/**
+ * Resolves the model a bot runs on: its own preferred model, the default for all bots,
+ * then the project, environment and first ready provider defaults.
+ */
 export const resolveBotDefaultModelSelection = (input: {
   readonly bot: BotRecord;
+  readonly botSettings?: BotGlobalSettings | null | undefined;
   readonly project: Project | null;
   readonly settings: ServerSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
 }): ModelSelection | null => {
   if (input.bot.preferredModelSelection !== null) return input.bot.preferredModelSelection;
+  const botDefault = input.botSettings?.defaultModelSelection ?? null;
+  if (botDefault !== null) return botDefault;
   const configured = resolveProjectSettings(
     input.settings,
     input.project?.id ?? null,

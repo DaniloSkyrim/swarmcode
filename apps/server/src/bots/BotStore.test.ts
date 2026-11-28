@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../config.ts";
 import * as BotDatabase from "./BotDatabase.ts";
 import * as BotStore from "./BotStore.ts";
 
@@ -243,7 +244,11 @@ it.effect("copies legacy statev2 bot rows and schedule links once", () =>
     const botsDbPath = path.join(directory, "bots.sqlite");
     yield* Effect.gen(function* () {
       const store = yield* BotStore.BotStore;
-      assert.deepEqual(yield* store.getBot(legacyBot.id), legacyBot);
+      const config = yield* ServerConfig.ServerConfig;
+      assert.deepEqual(yield* store.getBot(legacyBot.id), {
+        ...legacyBot,
+        memoryRoot: path.join(config.stateDir, "bots", legacyBot.id),
+      });
       assert.equal(yield* store.getRouterCursor("router"), 42);
       assert.deepEqual(
         (yield* store.listScheduleBotLinks()).map((link) => [link.scheduledTaskId, link.botId]),
@@ -255,6 +260,7 @@ it.effect("copies legacy statev2 bot rows and schedule links once", () =>
           Layer.provideMerge(
             BotDatabase.layer({ filename: botsDbPath, legacyStateDbPath: legacyDbPath }),
           ),
+          Layer.provideMerge(ServerConfig.ServerConfig.layerTest(process.cwd(), directory)),
         ),
       ),
     );

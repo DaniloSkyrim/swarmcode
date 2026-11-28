@@ -187,13 +187,32 @@ const relayIsolationCheck = Effect.fn("botsCompat.relayIsolationCheck")(function
     });
   }
 
-  const result = yield* runGit(root, ["diff", "--name-only", "-z", ref, "--", "infra/relay"]);
+  const mergeHeads = (yield* refExists(root, "MERGE_HEAD")) ? ["MERGE_HEAD"] : [];
+  // The sync workflow runs this before committing the upstream merge.
+  const base = yield* runGit(root, ["merge-base", ref, "HEAD", ...mergeHeads]);
+  if (base.exitCode !== 0) {
+    return makeCheck({
+      id: "relay-isolation",
+      label: "Relay isolation",
+      status: "fail",
+      detail: `Could not find a common base with ${ref}: ${outputTail(base.stderr || base.stdout)}`,
+    });
+  }
+
+  const result = yield* runGit(root, [
+    "diff",
+    "--name-only",
+    "-z",
+    base.stdout.trim(),
+    "--",
+    "infra/relay",
+  ]);
   if (result.exitCode !== 0) {
     return makeCheck({
       id: "relay-isolation",
       label: "Relay isolation",
       status: "fail",
-      detail: `git diff against ${ref} failed: ${outputTail(result.stderr || result.stdout)}`,
+      detail: `git diff against the common base with ${ref} failed: ${outputTail(result.stderr || result.stdout)}`,
     });
   }
 
@@ -204,8 +223,8 @@ const relayIsolationCheck = Effect.fn("botsCompat.relayIsolationCheck")(function
     status: files.length === 0 ? "pass" : "fail",
     detail:
       files.length === 0
-        ? `git diff ${ref} -- infra/relay is empty.`
-        : `${files.length} infra/relay file(s) differ from ${ref}: ${files.slice(0, 8).join(", ")}${files.length > 8 ? ", …" : ""}`,
+        ? `No infra/relay changes since the common base with ${ref}.`
+        : `${files.length} infra/relay file(s) differ from the common base with ${ref}: ${files.slice(0, 8).join(", ")}${files.length > 8 ? ", …" : ""}`,
   });
 });
 

@@ -83,6 +83,8 @@ import { deriveProviderEntriesByEnvironment } from "~/providerInstances";
 
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotStatusDot } from "./BotStatusDot";
+import { withEffectiveBotActivity } from "./botActivity";
+import { BotPreferredModelPicker } from "./BotModelPicker";
 import { BotEditorDialog } from "./BotEditorDialog";
 import {
   BotHandoffDialog,
@@ -133,10 +135,14 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   const navigate = useNavigate();
   const environmentId = usePrimaryEnvironmentId();
   const supported = useBotsSupported();
-  const bots = useAtomValue(botsListAtom);
-  const bot = bots.find((candidate) => candidate.id === botId) ?? null;
-  const projects = useProjects();
   const threadShells = useQuietThreadShells();
+  // Statuses follow the bots' live threads, so a finished run reads as idle at once.
+  const liveBots = useAtomValue(botsListAtom);
+  const bots = withEffectiveBotActivity(liveBots, threadShells);
+  const bot = bots.find((candidate) => candidate.id === botId) ?? null;
+  // The stored record, whose identity does not follow thread status ticks.
+  const storedBot = liveBots.find((candidate) => candidate.id === botId) ?? null;
+  const projects = useProjects();
   const serverConfigs = useServerConfigs();
   const providersByEnvironment = useEnvironmentProviders();
   const browserProfiles = useClientSettings((settings) =>
@@ -243,27 +249,17 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
     ...(providerEntriesByEnvironment.get(environmentId ?? "")?.values() ?? []),
   ];
   const preferredModelOptions = botPreferredModelOptions(providerEntries);
-  const editorModelOptions = providerEntries
-    .filter((entry) => entry.enabled)
-    .flatMap((entry) =>
-      entry.models.map((model) => ({
-        instanceId: entry.instanceId,
-        model: model.slug,
-        label: model.name,
-        providerLabel: entry.displayName,
-      })),
-    );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to allocate the bot main thread once while this workspace is mounted
   useEffect(() => {
-    if (!supported || bot === null || mainThreadId !== null) return;
-    if (ensuringRef.current === bot.id) return;
-    ensuringRef.current = bot.id;
-    void ensureMainThread({ botId: bot.id })
+    if (!supported || storedBot === null || mainThreadId !== null) return;
+    if (ensuringRef.current === storedBot.id) return;
+    ensuringRef.current = storedBot.id;
+    void ensureMainThread({ botId: storedBot.id })
       .then((result) => {
         if (result._tag === "Success") {
           const value = result.value as BotEnsureMainThreadResult;
-          setEnsuredMainThread({ botId: bot.id, threadId: value.threadId });
+          setEnsuredMainThread({ botId: storedBot.id, threadId: value.threadId });
         } else if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
           toastManager.add({
@@ -274,9 +270,9 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
         }
       })
       .finally(() => {
-        if (ensuringRef.current === bot.id) ensuringRef.current = null;
+        if (ensuringRef.current === storedBot.id) ensuringRef.current = null;
       });
-  }, [bot, ensureMainThread, gt, mainThreadId, supported]);
+  }, [storedBot, ensureMainThread, gt, mainThreadId, supported]);
 
   if (!supported) {
     return (
@@ -690,6 +686,14 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
               onUpdatePreferredModel={(selection) =>
                 updateBotFields({ preferredModelSelection: selection })
               }
+              preferredModelPicker={
+                <BotPreferredModelPicker
+                  value={bot.preferredModelSelection}
+                  onChange={(selection) =>
+                    void updateBotFields({ preferredModelSelection: selection })
+                  }
+                />
+              }
               onUpdateRuntimeMode={(mode) => updateBotFields({ defaultRuntimeMode: mode })}
               playbooks={playbooks}
               projects={workspaceProjects}
@@ -719,7 +723,6 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
         }))}
         initialBot={bot}
         mode="edit"
-        modelOptions={editorModelOptions}
         onClose={() => setEditorOpen(false)}
         onSubmit={(input) => {
           if (!("id" in input)) return;

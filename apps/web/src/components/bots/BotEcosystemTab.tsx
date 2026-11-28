@@ -24,7 +24,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -67,6 +67,11 @@ export interface BotEcosystemTabProps {
     | ((selection: ModelSelection | null) => BotWorkspaceActionResult)
     | undefined;
   readonly onUpdateRuntimeMode?: ((mode: RuntimeMode) => BotWorkspaceActionResult) | undefined;
+  /**
+   * The full model and effort picker. Without it the tab falls back to a plain model list,
+   * which cannot choose effort.
+   */
+  readonly preferredModelPicker?: ReactNode | undefined;
   readonly onAddSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
   readonly onRemoveSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
   readonly onSetConnectedAppGranted?:
@@ -529,27 +534,31 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
         </p>
         <div className="mt-3 space-y-3">
           <div className="space-y-1.5">
-            <Label htmlFor="bot-preferred-model">
+            <Label htmlFor={props.preferredModelPicker ? undefined : "bot-preferred-model"}>
               <T>Preferred model</T>
             </Label>
-            <Select onValueChange={selectModel} value={modelValue}>
-              <SelectTrigger aria-label={gt("Preferred model")} id="bot-preferred-model">
-                <SelectValue>{modelLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value={SYSTEM_VALUE}>
-                  <T>Workspace default</T>
-                </SelectItem>
-                {props.bot.preferredModelSelection && !selectedModelOption ? (
-                  <SelectItem value="custom">{props.bot.preferredModelSelection.model}</SelectItem>
-                ) : null}
-                {props.modelOptions.map((option) => (
-                  <SelectItem key={option.id} value={option.id}>
-                    {option.label}
+            {props.preferredModelPicker ?? (
+              <Select onValueChange={selectModel} value={modelValue}>
+                <SelectTrigger aria-label={gt("Preferred model")} id="bot-preferred-model">
+                  <SelectValue>{modelLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={SYSTEM_VALUE}>
+                    <T>Workspace default</T>
                   </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+                  {props.bot.preferredModelSelection && !selectedModelOption ? (
+                    <SelectItem value="custom">
+                      {props.bot.preferredModelSelection.model}
+                    </SelectItem>
+                  ) : null}
+                  {props.modelOptions.map((option) => (
+                    <SelectItem key={option.id} value={option.id}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="bot-runtime-mode">

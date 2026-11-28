@@ -16,7 +16,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { Blocks, BookOpen, Brain, Clock3, Globe2, MessagesSquare } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   isAtomCommandInterrupted,
@@ -200,6 +200,8 @@ export interface BotWorkspaceRightPanelProps {
   readonly onDeleteSchedule?: (id: ScheduledTask["id"]) => BotWorkspaceActionResult;
   readonly onToggleProject?: (projectId: ProjectId, assigned: boolean) => BotWorkspaceActionResult;
   readonly onUpdatePreferredModel?: (selection: ModelSelection | null) => BotWorkspaceActionResult;
+  /** The model and effort picker the Apps & Ecosystem tab shows for the bot's own model. */
+  readonly preferredModelPicker?: ReactNode | undefined;
   readonly onUpdateRuntimeMode?: (mode: RuntimeMode) => BotWorkspaceActionResult;
   readonly onAddSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onRemoveSkill?: (name: string) => BotWorkspaceActionResult;
@@ -454,6 +456,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                       onSetConnectedAppGranted={props.onSetConnectedAppGranted}
                       onToggleProject={props.onToggleProject}
                       onUpdatePreferredModel={props.onUpdatePreferredModel}
+                      preferredModelPicker={props.preferredModelPicker}
                       onUpdateRuntimeMode={props.onUpdateRuntimeMode}
                       projects={props.projects}
                     />
@@ -470,6 +473,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                       onSetConnectedAppGranted={props.onSetConnectedAppGranted}
                       onToggleProject={props.onToggleProject}
                       onUpdatePreferredModel={props.onUpdatePreferredModel}
+                      preferredModelPicker={props.preferredModelPicker}
                       onUpdateRuntimeMode={props.onUpdateRuntimeMode}
                       projects={props.projects}
                     />

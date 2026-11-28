@@ -540,6 +540,26 @@ export const BotConnectedAppConfigureResult = Schema.Struct({
 });
 export type BotConnectedAppConfigureResult = typeof BotConnectedAppConfigureResult.Type;
 
+/** Settings shared by every bot, kept in bots.sqlite (never the state database). */
+export const BotGlobalSettings = Schema.Struct({
+  /** The model a bot without its own preferred model runs on; null falls back to the workspace. */
+  defaultModelSelection: Schema.NullOr(ModelSelection),
+});
+export type BotGlobalSettings = typeof BotGlobalSettings.Type;
+
+export const BotSettingsGetInput = Schema.Struct({});
+export type BotSettingsGetInput = typeof BotSettingsGetInput.Type;
+
+export const BotSettingsUpdateInput = Schema.Struct({
+  defaultModelSelection: Schema.NullOr(ModelSelection),
+});
+export type BotSettingsUpdateInput = typeof BotSettingsUpdateInput.Type;
+
+export const BotSettingsResult = Schema.Struct({
+  settings: BotGlobalSettings,
+});
+export type BotSettingsResult = typeof BotSettingsResult.Type;
+
 export class BotOperationError extends Schema.TaggedError<BotOperationError>()(
   "BotOperationError",
   {

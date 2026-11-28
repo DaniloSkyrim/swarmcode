@@ -138,6 +138,8 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+import { BotsDefaultModelPicker } from "../bots/BotModelPicker";
+import { useBotsSupported } from "../../state/bots";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -857,6 +859,7 @@ export function GeneralSettingsPanel() {
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
+  const botsSupported = useBotsSupported();
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
@@ -991,6 +994,21 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {botsSupported ? (
+        <SettingsSection id="bots" title={gt("Bots")}>
+          <SettingsRow
+            {...setting("bots-default-model")}
+            description={
+              <T>
+                Any bot without its own preferred model runs on this model and effort. Unset, bots
+                use the workspace default model.
+              </T>
+            }
+            control={<BotsDefaultModelPicker />}
+          />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection id="confirmations" title={gt("Confirmations")}>
         <SettingsRow

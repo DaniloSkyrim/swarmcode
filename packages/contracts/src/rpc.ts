@@ -505,6 +505,9 @@ import {
   BotWorkflowStartResult,
   BotWorkflowStopInput,
   BotWorkflowStopResult,
+  BotSettingsGetInput,
+  BotSettingsUpdateInput,
+  BotSettingsResult,
 } from "./bots.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
@@ -724,6 +727,8 @@ export const WS_METHODS = {
   botsConnectedAppsConfigure: "bots.connectedApps.configure",
   botsWorkflowStart: "bots.workflowStart",
   botsWorkflowStop: "bots.workflowStop",
+  botsSettingsGet: "bots.settings.get",
+  botsSettingsUpdate: "bots.settings.update",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2621,6 +2626,18 @@ const WsBotsWorkflowStopRpc = Rpc.make(WS_METHODS.botsWorkflowStop, {
   error: BotRpcError,
 });
 
+const WsBotsSettingsGetRpc = Rpc.make(WS_METHODS.botsSettingsGet, {
+  payload: BotSettingsGetInput,
+  success: BotSettingsResult,
+  error: BotRpcError,
+});
+
+const WsBotsSettingsUpdateRpc = Rpc.make(WS_METHODS.botsSettingsUpdate, {
+  payload: BotSettingsUpdateInput,
+  success: BotSettingsResult,
+  error: BotRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2831,6 +2848,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsConnectedAppsConfigureRpc,
   WsBotsWorkflowStartRpc,
   WsBotsWorkflowStopRpc,
+  WsBotsSettingsGetRpc,
+  WsBotsSettingsUpdateRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

@@ -329,6 +329,21 @@ describe("BotWorkspaceView chrome", () => {
     expect(html).not.toContain("Edit bot details");
     expect(html).not.toContain("Recent updates");
   });
+
+  it("shows the bot idle after its runs finish and working while its main thread runs", () => {
+    const idle = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+    expect(idle).toContain("Idle");
+    expect(idle).not.toContain("Working");
+
+    const runtime = workspaceViewFixture.threadShell.runtime;
+    workspaceViewFixture.threadShell.runtime = { status: "running" };
+    try {
+      const working = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+      expect(working).toContain("Working");
+    } finally {
+      workspaceViewFixture.threadShell.runtime = runtime;
+    }
+  });
 });
 
 describe("botPreferredModelOptions", () => {

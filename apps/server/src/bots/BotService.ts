@@ -2,12 +2,15 @@ import {
   BOT_HANDLE_PATTERN,
   type BotCreateInput,
   type BotDeleteInput,
+  type BotGlobalSettings,
+  type BotHandoff,
   type BotGetInput,
   type BotId,
   type BotInboxItem,
   type BotListInput,
   type BotRecord,
   type BotSetMainThreadInput,
+  type BotSettingsUpdateInput,
   type BotSummary,
   type BotUpdateInput,
   BotId as BotIdSchema,
@@ -101,12 +104,66 @@ const monogramFor = (name: string) => {
   return letters === undefined || letters === "" ? "B" : letters;
 };
 
-const liveActivity = (pending: ReadonlyArray<BotInboxItem>): BotSummary["activity"] => {
-  if (pending.some((item) => item.kind === "run_failed")) return "error";
+const isTerminalRunItem = (item: BotInboxItem) =>
+  item.kind === "run_completed" || item.kind === "run_failed";
+
+/**
+ * The bot's live state from its inbox and handoffs. Unread inbox items are not work:
+ * a finished run leaves a pending `run_completed` until it is read, so only blocked
+ * requests, a running handoff or an unrecovered latest failure change the status.
+ */
+const liveActivity = (input: {
+  readonly inbox: ReadonlyArray<BotInboxItem>;
+  readonly handoffs: ReadonlyArray<BotHandoff>;
+  readonly botId: BotId;
+}): BotSummary["activity"] => {
+  const pending = input.inbox.filter((item) => item.status === "pending");
   if (pending.some((item) => item.kind === "permission_approval")) return "needs_approval";
   if (pending.some((item) => item.kind === "user_question")) return "needs_input";
-  return pending.length > 0 ? "working" : "idle";
+  if (
+    input.handoffs.some(
+      (handoff) => handoff.toBotId === input.botId && handoff.status === "working",
+    )
+  ) {
+    return "working";
+  }
+  const latestRun = input.inbox
+    .filter(isTerminalRunItem)
+    .reduce<BotInboxItem | null>(
+      (latest, item) =>
+        latest === null ||
+        item.createdAt > latest.createdAt ||
+        (item.createdAt === latest.createdAt && item.updatedAt > latest.updatedAt)
+          ? item
+          : latest,
+      null,
+    );
+  if (latestRun?.kind === "run_failed" && latestRun.status === "pending") return "error";
+  return "idle";
 };
+
+/** Threads with live or blocked work: pending requests and running handoffs, not unread history. */
+const activeThreadIds = (input: {
+  readonly inbox: ReadonlyArray<BotInboxItem>;
+  readonly handoffs: ReadonlyArray<BotHandoff>;
+  readonly botId: BotId;
+}) =>
+  new Set([
+    ...input.inbox
+      .filter(
+        (item) =>
+          item.status === "pending" &&
+          (item.kind === "permission_approval" || item.kind === "user_question"),
+      )
+      .map((item) => item.threadId),
+    ...input.handoffs.flatMap((handoff) =>
+      handoff.toBotId === input.botId &&
+      handoff.status === "working" &&
+      handoff.targetThreadId !== null
+        ? [handoff.targetThreadId]
+        : [],
+    ),
+  ]);
 
 export class BotService extends Context.Service<
   BotService,
@@ -129,6 +186,11 @@ export class BotService extends Context.Service<
     readonly setMainThreadId: (
       input: BotSetMainThreadInput,
     ) => Effect.Effect<BotRecord, BotServiceFailure>;
+    readonly getSettings: Effect.Effect<BotGlobalSettings, BotServiceError>;
+    /** Saves the settings shared by every bot and tells live bot subscribers. */
+    readonly updateSettings: (
+      input: BotSettingsUpdateInput,
+    ) => Effect.Effect<BotGlobalSettings, BotServiceError>;
     /** The live summaries now and after every bot write, with subscription ordered before the read. */
     readonly streamBotUpdates: (
       input?: BotListInput,
@@ -180,18 +242,23 @@ const make = Effect.gen(function* () {
   });
 
   const summarize = Effect.fnUntraced(function* (bot: BotRecord) {
-    const pending = yield* store
-      .listInboxItems({ botId: bot.id, status: "pending" })
+    const inbox = yield* store
+      .listInboxItems({ botId: bot.id })
       .pipe(Effect.mapError(serviceError("bots.listInbox")));
+    const handoffs = yield* store
+      .listHandoffs({ botId: bot.id, activeOnly: true })
+      .pipe(Effect.mapError(serviceError("bots.listHandoffs")));
     const identityDrift = yield* memory
       .identityDrift(bot)
       .pipe(Effect.mapError(serviceError("bots.identityDrift")));
+    const pending = inbox.filter((item) => item.status === "pending");
+    const live = { inbox, handoffs, botId: bot.id };
     return {
       ...bot,
-      activity: liveActivity(pending),
+      activity: liveActivity(live),
       pendingApprovalsCount: pending.filter((item) => item.kind === "permission_approval").length,
       pendingQuestionsCount: pending.filter((item) => item.kind === "user_question").length,
-      activeThreadsCount: new Set(pending.map((item) => item.threadId)).size,
+      activeThreadsCount: activeThreadIds(live).size,
       unreadCount: pending.length,
       identityDrift,
     } satisfies BotSummary;
@@ -393,6 +460,16 @@ const make = Effect.gen(function* () {
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
       yield* publish;
       return bot;
+    }),
+
+    getSettings: store.getGlobalSettings.pipe(Effect.mapError(serviceError("bots.getSettings"))),
+
+    updateSettings: Effect.fn("BotService.updateSettings")(function* (input) {
+      const settings = yield* store
+        .setGlobalSettings({ defaultModelSelection: input.defaultModelSelection })
+        .pipe(Effect.mapError(serviceError("bots.updateSettings")));
+      yield* publish;
+      return settings;
     }),
 
     streamBotUpdates: (input) =>

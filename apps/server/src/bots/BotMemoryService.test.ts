@@ -162,6 +162,10 @@ it.effect("syncs identity, detects drift, parses playbooks and bounds prompt mem
 
       const context = yield* memory.buildBotPromptContext(subject);
       assert.include(context, rolePrompt);
+      assert.include(context, `Memory root: ${memoryRoot}`);
+      assert.include(context, `Playbooks directory: ${path.join(memoryRoot, "playbooks")}`);
+      assert.include(context, "`bot_memory_read` and `bot_playbook_list`");
+      assert.include(context, "Never search `~` or `$HOME`");
       assert.include(context, "topics/project.md");
       assert.include(context, "playbooks/weekly-review.md");
       assert.include(

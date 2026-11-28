@@ -4,8 +4,8 @@ import type {
   BotRecord,
   BotUpdateInput,
   BrowserProfile,
+  ModelSelection,
   ProjectId,
-  ProviderInstanceId,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -14,6 +14,7 @@ import { cn } from "~/lib/utils";
 import { lucideIconByName } from "~/lib/lucideIconByName";
 import { createElement } from "react";
 import { BOT_AVATAR_COLORS, BotAvatarBadge, resolveBotAvatarColor } from "./BotAvatarBadge";
+import { BotPreferredModelPicker } from "./BotModelPicker";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -36,13 +37,6 @@ export interface BotEditorProjectOption {
   readonly title: string;
 }
 
-export interface BotEditorModelOption {
-  readonly instanceId: ProviderInstanceId;
-  readonly model: string;
-  readonly label: string;
-  readonly providerLabel?: string;
-}
-
 export interface BotEditorConnectedAppOption {
   readonly id: string;
   readonly name: string;
@@ -55,7 +49,6 @@ export interface BotEditorDialogProps {
   readonly mode: "create" | "edit";
   readonly initialBot?: BotRecord | undefined;
   readonly projects: readonly BotEditorProjectOption[];
-  readonly modelOptions: readonly BotEditorModelOption[];
   readonly browserProfiles: readonly BrowserProfile[];
   readonly connectedApps: readonly BotEditorConnectedAppOption[];
   readonly onSubmit: (input: BotCreateInput | BotUpdateInput) => void;
@@ -65,7 +58,6 @@ export interface BotEditorDialogProps {
     | undefined;
 }
 
-const DEFAULT_MODEL_VALUE = "__bot_default_model";
 const DEFAULT_BROWSER_PROFILE_VALUE = "__bot_default_browser_profile";
 const CUSTOM_PRESET_KEY = "custom";
 
@@ -135,23 +127,6 @@ function botMonogram(name: string): string {
   );
 }
 
-function modelValue(instanceId: ProviderInstanceId, model: string): string {
-  return JSON.stringify([instanceId, model]);
-}
-
-function parseModelValue(value: string): { instanceId: ProviderInstanceId; model: string } | null {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
-    const [instanceId, model] = parsed;
-    return typeof instanceId === "string" && typeof model === "string"
-      ? { instanceId: instanceId as ProviderInstanceId, model }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 function toggleValue<Value>(values: readonly Value[], value: Value, checked: boolean): Value[] {
   return checked ? [...new Set([...values, value])] : values.filter((entry) => entry !== value);
 }
@@ -178,7 +153,6 @@ export function BotEditorDialog({
   mode,
   initialBot,
   projects,
-  modelOptions,
   browserProfiles,
   connectedApps,
   onSubmit,
@@ -197,7 +171,6 @@ export function BotEditorDialog({
           mode={mode}
           initialBot={initialBot}
           projects={projects}
-          modelOptions={modelOptions}
           browserProfiles={browserProfiles}
           connectedApps={connectedApps}
           onSubmit={onSubmit}
@@ -213,7 +186,6 @@ function BotEditorBody({
   mode,
   initialBot,
   projects,
-  modelOptions,
   browserProfiles,
   connectedApps,
   onSubmit,
@@ -241,9 +213,8 @@ function BotEditorBody({
   const [assignedProjectIds, setAssignedProjectIds] = useState<readonly ProjectId[]>(
     initialBot?.assignedProjectIds ?? [],
   );
-  const initialModel = initialBot?.preferredModelSelection;
-  const [selectedModelValue, setSelectedModelValue] = useState(
-    initialModel ? modelValue(initialModel.instanceId, initialModel.model) : DEFAULT_MODEL_VALUE,
+  const [preferredModel, setPreferredModel] = useState<ModelSelection | null>(
+    initialBot?.preferredModelSelection ?? null,
   );
   const [browserProfileId, setBrowserProfileId] = useState(
     initialBot?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_VALUE,
@@ -280,8 +251,6 @@ function BotEditorBody({
       setError(gt("Enter a bot name, a valid handle, and an avatar."));
       return;
     }
-    const selectedModel =
-      selectedModelValue === DEFAULT_MODEL_VALUE ? null : parseModelValue(selectedModelValue);
     const selectedBrowserProfileId =
       browserProfileId === DEFAULT_BROWSER_PROFILE_VALUE ? null : browserProfileId;
     const shared = {
@@ -289,7 +258,7 @@ function BotEditorBody({
       handle: normalizedHandle,
       rolePrompt,
       avatar: { ...avatar, value: avatarValue.trim() },
-      preferredModelSelection: selectedModel,
+      preferredModelSelection: preferredModel,
       assignedProjectIds: [...assignedProjectIds],
       connectedAppIds: [...connectedAppIds],
       browserProfileId: selectedBrowserProfileId,
@@ -552,49 +521,16 @@ function BotEditorBody({
                 </div>
               )}
             </div>
+            <div className="space-y-2">
+              <h4 className="text-sm font-medium">{gt("Preferred model")}</h4>
+              <BotPreferredModelPicker value={preferredModel} onChange={setPreferredModel} />
+              <p className="text-xs text-muted-foreground">
+                {gt(
+                  "Unset, this bot runs on the default model for bots, set in Settings. A change applies from the bot's next turn.",
+                )}
+              </p>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <FieldLabel htmlFor="bot-model-select">{gt("Preferred model")}</FieldLabel>
-                <Select
-                  value={selectedModelValue}
-                  onValueChange={(value) => setSelectedModelValue(value ?? DEFAULT_MODEL_VALUE)}
-                >
-                  <SelectTrigger id="bot-model-select" size="sm">
-                    <SelectValue>
-                      {selectedModelValue === DEFAULT_MODEL_VALUE
-                        ? gt("Use workspace default")
-                        : (() => {
-                            const selected = parseModelValue(selectedModelValue);
-                            const option = modelOptions.find(
-                              (candidate) =>
-                                candidate.instanceId === selected?.instanceId &&
-                                candidate.model === selected.model,
-                            );
-                            return option
-                              ? option.providerLabel
-                                ? `${option.providerLabel} · ${option.label}`
-                                : option.label
-                              : gt("Use workspace default");
-                          })()}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value={DEFAULT_MODEL_VALUE}>
-                      <T>Use workspace default</T>
-                    </SelectItem>
-                    {modelOptions.map((option) => (
-                      <SelectItem
-                        key={modelValue(option.instanceId, option.model)}
-                        value={modelValue(option.instanceId, option.model)}
-                      >
-                        {option.providerLabel
-                          ? `${option.providerLabel} · ${option.label}`
-                          : option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
               <div className="space-y-2">
                 <FieldLabel htmlFor="bot-browser-profile-select">
                   {gt("Browser profile")}

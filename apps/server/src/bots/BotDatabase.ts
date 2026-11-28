@@ -110,6 +110,13 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
       )
     `;
   yield* sql`CREATE INDEX IF NOT EXISTS bot_schedule_links_bot_id ON bot_schedule_links (bot_id)`;
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
 });
 
 const botsDatabaseEmpty = Effect.fn("BotDatabase.empty")(function* (sql: SqlClient.SqlClient) {

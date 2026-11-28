@@ -70,6 +70,13 @@ const requireActiveBot = Effect.fn("mcp.bots.requireActiveBot")(function* (botId
   return bot;
 });
 
+/** The model every bot without its own preferred model runs on, when one is set. */
+const botsDefaultModelSelection = Effect.gen(function* () {
+  const bots = yield* BotService.BotService;
+  const settings = yield* bots.getSettings.pipe(Effect.mapError(botServiceFailure));
+  return settings.defaultModelSelection;
+});
+
 const botTitle = (title: string | undefined, message: string) => {
   if (title !== undefined) return title;
   const firstLine = message.replace(/\s+/g, " ").trim();
@@ -120,9 +127,12 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             `Project ${input.projectId} is not assigned to bot @${bot.handle}.`,
           );
         }
-        const modelSelection = input.modelSelection ?? bot.preferredModelSelection;
+        const modelSelection =
+          input.modelSelection ?? bot.preferredModelSelection ?? (yield* botsDefaultModelSelection);
         if (modelSelection === null) {
-          return yield* invalid(`Bot @${bot.handle} has no preferred model. Pass modelSelection.`);
+          return yield* invalid(
+            `Bot @${bot.handle} has no preferred model and no default bot model is set. Pass modelSelection.`,
+          );
         }
         const startedRuntimeMode =
           bot.defaultRuntimeMode === null
@@ -276,7 +286,10 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             }
           }
           const projectId = targetBot.assignedProjectIds[0] ?? sourceShell.projectId;
-          const modelSelection = targetBot.preferredModelSelection ?? sourceShell.modelSelection;
+          const modelSelection =
+            targetBot.preferredModelSelection ??
+            (yield* botsDefaultModelSelection) ??
+            sourceShell.modelSelection;
           const startedRuntimeMode =
             targetBot.defaultRuntimeMode === null
               ? runtimeMode

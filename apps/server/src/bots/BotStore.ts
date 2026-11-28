@@ -6,8 +6,10 @@ import {
   type BotInboxItem,
   type BotInboxItemId,
   type BotInboxItemStatus,
+  type BotGlobalSettings,
   type BotRecord,
   type ScheduledTaskId,
+  BotGlobalSettings as BotGlobalSettingsSchema,
   BotHandoff as BotHandoffSchema,
   BotInboxItem as BotInboxItemSchema,
   BotRecord as BotRecordSchema,
@@ -16,7 +18,9 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as ServerConfig from "../config.ts";
 import * as BotDatabase from "./BotDatabase.ts";
 
 export class BotStoreError extends Schema.TaggedError<
@@ -135,6 +139,12 @@ export class BotStore extends Context.Service<
       BotStoreError
     >;
 
+    /** Settings shared by every bot; defaults when nothing has been saved yet. */
+    readonly getGlobalSettings: Effect.Effect<BotGlobalSettings, BotStoreError>;
+    readonly setGlobalSettings: (
+      settings: BotGlobalSettings,
+    ) => Effect.Effect<BotGlobalSettings, BotStoreError>;
+
     readonly getRouterCursor: (key: string) => Effect.Effect<number, BotStoreError>;
     /** Advances monotonically; a stale sequence never moves the cursor backwards. */
     readonly advanceRouterCursor: (
@@ -154,16 +164,33 @@ const decodeBot = Schema.decodeUnknownEffect(BotRecordJson);
 const decodeInboxItem = Schema.decodeUnknownEffect(BotInboxItemJson);
 const decodeHandoff = Schema.decodeUnknownEffect(BotHandoffJson);
 
+const BotGlobalSettingsJson = Schema.fromJsonString(BotGlobalSettingsSchema);
+const encodeGlobalSettings = Schema.encodeEffect(BotGlobalSettingsJson);
+const decodeGlobalSettings = Schema.decodeUnknownEffect(BotGlobalSettingsJson);
+const GLOBAL_SETTINGS_KEY = "global";
+const DEFAULT_BOT_GLOBAL_SETTINGS: BotGlobalSettings = { defaultModelSelection: null };
+
 const storeError = (operation: string) => (cause: unknown) =>
   new BotStoreError({ operation, cause });
 
 const activeHandoffStatuses: ReadonlyArray<BotHandoffStatus> = ["pending", "working"];
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
   const sql = yield* BotDatabase.BotDatabase;
+  const path = yield* Path.Path;
 
   const decodeBotRow = Effect.fnUntraced(function* (row: BotRow) {
-    return yield* decodeBot(row.payload_json).pipe(Effect.mapError(storeError("bots.decode")));
+    const bot = yield* decodeBot(row.payload_json).pipe(Effect.mapError(storeError("bots.decode")));
+    if (botsRoot === undefined) return bot;
+    const memoryRoot = path.join(botsRoot, bot.id);
+    if (path.dirname(memoryRoot) !== botsRoot || path.basename(memoryRoot) !== bot.id) {
+      return yield* new BotStoreError({
+        operation: "bots.decode",
+        cause: new Error("Bot ID must be a single path component."),
+      });
+    }
+    // Copied state can contain absolute paths from the previous install or host.
+    return bot.memoryRoot === memoryRoot ? bot : { ...bot, memoryRoot };
   });
   const decodeInboxRow = Effect.fnUntraced(function* (row: BotInboxItemRow) {
     return yield* decodeInboxItem(row.payload_json).pipe(
@@ -444,6 +471,33 @@ const make = Effect.gen(function* () {
       }));
     }),
 
+    getGlobalSettings: Effect.gen(function* () {
+      const rows = yield* sql<{ readonly value_json: string }>`
+        SELECT value_json FROM bot_settings WHERE key = ${GLOBAL_SETTINGS_KEY}
+      `.pipe(Effect.mapError(storeError("bot_settings.get")));
+      const row = rows[0];
+      if (row === undefined) return DEFAULT_BOT_GLOBAL_SETTINGS;
+      // A row an older or newer build cannot read falls back to defaults rather than failing bots.
+      return yield* decodeGlobalSettings(row.value_json).pipe(
+        Effect.orElseSucceed(() => DEFAULT_BOT_GLOBAL_SETTINGS),
+      );
+    }),
+
+    setGlobalSettings: Effect.fn("BotStore.setGlobalSettings")(function* (settings) {
+      const valueJson = yield* encodeGlobalSettings(settings).pipe(
+        Effect.mapError(storeError("bot_settings.encode")),
+      );
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO bot_settings (key, value_json, updated_at)
+        VALUES (${GLOBAL_SETTINGS_KEY}, ${valueJson}, ${updatedAt})
+        ON CONFLICT (key) DO UPDATE SET
+          value_json = excluded.value_json,
+          updated_at = excluded.updated_at
+      `.pipe(Effect.mapError(storeError("bot_settings.set")));
+      return settings;
+    }),
+
     getRouterCursor: Effect.fn("BotStore.getRouterCursor")(function* (key) {
       const rows = yield* sql<{ readonly last_sequence: number | bigint }>`
         SELECT last_sequence FROM bot_router_cursor WHERE key = ${key}
@@ -474,7 +528,14 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(BotStore, make);
+export const layer = Layer.effect(
+  BotStore,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return yield* make(path.join(config.stateDir, "bots"));
+  }),
+);
 
 export const layerTest = (filename = ":memory:") =>
-  layer.pipe(Layer.provideMerge(BotDatabase.layer({ filename })));
+  Layer.effect(BotStore, make()).pipe(Layer.provideMerge(BotDatabase.layer({ filename })));
