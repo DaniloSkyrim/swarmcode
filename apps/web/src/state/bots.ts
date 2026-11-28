@@ -72,6 +72,13 @@ export const botsListAtom = Atom.make((get) => {
   return result._tag === "Success" ? result.value.bots : EMPTY_BOT_LIST.bots;
 }).pipe(Atom.withLabel("web-primary-bots-list"));
 
+/** Whether the bot list has arrived, so a bot missing from it is really gone. */
+export const botsListStatusAtom = Atom.make((get): "loading" | "ready" | "error" => {
+  const result = get(primaryBotsLiveAtom);
+  if (result._tag === "Success") return "ready";
+  return result._tag === "Failure" ? "error" : "loading";
+}).pipe(Atom.withLabel("web-primary-bots-list-status"));
+
 function emptyResult<A>(value: A) {
   return AsyncResult.success(value);
 }

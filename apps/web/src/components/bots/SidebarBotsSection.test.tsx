@@ -1,7 +1,6 @@
 import type { BotId, BotWithLiveState, RunId, ThreadId } from "@t3tools/contracts";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -16,10 +15,8 @@ import {
   sidebarThreadManagingBotId,
 } from "../sidebar/SidebarBotModeTree";
 import {
-  SidebarBotsSection,
-  nextSidebarBotsDisplayMode,
+  pendingBotRequestCount,
   sidebarBotDetailKind,
-  summarizeSidebarBots,
   visibleSidebarBots,
 } from "../sidebar/SidebarBotsSection";
 
@@ -116,28 +113,12 @@ describe("visibleSidebarBots", () => {
   });
 });
 
-describe("summarizeSidebarBots", () => {
-  it("counts visible bots and attention requests", () => {
-    const summary = summarizeSidebarBots([
-      bot({
-        id: "bot-a" as BotId,
-        pendingApprovalsCount: 2,
-        pendingQuestionsCount: 1,
-      }),
-      bot({ id: "bot-b" as BotId, pendingQuestionsCount: 3 }),
-      bot({ id: "bot-c" as BotId, archivedAt: "2026-04-25T01:00:00.000Z" }),
-    ]);
-    expect(summary).toEqual({
-      count: 2,
-      pendingApprovalsCount: 2,
-      pendingQuestionsCount: 4,
-      attentionCount: 6,
-      hasAttention: true,
-    });
-  });
-
-  it("reports no attention when pending requests are zero", () => {
-    expect(summarizeSidebarBots([bot({})]).hasAttention).toBe(false);
+describe("pendingBotRequestCount", () => {
+  it("adds the approvals and questions waiting on the user", () => {
+    expect(
+      pendingBotRequestCount(bot({ pendingApprovalsCount: 2, pendingQuestionsCount: 1 })),
+    ).toBe(3);
+    expect(pendingBotRequestCount(bot({}))).toBe(0);
   });
 });
 
@@ -153,14 +134,6 @@ describe("sidebarBotDetailKind", () => {
 
   it("falls back to handle for idle bots without a title", () => {
     expect(sidebarBotDetailKind(bot({ activity: "idle", title: undefined }))).toBe("handle");
-  });
-});
-
-describe("nextSidebarBotsDisplayMode", () => {
-  it("cycles avatars, expanded, collapsed, then back to avatars", () => {
-    expect(nextSidebarBotsDisplayMode("avatars")).toBe("expanded");
-    expect(nextSidebarBotsDisplayMode("expanded")).toBe("collapsed");
-    expect(nextSidebarBotsDisplayMode("collapsed")).toBe("avatars");
   });
 });
 
@@ -355,26 +328,5 @@ describe("resolveEffectiveBotActivity", () => {
     );
     expect(updated?.activity).toBe("working");
     expect(untouched?.activity).toBe("idle");
-  });
-});
-
-describe("SidebarBotsSection avatar strip", () => {
-  it("renders the create button as a circle matching the avatars", () => {
-    const html = renderToStaticMarkup(
-      <SidebarBotsSection
-        bots={[bot({})]}
-        botModeEnabled={false}
-        onToggleBotMode={() => undefined}
-        onSelectBot={() => undefined}
-        onCreateBot={() => undefined}
-      />,
-    );
-    const createButton = /<button[^>]*data-testid="sidebar-bot-avatar-create"[^>]*>/.exec(
-      html,
-    )?.[0];
-    expect(createButton).toBeDefined();
-    expect(createButton).toContain("rounded-full");
-    expect(createButton).toContain("size-7");
-    expect(createButton).not.toMatch(/rounded-(md|lg|\[var)/);
   });
 });

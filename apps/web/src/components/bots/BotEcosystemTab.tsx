@@ -1,7 +1,9 @@
 import type {
   BotConnectedAppConfigureInput,
+  BotConnectedAppScopeContract,
+  BotConnectedAppSetupRecipeContract,
+  BotConnectedAppStatusContract,
   BotSummary,
-  ModelSelection,
   ProjectId,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -31,6 +33,7 @@ import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import {
   Select,
   SelectItem,
@@ -46,10 +49,6 @@ import { cn } from "~/lib/utils";
 
 import type {
   BotConnectedAppItem,
-  BotConnectedAppScope,
-  BotConnectedAppSetupRecipeView,
-  BotConnectedAppStatus,
-  BotPreferredModelOption,
   BotWorkspaceActionResult,
   BotWorkspaceProject,
 } from "./BotWorkspaceRightPanel";
@@ -57,20 +56,16 @@ import type {
 export interface BotEcosystemTabProps {
   readonly bot: BotSummary;
   readonly projects: readonly BotWorkspaceProject[];
-  readonly modelOptions: readonly BotPreferredModelOption[];
   readonly connectedApps: readonly BotConnectedAppItem[];
   readonly loading?: boolean | undefined;
   readonly onToggleProject?:
     | ((projectId: ProjectId, assigned: boolean) => BotWorkspaceActionResult)
     | undefined;
-  readonly onUpdatePreferredModel?:
-    | ((selection: ModelSelection | null) => BotWorkspaceActionResult)
+  /** Null returns the bot to the workspace's runtime mode. */
+  readonly onUpdateRuntimeMode?:
+    | ((mode: RuntimeMode | null) => BotWorkspaceActionResult)
     | undefined;
-  readonly onUpdateRuntimeMode?: ((mode: RuntimeMode) => BotWorkspaceActionResult) | undefined;
-  /**
-   * The full model and effort picker. Without it the tab falls back to a plain model list,
-   * which cannot choose effort.
-   */
+  /** The model and effort picker for the bot's own model. */
   readonly preferredModelPicker?: ReactNode | undefined;
   readonly onAddSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
   readonly onRemoveSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
@@ -92,15 +87,15 @@ const RUNTIME_MODE_OPTIONS = [
   { value: "full-access", label: msg("Full access") },
 ] as const;
 
-const APP_STATUS_LABELS: Record<BotConnectedAppStatus, string> = {
+const APP_STATUS_LABELS: Record<BotConnectedAppStatusContract, string> = {
   connected: msg("Connected"),
   available: msg("Available"),
   needs_config: msg("Needs setup"),
 };
 
-const APP_SCOPE_LABELS: Record<BotConnectedAppScope, string> = {
-  read: msg("read-only", { $context: "connected app scope" }),
-  write: msg("write", { $context: "connected app scope" }),
+const APP_SCOPE_LABELS: Record<BotConnectedAppScopeContract, string> = {
+  read: msg("Read-only", { $context: "connected app scope" }),
+  write: msg("Read and write", { $context: "connected app scope" }),
 };
 
 const APP_ICONS: Record<string, LucideIcon> = {
@@ -120,22 +115,18 @@ function appIcon(app: BotConnectedAppItem): LucideIcon {
   return (app.icon ? APP_ICONS[app.icon] : undefined) ?? Plug;
 }
 
-function statusVariant(status: BotConnectedAppStatus) {
+function statusVariant(status: BotConnectedAppStatusContract) {
   if (status === "connected") return "success" as const;
   if (status === "available") return "info" as const;
   return "warning" as const;
 }
 
-function scopeVariant(scope: BotConnectedAppScope) {
+function scopeVariant(scope: BotConnectedAppScopeContract) {
   return scope === "write" ? ("warning" as const) : ("outline" as const);
 }
 
-function modelSelectionMatches(left: ModelSelection, right: ModelSelection): boolean {
-  return left.instanceId === right.instanceId && left.model === right.model;
-}
-
 export function buildConnectedAppSetupSnippet(
-  setup: BotConnectedAppSetupRecipeView,
+  setup: BotConnectedAppSetupRecipeContract,
 ): string | null {
   const sections: string[] = [];
   if (setup.mcpServer) {
@@ -179,7 +170,7 @@ export function BotConnectedAppSetupActions({
   setup,
   onOpenIntegrationsSettings,
 }: {
-  readonly setup: BotConnectedAppSetupRecipeView;
+  readonly setup: BotConnectedAppSetupRecipeContract;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -212,7 +203,7 @@ export function BotConnectedAppSetupActions({
         variant="outline"
       >
         {isCopied ? <Check /> : <Copy />}
-        {isCopied ? gt("Copied") : gt("Copy MCP / Env Snippet")}
+        {isCopied ? gt("Copied") : gt("Copy setup snippet")}
       </Button>
       <Button
         disabled={!onOpenIntegrationsSettings}
@@ -220,8 +211,8 @@ export function BotConnectedAppSetupActions({
         size="xs"
         variant="outline"
       >
-        <Settings2 />
-        <T>Open Integrations Settings</T>
+        <Settings2 aria-hidden />
+        <T>Open settings</T>
       </Button>
     </>
   );
@@ -320,7 +311,7 @@ export function BotConnectedAppQuickConnectForm({
     <div className="mt-3 rounded-md border border-border px-2.5 py-2">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium text-foreground">
-          <T>Quick Connect</T>
+          <T>Connect</T>
         </p>
         {connected ? (
           <Badge size="sm" variant="success">
@@ -331,7 +322,7 @@ export function BotConnectedAppQuickConnectForm({
       <form className="mt-2 space-y-2" onSubmit={submit}>
         <div className="space-y-1">
           <Label htmlFor={`connected-app-url-${app.id}`}>
-            <T>MCP Endpoint URL</T>
+            <T>MCP endpoint URL</T>
           </Label>
           <Input
             disabled={!onConfigureApp || pendingAction !== null}
@@ -346,7 +337,7 @@ export function BotConnectedAppQuickConnectForm({
         </div>
         <div className="space-y-1">
           <Label htmlFor={`connected-app-key-${app.id}`}>
-            <T>API Key / Bearer Token</T>
+            <T>API key or token</T>
           </Label>
           <Input
             autoComplete="off"
@@ -361,10 +352,14 @@ export function BotConnectedAppQuickConnectForm({
             value={apiKey}
           />
           <p className="text-xs text-muted-foreground">
-            <T>The token is stored only in the server secret store and is never shown again.</T>
+            <T>Stored in the server's secret store and never shown again.</T>
           </p>
         </div>
-        {localError ? <p className="text-xs text-destructive">{localError}</p> : null}
+        {localError ? (
+          <Alert variant="error">
+            <AlertDescription>{localError}</AlertDescription>
+          </Alert>
+        ) : null}
         <div className="flex flex-wrap gap-2">
           <Button
             disabled={
@@ -410,20 +405,6 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
   const [skillName, setSkillName] = useState("");
   const [openSetupAppId, setOpenSetupAppId] = useState<string | null>(null);
 
-  const selectedModelOption = props.bot.preferredModelSelection
-    ? props.modelOptions.find((option) =>
-        modelSelectionMatches(
-          option.selection,
-          props.bot.preferredModelSelection as ModelSelection,
-        ),
-      )
-    : undefined;
-  const modelValue =
-    selectedModelOption?.id ?? (props.bot.preferredModelSelection ? "custom" : SYSTEM_VALUE);
-  const modelLabel =
-    selectedModelOption?.label ??
-    props.bot.preferredModelSelection?.model ??
-    gt("Workspace default");
   const runtimeValue = props.bot.defaultRuntimeMode ?? SYSTEM_VALUE;
   const runtimeLabel =
     runtimeValue === SYSTEM_VALUE
@@ -433,21 +414,14 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
             msg("Workspace default"),
         );
 
-  const selectModel = (value: string | null) => {
-    if (value === null || value === "custom") return;
+  const selectRuntimeMode = (value: string | null) => {
+    if (value === null) return;
     if (value === SYSTEM_VALUE) {
-      void props.onUpdatePreferredModel?.(null);
+      void props.onUpdateRuntimeMode?.(null);
       return;
     }
-    const option = props.modelOptions.find((candidate) => candidate.id === value);
-    if (option) void props.onUpdatePreferredModel?.(option.selection);
-  };
-
-  const selectRuntimeMode = (value: string | null) => {
-    if (value === null || value === SYSTEM_VALUE) return;
-    if (RUNTIME_MODE_OPTIONS.some((option) => option.value === value)) {
-      void props.onUpdateRuntimeMode?.(value as RuntimeMode);
-    }
+    const option = RUNTIME_MODE_OPTIONS.find((candidate) => candidate.value === value);
+    if (option) void props.onUpdateRuntimeMode?.(option.value);
   };
 
   const addSkill = (event: FormEvent<HTMLFormElement>) => {
@@ -466,10 +440,10 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-foreground">
-              <T>Assigned repos / projects</T>
+              <T>Projects</T>
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              <T>Choose which repositories this bot can control.</T>
+              <T>Where this bot can work. With none chosen, it can work in any project.</T>
             </p>
           </div>
           <Badge size="sm" variant="outline">
@@ -527,38 +501,17 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
 
       <section className="rounded-lg border border-border bg-card p-3">
         <h3 className="text-sm font-semibold text-foreground">
-          <T>Preferred model & runtime mode</T>
+          <T>Model and runtime</T>
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          <T>Set the default execution behavior for work this bot starts.</T>
+          <T>Used for the work this bot starts.</T>
         </p>
         <div className="mt-3 space-y-3">
           <div className="space-y-1.5">
-            <Label htmlFor={props.preferredModelPicker ? undefined : "bot-preferred-model"}>
-              <T>Preferred model</T>
+            <Label>
+              <T>Model</T>
             </Label>
-            {props.preferredModelPicker ?? (
-              <Select onValueChange={selectModel} value={modelValue}>
-                <SelectTrigger aria-label={gt("Preferred model")} id="bot-preferred-model">
-                  <SelectValue>{modelLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value={SYSTEM_VALUE}>
-                    <T>Workspace default</T>
-                  </SelectItem>
-                  {props.bot.preferredModelSelection && !selectedModelOption ? (
-                    <SelectItem value="custom">
-                      {props.bot.preferredModelSelection.model}
-                    </SelectItem>
-                  ) : null}
-                  {props.modelOptions.map((option) => (
-                    <SelectItem key={option.id} value={option.id}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            )}
+            {props.preferredModelPicker}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="bot-runtime-mode">
@@ -569,7 +522,7 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
                 <SelectValue>{runtimeLabel}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem disabled value={SYSTEM_VALUE}>
+                <SelectItem value={SYSTEM_VALUE}>
                   <T>Workspace default</T>
                 </SelectItem>
                 {RUNTIME_MODE_OPTIONS.map((option) => (
@@ -590,7 +543,10 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
               <T>Skills</T>
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              <T>Skill names available to this bot.</T>
+              <T>
+                Names for reference only. R3 Code does not load these skills for the bot; put
+                anything it must follow in its role or a playbook.
+              </T>
             </p>
           </div>
           <Badge size="sm" variant="outline">
@@ -682,8 +638,8 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
                       <Badge size="sm" variant={statusVariant(app.status)}>
                         {messages(APP_STATUS_LABELS[app.status])}
                       </Badge>
-                      <Badge size="sm" variant={scopeVariant(app.scope)}>
-                        {messages(APP_SCOPE_LABELS[app.scope])}
+                      <Badge size="sm" variant={scopeVariant(app.defaultScope)}>
+                        {messages(APP_SCOPE_LABELS[app.defaultScope])}
                       </Badge>
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">{app.description}</p>

@@ -26,6 +26,11 @@ const STATUS_PRESENTATION = {
   },
 } as const satisfies Record<BotActivityStatus, { className: string; label: string }>;
 
+/** The bot status in words; resolve it with `useMessages()`. */
+export function botActivityLabel(status: BotActivityStatus): string {
+  return STATUS_PRESENTATION[status].label;
+}
+
 export function BotStatusDot({
   status,
   decorative = false,

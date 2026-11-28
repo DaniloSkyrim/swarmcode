@@ -1,10 +1,12 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   BotId,
   EnvironmentId,
   WS_METHODS,
   type AuthSessionState,
   type BotMemoryListInput,
+  type BotPlaybookListInput,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -173,6 +175,63 @@ describe("createBotEnvironmentAtoms queries", () => {
 
       expect(error).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
       expect(memoryList).not.toHaveBeenCalled();
+    }),
+  );
+});
+
+describe("createBotEnvironmentAtoms commands", () => {
+  it.effect("re-reads the bot's playbooks and memory after a playbook save", () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("bot:playbooks");
+      const playbookList = vi.fn((_input: BotPlaybookListInput) =>
+        Effect.succeed({ playbooks: [] }),
+      );
+      const memoryList = vi.fn((_input: BotMemoryListInput) =>
+        Effect.succeed({ files: [], identityDrift: false }),
+      );
+      const savePlaybook = vi.fn(() => Effect.succeed({ playbook: null }));
+      const rpcSession = {
+        client: {
+          [WS_METHODS.botsPlaybooksList]: playbookList,
+          [WS_METHODS.botsMemoryList]: memoryList,
+          [WS_METHODS.botsPlaybooksSave]: savePlaybook,
+        },
+      } as unknown as RpcSession;
+      const { bots, registry } = yield* makeHarness(rpcSession);
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      registry.set(
+        sessions(environment.environmentId),
+        AsyncResult.success({
+          ...readGrant,
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+          permissions: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        }),
+      );
+      const target = { environmentId: environment.environmentId, input: { botId } };
+      const playbooks = bots.playbooks(target);
+      const memory = bots.memory(target);
+      const unmountPlaybooks = registry.mount(playbooks);
+      const unmountMemory = registry.mount(memory);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unmountPlaybooks();
+          unmountMemory();
+        }),
+      );
+      yield* AtomRegistry.getResult(registry, playbooks, { suspendOnWaiting: true });
+      yield* AtomRegistry.getResult(registry, memory, { suspendOnWaiting: true });
+      expect(playbookList).toHaveBeenCalledTimes(1);
+      expect(memoryList).toHaveBeenCalledTimes(1);
+
+      yield* bots.savePlaybook.run(registry, {
+        environmentId: environment.environmentId,
+        input: { botId, slug: "triage", title: "Triage", content: "# Triage" },
+      });
+      yield* Effect.yieldNow;
+
+      expect(savePlaybook).toHaveBeenCalledTimes(1);
+      expect(playbookList).toHaveBeenCalledTimes(2);
+      expect(memoryList).toHaveBeenCalledTimes(2);
     }),
   );
 });

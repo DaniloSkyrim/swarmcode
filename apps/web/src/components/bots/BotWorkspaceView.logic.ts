@@ -28,30 +28,6 @@ import {
 
 import type { BotShowMeRecordingState } from "./BotWorkspaceRightPanel";
 
-type BotProviderModelOptionSource = {
-  readonly instanceId: ModelSelection["instanceId"];
-  readonly displayName: string;
-  readonly enabled: boolean;
-  readonly models: ReadonlyArray<{
-    readonly slug: string;
-    readonly name: string;
-  }>;
-};
-
-export function botPreferredModelOptions(
-  entries: ReadonlyArray<BotProviderModelOptionSource>,
-): Array<{ readonly id: string; readonly label: string; readonly selection: ModelSelection }> {
-  return entries
-    .filter((entry) => entry.enabled)
-    .flatMap((entry) =>
-      entry.models.map((model) => ({
-        id: JSON.stringify([entry.instanceId, model.slug]),
-        label: `${entry.displayName} · ${model.name}`,
-        selection: { instanceId: entry.instanceId, model: model.slug },
-      })),
-    );
-}
-
 export async function unwrapBotCommandResult<A, E>(
   command: Promise<AtomCommandResult<A, E>>,
 ): Promise<A> {
@@ -133,7 +109,7 @@ type PlaybookStartTurn = (value: {
     readonly modelSelection?: ModelSelection;
     readonly runtimeMode: RuntimeMode;
     readonly interactionMode: ProviderInteractionMode;
-    readonly dispatchMode: "start";
+    readonly dispatchMode: "queue";
   };
 }) => Promise<AtomCommandResult<unknown, unknown>>;
 
@@ -145,13 +121,13 @@ export async function runBotPlaybookNow(input: {
   readonly startTurn: PlaybookStartTurn;
   readonly threadRuntimeMode?: RuntimeMode | null | undefined;
   readonly threadInteractionMode?: ProviderInteractionMode | null | undefined;
-  readonly threadModelSelection?: ModelSelection | null | undefined;
+  /** The bot's own model, else the default model for bots, else the thread's current one. */
+  readonly modelSelection: ModelSelection | null;
 }): Promise<void> {
   if (input.bot.mainThreadId === null) {
     throw new Error("The bot's main thread is not ready.");
   }
-  const modelSelection =
-    input.bot.preferredModelSelection ?? input.threadModelSelection ?? undefined;
+  const modelSelection = input.modelSelection ?? undefined;
   await unwrapBotCommandResult(
     input.startTurn({
       environmentId: input.environmentId,
@@ -167,7 +143,8 @@ export async function runBotPlaybookNow(input: {
         runtimeMode:
           input.threadRuntimeMode ?? input.bot.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
         interactionMode: input.threadInteractionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
-        dispatchMode: "start",
+        // Behind whatever the bot is already doing, rather than failing while it works.
+        dispatchMode: "queue",
       },
     }),
   );
