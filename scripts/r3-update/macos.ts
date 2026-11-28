@@ -4,6 +4,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { command, failure, fetchJson, readJson, run, start, waitFor, withDatabase } from "./io.ts";
 import { R3_BUNDLE_ID, R3_SCHEME } from "./model.ts";
@@ -76,7 +77,12 @@ export const mountDmg = Effect.fn("r3Update.mountDmg")(function* (dmg: string) {
       mount,
       dmg,
     ]),
-    () => command("/usr/bin/hdiutil", ["detach", mount]).pipe(Effect.ignore({ log: true })),
+    () =>
+      command("/usr/bin/hdiutil", ["detach", mount]).pipe(
+        Effect.retry({ times: 5, schedule: Schedule.spaced("2 seconds") }),
+        Effect.catch(() => command("/usr/bin/hdiutil", ["detach", "-force", mount])),
+        Effect.ignore({ log: true }),
+      ),
   );
   const apps = (yield* fs.readDirectory(mount)).filter((name) => name.endsWith(".app"));
   if (apps.length !== 1 || apps[0] === undefined) {
@@ -168,6 +174,30 @@ const openT3Files = Effect.fn("r3Update.openT3Files")(function* (root: number, r
   return openPathsUnder(files.stdout, realT3);
 });
 
+/**
+ * Electron's helpers and the server outlive a signal to the main process for a while and keep
+ * files on the mounted DMG open, so the smoke launch stops its whole tree before unmounting.
+ */
+const stopProcessTree = Effect.fn("r3Update.stopProcessTree")(
+  function* (root: number) {
+    const pids = descendantPids(yield* command("/bin/ps", ["-A", "-o", "pid=,ppid="]), root).map(
+      String,
+    );
+    yield* run("/bin/kill", ["-TERM", ...pids]);
+    const exited = run("/bin/ps", ["-p", pids.join(","), "-o", "pid="]).pipe(
+      Effect.map((result) => (result.stdout.trim() === "" ? true : undefined)),
+    );
+    yield* waitFor(exited, "20 seconds", "stop R3 smoke processes").pipe(
+      Effect.catch(() =>
+        run("/bin/kill", ["-KILL", ...pids]).pipe(
+          Effect.andThen(waitFor(exited, "10 seconds", "kill R3 smoke processes")),
+        ),
+      ),
+    );
+  },
+  Effect.ignore({ log: true }),
+);
+
 export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
   bundle: Bundle,
   realHome: string,
@@ -197,6 +227,7 @@ export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
         isolated: true,
         inherit: true,
       });
+      yield* Effect.addFinalizer(() => stopProcessTree(child.pid));
       yield* Effect.raceFirst(
         waitFor(
           backendHealth(path.join(home, ".r3-code", "userdata"), bundle),
