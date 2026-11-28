@@ -42,7 +42,13 @@ const getContext = Effect.gen(function* () {
     isR3Desktop(env.T3CODE_APP_FLAVOR) &&
     state.stateDir === path.join(root, "userdata") &&
     (ip === "127.0.0.1" || ip === "::1");
-  return { enabled, state: state.stateDir, root, request };
+  return {
+    enabled,
+    releaseFeed: env.T3CODE_R3_RELEASE_FEED === "1",
+    state: state.stateDir,
+    root,
+    request,
+  };
 });
 
 const authenticatedDesktop = Effect.gen(function* () {
@@ -141,15 +147,27 @@ const launch = Effect.fn("r3Update.launchDetached")(function* (
   return Number(yield* child.exitCode) === 0;
 }, Effect.scoped);
 
+export const readMaintainerUpdateConfig = Effect.fn("r3Update.readMaintainerConfig")(function* (
+  root: string,
+  hasReleaseFeed: boolean,
+) {
+  if (hasReleaseFeed) return undefined;
+  const path = yield* Path.Path;
+  return yield* read(UpdateConfig, path.join(root, "update-config.json"));
+});
+
 let nextCheck = 0;
 const status = Effect.gen(function* () {
   const context = yield* authenticatedDesktop;
   if (!context) return HttpServerResponse.empty({ status: 404 });
   const path = yield* Path.Path;
-  const config = yield* read(UpdateConfig, path.join(context.root, "update-config.json"));
+  const config = yield* readMaintainerUpdateConfig(context.root, context.releaseFeed);
+  if (!config) {
+    return HttpServerResponse.empty({ status: 404 });
+  }
   const now = yield* Clock.currentTimeMillis;
   const status = yield* read(UpdateStatus, path.join(context.state, "update-status.json"));
-  if (config && now >= nextCheck) {
+  if (now >= nextCheck) {
     nextCheck = now + 15 * 60_000;
     yield* launch(context.root, config, ["--check"]).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Could not launch R3 update check", cause)),
@@ -158,7 +176,7 @@ const status = Effect.gen(function* () {
   }
   return HttpServerResponse.jsonUnsafe(
     {
-      configured: config !== undefined,
+      configured: true,
       status:
         status && status.workerPid && isR3UpdateBusy(status) && !isProcessAlive(status.workerPid)
           ? { ...status, phase: "failed" }
@@ -179,8 +197,10 @@ const action = Effect.gen(function* () {
   const input = yield* HttpServerRequest.schemaBodyJson(updateRequest).pipe(Effect.option);
   if (input._tag === "None") return HttpServerResponse.empty({ status: 400 });
   const path = yield* Path.Path;
-  const config = yield* read(UpdateConfig, path.join(context.root, "update-config.json"));
-  if (!config) return HttpServerResponse.empty({ status: 409 });
+  const config = yield* readMaintainerUpdateConfig(context.root, context.releaseFeed);
+  if (!config) {
+    return HttpServerResponse.empty({ status: 409 });
+  }
   const release = yield* read(
     Schema.NullOr(Release),
     path.join(context.state, "update-available.json"),

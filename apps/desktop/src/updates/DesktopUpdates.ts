@@ -43,7 +43,8 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { readR3ReleaseFeed } from "@t3tools/shared/r3ReleaseFeed";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -354,11 +355,7 @@ function getAutoUpdateDisabledReason(args: {
   isDebPackage: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
-  appFlavor: string;
 }): string | null {
-  if (args.appFlavor === "r3") {
-    return "Automatic updates are not available in R3 Code builds.";
-  }
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
   }
@@ -401,9 +398,10 @@ export const make = Effect.gen(function* () {
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
-  const mockUpdates = config.mockUpdates && policy.message === null;
+  const isR3 = environment.appFlavor === "r3";
+  const mockUpdates = !isR3 && config.mockUpdates && policy.message === null;
 
-  const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
+  const hasPackagedFeed = yield* Ref.make(false);
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -423,7 +421,7 @@ export const make = Effect.gen(function* () {
         (floor) =>
           desktopUpdateChannelOf(version) === state.channel &&
           (Option.isSome(floor)
-            ? compareSemverVersions(version, floor.value) >= 0
+            ? acceptsTrackSwitchRelease(version, state.channel, floor.value)
             : desktopUpdateChannelOf(environment.appVersion) === state.channel),
       ),
     );
@@ -460,14 +458,15 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
-    Effect.option,
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
-        onSome: parseAppUpdateYml,
-      }),
+  const readPackagedFeed = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
+    Effect.flatMap((raw) =>
+      isR3
+        ? environment.platform === "darwin"
+          ? readR3ReleaseFeed(raw)
+          : Effect.succeed(false)
+        : parseAppUpdateYml(raw).pipe(Effect.map(Option.isSome)),
     ),
+    Effect.orElseSucceed(() => false),
   );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
@@ -481,15 +480,8 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
-    Effect.map(
-      (appUpdateYmlConfig) =>
-        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
-    ),
-  );
-
   const resolveDisabledReason = Effect.gen(function* () {
-    const hasFeedConfig = yield* hasUpdateFeedConfig;
+    const hasFeed = yield* Ref.get(hasPackagedFeed);
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,
@@ -499,8 +491,7 @@ export const make = Effect.gen(function* () {
         appImage: Option.getOrUndefined(config.appImagePath),
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
-        hasUpdateFeedConfig: hasFeedConfig,
-        appFlavor: environment.appFlavor,
+        hasUpdateFeedConfig: hasFeed || (!isR3 && (mockUpdates || policy.feedUrl !== undefined)),
       }),
     );
   });
@@ -1333,8 +1324,7 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
-      const appUpdateYmlConfig = yield* readAppUpdateYml;
-      yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
+      yield* Ref.set(hasPackagedFeed, yield* readPackagedFeed);
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;
       yield* Ref.set(notAppliedVersionRef, notAppliedVersion);

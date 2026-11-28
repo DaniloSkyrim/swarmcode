@@ -44,6 +44,8 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import { r3ReleaseFeed, R3_RELEASE_TEAM } from "@t3tools/shared/r3ReleaseFeed";
+import { planR3Release } from "./r3-release/model.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2956,10 +2958,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
-  const updateChannel = resolveDesktopUpdateChannel(version);
+  const r3Release =
+    flavor === "r3" && platform === "mac" && signed ? planR3Release(`v${version}`) : undefined;
+  if (flavor === "r3" && platform === "mac" && signed && !r3Release) {
+    return yield* new BuildCommandFailedError({
+      command: "configure signed R3 desktop build",
+      exitCode: 1,
+      stderrTail: "A signed R3 desktop build requires an R3 release version.",
+    });
+  }
+  const updateChannel = r3Release?.channel ?? resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (flavor !== "r3" && !isDesktopPreviewVersion(version)) {
+  if (r3Release) {
+    buildConfig.publish = [r3ReleaseFeed(r3Release.channel)];
+  } else if (flavor !== "r3" && !isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -3031,16 +3044,18 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
               },
             ]),
       ],
-      ...(flavor === "r3"
-        ? {
-            identity: "-",
-            hardenedRuntime: false,
-            notarize: false,
-            sign: path.join(repoRoot, "scripts/sign-macos.ts"),
-          }
-        : signed
-          ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
-          : {}),
+      ...(r3Release
+        ? { identity: `(${R3_RELEASE_TEAM})`, forceCodeSigning: true, notarize: true }
+        : flavor === "r3"
+          ? {
+              identity: "-",
+              hardenedRuntime: false,
+              notarize: false,
+              sign: path.join(repoRoot, "scripts/sign-macos.ts"),
+            }
+          : signed
+            ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
+            : {}),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
@@ -3065,6 +3080,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         { x: 474, y: 214, type: "link", path: "/Applications" },
       ],
       iconSize: 120,
+      // The release script staples the DMG after packaging. The updater uses the ZIP's hashes.
+      ...(r3Release ? { sign: true, writeUpdateInfo: false } : {}),
       iconTextSize: 12,
     };
   }
@@ -4227,7 +4244,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     delete buildEnv.APPLE_API_ISSUER;
   }
 
-  if (options.platform === "mac" && options.flavor === "r3") {
+  if (options.platform === "mac" && options.flavor === "r3" && !options.signed) {
     const requestedIdentity = buildEnv.R3_CODESIGN_IDENTITY?.trim();
     delete buildEnv.CSC_LINK;
     delete buildEnv.CSC_KEY_PASSWORD;

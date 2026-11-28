@@ -40,6 +40,16 @@ const renderBanner = () =>
   );
 
 describe("R3 update banner", () => {
+  it("shows no local updater when the server disables the maintainer route", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    using _fetch = stubGlobal("fetch", fetch);
+    await using _screen = await renderBanner();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    await expect
+      .element(page.getByRole("button", { name: /R3 update|^Install$/ }))
+      .not.toBeInTheDocument();
+  });
+
   it("shows official release notes and sends the local desktop install request", async () => {
     const fetch = fakeUpdater({ configured: true, release, status: null });
     using _fetch = stubGlobal("fetch", fetch);
