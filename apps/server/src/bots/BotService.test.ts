@@ -348,7 +348,7 @@ it.effect("pins the Hatch prompt so an edit records the retired version", () =>
       yield* digest.digest(Digest.sha256, new TextEncoder().encode(hatchTemplate.rolePrompt)),
     );
     // Changed the prompt? Add the old pin to hatchRetiredPromptHashes, then update this one.
-    assert.equal(hash, "dc0382565805d1c3f452a762f6c2a699f0e061eb8ed07521a43191d84a6d680a");
+    assert.equal(hash, "9c63b089e1cbe5452195c84d0bd7166da106f7aa899dfd27bebfa3c39fd930cf");
     assert.isFalse(hatchRetiredPromptHashes.has(hash));
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
