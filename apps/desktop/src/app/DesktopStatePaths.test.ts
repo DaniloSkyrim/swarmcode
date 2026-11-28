@@ -69,6 +69,21 @@ it.each(["standard" as const, "r3" as const])(
   },
 );
 
+it.each(["/home/alice/.t3", "/home/alice/.t3/"])(
+  "keeps R3 out of official T3 Code's home when it inherits T3CODE_HOME=%s",
+  (inherited) => {
+    const resolve = (appFlavor: "standard" | "r3") =>
+      resolveDesktopBaseDir({
+        homeDirectory: "/home/alice",
+        joinPath,
+        t3Home: Option.some(inherited),
+        appFlavor,
+      });
+    assert.equal(resolve("r3"), "/home/alice/.r3-code");
+    assert.equal(resolve("standard"), inherited);
+  },
+);
+
 it.each([
   { input: "r3", expected: "r3" as const },
   { input: "bots", expected: "r3" as const },
