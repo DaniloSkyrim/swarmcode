@@ -21,6 +21,10 @@ export function r3ReleaseFeed(channel: "latest" | "nightly") {
   } as const;
 }
 
+/** Platforms whose R3 builds update from the R3 feed: macOS apps and Linux AppImages. */
+export const isR3UpdatePlatform = (platform: string) =>
+  platform === "darwin" || platform === "linux";
+
 function isR3ReleaseFeed(config: Readonly<Record<string, unknown>>): boolean {
   return (
     config.provider === "github" &&

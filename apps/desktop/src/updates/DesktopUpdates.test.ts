@@ -191,6 +191,42 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(harness.layer));
   });
 
+  it.effect("updates an R3 AppImage from the R3 feed on Linux", () =>
+    Effect.gen(function* () {
+      const linuxState = (env: Record<string, string>, appUpdateYml: string) => {
+        const harness = makeHarness({
+          platform: "linux",
+          env: { T3CODE_APP_FLAVOR: "r3", ...env },
+          appUpdateYml,
+          appVersion: "1.2.3-nightly.20261127.5.r3.1",
+        });
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            return { state: yield* updates.getState, feedUrls: harness.feedUrls() };
+          }),
+        ).pipe(Effect.provide(harness.layer));
+      };
+      const appImage = { APPIMAGE: "/home/r3/Applications/R3-Code.AppImage" };
+
+      const installed = yield* linuxState(appImage, r3Feed);
+      assert.equal(installed.state.status, "idle");
+      assert.equal(installed.state.channel, "nightly");
+      assert.isTrue(installed.state.enabled);
+      assert.deepEqual(installed.feedUrls, []);
+
+      // The official feed, or a build run outside its AppImage, never updates R3.
+      const official = yield* linuxState(
+        appImage,
+        "provider: github\nowner: pingdotgg\nrepo: t3code\n",
+      );
+      assert.equal(official.state.status, "disabled");
+      const unpacked = yield* linuxState({}, r3Feed);
+      assert.equal(unpacked.state.status, "disabled");
+    }),
+  );
+
   it.effect("re-checks an offered update without announcing it again", () => {
     const harness = makeHarness();
 

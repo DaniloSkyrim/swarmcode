@@ -45,7 +45,7 @@ import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 import { r3ReleaseFeed, R3_RELEASE_TEAM } from "@t3tools/shared/r3ReleaseFeed";
-import { planR3Release } from "./r3-release/model.ts";
+import { planR3Release, r3AppImageArtifactName } from "./r3-release/model.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2959,8 +2959,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
+  // Linux has no signing, so a Linux build at an R3 release version is a release build.
   const r3Release =
-    flavor === "r3" && platform === "mac" && signed ? planR3Release(`v${version}`) : undefined;
+    flavor === "r3" && ((platform === "mac" && signed) || platform === "linux")
+      ? planR3Release(`v${version}`)
+      : undefined;
   if (flavor === "r3" && platform === "mac" && signed && !r3Release) {
     return yield* new BuildCommandFailedError({
       command: "configure signed R3 desktop build",
@@ -3095,8 +3098,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
+    // The AppImage target writes app-update.yml after afterPack, with an updater cache named after
+    // the package, so R3 needs its own name to keep out of T3 Code's `t3code-updater`.
+    if (flavor === "r3") buildConfig.extraMetadata = { name: "r3code" };
     buildConfig.linux = {
-      target: target === "AppImage" ? [target, "deb"] : [target],
+      // R3 ships and updates only the AppImage on Linux.
+      target: target === "AppImage" && flavor !== "r3" ? [target, "deb"] : [target],
       executableName: flavor === "r3" ? "r3code" : "t3code",
       icon: "icons",
       category: "Development",
@@ -3118,8 +3125,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     // electron-updater replaces an installed AppImage in place only when its name has no x.y.z version.
     if (buildConfig.publish) {
       buildConfig.appImage = {
-        artifactName:
-          updateChannel === "nightly" ? "T3-Code-Nightly-${arch}.${ext}" : "T3-Code-${arch}.${ext}",
+        artifactName: r3Release
+          ? r3AppImageArtifactName(r3Release.channel)
+          : updateChannel === "nightly"
+            ? "T3-Code-Nightly-${arch}.${ext}"
+            : "T3-Code-${arch}.${ext}",
       };
     }
     buildConfig.deb = {

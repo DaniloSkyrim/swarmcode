@@ -9,13 +9,15 @@ import * as Stream from "effect/Stream";
 import { readR3ReleaseFeed, R3_RELEASE_TEAM } from "@t3tools/shared/r3ReleaseFeed";
 import { command, failure, readJson, writeJson } from "../r3-update/io.ts";
 import { inspectBundle, mountDmg, type Bundle } from "../r3-update/macos.ts";
-import { releaseAssetNames, type R3ReleasePlan } from "./model.ts";
+import { R3_PLATFORMS, releaseAssetNames, type R3Platform, type R3ReleasePlan } from "./model.ts";
 
 const manifestName = "r3-release.json";
 const sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
-const Manifest = Schema.Struct({
+export const Manifest = Schema.Struct({
   tag: Schema.String,
   sourceCommit: sha,
+  /** Absent in outputs verified before Linux releases, which were all macOS. */
+  platform: Schema.optional(Schema.Literals(R3_PLATFORMS)),
   assets: Schema.Array(
     Schema.Struct({
       name: Schema.String,
@@ -25,6 +27,7 @@ const Manifest = Schema.Struct({
   ),
 });
 export type Manifest = typeof Manifest.Type;
+export const manifestPlatform = (manifest: Manifest): R3Platform => manifest.platform ?? "mac";
 
 const Metadata = fromYaml(
   Schema.Struct({
@@ -41,7 +44,7 @@ const Metadata = fromYaml(
   }),
 );
 
-const hashFile = Effect.fn("r3Release.hashFile")(function* (
+export const hashFile = Effect.fn("r3Release.hashFile")(function* (
   file: string,
   algorithm: "sha256" | "sha512",
   encoding: "hex" | "base64",
@@ -52,10 +55,14 @@ const hashFile = Effect.fn("r3Release.hashFile")(function* (
   return hash.digest(encoding);
 });
 
-const inventory = Effect.fn("r3Release.inventory")(function* (output: string, plan: R3ReleasePlan) {
+const inventory = Effect.fn("r3Release.inventory")(function* (
+  output: string,
+  plan: R3ReleasePlan,
+  platform: R3Platform,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  return yield* Effect.forEach(releaseAssetNames(plan), (name) =>
+  return yield* Effect.forEach(releaseAssetNames(plan, platform), (name) =>
     Effect.gen(function* () {
       const file = path.join(output, name);
       const info = yield* fs.stat(file);
@@ -129,27 +136,55 @@ export const verifyReleaseArtifacts = Effect.fn("r3Release.verifyArtifacts")(fun
   const bundle = yield* fs.realPath(path.join(expanded, "R3 Code.app"));
   yield* verifyApp(yield* inspectBundle(bundle), plan, sourceCommit);
 
+  yield* verifyUpdaterMetadata(output, plan, plan.metadata, plan.zip);
+  return yield* writeVerifiedManifest(output, plan, "mac", sourceCommit);
+}, Effect.scoped);
+
+/** The electron-updater channel file must name exactly `payload` with its real hash and size. */
+export const verifyUpdaterMetadata = Effect.fn("r3Release.verifyUpdaterMetadata")(function* (
+  output: string,
+  plan: R3ReleasePlan,
+  metadataName: string,
+  payload: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(output, payload);
   const metadata = yield* fs
-    .readFileString(path.join(output, plan.metadata))
+    .readFileString(path.join(output, metadataName))
     .pipe(Effect.flatMap(Schema.decodeEffect(Metadata)));
-  const [file] = metadata.files;
-  const hash = yield* hashFile(zip, "sha512", "base64");
-  const size = Number((yield* fs.stat(zip)).size);
+  const [entry] = metadata.files;
+  const hash = yield* hashFile(file, "sha512", "base64");
+  const size = Number((yield* fs.stat(file)).size);
   if (
     metadata.version !== plan.version ||
-    metadata.path !== plan.zip ||
+    metadata.path !== payload ||
     metadata.sha512 !== hash ||
     metadata.files.length !== 1 ||
-    file?.url !== plan.zip ||
-    file.sha512 !== hash ||
-    file.size !== size
+    entry?.url !== payload ||
+    entry.sha512 !== hash ||
+    entry.size !== size
   ) {
-    return yield* failure("verify electron-updater metadata", plan.metadata);
+    return yield* failure("verify electron-updater metadata", metadataName);
   }
-  const manifest = { tag: plan.tag, sourceCommit, assets: yield* inventory(output, plan) };
+});
+
+export const writeVerifiedManifest = Effect.fn("r3Release.writeVerifiedManifest")(function* (
+  output: string,
+  plan: R3ReleasePlan,
+  platform: R3Platform,
+  sourceCommit: string,
+) {
+  const path = yield* Path.Path;
+  const manifest: Manifest = {
+    tag: plan.tag,
+    sourceCommit,
+    platform,
+    assets: yield* inventory(output, plan, platform),
+  };
   yield* writeJson(path.join(output, manifestName), manifest);
   return manifest;
-}, Effect.scoped);
+});
 
 export const readVerifiedArtifacts = Effect.fn("r3Release.readVerifiedArtifacts")(function* (
   output: string,
@@ -160,7 +195,7 @@ export const readVerifiedArtifacts = Effect.fn("r3Release.readVerifiedArtifacts"
   if (!manifest || manifest.tag !== plan.tag) {
     return yield* failure("load verified release artifacts", `expected ${plan.tag} in ${output}`);
   }
-  const assets = yield* inventory(output, plan);
+  const assets = yield* inventory(output, plan, manifestPlatform(manifest));
   if (
     assets.length !== manifest.assets.length ||
     assets.some((asset, index) => {

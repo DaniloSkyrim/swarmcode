@@ -32,6 +32,8 @@ export const UpdateStatus = Schema.Struct({
   generatedConflicts: Schema.optional(Schema.Array(Schema.String)),
   seamConflicts: Schema.optional(Schema.Array(Schema.String)),
   dmg: Schema.optional(Schema.String),
+  /** The built Linux AppImage; macOS reports its DMG as `dmg`. */
+  artifact: Schema.optional(Schema.String),
   sourceCommit: Schema.optional(Schema.String),
   workerPid: Schema.optional(Schema.Int),
 });
@@ -104,6 +106,65 @@ export function launchR3UpdaterArgs(input: {
     input.script,
     "--worker",
     ...input.args,
+  ];
+}
+
+const sessionVariables = [
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "XAUTHORITY",
+  "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "XDG_SESSION_TYPE",
+  "XDG_CURRENT_DESKTOP",
+] as const;
+const dataVariables = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"];
+
+/**
+ * `systemd-run` arguments that give a unit the caller's graphical session. A caller without a
+ * display (an SSH shell) leaves the user manager's own desktop session in place.
+ */
+export function systemdSessionArguments(env: Readonly<Record<string, string | undefined>>) {
+  const own = env.DISPLAY || env.WAYLAND_DISPLAY;
+  return [
+    ...dataVariables.flatMap((name) => (env[name] ? [`--setenv=${name}=${env[name]}`] : [])),
+    ...(own
+      ? sessionVariables.map((name) =>
+          env[name] ? `--setenv=${name}=${env[name]}` : `--property=UnsetEnvironment=${name}`,
+        )
+      : []),
+  ];
+}
+
+/** systemd expands `%` specifiers in unit properties; refuse values it would rewrite. */
+export const isSystemdSafe = (values: ReadonlyArray<string>) =>
+  values.find((value) => /[%\n\r\0]/.test(value)) === undefined;
+
+/** Runs the updater body as a transient user service, so quitting R3 or a terminal cannot stop it. */
+export function launchR3UpdaterLinuxArgs(input: {
+  readonly unit: string;
+  readonly log: string;
+  readonly home: string;
+  readonly path: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly node: string;
+  readonly script: string;
+  readonly args: ReadonlyArray<string>;
+}) {
+  const argv = [input.node, input.script, "--worker", ...input.args];
+  if (!isSystemdSafe([input.log, input.home, input.path, ...argv])) return undefined;
+  return [
+    "--user",
+    "--collect",
+    "--quiet",
+    `--unit=${input.unit}`,
+    `--property=StandardOutput=append:${input.log}`,
+    `--property=StandardError=append:${input.log}`,
+    `--setenv=HOME=${input.home}`,
+    `--setenv=PATH=${input.path}`,
+    ...systemdSessionArguments(input.env),
+    "--",
+    ...argv,
   ];
 }
 
