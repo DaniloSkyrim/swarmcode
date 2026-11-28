@@ -349,7 +349,6 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
         prompt: input.prompt,
       }),
     ).then(() => {
-      handoffsQuery.refresh();
       toastManager.add({
         type: "success",
         title: gt("Handoff sent"),

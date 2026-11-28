@@ -16,7 +16,7 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 
-import { botPlaybookSlugFromTitle } from "./BotPlaybooksTab";
+import { botPlaybookFreeSlug } from "./BotPlaybooksTab";
 import type {
   BotPlaybookDraftInput,
   BotShowMeRecordingState,
@@ -27,6 +27,8 @@ export interface BotBrowserTabProps {
   readonly browserProfileId: string | null;
   readonly profiles: readonly BrowserProfile[];
   readonly recording: BotShowMeRecordingState;
+  /** Slugs already used by this bot's playbooks; a recording never overwrites one. */
+  readonly playbookSlugs?: readonly string[] | undefined;
   readonly loading?: boolean | undefined;
   readonly onSelectProfile?:
     | ((profileId: BrowserProfile["id"]) => BotWorkspaceActionResult)
@@ -120,7 +122,7 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
     const save = props.onSavePlaybook;
     if (props.recording.status !== "review" || !save) return;
     const title = playbookTitle.trim();
-    const slug = botPlaybookSlugFromTitle(title);
+    const slug = botPlaybookFreeSlug(title, props.playbookSlugs ?? []);
     if (slug === null) return;
     setSaveError(null);
     setSaving(true);

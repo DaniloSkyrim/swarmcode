@@ -15,6 +15,8 @@ import type { BotPlaybookDraftInput, BotWorkspaceActionResult } from "./BotWorks
 
 export interface BotPlaybooksTabProps {
   readonly playbooks: readonly BotPlaybook[];
+  /** The hash of each saved file by path, so an edit only overwrites the version it started from. */
+  readonly fileSha256ByPath?: ReadonlyMap<string, string> | undefined;
   readonly loading?: boolean | undefined;
   readonly onSavePlaybook?:
     | ((input: BotPlaybookDraftInput) => BotWorkspaceActionResult)
@@ -39,6 +41,29 @@ export function botPlaybookSlugFromTitle(title: string): string | null {
     .replace(/[-_]+$/, "")
     .slice(0, 64);
   return slug.length > 0 ? slug : null;
+}
+
+/** A new playbook must not exist yet; an edit must match the file it was read from, when known. */
+function playbookExpectedSha256(
+  playbook: BotPlaybook | undefined,
+  fileSha256ByPath: ReadonlyMap<string, string> | undefined,
+): { readonly expectedSha256?: string | null } {
+  if (playbook === undefined) return { expectedSha256: null };
+  const sha256 = fileSha256ByPath?.get(playbook.relativePath);
+  return sha256 === undefined ? {} : { expectedSha256: sha256 };
+}
+
+/** The slug for a new playbook, numbered when the title's slug is taken. */
+export function botPlaybookFreeSlug(title: string, takenSlugs: readonly string[]): string | null {
+  const base = botPlaybookSlugFromTitle(title);
+  if (base === null) return null;
+  const taken = new Set(takenSlugs);
+  let slug = base;
+  for (let index = 2; taken.has(slug); index += 1) {
+    const suffix = `-${index}`;
+    slug = `${base.slice(0, 64 - suffix.length)}${suffix}`;
+  }
+  return slug;
 }
 
 function errorMessage(error: unknown): string {
@@ -144,7 +169,7 @@ export function BotPlaybooksTab(props: BotPlaybooksTabProps) {
           title: title.trim(),
           description: description.trim() ? description.trim() : null,
           content,
-          expectedSha256: null,
+          ...playbookExpectedSha256(activePlaybook, props.fileSha256ByPath),
         }),
       )
       .then(

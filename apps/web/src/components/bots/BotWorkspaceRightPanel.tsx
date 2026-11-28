@@ -411,6 +411,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                     onSelectProfile={props.onSelectBrowserProfile}
                     onStartRecording={props.onStartShowMeRecording}
                     onStopRecording={props.onStopShowMeRecording}
+                    playbookSlugs={props.playbooks.map((playbook) => playbook.slug)}
                     profiles={props.browserProfiles}
                     recording={props.recording}
                   />
@@ -423,6 +424,9 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                   role="tabpanel"
                 >
                   <BotPlaybooksTab
+                    fileSha256ByPath={
+                      new Map(props.memoryFiles.map((file) => [file.relativePath, file.sha256]))
+                    }
                     loading={props.loading}
                     onRunPlaybook={props.onRunPlaybook}
                     onSavePlaybook={props.onSavePlaybook}

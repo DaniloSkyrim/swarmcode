@@ -26,7 +26,7 @@ import {
   buildConnectedAppSetupSnippet,
 } from "./BotEcosystemTab";
 import { botMemoryTopicPath } from "./BotMemoryTab";
-import { botPlaybookSlugFromTitle } from "./BotPlaybooksTab";
+import { botPlaybookFreeSlug, botPlaybookSlugFromTitle } from "./BotPlaybooksTab";
 import { botScheduleLabel } from "./BotSchedulesTab";
 import { botThreadStatusVariant, formatBotThreadTime } from "./BotThreadsTab";
 import {
@@ -241,6 +241,14 @@ describe("bot workspace helpers", () => {
     expect(botMemoryTopicPath("---")).toBeNull();
     expect(botPlaybookSlugFromTitle("Weekly Repo Review")).toBe("weekly-repo-review");
     expect(botPlaybookSlugFromTitle("!!!")).toBeNull();
+  });
+
+  it("numbers a recorded playbook's slug instead of overwriting one", () => {
+    expect(botPlaybookFreeSlug("Recorded workflow", [])).toBe("recorded-workflow");
+    expect(
+      botPlaybookFreeSlug("Recorded workflow", ["recorded-workflow", "recorded-workflow-2"]),
+    ).toBe("recorded-workflow-3");
+    expect(botPlaybookFreeSlug("!!!", [])).toBeNull();
   });
 
   it("formats schedules and thread status presentation", () => {

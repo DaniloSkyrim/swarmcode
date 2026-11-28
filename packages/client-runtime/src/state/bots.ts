@@ -1,6 +1,6 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS, type BotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import type { Atom } from "effect/reactivity";
+import type { Atom, AtomRegistry } from "effect/reactivity";
 
 import { configureBotConnectedApp, startBotWorkflow, stopBotWorkflow } from "../rpc/client.ts";
 
@@ -45,6 +45,45 @@ export function createBotEnvironmentAtoms<R, E>(
     staleTimeMs: 30_000,
     refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
   });
+  const managedThreads = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:managed-threads",
+    tag: WS_METHODS.botsThreadsList,
+    staleTimeMs: 5_000,
+    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+  });
+  const memory = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:memory",
+    tag: WS_METHODS.botsMemoryList,
+    staleTimeMs: 5_000,
+    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+  });
+  const playbooks = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:playbooks",
+    tag: WS_METHODS.botsPlaybooksList,
+    staleTimeMs: 5_000,
+    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+  });
+  const handoffs = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:handoffs",
+    tag: WS_METHODS.botsHandoffsList,
+    staleTimeMs: 5_000,
+    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+  });
+  // Writes do not move the live bot list, so the reads they change refresh here.
+  const refreshBotFiles = (
+    {
+      environmentId,
+      input,
+    }: {
+      readonly environmentId: Parameters<typeof live>[0]["environmentId"];
+      readonly input: { readonly botId: BotId };
+    },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      registry.refresh(memory({ environmentId, input: { botId: input.botId } }));
+      registry.refresh(playbooks({ environmentId, input: { botId: input.botId } }));
+    });
 
   return {
     live,
@@ -61,36 +100,16 @@ export function createBotEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
     }),
-    managedThreads: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "environment-data:bots:managed-threads",
-      tag: WS_METHODS.botsThreadsList,
-      staleTimeMs: 5_000,
-      refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
-    }),
-    memory: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "environment-data:bots:memory",
-      tag: WS_METHODS.botsMemoryList,
-      staleTimeMs: 5_000,
-      refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
-    }),
+    managedThreads,
+    memory,
     memoryFile: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:memory-file",
       tag: WS_METHODS.botsMemoryRead,
       staleTimeMs: 5_000,
       refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
     }),
-    playbooks: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "environment-data:bots:playbooks",
-      tag: WS_METHODS.botsPlaybooksList,
-      staleTimeMs: 5_000,
-      refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
-    }),
-    handoffs: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "environment-data:bots:handoffs",
-      tag: WS_METHODS.botsHandoffsList,
-      staleTimeMs: 5_000,
-      refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
-    }),
+    playbooks,
+    handoffs,
     connectedAppsCatalog,
     connectedAppSetupRecipe: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:connected-app-setup-recipe",
@@ -145,18 +164,24 @@ export function createBotEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botsThreadsLaunch,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(managedThreads({ environmentId, input: { botId: input.botId } })),
+        ),
     }),
     writeMemoryFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:memory-write",
       tag: WS_METHODS.botsMemoryWrite,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+      onSuccess: refreshBotFiles,
     }),
     savePlaybook: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:playbook-save",
       tag: WS_METHODS.botsPlaybooksSave,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+      onSuccess: refreshBotFiles,
     }),
     configureConnectedApp: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:connected-app-configure",
@@ -194,6 +219,10 @@ export function createBotEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botsHandoffsCreate,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(handoffs({ environmentId, input: { botId: input.fromBotId } })),
+        ),
     }),
   };
 }
