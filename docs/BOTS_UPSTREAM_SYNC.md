@@ -51,7 +51,7 @@ One tag carries a macOS set and a Linux set. Each host builds and drafts its own
 
 ### Linux x64
 
-Build the Linux set on a Linux x64 host with Docker, Node 26.13.1, pnpm and the release GitHub CLI login. The build runs in a pinned Ubuntu 24.04 container (`scripts/r3-release/linux-builder.Dockerfile`), so the AppImage needs no glibc newer than upstream's 2.39 whatever the host runs. The image is built on first use, and its pnpm store, Cargo registry and Electron downloads are cached in `~/.cache/r3code-linux-builder`. The smoke test needs `Xvfb`. No signing credentials exist on Linux.
+Build the Linux set on a Linux x64 host with Docker, Node 26.13.1, pnpm and the release GitHub CLI login. The build runs in a pinned Ubuntu 24.04 container (`scripts/r3-release/linux-builder.Dockerfile`), so the AppImage needs no glibc newer than upstream's 2.39 whatever the host runs. The image is built on first use, and its pnpm store, Cargo registry and Electron downloads are cached in `~/.cache/r3code-linux-builder`. The smoke test needs `Xvfb`, and `--output-dir` must be on a filesystem that can run the AppImage (not `noexec`, and not one that drops execute bits). No signing credentials exist on Linux.
 
 Use the same tag and source as the macOS set. With the macOS draft's source commit:
 
@@ -69,7 +69,7 @@ node scripts/r3-release.ts --draft \
 
 The dry run installs dependencies in the container, runs `bots:compat` on the host, builds `R3-Code-Nightly-x86_64.AppImage` (`R3-Code-x86_64.AppImage` on stable) and `nightly-linux.yml`, and verifies the AppImage's version, source commit, desktop entry, `r3code://` handler and R3 feed. It then starts the AppImage under Xvfb with a temporary home and checks that it serves away from port 3773, keeps its data in that home's `.r3-code`, and never opens `~/.t3`. `--worktree` and `--ready-status` work as on macOS. Either host can run `--publish` from its own verified output.
 
-The AppImage has no version in its name, so electron-updater replaces the installed copy in place. Install the first one with `pnpm r3:install-linux /path/to/R3-Code-Nightly-x86_64.AppImage`. It copies the AppImage to `~/Applications/R3-Code.AppImage` and adds an R3 Code launcher to the app menu. R3 keeps its data in `~/.r3-code`, its Electron profile in `~/.config/r3code`, its server compile cache in `~/.cache/r3code` and its update downloads in `~/.cache/r3code-updater`. It starts its port scan at 3774 and registers only `r3code://`, so it runs beside official T3 Code.
+The AppImage has no version in its name, so electron-updater replaces the installed copy in place. Install the first one with `pnpm r3:install-linux /path/to/R3-Code-Nightly-x86_64.AppImage`. It copies the AppImage to `~/Applications/R3-Code.AppImage` and adds an R3 Code launcher to the app menu. R3 keeps its data in `~/.r3-code`, its Electron profile in `~/.config/r3code`, its server compile cache in `~/.cache/r3code` and its update downloads in `~/.cache/r3code-updater`. It starts its port scan at 3774 and registers only `r3code://`, so it runs beside official T3 Code. It also ignores a `T3CODE_HOME` that names `~/.t3`, which T3 Code exports to its terminals and agents, so starting R3 from one of them keeps R3's data separate.
 
 Install the first Developer ID DMG manually over the existing R3 Code app. The bundle ID remains `com.rohit3a.r3code` and the data stays in `~/.r3-code`. macOS prompts again on first access to protected folders after the signing identity changes. Later updates signed by the same team retain those grants.
 
