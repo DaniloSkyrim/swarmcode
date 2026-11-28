@@ -5,8 +5,17 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { command, failure, formatJson, run, start, waitFor, writeJson } from "../r3-update/io.ts";
-import { serverHealth } from "../r3-update/server.ts";
+import {
+  command,
+  failure,
+  fetchJson,
+  formatJson,
+  run,
+  start,
+  waitFor,
+  writeJson,
+} from "../r3-update/io.ts";
+import { readRuntime, serverHealth } from "../r3-update/server.ts";
 import { writeVerifiedManifest } from "./artifacts.ts";
 import type { R3ReleasePlan } from "./model.ts";
 import {
@@ -365,11 +374,35 @@ export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSm
           );
           const owns = (pid: number) =>
             processInfo(pid).pipe(Effect.map((info) => samePath(info?.ExecutablePath, exe)));
+          // What the probe last saw, so a timeout says which condition never held.
+          let observed: Record<string, unknown> = { runtime: "no server-runtime.json yet" };
+          const probe = Effect.gen(function* () {
+            const runtime = yield* readRuntime(state).pipe(
+              Effect.catch((cause) => Effect.succeed(`unreadable: ${String(cause)}`)),
+            );
+            if (runtime !== undefined) {
+              const serverProcess =
+                typeof runtime === "string" ? undefined : yield* processInfo(runtime.pid);
+              const descriptor =
+                typeof runtime === "string"
+                  ? undefined
+                  : yield* fetchJson(
+                      `http://127.0.0.1:${runtime.port}/.well-known/t3/environment`,
+                    ).pipe(
+                      Effect.catch((cause) => Effect.succeed(`unreachable: ${String(cause)}`)),
+                    );
+              observed = { runtime, process: serverProcess, descriptor };
+            }
+            return yield* serverHealth(state, input.plan.version, owns);
+          }).pipe(Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.undefined }));
           const healthy = yield* Effect.raceFirst(
-            waitFor(
-              serverHealth(state, input.plan.version, owns),
-              "300 seconds",
-              "R3 server health",
+            waitFor(probe, "300 seconds", "R3 server health").pipe(
+              Effect.mapError((error) =>
+                failure(
+                  "R3 server health",
+                  `${String(error)}: no healthy ${input.plan.version} server owned by ${exe}; last saw ${formatJson(observed)}`,
+                ),
+              ),
             ),
             child.exitCode.pipe(
               Effect.flatMap((code) =>
