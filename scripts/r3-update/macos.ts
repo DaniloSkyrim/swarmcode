@@ -136,20 +136,36 @@ export const backendHealth = Effect.fn("r3Update.backendHealth")(function* (
   return descriptor?.serverVersion === bundle.version ? { ...runtime, url } : undefined;
 });
 
-const fileFingerprint = Effect.fn("r3Update.fileFingerprint")(function* (root: string) {
-  const fs = yield* FileSystem.FileSystem;
-  return (yield* fs.exists(root))
-    ? yield* command("/usr/bin/find", [
-        "-s",
-        root,
-        "-exec",
-        "/usr/bin/stat",
-        "-f",
-        "%N %i %z %.9Fm %.9Fc",
-        "{}",
-        "+",
-      ])
-    : "";
+/** Every process descended from `root`, including it: the app's helpers and its server. */
+export const descendantPids = (table: string, root: number) => {
+  const children = new Map<number, number[]>();
+  for (const line of table.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
+    children.set(ppid!, [...(children.get(ppid!) ?? []), pid!]);
+  }
+  const found = [root];
+  for (let i = 0; i < found.length; i++) found.push(...(children.get(found[i]!) ?? []));
+  return found;
+};
+
+/** Paths under `root` in `lsof -Fn` output. */
+export const openPathsUnder = (lsofOutput: string, root: string) =>
+  lsofOutput
+    .split("\n")
+    .filter((line) => line.startsWith("n"))
+    .map((line) => line.slice(1))
+    .filter((file) => file === root || file.startsWith(`${root}/`));
+
+/**
+ * The official app keeps writing to the real `~/.t3`, so the smoke test cannot diff it. It
+ * checks instead that no process of the smoke launch holds a file there.
+ */
+const openT3Files = Effect.fn("r3Update.openT3Files")(function* (root: number, realT3: string) {
+  const table = yield* command("/bin/ps", ["-A", "-o", "pid=,ppid="]);
+  const pids = descendantPids(table, root);
+  const files = yield* run("/usr/sbin/lsof", ["-n", "-P", "-p", pids.join(","), "-Fn"]);
+  return openPathsUnder(files.stdout, realT3);
 });
 
 export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
@@ -161,7 +177,6 @@ export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "r3-update-smoke-" });
   const home = yield* fs.realPath(dir);
   const realT3 = path.join(realHome, ".t3");
-  const before = yield* fileFingerprint(realT3);
   const env = {
     HOME: home,
     USER: (yield* HostProcess.Environment).USER,
@@ -192,13 +207,13 @@ export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
           Effect.flatMap((code) => Effect.fail(failure("R3 smoke", `app exited with ${code}`))),
         ),
       );
+      const leaked = yield* openT3Files(child.pid, realT3);
+      if (leaked.length > 0)
+        return yield* failure("R3 smoke isolation", `R3 opened ${leaked.slice(0, 5).join(", ")}`);
     }),
   ).pipe(Effect.exit);
-  if ((yield* fs.exists(path.join(home, ".t3"))) || before !== (yield* fileFingerprint(realT3))) {
-    return yield* failure(
-      "R3 smoke isolation",
-      "An official T3 data directory changed during the smoke test.",
-    );
+  if (yield* fs.exists(path.join(home, ".t3"))) {
+    return yield* failure("R3 smoke isolation", "R3 created a .t3 directory in its home.");
   }
   return yield* result;
 });

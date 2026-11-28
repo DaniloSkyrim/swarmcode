@@ -25,6 +25,7 @@ import {
   updatePaths,
   writeJson,
 } from "./r3-update/io.ts";
+import { descendantPids, openPathsUnder } from "./r3-update/macos.ts";
 import { prepare, type Report } from "./r3-update/prepare.ts";
 import {
   backupRetention,
@@ -140,6 +141,27 @@ describe("R3 updater planning", () => {
 });
 
 describe("R3 updater storage", () => {
+  it("collects the smoke launch's whole process tree", () => {
+    const table = ["1 0", "100 1", "101 100", "102 100", "103 101", "200 1", " 104   102 "].join(
+      "\n",
+    );
+    assert.deepEqual(descendantPids(table, 100), [100, 101, 102, 103, 104]);
+  });
+
+  it("flags only files the smoke launch holds under the real .t3", () => {
+    const lsof = [
+      "p100",
+      "n/Users/a/.t3/userdata/state.sqlite",
+      "n/Users/a/.t3x/other",
+      "n/tmp/x",
+      "n/Users/a/.t3",
+    ].join("\n");
+    assert.deepEqual(openPathsUnder(lsof, "/Users/a/.t3"), [
+      "/Users/a/.t3/userdata/state.sqlite",
+      "/Users/a/.t3",
+    ]);
+  });
+
   it.effect("keeps PATH when a gate adds environment, and drops it only when isolated", () =>
     Effect.gen(function* () {
       const extended = yield* run("/usr/bin/env", [], { env: { R3_GATE_PROBE: "1" } });
