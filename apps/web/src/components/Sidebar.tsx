@@ -58,10 +58,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
-  resolveBrowserProfiles,
-  type BotCreateInput,
   type BotId,
-  type BotUpdateInput,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -165,25 +162,18 @@ import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
-import { useEnvironmentQuery } from "../state/query";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { withEffectiveBotActivity } from "./bots/botActivity";
-import { BotEditorDialog } from "./bots/BotEditorDialog";
+import { SidebarBotEditor } from "./sidebar/SidebarBotEditor";
 import {
   SidebarBotModeTree,
   filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
 } from "./sidebar/SidebarBotModeTree";
 import { SidebarBotsSection } from "./sidebar/SidebarBotsSection";
-import {
-  botConnectedAppsCatalogAtom,
-  botsListAtom,
-  useBotsSupported,
-  useCreateBot,
-  useCreateBrowserProfileForBot,
-} from "../state/bots";
+import { botsListAtom, useBotsSupported } from "../state/bots";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import {
@@ -1151,13 +1141,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void router.navigate({ to: "/bots/$botId", params: { botId } });
   });
   const [botEditorOpen, setBotEditorOpen] = useState(false);
-  const createBot = useCreateBot();
-  const createBrowserProfileForBot = useCreateBrowserProfileForBot();
-  const browserProfiles = useClientSettings((settings) =>
-    resolveBrowserProfiles(settings.browserProfiles),
-  );
-  const botConnectedAppsQuery = useEnvironmentQuery(botConnectedAppsCatalogAtom);
-  const botConnectedApps = botConnectedAppsQuery.data?.apps ?? [];
   const sidebarPathname = useLocation({ select: (location) => location.pathname });
   const selectedSidebarBotId = /^\/bots\/([^/]+)\/?$/.exec(sidebarPathname)?.[1] ?? null;
   // A selection made under one scope can hold threads the next scope hides.
@@ -3953,29 +3936,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
 
-        <BotEditorDialog
-          browserProfiles={browserProfiles}
-          connectedApps={botConnectedApps.map((app) => ({
-            id: app.id,
-            name: app.name,
-            description: app.description,
-            status: app.status,
-          }))}
-          mode="create"
-          onClose={() => setBotEditorOpen(false)}
-          onCreateBrowserProfile={createBrowserProfileForBot}
-          onSubmit={(input: BotCreateInput | BotUpdateInput) => {
-            if ("id" in input) return;
-            void createBot(input).then((result) => {
-              if (result._tag !== "Success") return;
-              const created = (result.value as { bot?: { id?: string } } | undefined)?.bot;
-              if (created?.id !== undefined) {
-                void router.navigate({ to: "/bots/$botId", params: { botId: created.id } });
-              }
-            });
-          }}
+        <SidebarBotEditor
           open={botEditorOpen}
-          projects={projects.map((project) => ({ id: project.id, title: project.title }))}
+          onClose={() => setBotEditorOpen(false)}
+          projects={projects}
         />
       </SidebarContent>
       <SidebarChromeFooter />
