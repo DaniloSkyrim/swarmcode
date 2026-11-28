@@ -1,3 +1,5 @@
+> **R3 Code fork.** This checkout is R3 Code, an unofficial fork of T3 Code with a Bots layer, not T3 Code itself. Open pull requests on `rohit3a/t3code` against `feat/bots-v1` (`gh pr create --repo rohit3a/t3code --base feat/bots-v1`), never on `pingdotgg/t3code`. Run `gh repo set-default rohit3a/t3code` first, because `gh` may resolve this fork to upstream. R3's contribution rules, checks and fork seams are in [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The root CONTRIBUTING.md and the T3 notes below describe upstream T3 Code.
+
 # T3 Code
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
