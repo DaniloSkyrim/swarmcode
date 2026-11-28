@@ -6,7 +6,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
-import { createBuildConfig } from "./build-desktop-artifact.ts";
+import { createBuildConfig, resolveDesktopUpdateChannel } from "./build-desktop-artifact.ts";
 import { missingDraftAssets } from "./r3-release/github.ts";
 import { planR3Release, releaseAssetNames } from "./r3-release/model.ts";
 import { runSignedBuilder, withAppleSigning, withoutAppleSigning } from "./r3-release/signing.ts";
@@ -220,4 +220,12 @@ describe("R3 signing credentials", () => {
       assert.isFalse(yield* fs.exists(keyPath));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+it("stages the nightly installer artwork for R3 nightly releases", () => {
+  // The DMG background is staged by channel; a mismatch fails the signed build after notarization.
+  assert.strictEqual(resolveDesktopUpdateChannel(nightly.version), nightly.channel);
+  assert.strictEqual(resolveDesktopUpdateChannel(stable.version), stable.channel);
+  assert.strictEqual(resolveDesktopUpdateChannel("0.1.14-nightly.20261127.5359"), "nightly");
+  assert.strictEqual(resolveDesktopUpdateChannel("0.1.14-nightly.20261127.5359.r3.0"), "latest");
 });
