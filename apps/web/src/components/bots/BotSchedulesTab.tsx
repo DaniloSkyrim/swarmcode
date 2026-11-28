@@ -1,15 +1,15 @@
 import type {
   BotPlaybook,
-  ProjectId,
   ScheduledTask,
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
-import { CircleAlert, Clock3, Play, Plus, Trash2, Webhook } from "lucide-react";
+import { Clock3, Play, Plus, Trash2, Webhook } from "lucide-react";
 import { useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -24,7 +24,7 @@ import {
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
-import { cn } from "~/lib/utils";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 
 import type {
   BotScheduleCreateInput,
@@ -34,8 +34,8 @@ import type {
 
 export interface BotSchedulesTabProps {
   readonly schedules: readonly ScheduledTask[];
+  /** The projects this bot may work in. */
   readonly projects: readonly BotWorkspaceProject[];
-  readonly assignedProjectIds: readonly ProjectId[];
   readonly prefillPlaybook: BotPlaybook | null;
   readonly loading?: boolean | undefined;
   readonly onCreateSchedule?:
@@ -84,7 +84,8 @@ function formatDateTime(value: string, locale: string | undefined): string {
   }).format(new Date(time));
 }
 
-function formatTimeOfDay(value: string, locale: string | undefined): string {
+/** A wall-clock "HH:MM", shown as written whatever the viewer's time zone. */
+export function formatTimeOfDay(value: string, locale: string | undefined): string {
   const [hourText, minuteText] = value.split(":");
   const hour = Number(hourText);
   const minute = Number(minuteText);
@@ -92,6 +93,7 @@ function formatTimeOfDay(value: string, locale: string | undefined): string {
   return new Intl.DateTimeFormat(locale, {
     hour: "numeric",
     minute: "2-digit",
+    timeZone: "UTC",
   }).format(new Date(Date.UTC(2024, 0, 1, hour, minute)));
 }
 
@@ -147,9 +149,6 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
   const gt = useGT();
   const locale = useLocale();
   const messages = useMessages();
-  const assignedProjects = props.projects.filter((project) =>
-    props.assignedProjectIds.includes(project.id),
-  );
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [title, setTitle] = useState(props.prefillPlaybook?.title ?? "");
   const [prompt, setPrompt] = useState(props.prefillPlaybook?.content ?? "");
@@ -162,7 +161,7 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const selectedProject =
-    assignedProjects.find((project) => project.id === selectedProjectId) ?? assignedProjects[0];
+    props.projects.find((project) => project.id === selectedProjectId) ?? props.projects[0];
   const intervalValue = Number(intervalMinutes);
   const validTrigger =
     triggerMode === "webhook" ||
@@ -175,14 +174,6 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
     prompt.trim().length > 0 &&
     validTrigger &&
     props.onCreateSchedule !== undefined;
-
-  const toggleWeekday = (day: number) => {
-    setWeekdays((current) =>
-      current.includes(day)
-        ? current.filter((entry) => entry !== day)
-        : [...current, day].toSorted(),
-    );
-  };
 
   const scheduleInput = (): ScheduledTaskUpsertSchedule | null => {
     if (triggerMode === "webhook") return { type: "webhook", signature: null };
@@ -251,22 +242,17 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-foreground">
-            <T>Scheduled tasks & webhooks</T>
+            <T>Schedules</T>
           </h3>
           <Badge size="sm" variant="outline">
             {props.schedules.length}
           </Badge>
         </div>
         {props.schedules.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border px-3 py-5 text-center">
-            <Clock3 className="mx-auto size-5 text-muted-foreground" />
-            <p className="mt-2 text-sm font-medium text-foreground">
-              <T>No schedules yet</T>
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              <T>Create a recurring routine or webhook for this bot below.</T>
-            </p>
-          </div>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Clock3 aria-hidden className="size-3.5 shrink-0" />
+            <T>Work this bot runs on a timer or webhook shows up here.</T>
+          </p>
         ) : (
           <div className="space-y-2">
             {props.schedules.map((task) => (
@@ -282,7 +268,7 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                       </Badge>
                       {task.schedule.type === "webhook" ? (
                         <Badge size="sm" variant="outline">
-                          <Webhook />
+                          <Webhook aria-hidden />
                           <T>Webhook</T>
                         </Badge>
                       ) : null}
@@ -325,8 +311,8 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                     size="xs"
                     variant="outline"
                   >
-                    <Play />
-                    <T>Run Now</T>
+                    <Play aria-hidden />
+                    <T>Run now</T>
                   </Button>
                   <Button
                     aria-label={gt("Delete {title}", { title: task.title })}
@@ -335,7 +321,7 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                     size="icon-xs"
                     variant="ghost-destructive"
                   >
-                    <Trash2 />
+                    <Trash2 aria-hidden />
                   </Button>
                 </div>
               </article>
@@ -348,10 +334,10 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-foreground">
-              <T>New Schedule / Webhook</T>
+              <T>New schedule</T>
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              <T>Dispatch this bot on an interval, at a fixed time, once, or from a webhook.</T>
+              <T>Run this bot on an interval, at a set time, once, or from a webhook.</T>
             </p>
           </div>
           {props.prefillPlaybook ? (
@@ -383,27 +369,29 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
 
           <div className="space-y-1.5">
             <Label htmlFor="bot-schedule-project">
-              <T>Repository</T>
+              <T>Project</T>
             </Label>
             <Select
-              disabled={assignedProjects.length === 0}
+              disabled={props.projects.length === 0}
               onValueChange={(value) => setSelectedProjectId(value)}
               value={selectedProject?.id ?? null}
             >
-              <SelectTrigger aria-label={gt("Schedule repository")} id="bot-schedule-project">
-                <SelectValue placeholder={gt("Select a repository")} />
+              <SelectTrigger aria-label={gt("Schedule project")} id="bot-schedule-project">
+                <SelectValue placeholder={gt("Choose a project")}>
+                  {selectedProject?.title}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                {assignedProjects.map((project) => (
+                {props.projects.map((project) => (
                   <SelectItem key={project.id} value={project.id}>
                     {project.title}
                   </SelectItem>
                 ))}
               </SelectPopup>
             </Select>
-            {assignedProjects.length === 0 ? (
+            {props.projects.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                <T>Assign a repository before creating a schedule.</T>
+                <T>Add a project first.</T>
               </p>
             ) : null}
           </div>
@@ -426,7 +414,7 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
               value={triggerMode}
             >
               <SelectTrigger aria-label={gt("Schedule trigger")} id="bot-schedule-trigger">
-                <SelectValue />
+                <SelectValue>{messages(TRIGGER_MODE_LABELS[triggerMode])}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {(Object.keys(TRIGGER_MODE_LABELS) as TriggerMode[]).map((mode) => (
@@ -470,29 +458,30 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
               </div>
               <div className="space-y-1.5">
                 <Label>
-                  <T>Weekdays</T>
+                  <T>Days</T>
                 </Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {WEEKDAY_ORDER.map((day) => {
-                    const selected = weekdays.includes(day);
-                    return (
-                      <button
-                        aria-pressed={selected}
-                        className={cn(
-                          "flex h-7 min-w-8 cursor-pointer items-center justify-center rounded-md border px-2 text-xs transition-colors",
-                          selected
-                            ? "border-border bg-accent text-foreground"
-                            : "border-border bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                        )}
-                        key={day}
-                        onClick={() => toggleWeekday(day)}
-                        type="button"
-                      >
-                        {weekdayShortLabel(day, locale)}
-                      </button>
-                    );
-                  })}
-                </div>
+                <ToggleGroup
+                  aria-label={gt("Days")}
+                  multiple
+                  onValueChange={(next) =>
+                    setWeekdays(
+                      next
+                        .map(Number)
+                        .filter((day) => Number.isInteger(day))
+                        .toSorted(),
+                    )
+                  }
+                  value={weekdays.map(String)}
+                >
+                  {WEEKDAY_ORDER.map((day) => (
+                    <Toggle key={day} value={String(day)}>
+                      {weekdayShortLabel(day, locale)}
+                    </Toggle>
+                  ))}
+                </ToggleGroup>
+                <p className="text-xs text-muted-foreground">
+                  <T>None chosen means every day.</T>
+                </p>
               </div>
             </div>
           ) : null}
@@ -536,23 +525,17 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
           </div>
 
           {createError ? (
-            <div className="rounded-lg border border-destructive/32 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-              <div className="flex items-start gap-2">
-                <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                <p>{createError}</p>
-              </div>
-            </div>
+            <Alert variant="error">
+              <AlertDescription>{createError}</AlertDescription>
+            </Alert>
           ) : null}
 
-          <Button
-            className="w-full"
-            disabled={!canCreate || creating}
-            onClick={createSchedule}
-            size="sm"
-          >
-            <Plus />
-            {creating ? <T>Creating…</T> : <T>Create schedule</T>}
-          </Button>
+          <div className="flex justify-end">
+            <Button disabled={!canCreate || creating} onClick={createSchedule} size="sm">
+              <Plus aria-hidden />
+              {creating ? <T>Creating…</T> : <T>Create schedule</T>}
+            </Button>
+          </div>
         </div>
       </section>
     </div>

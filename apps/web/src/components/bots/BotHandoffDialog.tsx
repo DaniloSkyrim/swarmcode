@@ -1,8 +1,9 @@
 import type { BotId, BotSummary, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArrowRightLeft, Check } from "lucide-react";
-import { useRef, useState, type FormEvent, type Ref } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from "react";
 
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -22,6 +23,7 @@ import { cn } from "~/lib/utils";
 
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotStatusDot } from "./BotStatusDot";
+import { rovingIndexForKey } from "./rovingIndex";
 
 export interface BotHandoffSubmitInput {
   readonly toBotId: BotId;
@@ -88,6 +90,18 @@ export function BotHandoffDialogContent({
 
   const visibleTargets = filterBotHandoffTargets(targetBots, query);
   const selectedTarget = targetBots.find((bot) => bot.id === selectedTargetId) ?? null;
+  // The selected option is the list's one tab stop, or the first one when the search hides it.
+  const focusTargetId = visibleTargets.some((bot) => bot.id === selectedTarget?.id)
+    ? selectedTarget?.id
+    : visibleTargets[0]?.id;
+  const moveSelection = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = visibleTargets.findIndex((bot) => bot.id === focusTargetId);
+    const next = visibleTargets[rovingIndexForKey(index, visibleTargets.length, event.key) ?? -1];
+    if (next === undefined) return;
+    event.preventDefault();
+    setSelectedTargetId(next.id);
+    document.getElementById(`bot-handoff-target-${next.id}`)?.focus();
+  };
   const trimmedPrompt = prompt.trim();
   const canSubmit =
     !submitting && selectedTarget !== null && trimmedPrompt.length > 0 && sourceThreadId !== null;
@@ -122,20 +136,19 @@ export function BotHandoffDialogContent({
           <T>Hand off to another bot</T>
         </DialogTitle>
         <DialogDescription>
-          {gt(
-            "Choose a teammate to continue work from the main conversation of {botName}. The target bot receives the task and reports back to this bot's inbox.",
-            { botName: sourceBot.name },
-          )}
+          {gt("Give a task to another bot. It reports back to {botName} when it's done.", {
+            botName: sourceBot.name,
+          })}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         <div className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="bot-handoff-search">
-              <T>Target bot</T>
+              <T>Bot</T>
             </Label>
             <Input
-              aria-label={gt("Search target bots")}
+              aria-label={gt("Search bots")}
               autoComplete="off"
               disabled={submitting}
               id="bot-handoff-search"
@@ -146,8 +159,9 @@ export function BotHandoffDialogContent({
               value={query}
             />
             <div
-              aria-label={gt("Available target bots")}
+              aria-label={gt("Bots")}
               className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border p-1"
+              onKeyDown={moveSelection}
               role="listbox"
             >
               {visibleTargets.length === 0 ? (
@@ -161,13 +175,15 @@ export function BotHandoffDialogContent({
                     <button
                       aria-selected={selected}
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-3 rounded-md border border-transparent px-2.5 py-2 text-left transition-colors hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-64",
+                        "flex w-full cursor-pointer items-center gap-3 rounded-md border border-transparent px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-64",
                         selected && "border-border bg-accent/60",
                       )}
                       disabled={submitting}
+                      id={`bot-handoff-target-${target.id}`}
                       key={target.id}
                       onClick={() => setSelectedTargetId(target.id)}
                       role="option"
+                      tabIndex={target.id === focusTargetId ? 0 : -1}
                       type="button"
                     >
                       <BotAvatarBadge avatar={target.avatar} size="sm" />
@@ -191,18 +207,14 @@ export function BotHandoffDialogContent({
             </div>
             <p className="text-xs text-muted-foreground" id="bot-handoff-target-help">
               {selectedTarget
-                ? gt("@{handle} will receive this task and report back to this bot's inbox.", {
-                    handle: selectedTarget.handle,
-                  })
-                : gt(
-                    "Choose which bot receives this task. It will report back to this bot's inbox.",
-                  )}
+                ? gt("@{handle} gets this task.", { handle: selectedTarget.handle })
+                : gt("Choose the bot that gets this task.")}
             </p>
           </div>
 
           <div className="space-y-2">
             <Label htmlFor="bot-handoff-prompt">
-              <T>Task for the target bot</T>
+              <T>Task</T>
             </Label>
             <Textarea
               ref={promptRef}
@@ -210,23 +222,23 @@ export function BotHandoffDialogContent({
               disabled={submitting}
               id="bot-handoff-prompt"
               onChange={(event) => setPrompt(event.currentTarget.value)}
-              placeholder={gt(
-                "Describe the outcome you need, relevant context, and what should be reported back.",
-              )}
+              placeholder={gt("What you need done, and what to report back.")}
               rows={5}
               value={prompt}
             />
           </div>
 
           {sourceThreadId === null ? (
-            <div className="rounded-md border border-warning/30 bg-warning-surface px-3 py-2 text-sm text-warning-foreground">
-              <T>The bot main thread is still preparing. Wait for it before sending a handoff.</T>
-            </div>
+            <Alert variant="warning">
+              <AlertDescription>
+                <T>This bot's chat is still opening. Try again in a moment.</T>
+              </AlertDescription>
+            </Alert>
           ) : null}
           {error ? (
-            <p className="text-sm text-destructive" role="alert">
-              {error}
-            </p>
+            <Alert variant="error">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
           ) : null}
         </div>
       </DialogPanel>
@@ -235,8 +247,8 @@ export function BotHandoffDialogContent({
           <T>Cancel</T>
         </Button>
         <DialogAction disabled={!canSubmit} type="submit">
-          {submitting ? <Spinner /> : <ArrowRightLeft />}
-          {submitting ? gt("Sending…") : gt("Send handoff")}
+          {submitting ? <Spinner /> : <ArrowRightLeft aria-hidden />}
+          {submitting ? gt("Sending…") : gt("Hand off")}
         </DialogAction>
       </DialogFooter>
     </form>

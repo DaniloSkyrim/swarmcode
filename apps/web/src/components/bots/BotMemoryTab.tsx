@@ -1,8 +1,9 @@
 import type { BotMemoryFile, BotMemoryFileKind } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CircleAlert, FileText, Plus, RefreshCw, Save } from "lucide-react";
+import { CircleAlert, FileText, Plus, Save } from "lucide-react";
 import { useState } from "react";
 
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -17,16 +18,18 @@ export interface BotMemoryTabProps {
   readonly files: readonly BotMemoryFile[];
   readonly identityDrift: boolean;
   readonly loading?: boolean | undefined;
-  readonly saveError?: string | null;
   readonly onSaveFile?: ((input: BotMemoryFileSaveInput) => BotWorkspaceActionResult) | undefined;
+  /** Makes the IDENTITY.md on disk the bot's role. */
   readonly onSyncIdentity?: (() => BotWorkspaceActionResult) | undefined;
+  /** Rewrites IDENTITY.md from the bot's saved role. */
+  readonly onRestoreIdentity?: (() => BotWorkspaceActionResult) | undefined;
 }
 
 const FILE_KIND_LABELS: Record<BotMemoryFileKind, string> = {
-  identity: msg("identity", { $context: "bot memory file kind" }),
-  memory: msg("memory", { $context: "bot memory file kind" }),
-  topic: msg("topic", { $context: "bot memory file kind" }),
-  playbook: msg("playbook", { $context: "bot memory file kind" }),
+  identity: msg("Role", { $context: "bot memory file kind" }),
+  memory: msg("Memory", { $context: "bot memory file kind" }),
+  topic: msg("Topic", { $context: "bot memory file kind" }),
+  playbook: msg("Playbook", { $context: "bot memory file kind" }),
 };
 
 function fileSortRank(file: BotMemoryFile): number {
@@ -94,7 +97,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
   const baseContent = editorFile?.content ?? "";
   const dirty = editorPath !== null && (editorFile === undefined || editorContent !== baseContent);
   const identityFile = files.find((file) => file.relativePath === "IDENTITY.md");
-  const shownError = localError ?? props.saveError ?? null;
+  const shownError = localError;
 
   const saveFile = (input: BotMemoryFileSaveInput) => {
     const save = props.onSaveFile;
@@ -130,15 +133,6 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
     });
   };
 
-  const saveIdentity = () => {
-    if (!identityFile) return;
-    saveFile({
-      relativePath: identityFile.relativePath,
-      content: drafts[identityFile.relativePath] ?? identityFile.content,
-      expectedSha256: identityFile.sha256,
-    });
-  };
-
   const createTopic = () => {
     const path = botMemoryTopicPath(topicName);
     if (path === null) return;
@@ -157,54 +151,42 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
   return (
     <div className="space-y-5">
       {props.identityDrift ? (
-        <div className="rounded-lg border border-warning/32 bg-warning-surface px-3 py-2.5 text-warning-foreground">
-          <div className="flex items-start gap-2">
-            <CircleAlert className="mt-0.5 size-4 shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">
-                <T>Identity drift detected</T>
-              </p>
-              <p className="mt-1 text-xs">
-                <T>IDENTITY.md on disk no longer matches the identity hash stored for this bot.</T>
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button
-                  disabled={!props.onSyncIdentity}
-                  onClick={() => void props.onSyncIdentity?.()}
-                  size="xs"
-                  variant="warning-outline"
-                >
-                  <RefreshCw />
-                  <T>Sync from disk</T>
-                </Button>
-                <Button
-                  disabled={!identityFile || savingPath === "IDENTITY.md" || !props.onSaveFile}
-                  onClick={saveIdentity}
-                  size="xs"
-                  variant="outline"
-                >
-                  <Save />
-                  <T>Save</T>
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <Alert variant="warning">
+          <CircleAlert aria-hidden />
+          <AlertTitle>
+            <T>IDENTITY.md was changed outside R3 Code</T>
+          </AlertTitle>
+          <AlertDescription>
+            <T>Use the file as this bot's role, or restore the role it had.</T>
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              disabled={!identityFile || !props.onSyncIdentity}
+              onClick={() => void props.onSyncIdentity?.()}
+              size="xs"
+              variant="outline"
+            >
+              <T>Use file</T>
+            </Button>
+            <Button
+              disabled={!props.onRestoreIdentity}
+              onClick={() => void props.onRestoreIdentity?.()}
+              size="xs"
+              variant="ghost"
+            >
+              <T>Restore</T>
+            </Button>
+          </AlertAction>
+        </Alert>
       ) : null}
 
       {shownError ? (
-        <div className="rounded-lg border border-destructive/32 bg-destructive/8 px-3 py-2.5 text-sm text-destructive">
-          <p className="font-medium">
-            <T>Memory could not be saved</T>
-          </p>
-          <p className="mt-1 text-xs">{shownError}</p>
-          <p className="mt-1 text-xs">
-            <T>
-              Saves include the file's SHA-256 hash, so a stale editor cannot overwrite newer disk
-              changes.
-            </T>
-          </p>
-        </div>
+        <Alert variant="error">
+          <AlertTitle>
+            <T>Could not save</T>
+          </AlertTitle>
+          <AlertDescription>{shownError}</AlertDescription>
+        </Alert>
       ) : null}
 
       <section className="space-y-2">
@@ -217,15 +199,10 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
           </Badge>
         </div>
         {files.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border px-3 py-5 text-center">
-            <FileText className="mx-auto size-5 text-muted-foreground" />
-            <p className="mt-2 text-sm font-medium text-foreground">
-              <T>No memory files yet</T>
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              <T>Identity and long-term memory files will appear here.</T>
-            </p>
-          </div>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <FileText aria-hidden className="size-3.5 shrink-0" />
+            <T>What this bot remembers between threads shows up here.</T>
+          </p>
         ) : (
           <div className="grid gap-1.5">
             {files.map((file) => {
@@ -234,7 +211,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
               return (
                 <button
                   className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                    "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                     selected
                       ? "border-border bg-accent text-foreground"
                       : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -243,7 +220,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
                   onClick={() => selectFile(file.relativePath)}
                   type="button"
                 >
-                  <FileText className="size-4 shrink-0" />
+                  <FileText aria-hidden className="size-4 shrink-0" />
                   <span className="min-w-0 flex-1 truncate text-sm">{file.relativePath}</span>
                   {fileDirty ? (
                     <Badge size="sm" variant="warning">
@@ -267,7 +244,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
               {editorPath ?? gt("No file selected")}
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              <T>Plain-text Markdown stored in this bot's local memory directory.</T>
+              <T>Markdown in this bot's memory folder.</T>
             </p>
           </div>
           {dirty ? (
@@ -278,7 +255,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
         </div>
         {editorPath === null ? (
           <p className="mt-3 text-sm text-muted-foreground">
-            <T>Create a topic note or wait for memory files to appear.</T>
+            <T>Choose a file above, or add a note below.</T>
           </p>
         ) : (
           <div className="mt-3 space-y-3">
@@ -292,14 +269,16 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="min-w-0 text-xs text-muted-foreground">
-                <T>SHA-256</T> <code>{editorFile?.sha256.slice(0, 16) ?? gt("new file")}</code>
+                {editorFile
+                  ? gt("Version {hash}", { hash: editorFile.sha256.slice(0, 8) })
+                  : gt("Not saved yet")}
               </p>
               <Button
                 disabled={!dirty || savingPath === editorPath || !props.onSaveFile}
                 onClick={saveCurrent}
                 size="sm"
               >
-                <Save />
+                <Save aria-hidden />
                 {savingPath === editorPath ? <T>Saving…</T> : <T>Save</T>}
               </Button>
             </div>
@@ -310,11 +289,11 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
       <section className="rounded-lg border border-border bg-card p-4">
         <div className="space-y-2">
           <Label htmlFor="bot-memory-topic-name">
-            <T>New topic note</T>
+            <T>New note</T>
           </Label>
           <div className="flex gap-2">
             <Input
-              aria-label={gt("Topic note name")}
+              aria-label={gt("Note name")}
               id="bot-memory-topic-name"
               onChange={(event) => setTopicName(event.target.value)}
               placeholder={gt("research-notes")}
@@ -326,12 +305,12 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
               size="sm"
               variant="outline"
             >
-              <Plus />
-              <T>New topic note</T>
+              <Plus aria-hidden />
+              <T>Add</T>
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            <T>Creates topics/name.md as an unsaved local draft.</T>
+            <T>Saved as topics/name.md.</T>
           </p>
         </div>
       </section>

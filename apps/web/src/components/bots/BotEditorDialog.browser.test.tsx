@@ -30,7 +30,7 @@ const bot: BotRecord = {
 };
 
 it("selects Hatch as a built-in bot template", async () => {
-  const onSubmit = vi.fn();
+  const onSubmit = vi.fn(() => Promise.resolve());
   await using _screen = await render(
     <BotEditorDialog
       open
@@ -42,7 +42,7 @@ it("selects Hatch as a built-in bot template", async () => {
       connectedApps={[]}
     />,
   );
-  await userEvent.click(page.getByLabelText("New bot from template"));
+  await userEvent.click(page.getByLabelText("Template"));
   await userEvent.click(page.getByRole("option", { name: "Hatch" }));
   await expect
     .element(page.getByRole("textbox", { name: "Name", exact: true }))
@@ -59,7 +59,7 @@ it("selects Hatch as a built-in bot template", async () => {
 });
 
 it("saves an explicit factory grant on a bot", async () => {
-  const onSubmit = vi.fn();
+  const onSubmit = vi.fn(() => Promise.resolve());
   await using _screen = await render(
     <BotEditorDialog
       open
@@ -73,7 +73,7 @@ it("saves an explicit factory grant on a bot", async () => {
     />,
   );
   await userEvent.click(page.getByRole("checkbox", { name: /Can create bots/ }));
-  await userEvent.click(page.getByRole("button", { name: "Save bot" }));
+  await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
   expect(onSubmit).toHaveBeenCalledWith(
     expect.objectContaining({ id: bot.id, canCreateBots: true }),
   );

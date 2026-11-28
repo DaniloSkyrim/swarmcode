@@ -27,10 +27,12 @@ import {
 } from "./BotEcosystemTab";
 import { botMemoryTopicPath } from "./BotMemoryTab";
 import { botPlaybookFreeSlug, botPlaybookSlugFromTitle } from "./BotPlaybooksTab";
-import { botScheduleLabel } from "./BotSchedulesTab";
-import { botThreadStatusVariant, formatBotThreadTime } from "./BotThreadsTab";
+import { botScheduleLabel, formatTimeOfDay } from "./BotSchedulesTab";
+import { formatBotThreadTime } from "./BotThreadsTab";
 import {
   BotWorkspaceRightPanel,
+  botWorkspaceTabForKey,
+  type BotConnectedAppItem,
   type BotManagedThread,
   type BotShowMeRecordingState,
 } from "./BotWorkspaceRightPanel";
@@ -90,9 +92,7 @@ const managedThread: BotManagedThread = {
   threadId,
   title: "Fix flaky tests",
   projectTitle: "t3code",
-  status: "working",
-  pendingApprovals: 2,
-  pendingQuestions: 1,
+  status: null,
   updatedAt: at,
 };
 
@@ -172,6 +172,9 @@ const schedule: ScheduledTask = {
 };
 
 const connectedAppSetup = {
+  appId: "composio",
+  name: "Composio",
+  authKind: "composio",
   summary: "Connect the Composio MCP hub.",
   steps: ["Add the MCP server."],
   envVars: [
@@ -192,6 +195,21 @@ const connectedAppSetup = {
   docsUrl: "https://docs.example.test/composio",
 } as const;
 
+function connectedApp(
+  overrides: Pick<BotConnectedAppItem, "id" | "name" | "description">,
+): BotConnectedAppItem {
+  return {
+    ...overrides,
+    category: "developer",
+    icon: "github",
+    authKind: "composio",
+    setupHint: "Connect through Composio.",
+    defaultScope: "read",
+    status: "connected",
+    setup: connectedAppSetup,
+  };
+}
+
 function panelMarkup(
   activeTab?: Parameters<typeof BotWorkspaceRightPanel>[0]["activeTab"],
   recording: BotShowMeRecordingState = { status: "idle" },
@@ -202,27 +220,13 @@ function panelMarkup(
       bot={bot}
       browserProfiles={[{ id: "default", name: "Default", kind: "persistent" }]}
       connectedApps={[
-        {
-          id: "github",
-          name: "GitHub",
-          description: "Read repositories.",
-          status: "connected",
-          scope: "read",
-          setup: connectedAppSetup,
-        },
+        connectedApp({ id: "github", name: "GitHub", description: "Read repositories." }),
       ]}
       activityItems={[activityItem]}
       activityThreadContextByThreadId={() => ({ title: "Fix flaky tests" })}
       handoffs={[handoff]}
       managedThreads={[managedThread]}
       memoryFiles={[memoryFile]}
-      modelOptions={[
-        {
-          id: JSON.stringify([ProviderInstanceId.make("claude"), "sonnet"]),
-          label: "Claude · Sonnet",
-          selection: { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" },
-        },
-      ]}
       onConfigureApp={vi.fn()}
       onDismissActivityItem={vi.fn()}
       onLaunchThread={vi.fn()}
@@ -256,8 +260,24 @@ describe("bot workspace helpers", () => {
       "Every 60 min",
     );
     expect(botScheduleLabel({ type: "webhook", signature: null }, "en-US")).toBe("On webhook");
-    expect(botThreadStatusVariant("needs_approval")).toBe("warning");
     expect(formatBotThreadTime("not-a-date", "en-US")).toBe("not-a-date");
+  });
+
+  it("shows a schedule's time of day as written, whatever the viewer's time zone", () => {
+    // 09:00 is a wall-clock time; shifting it by the viewer's UTC offset would show the wrong hour.
+    expect(formatTimeOfDay("09:00", "en-US")).toBe("9:00 AM");
+    expect(formatTimeOfDay("23:30", "en-GB")).toBe("23:30");
+    expect(botScheduleLabel({ type: "fixed_time", timeOfDay: "09:00" }, "en-US")).toBe(
+      "Daily at 9:00 AM",
+    );
+  });
+
+  it("moves between manage tabs with arrow, Home and End keys", () => {
+    expect(botWorkspaceTabForKey("threads", "ArrowRight")).toBe("memory");
+    expect(botWorkspaceTabForKey("threads", "ArrowLeft")).toBe("ecosystem");
+    expect(botWorkspaceTabForKey("schedules", "End")).toBe("ecosystem");
+    expect(botWorkspaceTabForKey("schedules", "Home")).toBe("threads");
+    expect(botWorkspaceTabForKey("threads", "Enter")).toBeNull();
   });
 
   it("prefers accessible workflow step targets", () => {
@@ -290,29 +310,28 @@ describe("bot workspace helpers", () => {
       />,
     );
 
-    expect(html).toContain("Copy MCP / Env Snippet");
-    expect(html).toContain("Open Integrations Settings");
+    expect(html).toContain("Copy setup snippet");
+    expect(html).toContain("Open settings");
   });
 });
 
 describe("BotWorkspaceRightPanel", () => {
-  it("renders the inspector tabs and managed thread work", () => {
+  it("renders the manage tabs and the bot's threads", () => {
     const html = panelMarkup();
-    expect(html).toContain("Bot workspace manager");
-    expect(html).toContain("Threads &amp; Activity");
-    expect(html).toContain("Memory");
-    expect(html).toContain("Browser &amp; Show Me");
-    expect(html).toContain("Playbooks");
-    expect(html).toContain("Schedules");
-    expect(html).toContain("Apps &amp; Ecosystem");
+    expect(html).toContain("Manage Ada");
+    for (const label of ["Threads", "Memory", "Browser", "Playbooks", "Schedules", "Apps"]) {
+      expect(html).toContain(`>${label}<`);
+    }
+    // Only the selected tab is a tab stop.
+    expect(html.match(/role="tab"[^>]*tabindex="0"/g)).toHaveLength(1);
     expect(html).toContain("Fix flaky tests");
     expect(html).toContain("Continue the fix");
-    expect(html).toContain("Launch thread in repo");
+    expect(html).toContain("Start thread");
   });
 
-  it("renders informational inbox updates inside Threads & Activity", () => {
+  it("renders informational inbox updates in the Threads tab", () => {
     const html = panelMarkup();
-    expect(html).toContain("Recent activity");
+    expect(html).toContain("Updates");
     expect(html).toContain("Run completed");
     expect(html).toContain("The repository audit finished cleanly.");
     expect(html).toContain("Open thread");
@@ -321,18 +340,23 @@ describe("BotWorkspaceRightPanel", () => {
 
   it("renders identity drift and memory editing state", () => {
     const html = panelMarkup("memory");
-    expect(html).toContain("Identity drift detected");
-    expect(html).toContain("Sync from disk");
+    expect(html).toContain("IDENTITY.md was changed outside R3 Code");
+    expect(html).toContain("Use file");
+    expect(html).toContain("Restore");
+    expect(html).toContain('role="alert"');
     expect(html).toContain("IDENTITY.md");
-    expect(html).toContain("SHA-256");
+    expect(html).toContain("Version");
   });
 
   it("renders browser profile actions and Show Me review steps", () => {
     const idleHtml = panelMarkup("browser");
-    expect(idleHtml).toContain("Dedicated browser profile");
-    expect(idleHtml).toContain("Open Browser Tab");
-    expect(idleHtml).toContain("Open Ephemeral Tab");
-    expect(idleHtml).toContain("Start Show Me Recording");
+    expect(idleHtml).toContain("Browser profile");
+    // No profile is assigned, so the select says so instead of pre-selecting the first one.
+    expect(idleHtml).toContain("None");
+    expect(idleHtml).toContain("New profile for this bot");
+    expect(idleHtml).not.toContain("Open browser tab");
+    expect(idleHtml).toContain("Open private tab");
+    expect(idleHtml).toContain("Start recording");
 
     const reviewHtml = panelMarkup("browser", {
       status: "review",
@@ -348,17 +372,17 @@ describe("BotWorkspaceRightPanel", () => {
       ],
     });
     expect(reviewHtml).toContain("Playbook title");
-    expect(reviewHtml).toContain("Save as Playbook");
-    expect(reviewHtml).toContain("Save");
+    expect(reviewHtml).toContain("Save as playbook");
+    expect(reviewHtml).toContain(">Click<");
   });
 
   it("renders playbook editing, run, and scheduling actions", () => {
     const html = panelMarkup("playbooks");
     expect(html).toContain("Saved playbooks");
     expect(html).toContain("Weekly review");
-    expect(html).toContain("Markdown instructions");
-    expect(html).toContain("Run Now");
-    expect(html).toContain("Schedule Routine");
+    expect(html).toContain("Steps");
+    expect(html).toContain("Run now");
+    expect(html).toContain("Schedule");
     expect(html).toContain("New playbook");
   });
 
@@ -366,14 +390,16 @@ describe("BotWorkspaceRightPanel", () => {
     const html = panelMarkup("schedules");
     expect(html).toContain("Morning triage");
     expect(html).toContain("Every 60 min");
-    expect(html).toContain("Run Now");
-    expect(html).toContain("New Schedule / Webhook");
-    expect(html).toContain("Repository");
+    expect(html).toContain("Run now");
+    expect(html).toContain("New schedule");
+    // The selects show labels, not the raw project id or trigger value.
+    expect(html).toContain(">t3code<");
+    expect(html).toContain(">Interval<");
+    expect(html).not.toContain(">project:a<");
   });
 
-  it("renders preferred model and runtime labels instead of raw select values", () => {
+  it("renders the runtime label instead of a raw select value", () => {
     const html = panelMarkup("ecosystem");
-    expect(html).toContain("Claude · Sonnet");
     expect(html).toContain("Workspace default");
   });
 
@@ -382,28 +408,25 @@ describe("BotWorkspaceRightPanel", () => {
     expect(html).toContain("Connected apps");
     expect(html).toContain("GitHub");
     expect(html).toContain("Not granted");
-    expect(html).toContain("read-only");
+    expect(html).toContain("Read-only");
     expect(html).toContain("Setup");
   });
 
   it("renders Quick Connect for a connected app and submits clean payloads", async () => {
     const html = renderToStaticMarkup(
       <BotConnectedAppQuickConnectForm
-        app={{
+        app={connectedApp({
           id: "composio",
           name: "Composio",
           description: "Connect the app catalog.",
-          status: "connected",
-          scope: "read",
-          setup: connectedAppSetup,
-        }}
+        })}
         onConfigureApp={vi.fn()}
       />,
     );
 
-    expect(html).toContain("Quick Connect");
-    expect(html).toContain("MCP Endpoint URL");
-    expect(html).toContain("API Key / Bearer Token");
+    expect(html).toContain("Connect");
+    expect(html).toContain("MCP endpoint URL");
+    expect(html).toContain("API key or token");
     expect(html).toContain('type="password"');
     expect(html).toContain("Save connection");
     expect(html).toContain("Disconnect");

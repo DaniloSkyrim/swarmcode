@@ -1,8 +1,9 @@
 import type { BrowserProfile, PreviewAutomationWorkflowStep } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
-import { CircleAlert, CircleStop, Globe2, Play, Plus, Save, Video } from "lucide-react";
+import { T, msg, useGT, useMessages } from "gt-react";
+import { CircleStop, Globe2, Play, Plus, Save, Video } from "lucide-react";
 import { useState } from "react";
 
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -30,8 +31,9 @@ export interface BotBrowserTabProps {
   /** Slugs already used by this bot's playbooks; a recording never overwrites one. */
   readonly playbookSlugs?: readonly string[] | undefined;
   readonly loading?: boolean | undefined;
+  /** Null leaves the bot without a profile of its own. */
   readonly onSelectProfile?:
-    | ((profileId: BrowserProfile["id"]) => BotWorkspaceActionResult)
+    | ((profileId: BrowserProfile["id"] | null) => BotWorkspaceActionResult)
     | undefined;
   readonly onCreateDedicatedProfile?: (() => BotWorkspaceActionResult) | undefined;
   readonly onOpenBrowserTab?: ((profileId: BrowserProfile["id"]) => void) | undefined;
@@ -63,12 +65,17 @@ export function botWorkflowStepTarget(step: PreviewAutomationWorkflowStep): stri
   );
 }
 
-function stepVariant(action: PreviewAutomationWorkflowStep["action"]) {
-  if (action === "input") return "info" as const;
-  if (action === "submit") return "warning" as const;
-  if (action === "navigate") return "outline" as const;
-  return "secondary" as const;
-}
+const STEP_ACTIONS = {
+  click: { label: msg("Click", { $context: "recorded browser step" }), variant: "secondary" },
+  input: { label: msg("Type", { $context: "recorded browser step" }), variant: "info" },
+  submit: { label: msg("Submit", { $context: "recorded browser step" }), variant: "warning" },
+  navigate: { label: msg("Go to", { $context: "recorded browser step" }), variant: "outline" },
+} as const satisfies Record<
+  PreviewAutomationWorkflowStep["action"],
+  { label: string; variant: "secondary" | "info" | "warning" | "outline" }
+>;
+
+const NO_PROFILE_VALUE = "__bot_no_browser_profile";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -85,7 +92,7 @@ function BrowserSkeleton() {
 
 export function BotBrowserTab(props: BotBrowserTabProps) {
   const gt = useGT();
-  const [selectedProfileOverride, setSelectedProfileOverride] = useState<string | null>(null);
+  const m = useMessages();
   const [titleDraft, setTitleDraft] = useState<{
     readonly reviewKey: string;
     readonly value: string;
@@ -98,9 +105,6 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
       (profile.kind === "persistent" || profile.id === props.browserProfileId) &&
       props.profiles.findIndex((candidate) => candidate.id === profile.id) === index,
   );
-  const selectedProfileId =
-    selectedProfileOverride ?? props.browserProfileId ?? selectableProfiles[0]?.id ?? null;
-  const selectedProfile = selectableProfiles.find((profile) => profile.id === selectedProfileId);
   const assignedProfile = selectableProfiles.find(
     (profile) => profile.id === props.browserProfileId,
   );
@@ -113,9 +117,8 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
 
   const selectProfile = (value: string | null) => {
     if (value === null) return;
-    const profileId = value as BrowserProfile["id"];
-    setSelectedProfileOverride(profileId);
-    void props.onSelectProfile?.(profileId);
+    const profile = selectableProfiles.find((candidate) => candidate.id === value);
+    void props.onSelectProfile?.(profile?.id ?? null);
   };
 
   const savePlaybook = () => {
@@ -149,36 +152,26 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
   return (
     <div className="space-y-4">
       <section className="rounded-lg border border-border bg-card p-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">
-              <T>Dedicated browser profile</T>
-            </h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              <T>Keep this bot's cookies, sign-ins, and browsing state separate.</T>
-            </p>
-          </div>
-          {props.browserProfileId ? (
-            <Badge size="sm" variant="success">
-              <T>Assigned</T>
-            </Badge>
-          ) : (
-            <Badge size="sm" variant="outline">
-              <T>Not assigned</T>
-            </Badge>
-          )}
-        </div>
+        <h3 className="text-sm font-semibold text-foreground">
+          <T>Browser profile</T>
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          <T>Keep this bot's cookies, sign-ins, and browsing state separate.</T>
+        </p>
 
         <div className="mt-3 space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="bot-browser-profile">
               <T>Profile</T>
             </Label>
-            <Select onValueChange={selectProfile} value={selectedProfileId}>
+            <Select onValueChange={selectProfile} value={assignedProfile?.id ?? NO_PROFILE_VALUE}>
               <SelectTrigger aria-label={gt("Browser profile")} id="bot-browser-profile">
-                <SelectValue placeholder={gt("Select a browser profile")} />
+                <SelectValue>{assignedProfile?.name ?? gt("None")}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
+                <SelectItem value={NO_PROFILE_VALUE}>
+                  <T>None</T>
+                </SelectItem>
                 {selectableProfiles.map((profile) => (
                   <SelectItem key={profile.id} value={profile.id}>
                     {profile.name}
@@ -188,48 +181,34 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
             </Select>
           </div>
 
-          {assignedProfile ? (
-            <p className="text-xs text-muted-foreground">
-              {gt("Assigned profile: {name}", { name: assignedProfile.name })}
-            </p>
-          ) : (
-            <div className="rounded-lg border border-dashed border-border px-3 py-3">
-              <p className="text-sm font-medium text-foreground">
-                <T>No dedicated profile yet</T>
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                <T>Create one to isolate this bot's browsing from your personal browser state.</T>
-              </p>
+          <div className="flex flex-wrap gap-2">
+            {assignedProfile ? (
               <Button
-                className="mt-3"
+                disabled={!props.onOpenBrowserTab}
+                onClick={() => props.onOpenBrowserTab?.(assignedProfile.id)}
+                size="sm"
+              >
+                <Globe2 aria-hidden />
+                <T>Open browser tab</T>
+              </Button>
+            ) : (
+              <Button
                 disabled={!props.onCreateDedicatedProfile}
                 onClick={() => void props.onCreateDedicatedProfile?.()}
                 size="sm"
-                variant="outline"
               >
-                <Plus />
-                <T>Create dedicated profile</T>
+                <Plus aria-hidden />
+                <T>New profile for this bot</T>
               </Button>
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={!selectedProfile || !props.onOpenBrowserTab}
-              onClick={() => selectedProfile && props.onOpenBrowserTab?.(selectedProfile.id)}
-              size="sm"
-            >
-              <Globe2 />
-              <T>Open Browser Tab</T>
-            </Button>
+            )}
             <Button
               disabled={!props.onOpenEphemeralTab}
               onClick={() => props.onOpenEphemeralTab?.()}
               size="sm"
               variant="outline"
             >
-              <Play />
-              <T>Open Ephemeral Tab</T>
+              <Play aria-hidden />
+              <T>Open private tab</T>
             </Button>
           </div>
         </div>
@@ -239,10 +218,10 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-foreground">
-              <T>Show Me workflow recorder</T>
+              <T>Show me</T>
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              <T>Capture clicks, inputs, submits, and navigations as a reusable playbook.</T>
+              <T>Do a task once in the browser and save it as a playbook.</T>
             </p>
           </div>
           <Badge
@@ -267,29 +246,30 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
 
         {props.recording.status === "idle" ? (
           <div className="mt-3 rounded-lg border border-dashed border-border px-3 py-4 text-center">
-            <Video className="mx-auto size-5 text-muted-foreground" />
+            <Video aria-hidden className="mx-auto size-5 text-muted-foreground" />
             <p className="mt-2 text-sm font-medium text-foreground">
               <T>Ready to record</T>
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               <T>Open the bot's browser tab, then demonstrate the workflow once.</T>
             </p>
-            <Button
-              className="mt-3"
-              disabled={!props.onStartRecording}
-              onClick={() => void props.onStartRecording?.()}
-              size="sm"
-            >
-              <Video />
-              <T>Start Show Me Recording</T>
-            </Button>
+            <div className="mt-3">
+              <Button
+                disabled={!props.onStartRecording}
+                onClick={() => void props.onStartRecording?.()}
+                size="sm"
+              >
+                <Video aria-hidden />
+                <T>Start recording</T>
+              </Button>
+            </div>
           </div>
         ) : null}
 
         {props.recording.status === "recording" ? (
           <div className="mt-3 rounded-lg border border-info/32 bg-info/8 px-3 py-3">
             <div className="flex items-start gap-2">
-              <Video className="mt-0.5 size-4 shrink-0 text-info-foreground" />
+              <Video aria-hidden className="mt-0.5 size-4 shrink-0 text-info-foreground" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-foreground">
                   <T>Recording in the bot's preview tab</T>
@@ -304,16 +284,17 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
                         },
                       )}
                 </p>
-                <Button
-                  className="mt-3"
-                  disabled={!props.onStopRecording}
-                  onClick={() => void props.onStopRecording?.()}
-                  size="sm"
-                  variant="outline"
-                >
-                  <CircleStop />
-                  <T>Stop Recording</T>
-                </Button>
+                <div className="mt-3">
+                  <Button
+                    disabled={!props.onStopRecording}
+                    onClick={() => void props.onStopRecording?.()}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <CircleStop aria-hidden />
+                    <T>Stop recording</T>
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
@@ -343,8 +324,8 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
                     </Badge>
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-2">
-                        <Badge size="sm" variant={stepVariant(step.action)}>
-                          {step.action}
+                        <Badge size="sm" variant={STEP_ACTIONS[step.action].variant}>
+                          {m(STEP_ACTIONS[step.action].label)}
                         </Badge>
                         <span className="min-w-0 truncate text-sm text-foreground">
                           {botWorkflowStepTarget(step)}
@@ -375,23 +356,21 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
             </div>
 
             {saveError ? (
-              <div className="rounded-lg border border-destructive/32 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-                <div className="flex items-start gap-2">
-                  <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                  <p>{saveError}</p>
-                </div>
-              </div>
+              <Alert variant="error">
+                <AlertDescription>{saveError}</AlertDescription>
+              </Alert>
             ) : null}
 
-            <Button
-              className="w-full"
-              disabled={saving || playbookTitle.trim().length === 0 || !props.onSavePlaybook}
-              onClick={savePlaybook}
-              size="sm"
-            >
-              <Save />
-              {saving ? <T>Saving…</T> : <T>Save as Playbook</T>}
-            </Button>
+            <div className="flex justify-end">
+              <Button
+                disabled={saving || playbookTitle.trim().length === 0 || !props.onSavePlaybook}
+                onClick={savePlaybook}
+                size="sm"
+              >
+                <Save aria-hidden />
+                {saving ? <T>Saving…</T> : <T>Save as playbook</T>}
+              </Button>
+            </div>
           </div>
         ) : null}
       </section>

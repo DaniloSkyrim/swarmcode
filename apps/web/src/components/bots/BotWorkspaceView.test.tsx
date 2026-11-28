@@ -28,7 +28,6 @@ import {
 import { BotInboxStrip } from "./BotInboxStrip";
 import { BotWorkspaceView } from "./BotWorkspaceView";
 import {
-  botPreferredModelOptions,
   botSchedulesForBot,
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
@@ -100,7 +99,12 @@ const workspaceViewFixture = vi.hoisted(() => {
 
 vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
-  useAtomValue: () => [workspaceViewFixture.bot],
+  useAtomValue: (atom: unknown) =>
+    atom === "bots-list-status"
+      ? "ready"
+      : atom === "bots-default-model"
+        ? null
+        : [workspaceViewFixture.bot],
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -138,11 +142,9 @@ vi.mock("~/state/entities", async (importOriginal) => ({
   useProjects: () => [{ id: "project:a", title: "t3code" }],
   useQuietThreadShell: () => workspaceViewFixture.threadShell,
   useQuietThreadShells: () => [workspaceViewFixture.threadShell],
-  useServerConfigs: () => new Map(),
 }));
 vi.mock("~/state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/environments")>()),
-  useEnvironmentProviders: () => new Map(),
   usePrimaryEnvironmentId: () => "environment:a",
 }));
 vi.mock("~/state/preview", () => ({ previewEnvironment: { open: {} } }));
@@ -190,7 +192,9 @@ vi.mock("~/state/bots", () => {
     botManagedThreadsAtom: () => ({ kind: "managed-threads" }),
     botMemoryAtom: () => ({ kind: "memory" }),
     botPlaybooksAtom: () => ({ kind: "playbooks" }),
+    botsDefaultModelSelectionAtom: "bots-default-model",
     botsListAtom: {},
+    botsListStatusAtom: "bots-list-status",
     useBotsSupported: () => true,
     useCreateBotHandoff: command,
     useCreateBrowserProfileForBot: () => vi.fn(async () => null),
@@ -209,10 +213,6 @@ vi.mock("~/state/bots", () => {
     useWriteBotMemoryFile: command,
   };
 });
-vi.mock("~/providerInstances", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/providerInstances")>()),
-  deriveProviderEntriesByEnvironment: () => new Map(),
-}));
 vi.mock("./BotWorkspaceRightPanel", () => ({
   BotWorkspaceRightPanel: () => "manage-panel",
 }));
@@ -346,33 +346,6 @@ describe("BotWorkspaceView chrome", () => {
   });
 });
 
-describe("botPreferredModelOptions", () => {
-  it("builds enabled provider model choices with stable ids and labels", () => {
-    expect(
-      botPreferredModelOptions([
-        {
-          instanceId: ProviderInstanceId.make("replay"),
-          displayName: "Replay (dev)",
-          enabled: true,
-          models: [{ slug: "showcase", name: "Showcase" }],
-        },
-        {
-          instanceId: ProviderInstanceId.make("disabled"),
-          displayName: "Disabled",
-          enabled: false,
-          models: [{ slug: "hidden", name: "Hidden" }],
-        },
-      ]),
-    ).toEqual([
-      {
-        id: JSON.stringify([ProviderInstanceId.make("replay"), "showcase"]),
-        label: "Replay (dev) · Showcase",
-        selection: { instanceId: ProviderInstanceId.make("replay"), model: "showcase" },
-      },
-    ]);
-  });
-});
-
 describe("BotInboxStrip", () => {
   it("renders nothing for informational updates without an action item", () => {
     const updateItem: BotInboxItem = {
@@ -455,15 +428,16 @@ describe("BotHandoffDialog", () => {
     );
 
     expect(html).toContain("Hand off to another bot");
-    expect(html).toContain("main conversation of Ada");
+    expect(html).toContain("It reports back to Ada when it");
     expect(html).toContain("Search bots");
     expect(html).toContain("Grace");
     expect(html).toContain("@grace");
     expect(html).toContain("QA lead");
     expect(html).toContain("Working");
-    expect(html).toContain("@grace will receive this task and report back to this bot");
-    expect(html).toContain("Task for the target bot");
-    expect(html).toContain("Send handoff");
+    expect(html).toContain("@grace gets this task.");
+    expect(html).toContain("Hand off");
+    // The selected bot is the listbox's only tab stop, so arrow keys move within it.
+    expect(html).toMatch(/role="option"[^>]*tabindex="0"|tabindex="0"[^>]*role="option"/);
   });
 
   it("uses a valid pre-selected target and falls back when it is unavailable", () => {
@@ -510,7 +484,7 @@ describe("BotHandoffDialog", () => {
       </Dialog>,
     );
 
-    expect(html).toContain("The bot main thread is still preparing");
+    expect(html).toContain("still opening");
   });
 });
 
@@ -642,6 +616,7 @@ describe("BotWorkspaceView playbook run logic", () => {
       playbook,
       messageId,
       startTurn,
+      modelSelection: bot.preferredModelSelection,
     });
 
     expect(startTurn).toHaveBeenCalledWith({
@@ -657,7 +632,7 @@ describe("BotWorkspaceView playbook run logic", () => {
         modelSelection: bot.preferredModelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
-        dispatchMode: "start",
+        dispatchMode: "queue",
       },
     });
   });
@@ -672,6 +647,7 @@ describe("BotWorkspaceView playbook run logic", () => {
         playbook,
         messageId: MessageId.make("message:b"),
         startTurn,
+        modelSelection: null,
       }),
     ).rejects.toThrow("main thread");
 

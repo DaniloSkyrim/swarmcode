@@ -8,46 +8,60 @@ import {
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
-  type BotEnsureMainThreadResult,
+  type BotConnectedAppCatalogEntryContract,
+  type BotCreateInput,
+  type BotHandoff,
   type BotInboxItem,
+  type BotMemoryFile,
   type BotPlaybook,
   type BotRecord,
+  type BotUpdateInput,
+  type BotWithLiveState,
   type BrowserProfile,
+  type ModelSelection,
   type ProjectId,
+  type RuntimeMode,
   type ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
-import { ArrowRightLeft, MoreHorizontal, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Archive, ArrowRightLeft, MoreHorizontal, Pencil, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import ChatView from "~/components/ChatView";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { useOpenThreadFamily } from "~/components/ThreadRouteView";
+import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import { openPreviewSession } from "~/components/preview/openPreviewSession";
 import { usePreviewSession } from "~/components/preview/usePreviewSession";
+import { resolveThreadStatusPill } from "~/components/Sidebar.logic";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "~/components/ui/sheet";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { requestConfirmDialog } from "~/confirmDialog";
+import { isElectron } from "~/env";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { newMessageId } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useQuietThreadShells,
-  useServerConfigs,
-} from "~/state/entities";
-import { useEnvironmentProviders, usePrimaryEnvironmentId } from "~/state/environments";
+import { useProjects, useQuietThreadShell, useQuietThreadShells } from "~/state/entities";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment, useEnvironmentThread } from "~/state/threads";
@@ -60,7 +74,9 @@ import {
   botManagedThreadsAtom,
   botMemoryAtom,
   botPlaybooksAtom,
+  botsDefaultModelSelectionAtom,
   botsListAtom,
+  botsListStatusAtom,
   useBotsSupported,
   useCreateBotHandoff,
   useCreateBrowserProfileForBot,
@@ -79,7 +95,6 @@ import {
   useWriteBotMemoryFile,
 } from "~/state/bots";
 import { useEnvironmentQuery } from "~/state/query";
-import { deriveProviderEntriesByEnvironment } from "~/providerInstances";
 
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotStatusDot } from "./BotStatusDot";
@@ -95,11 +110,13 @@ import { BotInboxStrip, type BotInboxResolutionInput } from "./BotInboxStrip";
 import {
   BotWorkspaceRightPanel,
   type BotManagedThread,
+  type BotMemoryFileSaveInput,
+  type BotPlaybookDraftInput,
   type BotScheduleCreateInput,
   type BotShowMeRecordingState,
+  type BotWorkspaceTabId,
 } from "./BotWorkspaceRightPanel";
 import {
-  botPreferredModelOptions,
   botSchedulesForBot,
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
@@ -111,6 +128,14 @@ import {
 
 function queryData<A>(result: { data: unknown }, fallback: A): A {
   return (result.data as A | undefined) ?? fallback;
+}
+
+/**
+ * Nothing to show yet. `isPending` is no guide: a live subscription stays waiting while it is
+ * open, and a refetch waits with the old data still on screen.
+ */
+function firstLoad(result: { data: unknown; error: string | null }): boolean {
+  return result.data === null && result.error === null;
 }
 
 async function commandPromise<A, E>(result: Promise<AtomCommandResult<A, E>>): Promise<void> {
@@ -130,21 +155,81 @@ function BotPreviewSessionSync({
   return null;
 }
 
+function BotWorkspaceMessage({ title, children }: { title: ReactNode; children?: ReactNode }) {
+  return (
+    <SidebarInset className="h-svh md:h-dvh">
+      <Empty className="flex-1">
+        <EmptyHeader>
+          <EmptyTitle>{title}</EmptyTitle>
+        </EmptyHeader>
+        {children}
+      </Empty>
+    </SidebarInset>
+  );
+}
+
+function BotWorkspaceSkeleton({ label }: { label: ReactNode }) {
+  return (
+    <div className="flex flex-1 items-center justify-center p-6" role="status">
+      <div className="w-full max-w-md space-y-3">
+        <Skeleton className="h-8 w-2/3" />
+        <Skeleton className="h-32 w-full" shape="card" />
+        <p className="text-center text-sm text-muted-foreground">{label}</p>
+      </div>
+    </div>
+  );
+}
+
+/** A bot's page: its main thread, with everything else it owns in the Manage sheet. */
 export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
+  const supported = useBotsSupported();
+  const liveBots = useAtomValue(botsListAtom);
+  const listStatus = useAtomValue(botsListStatusAtom);
+  const threadShells = useQuietThreadShells();
+  const navigate = useNavigate();
+
+  if (!supported) {
+    return <BotWorkspaceMessage title={<T>This server does not support bots.</T>} />;
+  }
+  // Statuses follow the bots' live threads, so a finished run reads as idle at once.
+  const bots = withEffectiveBotActivity(liveBots, threadShells);
+  const bot = bots.find((candidate) => candidate.id === botId);
+  if (bot === undefined) {
+    if (listStatus === "loading") {
+      return (
+        <SidebarInset className="h-svh md:h-dvh">
+          <BotWorkspaceSkeleton label={<T>Loading bot…</T>} />
+        </SidebarInset>
+      );
+    }
+    return (
+      <BotWorkspaceMessage
+        title={listStatus === "error" ? <T>Bots could not be loaded</T> : <T>Bot not found</T>}
+      >
+        <EmptyContent>
+          <Button onClick={() => void navigate({ to: "/" })} size="sm" variant="outline">
+            <T>Back to threads</T>
+          </Button>
+        </EmptyContent>
+      </BotWorkspaceMessage>
+    );
+  }
+  return <BotWorkspace bot={bot} bots={bots} />;
+}
+
+function BotWorkspace({
+  bot,
+  bots,
+}: {
+  readonly bot: BotWithLiveState;
+  readonly bots: readonly BotWithLiveState[];
+}) {
   const gt = useGT();
   const navigate = useNavigate();
   const environmentId = usePrimaryEnvironmentId();
-  const supported = useBotsSupported();
   const threadShells = useQuietThreadShells();
-  // Statuses follow the bots' live threads, so a finished run reads as idle at once.
-  const liveBots = useAtomValue(botsListAtom);
-  const bots = withEffectiveBotActivity(liveBots, threadShells);
-  const bot = bots.find((candidate) => candidate.id === botId) ?? null;
-  // The stored record, whose identity does not follow thread status ticks.
-  const storedBot = liveBots.find((candidate) => candidate.id === botId) ?? null;
   const projects = useProjects();
-  const serverConfigs = useServerConfigs();
-  const providersByEnvironment = useEnvironmentProviders();
+  const botsDefaultModelSelection = useAtomValue(botsDefaultModelSelectionAtom);
   const browserProfiles = useClientSettings((settings) =>
     resolveBrowserProfiles(settings.browserProfiles),
   );
@@ -169,25 +254,19 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   });
   const [editorOpen, setEditorOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
-  const [handoffInitialTargetId, setHandoffInitialTargetId] = useState<BotRecord["id"] | null>(
-    null,
-  );
   const [handoffDialogVersion, setHandoffDialogVersion] = useState(0);
   const [manageOpen, setManageOpen] = useState(false);
+  const [manageTab, setManageTab] = useState<BotWorkspaceTabId>("threads");
   const [recording, setRecording] = useState<BotShowMeRecordingState>({ status: "idle" });
   const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(new Set());
-  const [ensuredMainThread, setEnsuredMainThread] = useState<{
-    readonly botId: BotRecord["id"];
-    readonly threadId: ThreadId;
-  } | null>(null);
-  const ensuringRef = useRef<string | null>(null);
+  const [ensuredMainThreadId, setEnsuredMainThreadId] = useState<ThreadId | null>(null);
+  const [mainThreadError, setMainThreadError] = useState<string | null>(null);
+  const ensuringRef = useRef(false);
   const recordingTabIdRef = useRef<string | null>(null);
 
-  const ensuredMainThreadId =
-    ensuredMainThread?.botId === botId ? ensuredMainThread.threadId : null;
-  const mainThreadId = bot?.mainThreadId ?? ensuredMainThreadId;
+  const mainThreadId = bot.mainThreadId ?? ensuredMainThreadId;
   const mainThreadRef =
-    environmentId !== null && mainThreadId !== null && mainThreadId !== undefined
+    environmentId !== null && mainThreadId !== null
       ? scopeThreadRef(environmentId, mainThreadId)
       : null;
   const mainThreadShell = useQuietThreadShell(mainThreadRef);
@@ -199,17 +278,27 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   const mainThreadHydrated = mainThreadShell !== null || Option.isSome(mainThreadDetail.data);
   const previewState = useThreadPreviewState(mainThreadRef);
 
-  const inboxQuery = useEnvironmentQuery(botInboxAtom(botId));
-  const memoryQuery = useEnvironmentQuery(botMemoryAtom(botId));
-  const playbooksQuery = useEnvironmentQuery(botPlaybooksAtom(botId));
-  const handoffsQuery = useEnvironmentQuery(botHandoffsAtom(botId));
-  const managedThreadsQuery = useEnvironmentQuery(botManagedThreadsAtom(botId));
+  const inboxQuery = useEnvironmentQuery(botInboxAtom(bot.id));
+  const memoryQuery = useEnvironmentQuery(botMemoryAtom(bot.id));
+  const playbooksQuery = useEnvironmentQuery(botPlaybooksAtom(bot.id));
+  const handoffsQuery = useEnvironmentQuery(botHandoffsAtom(bot.id));
+  const managedThreadsQuery = useEnvironmentQuery(botManagedThreadsAtom(bot.id));
   const connectedAppsQuery = useEnvironmentQuery(botConnectedAppsCatalogAtom);
   const scheduledTasksQuery = useEnvironmentQuery(
-    environmentId !== null && supported
-      ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
-      : null,
+    environmentId === null
+      ? null
+      : serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  const manageQueries = [
+    inboxQuery,
+    memoryQuery,
+    playbooksQuery,
+    handoffsQuery,
+    managedThreadsQuery,
+    connectedAppsQuery,
+    scheduledTasksQuery,
+  ];
+  const manageLoadFailed = manageQueries.some((query) => query.error !== null);
   const inboxItems = queryData(inboxQuery, { items: [] as readonly BotInboxItem[] }).items;
   const pendingInboxItems = inboxItems.filter((item) => item.status === "pending");
   const actionableInboxItems = pendingInboxItems.filter(
@@ -218,128 +307,91 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   const activityInboxItems = pendingInboxItems
     .filter((item) => item.kind !== "permission_approval" && item.kind !== "user_question")
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-  const manageAttentionCount = actionableInboxItems.length + activityInboxItems.length;
-  const memoryFiles = queryData(memoryQuery, {
-    files: [],
-    identityDrift: false,
-  }).files;
+  const memoryFiles = queryData(memoryQuery, { files: [] as readonly BotMemoryFile[] }).files;
   const playbooks = queryData(playbooksQuery, {
     playbooks: [] as readonly BotPlaybook[],
   }).playbooks;
-  const handoffs = queryData(handoffsQuery, { handoffs: [] }).handoffs;
+  const handoffs = queryData(handoffsQuery, { handoffs: [] as readonly BotHandoff[] }).handoffs;
+  // The main thread is the page itself, so the list holds the other threads the bot runs.
   const managedThreadIds = queryData(managedThreadsQuery, {
     threadIds: [] as readonly ThreadId[],
-  }).threadIds;
-  const connectedApps = queryData(connectedAppsQuery, { apps: [] })
-    .apps as never as readonly import("./BotWorkspaceRightPanel").BotConnectedAppItem[];
+  }).threadIds.filter((threadId) => threadId !== mainThreadId);
+  const connectedApps = queryData(connectedAppsQuery, {
+    apps: [] as readonly BotConnectedAppCatalogEntryContract[],
+  }).apps;
   const scheduledTasks = queryData(scheduledTasksQuery, {
     tasks: [] as readonly ScheduledTask[],
   }).tasks;
-  const providerEntriesByEnvironment = deriveProviderEntriesByEnvironment(
-    [...serverConfigs].map(
-      ([configEnvironmentId, config]) =>
-        [
-          configEnvironmentId,
-          providersByEnvironment.get(configEnvironmentId) ?? [],
-          config.settings,
-        ] as const,
-    ),
-  );
-  const providerEntries = [
-    ...(providerEntriesByEnvironment.get(environmentId ?? "")?.values() ?? []),
-  ];
-  const preferredModelOptions = botPreferredModelOptions(providerEntries);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to allocate the bot main thread once while this workspace is mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to allocate the bot's main thread; after a failure it waits for Try again
   useEffect(() => {
-    if (!supported || storedBot === null || mainThreadId !== null) return;
-    if (ensuringRef.current === storedBot.id) return;
-    ensuringRef.current = storedBot.id;
-    void ensureMainThread({ botId: storedBot.id })
+    if (environmentId === null || mainThreadId !== null || mainThreadError !== null) return;
+    if (ensuringRef.current) return;
+    ensuringRef.current = true;
+    void ensureMainThread({ botId: bot.id })
       .then((result) => {
         if (result._tag === "Success") {
-          const value = result.value as BotEnsureMainThreadResult;
-          setEnsuredMainThread({ botId: storedBot.id, threadId: value.threadId });
+          setEnsuredMainThreadId(result.value.threadId);
         } else if (!isAtomCommandInterrupted(result)) {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add({
-            type: "error",
-            title: gt("Could not prepare the bot main thread"),
-            description: errorMessage(error),
-          });
+          setMainThreadError(errorMessage(squashAtomCommandFailure(result)));
         }
       })
       .finally(() => {
-        if (ensuringRef.current === storedBot.id) ensuringRef.current = null;
+        ensuringRef.current = false;
       });
-  }, [storedBot, ensureMainThread, gt, mainThreadId, supported]);
+  }, [bot.id, ensureMainThread, environmentId, mainThreadError, mainThreadId]);
 
-  if (!supported) {
-    return (
-      <SidebarInset className="flex h-svh items-center justify-center">
-        <p className="text-sm text-muted-foreground">
-          <T>This server does not support bots.</T>
-        </p>
-      </SidebarInset>
-    );
-  }
-  if (bot === null) {
-    return (
-      <SidebarInset className="flex h-svh items-center justify-center">
-        <p className="text-sm text-muted-foreground">
-          <T>Bot not found.</T>
-        </p>
-      </SidebarInset>
-    );
-  }
-
-  const workspaceProjects = projects.map((project) => ({
-    id: project.id,
-    title: project.title,
-  }));
+  const projectTitle = (projectId: ProjectId | null | undefined) =>
+    projects.find((project) => project.id === projectId)?.title;
+  const workspaceProjects = projects.map((project) => ({ id: project.id, title: project.title }));
+  // A bot with assigned projects launches work only there; without any it can use them all.
+  const launchProjects =
+    bot.assignedProjectIds.length === 0
+      ? workspaceProjects
+      : workspaceProjects.filter((project) => bot.assignedProjectIds.includes(project.id));
   const managedThreads: BotManagedThread[] = managedThreadIds.map((threadId) => {
     const shell = threadShells.find((thread) => thread.id === threadId);
     return {
       threadId,
       title: shell?.title ?? gt("Untitled thread"),
-      projectId: shell?.projectId ?? null,
-      projectTitle: projects.find((project) => project.id === shell?.projectId)?.title,
-      status: shell?.runtime?.status ?? "idle",
-      pendingApprovals: shell?.hasPendingApprovals ? 1 : 0,
-      pendingQuestions: shell?.hasPendingUserInput ? 1 : 0,
+      projectTitle: projectTitle(shell?.projectId),
+      status: shell === undefined ? null : resolveThreadStatusPill({ thread: shell }),
       updatedAt: shell?.updatedAt ?? bot.updatedAt,
     };
   });
+  const handoffTargets = botHandoffTargetBots(bots, bot.id);
+  const botSchedules = botSchedulesForBot(scheduledTasks, bot.id);
+  const modelSelectionForNewWork = () =>
+    bot.preferredModelSelection ?? botsDefaultModelSelection ?? mainThreadShell?.modelSelection;
 
-  const inboxThreadContextByThreadId = (threadId: ThreadId) => {
-    const shell = threadShells.find((thread) => thread.id === threadId);
-    if (!shell) return undefined;
-    return {
-      title: shell.title,
-      projectTitle: projects.find((project) => project.id === shell.projectId)?.title,
-    };
+  const showActionError = (title: string, error: unknown) => {
+    toastManager.add({ type: "error", title, description: errorMessage(error) });
   };
+  const updateBotFields = (patch: Omit<BotUpdateInput, "id">) =>
+    commandPromise(updateBot({ id: bot.id, ...patch })).catch((error: unknown) => {
+      showActionError(gt("Could not update bot"), error);
+    });
 
   const openThread = (threadId: ThreadId) => {
     if (environmentId === null) return;
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
   };
-  const handoffTargets = botHandoffTargetBots(bots, bot.id);
-  const openHandoff = (targetBotId: BotRecord["id"] | null = null) => {
-    setHandoffInitialTargetId(targetBotId);
+  const inboxThreadContext = (threadId: ThreadId) => {
+    const shell = threadShells.find((thread) => thread.id === threadId);
+    if (!shell) return undefined;
+    return { title: shell.title, projectTitle: projectTitle(shell.projectId) };
+  };
+  const openHandoff = () => {
     setHandoffDialogVersion((version) => version + 1);
     setHandoffOpen(true);
-  };
-  const openIntegrationsSettings = () => {
-    void navigate({ to: "/settings/browser" });
   };
   const submitHandoff = (input: BotHandoffSubmitInput): Promise<void> => {
     const target = handoffTargets.find((candidate) => candidate.id === input.toBotId);
     if (mainThreadId === null) {
-      return Promise.reject(new Error(gt("The bot main thread is not ready.")));
+      return Promise.reject(new Error(gt("The bot's main thread is not ready.")));
     }
     if (!target) {
-      return Promise.reject(new Error(gt("Choose an active target bot for the handoff.")));
+      return Promise.reject(new Error(gt("Choose an active bot to hand off to.")));
     }
     return commandPromise(
       createHandoff({
@@ -358,14 +410,6 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       });
     });
   };
-  const showActionError = (title: string, error: unknown) => {
-    toastManager.add({ type: "error", title, description: errorMessage(error) });
-  };
-  const updateBotFields = (patch: Record<string, unknown>) =>
-    commandPromise(updateBot({ id: bot.id, ...patch })).catch((error: unknown) => {
-      showActionError(gt("Could not update bot"), error);
-    });
-
   const archiveBot = () => {
     const confirmation = requestConfirmDialog(
       gt(
@@ -383,14 +427,11 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       );
     });
   };
-
-  const botSchedules = botSchedulesForBot(scheduledTasks, bot.id);
-
   const respond = (item: BotInboxItem, response: BotInboxResolutionInput) => {
     setRespondingIds((current) => new Set([...current, item.id]));
     void respondToBotInboxItem({ item, response, respond: respondToInbox, dismiss: dismissInbox })
       .catch((error: unknown) => {
-        showActionError(gt("Could not respond to the inbox item"), error);
+        showActionError(gt("Could not respond"), error);
       })
       .finally(() => {
         setRespondingIds((current) => {
@@ -400,7 +441,6 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
         });
       });
   };
-
   const openBrowserTab = (profileId: BrowserProfile["id"]) => {
     if (mainThreadRef === null) return;
     void openPreviewSession({ openPreview, threadRef: mainThreadRef, profileId }).then((result) => {
@@ -410,63 +450,47 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        toastManager.add({
-          type: "error",
-          title: gt("Unable to open browser"),
-          description: errorMessage(squashAtomCommandFailure(result)),
-        });
+        showActionError(gt("Could not open the browser"), squashAtomCommandFailure(result));
       }
     });
   };
-
+  const recordingTabId = () => {
+    const tabId = previewState.activeTabId ?? recordingTabIdRef.current ?? undefined;
+    return tabId === undefined || tabId.trim().length === 0 ? {} : { tabId };
+  };
   const startShowMeRecording = async () => {
     if (mainThreadId === null) return;
-    const tabId = previewState.activeTabId ?? recordingTabIdRef.current ?? undefined;
     setRecording({ status: "recording" });
     try {
       const result = await unwrapBotCommandResult(
-        startWorkflow({
-          botId: bot.id,
-          threadId: mainThreadId,
-          ...(tabId === undefined || tabId.trim().length === 0 ? {} : { tabId }),
-        }),
+        startWorkflow({ botId: bot.id, threadId: mainThreadId, ...recordingTabId() }),
       );
       recordingTabIdRef.current = result.tabId;
       setRecording(botWorkflowRecordingStarted(result));
     } catch (error) {
       setRecording({ status: "idle" });
-      toastManager.add({
-        type: "error",
-        title: gt("Could not start Show Me recording"),
-        description: errorMessage(error),
-      });
+      showActionError(gt("Could not start recording"), error);
     }
   };
-
   const stopShowMeRecording = async () => {
     if (mainThreadId === null) return;
-    const tabId = previewState.activeTabId ?? recordingTabIdRef.current ?? undefined;
     try {
       const result = await unwrapBotCommandResult(
-        stopWorkflow({
-          botId: bot.id,
-          threadId: mainThreadId,
-          ...(tabId === undefined || tabId.trim().length === 0 ? {} : { tabId }),
-        }),
+        stopWorkflow({ botId: bot.id, threadId: mainThreadId, ...recordingTabId() }),
       );
       recordingTabIdRef.current = null;
       setRecording(botWorkflowRecordingStopped(result));
     } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: gt("Could not stop Show Me recording"),
-        description: errorMessage(error),
-      });
+      showActionError(gt("Could not stop recording"), error);
     }
   };
-
-  const runPlaybook = (playbook: (typeof playbooks)[number]) => {
-    if (environmentId === null) return;
+  const runPlaybook = (playbook: BotPlaybook) => {
+    if (environmentId === null || mainThreadId === null) {
+      showActionError(gt("Could not run playbook"), gt("The bot's main thread is not ready."));
+      return;
+    }
+    // The run shows up in the main thread, so the sheet steps aside for it.
+    setManageOpen(false);
     void runBotPlaybookNow({
       environmentId,
       bot: { ...bot, mainThreadId },
@@ -475,21 +499,16 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       startTurn: startThreadTurn,
       threadRuntimeMode: mainThreadShell?.runtimeMode ?? null,
       threadInteractionMode: mainThreadShell?.interactionMode ?? null,
-      threadModelSelection: mainThreadShell?.modelSelection ?? null,
+      modelSelection: modelSelectionForNewWork() ?? null,
     }).catch((error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: gt("Could not run playbook"),
-        description: errorMessage(error),
-      });
+      showActionError(gt("Could not run playbook"), error);
     });
   };
-
   const createSchedule = (input: BotScheduleCreateInput) => {
-    const modelSelection = bot.preferredModelSelection ?? mainThreadShell?.modelSelection ?? null;
-    if (modelSelection === null) {
+    const modelSelection = modelSelectionForNewWork();
+    if (modelSelection === undefined || modelSelection === null) {
       return Promise.reject(
-        new Error(gt("Choose a preferred model before creating a bot schedule.")),
+        new Error(gt("Choose a model for this bot, or a default model for bots in Settings.")),
       );
     }
     return commandPromise(
@@ -505,205 +524,282 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       ),
     );
   };
-  const toggleSchedule = (id: ScheduledTask["id"], enabled: boolean) => {
-    void commandPromise(toggleScheduledTask({ id, enabled })).catch((error: unknown) => {
-      showActionError(gt("Could not update the schedule"), error);
-    });
+  const runScheduleAction = (
+    action: Promise<AtomCommandResult<unknown, unknown>>,
+    failure: string,
+  ) => {
+    void commandPromise(action).catch((error: unknown) => showActionError(failure, error));
   };
-  const runSchedule = (id: ScheduledTask["id"]) => {
-    void commandPromise(runScheduledTaskNow({ id })).catch((error: unknown) => {
-      showActionError(gt("Could not run the schedule"), error);
-    });
-  };
-  const removeSchedule = (id: ScheduledTask["id"]) => {
-    void commandPromise(deleteScheduledTask({ id })).catch((error: unknown) => {
-      showActionError(gt("Could not delete the schedule"), error);
-    });
-  };
+  const launchBotThread = (projectId: ProjectId, message: string) =>
+    commandPromise(launchThread({ botId: bot.id, projectId, message }));
+  const saveMemoryFile = (input: BotMemoryFileSaveInput) =>
+    // IDENTITY.md is the bot's role; saving it through the bot keeps the two from drifting apart.
+    input.relativePath === "IDENTITY.md"
+      ? commandPromise(updateBot({ id: bot.id, rolePrompt: input.content }))
+      : commandPromise(writeMemoryFile({ botId: bot.id, ...input }));
+  const identityFile = memoryFiles.find((file) => file.relativePath === "IDENTITY.md");
+  const editBot = (input: BotCreateInput | BotUpdateInput) =>
+    "id" in input ? commandPromise(updateBot(input)) : Promise.resolve();
+  // The diff panel and terminal drawer belong to the full thread view, so both lead there.
+  const sideChatPanel: SideChatParentPanel | null =
+    mainThreadRef === null
+      ? null
+      : {
+          hostRef: mainThreadRef,
+          openToolDiff: () => openThread(mainThreadRef.threadId),
+          runShellCommand: () => openThread(mainThreadRef.threadId),
+        };
+
+  // Handlers that leave this long-lived component; see docs/internals/10_web-ui.md.
+  const onRespond = useStableCallback(respond);
+  const onOpenThread = useStableCallback(openThread);
+  const onOpenInboxThread = useStableCallback((item: BotInboxItem) => openThread(item.threadId));
+  const onInboxThreadContext = useStableCallback(inboxThreadContext);
+  const onDismissActivityItem = useStableCallback((item: BotInboxItem) =>
+    respond(item, { status: "dismissed" }),
+  );
+  const onLaunchThread = useStableCallback(launchBotThread);
+  const onCreateSchedule = useStableCallback(createSchedule);
+  const onToggleSchedule = useStableCallback((id: ScheduledTask["id"], enabled: boolean) =>
+    runScheduleAction(toggleScheduledTask({ id, enabled }), gt("Could not update the schedule")),
+  );
+  const onRunSchedule = useStableCallback((id: ScheduledTask["id"]) =>
+    runScheduleAction(runScheduledTaskNow({ id }), gt("Could not run the schedule")),
+  );
+  const onDeleteSchedule = useStableCallback((id: ScheduledTask["id"]) =>
+    runScheduleAction(deleteScheduledTask({ id }), gt("Could not delete the schedule")),
+  );
+  const onOpenBrowserTab = useStableCallback(openBrowserTab);
+  const onOpenEphemeralBrowserTab = useStableCallback(() =>
+    openBrowserTab(INCOGNITO_BROWSER_PROFILE_ID),
+  );
+  const onOpenIntegrationsSettings = useStableCallback(() => {
+    void navigate({ to: "/settings/browser" });
+  });
+  const onRunPlaybook = useStableCallback(runPlaybook);
+  const onSaveMemoryFile = useStableCallback(saveMemoryFile);
+  const onSyncIdentityFromDisk = useStableCallback(() =>
+    identityFile === undefined ? undefined : updateBotFields({ rolePrompt: identityFile.content }),
+  );
+  const onRestoreIdentity = useStableCallback(() =>
+    updateBotFields({ rolePrompt: bot.rolePrompt }),
+  );
+  const onSavePlaybook = useStableCallback((input: BotPlaybookDraftInput) =>
+    commandPromise(savePlaybook({ botId: bot.id, ...input })),
+  );
+  const onStartShowMeRecording = useStableCallback(startShowMeRecording);
+  const onStopShowMeRecording = useStableCallback(stopShowMeRecording);
+  const onSelectBrowserProfile = useStableCallback((profileId: BrowserProfile["id"] | null) =>
+    updateBotFields({ browserProfileId: profileId }),
+  );
+  const onCreateDedicatedBrowserProfile = useStableCallback(() =>
+    createBrowserProfile(bot.name).then((profile) => {
+      if (profile !== null) return updateBotFields({ browserProfileId: profile.id });
+    }),
+  );
+  const onSetConnectedAppGranted = useStableCallback((appId: string, granted: boolean) =>
+    updateBotFields({
+      connectedAppIds: granted
+        ? [...new Set([...bot.connectedAppIds, appId])]
+        : bot.connectedAppIds.filter((id) => id !== appId),
+    }),
+  );
+  const onToggleProject = useStableCallback((projectId: ProjectId, assigned: boolean) =>
+    updateBotFields({
+      assignedProjectIds: assigned
+        ? [...new Set([...bot.assignedProjectIds, projectId])]
+        : bot.assignedProjectIds.filter((id) => id !== projectId),
+    }),
+  );
+  const onAddSkill = useStableCallback((name: string) =>
+    updateBotFields({ skillNames: [...new Set([...bot.skillNames, name])] }),
+  );
+  const onRemoveSkill = useStableCallback((name: string) =>
+    updateBotFields({ skillNames: bot.skillNames.filter((skill) => skill !== name) }),
+  );
+  const onUpdateRuntimeMode = useStableCallback((mode: RuntimeMode | null) =>
+    updateBotFields({ defaultRuntimeMode: mode }),
+  );
+  const onUpdatePreferredModel = useStableCallback((selection: ModelSelection | null) => {
+    void updateBotFields({ preferredModelSelection: selection });
+  });
+  const onRetryManage = useStableCallback(() => {
+    for (const query of manageQueries) query.refresh();
+  });
+  const onEditBot = useStableCallback(editBot);
+  const onCreateEditorBrowserProfile = useStableCallback(createBrowserProfile);
+
+  const pendingCount = actionableInboxItems.length + activityInboxItems.length;
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
       {mainThreadRef === null ? null : <BotPreviewSessionSync threadRef={mainThreadRef} />}
-      <div className="flex h-full min-h-0">
-        <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <WorkspacePageHeader electron={isElectron}>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <BotAvatarBadge avatar={bot.avatar} size="sm" />
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <h1 className="truncate text-sm font-semibold sm:text-base">{bot.name}</h1>
-              <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:inline">
-                @{bot.handle}
-              </span>
-              <BotStatusDot status={bot.activity} />
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                aria-expanded={manageOpen}
-                aria-haspopup="dialog"
-                onClick={() => setManageOpen(true)}
-                size="sm"
-                variant="outline"
-              >
-                <SlidersHorizontal />
-                <T>Manage</T>
-                {manageAttentionCount > 0 ? (
-                  <Badge size="sm" variant={actionableInboxItems.length > 0 ? "warning" : "info"}>
-                    {manageAttentionCount}
-                  </Badge>
-                ) : null}
-              </Button>
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button aria-label={gt("Bot actions")} size="icon-sm" variant="ghost">
-                      <MoreHorizontal />
-                    </Button>
-                  }
-                />
-                <MenuPopup align="end">
-                  <MenuItem disabled={handoffTargets.length === 0} onClick={() => openHandoff()}>
-                    <ArrowRightLeft />
-                    <T>Handoff to another bot…</T>
-                  </MenuItem>
-                  <MenuItem onClick={() => setEditorOpen(true)}>
-                    <Pencil />
-                    <T>Edit bot details…</T>
-                  </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem variant="destructive" onClick={archiveBot}>
-                    <Trash2 />
-                    <T>Archive bot</T>
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            </div>
-          </header>
-
-          <div className="flex min-h-0 flex-1 flex-col">
-            {actionableInboxItems.length > 0 ? (
-              <div className="shrink-0 border-b border-border bg-background px-4 py-3">
-                <BotInboxStrip
-                  items={actionableInboxItems}
-                  onOpenThread={(item) => openThread(item.threadId)}
-                  onRespond={respond}
-                  respondingItemIds={respondingIds}
-                  threadContextByThreadId={inboxThreadContextByThreadId}
-                />
-              </div>
-            ) : null}
-            {mainThreadRef === null || !mainThreadHydrated ? (
-              <div className="flex flex-1 items-center justify-center p-6">
-                <div className="w-full max-w-md space-y-3">
-                  <Skeleton className="h-8 w-2/3" />
-                  <Skeleton className="h-32 w-full" shape="card" />
-                  <p className="text-center text-sm text-muted-foreground">
-                    <T>Preparing this bot’s main thread…</T>
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div data-side-chat-pane className="flex min-h-0 flex-1 flex-col">
-                <BackgroundThreadContext value>
-                  <ComposerHandleContext value={null}>
-                    <ChatView
-                      embedded={{
-                        hostRef: mainThreadRef,
-                        openToolDiff: () => undefined,
-                        runShellCommand: () => undefined,
-                      }}
-                      environmentId={mainThreadRef.environmentId}
-                      key={mainThreadRef.threadId}
-                      routeKind="server"
-                      threadId={mainThreadRef.threadId}
-                    />
-                  </ComposerHandleContext>
-                </BackgroundThreadContext>
-              </div>
-            )}
+            <h1 className="truncate text-sm font-medium">{bot.name}</h1>
+            <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:inline">
+              @{bot.handle}
+            </span>
+            <BotStatusDot status={bot.activity} />
           </div>
-        </main>
+          <div
+            className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
+            data-workspace-titlebar-controls
+          >
+            <Button
+              aria-expanded={manageOpen}
+              aria-haspopup="dialog"
+              onClick={() => setManageOpen(true)}
+              size="xs"
+              variant="outline"
+            >
+              <SlidersHorizontal aria-hidden />
+              <T>Manage</T>
+              {pendingCount > 0 ? (
+                <Badge size="sm" variant={actionableInboxItems.length > 0 ? "warning" : "info"}>
+                  {pendingCount}
+                </Badge>
+              ) : null}
+            </Button>
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button aria-label={gt("Bot actions")} size="icon-xs" variant="ghost">
+                    <MoreHorizontal aria-hidden />
+                  </Button>
+                }
+              />
+              <MenuPopup align="end">
+                <MenuItem disabled={handoffTargets.length === 0} onClick={openHandoff}>
+                  <ArrowRightLeft aria-hidden />
+                  <T>Hand off to another bot…</T>
+                </MenuItem>
+                <MenuItem onClick={() => setEditorOpen(true)}>
+                  <Pencil aria-hidden />
+                  <T>Edit bot…</T>
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem variant="destructive" onClick={archiveBot}>
+                  <Archive aria-hidden />
+                  <T>Archive bot</T>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          </div>
+        </WorkspacePageHeader>
 
-        <Sheet onOpenChange={(open) => setManageOpen(open)} open={manageOpen}>
-          <SheetPopup className="max-w-3xl" side="right">
-            <SheetHeader className="sr-only">
-              <SheetTitle>{gt("Manage {name}", { name: bot.name })}</SheetTitle>
-            </SheetHeader>
-            <BotWorkspaceRightPanel
-              activityItems={activityInboxItems}
-              activityRespondingItemIds={respondingIds}
-              activityThreadContextByThreadId={inboxThreadContextByThreadId}
-              bot={bot}
-              browserProfiles={browserProfiles}
-              connectedApps={connectedApps}
-              handoffs={handoffs}
-              loading={managedThreadsQuery.isPending}
-              managedThreads={managedThreads}
-              memoryFiles={memoryFiles}
-              modelOptions={preferredModelOptions}
-              onCreateDedicatedBrowserProfile={() =>
-                createBrowserProfile(bot.name).then((profile) => {
-                  if (profile !== null) return updateBotFields({ browserProfileId: profile.id });
-                })
-              }
-              onLaunchThread={(projectId: ProjectId, message: string) => {
-                void commandPromise(launchThread({ botId: bot.id, projectId, message })).catch(
-                  (error: unknown) => showActionError(gt("Could not launch bot thread"), error),
-                );
-              }}
-              onCreateSchedule={createSchedule}
-              onDismissActivityItem={(item) => respond(item, { status: "dismissed" })}
-              onDeleteSchedule={removeSchedule}
-              onOpenBrowserTab={openBrowserTab}
-              onOpenEphemeralBrowserTab={() => openBrowserTab(INCOGNITO_BROWSER_PROFILE_ID)}
-              onOpenIntegrationsSettings={openIntegrationsSettings}
-              onOpenThread={openThread}
-              onRunPlaybook={runPlaybook}
-              onRunSchedule={runSchedule}
-              onSaveMemoryFile={(input) =>
-                commandPromise(writeMemoryFile({ botId: bot.id, ...input }))
-              }
-              onSavePlaybook={(input) => commandPromise(savePlaybook({ botId: bot.id, ...input }))}
-              onStartShowMeRecording={startShowMeRecording}
-              onStopShowMeRecording={stopShowMeRecording}
-              onToggleSchedule={toggleSchedule}
-              onSelectBrowserProfile={(profileId: BrowserProfile["id"]) =>
-                updateBotFields({ browserProfileId: profileId })
-              }
-              onSetConnectedAppGranted={(appId, granted) =>
-                updateBotFields({
-                  connectedAppIds: granted
-                    ? [...new Set([...bot.connectedAppIds, appId])]
-                    : bot.connectedAppIds.filter((id) => id !== appId),
-                })
-              }
-              onToggleProject={(projectId, assigned) =>
-                updateBotFields({
-                  assignedProjectIds: assigned
-                    ? [...new Set([...bot.assignedProjectIds, projectId])]
-                    : bot.assignedProjectIds.filter((id) => id !== projectId),
-                })
-              }
-              onUpdatePreferredModel={(selection) =>
-                updateBotFields({ preferredModelSelection: selection })
-              }
-              preferredModelPicker={
-                <BotPreferredModelPicker
-                  value={bot.preferredModelSelection}
-                  onChange={(selection) =>
-                    void updateBotFields({ preferredModelSelection: selection })
-                  }
-                />
-              }
-              onUpdateRuntimeMode={(mode) => updateBotFields({ defaultRuntimeMode: mode })}
-              playbooks={playbooks}
-              projects={workspaceProjects}
-              recording={recording}
-              schedules={botSchedules}
+        {actionableInboxItems.length > 0 ? (
+          <div className="shrink-0 border-b border-border bg-background px-4 py-3">
+            <BotInboxStrip
+              items={actionableInboxItems}
+              onOpenThread={onOpenInboxThread}
+              onRespond={onRespond}
+              respondingItemIds={respondingIds}
+              threadContextByThreadId={onInboxThreadContext}
             />
-          </SheetPopup>
-        </Sheet>
+          </div>
+        ) : null}
+        {mainThreadError !== null ? (
+          <Empty className="flex-1">
+            <EmptyHeader>
+              <EmptyTitle>
+                <T>Could not open this bot's chat</T>
+              </EmptyTitle>
+              <EmptyDescription>{mainThreadError}</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button onClick={() => setMainThreadError(null)} size="sm" variant="outline">
+                <T>Try again</T>
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : mainThreadRef === null || sideChatPanel === null || !mainThreadHydrated ? (
+          <BotWorkspaceSkeleton label={<T>Opening this bot's chat…</T>} />
+        ) : (
+          <div data-side-chat-pane className="flex min-h-0 flex-1 flex-col">
+            <BackgroundThreadContext value>
+              <ComposerHandleContext value={null}>
+                <ChatView
+                  embedded={sideChatPanel}
+                  environmentId={mainThreadRef.environmentId}
+                  key={mainThreadRef.threadId}
+                  routeKind="server"
+                  threadId={mainThreadRef.threadId}
+                />
+              </ComposerHandleContext>
+            </BackgroundThreadContext>
+          </div>
+        )}
       </div>
+
+      <Sheet onOpenChange={setManageOpen} open={manageOpen}>
+        <SheetPopup className="max-w-3xl" side="right">
+          <SheetHeader className="sr-only">
+            <SheetTitle>{gt("Manage {name}", { name: bot.name })}</SheetTitle>
+          </SheetHeader>
+          <BotWorkspaceRightPanel
+            activeTab={manageTab}
+            activityItems={activityInboxItems}
+            activityRespondingItemIds={respondingIds}
+            activityThreadContextByThreadId={onInboxThreadContext}
+            bot={bot}
+            browserProfiles={browserProfiles}
+            connectedApps={connectedApps}
+            handoffs={handoffs}
+            launchProjects={launchProjects}
+            loadFailed={manageLoadFailed}
+            loading={{
+              threads: firstLoad(managedThreadsQuery) || firstLoad(handoffsQuery),
+              memory: firstLoad(memoryQuery),
+              playbooks: firstLoad(playbooksQuery),
+              schedules: firstLoad(scheduledTasksQuery),
+              ecosystem: firstLoad(connectedAppsQuery),
+            }}
+            managedThreads={managedThreads}
+            memoryFiles={memoryFiles}
+            onActiveTabChange={setManageTab}
+            onAddSkill={onAddSkill}
+            onCreateDedicatedBrowserProfile={onCreateDedicatedBrowserProfile}
+            onCreateSchedule={onCreateSchedule}
+            onDeleteSchedule={onDeleteSchedule}
+            onDismissActivityItem={onDismissActivityItem}
+            onLaunchThread={onLaunchThread}
+            onOpenBrowserTab={onOpenBrowserTab}
+            onOpenEphemeralBrowserTab={onOpenEphemeralBrowserTab}
+            onOpenIntegrationsSettings={onOpenIntegrationsSettings}
+            onOpenThread={onOpenThread}
+            onRemoveSkill={onRemoveSkill}
+            onRestoreIdentity={onRestoreIdentity}
+            onRetryLoad={onRetryManage}
+            onRunPlaybook={onRunPlaybook}
+            onRunSchedule={onRunSchedule}
+            onSaveMemoryFile={onSaveMemoryFile}
+            onSavePlaybook={onSavePlaybook}
+            onSelectBrowserProfile={onSelectBrowserProfile}
+            onSetConnectedAppGranted={onSetConnectedAppGranted}
+            onStartShowMeRecording={onStartShowMeRecording}
+            onStopShowMeRecording={onStopShowMeRecording}
+            onSyncIdentityFromDisk={onSyncIdentityFromDisk}
+            onToggleProject={onToggleProject}
+            onToggleSchedule={onToggleSchedule}
+            onUpdateRuntimeMode={onUpdateRuntimeMode}
+            playbooks={playbooks}
+            preferredModelPicker={
+              <BotPreferredModelPicker
+                value={bot.preferredModelSelection}
+                onChange={onUpdatePreferredModel}
+              />
+            }
+            projects={workspaceProjects}
+            recording={recording}
+            schedules={botSchedules}
+          />
+        </SheetPopup>
+      </Sheet>
       <BotHandoffDialog
-        initialTargetBotId={handoffInitialTargetId}
+        initialTargetBotId={null}
         key={handoffDialogVersion}
         onClose={() => setHandoffOpen(false)}
         onSubmit={submitHandoff}
@@ -714,21 +810,12 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       />
       <BotEditorDialog
         browserProfiles={browserProfiles}
-        connectedApps={connectedApps.map((app) => ({
-          id: app.id,
-          name: app.name,
-          description: app.description,
-          status: app.status,
-        }))}
+        connectedApps={connectedApps}
         initialBot={bot}
         mode="edit"
         onClose={() => setEditorOpen(false)}
-        onSubmit={(input) => {
-          if (!("id" in input)) return;
-          void commandPromise(updateBot(input)).catch((error: unknown) => {
-            showActionError(gt("Could not update bot"), error);
-          });
-        }}
+        onCreateBrowserProfile={onCreateEditorBrowserProfile}
+        onSubmit={onEditBot}
         open={editorOpen}
         projects={workspaceProjects}
       />
