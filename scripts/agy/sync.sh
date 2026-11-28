@@ -2,6 +2,8 @@
 # The agy sync's stages (see docs/agy-fork.md), shared by its workflow, its repair agent
 # and a maintainer syncing by hand.
 #   bash scripts/agy/sync.sh merge <upstream-ref>   merge; leaves unresolved conflicts in place
+#   bash scripts/agy/sync.sh merge-r3 <r3-ref>      merge R3 Code the same way (after upstream)
+#   bash scripts/agy/sync.sh accept <head> <model>  commit a repair agent's work (the workflow's)
 #   bash scripts/agy/sync.sh regen                  regenerate i18n catalogs and commit them
 #   bash scripts/agy/sync.sh check [all|hooks|brand|typecheck|tests]
 # Logs go to $LOG_DIR. When a check fails, `check all` still runs the rest, then writes
@@ -44,6 +46,78 @@ merge() {
     return 1
   fi
   git commit --no-edit
+}
+
+# R3 Code (rohit3a/t3code feat/bots-v1) is T3 Code plus Bots. It is merged after upstream, and
+# never changes the fork's own CI or sync tooling: those paths keep agy's side.
+R3_KEEP_OURS=(.github scripts/agy)
+
+merge_r3() {
+  local ref="$1" lock_resolved=false conflicts remaining=()
+  if git merge-base --is-ancestor "$ref" HEAD; then
+    echo "agy already has R3 Code $ref."
+    echo "lock_resolved=false"
+    return 0
+  fi
+  git merge --no-commit --no-ff "$ref"
+  if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    echo "The R3 Code merge did not start."
+    return 1
+  fi
+  git restore --source=HEAD --staged --worktree -- "${R3_KEEP_OURS[@]}"
+  mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
+  for file in "${conflicts[@]}"; do
+    case "$file" in
+      # Upstream's catalogs and the lockfile are regenerated after; agy has the newer upstream.
+      pnpm-lock.yaml | apps/web/src/i18n/translations/* | apps/mobile/src/i18n/translations/* | \
+        apps/desktop/src/i18n/translations/*)
+        echo "Taking agy for $file"
+        if [[ "$file" == pnpm-lock.yaml ]]; then lock_resolved=true; fi
+        git checkout --ours -- "$file" || git rm -f -- "$file"
+        git add -- "$file" 2>/dev/null || true
+        ;;
+      # R3's own translation overlay; the generator reconciles it with the source.
+      apps/web/src/r3/i18n/*)
+        echo "Taking R3 Code for $file"
+        git checkout --theirs -- "$file" || git rm -f -- "$file"
+        git add -- "$file" 2>/dev/null || true
+        ;;
+      *) remaining+=("$file") ;;
+    esac
+  done
+  echo "lock_resolved=$lock_resolved"
+  if (( ${#remaining[@]} > 0 )); then
+    echo "Unresolved merge conflicts:"
+    printf '  %s\n' "${remaining[@]}"
+    return 1
+  fi
+  git commit -m "Merge R3 Code ($ref) into agy"
+}
+
+# Commits a repair agent's work: refuses a moved HEAD, unresolved conflicts or markers.
+accept() {
+  local start="$1" model="$2" unmerged markers
+  if [[ "$(git rev-parse HEAD)" != "$start" ]]; then
+    echo "The agent moved HEAD; refusing its work."
+    return 1
+  fi
+  unmerged="$(git diff --name-only --diff-filter=U)"
+  if [[ -n "$unmerged" ]]; then
+    printf 'Unresolved conflicts remain:\n%s\n' "$unmerged"
+    return 1
+  fi
+  git add -A
+  markers="$(git diff --cached --check 2>&1 | grep 'leftover conflict marker' || true)"
+  if [[ -n "$markers" ]]; then
+    printf 'Conflict markers left:\n%s\n' "$markers"
+    return 1
+  fi
+  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    git commit --no-edit
+  elif ! git diff --cached --quiet; then
+    git commit -m "fix(agy): repair the fork after the upstream and R3 Code sync" \
+      -m "Automated by the agy sync with $model."
+  fi
 }
 
 regen() {
@@ -138,12 +212,14 @@ check() {
 }
 
 usage() {
-  echo "Usage: bash scripts/agy/sync.sh merge <upstream-ref> | regen | check [all|hooks|brand|typecheck|tests]" >&2
+  echo "Usage: bash scripts/agy/sync.sh merge <upstream-ref> | merge-r3 <r3-ref> | regen | check [all|hooks|brand|typecheck|tests]" >&2
   exit 2
 }
 
 case "${1:-}" in
   merge) [[ -n "${2:-}" ]] || usage; merge "$2" ;;
+  merge-r3) [[ -n "${2:-}" ]] || usage; merge_r3 "$2" ;;
+  accept) [[ -n "${3:-}" ]] || usage; accept "$2" "$3" ;;
   regen) regen ;;
   check) check "${2:-all}" ;;
   *) usage ;;
