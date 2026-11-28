@@ -15,7 +15,7 @@ R3 Code is another T3 Code fork that adds Bots (Hatch, playbooks and routines, m
 
 R3's own identity (name, icons, `~/.r3-code`, port 3774, its local updater) only turns on with the `r3` app flavor. Swarmcode builds the standard flavor and rebrands it, so Bots run under Swarmcode's name, icons, data folder and updater. R3's strings keep their translations in `apps/web/src/r3/i18n`, merged over the web catalogs at runtime; `apply-brand.ts` reads that overlay too when it carries translations to rebranded keys.
 
-An R3 merge never changes `.github` or `scripts/agy` (`sync.sh merge-r3` keeps agy's side), so R3's CI and repo docs never reach this repository. If R3 cannot be fetched, the sync goes on with upstream alone. The source can be changed with the repository variables `AGY_R3_URL` and `AGY_R3_BRANCH`.
+An R3 merge never changes `.github`, `scripts/agy` or `AGENTS.md` (`sync.sh merge-r3` keeps agy's side), so R3's CI, repo templates and its agent note to open pull requests on R3 never reach this repository. If R3 cannot be fetched, the sync goes on with upstream alone. The source can be changed with the repository variables `AGY_R3_URL` and `AGY_R3_BRANCH`.
 
 ## Native-first rule
 

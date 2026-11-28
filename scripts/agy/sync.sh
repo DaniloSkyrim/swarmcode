@@ -49,8 +49,8 @@ merge() {
 }
 
 # R3 Code (rohit3a/t3code feat/bots-v1) is T3 Code plus Bots. It is merged after upstream, and
-# never changes the fork's own CI or sync tooling: those paths keep agy's side.
-R3_KEEP_OURS=(.github scripts/agy)
+# never changes the fork's CI, sync tooling or agent instructions (R3's send PRs to R3): those keep agy's side.
+R3_KEEP_OURS=(.github scripts/agy AGENTS.md)
 
 merge_r3() {
   local ref="$1" lock_resolved=false conflicts remaining=()
