@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { r3ReleaseFeed, readR3ReleaseFeed } from "@t3tools/shared/r3ReleaseFeed";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -77,6 +78,7 @@ describe("R3 release plan", () => {
             repo: "r3-code-releases",
             channel: plan.channel,
             releaseType: plan.prerelease ? "prerelease" : "release",
+            updaterCacheDirName: "r3code-updater",
           },
         ]);
         assert.include(config.mac, { forceCodeSigning: true, notarize: true });
@@ -230,3 +232,14 @@ it("stages the nightly installer artwork for R3 nightly releases", () => {
   assert.strictEqual(resolveDesktopUpdateChannel("0.1.14-nightly.20261127.5359"), "nightly");
   assert.strictEqual(resolveDesktopUpdateChannel("0.1.14-nightly.20261127.5359.r3.0"), "latest");
 });
+
+it.effect("keeps R3's update downloads out of T3 Code's updater cache", () =>
+  Effect.gen(function* () {
+    assert.strictEqual(r3ReleaseFeed("nightly").updaterCacheDirName, "r3code-updater");
+    const feed = (cache: string) =>
+      `owner: rohit3a\nrepo: r3-code-releases\nprovider: github\nchannel: nightly\nreleaseType: prerelease\nupdaterCacheDirName: ${cache}\n`;
+    assert.isTrue(yield* readR3ReleaseFeed(feed("r3code-updater")));
+    // The first signed build shipped with T3 Code's cache; it must not download updates.
+    assert.isFalse(yield* readR3ReleaseFeed(feed("t3code-updater")));
+  }),
+);
