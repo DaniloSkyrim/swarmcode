@@ -24,6 +24,9 @@ import {
 } from "./r3-update/io.ts";
 import { R3_APP } from "./r3-update/model.ts";
 import {
+  r3FixReleasePlaybook,
+  r3FixReleasePlaybookSlug,
+  r3FixReleasePlaybookTitle,
   upstreamSyncIdentity,
   upstreamSyncPlaybook,
   upstreamSyncPlaybookSlug,
@@ -47,7 +50,9 @@ const sha256 = async (text: string) => {
   const bytes = new TextEncoder().encode(text);
   return Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
 };
-const playbookContent = `---\ntitle: ${formatJson(upstreamSyncPlaybookTitle)}\ndescription: null\n---\n\n${upstreamSyncPlaybook}\n`;
+const playbookContent = (title: string, body: string) =>
+  `---\ntitle: ${formatJson(title)}\ndescription: null\n---\n\n${body}\n`;
+const fixPlaybookFile = `${r3FixReleasePlaybookSlug}.md`;
 
 export const planBotMigration = (input: {
   readonly files: ReadonlyArray<{ readonly name: string; readonly text: string }>;
@@ -60,13 +65,17 @@ export const planBotMigration = (input: {
         text.includes(`title: "${upstreamSyncPlaybookTitle}"`)),
   );
   return {
-    playbooks:
-      prior.length === 0 ? [`${upstreamSyncPlaybookSlug}.md`] : prior.map(({ name }) => name),
+    playbooks: [
+      ...(prior.length === 0 ? [`${upstreamSyncPlaybookSlug}.md`] : prior.map(({ name }) => name)),
+      fixPlaybookFile,
+    ],
     schedules: input.schedules
       .filter(
         ({ prompt }) =>
-          !prompt.includes("scripts/r3-update.ts") &&
+          prompt.trim() !== upstreamSyncPlaybook.trim() &&
           (legacyUpdater.test(prompt) ||
+            (prompt.includes("scripts/r3-update.ts --dry-run") &&
+              prompt.includes("ready to install")) ||
             prior.some(({ text }) => text.trim().endsWith(prompt.trim()))),
       )
       .map(({ id }) => id),
@@ -200,7 +209,15 @@ const migration = Command.make(
         const plan = planBotMigration({ files, schedules });
         for (const [file, contents] of [
           [path.join(memory, "IDENTITY.md"), upstreamSyncIdentity] as const,
-          ...plan.playbooks.map((name) => [path.join(playbooks, name), playbookContent] as const),
+          ...plan.playbooks.map(
+            (name) =>
+              [
+                path.join(playbooks, name),
+                name === fixPlaybookFile
+                  ? playbookContent(r3FixReleasePlaybookTitle, r3FixReleasePlaybook)
+                  : playbookContent(upstreamSyncPlaybookTitle, upstreamSyncPlaybook),
+              ] as const,
+          ),
         ]) {
           if (yield* fs.exists(file)) {
             if ((yield* fs.realPath(file)) !== file) return yield* failure("verify bot file", file);

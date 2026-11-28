@@ -24,6 +24,7 @@ import {
   writeJson,
   type UpdatePaths,
 } from "./io.ts";
+import { planR3Release } from "../r3-release/model.ts";
 import { migrationIds, planBuild, R3_DIST_DIR } from "./model.ts";
 import type { Bundle } from "./macos.ts";
 
@@ -72,6 +73,7 @@ export const findRelease = Effect.fn("r3Update.findRelease")(function* (input: {
   readonly channel: "nightly" | "stable";
   readonly tag: string | undefined;
   readonly installed?: Bundle | undefined;
+  readonly exactChannel?: boolean;
 }) {
   const { root } = input;
   yield* git(
@@ -82,12 +84,23 @@ export const findRelease = Effect.fn("r3Update.findRelease")(function* (input: {
     "+refs/heads/main:refs/remotes/upstream/main",
     `+refs/tags/v*:${tagPrefix}v*`,
   );
-  const latest = input.tag ?? selectLatestReleaseTag(yield* listTags(root), input.channel);
+  const tags = yield* listTags(root);
+  const latest =
+    input.tag ??
+    selectLatestReleaseTag(
+      input.exactChannel
+        ? tags.filter((tag) => parseReleaseTag(tag)?.kind === input.channel)
+        : tags,
+      input.channel,
+    );
   if (!latest || !parseReleaseTag(latest))
     return yield* failure("select official upstream release", latest ?? "no matching tag");
   const ref = `${tagPrefix}${latest}`;
   const target = yield* git(root, "rev-parse", "--verify", `${ref}^{commit}`);
-  const installedTag = input.installed && parseReleaseTag(`v${input.installed.version}`)?.tag;
+  const installedVersion = input.installed && `v${input.installed.version}`;
+  const installedTag =
+    installedVersion &&
+    (planR3Release(installedVersion)?.upstreamTag ?? parseReleaseTag(installedVersion)?.tag);
   const merged = selectLatestReleaseTag(yield* listTags(root, "HEAD"), "nightly");
   const fromTag = installedTag ?? merged;
   const current = fromTag !== undefined && compareReleaseTags(latest, fromTag) <= 0;
@@ -143,6 +156,7 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
   readonly pnpm: string;
   readonly skipBuild: string | undefined;
   readonly signingIdentity?: string | undefined;
+  readonly forRelease?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -154,7 +168,7 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
   const branch = `sync/${release.tag}`;
   const worktree = path.join(input.paths.worktrees, release.tag);
   const headAtStart = yield* git(root, "rev-parse", "HEAD");
-  const botsHead = yield* validRef(root, "refs/heads/feat/bots-v1");
+  const botsHead = input.forRelease ? undefined : yield* validRef(root, "refs/heads/feat/bots-v1");
   let base = botsHead && (yield* isAncestor(root, headAtStart, botsHead)) ? botsHead : headAtStart;
   const installed = input.release.installedCommit;
   if (installed && (yield* isAncestor(root, base, installed))) {
@@ -219,6 +233,15 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
   }
 
   const head = yield* git(worktree, "rev-parse", "HEAD");
+  if (input.forRelease) {
+    const merged = selectLatestReleaseTag(yield* listTags(worktree, head), "nightly");
+    if (merged && compareReleaseTags(merged, release.tag) > 0) {
+      return yield* failure(
+        "verify upstream release base",
+        `${worktree} already contains newer upstream tag ${merged}`,
+      );
+    }
+  }
   const targetMigrations = yield* git(worktree, "show", `${head}:${migrations}`);
   if (migrationIds(targetMigrations).length === 0)
     return yield* failure("read statev2 migrations", head);

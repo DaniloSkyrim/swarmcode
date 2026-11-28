@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { findR3SigningIdentity } from "./build-desktop-artifact.ts";
 import { planBotMigration } from "./r3-migrate-upstream-sync.ts";
+import { upstreamSyncPlaybook } from "./r3-update/upstreamSyncBot.ts";
 import {
   forkMigrations,
   isAppSource,
@@ -336,11 +337,16 @@ describe("R3 compatibility checks", () => {
         files,
         schedules: [
           { id: "old", prompt: "Run sync:upstream" },
-          { id: "new", prompt: "Run scripts/r3-update.ts" },
+          {
+            id: "previous",
+            prompt: "Run scripts/r3-update.ts --dry-run and report ready to install",
+          },
+          { id: "new", prompt: upstreamSyncPlaybook },
+          { id: "custom", prompt: "Run scripts/r3-update.ts" },
           { id: "unrelated", prompt: "Check the build" },
         ],
       }),
-      { playbooks: ["existing.md"], schedules: ["old"] },
+      { playbooks: ["existing.md", "release-an-r3-code-fix.md"], schedules: ["old", "previous"] },
     );
   });
 });
@@ -420,6 +426,51 @@ it.effect("leaves a conflicting merge in its sync worktree and safely reports it
       assert.strictEqual(yield* git(root, "status", "--porcelain"), "");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "refuses to prepare an older release tag from a checkout containing a newer upstream tag",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const root = path.join(dir, "checkout");
+        yield* fs.makeDirectory(root);
+        yield* git(root, "init", "-b", "fork");
+        yield* git(root, "config", "user.name", "R3 updater test");
+        yield* git(root, "config", "user.email", "updater@example.test");
+        yield* git(root, "config", "commit.gpgsign", "false");
+        yield* git(root, "commit", "--allow-empty", "-qm", "upstream base");
+        const target = yield* git(root, "rev-parse", "HEAD");
+        yield* git(root, "commit", "--allow-empty", "-qm", "newer upstream");
+        yield* git(root, "update-ref", "refs/r3-update/upstream/tags/v1.0.1", "HEAD");
+        const paths = yield* Effect.provideService(updatePaths, HostProcess.HomeDirectory, dir);
+        const error = yield* prepare({
+          root,
+          paths,
+          report: () => Effect.void,
+          pnpm: "unexpected-pnpm",
+          skipBuild: undefined,
+          forRelease: true,
+          release: {
+            current: true,
+            target,
+            from: target,
+            installedCommit: undefined,
+            release: {
+              tag: "v1.0.0",
+              name: "Test release",
+              highlights: [],
+              changes: 1,
+              url: "https://example.com",
+            },
+          },
+        }).pipe(Effect.flip);
+        assert.include(String(error), "already contains newer upstream tag v1.0.1");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 describe("leftover cleanup", () => {
