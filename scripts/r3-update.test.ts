@@ -20,6 +20,7 @@ import {
   guardPath,
   holdLock,
   readJson,
+  run,
   withDatabase,
   updatePaths,
   writeJson,
@@ -139,6 +140,19 @@ describe("R3 updater planning", () => {
 });
 
 describe("R3 updater storage", () => {
+  it.effect("keeps PATH when a gate adds environment, and drops it only when isolated", () =>
+    Effect.gen(function* () {
+      const extended = yield* run("/usr/bin/env", [], { env: { R3_GATE_PROBE: "1" } });
+      assert.include(extended.stdout, "R3_GATE_PROBE=1");
+      assert.match(extended.stdout, /^PATH=/m);
+      const isolated = yield* run("/usr/bin/env", [], {
+        env: { R3_GATE_PROBE: "1" },
+        isolated: true,
+      });
+      assert.notMatch(isolated.stdout, /^PATH=/m);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("publishes and decodes status atomically without following a redirected file", () =>
     Effect.scoped(
       Effect.gen(function* () {

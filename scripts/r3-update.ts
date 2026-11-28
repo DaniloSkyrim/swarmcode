@@ -217,7 +217,7 @@ const cli = Command.make("r3-update", options, (opts) =>
             paths,
             release: found,
             report,
-            pnpm: config?.pnpm ?? "pnpm",
+            pnpm: config?.pnpm ?? (yield* command("/usr/bin/which", ["pnpm"])),
             skipBuild,
             signingIdentity,
           });

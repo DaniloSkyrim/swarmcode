@@ -41,7 +41,8 @@ export const start = (command: string, args: ReadonlyArray<string>, options: Pro
       ChildProcess.make(command, args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.env === undefined ? {} : { env: options.env }),
-        ...(options.isolated ? { extendEnv: false } : {}),
+        // A supplied env replaces the inherited one unless extended, which drops PATH.
+        extendEnv: !options.isolated,
         stdin: "ignore",
         ...(options.inherit ? { stdout: "inherit", stderr: "inherit" } : {}),
       }),
