@@ -13,10 +13,12 @@ export const R3_WINDOWS_PRODUCT_NAME = "R3 Code";
 export const R3_WINDOWS_BACKEND_PORT = 3774;
 
 /**
- * R3's additions to the Windows build config: its own install folder and NSIS GUID, and no
- * differential-update blockmap, since the preview never updates itself.
+ * R3's own install folder and NSIS GUID, and no differential-update blockmap, since the preview
+ * never updates itself. No server compile cache either: upstream cross-builds Windows, so its
+ * installers never carry one, and a Windows host's ~37 cache files break the 80-file payload limit.
  */
 export const r3WindowsBuildConfig = (nsis: unknown) => ({
+  afterPack: null,
   extraMetadata: { name: R3_WINDOWS_PACKAGE_NAME },
   nsis: {
     ...(typeof nsis === "object" && nsis !== null ? nsis : {}),

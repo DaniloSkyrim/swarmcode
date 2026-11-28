@@ -58,12 +58,14 @@ describe("R3 Windows installer identity", () => {
         differentialPackage: false,
       });
       assert.isNull(r3.publish);
+      assert.isNull(r3.afterPack);
       assert.notInclude(JSON.stringify(r3), "t3code://");
 
       const official = yield* windowsConfig("standard", "1.2.3");
       assert.equal(official.appId, "com.t3tools.t3code");
       assert.isUndefined(official.extraMetadata);
       assert.notProperty(official.nsis as object, "guid");
+      assert.match(String(official.afterPack), /prepare-server-compile-cache\.cjs$/);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
