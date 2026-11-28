@@ -2,6 +2,7 @@ import type {
   BotAvatar,
   BotCreateInput,
   BotRecord,
+  BotTemplate,
   BotUpdateInput,
   BrowserProfile,
   ModelSelection,
@@ -60,6 +61,7 @@ export interface BotEditorDialogProps {
 
 const DEFAULT_BROWSER_PROFILE_VALUE = "__bot_default_browser_profile";
 const CUSTOM_PRESET_KEY = "custom";
+const HATCH_NAME = "Hatch";
 
 const PERSONA_PRESETS = [
   {
@@ -194,6 +196,8 @@ function BotEditorBody({
 }: Omit<BotEditorDialogProps, "open">) {
   const gt = useGT();
   const m = useMessages();
+  const [template, setTemplate] = useState<BotTemplate | null>(null);
+  const [canCreateBots, setCanCreateBots] = useState(initialBot?.canCreateBots ?? false);
   const [name, setName] = useState(initialBot?.name ?? "");
   const [handle, setHandle] = useState(initialBot?.handle ?? "");
   const [handleTouched, setHandleTouched] = useState(mode === "edit");
@@ -228,6 +232,20 @@ function BotEditorBody({
   const avatar: BotAvatar = { kind: avatarKind, value: avatarValue, color: avatarColor };
   const selectedPreset =
     PERSONA_PRESETS.find((preset) => preset.prompt === rolePrompt)?.key ?? CUSTOM_PRESET_KEY;
+
+  const chooseTemplate = (value: string | null) => {
+    const hatch = value === "hatch";
+    setTemplate(hatch ? "hatch" : null);
+    setName(hatch ? HATCH_NAME : "");
+    setHandle(hatch ? "hatch" : "");
+    setHandleTouched(false);
+    setTitle(hatch ? gt("Bot designer") : "");
+    setDescription(hatch ? gt("Designs bots and reviews the fleet for friction and waste.") : "");
+    setAvatarKind(hatch ? "icon" : "monogram");
+    setAvatarValue(hatch ? "flask-conical" : botMonogram(""));
+    setAvatarColor(hatch ? "success" : "accent");
+    setAvatarValueTouched(false);
+  };
 
   const updateName = (nextName: string) => {
     setName(nextName);
@@ -269,10 +287,12 @@ function BotEditorBody({
         id: initialBot.id,
         title: title.trim() || null,
         description: description.trim() || null,
+        ...(canCreateBots === (initialBot.canCreateBots ?? false) ? {} : { canCreateBots }),
       });
     } else {
       onSubmit({
         ...shared,
+        ...(template === null ? {} : { template }),
         ...(title.trim() ? { title: title.trim() } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
       });
@@ -290,6 +310,20 @@ function BotEditorBody({
       </DialogHeader>
       <DialogPanel>
         <div className="space-y-5">
+          {mode === "create" ? (
+            <div className="space-y-2">
+              <FieldLabel htmlFor="bot-template">{gt("New bot from template")}</FieldLabel>
+              <Select value={template ?? "custom"} onValueChange={chooseTemplate}>
+                <SelectTrigger id="bot-template">
+                  <SelectValue>{template === "hatch" ? HATCH_NAME : gt("Custom bot")}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="custom">{gt("Custom bot")}</SelectItem>
+                  <SelectItem value="hatch">{HATCH_NAME}</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
           <section className="space-y-4">
             <SectionHeading
               title={gt("Identity")}
@@ -302,6 +336,7 @@ function BotEditorBody({
                   id="bot-name"
                   value={name}
                   autoComplete="off"
+                  readOnly={template !== null}
                   onChange={(event) => updateName(event.currentTarget.value)}
                 />
               </div>
@@ -311,6 +346,7 @@ function BotEditorBody({
                   id="bot-handle"
                   value={handle}
                   autoComplete="off"
+                  readOnly={template !== null}
                   aria-describedby="bot-handle-hint"
                   onChange={(event) => {
                     setHandleTouched(true);
@@ -466,25 +502,36 @@ function BotEditorBody({
                 "The durable IDENTITY.md instructions every managed thread inherits.",
               )}
             />
-            <div className="flex flex-wrap gap-2">
-              {PERSONA_PRESETS.map((preset) => (
-                <Button
-                  key={preset.key}
-                  type="button"
-                  size="xs"
-                  variant={selectedPreset === preset.key ? "default" : "outline"}
-                  onClick={() => setRolePrompt(preset.prompt)}
-                >
-                  {m(preset.label)}
-                </Button>
-              ))}
-            </div>
-            <Textarea
-              value={rolePrompt}
-              rows={7}
-              aria-label={gt("Standing persona")}
-              onChange={(event) => setRolePrompt(event.currentTarget.value)}
-            />
+            {template === "hatch" ? (
+              <p className="text-sm text-muted-foreground">
+                <T>
+                  Hatch can create bots and comes with two fleet healthchecks that propose changes.
+                  Hatch sets them up in its first conversation.
+                </T>
+              </p>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {PERSONA_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.key}
+                      type="button"
+                      size="xs"
+                      variant={selectedPreset === preset.key ? "default" : "outline"}
+                      onClick={() => setRolePrompt(preset.prompt)}
+                    >
+                      {m(preset.label)}
+                    </Button>
+                  ))}
+                </div>
+                <Textarea
+                  value={rolePrompt}
+                  rows={7}
+                  aria-label={gt("Standing persona")}
+                  onChange={(event) => setRolePrompt(event.currentTarget.value)}
+                />
+              </>
+            )}
           </section>
 
           <section className="space-y-4">
@@ -492,6 +539,19 @@ function BotEditorBody({
               title={gt("Ecosystem")}
               description={gt("Choose the projects, model, browser, and apps this bot can use.")}
             />
+            {mode === "edit" ? (
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox checked={canCreateBots} onCheckedChange={setCanCreateBots} />
+                <span>
+                  <span className="block font-medium">
+                    <T>Can create bots</T>
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    <T>Allow this bot to create bots and update the bots it created.</T>
+                  </span>
+                </span>
+              </label>
+            ) : null}
             <div className="space-y-2">
               <h4 className="text-sm font-medium">
                 <T>Assigned projects</T>

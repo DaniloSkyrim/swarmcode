@@ -299,6 +299,18 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
             <p className="mt-0.5 truncate text-sm text-muted-foreground">
               {props.bot.title ?? `@${props.bot.handle}`}
             </p>
+            {props.bot.provenance ? (
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {props.bot.provenance.kind === "user"
+                  ? gt("Created in the Bots workspace")
+                  : gt("Created by {source}", {
+                      source:
+                        props.bot.provenance.kind === "bot"
+                          ? `@${props.bot.provenance.handle}`
+                          : props.bot.provenance.threadTitle,
+                    })}
+              </p>
+            ) : null}
           </div>
         </div>
       </header>
