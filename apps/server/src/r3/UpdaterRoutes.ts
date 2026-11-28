@@ -10,6 +10,7 @@ import {
   launchR3UpdaterLinuxArgs,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isR3UpdatePlatform } from "@t3tools/shared/r3ReleaseFeed";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -39,7 +40,7 @@ const getContext = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const ip = deriveAuthClientMetadata({ request }).ipAddress;
   const enabled =
-    (yield* HostProcess.Platform) === "darwin" &&
+    isR3UpdatePlatform(yield* HostProcess.Platform) &&
     isR3Desktop(env.T3CODE_APP_FLAVOR) &&
     state.stateDir === path.join(root, "userdata") &&
     (ip === "127.0.0.1" || ip === "::1");
