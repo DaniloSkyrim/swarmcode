@@ -2973,6 +2973,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   buildConfig.publish = null;
   if (r3Release) {
     buildConfig.publish = [r3ReleaseFeed(r3Release.channel)];
+    // Runs the server compile cache hook too, after electron-builder writes app-update.yml.
+    buildConfig.afterPack = (yield* Path.Path).join(yield* RepoRoot, "scripts/r3-after-pack.cjs");
   } else if (flavor !== "r3" && !isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {

@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 import { createBuildConfig, resolveDesktopUpdateChannel } from "./build-desktop-artifact.ts";
+// @ts-expect-error electron-builder hooks are untyped CommonJS.
+import { useR3UpdaterCache } from "./r3-after-pack.cjs";
 import { missingDraftAssets } from "./r3-release/github.ts";
 import { planR3Release, releaseAssetNames } from "./r3-release/model.ts";
 import { runSignedBuilder, withAppleSigning, withoutAppleSigning } from "./r3-release/signing.ts";
@@ -82,6 +84,7 @@ describe("R3 release plan", () => {
           },
         ]);
         assert.include(config.mac, { forceCodeSigning: true, notarize: true });
+        assert.match(String(config.afterPack), /scripts\/r3-after-pack\.cjs$/);
         assert.include(config.dmg, { sign: true, writeUpdateInfo: false });
         const local = yield* createBuildConfig(
           "mac",
@@ -242,4 +245,21 @@ it.effect("keeps R3's update downloads out of T3 Code's updater cache", () =>
     // The first signed build shipped with T3 Code's cache; it must not download updates.
     assert.isFalse(yield* readR3ReleaseFeed(feed("t3code-updater")));
   }),
+);
+
+it.effect("rewrites the packaged feed to R3's updater cache before signing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const file = `${dir}/app-update.yml`;
+      yield* fs.writeFileString(
+        file,
+        "owner: rohit3a\nrepo: r3-code-releases\nprovider: github\nchannel: nightly\nreleaseType: prerelease\nupdaterCacheDirName: t3code-updater\n",
+      );
+      assert.isTrue(useR3UpdaterCache(file));
+      assert.isTrue(yield* readR3ReleaseFeed(yield* fs.readFileString(file)));
+      assert.isFalse(useR3UpdaterCache(`${dir}/missing.yml`));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
