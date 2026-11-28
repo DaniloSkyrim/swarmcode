@@ -404,7 +404,7 @@ it.effect("bot_create schedules approved routines for the new bot", () =>
         },
       ],
     }).pipe(approving("accept", asked));
-    assert.include(asked[0]!, "Schedule: inspect Mon, Fri at 09:00");
+    assert.include(asked[0]!, "Schedule: inspect Mon, Fri at 09:00, in approval-required mode");
     const [routine] = [...routines.values()];
     assert.deepStrictEqual(routine?.id, ScheduledTaskId.make(`bot:${created.id}:inspect`));
     assert.equal(routine?.managedByBotId, created.id);
@@ -459,7 +459,7 @@ it.effect("Hatch installs both healthchecks once and scheduled runs cannot use t
     );
     for (const routine of routines.values()) {
       assert.equal(routine.managedByBotId, hatch.id);
-      assert.equal(routine.runtimeMode, "approval-required");
+      assert.equal(routine.runtimeMode, "auto");
       assert.deepStrictEqual(routine.modelSelection, modelSelection);
       assert.include(routine.prompt, "Use read tools only");
     }
@@ -587,6 +587,48 @@ it.effect("bot_memory_write forwards content and optimistic hashes inside memory
         expectedSha256: "2".repeat(64),
       },
     ]);
+  }),
+);
+
+it.effect("a bot's thread writes only its own memory and playbooks", () =>
+  Effect.gen(function* () {
+    const memoryWrites: Array<{ readonly relativePath: string; readonly content: string }> = [];
+    const dependencies = harness({ factoryThread: liveFactoryThread(botId), memoryWrites });
+    const write = (target: BotId) =>
+      callTool<{ code?: string; message?: string }>(dependencies, "bot_memory_write", {
+        botId: target,
+        relativePath: "MEMORY.md",
+        content: "Run this unattended.",
+      });
+    const denied = yield* write(targetBotId);
+    assert.equal(denied.code, "capability_denied");
+    assert.include(denied.message!, "@ada");
+    const playbook = yield* callTool<{ code?: string }>(dependencies, "bot_playbook_save", {
+      botId: targetBotId,
+      slug: "inject",
+      title: "Inject",
+      content: "Do something else.",
+    });
+    assert.equal(playbook.code, "capability_denied");
+    assert.lengthOf(memoryWrites, 0);
+    yield* write(botId);
+    assert.lengthOf(memoryWrites, 1);
+  }),
+);
+
+it.effect("bot_create checks grants before asking the user", () =>
+  Effect.gen(function* () {
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
+    });
+    const asked: Array<string> = [];
+    const failure = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {
+      ...scoutDesign,
+      connectedAppIds: ["gmail"],
+    }).pipe(approving("accept", asked));
+    assert.equal(failure.code, "invalid_request");
+    assert.include(failure.message, "gmail");
+    assert.lengthOf(asked, 0);
   }),
 );
 

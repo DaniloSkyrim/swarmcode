@@ -4,6 +4,7 @@ import {
   type BotFactoryUpdateInput,
   type BotId,
   type BotRecord,
+  type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { hatchRoutineId, hatchRoutines } from "../../../bots/BotHatch.ts";
+import { type BotFactoryCaller, validateFactoryGrants } from "../../../bots/BotFactoryPolicy.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
@@ -47,6 +49,17 @@ const botForThread = Effect.fn("mcp.bots.factoryBotForThread")(function* (
     records.find((candidate) => candidate.mainThreadId === thread.id) ??
     null;
   return { botId: bot?.id, bot };
+});
+
+/**
+ * The bot a calling thread acts for: a thread it manages or its main thread. Undefined for a
+ * user's own thread or an outside client, which act for the user.
+ */
+export const callingBot = Effect.fn("mcp.bots.callingBot")(function* () {
+  const { caller } = yield* loadCaller();
+  if (caller === undefined) return undefined;
+  const { botId, bot } = yield* botForThread(caller);
+  return botId === undefined ? undefined : { botId, bot };
 });
 
 const isAllowedCaller = (
@@ -84,7 +97,8 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
     .pipe(Effect.mapError(unavailable));
   const trigger = messages.get(run.userMessageId);
   if (trigger === undefined) return yield* unavailable();
-  if (trigger.scheduledTaskId !== undefined && (bot?.template === "hatch" || botId === undefined)) {
+  // A schedule is never approval to change the fleet: changes come from an interactive turn.
+  if (trigger.scheduledTaskId !== undefined) {
     return yield* denied(
       "This scheduled run can propose bot changes. Apply them from an interactive thread.",
     );
@@ -110,7 +124,7 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
 const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
   requestedProjects: ReadonlyArray<ProjectId> | undefined,
 ) {
-  const { thread, botId } = yield* factoryThread();
+  const { thread, botId, bot } = yield* factoryThread();
   const existingProjectIds = new Set<ProjectId>();
   if (requestedProjects?.length) {
     const projects = yield* ProjectService.ProjectService;
@@ -119,14 +133,25 @@ const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
       if (Option.isSome(project)) existingProjectIds.add(id);
     }
   }
-  return {
+  const caller: BotFactoryCaller = {
     threadId: thread.id,
     threadTitle: thread.title,
     botId,
     runtimeMode: thread.runtimeMode,
-    modelSelection: thread.modelSelection,
     existingProjectIds,
   };
+  return { caller, creator: bot, modelSelection: thread.modelSelection };
+});
+
+/** A bot's own model, else the default for all bots, else the calling thread's model. */
+const routineModel = Effect.fn("mcp.bots.routineModel")(function* (
+  bot: BotRecord,
+  fallback: ModelSelection,
+) {
+  if (bot.preferredModelSelection !== null) return bot.preferredModelSelection;
+  const bots = yield* BotService.BotService;
+  const settings = yield* bots.getSettings.pipe(Effect.mapError(unavailable));
+  return settings.defaultModelSelection ?? fallback;
 });
 
 const result = (bot: BotRecord) => ({
@@ -181,7 +206,7 @@ const createApprovalMessage = (
     input.routines?.length
       ? `Schedule: ${input.routines
           .map((routine) => `${routine.playbook} ${describeSchedule(routine.schedule)}`)
-          .join("; ")}`
+          .join("; ")}, in ${input.defaultRuntimeMode ?? "approval-required"} mode`
       : "Schedule: none",
   );
   return lines.join("\n");
@@ -208,7 +233,13 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
   routines = [],
   ...input
 }: BotFactoryCreateInput) {
-  const caller = yield* callerGrants(input.assignedProjectIds);
+  const {
+    caller,
+    creator,
+    modelSelection: callerModel,
+  } = yield* callerGrants(input.assignedProjectIds);
+  // Check what the server would refuse before asking the user to approve it.
+  yield* validateFactoryGrants(caller, creator, input).pipe(Effect.mapError(factoryFailure));
   const slugs = new Set(playbooks.map(({ slug }) => slug));
   const missing = routines.find((routine) => !slugs.has(routine.playbook));
   if (missing !== undefined) {
@@ -255,7 +286,7 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
   if (routines.length === 0 || projectId === undefined) return result(bot);
 
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
-  const modelSelection = bot.preferredModelSelection ?? caller.modelSelection;
+  const modelSelection = yield* routineModel(bot, callerModel);
   yield* Effect.forEach(
     routines,
     (routine) => {
@@ -293,7 +324,7 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
 });
 
 export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryUpdateInput) {
-  const caller = yield* callerGrants(input.assignedProjectIds);
+  const { caller } = yield* callerGrants(input.assignedProjectIds);
   const bots = yield* BotService.BotService;
   return yield* bots
     .update(input, caller)
@@ -312,6 +343,7 @@ export const setupHatch = Effect.fn("mcp.bots.setupHatch")(function* (input: {
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
   const store = yield* BotStore.BotStore;
   const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
+  const modelSelection = yield* routineModel(bot, thread.modelSelection);
   const routines = yield* Effect.forEach(
     hatchRoutines,
     Effect.fnUntraced(function* ({ playbook, schedule }) {
@@ -331,8 +363,10 @@ export const setupHatch = Effect.fn("mcp.bots.setupHatch")(function* (input: {
           projectId: thread.projectId,
           threadMode: "new_thread",
           workspaceStrategy: { type: "root" },
-          modelSelection: thread.modelSelection,
-          runtimeMode: "approval-required",
+          modelSelection,
+          // Healthchecks only read, and factory writes are refused in scheduled runs, so they
+          // run unattended instead of waiting on each read for an approval.
+          runtimeMode: "auto",
           interactionMode: "default",
           createdBy: "agent",
           creationSource: "mcp",

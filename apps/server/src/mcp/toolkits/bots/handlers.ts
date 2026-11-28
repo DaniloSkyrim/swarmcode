@@ -20,7 +20,7 @@ import * as BotFactory from "./factory.ts";
 const botMemoryReadPath = (relativePath: string) =>
   relativePath === "IDENTITY.md" ||
   relativePath === "MEMORY.md" ||
-  /^topics\/[a-z0-9][a-z0-9-_]{0,63}\.md$/.test(relativePath);
+  /^(?:topics|playbooks)\/[a-z0-9][a-z0-9-_]{0,63}\.md$/.test(relativePath);
 
 const botMemoryWritePath = (relativePath: string) =>
   relativePath === "MEMORY.md" || /^topics\/[a-z0-9][a-z0-9-_]{0,63}\.md$/.test(relativePath);
@@ -70,6 +70,25 @@ const requireActiveBot = Effect.fn("mcp.bots.requireActiveBot")(function* (botId
   const bot = yield* requireBot(botId);
   if (bot.archivedAt !== null) return yield* invalid("An archived bot cannot start new work.");
   return bot;
+});
+
+/**
+ * A bot's thread acts only as that bot: it can't write another bot's memory or playbooks, start
+ * its threads, or hand off in its name. A user's thread or outside client acts for the user.
+ */
+const requireActingAs = Effect.fn("mcp.bots.requireActingAs")(function* (
+  botId: BotRecord["id"],
+  action: string,
+) {
+  const caller = yield* BotFactory.callingBot();
+  if (caller !== undefined && caller.botId !== botId) {
+    const handle = caller.bot === null ? "this bot" : `@${caller.bot.handle}`;
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `A bot's thread can only ${action} for itself; ${handle} can hand the work off with bot_handoff instead.`,
+    });
+  }
+  return yield* requireActiveBot(botId);
 });
 
 /** The model every bot without its own preferred model runs on, when one is set. */
@@ -128,7 +147,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
     (input, { runtimeMode, interactionMode, linkOrigin }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        const bot = yield* requireActiveBot(input.botId);
+        const bot = yield* requireActingAs(input.botId, "start threads");
         if (
           bot.assignedProjectIds.length > 0 &&
           !bot.assignedProjectIds.includes(input.projectId)
@@ -242,7 +261,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
           return yield* invalid("Exactly one of toBotId or toHandle is required.");
         }
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        const fromBot = yield* requireActiveBot(input.fromBotId);
+        const fromBot = yield* requireActingAs(input.fromBotId, "hand off work");
         const handoffs = yield* BotHandoffService.BotHandoffService;
         const bots = yield* BotService.BotService;
         const targetBot =
@@ -251,7 +270,10 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             : yield* bots.list().pipe(
                 Effect.mapError(botServiceFailure),
                 Effect.flatMap((records) => {
-                  const target = records.find((bot) => bot.handle === input.toHandle);
+                  const handle = input.toHandle?.replace(/^@/, "").toLowerCase();
+                  const target = records.find(
+                    (bot) => bot.archivedAt === null && bot.handle === handle,
+                  );
                   return target === undefined
                     ? invalid("The handoff target bot could not be found.")
                     : Effect.succeed(target);
@@ -290,7 +312,8 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
                 ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
                 text,
                 attachments: [],
-                mode: "auto",
+                // A handoff waits for the target's current turn instead of steering it.
+                mode: "queue",
                 createdBy: "agent",
                 creationSource: "mcp",
               }).pipe(Effect.mapError(launchFailure));
@@ -349,7 +372,9 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   bot_memory_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       if (!botMemoryReadPath(input.relativePath)) {
-        return yield* invalid("Read IDENTITY.md, MEMORY.md, or topics/<slug>.md.");
+        return yield* invalid(
+          "Read IDENTITY.md, MEMORY.md, topics/<slug>.md, or playbooks/<slug>.md.",
+        );
       }
       const bot = yield* requireBot(input.botId);
       const memory = yield* BotMemoryService.BotMemoryService;
@@ -365,7 +390,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
       if (!botMemoryWritePath(input.relativePath)) {
         return yield* invalid("Write MEMORY.md or topics/<slug>.md.");
       }
-      const bot = yield* requireBot(input.botId);
+      const bot = yield* requireActingAs(input.botId, "write memory");
       const memory = yield* BotMemoryService.BotMemoryService;
       const file = yield* memory
         .writeFile(bot, {
@@ -389,7 +414,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
 
   bot_playbook_save: McpToolAccess.writes((input) =>
     Effect.gen(function* () {
-      const bot = yield* requireBot(input.botId);
+      const bot = yield* requireActingAs(input.botId, "save playbooks");
       const memory = yield* BotMemoryService.BotMemoryService;
       const playbook = yield* memory
         .savePlaybook(bot, {
