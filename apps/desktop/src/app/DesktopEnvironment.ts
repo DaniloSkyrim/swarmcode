@@ -21,6 +21,7 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import {
   migrateR3ServerState,
+  type R3StateMigrationError,
   normalizeDesktopAppFlavor,
   resolveDesktopBaseDir,
   resolveDesktopStateDir,
@@ -201,7 +202,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   input: MakeDesktopEnvironmentInput,
 ): Effect.fn.Return<
   DesktopEnvironment["Service"],
-  Config.ConfigError | PlatformError.PlatformError,
+  Config.ConfigError | PlatformError.PlatformError | R3StateMigrationError,
   Path.Path | FileSystem.FileSystem
 > {
   const path = yield* Path.Path;
