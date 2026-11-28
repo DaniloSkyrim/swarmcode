@@ -1,23 +1,34 @@
 <!--
-R3 Code PR: the base must be rohit3a/t3code feat/bots-v1, not pingdotgg/t3code.
-Read .github/CONTRIBUTING.md (R3's rules; the root CONTRIBUTING.md is T3 Code's).
-Bug fixes, features and ports are welcome. The maintainer decides what merges.
-Use a conventional commit title in plain language, such as "fix(bots): routines keep their time zone".
+Read CONTRIBUTING.md before opening a PR. Review capacity is limited, and meeting
+the requirements does not guarantee review or merging. Solve one underlying problem.
+The same requirements apply to drafts. Draft status does not defer triage or closure.
+Use a conventional commit title in plain language, such as "fix(web): new threads no longer spike CPU".
 -->
 
 ## Problem
 
-<!-- What is wrong or missing? Link the issue if there is one. For larger changes, link the
-issue where the approach was agreed. -->
+<!-- Explain the problem in a sentence or two. Include expected behavior and
+reproduction steps or environment where relevant. -->
 
 ## Change
 
-<!-- How this solves it. Name any upstream T3 Code files you touched, and why the change
-could not live in R3-owned files. -->
+<!-- Explain how this fixes the problem. If it spans components or clients,
+explain why those changes are needed for the same fix. Split independent fixes. -->
+
+## Scope
+
+<!-- We accept bug fixes, not features. Link the issue that shows the bug. For a
+small fix of an obvious bug, say why it needs no issue. If a maintainer asked for
+this PR, link the request. -->
 
 ## Verification
 
-<!-- Which checks you ran (check-changed, bots:compat, i18n-check) and on which OS, plus the
-manual checks and what you saw. Add before/after screenshots for UI changes. -->
+<!-- Describe the focused tests or manual checks you ran and the observed results
+for the changed behavior. State anything you could not check. "Tests pass" alone
+is insufficient; broad repo-wide checks are not required.
+
+For UI changes, include clear before/after screenshots. Include a short recording
+when motion, timing, transitions, or interaction details are needed to demonstrate
+the change. Upload evidence to GitHub and embed or link it here. Never commit PR-only assets. -->
 
 <!-- If you used an agent, end with the model and harness that did the work. -->

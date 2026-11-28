@@ -1,5 +1,5 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: Stock T3 Code bug
-    url: https://github.com/pingdotgg/t3code/issues
-    about: If it also happens in official T3 Code, report it upstream. Use this repository for R3 Code and Bots.
+  - name: Feature request
+    url: https://github.com/pingdotgg/t3code/discussions/categories/ideas
+    about: Suggest an improvement or new capability in Discussions.
