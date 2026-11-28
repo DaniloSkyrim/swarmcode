@@ -12,14 +12,16 @@ import { verifyLinuxReleaseArtifacts } from "../r3-release/linux.ts";
 import { linuxBuilderArgs } from "../r3-release/linuxBuilder.ts";
 import { planR3Release } from "../r3-release/model.ts";
 import {
-  appMainPids,
   ensureLauncher,
   inspectAppImage,
   isR3DesktopEntry,
   linuxInstallPaths,
   parseStatPpid,
+  profileMainPid,
   renderLauncherEntry,
+  singletonLockPid,
 } from "./linux.ts";
+import { start } from "./io.ts";
 
 const plan = planR3Release("v0.1.13-nightly.20261125.5258.r3.1")!;
 const commit = "abcdef123456";
@@ -41,7 +43,11 @@ const r3Feed =
 const fakeAppImage = Effect.fn("test.fakeAppImage")(function* (
   root: string,
   name: string,
-  members: { readonly desktopEntry?: string; readonly feed?: string } = {},
+  members: {
+    readonly desktopEntry?: string;
+    readonly feed?: string;
+    readonly iconLink?: string;
+  } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -60,7 +66,14 @@ const fakeAppImage = Effect.fn("test.fakeAppImage")(function* (
   );
   yield* Effect.promise(() => createPackage(app, path.join(fixture, "resources", "app.asar")));
   yield* fs.writeFileString(path.join(fixture, "r3code.desktop"), members.desktopEntry ?? r3Entry);
-  yield* fs.writeFileString(path.join(fixture, "r3code.png"), "png");
+  // Like electron-builder's AppImage, the root icon links to its hicolor copy.
+  const hicolor = path.join(fixture, "usr", "share", "icons", "hicolor", "512x512", "apps");
+  yield* fs.makeDirectory(hicolor, { recursive: true });
+  yield* fs.writeFileString(path.join(hicolor, "r3code.png"), "png");
+  yield* fs.symlink(
+    members.iconLink ?? "usr/share/icons/hicolor/512x512/apps/r3code.png",
+    path.join(fixture, "r3code.png"),
+  );
   yield* fs.writeFileString(
     path.join(fixture, "resources", "app-update.yml"),
     members.feed ?? r3Feed,
@@ -73,7 +86,7 @@ const fakeAppImage = Effect.fn("test.fakeAppImage")(function* (
       "set -e",
       '[ "$1" = "--appimage-extract" ] || exit 64',
       'mkdir -p "squashfs-root/$(dirname "$2")"',
-      `cp "${fixture}/$2" "squashfs-root/$2"`,
+      `cp -P "${fixture}/$2" "squashfs-root/$2"`,
       "",
     ].join("\n"),
   );
@@ -163,7 +176,9 @@ describe("R3 Linux install", () => {
     assert.equal(paths.app, "/home/u/Applications/R3-Code.AppImage");
     assert.equal(paths.staged, "/home/u/Applications/.R3-Code.AppImage.new");
     assert.equal(paths.launcher, "/home/u/.local/share/applications/r3code.desktop");
+    assert.equal(paths.profile, "/home/u/.config/r3code");
     assert.equal(linuxInstallPaths("/home/u", "/xdg").icon, "/xdg/icons/r3code.png");
+    assert.equal(linuxInstallPaths("/home/u", undefined, "/cfg").profile, "/cfg/r3code");
   });
 
   it.effect("writes the app-menu launcher but leaves one R3 did not write", () =>
@@ -189,6 +204,25 @@ describe("R3 Linux install", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("refuses an icon that links outside the AppImage", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "r3-launcher-" }),
+        );
+        const paths = linuxInstallPaths(root, `${root}/data`);
+        yield* fs.makeDirectory(paths.dir);
+        yield* fs.writeFileString(`${root}/secret`, "host file");
+        const app = yield* fakeAppImage(root, "R3.AppImage", { iconLink: `${root}/secret` });
+        yield* fs.rename(app, paths.app);
+        const result = yield* ensureLauncher(paths).pipe(Effect.result);
+        assert.isTrue(Result.isFailure(result));
+        assert.isFalse(yield* fs.exists(paths.icon));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it("quotes Exec paths for desktop entries", () => {
     const entry = renderLauncherEntry({
       appImage: '/home/u/My "Apps"/R3 100%.AppImage',
@@ -204,21 +238,36 @@ describe("R3 Linux processes", () => {
     assert.equal(parseStatPpid("4242 (r3 (code)) S 17 4242 4242 0"), 17);
   });
 
-  it("finds each running app's main process by the AppImage it runs", () => {
-    const app = "/home/u/Applications/R3-Code.AppImage";
-    const pids = appMainPids(
-      [
-        { pid: 1, ppid: 0, appImage: undefined },
-        { pid: 10, ppid: 1, appImage: app },
-        { pid: 11, ppid: 10, appImage: app },
-        { pid: 12, ppid: 11, appImage: app },
-        { pid: 20, ppid: 1, appImage: "/opt/t3/T3-Code.AppImage" },
-        { pid: 30, ppid: 1, appImage: app },
-      ],
-      app,
-    );
-    assert.deepEqual(pids, [10, 30]);
+  it("reads the pid from a Chromium singleton lock", () => {
+    assert.equal(singletonLockPid("ROG-553491"), 553491);
+    assert.equal(singletonLockPid("my-host-12"), 12);
+    assert.isUndefined(singletonLockPid("ROG-"));
   });
+
+  it.effect("finds R3's main process through its profile's singleton lock", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "r3-lock-" }));
+        const profile = `${root}/r3code`;
+        yield* fs.makeDirectory(profile);
+        assert.isUndefined(yield* profileMainPid(profile));
+
+        // A stand-in for the Electron main process: any program named like R3's executable.
+        yield* fs.makeDirectory(`${root}/bin`);
+        yield* fs.copyFile(process.execPath, `${root}/bin/r3code`);
+        const main = yield* start(`${root}/bin/r3code`, ["-e", "setTimeout(() => {}, 60_000)"]);
+        yield* Effect.addFinalizer(() => main.kill().pipe(Effect.ignore));
+        yield* fs.symlink(`ROG-${main.pid}`, `${profile}/SingletonLock`);
+        assert.equal(yield* profileMainPid(profile), main.pid);
+
+        // After a crash the lock stays behind, and its pid may now belong to another program.
+        yield* fs.remove(`${profile}/SingletonLock`);
+        yield* fs.symlink(`ROG-${process.pid}`, `${profile}/SingletonLock`);
+        assert.isUndefined(yield* profileMainPid(profile));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("R3 Linux updater launch", () => {

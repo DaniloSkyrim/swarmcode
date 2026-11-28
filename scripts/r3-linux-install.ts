@@ -43,7 +43,11 @@ const cli = Command.make(
           return yield* failure("install R3 AppImage", "Linux x64 is required");
         }
         const env = yield* HostProcess.Environment;
-        const paths = linuxInstallPaths(yield* HostProcess.HomeDirectory, env.XDG_DATA_HOME);
+        const paths = linuxInstallPaths(
+          yield* HostProcess.HomeDirectory,
+          env.XDG_DATA_HOME,
+          env.XDG_CONFIG_HOME,
+        );
         const source = yield* inspectAppImage(yield* fs.realPath(path.resolve(options.appImage)));
         if (source.bundle === paths.app) {
           return yield* failure(
@@ -51,7 +55,7 @@ const cli = Command.make(
             `${paths.app} is already the installed copy`,
           );
         }
-        if ((yield* appCount(paths.app)) > 0) {
+        if ((yield* appCount(paths.profile)) > 0) {
           return yield* failure("install R3 AppImage", "quit R3 Code first");
         }
         const previous = (yield* fs.exists(paths.app))

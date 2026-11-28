@@ -11,7 +11,8 @@ import { descendantPids, readAsarFile, type Bundle } from "./macos.ts";
 import { R3_BUNDLE_ID, R3_SCHEME } from "./model.ts";
 import { readRuntime, serverHealth } from "./server.ts";
 
-/** The desktop entry electron-builder embeds in the AppImage, named after `executableName`. */
+/** The app's `executableName`; electron-builder names the embedded desktop entry after it. */
+const R3_EXECUTABLE = "r3code";
 const EMBEDDED_DESKTOP_ENTRY = "r3code.desktop";
 const EMBEDDED_ICON = "r3code.png";
 /** Official T3 Code's default port; an R3 server must never take it. */
@@ -29,11 +30,14 @@ const BundleManifest = Schema.Struct({
  * replaces it in place and the launcher keeps pointing at it. Swap files sit beside it so each
  * swap is a rename on one filesystem.
  */
-export function linuxInstallPaths(home: string, xdgDataHome?: string) {
+export function linuxInstallPaths(home: string, xdgDataHome?: string, xdgConfigHome?: string) {
   const data = xdgDataHome?.startsWith("/") ? xdgDataHome : `${home}/.local/share`;
+  const config = xdgConfigHome?.startsWith("/") ? xdgConfigHome : `${home}/.config`;
   const dir = `${home}/Applications`;
   return {
     dir,
+    /** R3's Electron profile; only one R3 runs per profile. */
+    profile: `${config}/r3code`,
     app: `${dir}/R3-Code.AppImage`,
     staged: `${dir}/.R3-Code.AppImage.new`,
     previous: `${dir}/.R3-Code.AppImage.old`,
@@ -80,12 +84,25 @@ const extractMember = Effect.fn("r3Update.extractAppImageMember")(function* (
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   // The AppImage runtime extracts matching members into ./squashfs-root without running the app.
-  yield* command(appImage, ["--appimage-extract", member], {
-    cwd: dir,
-    env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir },
-    isolated: true,
-  });
-  const file = path.join(dir, "squashfs-root", member);
+  const extract = (name: string) =>
+    command(appImage, ["--appimage-extract", name], {
+      cwd: dir,
+      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir },
+      isolated: true,
+    });
+  yield* extract(member);
+  const root = path.join(dir, "squashfs-root");
+  let file = path.join(root, member);
+  // electron-builder links the root icon to its hicolor copy, so follow one link inside the image.
+  const link = yield* fs.readLink(file).pipe(Effect.option);
+  if (Option.isSome(link)) {
+    const target = path.resolve(path.dirname(file), link.value);
+    if (!target.startsWith(`${root}/`)) {
+      return yield* failure("extract AppImage member", `${member} links outside the AppImage`);
+    }
+    yield* extract(path.relative(root, target));
+    file = target;
+  }
   const real = yield* fs.realPath(file);
   if (real !== file) return yield* failure("extract AppImage member", `${member} is a link`);
   return file;
@@ -129,8 +146,6 @@ export const inspectAppImage = Effect.fn("r3Update.inspectAppImage")(function* (
 export interface LinuxProcess {
   readonly pid: number;
   readonly ppid: number;
-  /** The `APPIMAGE` the AppImage runtime set for the app; its helpers and server inherit it. */
-  readonly appImage: string | undefined;
 }
 
 /** Field 4 of `/proc/<pid>/stat`; the command name before it may itself contain `)`. */
@@ -143,13 +158,28 @@ export const environValue = (environ: string, name: string) =>
     .find((entry) => entry.startsWith(`${name}=`))
     ?.slice(name.length + 1);
 
-/** The topmost process of each running instance of `appImage`: its Electron main process. */
-export function appMainPids(processes: ReadonlyArray<LinuxProcess>, appImage: string) {
-  const byPid = new Map(processes.map((entry) => [entry.pid, entry]));
-  return processes
-    .filter((entry) => entry.appImage === appImage && byPid.get(entry.ppid)?.appImage !== appImage)
-    .map((entry) => entry.pid);
-}
+/** The pid in a Chromium `SingletonLock` target, `<hostname>-<pid>`. */
+export const singletonLockPid = (target: string) => {
+  const pid = Number(/-(\d+)$/.exec(target)?.[1]);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+};
+
+/**
+ * The Electron main process running R3 on `profile`, named by Chromium's singleton lock there.
+ * Its own /proc environment is useless: Chromium overwrites it for the process title. A lock left
+ * by a crash names a dead or unrelated pid, so the pid must still run the R3 executable.
+ */
+export const profileMainPid = Effect.fn("r3Update.linuxProfileMainPid")(function* (
+  profile: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const lock = yield* fs.readLink(path.join(profile, "SingletonLock")).pipe(Effect.option);
+  const pid = Option.isSome(lock) ? singletonLockPid(lock.value) : undefined;
+  if (pid === undefined) return undefined;
+  const exe = yield* fs.readLink(`/proc/${pid}/exe`).pipe(Effect.option);
+  return Option.isSome(exe) && path.basename(exe.value) === R3_EXECUTABLE ? pid : undefined;
+});
 
 export const processTable = Effect.fn("r3Update.linuxProcessTable")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -157,16 +187,12 @@ export const processTable = Effect.fn("r3Update.linuxProcessTable")(function* ()
   const entries = yield* Effect.forEach(
     pids,
     (pid) =>
-      Effect.gen(function* () {
-        const ppid = parseStatPpid(yield* fs.readFileString(`/proc/${pid}/stat`));
-        // Other users' environments are unreadable; they cannot be this user's app.
-        const environ = yield* fs.readFileString(`/proc/${pid}/environ`).pipe(Effect.option);
-        return {
-          pid: Number(pid),
-          ppid,
-          appImage: Option.isSome(environ) ? environValue(environ.value, "APPIMAGE") : undefined,
-        } satisfies LinuxProcess;
-      }).pipe(Effect.option),
+      fs.readFileString(`/proc/${pid}/stat`).pipe(
+        Effect.map(
+          (stat) => ({ pid: Number(pid), ppid: parseStatPpid(stat) }) satisfies LinuxProcess,
+        ),
+        Effect.option,
+      ),
     { concurrency: 16 },
   );
   return entries.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : []));
@@ -191,8 +217,8 @@ const signal = (pids: ReadonlyArray<number>, name: "SIGTERM" | "SIGKILL") =>
     }
   });
 
-export const appCount = (appImage: string) =>
-  Effect.map(processTable(), (table) => appMainPids(table, appImage).length);
+export const appCount = (profile: string) =>
+  Effect.map(profileMainPid(profile), (pid) => (pid === undefined ? 0 : 1));
 
 export const backendHealth = (state: string, bundle: Bundle) =>
   serverHealth(state, bundle.version, (pid) =>
@@ -206,13 +232,14 @@ export const backendHealth = (state: string, bundle: Bundle) =>
 
 /** Electron quits gracefully on SIGTERM, stopping its server first, as on a normal Quit. */
 export const quitApp = Effect.fn("r3Update.linuxQuitApp")(function* (
-  appImage: string,
+  profile: string,
   state: string,
 ) {
-  yield* signal(appMainPids(yield* processTable(), appImage), "SIGTERM");
+  const main = yield* profileMainPid(profile);
+  if (main !== undefined) yield* signal([main], "SIGTERM");
   yield* waitFor(
     Effect.gen(function* () {
-      if (appMainPids(yield* processTable(), appImage).length !== 0) return undefined;
+      if (main !== undefined && (yield* isAlive(main))) return undefined;
       const runtime = yield* readRuntime(state);
       if (runtime === undefined) return true;
       return (yield* isAlive(runtime.pid)) ? undefined : true;
@@ -236,6 +263,7 @@ export const openApp = Effect.fn("r3Update.linuxOpenApp")(function* (
     "--collect",
     "--quiet",
     `--unit=app-r3code-${yield* Clock.currentTimeMillis}-${process.pid}`,
+    `--working-directory=${home}`,
     `--setenv=HOME=${home}`,
     `--setenv=T3CODE_HOME=${base}`,
     "--setenv=T3CODE_APP_FLAVOR=r3",

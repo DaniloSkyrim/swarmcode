@@ -66,9 +66,10 @@ const linuxHost = (paths: linux.LinuxInstallPaths) =>
     // AppImages carry no signature; inspecting one checks its R3 manifest and desktop entry.
     verifyStaged: (_app: string) => Effect.void,
     health: linux.backendHealth,
-    appCount: linux.appCount,
+    // One R3 runs per profile, so the profile's lock names it whichever AppImage it runs from.
+    appCount: (_app: string) => linux.appCount(paths.profile),
     isAlive: linux.isAlive,
-    quit: linux.quitApp,
+    quit: (_app: string, state: string) => linux.quitApp(paths.profile, state),
     open: linux.openApp,
     installed: (bundle: Bundle, _path: Path.Path) => ({
       ...bundle,
@@ -89,7 +90,11 @@ export const updateHost = Effect.gen(function* () {
   if (platform === "linux" && (yield* HostProcess.Architecture) === "x64") {
     const env = yield* HostProcess.Environment;
     return linuxHost(
-      linux.linuxInstallPaths(yield* HostProcess.HomeDirectory, env.XDG_DATA_HOME),
+      linux.linuxInstallPaths(
+        yield* HostProcess.HomeDirectory,
+        env.XDG_DATA_HOME,
+        env.XDG_CONFIG_HOME,
+      ),
     ) as UpdateHost;
   }
   return yield* failure("run R3 updater", "macOS or Linux x64 is required");
