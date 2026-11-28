@@ -129,10 +129,14 @@ const powershell = Effect.fn("powershell")(function* (
 ) {
   const host = yield* HostProcess.Environment;
   const root = host.SystemRoot ?? host.WINDIR ?? "C:\\Windows";
+  // PowerShell 7's PSModulePath, inherited from a pwsh step, hides Windows PowerShell's own modules.
+  const inherited = Object.fromEntries(
+    Object.entries(host).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
+  );
   return yield* command(
     `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-    { env: { ...host, ...env } },
+    { env: { ...inherited, ...env }, isolated: true },
   );
 });
 
@@ -331,7 +335,8 @@ export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSm
       const inheritedT3Home = `${path.join(profile, ".T3")}\\`;
       const appEnv: Record<string, string> = {};
       for (const [name, value] of Object.entries(host)) {
-        if (value !== undefined && !/^(?:T3CODE_|R3_|ELECTRON_)/i.test(name)) appEnv[name] = value;
+        if (value !== undefined && !/^(?:T3CODE_|R3_|ELECTRON_|PSModulePath$)/i.test(name))
+          appEnv[name] = value;
       }
       Object.assign(appEnv, {
         USERPROFILE: profile,
