@@ -213,6 +213,102 @@ const copyLegacyRows = Effect.fn("BotDatabase.copyLegacyRows")(function* (
   );
 });
 
+/** Legacy bot tables and their primary key; early R3 builds kept them in statev2.sqlite. */
+const LEGACY_TABLES = [
+  ["bots", "id"],
+  ["bot_inbox_items", "id"],
+  ["bot_handoffs", "id"],
+  ["bot_router_cursor", undefined],
+] as const;
+
+/**
+ * Removes the early R3 bot schema from statev2.sqlite (four tables plus a column and index on
+ * upstream's `scheduled_tasks`), so upstream migrations never collide with it. Each table goes
+ * only when every row it holds is already in bots.sqlite; otherwise it is left and logged.
+ */
+const dropLegacyTables = Effect.fn("BotDatabase.dropLegacyTables")(function* (
+  sql: SqlClient.SqlClient,
+  legacyStateDbPath: string | undefined,
+) {
+  if (legacyStateDbPath === undefined) return true;
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(legacyStateDbPath))) return true;
+  const attach = sql.unsafe(
+    `ATTACH DATABASE ${sqliteString(legacyStateDbPath)} AS legacy_bots_state`,
+  );
+  const detach = sql
+    .unsafe(`DETACH DATABASE legacy_bots_state`)
+    .pipe(Effect.catchCause(() => Effect.void));
+  return yield* Effect.acquireUseRelease(
+    attach,
+    () =>
+      Effect.gen(function* () {
+        const present = new Set(
+          (yield* sql<{ readonly name: string }>`
+            SELECT name FROM legacy_bots_state.sqlite_schema WHERE type = 'table'
+          `).map((row) => row.name),
+        );
+        const linked = present.has("scheduled_tasks")
+          ? (yield* sql<{ readonly name: string }>`
+              PRAGMA legacy_bots_state.table_info(scheduled_tasks)
+            `).some((column) => column.name === "managed_by_bot_id")
+          : false;
+        const kept: Array<string> = [];
+        const drop: Array<string> = [];
+        for (const [table, key] of LEGACY_TABLES) {
+          if (!present.has(table)) continue;
+          const missing =
+            key === undefined
+              ? []
+              : yield* sql.unsafe<{ readonly count: number | bigint }>(
+                  `SELECT COUNT(*) AS count FROM legacy_bots_state.${table}
+                   WHERE ${key} NOT IN (SELECT ${key} FROM main.${table})`,
+                );
+          if (Number(missing[0]?.count ?? 0) === 0) drop.push(table);
+          else kept.push(table);
+        }
+        const unlinked = linked
+          ? yield* sql<{ readonly count: number | bigint }>`
+              SELECT COUNT(*) AS count FROM legacy_bots_state.scheduled_tasks
+              WHERE managed_by_bot_id IS NOT NULL
+                AND task_id NOT IN (SELECT scheduled_task_id FROM main.bot_schedule_links)
+            `
+          : [];
+        const dropColumn = linked && Number(unlinked[0]?.count ?? 0) === 0;
+        if (linked && !dropColumn) kept.push("scheduled_tasks.managed_by_bot_id");
+        if (drop.length > 0 || dropColumn)
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              for (const table of drop)
+                yield* sql.unsafe(`DROP TABLE IF EXISTS legacy_bots_state.${table}`);
+              if (dropColumn) {
+                yield* sql.unsafe(
+                  `DROP INDEX IF EXISTS legacy_bots_state.idx_scheduled_tasks_managed_by_bot_id`,
+                );
+                yield* sql.unsafe(
+                  `ALTER TABLE legacy_bots_state.scheduled_tasks DROP COLUMN managed_by_bot_id`,
+                );
+              }
+            }),
+          );
+        if (kept.length > 0)
+          yield* Effect.logWarning(
+            "Kept legacy bot data in statev2.sqlite not found in bots.sqlite",
+            {
+              kept,
+            },
+          );
+        else if (drop.length > 0 || dropColumn)
+          yield* Effect.logInfo("Removed legacy bot schema from statev2.sqlite", {
+            tables: drop,
+            column: dropColumn,
+          });
+        return kept.length === 0;
+      }),
+    () => detach,
+  );
+});
+
 const make = Effect.fn("BotDatabase.make")(function* (options: BotDatabaseOptions) {
   if (options.filename !== ":memory:" && options.filename !== "") {
     const fs = yield* FileSystem.FileSystem;
@@ -222,12 +318,23 @@ const make = Effect.fn("BotDatabase.make")(function* (options: BotDatabaseOption
   const sql = yield* SqlClient.SqlClient;
   yield* bootstrapSchema(sql);
 
-  const version = yield* sql<{ readonly user_version: number | bigint }>`PRAGMA user_version`;
-  if (Number(version[0]?.user_version ?? 0) === 0) {
+  const readVersion = sql<{ readonly user_version: number | bigint }>`PRAGMA user_version`.pipe(
+    Effect.map((rows) => Number(rows[0]?.user_version ?? 0)),
+  );
+  // user_version 1: legacy rows copied in. 2: the legacy statev2 schema is gone.
+  if ((yield* readVersion) === 0) {
     yield* copyLegacyRows(sql, options.legacyStateDbPath).pipe(
       Effect.andThen(sql`PRAGMA user_version = 1`),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not copy legacy bot rows into the bots database", { cause }),
+      ),
+    );
+  }
+  if ((yield* readVersion) === 1) {
+    yield* dropLegacyTables(sql, options.legacyStateDbPath).pipe(
+      Effect.flatMap((done) => (done ? sql`PRAGMA user_version = 2` : Effect.void)),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not remove legacy bot tables from statev2.sqlite", { cause }),
       ),
     );
   }

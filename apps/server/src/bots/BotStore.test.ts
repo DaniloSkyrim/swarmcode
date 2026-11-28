@@ -264,5 +264,70 @@ it.effect("copies legacy statev2 bot rows and schedule links once", () =>
         ),
       ),
     );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name
+      `;
+      assert.deepEqual(
+        tables.map((row) => row.name),
+        ["scheduled_tasks"],
+      );
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(scheduled_tasks)`;
+      assert.deepEqual(
+        columns.map((column) => column.name),
+        ["task_id"],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: legacyDbPath })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps legacy statev2 bot tables whose rows bots.sqlite does not hold", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-legacy-keep-" });
+    const legacyDbPath = path.join(directory, "statev2.sqlite");
+    const botsDbPath = path.join(directory, "bots.sqlite");
+    const legacyBot = bot("legacy", "atlas");
+    const withStore = <A, E>(
+      effect: Effect.Effect<A, E, BotStore.BotStore>,
+      legacyStateDbPath?: string,
+    ) =>
+      effect.pipe(
+        Effect.provide(
+          BotStore.layer.pipe(
+            Layer.provideMerge(BotDatabase.layer({ filename: botsDbPath, legacyStateDbPath })),
+            Layer.provideMerge(ServerConfig.ServerConfig.layerTest(process.cwd(), directory)),
+          ),
+        ),
+      );
+    // bots.sqlite already holds a bot of its own, so the legacy rows are never copied in.
+    yield* withStore(
+      Effect.flatMap(BotStore.BotStore, (store) => store.createBot(bot("current", "scout"))),
+    );
+    yield* SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => sql`PRAGMA user_version = 0`),
+      Effect.provide(NodeSqliteClient.layer({ filename: botsDbPath })),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE bots (id TEXT PRIMARY KEY, handle TEXT NOT NULL, payload_json TEXT NOT NULL, archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`;
+      yield* sql`INSERT INTO bots VALUES (${legacyBot.id}, ${legacyBot.handle}, ${JSON.stringify(legacyBot)}, null, ${legacyBot.createdAt}, ${legacyBot.updatedAt})`;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: legacyDbPath })));
+    yield* withStore(Effect.void, legacyDbPath);
+    const legacyIds = yield* SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => sql<{ readonly id: string }>`SELECT id FROM bots`),
+      Effect.provide(NodeSqliteClient.layer({ filename: legacyDbPath })),
+    );
+    assert.deepEqual(
+      legacyIds.map((row) => row.id),
+      [legacyBot.id],
+    );
+    const version = yield* SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => sql<{ readonly user_version: number }>`PRAGMA user_version`),
+      Effect.provide(NodeSqliteClient.layer({ filename: botsDbPath })),
+    );
+    assert.equal(Number(version[0]?.user_version), 1);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
