@@ -218,6 +218,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerEventSink,
       IdAllocator.layer,
       ProjectionStore.layer,
+      ProjectStore.layer,
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
@@ -236,9 +237,11 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
       layerEventSink,
       McpAppModelContext.layer,
       ProjectionStore.layer,
+      ProjectStore.layer,
       layerProviderSessionManagerProvided,
     ),
   ),
+  Layer.provide(layerBotsCore),
 );
 const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),

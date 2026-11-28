@@ -1,3 +1,4 @@
+import { renderComposerMentionChip } from "./chat/composerMentionProviders";
 import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
@@ -634,7 +635,14 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
-  return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
-    label: props.label,
-  });
+  const entry = records.get(props.contextId);
+  return (
+    renderComposerMentionChip({
+      ...props,
+      record: entry?.kind === "thread" ? entry.record : undefined,
+    }) ??
+    composerContextPresentationRegistry.render(props.kind, entry, {
+      label: props.label,
+    })
+  );
 }

@@ -1,3 +1,4 @@
+import { renderComposerMentionChip } from "./composerMentionProviders";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
@@ -573,6 +574,12 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
+  const extensionChip = renderComposerMentionChip({
+    ...props.reference,
+    copyMarkdown,
+    record: props.record,
+  });
+  if (extensionChip) return extensionChip;
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
     environmentId: activeThreadEnvironmentId,
     reference: props.reference,

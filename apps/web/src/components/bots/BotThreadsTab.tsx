@@ -2,6 +2,7 @@ import type { BotHandoff, BotInboxItem, ProjectId, ThreadId } from "@t3tools/con
 import { T, useGT, useLocale } from "gt-react";
 import {
   ArrowRightLeft,
+  AtSign,
   CircleCheck,
   CircleX,
   GitBranch,
@@ -144,6 +145,7 @@ function EmptyActivity() {
 function activityPresentation(kind: BotInboxItem["kind"]) {
   if (kind === "run_completed") return { icon: CircleCheck, tone: "text-success-foreground" };
   if (kind === "run_failed") return { icon: CircleX, tone: "text-error-foreground" };
+  if (kind === "mention") return { icon: AtSign, tone: "text-info-foreground" };
   if (kind === "pr_update") return { icon: GitBranch, tone: "text-info-foreground" };
   return { icon: ArrowRightLeft, tone: "text-muted-foreground" };
 }

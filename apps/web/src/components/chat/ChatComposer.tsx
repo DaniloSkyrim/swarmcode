@@ -214,6 +214,7 @@ import type {
   OrchestrationV2Run,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { moveInComposerMentionStrip } from "./composerMentionProviders";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import {
   type ComposerCommandItem,
@@ -1241,6 +1242,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const {
     items: composerMenuItems,
+    mentionSections,
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
@@ -2089,9 +2091,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
-    if (item.type === "path") {
-      if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
-      const replacement = `${serializeComposerFileLink(item.path)} `;
+    if (item.type === "path" || item.type === "extension-mention") {
+      if (
+        item.type === "path"
+          ? !isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)
+          : trigger.kind !== "path"
+      )
+        return;
+      const replacement = `${item.type === "path" ? serializeComposerFileLink(item.path) : item.replacement} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2275,8 +2282,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const onComposerMenuItemHighlightedStable = useStableCallback(onComposerMenuItemHighlighted);
 
-  const nudgeComposerMenuHighlight = (key: "ArrowDown" | "ArrowUp") => {
-    if (composerMenuItems.length === 0) return;
+  const nudgeComposerMenuHighlight = (
+    key: "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight",
+  ) => {
+    if (composerMenuItems.length === 0) return false;
+    const mentionItemId = moveInComposerMentionStrip(
+      mentionSections,
+      composerMenuItems,
+      activeComposerMenuItemId,
+      key,
+    );
+    if (mentionItemId !== undefined) {
+      onComposerMenuItemHighlighted(mentionItemId);
+      return true;
+    }
+    if (key === "ArrowLeft" || key === "ArrowRight") return false;
     const highlightedIndex = composerMenuItems.findIndex(
       (item) => item.id === composerHighlightedItemId,
     );
@@ -2286,6 +2306,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       (normalizedIndex + offset + composerMenuItems.length) % composerMenuItems.length;
     const nextItem = composerMenuItems[nextIndex];
     setComposerHighlightedItemId(nextItem?.id ?? null);
+    return true;
   };
 
   const blurMobileComposerAfterSend = () => {
@@ -3918,6 +3939,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 <ComposerCommandMenu
                   listId={composerSuggestionListId}
                   items={composerMenuItems}
+                  mentionSections={mentionSections}
                   resolvedTheme={resolvedTheme}
                   isLoading={isComposerMenuLoading}
                   triggerKind={composerTriggerKind}

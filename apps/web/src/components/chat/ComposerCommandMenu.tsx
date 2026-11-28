@@ -25,20 +25,22 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useLayoutEffect, useRef, useState } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import type { MentionMenuItem, MentionSection } from "./composerMentionProviders";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
+  | MentionMenuItem
   | {
       id: string;
       type: "path";
@@ -109,6 +111,7 @@ export type ComposerCommandItem =
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
   items: ComposerCommandItem[];
+  mentionSections?: ReadonlyArray<MentionSection>;
   resolvedTheme: "light" | "dark";
   isLoading: boolean;
   triggerKind: ComposerTriggerKind | null;
@@ -139,6 +142,35 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
   }, [props.activeItemId]);
 
+  const mentionItemCount =
+    props.mentionSections?.reduce((count, section) => count + section.items.length, 0) ?? 0;
+  const renderItem = (item: ComposerCommandItem) => {
+    const optionId = composerSuggestionOptionId(props.listId, item.id);
+    const isActive = props.activeItemId === item.id;
+    return item.type === "extension-mention" ? (
+      <Fragment key={item.id}>
+        {item.renderOption({
+          optionId,
+          isActive,
+          onHighlight: () => props.onHighlightedItemChange(item.id),
+          onSelect: () => props.onSelect(item),
+        })}
+      </Fragment>
+    ) : (
+      <ComposerCommandMenuItem
+        key={item.id}
+        optionId={optionId}
+        item={item}
+        triggerKind={props.triggerKind}
+        resolvedTheme={props.resolvedTheme}
+        isActive={isActive}
+        descriptionDismissed={isActive && descriptionDismissed}
+        onHighlight={props.onHighlightedItemChange}
+        onSelect={props.onSelect}
+      />
+    );
+  };
+
   return (
     <Command
       autoHighlight={false}
@@ -168,26 +200,28 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           <CommandList
             id={props.listId}
             aria-label={
-              props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
+              mentionItemCount > 0
+                ? gt("Mention suggestions")
+                : props.triggerKind
+                  ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind])
+                  : undefined
             }
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onHighlight={props.onHighlightedItemChange}
-                  onSelect={props.onSelect}
-                />
-              ))}
-            </CommandGroup>
+            {props.mentionSections?.map(({ id, label, items, Renderer }) =>
+              items.length === 0 ? null : Renderer ? (
+                <Renderer key={id} label={label}>
+                  {items.map(renderItem)}
+                </Renderer>
+              ) : (
+                <CommandGroup key={id}>
+                  <CommandGroupLabel>{label}</CommandGroupLabel>
+                  {items.map(renderItem)}
+                </CommandGroup>
+              ),
+            )}
+            <CommandGroup>{props.items.slice(mentionItemCount).map(renderItem)}</CommandGroup>
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">

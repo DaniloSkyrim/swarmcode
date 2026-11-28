@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  BOT_MENTION_KIND,
   type BotRecord,
   BotId,
   type OrchestrationV2AppThread,
@@ -10,9 +11,16 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
+  EnvironmentId,
+  EventId,
+  MessageId,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -23,6 +31,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -66,6 +75,7 @@ const thread = (
     id,
     projectId,
     title: "Managed work",
+    deletedAt: null,
     managedByBotId,
     pullRequests: [],
     updatedAt: occurredAt,
@@ -209,6 +219,11 @@ const withRouter = <A, E, R>(
       Layer.provideMerge(orchestratorLayer),
       Layer.provideMerge(memoryUpkeepLayer),
       Layer.provideMerge(projectLayer),
+      Layer.provide(
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
+        }),
+      ),
     );
     return yield* Effect.provide(use, Layer.mergeAll(routerLayer, storeLayer, handoffLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
@@ -450,6 +465,71 @@ it.effect("publishes live inbox updates for a bot subscription", () =>
     }),
   ),
 );
+
+it.effect("writes one inbox notification per mentioned bot without dispatching a run", () => {
+  const dispatched: OrchestrationV2ServerCommand[] = [];
+  return withRouter(
+    { threads: [thread(threadId, null)], dispatched },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot(bot(botId, "manager"));
+      yield* store.createBot(bot(otherBotId, "worker"));
+      const ref = formatComposerContextReference({
+        kind: BOT_MENTION_KIND,
+        contextId: toKindScopedComposerContextId(BOT_MENTION_KIND, botId),
+        label: "Manager",
+      });
+      const mentionEvent = {
+        id: EventId.make("event:mention"),
+        threadId,
+        type: "message.updated",
+        occurredAt,
+        payload: {
+          id: MessageId.make("message:mention"),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          createdBy: "user",
+          creationSource: "web",
+          text: `${ref}, could you assess this? Thanks ${ref}.`,
+          attachments: [],
+          streaming: false,
+          createdAt: occurredAt,
+          updatedAt: occurredAt,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* router.handle(mentionEvent);
+      const items = yield* store.listInboxItems({ botId });
+      assert.equal(items.length, 1);
+      const item = items[0]!;
+      assert.equal(item.kind, "mention");
+      assert.equal(item.threadId, threadId);
+      assert.deepEqual(JSON.parse(item.payloadJson!), {
+        sourceThreadLink: "[Managed work](t3-thread://v2/local/thread:managed)",
+        messageId: "message:mention",
+        text: "@manager, could you assess this? Thanks @manager.",
+      });
+      yield* router.dismissInboxItem(botId, item.id);
+      yield* router.handle(mentionEvent);
+      yield* router.handle({
+        ...mentionEvent,
+        payload: {
+          ...mentionEvent.payload,
+          createdBy: "agent",
+          id: MessageId.make("agent:mention"),
+        },
+      });
+      assert.deepEqual(
+        (yield* store.listInboxItems({ botId })).map(({ status }) => status),
+        ["dismissed"],
+      );
+      assert.isEmpty(yield* store.listInboxItems({ botId: otherBotId }));
+      assert.isEmpty(dispatched);
+    }),
+  );
+});
 
 it.effect("reconciles pending requests, terminal runs, and pull requests from projections", () =>
   withRouter(

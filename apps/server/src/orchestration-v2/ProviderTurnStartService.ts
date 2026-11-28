@@ -48,6 +48,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeMentionContextResolver } from "../bots/BotMentionContext.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotMemoryService from "../bots/BotMemoryService.ts";
 import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
@@ -428,6 +429,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const resolveMentionContext = yield* makeMentionContextResolver(projectionStore);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -1422,10 +1424,7 @@ export const layer: Layer.Layer<
       let resumeFellBack = false;
       const messageText = withMessageSenderNote(
         providerMessage,
-        projectComposerContextForProvider({
-          text: providerMessage.text,
-          records: providerMessage.context?.records ?? [],
-        }),
+        yield* resolveMentionContext(providerMessage, input.threadId),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =

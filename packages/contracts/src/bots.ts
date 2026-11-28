@@ -21,6 +21,8 @@ import {
 import { PreviewTabId } from "./preview.ts";
 import { PreviewAutomationWorkflowStep } from "./previewAutomation.ts";
 
+export const BOT_MENTION_KIND = "r3-bot";
+
 export const BOT_HANDLE_PATTERN = /^[a-z0-9][a-z0-9-_]{0,31}$/;
 export const BotHandle = TrimmedNonEmptyString.check(Schema.isPattern(BOT_HANDLE_PATTERN));
 export type BotHandle = typeof BotHandle.Type;
@@ -95,6 +97,7 @@ export const BotInboxItemKind = Schema.Literals([
   "run_completed",
   "run_failed",
   "handoff",
+  "mention",
 ]);
 export type BotInboxItemKind = typeof BotInboxItemKind.Type;
 

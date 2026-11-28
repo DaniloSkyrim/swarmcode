@@ -1,4 +1,5 @@
 import {
+  BOT_MENTION_KIND,
   type BotHandoff,
   type BotId,
   type BotRecord,
@@ -18,6 +19,8 @@ import {
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,12 +32,14 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotMemoryUpkeepService from "./BotMemoryUpkeepService.ts";
+import { referencedBots } from "./BotMentionContext.ts";
 import * as BotStore from "./BotStore.ts";
 
 const BOT_ROUTER_CURSOR_KEY = "orchestration-events";
@@ -192,6 +197,9 @@ const make = Effect.gen(function* () {
   const handoffs = yield* BotHandoffService.BotHandoffService;
   const memoryUpkeep = yield* Effect.serviceOption(BotMemoryUpkeepService.BotMemoryUpkeepService);
   const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const environment = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity),
+  );
   const serviceScope = yield* Effect.scope;
   const inboxChanges = yield* PubSub.unbounded<BotInboxItem>();
 
@@ -549,8 +557,58 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const notifyMentionedBots = Effect.fn("BotEventRouter.notifyMentionedBots")(function* (
+    event: Extract<OrchestrationV2DomainEvent, { type: "message.updated" }>,
+  ) {
+    const message = event.payload;
+    if (
+      message.role !== "user" ||
+      message.createdBy !== "user" ||
+      message.context?.guest !== undefined ||
+      message.scheduledTaskId !== undefined ||
+      !message.text.includes(BOT_MENTION_KIND)
+    )
+      return;
+    const bots = yield* store.listBots().pipe(Effect.mapError(routerError("mention.listBots")));
+    const mentioned = referencedBots(message.text, bots);
+    if (mentioned.size === 0) return;
+    const source = yield* findThread(event.threadId);
+    if (source === null || source.deletedAt !== null) return;
+    const environmentId = yield* environment?.getEnvironmentId ?? Effect.undefined;
+    const sourceThreadLink =
+      environmentId === undefined
+        ? null
+        : formatThreadLink({ environmentId, threadId: source.id }, source.title);
+    const text = replaceComposerContextReferences(message.text, (ref) => {
+      const bot = ref.kind === BOT_MENTION_KIND ? mentioned.get(ref.contextId) : undefined;
+      return bot ? `@${bot.handle}` : ref.label;
+    });
+    for (const bot of mentioned.values()) {
+      yield* upsertInboxItem({
+        id: BotInboxItemIdSchema.make(`bot-inbox:mention:${bot.id}:${source.id}:${message.id}`),
+        botId: bot.id,
+        kind: "mention",
+        status: "pending",
+        threadId: source.id,
+        projectId: source.projectId,
+        runtimeRequestId: null,
+        runId: null,
+        turnItemId: null,
+        handoffId: null,
+        title: `Mentioned @${bot.handle}`,
+        summary: summaryText(text),
+        payloadJson: jsonText({ sourceThreadLink, messageId: message.id, text }),
+        createdAt: DateTime.formatIso(message.createdAt),
+        updatedAt: DateTime.formatIso(event.occurredAt),
+        resolvedAt: null,
+      });
+    }
+  });
+
   const routeEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
     switch (event.type) {
+      case "message.updated":
+        return yield* notifyMentionedBots(event);
       case "runtime-request.updated": {
         const thread = yield* findThread(event.threadId);
         if (thread === null) return;

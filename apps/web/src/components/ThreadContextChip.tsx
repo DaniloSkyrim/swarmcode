@@ -3,6 +3,7 @@ import type { ThreadContextRecord, ProjectId } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
+import type { ReactElement } from "react";
 
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -18,6 +19,7 @@ import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 export function ThreadContextChip(props: {
   record: Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
   projectId?: ProjectId | null;
+  icon?: ReactElement;
   copyMarkdown?: string;
   unreadable?: boolean;
 }) {
@@ -67,11 +69,12 @@ export function ThreadContextChip(props: {
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >
-            {project ? (
-              <ProjectFavicon project={project} className="size-[1em] self-center" />
-            ) : (
-              <MessagesSquareIcon />
-            )}
+            {props.icon ??
+              (project ? (
+                <ProjectFavicon project={project} className="size-[1em] self-center" />
+              ) : (
+                <MessagesSquareIcon />
+              ))}
             <ContextChipLabel>{title}</ContextChipLabel>
           </ContextChip>
         }
