@@ -36,7 +36,8 @@ const Release = Schema.fromJsonString(
       Schema.Struct({
         name: Schema.String,
         size: Schema.Int,
-        digest: Schema.NullOr(Schema.String),
+        // Older GitHub CLIs (such as Ubuntu's apt gh 2.46) leave this out; see findRelease.
+        digest: Schema.optionalKey(Schema.NullOr(Schema.String)),
         state: Schema.String,
       }),
     ),
@@ -138,7 +139,16 @@ const findRelease = Effect.fn("r3Release.findGitHubRelease")(function* (
     ["release", "view", tag, ...repoArgs, "--json", "tagName,isDraft,isPrerelease,url,body,assets"],
     { env, isolated: true },
   );
-  if (result.code === 0) return yield* decodeRelease(result.stdout);
+  if (result.code === 0) {
+    const release = yield* decodeRelease(result.stdout);
+    // Every check here compares digests, so name the fix rather than treat them as missing.
+    if (release.assets.some((asset) => !("digest" in asset)))
+      return yield* failure(
+        "read R3 GitHub release",
+        "this GitHub CLI omits release asset digests; install a current gh from https://cli.github.com",
+      );
+    return release;
+  }
   if (result.stderr.trim() === "release not found") return undefined;
   return yield* failure("read R3 GitHub release", result.stderr.trim() || `exit ${result.code}`);
 });

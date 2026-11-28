@@ -13,7 +13,7 @@ Initialize the public `rohit3a/r3-code-releases` repository with a default branc
 
 Start at revision `1` for each upstream tag and increment the final number for R3-only fixes. Nightly retains `nightly` as its first SemVer prerelease identifier. The stable feed uses GitHub's Latest regular release. Separate tracks retain the standard desktop migration checks for switching tracks.
 
-Use Node 26.13.1, pnpm, the macOS build tools, and an authenticated GitHub CLI with release access. Inject the following into the build command environment through your secret provider.
+Use Node 26.13.1, pnpm, the macOS build tools, and an authenticated, current GitHub CLI with release access (distribution packages such as Ubuntu's gh 2.46 omit release asset digests; install gh from https://cli.github.com). Inject the following into the build command environment through your secret provider.
 
 - `APPLE_CERTIFICATE` is the base64 Developer ID Application PKCS#12 for team `BHAM5T9649`.
 - `APPLE_CERTIFICATE_PASSWORD` is its password.
