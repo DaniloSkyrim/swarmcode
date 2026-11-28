@@ -40,6 +40,10 @@ import {
 import type { Report } from "./prepare.ts";
 
 const stagedApp = "/Applications/.R3 Code.app.new";
+// An ad hoc signed build is a new app to macOS privacy controls, so a Dock-style launch can block
+// the server on a Desktop/Documents access prompt until someone answers it.
+const INSTALLED_HEALTH_CHECK =
+  "verify installed R3 server (if R3 is waiting on a macOS folder-access prompt, allow it, or set up R3_CODESIGN_IDENTITY so permissions survive updates)";
 const previousApp = "/Applications/.R3 Code.app.old";
 const failedApp = "/Applications/.R3 Code.app.failed";
 const backupAppName = "R3 Code.app";
@@ -520,7 +524,7 @@ export const install = Effect.fn("r3Update.install")(function* (input: {
       const health = yield* waitFor(
         backendHealth(paths.state, installed),
         "120 seconds",
-        "verify installed R3 server",
+        INSTALLED_HEALTH_CHECK,
       );
       yield* writeJson(paths.journal, { ...journal, phase: "verified" });
       yield* idle.finish(health);

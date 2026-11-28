@@ -25,7 +25,8 @@ import {
   updatePaths,
   writeJson,
 } from "./r3-update/io.ts";
-import { descendantPids, openPathsUnder } from "./r3-update/macos.ts";
+import { descendantPids, openPathsUnder, readAsarFile } from "./r3-update/macos.ts";
+import { createPackage } from "@electron/asar";
 import { prepare, type Report } from "./r3-update/prepare.ts";
 import {
   backupRetention,
@@ -141,6 +142,27 @@ describe("R3 updater planning", () => {
 });
 
 describe("R3 updater storage", () => {
+  it.effect("reads a replaced archive at the same path instead of its cached header", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "r3-asar-" });
+      const archive = path.join(dir, "app.asar");
+      const pack = (version: string, padding: string) =>
+        Effect.gen(function* () {
+          const source = path.join(dir, `src-${version}`);
+          yield* fs.makeDirectory(source);
+          yield* fs.writeFileString(path.join(source, "package.json"), JSON.stringify({ version }));
+          yield* fs.writeFileString(path.join(source, "padding.txt"), padding);
+          yield* Effect.promise(() => createPackage(source, archive));
+        });
+      yield* pack("0.1.13", "");
+      assert.include(readAsarFile(archive, "package.json"), "0.1.13");
+      yield* pack("0.1.14-nightly.20261127.5359", "x".repeat(4096));
+      assert.include(readAsarFile(archive, "package.json"), "0.1.14-nightly.20261127.5359");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("collects the smoke launch's whole process tree", () => {
     const table = ["1 0", "100 1", "101 100", "102 100", "103 101", "200 1", " 104   102 "].join(
       "\n",

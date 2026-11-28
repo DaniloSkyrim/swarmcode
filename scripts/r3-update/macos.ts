@@ -1,4 +1,4 @@
-import { extractFile } from "@electron/asar";
+import { extractFile, uncache } from "@electron/asar";
 import Plist from "plist";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -23,6 +23,15 @@ const BundleManifest = Schema.Struct({
   t3codeCommitHash: Schema.String,
 });
 
+/**
+ * @electron/asar caches each archive's header by path. A swap or restore puts a different archive
+ * at the same path, and a stale header reads garbage from it, so drop the cache first.
+ */
+export const readAsarFile = (archive: string, file: string) => {
+  uncache(archive);
+  return extractFile(archive, file).toString();
+};
+
 export const inspectBundle = Effect.fn("r3Update.inspectBundle")(function* (bundle: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -42,12 +51,9 @@ export const inspectBundle = Effect.fn("r3Update.inspectBundle")(function* (bund
   ) {
     return yield* failure("verify R3 scheme and executable", bundle);
   }
+  const archive = path.join(bundle, "Contents", "Resources", "app.asar");
   const manifest = yield* Effect.try({
-    try: () =>
-      extractFile(
-        path.join(bundle, "Contents", "Resources", "app.asar"),
-        "package.json",
-      ).toString(),
+    try: () => readAsarFile(archive, "package.json"),
     catch: (cause) => failure("read packaged R3 manifest", cause),
   }).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(BundleManifest))));
   if (manifest.version !== plist.CFBundleShortVersionString) {
