@@ -1,0 +1,300 @@
+import { extractFile } from "@electron/asar";
+import Plist from "plist";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { command, failure, fetchJson, readJson, run, start, waitFor, withDatabase } from "./io.ts";
+import { R3_BUNDLE_ID, R3_SCHEME } from "./model.ts";
+
+const BundlePlist = Schema.Struct({
+  CFBundleIdentifier: Schema.Literal(R3_BUNDLE_ID),
+  CFBundleShortVersionString: Schema.String,
+  CFBundleExecutable: Schema.String,
+  CFBundleURLTypes: Schema.Array(
+    Schema.Struct({ CFBundleURLSchemes: Schema.Array(Schema.String) }),
+  ),
+});
+const BundleManifest = Schema.Struct({
+  version: Schema.String,
+  t3codeAppFlavor: Schema.Literal("r3"),
+  t3codeCommitHash: Schema.String,
+});
+
+export const inspectBundle = Effect.fn("r3Update.inspectBundle")(function* (bundle: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if ((yield* fs.realPath(bundle)) !== bundle) {
+    return yield* failure("verify R3 app path", bundle);
+  }
+  const raw = yield* fs.readFileString(path.join(bundle, "Contents", "Info.plist"));
+  const plist = yield* Effect.try({
+    try: () => Plist.parse(raw),
+    catch: (cause) => failure("parse R3 Info.plist", cause),
+  }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(BundlePlist)));
+  const schemes = plist.CFBundleURLTypes.flatMap((entry) => entry.CFBundleURLSchemes);
+  if (
+    schemes.length !== 1 ||
+    schemes[0] !== R3_SCHEME ||
+    !/^[\w .()-]+$/.test(plist.CFBundleExecutable)
+  ) {
+    return yield* failure("verify R3 scheme and executable", bundle);
+  }
+  const manifest = yield* Effect.try({
+    try: () =>
+      extractFile(
+        path.join(bundle, "Contents", "Resources", "app.asar"),
+        "package.json",
+      ).toString(),
+    catch: (cause) => failure("read packaged R3 manifest", cause),
+  }).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(BundleManifest))));
+  if (manifest.version !== plist.CFBundleShortVersionString) {
+    return yield* failure("verify R3 version", `${manifest.version} differs from Info.plist`);
+  }
+  return {
+    bundle,
+    version: manifest.version,
+    commit: manifest.t3codeCommitHash,
+    executable: path.join(bundle, "Contents", "MacOS", plist.CFBundleExecutable),
+  };
+});
+export type Bundle = Effect.Success<ReturnType<typeof inspectBundle>>;
+
+export const mountDmg = Effect.fn("r3Update.mountDmg")(function* (dmg: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const mount = yield* fs.makeTempDirectoryScoped({ prefix: "r3-update-mount-" });
+  yield* command("/usr/bin/hdiutil", ["verify", dmg]);
+  yield* Effect.acquireRelease(
+    command("/usr/bin/hdiutil", [
+      "attach",
+      "-readonly",
+      "-nobrowse",
+      "-noautoopen",
+      "-mountpoint",
+      mount,
+      dmg,
+    ]),
+    () => command("/usr/bin/hdiutil", ["detach", mount]).pipe(Effect.ignore({ log: true })),
+  );
+  const apps = (yield* fs.readDirectory(mount)).filter((name) => name.endsWith(".app"));
+  if (apps.length !== 1 || apps[0] === undefined) {
+    return yield* failure("find R3 in DMG", `expected one app in ${dmg}`);
+  }
+  const bundle = yield* fs.realPath(path.join(mount, apps[0]));
+  if (!bundle.startsWith(`${yield* fs.realPath(mount)}/`)) {
+    return yield* failure("verify DMG app path", bundle);
+  }
+  yield* command("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
+  return yield* inspectBundle(bundle);
+});
+
+const Runtime = Schema.Struct({
+  pid: Schema.Int,
+  port: Schema.Int,
+  serverVersion: Schema.String,
+  serviceManaged: Schema.optional(Schema.Boolean),
+});
+const Descriptor = Schema.Struct({ serverVersion: Schema.String });
+export const readRuntime = (state: string) =>
+  Effect.flatMap(Path.Path, (path) => readJson(Runtime, path.join(state, "server-runtime.json")));
+
+export const backendHealth = Effect.fn("r3Update.backendHealth")(function* (
+  state: string,
+  bundle: Bundle,
+) {
+  const runtime = yield* readRuntime(state);
+  if (
+    !runtime ||
+    runtime.serviceManaged ||
+    runtime.port < 1 ||
+    runtime.port > 65535 ||
+    runtime.pid < 1 ||
+    runtime.serverVersion !== bundle.version
+  )
+    return undefined;
+  const executable = yield* run("/bin/ps", ["-ww", "-p", String(runtime.pid), "-o", "comm="]);
+  if (executable.code !== 0) return undefined;
+  if (executable.stdout.trim() !== bundle.executable) {
+    const files = yield* run("/usr/sbin/lsof", [
+      "-a",
+      "-p",
+      String(runtime.pid),
+      "-d",
+      "txt",
+      "-Fn",
+    ]);
+    if (files.code !== 0 || !files.stdout.split("\n").includes(`n${bundle.executable}`))
+      return undefined;
+  }
+  const url = `http://127.0.0.1:${runtime.port}`;
+  const descriptor = yield* fetchJson(`${url}/.well-known/t3/environment`).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Descriptor)),
+    Effect.orElseSucceed(() => undefined),
+  );
+  return descriptor?.serverVersion === bundle.version ? { ...runtime, url } : undefined;
+});
+
+const fileFingerprint = Effect.fn("r3Update.fileFingerprint")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return (yield* fs.exists(root))
+    ? yield* command("/usr/bin/find", [
+        "-s",
+        root,
+        "-exec",
+        "/usr/bin/stat",
+        "-f",
+        "%N %i %z %.9Fm %.9Fc",
+        "{}",
+        "+",
+      ])
+    : "";
+});
+
+export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
+  bundle: Bundle,
+  realHome: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "r3-update-smoke-" });
+  const home = yield* fs.realPath(dir);
+  const realT3 = path.join(realHome, ".t3");
+  const before = yield* fileFingerprint(realT3);
+  const env = {
+    HOME: home,
+    USER: (yield* HostProcess.Environment).USER,
+    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    SHELL: "/bin/sh",
+    TMPDIR: home,
+    CFFIXED_USER_HOME: home,
+    XDG_CONFIG_HOME: path.join(home, "config"),
+    XDG_CACHE_HOME: path.join(home, "cache"),
+    XDG_DATA_HOME: path.join(home, "data"),
+    R3_UPDATE_SMOKE: "1",
+  };
+  const result = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const child = yield* start(bundle.executable, [], {
+        cwd: home,
+        env,
+        isolated: true,
+        inherit: true,
+      });
+      yield* Effect.raceFirst(
+        waitFor(
+          backendHealth(path.join(home, ".r3-code", "userdata"), bundle),
+          "120 seconds",
+          "R3 smoke health check",
+        ),
+        child.exitCode.pipe(
+          Effect.flatMap((code) => Effect.fail(failure("R3 smoke", `app exited with ${code}`))),
+        ),
+      );
+    }),
+  ).pipe(Effect.exit);
+  if ((yield* fs.exists(path.join(home, ".t3"))) || before !== (yield* fileFingerprint(realT3))) {
+    return yield* failure(
+      "R3 smoke isolation",
+      "An official T3 data directory changed during the smoke test.",
+    );
+  }
+  return yield* result;
+});
+
+const jxa = `
+ObjC.import('AppKit')
+function run(argv) {
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('${R3_BUNDLE_ID}')
+  const target = apps.js.filter(app => ObjC.unwrap(app.bundleURL.path) === argv[1])
+  if (argv[0] === 'quit') target.forEach(app => app.terminate)
+  return String(target.length)
+}
+`;
+
+export const appCount = (bundle: string, action: "count" | "quit" = "count") =>
+  command("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa, action, bundle]).pipe(
+    Effect.flatMap((value) =>
+      /^\d+$/.test(value)
+        ? Effect.succeed(Number(value))
+        : Effect.fail(failure("locate running R3 app", value)),
+    ),
+  );
+
+export const quitApp = Effect.fn("r3Update.quitApp")(function* (bundle: string, state: string) {
+  yield* appCount(bundle, "quit");
+  yield* waitFor(
+    Effect.gen(function* () {
+      if ((yield* appCount(bundle)) !== 0) return undefined;
+      const runtime = yield* readRuntime(state);
+      if (runtime === undefined) return true;
+      const live = yield* run("/bin/ps", ["-p", String(runtime.pid), "-o", "pid="]);
+      return live.code === 0 ? undefined : true;
+    }),
+    "45 seconds",
+    "wait for R3 desktop and server to exit",
+  );
+});
+
+export const openApp = (bundle: string, home: string) =>
+  command("/usr/bin/open", [
+    "-g",
+    "-a",
+    bundle,
+    "--env",
+    `T3CODE_HOME=${home}`,
+    "--env",
+    "T3CODE_APP_FLAVOR=r3",
+    "--env",
+    "R3_UPDATE_SMOKE=",
+  ]);
+
+export const legacyIdle = Effect.fn("r3Update.legacyIdle")(function* (
+  stateDb: string,
+  botsDb: string,
+) {
+  const stateIdle = yield* withDatabase(
+    stateDb,
+    (db) =>
+      db
+        .prepare(`
+        SELECT NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs
+          WHERE status IN ('preparing','queued','starting','running','waiting')
+          UNION ALL SELECT 1 FROM orchestration_v2_projection_provider_turns
+          WHERE status IN ('pending','running')
+          UNION ALL SELECT 1 FROM orchestration_v2_projection_runtime_requests
+          WHERE status = 'pending'
+          UNION ALL SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+        ) AS idle
+      `)
+        .get()?.idle === 1,
+  );
+  return (
+    stateIdle &&
+    (yield* withDatabase(
+      botsDb,
+      (db) =>
+        db
+          .prepare(`
+        SELECT NOT EXISTS (
+          SELECT 1 FROM bot_handoffs WHERE status IN ('pending','working')
+          UNION ALL SELECT 1 FROM bot_inbox_items
+          WHERE status = 'pending' AND kind IN ('permission_approval','user_question')
+        ) AS idle
+      `)
+          .get()?.idle === 1,
+    ))
+  );
+});
+
+export const migrationLedger = (file: string) =>
+  withDatabase(file, (db) =>
+    JSON.stringify(
+      db
+        .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
+        .all(),
+    ),
+  );

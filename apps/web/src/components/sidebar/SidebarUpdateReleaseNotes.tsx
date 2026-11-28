@@ -63,7 +63,10 @@ export function SidebarUpdateReleaseNotes({
   tooltip,
 }: {
   readonly shell: DesktopUpdateShell | undefined;
-  readonly state: DesktopUpdateState;
+  readonly state: Pick<
+    DesktopUpdateState,
+    "status" | "availableVersion" | "releaseNotes" | "omittedReleaseCount"
+  >;
   readonly tooltip: string;
 }) {
   const gt = useGT();

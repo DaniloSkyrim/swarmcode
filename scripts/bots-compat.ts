@@ -12,6 +12,14 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import {
+  forkMigrations,
+  isAppSource,
+  isolationViolations,
+  seamBudget,
+} from "./r3-update/compat.ts";
+import { migrationIds } from "./r3-update/model.ts";
+
 export type CompatCheckStatus = "pass" | "fail" | "warn" | "skip";
 
 export interface CompatCheckResult {
@@ -39,6 +47,8 @@ export const COMPATIBILITY_TEST_FILES = [
   "apps/desktop/src/app/DesktopUserData.test.ts",
   "apps/desktop/src/updates/DesktopUpdates.test.ts",
   "scripts/build-desktop-artifact.test.ts",
+  "scripts/r3-update.test.ts",
+  "apps/server/src/r3/UpdateDrain.test.ts",
 ] as const;
 
 const RepoRoot = Effect.service(Path.Path).pipe(
@@ -269,6 +279,98 @@ const persistenceIsolationCheck = Effect.fn("botsCompat.persistenceIsolationChec
   });
 });
 
+const upstreamSeams = Effect.fn("botsCompat.upstreamSeams")(function* (root: string) {
+  const ref = "upstream/main";
+  const checks = [
+    { id: "app-isolation", label: "R3 paths and scheme" },
+    { id: "migration-isolation", label: "Upstream migrations" },
+    { id: "seam-budget", label: "Seam budget" },
+  ] as const;
+  if (!(yield* refExists(root, ref))) {
+    return checks.map((check) =>
+      makeCheck({ ...check, status: "warn", detail: "upstream/main is unavailable." }),
+    );
+  }
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const checkedGit = (args: ReadonlyArray<string>) =>
+    runGit(root, args).pipe(
+      Effect.flatMap(({ exitCode, stdout, stderr }) =>
+        exitCode === 0 ? Effect.succeed(stdout) : Effect.fail(`git ${args.join(" ")}: ${stderr}`),
+      ),
+    );
+  const mergeHeads = (yield* refExists(root, "MERGE_HEAD")) ? ["MERGE_HEAD"] : [];
+  const base = (yield* checkedGit(["merge-base", ref, "HEAD", ...mergeHeads])).trim();
+  const [changed, untracked, numstat, upstreamFiles] = yield* Effect.all(
+    [
+      checkedGit([
+        "diff",
+        "--name-only",
+        "--diff-filter=ACMR",
+        "--no-renames",
+        "-z",
+        base,
+        "--",
+        "apps",
+      ]),
+      checkedGit(["ls-files", "--others", "--exclude-standard", "-z", "--", "apps"]),
+      checkedGit(["diff", "--numstat", "--no-renames", "-z", base]),
+      checkedGit(["ls-tree", "-r", "--name-only", "-z", ref]),
+    ],
+    { concurrency: "unbounded" },
+  );
+  const upstreamPaths = new Set(diffPaths(upstreamFiles));
+  const violations = yield* Effect.forEach(
+    [...new Set([...diffPaths(changed), ...diffPaths(untracked)])].filter(isAppSource),
+    Effect.fnUntraced(function* (file) {
+      const source = yield* fs.readFileString(path.join(root, file));
+      const baseSource = (yield* runGit(root, ["show", `${base}:${file}`])).stdout;
+      const official = upstreamPaths.has(file) ? yield* checkedGit(["show", `${ref}:${file}`]) : "";
+      return isolationViolations(source, baseSource, official).map(
+        ({ line, literal }) => `${file}:${line} (${literal})`,
+      );
+    }),
+    { concurrency: 8 },
+  );
+  const migrationFile = "apps/server/src/persistence/Migrations.ts";
+  const [current, official] = yield* Effect.all(
+    [
+      fs.readFileString(path.join(root, migrationFile)),
+      checkedGit(["show", `${ref}:${migrationFile}`]),
+    ],
+    { concurrency: "unbounded" },
+  );
+  const addedMigrations = forkMigrations(current, official);
+  const migrationSchemaUnknown =
+    migrationIds(current).length === 0 || migrationIds(official).length === 0;
+  const matched = violations.flat();
+  const budget = seamBudget(numstat, upstreamPaths);
+  return [
+    makeCheck({
+      ...checks[0],
+      status: matched.length === 0 ? "pass" : "fail",
+      detail:
+        matched.length === 0
+          ? "No added app sources bypass flavor-aware paths or schemes."
+          : matched.join(", "),
+    }),
+    makeCheck({
+      ...checks[1],
+      status: migrationSchemaUnknown || addedMigrations.length > 0 ? "fail" : "pass",
+      detail: migrationSchemaUnknown
+        ? "Could not parse the statev2 migration registry."
+        : addedMigrations.length === 0
+          ? "The statev2 registry has no fork-only migrations."
+          : addedMigrations.join(", "),
+    }),
+    makeCheck({
+      ...checks[2],
+      status: "pass",
+      detail: `Informational: +${budget.added} -${budget.removed} across ${budget.files} upstream-owned files since ${base.slice(0, 12)}.`,
+    }),
+  ];
+});
+
 const vpCheck = Effect.fn("botsCompat.vpCheck")(function* (input: {
   readonly root: string;
   readonly id: string;
@@ -345,6 +447,7 @@ const runBotsCompat = Effect.fn("botsCompat.run")(function* (options: { readonly
   checks.push(yield* protocolVersionCheck(root));
   checks.push(yield* relayIsolationCheck(root));
   checks.push(yield* persistenceIsolationCheck(root));
+  checks.push(...(yield* upstreamSeams(root)));
 
   if (options.fast) {
     checks.push(

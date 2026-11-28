@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   BotPlaybookId,
   type BotMemoryFile,
@@ -194,6 +195,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const writeLock = yield* Semaphore.make(1);
+
+  const appName =
+    (yield* HostProcess.Environment).T3CODE_APP_FLAVOR === "r3" ? "R3 Code" : "T3 Code";
 
   const sha256 = Effect.fnUntraced(function* (content: string) {
     return yield* digest
@@ -465,6 +469,7 @@ const make = Effect.gen(function* () {
         .filter((relativePath) => relativePath.startsWith("playbooks/"));
       const sections = [
         "## Bot identity",
+        `You are a bot running inside ${appName}.`,
         identity?.content ?? bot.rolePrompt,
         "",
         "## Bot memory and playbook paths",

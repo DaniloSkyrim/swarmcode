@@ -2894,6 +2894,13 @@ export function resolveDesktopProductName(
     : (desktopPackageJson.productName ?? "T3 Code");
 }
 
+export function findR3SigningIdentity(output: string, name: string) {
+  const matches = [...output.matchAll(/^\s*\d+\) ([0-9A-F]{40}) "([^"]+)"$/gim)].filter(
+    (match) => match[2] === name,
+  );
+  return matches.length === 1 ? matches[0]?.[1] : undefined;
+}
+
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -3024,7 +3031,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
               },
             ]),
       ],
-      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      ...(flavor === "r3"
+        ? {
+            identity: "-",
+            hardenedRuntime: false,
+            notarize: false,
+            sign: path.join(repoRoot, "scripts/sign-macos.ts"),
+          }
+        : signed
+          ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
+          : {}),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
@@ -4018,7 +4034,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
 
   const configuredMacPasskeySigning =
-    options.platform === "mac" && options.signed
+    options.platform === "mac" && options.signed && options.flavor !== "r3"
       ? yield* Effect.try({
           try: () =>
             resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot }), options.flavor),
@@ -4209,6 +4225,33 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     delete buildEnv.APPLE_API_KEY;
     delete buildEnv.APPLE_API_KEY_ID;
     delete buildEnv.APPLE_API_ISSUER;
+  }
+
+  if (options.platform === "mac" && options.flavor === "r3") {
+    const requestedIdentity = buildEnv.R3_CODESIGN_IDENTITY?.trim();
+    delete buildEnv.CSC_LINK;
+    delete buildEnv.CSC_KEY_PASSWORD;
+    if (requestedIdentity) {
+      const identities = yield* spawnAndCollectOutput(
+        ChildProcess.make("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"]),
+      );
+      const identity = findR3SigningIdentity(identities.stdout, requestedIdentity);
+      if (identities.exitCode !== 0 || !identity) {
+        return yield* new BuildCommandFailedError({
+          command: "security find-identity -v -p codesigning",
+          exitCode: identities.exitCode || 1,
+          stderrTail: `Expected exactly one valid login keychain identity named ${requestedIdentity}.`,
+        });
+      }
+      buildEnv.R3_CODESIGN_IDENTITY_HASH = identity;
+    } else {
+      delete buildEnv.R3_CODESIGN_IDENTITY_HASH;
+      yield* Effect.logWarning(
+        "[desktop-artifact] R3_CODESIGN_IDENTITY is unset; signing R3 Code ad hoc.",
+      );
+    }
+  } else {
+    delete buildEnv.R3_CODESIGN_IDENTITY_HASH;
   }
 
   if (hostPlatform === "win32") {

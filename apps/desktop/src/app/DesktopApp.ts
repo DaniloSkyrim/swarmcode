@@ -398,7 +398,11 @@ const startup = Effect.gen(function* () {
       );
     }
   }
-  const userDataPath = yield* appIdentity.resolveUserDataPath;
+  const smoke =
+    environment.appFlavor === "r3" && (yield* HostProcess.Environment).R3_UPDATE_SMOKE === "1";
+  const userDataPath = smoke
+    ? environment.path.join(environment.baseDir, "smoke-electron")
+    : yield* appIdentity.resolveUserDataPath;
   yield* electronApp.setPath("userData", userDataPath);
   const carriedForwardState = yield* migrateR3ServerState({
     appFlavor: environment.appFlavor,
@@ -434,7 +438,7 @@ const startup = Effect.gen(function* () {
   }
 
   yield* appIdentity.configure;
-  yield* lifecycle.register;
+  if (!smoke) yield* lifecycle.register;
   yield* clerk.configure;
 
   yield* electronApp.whenReady.pipe(
@@ -456,6 +460,7 @@ const startup = Effect.gen(function* () {
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
+  if (smoke) return;
   yield* previewPasskeys.configure;
   yield* applicationMenu.configure;
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.

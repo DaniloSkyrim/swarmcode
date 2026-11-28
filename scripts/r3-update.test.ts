@@ -1,0 +1,332 @@
+import * as NodeSqlite from "node:sqlite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { UpdateStatus, launchR3UpdaterArgs } from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { findR3SigningIdentity } from "./build-desktop-artifact.ts";
+import { planBotMigration } from "./r3-migrate-upstream-sync.ts";
+import {
+  forkMigrations,
+  isAppSource,
+  isolationViolations,
+  seamBudget,
+} from "./r3-update/compat.ts";
+import {
+  backupDatabase,
+  git,
+  guardPath,
+  holdLock,
+  readJson,
+  withDatabase,
+  updatePaths,
+  writeJson,
+} from "./r3-update/io.ts";
+import { prepare, type Report } from "./r3-update/prepare.ts";
+import { backupRetention, planBuild, rollbackDatabases } from "./r3-update/model.ts";
+
+describe("R3 updater planning", () => {
+  it("runs all gates for a fresh build and reuses a gated artifact", () => {
+    assert.deepEqual(planBuild({ skipBuild: false, ready: false }), [
+      "dependencies",
+      "compatibility",
+      "building",
+      "smoke",
+    ]);
+    assert.deepEqual(planBuild({ skipBuild: true, ready: false }), [
+      "dependencies",
+      "compatibility",
+      "smoke",
+    ]);
+    assert.deepEqual(planBuild({ skipBuild: false, ready: true }), ["smoke"]);
+  });
+
+  it("prunes only finalized R3 backup names outside the three newest", () => {
+    const backup = (day: number) => `202611${day}T123456789Z-0.1.14-to-v0.1.15`;
+    assert.deepEqual(
+      backupRetention([backup(25), backup(27), ".pending-a", backup(26), backup(28), "unrelated"]),
+      [backup(25)],
+    );
+  });
+
+  it("always restores both databases after a failed install", () => {
+    assert.deepEqual(
+      rollbackDatabases({
+        automatic: true,
+        stateMigrationsChanged: false,
+        migrationLedgerChanged: false,
+      }),
+      { state: true, bots: true },
+    );
+  });
+
+  it("requires the state backup for changed migration code or a changed ledger", () => {
+    assert.isTrue(
+      rollbackDatabases({
+        automatic: false,
+        stateMigrationsChanged: true,
+        migrationLedgerChanged: false,
+      }).state,
+    );
+    assert.isTrue(
+      rollbackDatabases({
+        automatic: false,
+        stateMigrationsChanged: false,
+        migrationLedgerChanged: true,
+      }).state,
+    );
+    assert.deepEqual(
+      rollbackDatabases({
+        automatic: false,
+        stateMigrationsChanged: false,
+        migrationLedgerChanged: false,
+      }),
+      { state: false, bots: true },
+    );
+  });
+
+  it("passes paths and arguments to the launchd wrapper as separate argv entries", () => {
+    const node = "/path with spaces/node";
+    const script = "/R3 source/scripts/r3-update.ts";
+    const args = launchR3UpdaterArgs({
+      label: "r3.test",
+      log: "/test/log",
+      home: "/test",
+      path: "/bin",
+      node,
+      script,
+      signingIdentity: "R3 Local Signing",
+      args: ["--rollback", "/backups/test backup"],
+    });
+    assert.include(args, "R3_CODESIGN_IDENTITY=R3 Local Signing");
+    assert.deepEqual(args.slice(-5), [
+      node,
+      script,
+      "--worker",
+      "--rollback",
+      "/backups/test backup",
+    ]);
+  });
+});
+
+describe("R3 updater storage", () => {
+  it.effect("publishes and decodes status atomically without following a redirected file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temp = yield* fs.makeTempDirectoryScoped();
+        const dir = yield* fs.realPath(temp);
+        const file = path.join(dir, "update-status.json");
+        assert.isUndefined(yield* readJson(UpdateStatus, file));
+        const at = "2026-11-28T02:00:00Z";
+        const ready = {
+          phase: "ready",
+          startedAt: at,
+          updatedAt: at,
+          targetTag: "v0.1.15",
+          error: null,
+          backupPath: null,
+          rolledBack: false,
+          dryRun: true,
+        } as const;
+        yield* writeJson(file, ready);
+        assert.deepEqual(yield* readJson(UpdateStatus, file), ready);
+        assert.strictEqual((yield* fs.stat(file)).mode & 0o777, 0o600);
+        const alias = path.join(dir, "alias.json");
+        yield* fs.symlink(file, alias);
+        assert.strictEqual((yield* guardPath(alias).pipe(Effect.exit))._tag, "Failure");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("excludes a second worker and releases the lock at scope exit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const file = path.join(dir, "lock.sqlite");
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* holdLock(file);
+            const second = yield* Effect.scoped(holdLock(file)).pipe(Effect.exit);
+            assert.strictEqual(second._tag, "Failure");
+          }),
+        );
+        yield* Effect.scoped(holdLock(file));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("snapshots committed WAL data and leaves later writes in the live database", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(dir, "live.sqlite");
+        const dest = path.join(dir, "backup.sqlite");
+        using writer = new NodeSqlite.DatabaseSync(source);
+        writer.exec(
+          "PRAGMA journal_mode=WAL; CREATE TABLE test (value INTEGER); INSERT INTO test VALUES (1);",
+        );
+        assert.isTrue(yield* fs.exists(`${source}-wal`));
+        yield* backupDatabase(source, dest);
+        writer.exec("INSERT INTO test VALUES (2);");
+        const rows = yield* withDatabase(dest, (db) => db.prepare("SELECT value FROM test").all());
+        assert.deepEqual(
+          rows.map((row) => row.value),
+          [1],
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("R3 compatibility checks", () => {
+  it("allows unchanged upstream literals and flags added home and scheme literals", () => {
+    const upstream = 'const url = "t3code://app";';
+    assert.deepEqual(
+      isolationViolations(
+        `${upstream}\nconst a = "~/.t3";\nconst b = ".t3/state";\n${upstream}`,
+        upstream,
+      ),
+      [
+        { line: 2, literal: "~/.t3" },
+        { line: 3, literal: ".t3/" },
+        { line: 4, literal: "t3code://" },
+      ],
+    );
+    assert.isFalse(isAppSource("apps/web/src/file.browser.test.tsx"));
+    assert.isFalse(isAppSource("apps/server/src/testkit/fixture.ts"));
+    assert.isTrue(isAppSource("apps/desktop/src/app.ts"));
+  });
+
+  it("detects fork-only migration entries even when their ID was reused", () => {
+    const upstream = '[120, "Official", Migration0120],';
+    assert.deepEqual(forkMigrations(upstream, upstream), []);
+    assert.deepEqual(forkMigrations('[120, "Different", Migration0120],', upstream), [
+      "120_Different",
+    ]);
+  });
+
+  it("counts only upstream-owned non-Bots files for the seam budget", () => {
+    assert.deepEqual(
+      seamBudget(
+        "4\t2\tapps/a.ts\0-\t-\tapps/icon.png\x008\t3\tapps/bots/b.ts\x001\t0\tapps/c.ts\0",
+        new Set(["apps/a.ts", "apps/icon.png", "apps/bots/b.ts"]),
+      ),
+      { files: 2, added: 4, removed: 2 },
+    );
+  });
+
+  it("resolves a unique named signing identity and refuses ambiguous matches", () => {
+    const name = "R3 Code Local Signing";
+    const hash = "A".repeat(40);
+    const line = `  1) ${hash} "${name}"`;
+    assert.strictEqual(findR3SigningIdentity(line, name), hash);
+    assert.isUndefined(findR3SigningIdentity(line + "\n" + line, name));
+    assert.isUndefined(findR3SigningIdentity(line, "Other"));
+  });
+
+  it("migrates only the known updater playbook and legacy scheduled prompts", () => {
+    const files = [
+      {
+        name: "existing.md",
+        text: 'title: "Update R3 Code to Latest Release"\n\nRun sync:upstream',
+      },
+      { name: "custom.md", text: "Another playbook" },
+    ];
+    assert.deepEqual(
+      planBotMigration({
+        files,
+        schedules: [
+          { id: "old", prompt: "Run sync:upstream" },
+          { id: "new", prompt: "Run scripts/r3-update.ts" },
+          { id: "unrelated", prompt: "Check the build" },
+        ],
+      }),
+      { playbooks: ["existing.md"], schedules: ["old"] },
+    );
+  });
+});
+
+it.effect("leaves a conflicting merge in its sync worktree and safely reports it on retry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const root = path.join(dir, "checkout");
+      yield* fs.makeDirectory(root);
+      yield* git(root, "init", "-b", "fork");
+      yield* git(root, "config", "user.name", "R3 updater test");
+      yield* git(root, "config", "user.email", "updater@example.test");
+      const file = path.join(root, "seam.ts");
+      yield* git(root, "config", "commit.gpgsign", "false");
+      const commit = Effect.fn("r3Update.testCommit")(function* (content: string) {
+        yield* fs.writeFileString(file, content);
+        yield* git(root, "add", "seam.ts");
+        yield* git(root, "commit", "-qm", content.trim());
+        return yield* git(root, "rev-parse", "HEAD");
+      });
+      const common = yield* commit("common\n");
+      const source = yield* commit("fork\n");
+      yield* git(root, "switch", "--detach", common);
+      const target = yield* commit("upstream\n");
+      yield* git(root, "switch", "fork");
+      const paths = yield* Effect.provideService(updatePaths, HostProcess.HomeDirectory, dir);
+      const reports: ReadonlyArray<{
+        phase: UpdateStatus["phase"];
+        patch?: Partial<UpdateStatus>;
+      }>[] = [];
+      const runAttempt = Effect.gen(function* () {
+        const attempt: { phase: UpdateStatus["phase"]; patch?: Partial<UpdateStatus> }[] = [];
+        const report: Report = (phase, patch) =>
+          Effect.sync(() => {
+            attempt.push({ phase, ...(patch ? { patch } : {}) });
+          });
+        const exit = yield* prepare({
+          root,
+          paths,
+          report,
+          pnpm: "unexpected-pnpm",
+          skipBuild: undefined,
+          release: {
+            current: false,
+            target,
+            from: common,
+            installedCommit: undefined,
+            release: {
+              tag: "v1.0.0",
+              name: "Test release",
+              highlights: [],
+              changes: 1,
+              url: "https://example.com",
+            },
+          },
+        }).pipe(Effect.exit);
+        assert.strictEqual(exit._tag, "Failure");
+        reports.push(attempt);
+      });
+      yield* runAttempt;
+      yield* runAttempt;
+      const worktree = path.join(paths.worktrees, "v1.0.0");
+      for (const attempt of reports) {
+        assert.deepEqual(
+          attempt.map(({ phase }) => phase),
+          ["merging", "conflicts"],
+        );
+        assert.deepEqual(attempt.at(-1)?.patch?.seamConflicts, ["seam.ts"]);
+        assert.deepEqual(attempt.at(-1)?.patch?.generatedConflicts, []);
+        assert.strictEqual(attempt[0]?.patch?.worktree, worktree);
+      }
+      assert.strictEqual(yield* git(worktree, "rev-parse", "MERGE_HEAD"), target);
+      assert.strictEqual(yield* git(root, "rev-parse", "HEAD"), source);
+      assert.strictEqual(yield* git(root, "status", "--porcelain"), "");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
