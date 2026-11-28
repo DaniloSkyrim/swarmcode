@@ -247,8 +247,12 @@ export const openApp = Effect.fn("r3Update.linuxOpenApp")(function* (
   ]);
 });
 
+/** A desktop-entry string value: the format's own escaping doubles every backslash. */
+const desktopString = (value: string) => value.replaceAll("\\", "\\\\");
+
+/** One quoted Exec argument, escaped for quoting and then as a string value. */
 const escapeExec = (value: string) =>
-  `"${value.replace(/[\\"`$]/g, (char) => `\\${char}`).replaceAll("%", "%%")}"`;
+  `"${desktopString(value.replace(/[\\"`$]/g, (char) => `\\${char}`)).replaceAll("%", "%%")}"`;
 
 export function renderLauncherEntry(input: { readonly appImage: string; readonly icon: string }) {
   return [
@@ -257,8 +261,8 @@ export function renderLauncherEntry(input: { readonly appImage: string; readonly
     "Name=R3 Code",
     "Comment=Desktop GUI for coding agents",
     `Exec=${escapeExec(input.appImage)} %U`,
-    `TryExec=${input.appImage}`,
-    `Icon=${input.icon}`,
+    `TryExec=${desktopString(input.appImage)}`,
+    `Icon=${desktopString(input.icon)}`,
     "Terminal=false",
     "Categories=Development;",
     `MimeType=x-scheme-handler/${R3_SCHEME};`,

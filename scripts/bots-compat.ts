@@ -54,6 +54,9 @@ export const COMPATIBILITY_TEST_FILES = [
   "apps/web/src/r3/i18n/loadTranslations.browser.test.ts",
   "apps/desktop/src/app/R3SmokeMode.test.ts",
   "scripts/r3-release.test.ts",
+  "scripts/r3-release/github.test.ts",
+  "scripts/r3-update/linux.test.ts",
+  "apps/desktop/src/r3/backendPort.test.ts",
   "scripts/bots-compat.test.ts",
 ] as const;
 
