@@ -10,6 +10,7 @@ import {
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
 } from "../Sidebar.logic";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -18,24 +19,25 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDotDashedIcon,
-  ListTreeIcon,
   MessageCircleQuestionIcon,
   MessageSquareTextIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { useUiStateStore } from "../../uiStateStore";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
-import { BotStatusDot } from "../bots/BotStatusDot";
+import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { sidebarBotActivityMessage } from "./SidebarBotsSection";
+import { useSidebar } from "../ui/sidebar";
+import type { SidebarBotsState } from "./SidebarBotsSection";
 
 const CollapsedBotIdsSchema = Schema.Array(Schema.String);
 
@@ -65,6 +67,20 @@ export function filterOutBotOwnedSidebarThreads<T extends SidebarBotThreadIdenti
   return threads.filter(
     (thread) => sidebarThreadManagingBotId(thread) === null && !botMainThreadIds.has(thread.id),
   );
+}
+
+export function useOpenBotWorkspace() {
+  const router = useRouter();
+  const { setOpenMobile } = useSidebar();
+  return useStableCallback((botId: BotId) => {
+    setOpenMobile(false);
+    void router.navigate({ to: "/bots/$botId", params: { botId } });
+  });
+}
+
+export function useSelectedSidebarBotId(): BotId | null {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  return (/^\/bots\/([^/]+)\/?$/.exec(pathname)?.[1] as BotId | undefined) ?? null;
 }
 
 function botTreeThreadActivityMs(
@@ -256,8 +272,7 @@ function SidebarBotTreeGroup({
   const gt = useGT();
   const m = useMessages();
   const pendingCount = bot.pendingApprovalsCount + bot.pendingQuestionsCount;
-  const detail =
-    bot.activity === "idle" ? `@${bot.handle}` : m(sidebarBotActivityMessage(bot.activity));
+  const detail = bot.activity === "idle" ? `@${bot.handle}` : m(botActivityLabel(bot.activity));
   return (
     <li className="list-none">
       <div
@@ -334,7 +349,7 @@ function SidebarBotTreeGroup({
         <div className="ml-6 border-l border-sidebar-border/70 pl-2">
           {threads.length === 0 ? (
             <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground/75">
-              <T>No child threads yet</T>
+              <T>No threads yet</T>
             </p>
           ) : (
             <ul className="flex flex-col gap-px py-0.5">
@@ -364,32 +379,30 @@ function SidebarBotTreeGroup({
 }
 
 export function SidebarBotModeTree({
-  bots,
+  state,
   threads,
-  selectedBotId = null,
-  activeThreadKey = null,
+  activeThreadKey,
   projectByKey,
   projectDisplayNameByKey,
-  onExitBotMode,
-  onOpenBot,
   onOpenThread,
 }: {
-  readonly bots: readonly BotWithLiveState[];
+  readonly state: Pick<SidebarBotsState, "bots" | "treeShown" | "exitBotMode">;
   readonly threads: readonly EnvironmentThreadShell[];
-  readonly selectedBotId?: BotId | null;
-  readonly activeThreadKey?: string | null;
+  readonly activeThreadKey: string | null;
   readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
-  readonly onExitBotMode: () => void;
-  readonly onOpenBot: (botId: BotId) => void;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
 }) {
+  const { bots, exitBotMode: onExitBotMode } = state;
+  const onOpenBot = useOpenBotWorkspace();
+  const selectedBotId = useSelectedSidebarBotId();
   const gt = useGT();
   const [collapsedBotIds, setCollapsedBotIds] = useLocalStorage(
     "r3code:sidebar-bot-mode-collapsed-bots",
     [] as string[],
     CollapsedBotIdsSchema,
   );
+  if (!state.treeShown) return null;
   const groups = groupSidebarBotThreads(bots, threads);
   const toggleBotExpanded = (botId: BotId) => {
     setCollapsedBotIds((current) =>
@@ -399,24 +412,20 @@ export function SidebarBotModeTree({
 
   return (
     <section
-      aria-label={gt("Bot Mode")}
+      aria-label={gt("Bot mode")}
       className="flex flex-col"
       data-testid="sidebar-bot-mode-tree"
     >
-      <div className="mb-1 flex h-8 items-center gap-2 px-1">
-        <Button size="xs" variant="secondary" onClick={onExitBotMode}>
+      <div className="mb-1 flex h-8 items-center px-1">
+        <Button size="xs" variant="ghost-muted" onClick={onExitBotMode}>
           <ArrowLeftIcon aria-hidden />
-          <T>Back to all threads</T>
+          <T>All threads</T>
         </Button>
-        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-3xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
-          <ListTreeIcon aria-hidden className="size-3" />
-          <T>Bot Mode</T>
-        </span>
       </div>
       {groups.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-sidebar-border px-3 py-4 text-center text-xs text-sidebar-muted-foreground">
-          <T>No active bots yet</T>
-        </div>
+        <p className="px-3 py-2 text-xs text-sidebar-muted-foreground">
+          <T>No bots yet</T>
+        </p>
       ) : (
         <ul className="flex flex-col gap-1">
           {groups.map(({ bot, threads: botThreads }) => {

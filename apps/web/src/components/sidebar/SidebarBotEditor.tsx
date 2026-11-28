@@ -2,7 +2,6 @@ import {
   resolveBrowserProfiles,
   type BotCreateInput,
   type BotUpdateInput,
-  type ProjectId,
 } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -15,6 +14,7 @@ import {
   useCreateBot,
   useCreateBrowserProfileForBot,
 } from "../../state/bots";
+import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { BotEditorDialog } from "../bots/BotEditorDialog";
 import { toastManager } from "../ui/toast";
@@ -22,12 +22,11 @@ import { toastManager } from "../ui/toast";
 export function SidebarBotEditor({
   open,
   onClose,
-  projects,
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
-  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
 }) {
+  const projects = useProjects();
   const router = useRouter();
   const gt = useGT();
   const createBot = useCreateBot();

@@ -1,84 +1,104 @@
-import type { BotActivityStatus, BotId, BotWithLiveState } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { BotWithLiveState } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages } from "gt-react";
-import {
-  BotIcon,
-  ChevronDownIcon,
-  CircleUserRoundIcon,
-  ListIcon,
-  ListTreeIcon,
-  PlusIcon,
-} from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { ListTreeIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
+import { botsListAtom, useBotsSupported } from "~/state/bots";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
-import { BotStatusDot } from "../bots/BotStatusDot";
+import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
+import { withEffectiveBotActivity } from "../bots/botActivity";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarGroup } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
+import { SidebarBotEditor } from "./SidebarBotEditor";
+import {
+  filterOutBotOwnedSidebarThreads,
+  groupSidebarBotThreads,
+  useOpenBotWorkspace,
+  useSelectedSidebarBotId,
+} from "./SidebarBotModeTree";
 
-export interface SidebarBotsSummary {
-  readonly count: number;
-  readonly pendingApprovalsCount: number;
-  readonly pendingQuestionsCount: number;
-  readonly attentionCount: number;
-  readonly hasAttention: boolean;
+/** Everything the upstream sidebar needs from the bots layer, in one call. */
+export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly listedThreads: readonly T[];
+  readonly searching: boolean;
+}) {
+  const supported = useBotsSupported();
+  const bots = useAtomValue(botsListAtom);
+  const [botModeStored, setBotModeStored] = useLocalStorage(
+    "r3code:sidebar-bot-mode-enabled",
+    false,
+    Schema.Boolean,
+  );
+  const toggleBotMode = useStableCallback(() => setBotModeStored((current) => !current));
+  const exitBotMode = useStableCallback(() => setBotModeStored(false));
+  const botMode = supported && botModeStored;
+  const treeShown = botMode && !input.searching;
+  const treeThreads = treeShown
+    ? groupSidebarBotThreads(bots, input.listedThreads).flatMap((group) => group.threads)
+    : [];
+  const treeThreadKey = (thread: T) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  return {
+    supported,
+    botMode,
+    treeShown,
+    toggleBotMode,
+    exitBotMode,
+    // Unread finished runs are not work; a turn running in a bot thread is, before the server says so.
+    bots: withEffectiveBotActivity(bots, input.threads),
+    /** The threads the regular list shows: bot threads live under their bots. */
+    userThreads: filterOutBotOwnedSidebarThreads(input.listedThreads, bots),
+    /** While the bot tree replaces the list, keyboard navigation walks the tree's rows instead. */
+    treeRowKeys: treeShown ? treeThreads.map(treeThreadKey) : null,
+    treeThreadByKey: treeShown
+      ? new Map(treeThreads.map((thread) => [treeThreadKey(thread), thread] as const))
+      : null,
+  };
 }
 
-const SidebarBotsDisplayModeSchema = Schema.Literals(["avatars", "expanded", "collapsed"]);
-type SidebarBotsDisplayMode = typeof SidebarBotsDisplayModeSchema.Type;
-
-const BOT_STATUS_MESSAGES = {
-  working: msg("Working", { $context: "bot status" }),
-  needs_approval: msg("Needs approval", { $context: "bot status" }),
-  needs_input: msg("Needs input", { $context: "bot status" }),
-  error: msg("Error", { $context: "bot status" }),
-  idle: msg("Idle", { $context: "bot status" }),
-} as const satisfies Record<BotActivityStatus, string>;
-
-export function sidebarBotActivityMessage(status: BotActivityStatus): string {
-  return BOT_STATUS_MESSAGES[status];
-}
-
-export function nextSidebarBotsDisplayMode(mode: SidebarBotsDisplayMode): SidebarBotsDisplayMode {
-  return mode === "avatars" ? "expanded" : mode === "expanded" ? "collapsed" : "avatars";
-}
+export type SidebarBotsState = ReturnType<typeof useSidebarBots>;
 
 export function visibleSidebarBots(bots: readonly BotWithLiveState[]): readonly BotWithLiveState[] {
   return bots.filter((bot) => bot.archivedAt === null);
 }
 
-export function summarizeSidebarBots(bots: readonly BotWithLiveState[]): SidebarBotsSummary {
-  const visible = visibleSidebarBots(bots);
-  const pendingApprovalsCount = visible.reduce(
-    (count, bot) => count + bot.pendingApprovalsCount,
-    0,
-  );
-  const pendingQuestionsCount = visible.reduce(
-    (count, bot) => count + bot.pendingQuestionsCount,
-    0,
-  );
-  const attentionCount = pendingApprovalsCount + pendingQuestionsCount;
-  return {
-    count: visible.length,
-    pendingApprovalsCount,
-    pendingQuestionsCount,
-    attentionCount,
-    hasAttention: attentionCount > 0,
-  };
+export function pendingBotRequestCount(
+  bot: Pick<BotWithLiveState, "pendingApprovalsCount" | "pendingQuestionsCount">,
+): number {
+  return bot.pendingApprovalsCount + bot.pendingQuestionsCount;
 }
 
+/** The second line of a bot row: its status while it is busy, otherwise its role. */
 export function sidebarBotDetailKind(
   bot: Pick<BotWithLiveState, "activity" | "title" | "handle">,
 ): BotWithLiveState["activity"] | "title" | "handle" {
   return bot.activity === "idle" ? (bot.title === undefined ? "handle" : "title") : bot.activity;
 }
 
-function pendingBotCount(bot: BotWithLiveState): number {
-  return bot.pendingApprovalsCount + bot.pendingQuestionsCount;
+function BotAvatarWithStatus({ bot, size }: { bot: BotWithLiveState; size: "sm" | "md" }) {
+  return (
+    <span className="relative inline-flex shrink-0">
+      <BotAvatarBadge avatar={bot.avatar} size={size} />
+      <BotStatusDot
+        status={bot.activity}
+        decorative
+        className="absolute -right-0.5 -bottom-0.5 size-2.5 ring-2 ring-sidebar"
+      />
+    </span>
+  );
 }
 
 function SidebarBotRow({
@@ -93,16 +113,12 @@ function SidebarBotRow({
   const m = useMessages();
   const detailKind = sidebarBotDetailKind(bot);
   const detail =
-    detailKind === "working" ||
-    detailKind === "needs_approval" ||
-    detailKind === "needs_input" ||
-    detailKind === "error" ||
-    detailKind === "idle"
-      ? m(sidebarBotActivityMessage(detailKind))
-      : detailKind === "title"
-        ? bot.title
-        : `@${bot.handle}`;
-  const pendingCount = pendingBotCount(bot);
+    detailKind === "title"
+      ? bot.title
+      : detailKind === "handle"
+        ? `@${bot.handle}`
+        : m(botActivityLabel(detailKind));
+  const pendingCount = pendingBotRequestCount(bot);
   return (
     <button
       type="button"
@@ -110,20 +126,11 @@ function SidebarBotRow({
       data-testid="sidebar-bot-row"
       onClick={onSelect}
       className={cn(
-        "flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected
-          ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-          : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+        "flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) py-1.5 text-left text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
       )}
     >
-      <span className="relative inline-flex shrink-0">
-        <BotAvatarBadge avatar={bot.avatar} size="sm" />
-        <BotStatusDot
-          status={bot.activity}
-          decorative
-          className="absolute -right-0.5 -bottom-0.5 size-2.5 ring-2 ring-sidebar"
-        />
-      </span>
+      <BotAvatarWithStatus bot={bot} size="sm" />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
@@ -133,9 +140,7 @@ function SidebarBotRow({
             </Badge>
           ) : null}
         </span>
-        <span className="mt-0.5 block truncate text-xs text-sidebar-muted-foreground">
-          {detail}
-        </span>
+        <span className="block truncate text-xs text-sidebar-muted-foreground">{detail}</span>
       </span>
     </button>
   );
@@ -152,8 +157,10 @@ function SidebarBotAvatarButton({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const status = m(sidebarBotActivityMessage(bot.activity));
-  const label = gt("{name} · {status}", { name: bot.name, status });
+  const label = gt("{name} · {status}", {
+    name: bot.name,
+    status: m(botActivityLabel(bot.activity)),
+  });
   return (
     <SharedTooltipTrigger
       render={
@@ -164,150 +171,99 @@ function SidebarBotAvatarButton({
           data-testid="sidebar-bot-avatar"
           onClick={onSelect}
           className={cn(
-            "relative inline-flex size-7 shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            selected ? "ring-2 ring-primary" : "hover:ring-2 hover:ring-sidebar-foreground/25",
+            "relative inline-flex size-7 shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            selected
+              ? "ring-2 ring-primary ring-inset"
+              : "hover:ring-2 hover:ring-sidebar-foreground/25 hover:ring-inset",
           )}
         />
       }
       label={label}
       side="bottom"
     >
-      <BotAvatarBadge avatar={bot.avatar} size="md" />
-      <BotStatusDot
-        status={bot.activity}
-        decorative
-        className="absolute -right-0.5 -bottom-0.5 size-2.5 ring-2 ring-sidebar"
-      />
+      <BotAvatarWithStatus bot={bot} size="md" />
     </SharedTooltipTrigger>
   );
 }
 
-function SidebarBotAvatarStrip({
-  bots,
-  selectedBotId,
-  onSelectBot,
-  onCreateBot,
-}: {
-  readonly bots: readonly BotWithLiveState[];
-  readonly selectedBotId: BotId | null;
-  readonly onSelectBot: (botId: BotId) => void;
-  readonly onCreateBot: () => void;
-}) {
-  const gt = useGT();
+/**
+ * The bots above the thread list. Expanded, each bot is a row; collapsed, the bots shrink to a
+ * strip of avatars that scrolls once it overflows. Bot mode replaces the body with the bot tree.
+ */
+export function SidebarBotsSection({ state }: { readonly state: SidebarBotsState }) {
+  if (!state.supported) return null;
   return (
-    <div className="mt-1 h-9" data-testid="sidebar-bot-avatar-strip">
-      <ScrollArea hideScrollbars>
-        <div className="flex h-full w-max items-center gap-1.5 px-1">
-          {bots.map((bot) => (
-            <SidebarBotAvatarButton
-              key={bot.id}
-              bot={bot}
-              selected={selectedBotId === bot.id}
-              onSelect={() => onSelectBot(bot.id)}
-            />
-          ))}
-          <SharedTooltipTrigger
-            render={
-              // Built like the avatar buttons beside it, so it is the same circle at every size.
-              <button
-                type="button"
-                aria-label={gt("Create bot")}
-                data-testid="sidebar-bot-avatar-create"
-                onClick={onCreateBot}
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:size-3.5"
-              />
-            }
-            label={gt("Create bot")}
-            side="bottom"
-          >
-            <PlusIcon aria-hidden />
-          </SharedTooltipTrigger>
-        </div>
-      </ScrollArea>
-    </div>
+    <SidebarGroup className="shrink-0">
+      <SidebarBotsSectionBody
+        bots={state.bots}
+        botMode={state.botMode}
+        treeShown={state.treeShown}
+        onToggleBotMode={state.toggleBotMode}
+      />
+    </SidebarGroup>
   );
 }
 
-export function SidebarBotsSection({
+function SidebarBotsSectionBody({
   bots,
-  selectedBotId = null,
-  botModeEnabled,
+  botMode,
+  treeShown,
   onToggleBotMode,
-  onSelectBot,
-  onCreateBot,
 }: {
   readonly bots: readonly BotWithLiveState[];
-  readonly selectedBotId?: BotId | null;
-  readonly botModeEnabled: boolean;
+  readonly botMode: boolean;
+  readonly treeShown: boolean;
   readonly onToggleBotMode: () => void;
-  readonly onSelectBot: (botId: BotId) => void;
-  readonly onCreateBot: () => void;
 }) {
   const gt = useGT();
-  const [displayMode, setDisplayMode] = useLocalStorage(
-    "r3code:sidebar-bots-mode",
-    "avatars" as SidebarBotsDisplayMode,
-    SidebarBotsDisplayModeSchema,
+  const [expanded, setExpanded] = useLocalStorage(
+    "r3code:sidebar-bots-expanded",
+    false,
+    Schema.Boolean,
   );
+  const [editorOpen, setEditorOpen] = useState(false);
+  const openBot = useOpenBotWorkspace();
+  const selectedBotId = useSelectedSidebarBotId();
   const visibleBots = visibleSidebarBots(bots);
-  const summary = summarizeSidebarBots(bots);
-  const nextMode = nextSidebarBotsDisplayMode(displayMode);
-  const displayModeLabel =
-    displayMode === "avatars"
-      ? gt("Avatar strip", { $context: "bots sidebar display mode" })
-      : displayMode === "expanded"
-        ? gt("Expanded list", { $context: "bots sidebar display mode" })
-        : gt("Collapsed", { $context: "bots sidebar display mode" });
-  const nextDisplayModeLabel =
-    nextMode === "avatars"
-      ? gt("Avatar strip", { $context: "bots sidebar display mode" })
-      : nextMode === "expanded"
-        ? gt("Expanded list", { $context: "bots sidebar display mode" })
-        : gt("Collapsed", { $context: "bots sidebar display mode" });
-  const displayModeTooltip = gt("Bot display: {mode}. Click for {next}", {
-    mode: displayModeLabel,
-    next: nextDisplayModeLabel,
-  });
-  const DisplayModeIcon =
-    displayMode === "avatars"
-      ? CircleUserRoundIcon
-      : displayMode === "expanded"
-        ? ListIcon
-        : ChevronDownIcon;
+  const needsYou = visibleBots.some((bot) => pendingBotRequestCount(bot) > 0);
 
   return (
-    <section aria-label={gt("Bots")} className="group/bots-section">
-      <div className="flex h-8 items-center gap-1 px-1">
-        <div className="flex min-w-0 flex-1 items-center gap-2 px-1 text-xs font-medium text-sidebar-muted-foreground">
-          <BotIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="truncate">
-            <T>Bots</T>
-          </span>
-          {summary.hasAttention ? (
-            <span className="size-1.5 shrink-0 rounded-full bg-warning">
+    <section aria-label={gt("Bots")}>
+      <div className="group/bots-header relative mx-0.5">
+        <CollapsibleSectionHeader
+          expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+          data-testid="sidebar-bots-toggle"
+          accessory={
+            visibleBots.length > 0 ? (
+              <span className="font-normal tabular-nums group-hover/bots-header:invisible group-has-[:focus-visible]/bots-header:invisible pointer-coarse:invisible">
+                {visibleBots.length}
+              </span>
+            ) : undefined
+          }
+        >
+          <T>Bots</T>
+          {needsYou ? (
+            <span className="ms-1.5 inline-block size-1.5 rounded-full bg-warning align-middle">
               <span className="sr-only">
-                <T>One or more bots need you</T>
+                <T>A bot needs you</T>
               </span>
             </span>
           ) : null}
-          {summary.count > 0 ? (
-            <span className="shrink-0 text-3xs leading-none text-sidebar-muted-foreground/80 tabular-nums">
-              {summary.count}
-            </span>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        </CollapsibleSectionHeader>
+        {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
+        <span className="absolute inset-y-0 right-6 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/bots-header:opacity-100 pointer-coarse:opacity-100">
           <SharedTooltipTrigger
             render={
               <Toggle
-                aria-label={gt("Bot Mode")}
-                pressed={botModeEnabled}
+                aria-label={gt("Bot mode")}
+                pressed={botMode}
                 size="xs"
                 variant="ghost"
                 onPressedChange={onToggleBotMode}
               />
             }
-            label={gt("Bot Mode: organize sidebar by bots and their threads")}
+            label={gt("Bot mode: group threads under their bots")}
             side="bottom"
           >
             <ListTreeIcon aria-hidden className="size-3.5" />
@@ -317,74 +273,53 @@ export function SidebarBotsSection({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={displayModeTooltip}
-                data-testid="sidebar-bots-display-mode"
-                onClick={() => setDisplayMode(nextMode)}
+                aria-label={gt("New bot")}
+                onClick={() => setEditorOpen(true)}
               />
             }
-            label={displayModeTooltip}
-            side="bottom"
-          >
-            <DisplayModeIcon aria-hidden className="size-3.5" />
-          </SharedTooltipTrigger>
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt("Create bot")}
-                onClick={onCreateBot}
-              />
-            }
-            label={gt("Create bot")}
+            label={gt("New bot")}
             side="bottom"
           >
             <PlusIcon aria-hidden />
           </SharedTooltipTrigger>
-        </div>
+        </span>
       </div>
-      {displayMode === "collapsed" ? null : visibleBots.length === 0 ? (
-        displayMode === "expanded" ? (
-          <div className="mt-1 rounded-lg border border-dashed border-sidebar-border px-3 py-3 text-center">
-            <BotIcon aria-hidden className="mx-auto size-4 text-sidebar-muted-foreground" />
-            <p className="mt-2 text-xs text-sidebar-muted-foreground">
-              <T>Automate recurring work with a dedicated bot.</T>
-            </p>
-            <div className="mt-3 flex justify-center">
-              <Button size="xs" variant="outline" onClick={onCreateBot}>
-                <PlusIcon aria-hidden />
-                <T>Create your first Bot</T>
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <SidebarBotAvatarStrip
-            bots={visibleBots}
-            selectedBotId={selectedBotId}
-            onSelectBot={onSelectBot}
-            onCreateBot={onCreateBot}
-          />
-        )
-      ) : displayMode === "avatars" ? (
-        <SidebarBotAvatarStrip
-          bots={visibleBots}
-          selectedBotId={selectedBotId}
-          onSelectBot={onSelectBot}
-          onCreateBot={onCreateBot}
-        />
-      ) : (
-        <ul className="mt-1 flex flex-col gap-px" data-testid="sidebar-bot-expanded-list">
+      {treeShown ? null : visibleBots.length === 0 ? (
+        <button
+          type="button"
+          onClick={() => setEditorOpen(true)}
+          className="mx-0.5 flex h-8 w-[calc(100%-0.25rem)] cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <PlusIcon aria-hidden className="size-3.5" />
+          <T>New bot</T>
+        </button>
+      ) : expanded ? (
+        <ul className="flex flex-col gap-px" data-testid="sidebar-bot-expanded-list">
           {visibleBots.map((bot) => (
             <li key={bot.id}>
               <SidebarBotRow
                 bot={bot}
                 selected={selectedBotId === bot.id}
-                onSelect={() => onSelectBot(bot.id)}
+                onSelect={() => openBot(bot.id)}
               />
             </li>
           ))}
         </ul>
+      ) : (
+        <ScrollArea hideScrollbars className="h-9" data-testid="sidebar-bot-avatar-strip">
+          <div className="flex h-full w-max items-center gap-1.5 px-2">
+            {visibleBots.map((bot) => (
+              <SidebarBotAvatarButton
+                key={bot.id}
+                bot={bot}
+                selected={selectedBotId === bot.id}
+                onSelect={() => openBot(bot.id)}
+              />
+            ))}
+          </div>
+        </ScrollArea>
       )}
+      <SidebarBotEditor open={editorOpen} onClose={() => setEditorOpen(false)} />
     </section>
   );
 }
