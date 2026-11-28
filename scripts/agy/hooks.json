@@ -294,7 +294,7 @@
       "file": "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
       "snippets": [
         "useActiveSwarmStartedAt(thread.environmentId, thread.id)",
-        ": upstreamTopStatus;",
+        "icon: \"swarming\" as const,",
         "swarming: SwarmcodeBeeIcon,"
       ]
     },

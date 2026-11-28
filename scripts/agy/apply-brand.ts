@@ -31,7 +31,8 @@ const COPY_KEEP = new Set([
 // Catalog keys hash the English text, so renamed copy gets new keys; the old translations
 // are carried over to them after each app's own generator runs.
 const CATALOGS = [
-  { app: "apps/web", generator: ["node_modules/gt/bin/main.js", "generate"] },
+  // R3 Code keeps its strings' translations in an overlay merged over the catalogs at runtime.
+  { app: "apps/web", generator: ["node_modules/gt/bin/main.js", "generate"], overlay: "src/r3/i18n" },
   { app: "apps/desktop", generator: ["scripts/i18n-generate.mjs"] },
   { app: "apps/mobile", generator: ["node_modules/gt/bin/main.js", "generate"] },
 ];
@@ -273,7 +274,7 @@ const edits = (
   repository: string,
 ): ReadonlyArray<{
   readonly file: string;
-  readonly replace: ReadonlyArray<readonly [from: string, to: string]>;
+  readonly replace: ReadonlyArray<readonly [from: string | RegExp, to: string]>;
 }> => [
   {
     file: "scripts/build-desktop-artifact.ts",
@@ -296,17 +297,18 @@ const edits = (
         `    name: "t3code",\n    version: appVersion,`,
         `    name: "swarmcode",\n    version: appVersion,`,
       ],
-      [`homepage: "https://t3.codes"`, `homepage: "https://github.com/${repository}"`],
-      [`author: "T3 Tools"`, `author: "${NAME} contributors"`],
+      [`: "https://t3.codes",`, `: "https://github.com/${repository}",`],
+      [`: "T3 Tools",`, `: "${NAME} contributors",`],
     ],
   },
   {
     file: "apps/desktop/src/app/DesktopEnvironment.ts",
     replace: [
-      [`const APP_BASE_NAME = "T3 Code";`, `const APP_BASE_NAME = "${NAME}";`],
       [
-        `isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code"`,
-        `isDevelopment ? "${APP_ID}.dev" : "${APP_ID}"`,
+        `appId: "com.t3tools.t3code", // r3-compat: allow (official flavor identity)
+    baseName: "T3 Code",`,
+        `appId: "${APP_ID}",
+    baseName: "${NAME}",`,
       ],
     ],
   },
@@ -378,31 +380,18 @@ const edits = (
   },
   {
     file: "apps/web/src/components/sidebar/SidebarChrome.tsx",
+    // Patterns, not text: forks (R3 Code) wrap this mark, so match its whole import and body.
     replace: [
       [
-        `import { T3Wordmark } from "../T3Wordmark";`,
+        /import \{[^}]*\} from "\.\.\/T3Wordmark";/,
         `import { SwarmcodeBrandMark } from "../swarm/SwarmcodeBrandMark";`,
       ],
       [
-        `function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
-  return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
-      </span>
-    </span>
-  );
-}`,
+        /function SidebarBrandMark\(\{ onBackdrop \}: \{ onBackdrop: boolean \}\) \{\n[\s\S]*?\n\}\n/,
         `function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return <SwarmcodeBrandMark onBackdrop={onBackdrop} />;
-}`,
+}
+`,
       ],
     ],
   },
@@ -487,7 +476,8 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
     }
     let next = source.value;
     for (const [from, to] of replace) {
-      if (next.includes(from)) next = next.replaceAll(from, to);
+      const found = typeof from === "string" ? next.includes(from) : from.test(next);
+      if (found) next = typeof from === "string" ? next.replaceAll(from, to) : next.replace(from, to);
       else if (!next.includes(to)) problems.push(`${file}: no longer contains ${from}`);
     }
     if (next !== source.value) rewrites.push([file, next]);
@@ -534,7 +524,18 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
     return catalogs;
   });
   const before = new Map<string, Map<string, Record<string, unknown>>>();
-  for (const { app } of CATALOGS) before.set(app, yield* readCatalogs(app));
+  for (const { app, overlay } of CATALOGS) {
+    const catalogs = yield* readCatalogs(app);
+    const overlayDir = overlay === undefined ? undefined : path.join(root, app, overlay);
+    if (overlayDir !== undefined && (yield* fs.exists(overlayDir))) {
+      for (const file of yield* fs.readDirectory(overlayDir)) {
+        if (!file.endsWith(".json")) continue;
+        const extra = yield* decodeCatalog(yield* fs.readFileString(path.join(overlayDir, file)));
+        catalogs.set(file, { ...catalogs.get(file), ...extra });
+      }
+    }
+    before.set(app, catalogs);
+  }
 
   for (const [file, text] of rewrites) {
     yield* fs.writeFileString(path.join(root, file), text);

@@ -4073,6 +4073,8 @@ export const layer = Layer.unwrap(
                 agySwarm._tag === "Some"
                   ? Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)
                   : Layer.empty,
+              ),
+              Layer.provide(
                 Layer.succeed(PreviewAutomationBroker.PreviewAutomationBroker, previewAutomation),
               ),
               Layer.provide(
