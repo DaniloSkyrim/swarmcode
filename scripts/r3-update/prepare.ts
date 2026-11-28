@@ -24,7 +24,7 @@ import {
   writeJson,
   type UpdatePaths,
 } from "./io.ts";
-import { migrationIds, planBuild } from "./model.ts";
+import { migrationIds, planBuild, R3_DIST_DIR } from "./model.ts";
 import type { Bundle } from "./macos.ts";
 
 const tagPrefix = "refs/r3-update/upstream/tags/";
@@ -265,7 +265,7 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
   }
   if (plan.some((phase) => phase === "building")) {
     yield* report("building");
-    const output = "/tmp/r3-code-dist";
+    const output = R3_DIST_DIR;
     yield* fs.makeDirectory(output, { recursive: true, mode: 0o700 });
     const out = yield* fs.makeTempDirectory({ directory: output, prefix: `${release.tag}-` });
     yield* Console.log(

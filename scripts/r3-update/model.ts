@@ -61,4 +61,5 @@ export const migrationIds = (source: string) =>
 export const R3_BUNDLE_ID = "com.rohit3a.r3code";
 export const R3_SCHEME = "r3code";
 export const R3_APP = "/Applications/R3 Code.app";
+export const R3_DIST_DIR = "/tmp/r3-code-dist";
 export const R3_DATABASES = ["statev2.sqlite", "bots.sqlite"] as const;

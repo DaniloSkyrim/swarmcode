@@ -29,6 +29,12 @@ import { descendantPids, openPathsUnder, readAsarFile } from "./r3-update/macos.
 import { createPackage } from "@electron/asar";
 import { prepare, type Report } from "./r3-update/prepare.ts";
 import {
+  parseWorktrees,
+  pruneLeftovers,
+  staleBuilds,
+  staleWorktrees,
+} from "./r3-update/cleanup.ts";
+import {
   backupRetention,
   planBuild,
   preRollbackRetention,
@@ -415,3 +421,80 @@ it.effect("leaves a conflicting merge in its sync worktree and safely reports it
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+describe("leftover cleanup", () => {
+  it("selects only the updater's other sync worktrees and builds", () => {
+    assert.deepEqual(
+      parseWorktrees(
+        "worktree /repo\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/v2\nHEAD def\n",
+      ),
+      ["/repo", "/w/v2"],
+    );
+    assert.deepEqual(
+      staleWorktrees(["/repo", "/w/v1", "/w/v2", "/w/v1/nested", "/wx/v1"], "/w", "v2"),
+      ["/w/v1"],
+    );
+    assert.deepEqual(
+      staleBuilds(
+        ["v1.0.0-abc123", "v2.0.0-def456", "R3-Code-0.1.13-arm64.dmg", "v2.0.0-x"],
+        "v2.0.0-def456",
+      ),
+      ["v1.0.0-abc123"],
+    );
+  });
+
+  it.effect("removes clean old worktrees and builds but keeps uncommitted work", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const root = path.join(dir, "checkout");
+        yield* fs.makeDirectory(root);
+        yield* git(root, "init", "-b", "fork");
+        yield* git(root, "config", "user.name", "R3 updater test");
+        yield* git(root, "config", "user.email", "updater@example.test");
+        yield* git(root, "config", "commit.gpgsign", "false");
+        yield* fs.writeFileString(path.join(root, "a.txt"), "a\n");
+        yield* git(root, "add", "a.txt");
+        yield* git(root, "commit", "-qm", "a");
+        const paths = yield* Effect.provideService(updatePaths, HostProcess.HomeDirectory, dir);
+        yield* fs.makeDirectory(paths.worktrees, { recursive: true });
+        for (const tag of ["v1", "v2", "v3"]) {
+          yield* git(
+            root,
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            `sync/${tag}`,
+            path.join(paths.worktrees, tag),
+          );
+          yield* fs.writeFileString(path.join(paths.worktrees, `${tag}.artifact.json`), "{}");
+        }
+        yield* fs.writeFileString(path.join(paths.worktrees, "v2", "a.txt"), "unfinished\n");
+        const dist = path.join(dir, "dist");
+        for (const name of ["v1-aaaaaa", "v3-bbbbbb", "v3-cccccc"]) {
+          yield* fs.makeDirectory(path.join(dist, name), { recursive: true });
+        }
+        yield* fs.writeFileString(path.join(dist, "manual.dmg"), "");
+        yield* pruneLeftovers({
+          root,
+          paths,
+          keepTag: "v3",
+          keepDmg: path.join(dist, "v3-cccccc", "R3.dmg"),
+          distDir: dist,
+        });
+        assert.isFalse(yield* fs.exists(path.join(paths.worktrees, "v1")));
+        assert.isFalse(yield* fs.exists(path.join(paths.worktrees, "v1.artifact.json")));
+        assert.isTrue(yield* fs.exists(path.join(paths.worktrees, "v2", "a.txt")));
+        assert.isTrue(yield* fs.exists(path.join(paths.worktrees, "v3")));
+        assert.strictEqual(
+          yield* git(root, "rev-parse", "--verify", "sync/v1"),
+          yield* git(root, "rev-parse", "HEAD"),
+        );
+        assert.deepEqual((yield* fs.readDirectory(dist)).toSorted(), ["manual.dmg", "v3-cccccc"]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

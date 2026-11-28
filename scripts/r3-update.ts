@@ -29,6 +29,7 @@ import {
 } from "./r3-update/io.ts";
 import { backendHealth, inspectBundle, mountDmg, smokeTest } from "./r3-update/macos.ts";
 import { R3_APP } from "./r3-update/model.ts";
+import { pruneLeftovers } from "./r3-update/cleanup.ts";
 import { install, recover, restore } from "./r3-update/install.ts";
 import {
   findRelease,
@@ -264,6 +265,12 @@ const cli = Command.make("r3-update", options, (opts) =>
             }
           }
           yield* report("complete");
+          yield* pruneLeftovers({
+            root,
+            paths,
+            keepTag: found.release.tag,
+            keepDmg: prepared.dmg,
+          }).pipe(Effect.ignore({ log: true }));
         }),
       ).pipe(Effect.exit);
       if (result._tag === "Failure") {
