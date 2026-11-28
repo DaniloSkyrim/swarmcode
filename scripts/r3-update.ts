@@ -30,6 +30,7 @@ import {
 import { backendHealth, inspectBundle, mountDmg, smokeTest } from "./r3-update/macos.ts";
 import { R3_APP } from "./r3-update/model.ts";
 import { pruneLeftovers } from "./r3-update/cleanup.ts";
+import { planR3Release } from "./r3-release/model.ts";
 import { install, recover, restore } from "./r3-update/install.ts";
 import {
   findRelease,
@@ -48,6 +49,10 @@ const options = {
     "Merge, build, and smoke test in isolation without installing or pushing.",
   ),
   check: bool("check", "Check availability and publish release notes without preparing a build."),
+  forRelease: bool(
+    "for-release",
+    "Check or prepare a release on the selected track independently of the installed app.",
+  ),
   status: bool("status", "Print the last updater status as JSON."),
   rollback: bool("rollback", "Restore the previous R3 build. Optionally pass a backup directory."),
   yes: bool("yes", "Authorize installation."),
@@ -68,6 +73,7 @@ const cli = Command.make("r3-update", options, (opts) =>
       const modes = [opts.status, opts.check, opts.rollback, opts.dryRun].filter(Boolean);
       if (
         modes.length > 1 ||
+        (opts.forRelease && !opts.check && !opts.dryRun) ||
         (!opts.rollback && Option.isSome(opts.backupDir)) ||
         (modes.length > 0 && opts.push) ||
         ((opts.status || opts.rollback || opts.check) && Option.isSome(opts.skipBuild))
@@ -91,6 +97,12 @@ const cli = Command.make("r3-update", options, (opts) =>
       const root = yield* fs.realPath(yield* path.fromFileUrl(new URL("..", import.meta.url)));
       yield* guardPath(paths.config);
       const config = yield* readJson(UpdateConfig, paths.config);
+      const channel = Option.getOrUndefined(opts.channel) ?? config?.channel ?? "nightly";
+      const tag = Option.getOrUndefined(opts.tag);
+      if (opts.forRelease && opts.check) {
+        const found = yield* findRelease({ root, channel, tag, exactChannel: true });
+        return yield* Console.log(formatJson(found));
+      }
       const env = yield* HostProcess.Environment;
       const signingIdentity = env.R3_CODESIGN_IDENTITY ?? config?.signingIdentity;
       const node = yield* HostProcess.ExecutablePath;
@@ -144,8 +156,6 @@ const cli = Command.make("r3-update", options, (opts) =>
       yield* Effect.forEach([paths.status, paths.release, paths.journal], guardPath, {
         discard: true,
       });
-      const channel = Option.getOrUndefined(opts.channel) ?? config?.channel ?? "nightly";
-      const tag = Option.getOrUndefined(opts.tag);
       if (opts.check) {
         const installed = yield* inspectBundle(R3_APP);
         const found = yield* findRelease({ root, channel, tag, installed });
@@ -184,17 +194,27 @@ const cli = Command.make("r3-update", options, (opts) =>
           if (opts.rollback) {
             return yield* restore({ paths, report, backupPath: backupDir, automatic: false });
           }
-          const installed = yield* inspectBundle(R3_APP);
+          const installed = opts.forRelease ? undefined : yield* inspectBundle(R3_APP);
           if (yield* git(root, "diff", "--name-only", "--diff-filter=U")) {
             return yield* failure(
               "verify updater checkout",
               "finish the open checkout merge before starting another update",
             );
           }
-          const found = yield* findRelease({ root, channel, tag, installed });
-          if (found.current && tag === undefined) {
+          const found = yield* findRelease({
+            root,
+            channel,
+            tag,
+            installed,
+            exactChannel: opts.forRelease,
+          });
+          if (found.current && tag === undefined && !opts.forRelease) {
             if (opts.push) {
-              if (!found.installedCommit || !(yield* backendHealth(paths.state, installed))) {
+              if (
+                !installed ||
+                !found.installedCommit ||
+                !(yield* backendHealth(paths.state, installed))
+              ) {
                 return yield* failure(
                   "publish installed R3 source",
                   "the installed build or its healthy server could not be verified",
@@ -205,13 +225,20 @@ const cli = Command.make("r3-update", options, (opts) =>
             yield* writeJson(paths.release, null);
             return yield* report("complete", { targetTag: found.release.tag });
           }
-          if (compareReleaseTags(found.release.tag, `v${installed.version}`) < 0) {
+          const installedTag = installed && `v${installed.version}`;
+          if (
+            installedTag &&
+            compareReleaseTags(
+              found.release.tag,
+              planR3Release(installedTag)?.upstreamTag ?? installedTag,
+            ) < 0
+          ) {
             return yield* failure(
               "select update release",
               "use --rollback to restore an older release",
             );
           }
-          if (!found.current) yield* writeJson(paths.release, found.release);
+          if (!opts.forRelease && !found.current) yield* writeJson(paths.release, found.release);
           yield* report("merging", { targetTag: found.release.tag });
           const prepared = yield* prepare({
             root,
@@ -221,6 +248,7 @@ const cli = Command.make("r3-update", options, (opts) =>
             pnpm: config?.pnpm ?? (yield* command("/usr/bin/which", ["pnpm"])),
             skipBuild,
             signingIdentity,
+            forRelease: opts.forRelease,
           });
           yield* report("smoke", { dmg: prepared.dmg, sourceCommit: prepared.head });
           const bundle = yield* mountDmg(prepared.dmg);
@@ -237,7 +265,7 @@ const cli = Command.make("r3-update", options, (opts) =>
           yield* smokeTest(bundle, paths.home);
           yield* rememberArtifact(prepared);
           yield* report("ready");
-          if (opts.dryRun) return;
+          if (opts.dryRun || !installed) return;
           yield* install({
             paths,
             report,
