@@ -15,6 +15,8 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -144,6 +146,7 @@ const withRouter = <A, E, R>(
     readonly runtimeRequests?: ReadonlyArray<OrchestrationV2RuntimeRequest>;
     readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+    readonly messages?: ReadonlyArray<Record<string, unknown>>;
     readonly dispatched?: Array<OrchestrationV2ServerCommand>;
     readonly memoryUpkeep?: BotMemoryUpkeepService.BotMemoryUpkeepService["Service"];
     readonly projectTitle?: string;
@@ -187,7 +190,7 @@ const withRouter = <A, E, R>(
           runtimeRequests: input.runtimeRequests ?? [],
           turnItems: input.turnItems ?? [],
           runs: input.runs ?? [],
-          messages: [],
+          messages: input.messages ?? [],
         } as never),
     });
     const orchestratorLayer = Layer.mock(Orchestrator.OrchestratorV2)({
@@ -641,3 +644,270 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "reconcileNow settles resolved/expired/missing runtime requests and expires items for gone threads",
+  () => {
+    const liveThreadId = ThreadId.make("thread:live");
+    const deletedThreadId = ThreadId.make("thread:deleted");
+    const goneThreadId = ThreadId.make("thread:gone");
+    const liveThread = thread(liveThreadId, botId);
+    const deletedThread = {
+      ...thread(deletedThreadId, botId),
+      deletedAt: occurredAt,
+    } as unknown as OrchestrationV2AppThread;
+    return withRouter(
+      {
+        threads: [liveThread, deletedThread],
+        runtimeRequests: [
+          {
+            ...runtimeRequest("resolved"),
+            id: "request:resolved",
+            threadId: liveThreadId,
+          } as never,
+          { ...runtimeRequest("expired"), id: "request:expired", threadId: liveThreadId } as never,
+          {
+            ...runtimeRequest("pending"),
+            id: "request:still-pending",
+            threadId: liveThreadId,
+          } as never,
+        ],
+      },
+      Effect.gen(function* () {
+        const router = yield* BotEventRouter.BotEventRouter;
+        const store = yield* BotStore.BotStore;
+        yield* store.createBot(bot(botId, "manager"));
+        const seedItem = (id: string, targetThreadId: ThreadId, runtimeRequestId: string | null) =>
+          store.upsertInboxItem({
+            id: `bot-inbox:${id}` as never,
+            botId,
+            kind: runtimeRequestId === null ? "run_completed" : "permission_approval",
+            status: "pending",
+            threadId: targetThreadId,
+            projectId,
+            runtimeRequestId,
+            runId: null,
+            turnItemId: null,
+            handoffId: null,
+            title: id,
+            summary: null,
+            payloadJson: null,
+            createdAt: at,
+            updatedAt: at,
+            resolvedAt: null,
+          });
+        yield* seedItem("resolved", liveThreadId, "request:resolved");
+        yield* seedItem("expired", liveThreadId, "request:expired");
+        yield* seedItem("missing-req", liveThreadId, "request:missing");
+        yield* seedItem("pending", liveThreadId, "request:still-pending");
+        yield* seedItem("deleted-thread", deletedThreadId, "request:del");
+        yield* seedItem("gone-thread", goneThreadId, null);
+
+        yield* router.reconcileNow();
+
+        const byId = new Map(
+          (yield* store.listInboxItems({ botId })).map((item) => [item.id as string, item.status]),
+        );
+        assert.equal(byId.get("bot-inbox:resolved"), "resolved");
+        assert.equal(byId.get("bot-inbox:expired"), "expired");
+        assert.equal(byId.get("bot-inbox:missing-req"), "expired");
+        assert.equal(byId.get("bot-inbox:pending"), "pending");
+        assert.equal(byId.get("bot-inbox:deleted-thread"), "expired");
+        assert.equal(byId.get("bot-inbox:gone-thread"), "expired");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "allows dismissing message-mode user questions while still blocking live questions",
+  () => {
+    const messageQuestionTurnItem = {
+      id: "turn-item:q-msg",
+      threadId,
+      runId: "run:one",
+      nodeId: "node:q-msg",
+      type: "user_input_request",
+      requestId: "request:q-msg",
+      status: "waiting",
+      title: "Optional clarification",
+      responseMode: "message",
+      questions: [{ id: "q1", header: "Q1", question: "Any preference?", options: [] }],
+      createdAt: occurredAt,
+      updatedAt: occurredAt,
+    } as unknown as OrchestrationV2TurnItem;
+    const liveQuestionTurnItem = {
+      id: "turn-item:q-live",
+      threadId,
+      runId: "run:one",
+      nodeId: "node:q-live",
+      type: "user_input_request",
+      requestId: "request:q-live",
+      status: "waiting",
+      title: "Blocking question",
+      questions: [{ id: "q2", header: "Q2", question: "Choose one", options: [] }],
+      createdAt: occurredAt,
+      updatedAt: occurredAt,
+    } as unknown as OrchestrationV2TurnItem;
+    return withRouter(
+      {
+        threads: [thread()],
+        turnItems: [messageQuestionTurnItem, liveQuestionTurnItem],
+      },
+      Effect.gen(function* () {
+        const router = yield* BotEventRouter.BotEventRouter;
+        const store = yield* BotStore.BotStore;
+        yield* store.createBot(bot(botId, "manager"));
+        yield* router.handle(
+          event("runtime-request.updated", {
+            ...runtimeRequest("pending", "user_input"),
+            id: "request:q-msg",
+            responseCapability: { type: "message" },
+          } as never),
+        );
+        yield* router.handle(
+          event("runtime-request.updated", {
+            ...runtimeRequest("pending", "user_input"),
+            id: "request:q-live",
+            responseCapability: { type: "live", providerSessionId: "session:1" },
+          } as never),
+        );
+
+        const items = yield* store.listInboxItems({ botId });
+        const msgItem = items.find((item) => item.runtimeRequestId === "request:q-msg");
+        const liveItem = items.find((item) => item.runtimeRequestId === "request:q-live");
+        assert.isDefined(msgItem);
+        assert.isDefined(liveItem);
+
+        const dismissed = yield* router.dismissInboxItem(botId, msgItem.id);
+        assert.equal(dismissed.status, "dismissed");
+
+        const rejected = yield* router.dismissInboxItem(botId, liveItem.id).pipe(Effect.flip);
+        assert.equal(rejected._tag, "BotInboxResponseInvalidError");
+      }),
+    );
+  },
+);
+
+it.effect("correlates handoff completion to its target message/run on a shared main thread", () => {
+  const sharedMain = ThreadId.make("thread:worker-main");
+  const unrelatedRun = {
+    ...terminalRun("completed"),
+    id: RunId.make("run:unrelated"),
+    threadId: sharedMain,
+    userMessageId: MessageId.make("msg:unrelated"),
+    output: { value: "Unrelated user turn summary", submittedAt: at },
+  } as unknown as OrchestrationV2Run;
+  const handoffRun = {
+    ...terminalRun("completed"),
+    id: RunId.make("run:handoff"),
+    ordinal: 2,
+    threadId: sharedMain,
+    userMessageId: MessageId.make("msg:handoff"),
+    output: { value: "Real handoff result", submittedAt: at },
+  } as unknown as OrchestrationV2Run;
+  return withRouter(
+    {
+      threads: [thread(sharedMain, otherBotId), thread(ThreadId.make("thread:source"), botId)],
+    },
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const handoffs = yield* BotHandoffService.BotHandoffService;
+      const router = yield* BotEventRouter.BotEventRouter;
+      yield* store.createBot(bot(botId, "manager"));
+      yield* store.createBot({ ...bot(otherBotId, "worker"), mainThreadId: sharedMain });
+
+      const handoff = yield* handoffs.create({
+        fromBotId: botId,
+        toBotId: otherBotId,
+        sourceThreadId: ThreadId.make("thread:source"),
+        prompt: "Check CI",
+      });
+      yield* handoffs.start(handoff.id, sharedMain, {
+        targetMessageId: MessageId.make("msg:handoff"),
+      });
+
+      yield* router.handle(event("run.updated", unrelatedRun));
+      assert.equal((yield* store.getHandoff(handoff.id))?.status, "working");
+      assert.isEmpty(yield* store.listInboxItems({ botId }));
+
+      yield* router.handle(event("run.updated", handoffRun));
+      const finished = yield* store.getHandoff(handoff.id);
+      assert.equal(finished?.status, "completed");
+      assert.equal(finished?.summary, "Real handoff result");
+      const notifications = yield* store.listInboxItems({ botId });
+      assert.equal(notifications.length, 1);
+      assert.equal(notifications[0]?.summary, "Real handoff result");
+    }),
+  );
+});
+
+it.effect("suppresses run_completed inbox spam for interactive main-thread turns", () => {
+  const mainThread = ThreadId.make("thread:atlas-main");
+  const interactiveRun = {
+    ...terminalRun("completed"),
+    id: RunId.make("run:interactive"),
+    threadId: mainThread,
+    userMessageId: MessageId.make("msg:interactive"),
+  } as unknown as OrchestrationV2Run;
+  const scheduledRun = {
+    ...terminalRun("completed"),
+    id: RunId.make("run:scheduled"),
+    ordinal: 2,
+    threadId: mainThread,
+    userMessageId: MessageId.make("msg:scheduled"),
+  } as unknown as OrchestrationV2Run;
+  const failedRun = {
+    ...terminalRun("failed"),
+    id: RunId.make("run:failed"),
+    ordinal: 3,
+    threadId: mainThread,
+    userMessageId: MessageId.make("msg:failed"),
+    completedAt: DateTime.makeUnsafe("2026-01-01T00:01:00.000Z"),
+  } as unknown as OrchestrationV2Run;
+  return withRouter(
+    {
+      threads: [thread(mainThread, botId)],
+      messages: [
+        {
+          id: MessageId.make("msg:interactive"),
+          role: "user",
+          createdBy: "user",
+          text: "hello",
+        },
+        {
+          id: MessageId.make("msg:scheduled"),
+          role: "user",
+          createdBy: "user",
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          text: "daily check",
+        },
+        {
+          id: MessageId.make("msg:failed"),
+          role: "user",
+          createdBy: "user",
+          text: "oops",
+        },
+      ],
+    },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot({ ...bot(botId, "atlas"), mainThreadId: mainThread });
+
+      yield* router.handle(event("run.updated", interactiveRun));
+      assert.isEmpty(yield* store.listInboxItems({ botId }));
+
+      yield* router.handle(event("run.updated", scheduledRun));
+      yield* router.handle(event("run.updated", failedRun));
+      const items = yield* store.listInboxItems({ botId });
+      assert.deepStrictEqual(
+        items.map((item) => [item.runId, item.kind]),
+        [
+          ["run:scheduled", "run_completed"],
+          ["run:failed", "run_failed"],
+        ],
+      );
+    }),
+  );
+});

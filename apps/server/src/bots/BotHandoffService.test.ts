@@ -1,11 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type BotRecord, BotId, ThreadId } from "@t3tools/contracts";
+import { type BotRecord, BotId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotStore from "./BotStore.ts";
@@ -172,4 +174,90 @@ it.effect(
         assert.equal(cancelled.status, "cancelled");
       }),
     ),
+);
+
+it.effect(
+  "counts depth only across active handoffs in the source chain, not completed history or null targets",
+  () =>
+    withService(
+      Effect.gen(function* () {
+        const store = yield* BotStore.BotStore;
+        const service = yield* BotHandoffService.BotHandoffService;
+        for (const name of ["a", "b", "c"]) yield* store.createBot(bot(name));
+        const sharedMain = threadId("b-main");
+
+        // Six sequential completed handoffs through b's reused main thread must stay depth 0.
+        for (let i = 0; i < 6; i += 1) {
+          const incoming = yield* service.create({
+            fromBotId: botId("a"),
+            toHandle: "b",
+            sourceThreadId: threadId(`a-turn-${i}`),
+            prompt: `task ${i}`,
+          });
+          assert.equal(incoming.depth, 0);
+          yield* service.start(incoming.id, sharedMain);
+          yield* service.complete(incoming.id, { summary: "done" });
+
+          const followUp = yield* service.create({
+            fromBotId: botId("b"),
+            toHandle: "c",
+            sourceThreadId: sharedMain,
+            prompt: `followup ${i}`,
+          });
+          assert.equal(followUp.depth, 0);
+          yield* service.complete(followUp.id, { summary: "done" });
+        }
+
+        // An unstarted (targetThreadId: null) active handoff to b must not inflate depth on another thread.
+        yield* service.create({
+          fromBotId: botId("a"),
+          toHandle: "b",
+          sourceThreadId: threadId("unrelated-a"),
+          prompt: "queued",
+        });
+        const independent = yield* service.create({
+          fromBotId: botId("b"),
+          toHandle: "c",
+          sourceThreadId: threadId("other-b-thread"),
+          prompt: "independent",
+        });
+        assert.equal(independent.depth, 0);
+      }),
+    ),
+);
+
+it.effect("publishes live updates on handoff state changes and stores correlation ids", () =>
+  withService(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const service = yield* BotHandoffService.BotHandoffService;
+      yield* store.createBot(bot("a"));
+      yield* store.createBot(bot("b"));
+
+      const collect = yield* service
+        .streamHandoffUpdates()
+        .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+      yield* Effect.yieldNow;
+
+      const created = yield* service.create({
+        fromBotId: botId("a"),
+        toHandle: "b",
+        sourceThreadId: threadId("source"),
+        prompt: "inspect",
+      });
+      const started = yield* service.start(created.id, threadId("target"), {
+        targetMessageId: MessageId.make("msg:1"),
+        targetRunId: RunId.make("run:1"),
+      });
+      assert.equal(started.targetMessageId, MessageId.make("msg:1"));
+      assert.equal(started.targetRunId, RunId.make("run:1"));
+      yield* service.complete(created.id, { summary: "ok" });
+
+      const events = yield* Fiber.join(collect);
+      assert.deepStrictEqual(
+        events.map((handoff) => handoff.status),
+        ["pending", "working", "completed"],
+      );
+    }),
+  ),
 );

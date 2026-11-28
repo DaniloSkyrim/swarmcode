@@ -5,6 +5,8 @@ import {
   type BotHandoffId,
   type BotId,
   BotHandoffId as BotHandoffIdSchema,
+  type MessageId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -12,8 +14,10 @@ import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as BotStore from "./BotStore.ts";
 
@@ -109,14 +113,20 @@ type HandoffFailure =
 const serviceError = (operation: string) => (cause: unknown) =>
   new BotHandoffServiceError({ operation, cause });
 
+export interface BotHandoffStartCorrelation {
+  readonly targetMessageId?: MessageId | null | undefined;
+  readonly targetRunId?: RunId | null | undefined;
+}
+
 export class BotHandoffService extends Context.Service<
   BotHandoffService,
   {
     readonly create: (input: BotHandoffCreateInput) => Effect.Effect<BotHandoff, HandoffFailure>;
-    /** Marks a pending handoff as running in its target thread. */
+    /** Marks a pending handoff as running in its target thread, optionally correlated to its message/run. */
     readonly start: (
       id: BotHandoffId,
       targetThreadId: ThreadId,
+      correlation?: BotHandoffStartCorrelation,
     ) => Effect.Effect<BotHandoff, HandoffFailure>;
     readonly complete: (
       id: BotHandoffId,
@@ -133,6 +143,8 @@ export class BotHandoffService extends Context.Service<
       },
     ) => Effect.Effect<BotHandoff, HandoffFailure>;
     readonly cancel: (id: BotHandoffId) => Effect.Effect<BotHandoff, HandoffFailure>;
+    /** Live handoff state writes so bot subscribers reflect active and finished handoffs. */
+    readonly streamHandoffUpdates: () => Stream.Stream<BotHandoff>;
   }
 >()("t3/bots/BotHandoffService") {}
 
@@ -161,7 +173,10 @@ const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const random = yield* SecureRandom.SecureRandom;
   const handoffLock = yield* Semaphore.make(1);
+  const handoffChanges = yield* PubSub.unbounded<BotHandoff>();
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
+  const publish = (handoff: BotHandoff) => PubSub.publish(handoffChanges, handoff);
 
   const requireHandoff = Effect.fnUntraced(function* (id: BotHandoffId) {
     const handoff = yield* store.getHandoff(id).pipe(Effect.mapError(serviceError("handoffs.get")));
@@ -174,6 +189,7 @@ const make = Effect.gen(function* () {
       .updateHandoff(handoff)
       .pipe(Effect.mapError(serviceError("handoffs.update")));
     if (!updated) return yield* new BotHandoffNotFoundError({ handoffId: handoff.id });
+    yield* publish(handoff);
     return handoff;
   });
 
@@ -242,15 +258,11 @@ const make = Effect.gen(function* () {
               toBotId: toBot.id,
             });
           }
-          const allHandoffs = yield* store
-            .listHandoffs()
-            .pipe(Effect.mapError(serviceError("handoffs.list")));
-          const depth = allHandoffs
+          const depth = active
             .filter(
               (handoff) =>
                 handoff.toBotId === input.fromBotId &&
-                (handoff.targetThreadId === input.sourceThreadId ||
-                  handoff.targetThreadId === null),
+                handoff.targetThreadId === input.sourceThreadId,
             )
             .reduce((maximum, handoff) => Math.max(maximum, handoff.depth + 1), 0);
           if (depth > MAX_HANDOFF_DEPTH) {
@@ -277,14 +289,31 @@ const make = Effect.gen(function* () {
           yield* store
             .createHandoff(handoff)
             .pipe(Effect.mapError(serviceError("handoffs.create")));
+          yield* publish(handoff);
           return handoff;
         }),
       );
     }),
 
-    start: Effect.fn("BotHandoffService.start")(function* (id, targetThreadId) {
+    start: Effect.fn("BotHandoffService.start")(function* (id, targetThreadId, correlation) {
       const current = yield* requireHandoff(id);
-      if (current.status === "working" && current.targetThreadId === targetThreadId) return current;
+      const nextMessageId =
+        correlation?.targetMessageId === undefined
+          ? current.targetMessageId
+          : correlation.targetMessageId;
+      const nextRunId =
+        correlation?.targetRunId === undefined ? current.targetRunId : correlation.targetRunId;
+      if (current.status === "working" && current.targetThreadId === targetThreadId) {
+        if (nextMessageId === current.targetMessageId && nextRunId === current.targetRunId) {
+          return current;
+        }
+        return yield* updateHandoff({
+          ...current,
+          ...(nextMessageId === undefined ? {} : { targetMessageId: nextMessageId }),
+          ...(nextRunId === undefined ? {} : { targetRunId: nextRunId }),
+          updatedAt: yield* nowIso,
+        });
+      }
       if (current.status !== "pending") {
         return yield* new BotHandoffStatusError({ handoffId: id, status: current.status });
       }
@@ -292,6 +321,8 @@ const make = Effect.gen(function* () {
         ...current,
         status: "working",
         targetThreadId,
+        ...(nextMessageId === undefined ? {} : { targetMessageId: nextMessageId }),
+        ...(nextRunId === undefined ? {} : { targetRunId: nextRunId }),
         updatedAt: yield* nowIso,
       });
     }),
@@ -307,6 +338,14 @@ const make = Effect.gen(function* () {
     cancel: Effect.fn("BotHandoffService.cancel")(function* (id) {
       return yield* finish(id, "cancelled", undefined);
     }),
+
+    streamHandoffUpdates: () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(handoffChanges);
+          return Stream.fromSubscription(subscription);
+        }),
+      ),
   });
 });
 

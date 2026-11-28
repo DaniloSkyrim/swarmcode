@@ -190,6 +190,39 @@ const runMemorySummary = (
   fallback: string,
 ) => runOutputText(run) ?? latestAssistantText(messages, run.id) ?? fallback;
 
+const isDismissibleUserQuestion = (item: BotInboxItem): boolean => {
+  if (item.kind !== "user_question" || item.payloadJson === null) return false;
+  try {
+    const payload: unknown = JSON.parse(item.payloadJson);
+    if (payload === null || typeof payload !== "object") return false;
+    return (
+      ("responseMode" in payload && payload.responseMode === "message") ||
+      ("responseCapability" in payload && payload.responseCapability === "message")
+    );
+  } catch {
+    return false;
+  }
+};
+
+const handoffMatchesRun = (
+  handoff: BotHandoff,
+  thread: OrchestrationV2AppThread,
+  run: OrchestrationV2Run,
+): boolean => {
+  if (handoff.targetThreadId !== thread.id) return false;
+  if (handoff.targetRunId != null) {
+    return (
+      run.id === handoff.targetRunId ||
+      run.restartContinuationOfRunId === handoff.targetRunId ||
+      run.usageLimitContinuationOfRunId === handoff.targetRunId
+    );
+  }
+  if (handoff.targetMessageId != null) {
+    return run.userMessageId === handoff.targetMessageId;
+  }
+  return true;
+};
+
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -364,7 +397,7 @@ const make = Effect.gen(function* () {
     const active = yield* store.listActiveHandoffs.pipe(
       Effect.mapError(routerError("handoffs.listActive")),
     );
-    for (const handoff of active.filter((candidate) => candidate.targetThreadId === thread.id)) {
+    for (const handoff of active.filter((candidate) => handoffMatchesRun(candidate, thread, run))) {
       const outcome = { summary, targetThreadId: thread.id };
       const finish =
         run.status === "completed"
@@ -452,6 +485,24 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const isInteractiveMainThreadCompletion = Effect.fnUntraced(function* (
+    botId: BotId,
+    thread: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+    messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  ) {
+    if (run.status !== "completed") return false;
+    const bot = yield* store.getBot(botId).pipe(Effect.mapError(routerError("run.botGet")));
+    if (bot === null || bot.mainThreadId !== thread.id) return false;
+    const trigger = messages.find((message) => message.id === run.userMessageId);
+    if (trigger === undefined) return true;
+    return (
+      trigger.createdBy === "user" &&
+      trigger.scheduledTaskId === undefined &&
+      trigger.senderThreadId === undefined
+    );
+  });
+
   const upsertTerminalRun = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
     run: OrchestrationV2Run,
@@ -462,7 +513,10 @@ const make = Effect.gen(function* () {
     if (!TERMINAL_RUN_STATUSES.has(run.status)) return;
     const summary = runSummary(thread, run, messages);
     const botId = managedByBotIdOf(thread);
-    if (botId !== null) {
+    if (
+      botId !== null &&
+      !(yield* isInteractiveMainThreadCompletion(botId, thread, run, messages))
+    ) {
       yield* upsertInboxItem({
         id: BotInboxItemIdSchema.make(`bot-inbox:run:${botId}:${run.id}:${run.status}`),
         botId,
@@ -682,11 +736,23 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     nowIso: string,
     handoffTargets: ReadonlyArray<BotHandoff>,
+    pendingItems: ReadonlyArray<BotInboxItem>,
   ) {
     const botId = managedByBotIdOf(thread);
     const tracksHandoff = handoffTargets.some((handoff) => handoff.targetThreadId === thread.id);
-    if (botId === null && !tracksHandoff) return;
+    const pendingRuntimeItems = pendingItems.filter((item) => item.runtimeRequestId !== null);
+    if (botId === null && !tracksHandoff && pendingRuntimeItems.length === 0) return;
     const records = yield* readRuntimeRecords(thread.id);
+    for (const item of pendingRuntimeItems) {
+      const request = records.runtimeRequests.find(
+        (candidate) => candidate.id === item.runtimeRequestId,
+      );
+      if (request === undefined) {
+        yield* updateInboxStatus(item.id, "expired");
+      } else if (request.status !== "pending") {
+        yield* updateInboxStatus(item.id, request.status === "resolved" ? "resolved" : "expired");
+      }
+    }
     if (botId !== null) {
       for (const request of records.runtimeRequests) {
         if (request.status !== "pending") continue;
@@ -708,11 +774,12 @@ const make = Effect.gen(function* () {
       );
       return;
     }
-    const terminal = records.runs
+    if (!tracksHandoff) return;
+    const terminalRuns = records.runs
       .filter((run) => TERMINAL_RUN_STATUSES.has(run.status))
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-    if (terminal !== undefined) {
-      yield* upsertTerminalRun(thread, terminal, records.messages, nowIso, false);
+      .toSorted((left, right) => right.ordinal - left.ordinal);
+    for (const run of terminalRuns) {
+      yield* upsertTerminalRun(thread, run, records.messages, nowIso, false);
     }
   });
 
@@ -729,7 +796,15 @@ const make = Effect.gen(function* () {
     const activeHandoffs = yield* store.listActiveHandoffs.pipe(
       Effect.mapError(routerError("handoffs.listActive")),
     );
-    for (const item of inboxItems) knownThreadIds.add(item.threadId);
+    const pendingByThread = new Map<ThreadId, Array<BotInboxItem>>();
+    for (const item of inboxItems) {
+      knownThreadIds.add(item.threadId);
+      if (item.status === "pending") {
+        const list = pendingByThread.get(item.threadId);
+        if (list === undefined) pendingByThread.set(item.threadId, [item]);
+        else list.push(item);
+      }
+    }
     for (const handoff of activeHandoffs) {
       if (handoff.targetThreadId !== null) knownThreadIds.add(handoff.targetThreadId);
       knownThreadIds.add(handoff.sourceThreadId);
@@ -739,7 +814,14 @@ const make = Effect.gen(function* () {
       const thread = yield* projections
         .findThread(threadId)
         .pipe(Effect.mapError(routerError("thread.find")));
-      if (thread !== null) yield* reconcileThread(thread, nowIso, activeHandoffs);
+      const pendingItems = pendingByThread.get(threadId) ?? [];
+      if (thread === null || thread.deletedAt != null) {
+        for (const item of pendingItems) {
+          yield* updateInboxStatus(item.id, "expired");
+        }
+        continue;
+      }
+      yield* reconcileThread(thread, nowIso, activeHandoffs, pendingItems);
     }
   });
 
@@ -783,7 +865,8 @@ const make = Effect.gen(function* () {
     }
     if (
       stored.status === "pending" &&
-      (stored.kind === "permission_approval" || stored.kind === "user_question")
+      (stored.kind === "permission_approval" ||
+        (stored.kind === "user_question" && !isDismissibleUserQuestion(stored)))
     ) {
       return yield* new BotInboxResponseInvalidError({
         itemId,

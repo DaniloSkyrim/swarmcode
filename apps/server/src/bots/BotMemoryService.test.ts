@@ -159,6 +159,9 @@ it.effect("syncs identity, detects drift, parses playbooks and bounds prompt mem
       assert.equal(playbook.title, "Weekly review");
       assert.equal(playbook.content, "1. Inspect\n2. Report");
       assert.equal((yield* memory.listPlaybooks(subject))[0]?.slug, "weekly-review");
+      const playbookFile = yield* memory.readFile(subject, "playbooks/weekly-review.md");
+      assert.equal(playbookFile?.kind, "playbook");
+      assert.include(playbookFile?.content ?? "", "1. Inspect\n2. Report");
 
       const context = yield* memory.buildBotPromptContext(subject);
       assert.include(context, rolePrompt);

@@ -19,7 +19,7 @@ import {
   type PreviewAutomationWorkflowResult,
   type Project,
   type ProjectId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 
 import * as Clock from "effect/Clock";
@@ -229,6 +229,10 @@ export function makeBotsRpcHandlers(deps: {
 
   const launchBotThread = Effect.fn("BotsRpcHandlers.launchBotThread")(function* (input: {
     readonly bot: BotRecord;
+    readonly commandId?: CommandId | undefined;
+    readonly threadId?: ThreadId | undefined;
+    readonly messageId?: MessageId | undefined;
+    readonly senderThreadId?: ThreadId | undefined;
     readonly projectId?: ProjectId | undefined;
     readonly title?: string | undefined;
     readonly message?: string | undefined;
@@ -238,10 +242,11 @@ export function makeBotsRpcHandlers(deps: {
     const target = yield* projectForBot(bot, input.projectId);
     const projectId = target.projectId;
     const modelSelection = yield* modelForBot(bot, target.project, input.modelSelection);
-    const commandId = yield* newCommandId;
+    const commandId = input.commandId ?? (yield* newCommandId);
     const result = yield* threadLaunch
       .launch({
         commandId,
+        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
         projectId,
         title: input.title ?? `${bot.name}`,
         titleRenamed: input.title !== undefined,
@@ -254,6 +259,10 @@ export function makeBotsRpcHandlers(deps: {
           ? {}
           : {
               initialMessage: {
+                ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
+                ...(input.senderThreadId === undefined
+                  ? {}
+                  : { senderThreadId: input.senderThreadId }),
                 text: input.message,
                 attachments: [],
               },
@@ -355,8 +364,11 @@ export function makeBotsRpcHandlers(deps: {
   return {
     [WS_METHODS.botsSubscribe]: (input: { readonly includeArchived?: boolean | undefined }) =>
       Stream.merge(
-        bots.streamBotUpdates(input).pipe(Stream.map((botSummaries) => ({ bots: botSummaries }))),
-        botEventRouter.streamInboxUpdates().pipe(Stream.mapEffect(() => botListResult(input))),
+        Stream.merge(
+          bots.streamBotUpdates(input).pipe(Stream.map((botSummaries) => ({ bots: botSummaries }))),
+          botEventRouter.streamInboxUpdates().pipe(Stream.mapEffect(() => botListResult(input))),
+        ),
+        botHandoffs.streamHandoffUpdates().pipe(Stream.mapEffect(() => botListResult(input))),
       ).pipe(Stream.mapError(operationError("Failed to subscribe to bots."))),
     [WS_METHODS.botsList]: botListResult,
     [WS_METHODS.botsGet]: (input: { readonly id: BotId }) =>
@@ -522,10 +534,11 @@ export function makeBotsRpcHandlers(deps: {
     [WS_METHODS.botsHandoffsCreate]: Effect.fn("BotsRpcHandlers.handoffsCreate")(function* (
       input: Parameters<typeof botHandoffs.create>[0],
     ) {
-      yield* requireActiveBot(input.fromBotId);
+      const fromBot = yield* requireActiveBot(input.fromBotId);
+      const normalizedHandle = input.toHandle?.trim().toLowerCase();
       const targetBotId =
         input.toBotId ??
-        (yield* botStore.getBotByHandle(input.toHandle ?? "").pipe(
+        (yield* botStore.getBotByHandle(normalizedHandle ?? "").pipe(
           Effect.mapError(operationError("Failed to resolve the handoff target.", input.fromBotId)),
           Effect.map((bot) => bot?.id),
         ));
@@ -552,16 +565,24 @@ export function makeBotsRpcHandlers(deps: {
         .pipe(
           Effect.mapError(operationError("Failed to create the bot handoff.", input.fromBotId)),
         );
+      const prompt = `${input.prompt}${input.summary == null ? "" : `\n\nContext:\n${input.summary}`}`;
+      const targetShell = yield* liveThread(input.targetThreadId ?? targetBot.mainThreadId);
+      const commandId = yield* newCommandId;
+      const targetMessageId = MessageId.make(commandId);
+      const targetThreadId = targetShell !== null ? targetShell.id : ThreadId.make(commandId);
+      const started = yield* botHandoffs
+        .start(handoff.id, targetThreadId, { targetMessageId })
+        .pipe(
+          Effect.onError(() => botHandoffs.cancel(handoff.id).pipe(Effect.ignore)),
+          Effect.mapError(operationError("Failed to start the bot handoff.", input.fromBotId)),
+        );
       const delivery = Effect.gen(function* () {
-        const prompt = `${input.prompt}${input.summary == null ? "" : `\n\nContext:\n${input.summary}`}`;
-        const targetShell = yield* liveThread(input.targetThreadId ?? targetBot.mainThreadId);
         if (targetShell !== null) {
-          const commandId = yield* newCommandId;
-          yield* threadManagement.sendToThread({
+          const sent = yield* threadManagement.sendToThread({
             projectId: targetShell.projectId,
             commandId,
             threadId: targetShell.id,
-            messageId: MessageId.make(commandId),
+            messageId: targetMessageId,
             senderThreadId: input.sourceThreadId,
             text: prompt,
             attachments: [],
@@ -569,24 +590,32 @@ export function makeBotsRpcHandlers(deps: {
             createdBy: "user",
             creationSource: "server",
           });
-          return targetShell.id;
+          return sent?.run?.id;
         }
-        return yield* launchBotThread({
+        yield* launchBotThread({
           bot: targetBot,
+          commandId,
+          threadId: targetThreadId,
+          messageId: targetMessageId,
+          senderThreadId: input.sourceThreadId,
           projectId: targetBot.assignedProjectIds[0] ?? sourceShell.projectId,
-          title: `Handoff from ${input.fromBotId}`,
+          title: `Handoff from @${fromBot.handle}`,
           message: prompt,
         });
+        return undefined;
       }).pipe(
         Effect.mapError(operationError("Failed to deliver the bot handoff.", input.fromBotId)),
       );
-      const targetThreadId = yield* delivery.pipe(
+      const deliveredRunId = yield* delivery.pipe(
         Effect.onError(() => botHandoffs.cancel(handoff.id).pipe(Effect.ignore)),
       );
-      const started = yield* botHandoffs
-        .start(handoff.id, targetThreadId)
-        .pipe(Effect.mapError(operationError("Failed to start the bot handoff.", input.fromBotId)));
-      return { handoff: started };
+      const correlated =
+        deliveredRunId === undefined
+          ? started
+          : yield* botHandoffs
+              .start(handoff.id, targetThreadId, { targetMessageId, targetRunId: deliveredRunId })
+              .pipe(Effect.orElseSucceed(() => started));
+      return { handoff: correlated };
     }),
     [WS_METHODS.botsWorkflowStart]: (input: BotWorkflowStartInput) =>
       invokeWorkflow<PreviewAutomationWorkflowStartResult>({

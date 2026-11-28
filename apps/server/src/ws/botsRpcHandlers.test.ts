@@ -14,7 +14,9 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -124,11 +126,23 @@ it.effect(
         const serverConfig = yield* ServerConfig.ServerConfig;
         const secretStore = yield* ServerSecretStore.ServerSecretStore;
         const launched: Array<{
+          readonly threadId?: ThreadId;
+          readonly title?: string;
           readonly managedByBotId?: unknown;
-          readonly initialMessage?: unknown;
+          readonly initialMessage?: {
+            readonly messageId?: unknown;
+            readonly senderThreadId?: unknown;
+            readonly text?: string;
+          };
           readonly modelSelection?: unknown;
         }> = [];
-        const sent: Array<unknown> = [];
+        const sent: Array<{
+          readonly threadId?: ThreadId;
+          readonly messageId?: unknown;
+          readonly senderThreadId?: unknown;
+          readonly mode?: string;
+        }> = [];
+        const eventsDuringDispatch: Array<string> = [];
         const threadCommands: Array<OrchestrationV2ServerCommand> = [];
         const workflowCalls: Array<{ readonly operation: string; readonly tabId?: string }> = [];
         let nextCommand = 0;
@@ -143,34 +157,58 @@ it.effect(
           threadLaunch: {
             launch: (input: {
               threadId?: ThreadId;
+              title?: string;
               managedByBotId?: unknown;
-              initialMessage?: unknown;
-            }) => {
-              launched.push(input);
-              const threadId =
-                input.threadId ?? ThreadId.make(`thread:launched:${launched.length}`);
-              threads.set(`${threadId}:shell`, {
-                id: threadId,
-                projectId,
-                title: "Bot thread",
-                modelSelection,
-                runtimeMode: "approval-required",
-                interactionMode: "default",
-                status: "idle",
-                activeRunId: null,
-                deletedAt: null,
-                archivedAt: null,
-                managedByBotId: input.managedByBotId,
-                updatedAt: occurredAt,
-              });
-              return Effect.succeed({ threadId, projection: { thread: { projectId } } });
-            },
+              initialMessage?: {
+                readonly messageId?: unknown;
+                readonly senderThreadId?: unknown;
+                readonly text?: string;
+              };
+            }) =>
+              Effect.gen(function* () {
+                const active = yield* botStore.listActiveHandoffs;
+                if (active.length > 0) {
+                  eventsDuringDispatch.push(
+                    `launch:${active[0]!.status}:${active[0]!.targetMessageId ?? ""}`,
+                  );
+                }
+                launched.push(input);
+                const threadId =
+                  input.threadId ?? ThreadId.make(`thread:launched:${launched.length}`);
+                threads.set(`${threadId}:shell`, {
+                  id: threadId,
+                  projectId,
+                  title: input.title ?? "Bot thread",
+                  modelSelection,
+                  runtimeMode: "approval-required",
+                  interactionMode: "default",
+                  status: "idle",
+                  activeRunId: null,
+                  deletedAt: null,
+                  archivedAt: null,
+                  managedByBotId: input.managedByBotId,
+                  updatedAt: occurredAt,
+                });
+                return { threadId, projection: { thread: { projectId } } };
+              }),
           } as never,
           threadManagement: {
-            sendToThread: (input: unknown) => {
-              sent.push(input);
-              return Effect.succeed({ messageId: "message:one" });
-            },
+            sendToThread: (input: {
+              threadId?: ThreadId;
+              messageId?: unknown;
+              senderThreadId?: unknown;
+              mode?: string;
+            }) =>
+              Effect.gen(function* () {
+                const active = yield* botStore.listActiveHandoffs;
+                if (active.length > 0) {
+                  eventsDuringDispatch.push(
+                    `send:${active[0]!.status}:${active[0]!.targetMessageId ?? ""}`,
+                  );
+                }
+                sent.push(input);
+                return { messageId: input.messageId ?? "message:one" };
+              }),
             dispatch: (command: OrchestrationV2ServerCommand) => {
               threadCommands.push(command);
               return Effect.succeed({ commandId: command.commandId, storedEvents: [] });
@@ -463,8 +501,52 @@ it.effect(
           ["workflowStart", "workflowStop"],
         );
 
+        // Handoffs resolve toHandle case-insensitively, title launched threads with @handle,
+        // start with message correlation before dispatching, and notify bots.subscribe.
+        const helperBot = (yield* handlers[WS_METHODS.botsCreate]({
+          name: "Helper Bot",
+          handle: "helper-bot",
+          rolePrompt: "Help out.",
+          assignedProjectIds: [projectId],
+          preferredModelSelection: modelSelection,
+        } as never)).bot;
+        const sawWorking = yield* Deferred.make<void>();
+        const subscribeFiber = yield* Effect.forkChild(
+          handlers[WS_METHODS.botsSubscribe]({}).pipe(
+            Stream.tap(({ bots: summaries }) =>
+              summaries.some((entry) => entry.id === helperBot.id && entry.activity === "working")
+                ? Deferred.succeed(sawWorking, undefined)
+                : Effect.void,
+            ),
+            Stream.runDrain,
+          ),
+        );
+        yield* Effect.yieldNow;
+        const createdHandoff = yield* handlers[WS_METHODS.botsHandoffsCreate]({
+          fromBotId: bot.id,
+          toHandle: "Helper-Bot",
+          sourceThreadId: ensured.threadId,
+          prompt: "Check the logs",
+        });
+        assert.equal(createdHandoff.handoff.status, "working");
+        assert.isNotNull(createdHandoff.handoff.targetMessageId);
+        const launchedHandoff = launched.at(-1);
+        assert.equal(launchedHandoff?.title, `Handoff from @${bot.handle}`);
+        assert.equal(
+          launchedHandoff?.initialMessage?.messageId,
+          createdHandoff.handoff.targetMessageId,
+        );
+        assert.equal(
+          eventsDuringDispatch.at(-1),
+          `launch:working:${createdHandoff.handoff.targetMessageId}`,
+        );
+        yield* Deferred.await(sawWorking);
+        yield* Fiber.interrupt(subscribeFiber);
+        yield* botHandoffs.complete(createdHandoff.handoff.id, { summary: "done" });
+
         const deleted = yield* handlers[WS_METHODS.botsDelete]({ id: bot.id });
         assert.equal(deleted.id, bot.id);
+        yield* handlers[WS_METHODS.botsDelete]({ id: helperBot.id });
         yield* handlers[WS_METHODS.botsDelete]({ id: defaultBotCreated.bot.id });
         assert.equal((yield* handlers[WS_METHODS.botsList]({})).bots.length, 0);
       });
