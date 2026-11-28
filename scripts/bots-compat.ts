@@ -49,6 +49,7 @@ export const COMPATIBILITY_TEST_FILES = [
   "scripts/build-desktop-artifact.test.ts",
   "scripts/r3-update.test.ts",
   "apps/server/src/r3/UpdateDrain.test.ts",
+  "apps/server/src/r3/ServerBrowser.test.ts",
   "apps/web/src/r3/i18n/loadTranslations.browser.test.ts",
 ] as const;
 
