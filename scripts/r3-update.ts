@@ -28,7 +28,7 @@ import {
   writeJson,
 } from "./r3-update/io.ts";
 import { backendHealth, inspectBundle, mountDmg, smokeTest } from "./r3-update/macos.ts";
-import { R3_APP } from "./r3-update/model.ts";
+import { R3_APP, updaterPath } from "./r3-update/model.ts";
 import { pruneLeftovers } from "./r3-update/cleanup.ts";
 import { planR3Release } from "./r3-release/model.ts";
 import { install, recover, restore } from "./r3-update/install.ts";
@@ -279,7 +279,7 @@ const cli = Command.make("r3-update", options, (opts) =>
             repo: prepared.worktree,
             node,
             pnpm,
-            path: env.PATH ?? "/usr/bin:/bin",
+            path: updaterPath(node, pnpm),
             channel,
             autoInstall: config?.autoInstall ?? false,
             ...(signingIdentity ? { signingIdentity } : {}),

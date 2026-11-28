@@ -36,3 +36,28 @@ export function concealSmokeLaunch(
     app.dock?.hide();
   });
 }
+
+/**
+ * The updater relaunches R3 behind the user's current app after an install. Windows show
+ * without activating it, and normal focus handling returns once the user activates R3.
+ */
+export function launchInBackground(
+  app: Pick<Electron.App, "on" | "once" | "focus"> = Electron.app,
+) {
+  const focus = app.focus;
+  let background = true;
+  app.focus = () => {};
+  const inactiveShow = (window: Pick<Electron.BrowserWindow, "show" | "showInactive">) => {
+    if (!background) return;
+    const show = window.show;
+    window.show = () => {
+      window.show = show;
+      window.showInactive();
+    };
+  };
+  app.on("browser-window-created", (_event, window) => inactiveShow(window));
+  app.once("did-become-active", () => {
+    background = false;
+    app.focus = focus;
+  });
+}

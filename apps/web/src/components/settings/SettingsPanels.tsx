@@ -375,7 +375,10 @@ function AboutVersionSection() {
         <SettingsRow
           {...setting("update-track")}
           description={
-            nightlyDeniedBy !== undefined ? (
+            // R3 publishes Nightly builds on its own feed; the switch flow targets T3's npm package.
+            IS_R3_CODE ? (
+              gt("R3 Code follows its own Nightly releases.")
+            ) : nightlyDeniedBy !== undefined ? (
               selectedUpdateChannel === "nightly" ? (
                 gt(
                   "{policy} Nightly builds are not available; switch to Stable to keep getting updates.",
@@ -428,7 +431,7 @@ function AboutVersionSection() {
                 size="sm"
                 className="w-full sm:w-40"
                 aria-label={gt("Update track")}
-                disabled={switchChannel !== null || updateRun !== null}
+                disabled={IS_R3_CODE || switchChannel !== null || updateRun !== null}
               >
                 <SelectValue>{channelSwitchLabel(selectedUpdateChannel, messages)}</SelectValue>
               </SelectTrigger>

@@ -161,6 +161,22 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
     ]);
   });
 
+  it("dates R3 nightlies by the upstream build day they are based on", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      [
+        { version: "0.1.14-nightly.20261128.5385.r3.1", note: "- R3 change 2" },
+        { version: "0.1.14-nightly.20261127.5359.r3.2", note: "- R3 change 1" },
+      ],
+      "0.1.14-nightly.20261128.5385.r3.1",
+      "nightly",
+    );
+
+    expect(result.releaseNotes.map(({ releasedAt }) => releasedAt)).toEqual([
+      "2026-11-28",
+      "2026-11-27",
+    ]);
+  });
+
   it("drops releases from other trains before grouping on nightly", () => {
     const releaseNotes = [
       { version: "0.0.41-preview.20260914.1683", note: "- Maintainer test build" },

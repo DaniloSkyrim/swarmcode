@@ -38,7 +38,7 @@ import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
 import { migrateR3ServerState } from "./DesktopStatePaths.ts";
-import { concealSmokeLaunch } from "./R3SmokeMode.ts";
+import { concealSmokeLaunch, launchInBackground } from "./R3SmokeMode.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
@@ -399,9 +399,12 @@ const startup = Effect.gen(function* () {
       );
     }
   }
-  const smoke =
-    environment.appFlavor === "r3" && (yield* HostProcess.Environment).R3_UPDATE_SMOKE === "1";
+  const r3Env = environment.appFlavor === "r3" ? yield* HostProcess.Environment : undefined;
+  const smoke = r3Env?.R3_UPDATE_SMOKE === "1";
   if (smoke && environment.platform === "darwin") concealSmokeLaunch();
+  else if (r3Env?.R3_BACKGROUND_LAUNCH === "1" && environment.platform === "darwin") {
+    launchInBackground();
+  }
   const userDataPath = smoke
     ? environment.path.join(environment.baseDir, "smoke-electron")
     : yield* appIdentity.resolveUserDataPath;

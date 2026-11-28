@@ -48,6 +48,8 @@ const previousApp = "/Applications/.R3 Code.app.old";
 const failedApp = "/Applications/.R3 Code.app.failed";
 const backupAppName = "R3 Code.app";
 const smallSettings = ["settings.json", "keybindings.json", "desktop-settings.json"] as const;
+/** Bot memory, playbooks, and connected apps; it belongs with bots.sqlite. */
+const botFilesDir = "bots";
 const backupName = /^\d{8}T\d{9}Z-[\w.-]+-to-v[\w.-]+$/;
 const Journal = Schema.Struct({
   backupPath: Schema.String,
@@ -57,6 +59,16 @@ const Journal = Schema.Struct({
 });
 const decodeIdle = Schema.decodeUnknownEffect(Schema.Struct({ idle: Schema.Boolean }));
 const copyBundle = (source: string, target: string) => command("/usr/bin/ditto", [source, target]);
+
+const copyBotFiles = Effect.fn("r3Update.copyBotFiles")(function* (from: string, to: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const source = path.join(from, botFilesDir);
+  if (!(yield* fs.exists(source))) return false;
+  yield* checkPath(source);
+  yield* command("/usr/bin/ditto", [source, path.join(to, botFilesDir)]);
+  return true;
+});
 
 const sync = (file: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -197,6 +209,7 @@ const makeBackup = Effect.fn("r3Update.makeBackup")(function* (input: {
       settings.push(name);
     }
   }
+  const botFiles = yield* copyBotFiles(paths.state, partial);
   const manifest = {
     targetTag: tag,
     fromVersion: installed.version,
@@ -205,6 +218,7 @@ const makeBackup = Effect.fn("r3Update.makeBackup")(function* (input: {
     stateMigrationsChanged,
     databases: R3_DATABASES,
     settings,
+    botFiles,
   } satisfies BackupManifest;
   yield* writeJson(path.join(partial, "backup.json"), manifest);
   yield* fs.rename(partial, backupPath);
@@ -252,7 +266,11 @@ const readBackup = Effect.fn("r3Update.readBackup")(function* (
   ) {
     return yield* failure("read R3 backup manifest", directory);
   }
-  for (const name of [...manifest.databases, ...manifest.settings])
+  for (const name of [
+    ...manifest.databases,
+    ...manifest.settings,
+    ...(manifest.botFiles ? [botFilesDir] : []),
+  ])
     yield* checkPath(path.join(directory, name));
   const old = yield* inspectBundle(path.join(directory, backupAppName));
   if (old.version !== manifest.fromVersion)
@@ -286,6 +304,7 @@ const snapshotLive = Effect.fn("r3Update.snapshotLive")(function* (paths: Update
       yield* fs.copyFile(source, path.join(partial, name));
     }
   }
+  yield* copyBotFiles(paths.state, partial);
   const snapshot = path.join(root, timestamp);
   yield* fs.rename(partial, snapshot);
   yield* sync(root);
@@ -317,6 +336,23 @@ const restoreFile = Effect.fn("r3Update.restoreFile")(function* (
   }
   yield* fs.rename(temp, destination);
   yield* sync(path.dirname(destination));
+});
+
+const restoreBotFiles = Effect.fn("r3Update.restoreBotFiles")(function* (
+  backup: string,
+  state: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const live = path.join(state, botFilesDir);
+  const staging = yield* fs.makeTempDirectoryScoped({ directory: state, prefix: ".r3-restore-" });
+  yield* command("/usr/bin/ditto", [path.join(backup, botFilesDir), path.join(staging, "new")]);
+  if (yield* fs.exists(live)) {
+    yield* checkPath(live);
+    yield* fs.rename(live, path.join(staging, "old"));
+  }
+  yield* fs.rename(path.join(staging, "new"), live);
+  yield* sync(state);
 });
 
 const cleanSwapFiles = (fs: FileSystem.FileSystem) =>
@@ -409,8 +445,13 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
       path.join(paths.state, "bots.sqlite"),
       true,
     );
-  for (const name of manifest.settings)
-    yield* restoreFile(path.join(directory, name), path.join(paths.state, name), false);
+  if (databases.bots && manifest.botFiles)
+    yield* Effect.scoped(restoreBotFiles(directory, paths.state));
+  // An automatic rollback undoes a failed install, so the backup's settings are the user's own. A
+  // manual one may come days later; keep the settings changed since (the snapshot has them too).
+  if (automatic)
+    for (const name of manifest.settings)
+      yield* restoreFile(path.join(directory, name), path.join(paths.state, name), false);
   yield* fs.rename(stagedApp, R3_APP);
   yield* fs.remove(path.join(paths.state, "update-drain.json"), { force: true });
   yield* openApp(R3_APP, paths.base);

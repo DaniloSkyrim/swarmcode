@@ -8,6 +8,8 @@ export const BackupManifest = Schema.Struct({
   stateMigrationsChanged: Schema.Boolean,
   databases: Schema.Array(Schema.Literals(["statev2.sqlite", "bots.sqlite"])),
   settings: Schema.Array(Schema.String),
+  /** Whether the backup holds `bots/` (bot memory, playbooks, connected apps). Older backups don't. */
+  botFiles: Schema.optional(Schema.Boolean),
 });
 export type BackupManifest = typeof BackupManifest.Type;
 
@@ -63,3 +65,23 @@ export const R3_SCHEME = "r3code";
 export const R3_APP = "/Applications/R3 Code.app";
 export const R3_DIST_DIR = "/tmp/r3-code-dist";
 export const R3_DATABASES = ["statev2.sqlite", "bots.sqlite"] as const;
+
+/**
+ * The PATH a background "Update now" runs with. It names the recorded node and pnpm and the
+ * system tools, never the launching shell's PATH, whose version-manager entries vanish with it.
+ */
+export function updaterPath(node: string, pnpm: string) {
+  const dirname = (file: string) => file.slice(0, Math.max(1, file.lastIndexOf("/")));
+  return [
+    ...new Set([
+      dirname(node),
+      dirname(pnpm),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ]),
+  ].join(":");
+}

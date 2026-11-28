@@ -40,6 +40,7 @@ import {
   planBuild,
   preRollbackRetention,
   rollbackDatabases,
+  updaterPath,
 } from "./r3-update/model.ts";
 
 describe("R3 updater planning", () => {
@@ -484,6 +485,12 @@ describe("leftover cleanup", () => {
     assert.deepEqual(
       staleWorktrees(["/repo", "/w/v1", "/w/v2", "/w/v1/nested", "/wx/v1"], "/w", "v2"),
       ["/w/v1"],
+    );
+    // "Update now" runs from the installed release's worktree; updating from it keeps it.
+    assert.deepEqual(staleWorktrees(["/w/v1", "/w/v2", "/w/v3"], "/w", "v3", "/w/v1"), ["/w/v2"]);
+    assert.equal(
+      updaterPath("/fnm/node-versions/v26/bin/node", "/opt/homebrew/bin/pnpm"),
+      "/fnm/node-versions/v26/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     );
     assert.deepEqual(
       staleBuilds(

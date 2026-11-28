@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 vi.mock("electron", () => ({ app: {} }));
-import { concealSmokeLaunch, concealWindow } from "./R3SmokeMode.ts";
+import { concealSmokeLaunch, concealWindow, launchInBackground } from "./R3SmokeMode.ts";
 
 const fakeWindow = () => {
   const calls: Array<string> = [];
@@ -50,4 +50,29 @@ it("conceals every window and hides the Dock icon", async () => {
   await Promise.resolve();
   expect(setActivationPolicy).toHaveBeenCalledWith("accessory");
   expect(dockHide).toHaveBeenCalledTimes(2);
+});
+
+it("shows the first window inactive and leaves focus to the user until R3 is activated", () => {
+  const listeners = new Map<string, (...args: Array<unknown>) => void>();
+  const focus = vi.fn();
+  const app = {
+    on: ((event: string, listener: (...args: Array<unknown>) => void) => {
+      listeners.set(event, listener);
+    }) as never,
+    once: ((event: string, listener: (...args: Array<unknown>) => void) => {
+      listeners.set(event, listener);
+    }) as never,
+    focus,
+  };
+  launchInBackground(app);
+  const { window, calls } = fakeWindow();
+  listeners.get("browser-window-created")?.({}, window);
+  window.show();
+  window.show();
+  app.focus({ steal: true });
+  expect(calls).toEqual(["showInactive", "show"]);
+  expect(focus).not.toHaveBeenCalled();
+  listeners.get("did-become-active")?.();
+  app.focus({ steal: true });
+  expect(focus).toHaveBeenCalledOnce();
 });

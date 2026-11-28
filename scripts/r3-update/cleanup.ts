@@ -13,14 +13,19 @@ export const parseWorktrees = (porcelain: string) =>
     .filter((line) => line.startsWith("worktree "))
     .map((line) => line.slice("worktree ".length));
 
-/** Sync worktrees the updater made for releases other than the installed one. */
+/**
+ * Sync worktrees the updater made for releases other than the installed one. The checkout the
+ * updater runs from is kept too: "Update now" runs the installed release's sync worktree.
+ */
 export function staleWorktrees(
   worktrees: ReadonlyArray<string>,
   worktreesDir: string,
   keepTag: string,
+  running?: string,
 ) {
   return worktrees.filter(
     (worktree) =>
+      worktree !== running &&
       worktree.startsWith(`${worktreesDir}/`) &&
       !worktree.slice(worktreesDir.length + 1).includes("/") &&
       worktree.slice(worktreesDir.length + 1) !== keepTag,
@@ -50,7 +55,7 @@ export const pruneLeftovers = Effect.fn("r3Update.pruneLeftovers")(function* (in
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const listed = parseWorktrees(yield* git(input.root, "worktree", "list", "--porcelain"));
-  for (const worktree of staleWorktrees(listed, input.paths.worktrees, input.keepTag)) {
+  for (const worktree of staleWorktrees(listed, input.paths.worktrees, input.keepTag, input.root)) {
     const removed = yield* git(input.root, "worktree", "remove", worktree).pipe(Effect.exit);
     if (removed._tag === "Failure") {
       yield* Console.log(`Kept ${worktree}: it has uncommitted changes.`);

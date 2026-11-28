@@ -188,6 +188,10 @@ describe("DesktopAppIdentity", () => {
       environment: { appVersion: "0.0.43-nightly.20260929.2428" },
     },
     {
+      stage: "Nightly",
+      environment: { appVersion: "0.0.43-nightly.20260929.2428.r3.2" },
+    },
+    {
       stage: "Dev",
       environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
     },

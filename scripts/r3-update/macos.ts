@@ -300,6 +300,8 @@ export const openApp = (bundle: string, home: string) =>
     "T3CODE_APP_FLAVOR=r3",
     "--env",
     "R3_UPDATE_SMOKE=",
+    "--env",
+    "R3_BACKGROUND_LAUNCH=1",
   ]);
 
 export const legacyIdle = Effect.fn("r3Update.legacyIdle")(function* (
