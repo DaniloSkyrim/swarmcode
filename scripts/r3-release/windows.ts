@@ -75,6 +75,64 @@ const ProcessInfo = Schema.Struct({
   ExecutablePath: Schema.NullOr(Schema.String),
 });
 const decodeProcessInfo = Schema.decodeEffect(Schema.fromJsonString(ProcessInfo));
+const NativeProbe = Schema.Struct({
+  pty: Schema.Struct({ exitCode: Schema.NullOr(Schema.Int), sawMarker: Schema.Boolean }),
+  monitor: Schema.Struct({
+    arch: Schema.NullOr(Schema.String),
+    sampledSelf: Schema.Boolean,
+    exitCode: Schema.NullOr(Schema.Int),
+  }),
+});
+const decodeNativeProbe = Schema.decodeEffect(Schema.fromJsonString(NativeProbe));
+
+/**
+ * Run by the installed R3 Code.exe as Node: opens a ConPTY through the server's own node-pty, and
+ * has the resource monitor sample this process, as upstream's Windows verify job does.
+ */
+const NATIVE_PROBE = `
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const [serverAsar, monitorPath] = process.argv.slice(2);
+const fail = (reason) => { console.error(reason); process.exit(1); };
+setTimeout(() => fail("native probe timed out"), 60000).unref();
+const ptyProbe = () => new Promise((resolve) => {
+  const pty = require(path.join(serverAsar, "node_modules", "node-pty"));
+  const term = pty.spawn(process.env.ComSpec || "cmd.exe", ["/d", "/c", "echo r3-pty-ok"], { cols: 80, rows: 24 });
+  let output = "";
+  term.onData((data) => { output += data; });
+  // ConPTY can deliver the last output just after the exit event.
+  term.onExit(({ exitCode }) => setTimeout(() => resolve({ exitCode, sawMarker: output.includes("r3-pty-ok") }), 1000));
+});
+const monitorProbe = () => new Promise((resolve, reject) => {
+  const monitor = spawn(monitorPath, { stdio: ["pipe", "pipe", "inherit"] });
+  monitor.stdout.setEncoding("utf8");
+  let output = "";
+  let hello;
+  monitor.on("error", reject);
+  monitor.stdout.on("data", (chunk) => {
+    output += chunk;
+    if (hello !== undefined || !output.includes("\\n")) return;
+    hello = JSON.parse(output.slice(0, output.indexOf("\\n")));
+    const send = (message) => monitor.stdin.write(JSON.stringify({ version: hello.version, ...message }) + "\\n");
+    send({ type: "configure", rootPid: process.pid, sampleIntervalMs: 1000 });
+    send({ type: "sampleNow", requestId: "r3-smoke" });
+    monitor.stdin.end();
+  });
+  monitor.on("close", (exitCode) => {
+    const sample = output.split("\\n").filter((line) => line.trim()).map((line) => JSON.parse(line))
+      .find((message) => message.requestId === "r3-smoke");
+    resolve({
+      arch: hello && hello.type === "hello" ? hello.arch : null,
+      sampledSelf: Boolean(sample && sample.type === "snapshot" && sample.processes.some((entry) => entry.pid === process.pid)),
+      exitCode,
+    });
+  });
+});
+Promise.all([ptyProbe(), monitorProbe()]).then(
+  ([pty, monitor]) => { console.log(JSON.stringify({ pty, monitor })); process.exit(0); },
+  (error) => fail(String(error && error.stack || error)),
+);
+`;
 
 /** Inputs arrive as environment variables, so no path is ever quoted into the script. */
 const FACTS_SCRIPT = `
@@ -315,6 +373,39 @@ export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSm
         "no updater feed is packaged",
         !feed,
         feed ? "resources\\app-update.yml is present" : "no resources\\app-update.yml",
+      );
+
+      const probeFile = path.join(input.scratch, "r3-native-probe.cjs");
+      yield* fs.writeFileString(probeFile, NATIVE_PROBE);
+      const probeEnv: Record<string, string> = { ELECTRON_RUN_AS_NODE: "1" };
+      for (const [name, value] of Object.entries(host)) {
+        if (value !== undefined && !/^(?:T3CODE_|R3_|ELECTRON_|NODE_|PSModulePath$)/i.test(name))
+          probeEnv[name] = value;
+      }
+      const native = yield* command(
+        r3.exe,
+        [
+          probeFile,
+          path.join(resources, "server.asar"),
+          path.join(resources, "resource-monitor", "t3-resource-monitor.exe"),
+        ],
+        { cwd: input.scratch, env: probeEnv, isolated: true },
+      ).pipe(
+        Effect.map((stdout) => stdout.split(/\r?\n/).at(-1) ?? ""),
+        Effect.flatMap(decodeNativeProbe),
+      );
+      evidence.native = native;
+      yield* check(
+        "node-pty opens a ConPTY",
+        native.pty.exitCode === 0 && native.pty.sawMarker,
+        `cmd.exe through the installed server.asar's node-pty exited ${native.pty.exitCode ?? "without a code"}${native.pty.sawMarker ? " and printed its marker" : " without its marker"}`,
+      );
+      yield* check(
+        "resource monitor samples processes",
+        native.monitor.arch === "x86_64" &&
+          native.monitor.sampledSelf &&
+          native.monitor.exitCode === 0,
+        `resources\\resource-monitor\\t3-resource-monitor.exe: ${native.monitor.arch ?? "no hello"}, ${native.monitor.sampledSelf ? "sampled the probe" : "no snapshot of the probe"}, exit ${native.monitor.exitCode ?? "none"}`,
       );
 
       if (official) {
