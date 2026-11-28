@@ -35,6 +35,8 @@ import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
+import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -113,6 +115,7 @@ const harness = (input?: {
     readonly scheduledTaskId?: ScheduledTaskId;
   };
   readonly routines?: Map<ScheduledTaskId, ScheduledTaskUpsertInput>;
+  readonly appCalls?: Array<string>;
 }) => {
   const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
   const factoryThread = input?.factoryThread;
@@ -287,6 +290,25 @@ const harness = (input?: {
       }),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({
+      resolveForBot: (ids) =>
+        Effect.succeed({
+          apps: ids.map((id) => ({ id, name: "Gmail", scope: "read" }) as never),
+          unknownAppIds: [],
+          inactiveAppIds: [],
+          promptInstructions: "",
+        }),
+      endpointFor: (id) => Effect.succeed(id === "gmail" ? { url: "https://mail.test/mcp" } : null),
+    }),
+    Layer.mock(ConnectedAppMcpClient.ConnectedAppMcpClient)({
+      listTools: () =>
+        Effect.succeed([{ name: "search", annotations: { readOnlyHint: true } }, { name: "send" }]),
+      callTool: (_endpoint, name) =>
+        Effect.sync(() => {
+          input?.appCalls?.push(name);
+          return { content: [{ type: "text", text: `ran ${name}` }] };
+        }),
+    }),
     ServerConfig.ServerConfig.layerTest(process.cwd(), "/tmp/t3-bots-test"),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   return dependencies;
@@ -557,6 +579,51 @@ it.effect("bot_spawn_thread falls back to the workspace model for a bot without 
       message: "Implement the feature",
     });
     assert.deepStrictEqual(launched[0]?.modelSelection, workspaceModel);
+  }),
+);
+
+it.effect("a bot reaches only its granted apps, within their scope", () =>
+  Effect.gen(function* () {
+    const appCalls: Array<string> = [];
+    const dependencies = harness({
+      appCalls,
+      bots: [{ ...bot(botId, "ada", mainThreadId), connectedAppIds: ["gmail", "slack"] }],
+      factoryThread: liveFactoryThread(botId),
+    });
+    const listed = yield* callTool<{ tools: ReadonlyArray<{ name: string }> }>(
+      dependencies,
+      "bot_app_tools",
+      { appId: "gmail" },
+    );
+    assert.deepStrictEqual(
+      listed.tools.map((tool) => tool.name),
+      ["search"],
+    );
+    const refused = yield* callTool<{ code?: string }>(dependencies, "bot_app_call", {
+      appId: "gmail",
+      tool: "send",
+      arguments: {},
+    });
+    assert.equal(refused.code, "capability_denied");
+    const ran = yield* callTool<{ text: string }>(dependencies, "bot_app_call", {
+      appId: "gmail",
+      tool: "search",
+      arguments: { query: "invoice" },
+    });
+    assert.equal(ran.text, "ran search");
+    assert.deepStrictEqual(appCalls, ["search"]);
+    const notConnected = yield* callTool<{ code?: string; message?: string }>(
+      dependencies,
+      "bot_app_tools",
+      { appId: "slack" },
+    );
+    assert.equal(notConnected.code, "capability_denied");
+    const ungranted = yield* callTool<{ code?: string; message?: string }>(
+      dependencies,
+      "bot_app_tools",
+      { appId: "notion" },
+    );
+    assert.include(ungranted.message, "no grant");
   }),
 );
 

@@ -30,7 +30,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
 import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
+import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
 import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
@@ -311,6 +313,58 @@ const BotPlaybookSaveTool = Tool.make("bot_playbook_save", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
 
+const appDependencies = [
+  ...factoryDependencies,
+  BotConnectedAppsService.BotConnectedAppsService,
+  ConnectedAppMcpClient.ConnectedAppMcpClient,
+];
+const appId = Schema.String.check(Schema.isMinLength(1));
+
+const BotAppToolsTool = Tool.make("bot_app_tools", {
+  ...shared,
+  description:
+    "List the tools of an app connected to this bot through R3, filtered to the bot's scope for it.",
+  parameters: Schema.Struct({ appId }),
+  success: Schema.Struct({
+    scope: Schema.Literals(["read", "write"]),
+    tools: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        description: Schema.optional(Schema.String),
+        readOnly: Schema.Boolean,
+        inputSchema: Schema.optional(Schema.Unknown),
+      }),
+    ),
+  }),
+  dependencies: appDependencies,
+})
+  .annotate(Tool.Title, "List a connected app's tools")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotAppCallTool = Tool.make("bot_app_call", {
+  ...shared,
+  description:
+    "Call a tool from bot_app_tools on that connected app. Follow the app's scope and confirm outbound actions with the user first.",
+  parameters: Schema.Struct({
+    appId,
+    tool: Schema.String.check(Schema.isMinLength(1)),
+    arguments: Schema.Record(Schema.String, Schema.Unknown),
+  }),
+  success: Schema.Struct({
+    text: Schema.String,
+    isError: Schema.Boolean,
+    structuredContent: Schema.optional(Schema.Unknown),
+  }),
+  dependencies: appDependencies,
+})
+  .annotate(Tool.Title, "Call a connected app's tool")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
 export const BotsToolkit = Toolkit.make(
   BotDesignGuideTool,
   BotCreateTool,
@@ -324,4 +378,6 @@ export const BotsToolkit = Toolkit.make(
   BotMemoryWriteTool,
   BotPlaybookListTool,
   BotPlaybookSaveTool,
+  BotAppToolsTool,
+  BotAppCallTool,
 );

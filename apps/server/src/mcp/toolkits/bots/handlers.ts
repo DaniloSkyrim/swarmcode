@@ -15,6 +15,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { newCommandId, unavailable } from "../../threadAccess.ts";
 import { BotsToolkit } from "./tools.ts";
+import * as BotApps from "./apps.ts";
 import * as BotFactory from "./factory.ts";
 
 const botMemoryReadPath = (relativePath: string) =>
@@ -114,6 +115,8 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   bot_create: McpToolAccess.actsAsCaller(BotFactory.create),
   bot_update: McpToolAccess.actsAsCaller(BotFactory.update),
   bot_hatch_setup: McpToolAccess.writesWithCapability(BotFactory.setupHatch),
+  bot_app_tools: McpToolAccess.reads(BotApps.listAppTools),
+  bot_app_call: McpToolAccess.writesWithCapability(BotApps.callAppTool),
 
   bot_list: McpToolAccess.reads((_input) =>
     Effect.gen(function* () {

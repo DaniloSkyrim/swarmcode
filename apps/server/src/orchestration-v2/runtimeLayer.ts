@@ -72,6 +72,7 @@ import * as BotMemoryUpkeepService from "../bots/BotMemoryUpkeepService.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotHandoffService from "../bots/BotHandoffService.ts";
 import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
+import * as ConnectedAppMcpClient from "../bots/ConnectedAppMcpClient.ts";
 import * as BotEventRouter from "../bots/BotEventRouter.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -209,6 +210,7 @@ export const layerBotsCore = Layer.mergeAll(
   layerBotHandoffServiceProvided,
   layerBotMemoryUpkeepProvided,
   BotConnectedAppsService.layer,
+  ConnectedAppMcpClient.layer,
 );
 
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
