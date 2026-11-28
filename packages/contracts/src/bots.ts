@@ -340,10 +340,36 @@ const {
   ...agentUpdateFields
 } = BotUpdateInput.fields;
 
+/** Runs one of the new bot's playbooks on a schedule. Factory routines run at most hourly. */
+export const BotFactoryRoutine = Schema.Struct({
+  playbook: BotSlug.annotate({ description: "A slug from `playbooks`." }),
+  schedule: Schema.Union([
+    Schema.Struct({
+      type: Schema.Literal("fixed_time"),
+      timeOfDay: TrimmedNonEmptyString.check(
+        Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
+      ).annotate({ description: "Local HH:MM." }),
+      weekdays: Schema.optional(
+        Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).annotate({
+          description: "0 is Sunday. Default: daily.",
+        }),
+      ),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("interval"),
+      everyMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(3_600_000)).annotate({
+        description: "Min 3600000.",
+      }),
+    }),
+  ]),
+});
+export type BotFactoryRoutine = typeof BotFactoryRoutine.Type;
+
 export const BotFactoryCreateInput = Schema.Struct({
   ...agentCreateFields,
   rolePrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(24_000)),
   playbooks: Schema.optional(Schema.Array(BotFactoryPlaybook).check(Schema.isMaxLength(8))),
+  routines: Schema.optional(Schema.Array(BotFactoryRoutine).check(Schema.isMaxLength(4))),
 });
 export type BotFactoryCreateInput = typeof BotFactoryCreateInput.Type;
 

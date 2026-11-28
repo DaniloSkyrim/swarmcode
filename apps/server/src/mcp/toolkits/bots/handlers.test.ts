@@ -15,6 +15,7 @@ import {
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import { McpSchema } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -300,6 +301,37 @@ const liveFactoryThread = (managedByBotId?: BotId): OrchestrationV2ThreadShell =
   managedByBotId,
 });
 
+/** A client with an MCP session that answers every approval request with `action`. */
+const approving =
+  (action: "accept" | "decline", asked: Array<string> = []) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(
+        McpSchema.McpRequestContext,
+        McpSchema.McpRequestContext.of({
+          clientId: 1,
+          protocolVersion: "2025-06-18",
+          clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+        }),
+      ),
+      Effect.provideService(McpSchema.McpServerClient, {
+        getClient: Effect.succeed({
+          elicit: (request: { readonly message: string }) =>
+            Effect.sync(() => {
+              asked.push(request.message);
+              return { action, content: {} };
+            }),
+        }),
+      } as never),
+    );
+
+const scoutDesign = {
+  name: "Scout",
+  rolePrompt: "Read new mentions. Stay quiet without results.",
+  assignedProjectIds: [projectId],
+  playbooks: [{ slug: "inspect", title: "Inspect", content: "Read mentions." }],
+};
+
 it.effect("a regular thread can read the guide, create a bot, and archive it", () =>
   Effect.gen(function* () {
     const dependencies = harness({
@@ -307,16 +339,16 @@ it.effect("a regular thread can read the guide, create a bot, and archive it", (
     });
     const guide = yield* callTool<{ guide: string }>(dependencies, "bot_design_guide", {});
     assert.include(guide.guide, "Worked examples");
+    const asked: Array<string> = [];
     const created = yield* callTool<{ id: BotId; handle: string; link: string }>(
       dependencies,
       "bot_create",
-      {
-        name: "Scout",
-        rolePrompt: "Read new mentions. Stay quiet without results.",
-        assignedProjectIds: [projectId],
-        playbooks: [{ slug: "inspect", title: "Inspect", content: "Read mentions." }],
-      },
-    );
+      scoutDesign,
+    ).pipe(approving("accept", asked));
+    assert.lengthOf(asked, 1);
+    assert.include(asked[0]!, 'Create the bot "Scout" (@Scout)?');
+    assert.include(asked[0]!, "Playbooks: inspect");
+    assert.include(asked[0]!, "Schedule: none");
     assert.deepStrictEqual(created, {
       id: "bot:scout",
       handle: "scout",
@@ -327,6 +359,66 @@ it.effect("a regular thread can read the guide, create a bot, and archive it", (
       archived: true,
     });
     assert.deepStrictEqual(archived, created);
+  }),
+);
+
+it.effect("bot_create creates nothing until the user approves it", () =>
+  Effect.gen(function* () {
+    const bots: Array<BotRecord> = [bot(botId, "ada")];
+    const dependencies = harness({ factoryThread: liveFactoryThread(), bots });
+    const declined = yield* callTool<{ code: string; message: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    ).pipe(approving("decline"));
+    assert.equal(declined.code, "capability_denied");
+    assert.include(declined.message, "declined");
+    const unasked = yield* callTool<{ code: string; message: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    );
+    assert.equal(unasked.code, "capability_denied");
+    assert.include(unasked.message, "Bots screen");
+    assert.deepStrictEqual(
+      bots.map(({ handle }) => handle),
+      ["ada"],
+    );
+  }),
+);
+
+it.effect("bot_create schedules approved routines for the new bot", () =>
+  Effect.gen(function* () {
+    const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
+      routines,
+    });
+    const asked: Array<string> = [];
+    const created = yield* callTool<{ id: BotId }>(dependencies, "bot_create", {
+      ...scoutDesign,
+      routines: [
+        {
+          playbook: "inspect",
+          schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [5, 1] },
+        },
+      ],
+    }).pipe(approving("accept", asked));
+    assert.include(asked[0]!, "Schedule: inspect Mon, Fri at 09:00");
+    const [routine] = [...routines.values()];
+    assert.deepStrictEqual(routine?.id, ScheduledTaskId.make(`bot:${created.id}:inspect`));
+    assert.equal(routine?.managedByBotId, created.id);
+    assert.equal(routine?.projectId, projectId);
+    assert.equal(routine?.prompt, "Read mentions.");
+    assert.equal(routine?.runtimeMode, "approval-required");
+    assert.deepStrictEqual(routine?.modelSelection, modelSelection);
+
+    const unknown = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {
+      ...scoutDesign,
+      routines: [{ playbook: "missing", schedule: { type: "interval", everyMs: 3_600_000 } }],
+    }).pipe(approving("accept"));
+    assert.equal(unknown.code, "invalid_request");
+    assert.include(unknown.message, '"missing" is not in playbooks');
   }),
 );
 

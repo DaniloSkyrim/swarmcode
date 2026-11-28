@@ -93,10 +93,14 @@ const factoryResult = Schema.Struct({ id: BotId, handle: BotHandle, link: Schema
 const BotCreateTool = Tool.make("bot_create", {
   ...shared,
   description:
-    "Create a persistent R3 bot. Read bot_design_guide before creating. Pass the name and rolePrompt and, optionally, seed Markdown playbooks. The factory cannot grant itself access or install templates.",
+    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. The factory cannot grant itself access or install templates.",
   parameters: BotFactoryCreateInput,
   success: factoryResult,
-  dependencies: [...factoryDependencies, ProjectService.ProjectService],
+  dependencies: [
+    ...factoryDependencies,
+    ProjectService.ProjectService,
+    ScheduledTasks.ScheduledTaskService,
+  ],
 })
   .annotate(Tool.Title, "Create an R3 bot")
   .annotate(Tool.Strict, true)

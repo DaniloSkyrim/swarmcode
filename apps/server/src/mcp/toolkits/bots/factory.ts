@@ -1,14 +1,18 @@
 import {
-  type BotFactoryCreateInput,
+  BotFactoryCreateInput,
+  type BotFactoryRoutine,
   type BotFactoryUpdateInput,
   type BotId,
   type BotRecord,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
   type ProjectId,
+  ScheduledTaskId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { hatchRoutineId, hatchRoutines } from "../../../bots/BotHatch.ts";
 import * as BotService from "../../../bots/BotService.ts";
@@ -17,7 +21,10 @@ import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import { loadCaller, unavailable } from "../../threadAccess.ts";
+
+const BOT_CREATE_APPROVAL = "bot-create";
 
 const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
@@ -117,6 +124,7 @@ const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
     threadTitle: thread.title,
     botId,
     runtimeMode: thread.runtimeMode,
+    modelSelection: thread.modelSelection,
     existingProjectIds,
   };
 });
@@ -132,15 +140,156 @@ const factoryFailure = (error: { readonly _tag: string; readonly message: string
     ? unavailable()
     : new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
 
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const describeSchedule = (schedule: BotFactoryRoutine["schedule"]) => {
+  if (schedule.type === "interval") {
+    const hours = schedule.everyMs / 3_600_000;
+    return `every ${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
+  }
+  const days =
+    schedule.weekdays === undefined || schedule.weekdays.length === 0
+      ? "daily"
+      : [...new Set(schedule.weekdays)]
+          .toSorted()
+          .map((day) => WEEKDAYS[day])
+          .join(", ");
+  return `${days} at ${schedule.timeOfDay}`;
+};
+
+const excerpt = (text: string, limit: number) => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= limit ? flat : `${flat.slice(0, limit - 1).trimEnd()}…`;
+};
+
+/** The question a person answers before a thread or bot creates a bot. */
+const createApprovalMessage = (
+  input: Omit<BotFactoryCreateInput, "playbooks">,
+  playbooks: ReadonlyArray<{ readonly slug: string }>,
+) => {
+  const handle = input.handle ?? input.name;
+  const lines = [
+    `Create the bot "${input.name}" (@${handle})?`,
+    `Job: ${excerpt(input.rolePrompt, 280)}`,
+    `Projects: ${input.assignedProjectIds?.length ?? 0} · Apps: ${
+      input.connectedAppIds?.length ? input.connectedAppIds.join(", ") : "none"
+    } · Runs in: ${input.defaultRuntimeMode ?? "the launch default"}`,
+  ];
+  if (playbooks.length > 0)
+    lines.push(`Playbooks: ${playbooks.map(({ slug }) => slug).join(", ")}`);
+  lines.push(
+    input.routines?.length
+      ? `Schedule: ${input.routines
+          .map((routine) => `${routine.playbook} ${describeSchedule(routine.schedule)}`)
+          .join("; ")}`
+      : "Schedule: none",
+  );
+  return lines.join("\n");
+};
+
+const approvalDenied = (answer: McpClientInput.Approval) =>
+  denied(
+    answer === "unavailable"
+      ? "Creating a bot needs the user's approval, and this client cannot ask for it. Share the design so the user can create the bot from the Bots screen."
+      : answer === "declined"
+        ? "The user declined creating this bot. Ask what to change."
+        : answer === "unconfirmed"
+          ? "The user's approval could not be confirmed. Ask again before creating the bot."
+          : "Waiting for the user's approval.",
+  );
+
+const encodeCreateInput = Schema.encodeEffect(Schema.fromJsonString(BotFactoryCreateInput));
+
+const factoryRoutineId = (botId: BotId, slug: string) =>
+  ScheduledTaskId.make(`bot:${botId}:${slug}`);
+
 export const create = Effect.fn("mcp.bots.create")(function* ({
-  playbooks,
+  playbooks = [],
+  routines = [],
   ...input
 }: BotFactoryCreateInput) {
   const caller = yield* callerGrants(input.assignedProjectIds);
+  const slugs = new Set(playbooks.map(({ slug }) => slug));
+  const missing = routines.find((routine) => !slugs.has(routine.playbook));
+  if (missing !== undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `Routine playbook "${missing.playbook}" is not in playbooks.`,
+    });
+  }
+  if (new Set(routines.map((routine) => routine.playbook)).size !== routines.length) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "Give each playbook at most one routine.",
+    });
+  }
+  const projectId = input.assignedProjectIds?.find((id) => caller.existingProjectIds.has(id));
+  if (routines.length > 0 && projectId === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "A scheduled bot needs an assigned project for its routine threads.",
+    });
+  }
+
+  // Creating a bot is the user's decision whatever the thread's runtime mode.
+  // The answer covers this exact design: a changed design is asked about again.
+  const state = yield* encodeCreateInput({ ...input, playbooks, routines }).pipe(
+    Effect.map((json) => `${json.length}:${Hash.string(json)}`),
+    Effect.mapError(unavailable),
+  );
+  const reply = yield* McpClientInput.answered(BOT_CREATE_APPROVAL);
+  const answer =
+    reply !== undefined && reply.state === state
+      ? reply.answer
+      : yield* McpClientInput.askApproval({
+          key: BOT_CREATE_APPROVAL,
+          state,
+          message: createApprovalMessage({ ...input, routines }, playbooks),
+        });
+  if (answer !== "accepted") return yield* approvalDenied(answer);
+
   const bots = yield* BotService.BotService;
-  return yield* bots
+  const bot = yield* bots
     .create(input, { caller, playbooks })
-    .pipe(Effect.map(result), Effect.mapError(factoryFailure));
+    .pipe(Effect.mapError(factoryFailure));
+  if (routines.length === 0 || projectId === undefined) return result(bot);
+
+  const scheduler = yield* ScheduledTasks.ScheduledTaskService;
+  const modelSelection = bot.preferredModelSelection ?? caller.modelSelection;
+  yield* Effect.forEach(
+    routines,
+    (routine) => {
+      const playbook = playbooks.find(({ slug }) => slug === routine.playbook)!;
+      return scheduler
+        .upsert({
+          id: factoryRoutineId(bot.id, playbook.slug),
+          title: `${bot.name} · ${playbook.title}`,
+          prompt: playbook.content,
+          schedule: routine.schedule,
+          enabled: true,
+          managedByBotId: bot.id,
+          projectId,
+          threadMode: "new_thread",
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: bot.defaultRuntimeMode ?? "approval-required",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: `Created @${bot.handle}, but could not schedule ${playbook.title}: ${error.message}`,
+              }),
+          ),
+        );
+    },
+    { discard: true },
+  );
+  return result(bot);
 });
 
 export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryUpdateInput) {
