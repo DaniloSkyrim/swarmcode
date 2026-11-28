@@ -24,12 +24,15 @@ import {
 } from "./r3-update/io.ts";
 import { R3_APP } from "./r3-update/model.ts";
 import {
+  isLegacyUpstreamSyncMemory,
+  legacyUpstreamSyncPlaybooks,
   r3FixReleasePlaybook,
   r3FixReleasePlaybookSlug,
   r3FixReleasePlaybookTitle,
   upstreamSyncIdentity,
   upstreamSyncPlaybook,
   upstreamSyncPlaybookSlug,
+  upstreamSyncMemory,
   upstreamSyncPlaybookTitle,
 } from "./r3-update/upstreamSyncBot.ts";
 
@@ -64,11 +67,20 @@ export const planBotMigration = (input: {
       (name === `${upstreamSyncPlaybookSlug}.md` ||
         text.includes(`title: "${upstreamSyncPlaybookTitle}"`)),
   );
+  const playbooks = [
+    ...(prior.length === 0 ? [`${upstreamSyncPlaybookSlug}.md`] : prior.map(({ name }) => name)),
+    fixPlaybookFile,
+  ];
   return {
-    playbooks: [
-      ...(prior.length === 0 ? [`${upstreamSyncPlaybookSlug}.md`] : prior.map(({ name }) => name)),
-      fixPlaybookFile,
-    ],
+    playbooks,
+    retire: input.files
+      .filter(
+        ({ name, text }) =>
+          !playbooks.includes(name) &&
+          ((legacyUpstreamSyncPlaybooks as ReadonlyArray<string>).includes(name) ||
+            legacyUpdater.test(text)),
+      )
+      .map(({ name }) => name),
     schedules: input.schedules
       .filter(
         ({ prompt }) =>
@@ -225,6 +237,32 @@ const migration = Command.make(
           }
           yield* writeFileStringAtomically({ filePath: file, contents });
         }
+        // Retired playbooks and stale memory leave the bot's memory, so it can never follow them.
+        const memoryFile = path.join(memory, "MEMORY.md");
+        const previousMemory = (yield* fs.exists(memoryFile))
+          ? (yield* fs.realPath(memoryFile)) === memoryFile
+            ? ((yield* readText(memoryFile)) ?? "")
+            : yield* failure("verify bot file", memoryFile)
+          : "";
+        const staleMemory = isLegacyUpstreamSyncMemory(previousMemory);
+        if (plan.retire.length > 0 || staleMemory) {
+          const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[-:.]/g, "");
+          const archive = path.join(paths.backups, `upstream-sync-legacy-${stamp}`);
+          yield* fs.makeDirectory(path.join(archive, "playbooks"), {
+            recursive: true,
+            mode: 0o700,
+          });
+          for (const name of plan.retire)
+            yield* fs.rename(path.join(playbooks, name), path.join(archive, "playbooks", name));
+          if (staleMemory) {
+            yield* fs.copyFile(memoryFile, path.join(archive, "MEMORY.md"));
+            const note = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)} migration: retired the in-place sync flow${plan.retire.length > 0 ? ` (${plan.retire.join(", ")})` : ""}; old copies are in ${archive}.`;
+            yield* writeFileStringAtomically({
+              filePath: memoryFile,
+              contents: upstreamSyncMemory(previousMemory, note),
+            });
+          }
+        }
         const roleHash = yield* Effect.tryPromise({
           try: () => sha256(upstreamSyncIdentity),
           catch: (cause) => failure("hash upstream-sync identity", cause),
@@ -234,7 +272,7 @@ const migration = Command.make(
           try: () => persist({ botDb, stateDb, row, roleHash, time, schedules: plan.schedules }),
           catch: (cause) => failure("save upstream-sync bot and schedules", cause),
         });
-        yield* Console.log(formatJson(plan));
+        yield* Console.log(formatJson({ ...plan, refreshedMemory: staleMemory }));
       }),
     ),
 );

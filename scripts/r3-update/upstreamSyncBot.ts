@@ -16,3 +16,55 @@ export const upstreamSyncPlaybook = `1. From the configured R3 fork checkout, ru
 export const r3FixReleasePlaybook = `1. Confirm the requested fork fix, target track, and exact clean source commit. Start from a commit containing the last published source on that track and the requested fix. Keep that release's upstream base and increment its numeric r3 revision. This flow leaves upstream unchanged.
 2. Run \`node scripts/r3-release.ts --tag <next-r3-tag> --commit <verified-sha>\` with the maintainer-provided signing environment. The script runs the compatibility gate and creates a draft. Include the R3 fix in the draft notes using \`--notes-file\` when available.
 3. ${approvalSteps}`;
+
+/** Playbooks from the retired in-place sync flow; they merge in the live checkout and replace the app. */
+export const legacyUpstreamSyncPlaybooks = [
+  "sync-nightly-and-rebuild-app.md",
+  "check-upstream-nightly.md",
+  "run-compatibility-audit.md",
+] as const;
+
+const memoryChannel = /^## Active Release Channel: (nightly|stable)\s*$/m;
+const historyHeading = /^## Sync history\s*$/m;
+
+/** Memory that still teaches the retired flow (`sync:upstream`, a pinned node@24, in-place rebuilds). */
+export const isLegacyUpstreamSyncMemory = (memory: string) =>
+  /\b(?:sync:upstream|sync-upstream\.ts|backup\/pre-sync|node@24)\b/.test(
+    // History may name the old commands; only live guidance matters.
+    memory.split(historyHeading)[0]!,
+  );
+
+/** A current MEMORY.md that keeps the user's channel and sync history from `previous`. */
+export function upstreamSyncMemory(previous: string, note: string) {
+  const channel = memoryChannel.exec(previous)?.[1] ?? "nightly";
+  const heading = historyHeading.exec(previous);
+  const history = heading
+    ? previous
+        .slice(heading.index + heading[0].length)
+        .split(/^## /m)[0]!
+        .trim()
+    : "";
+  return `# Upstream Sync Memory
+
+## Active Release Channel: ${channel}
+
+- \`nightly\` (default): official \`pingdotgg/t3code\` Nightly releases (\`v<semver>-nightly.<YYYYMMDD>.<build>\`), or a stable release when it is newer.
+- \`stable\`: official stable releases only (\`vX.Y.Z\`).
+- Change this line when the user says "switch to stable" / "use nightly". Pass it to every run as \`--channel <channel>\`.
+
+## How releases work
+
+- Follow the "${upstreamSyncPlaybookTitle}" playbook for scheduled syncs and "${r3FixReleasePlaybookTitle}" for requested fixes. They are the only release flows.
+- \`node scripts/r3-update.ts\` merges in its own sync worktree and reports it. Resolve conflicts there, never in the normal checkout.
+- \`node scripts/r3-release.ts\` builds, signs, smoke-tests and uploads a draft to rohit3a/r3-code-releases. Publish only that exact draft, and only after the maintainer approves it.
+- Installed apps update themselves from published releases; never build into or replace \`/Applications/R3 Code.app\` yourself.
+
+## Safety boundaries
+
+Never touch official T3 Code: its apps, \`127.0.0.1:3773\`, \`~/.t3\`, or \`~/.t3/userdata\`. Never \`git reset --hard\`, \`git clean -fd\`, discard uncommitted edits, or force-push.
+
+## Sync history
+
+${history ? `${history}\n` : ""}- ${note}
+`;
+}

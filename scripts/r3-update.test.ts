@@ -8,7 +8,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { findR3SigningIdentity } from "./build-desktop-artifact.ts";
 import { planBotMigration } from "./r3-migrate-upstream-sync.ts";
-import { upstreamSyncPlaybook } from "./r3-update/upstreamSyncBot.ts";
+import {
+  isLegacyUpstreamSyncMemory,
+  upstreamSyncMemory,
+  upstreamSyncPlaybook,
+} from "./r3-update/upstreamSyncBot.ts";
 import {
   forkMigrations,
   isAppSource,
@@ -353,6 +357,16 @@ describe("R3 compatibility checks", () => {
     assert.isUndefined(findR3SigningIdentity(line, "Other"));
   });
 
+  it("rewrites stale upstream-sync memory but keeps its channel and history", () => {
+    const previous =
+      "# Upstream Sync Memory\n\n## Active Release Channel: stable\n\n## Commands\n\nvp run sync:upstream\n\n## Sync history\n\n- 2026-11-27 setup with backup/pre-sync refs\n";
+    assert.isTrue(isLegacyUpstreamSyncMemory(previous));
+    const next = upstreamSyncMemory(previous, "2026-11-28 migration");
+    assert.include(next, "## Active Release Channel: stable");
+    assert.include(next, "- 2026-11-27 setup with backup/pre-sync refs\n- 2026-11-28 migration\n");
+    assert.isFalse(isLegacyUpstreamSyncMemory(next));
+  });
+
   it("migrates only the known updater playbook and legacy scheduled prompts", () => {
     const files = [
       {
@@ -360,6 +374,8 @@ describe("R3 compatibility checks", () => {
         text: 'title: "Update R3 Code to Latest Release"\n\nRun sync:upstream',
       },
       { name: "custom.md", text: "Another playbook" },
+      { name: "check-upstream-nightly.md", text: "Preview the release" },
+      { name: "rebuild.md", text: "vp run sync:upstream --apply" },
     ];
     assert.deepEqual(
       planBotMigration({
@@ -375,7 +391,11 @@ describe("R3 compatibility checks", () => {
           { id: "unrelated", prompt: "Check the build" },
         ],
       }),
-      { playbooks: ["existing.md", "release-an-r3-code-fix.md"], schedules: ["old", "previous"] },
+      {
+        playbooks: ["existing.md", "release-an-r3-code-fix.md"],
+        retire: ["check-upstream-nightly.md", "rebuild.md"],
+        schedules: ["old", "previous"],
+      },
     );
   });
 });
