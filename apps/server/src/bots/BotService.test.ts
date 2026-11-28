@@ -12,6 +12,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -25,6 +27,7 @@ import type { BotFactoryCaller } from "./BotFactoryPolicy.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
+import { hatchRetiredPromptHashes, hatchTemplate } from "./BotHatch.ts";
 
 const at = "2026-01-01T00:00:00.000Z";
 const threadId = (value: string) => ThreadId.make(`thread:${value}`);
@@ -332,6 +335,43 @@ it.effect("installs Hatch only by template and seeds its first-run persona and h
       const ordinary = yield* bots.create({ name: "Hatch" });
       assert.isFalse(ordinary.canCreateBots);
       assert.isUndefined(ordinary.template);
+    }),
+  ),
+);
+
+it.effect("pins the Hatch prompt so an edit records the retired version", () =>
+  Effect.gen(function* () {
+    const digest = yield* Digest.Digest;
+    const hash = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(hatchTemplate.rolePrompt)),
+    );
+    // Changed the prompt? Add the old pin to hatchRetiredPromptHashes, then update this one.
+    assert.equal(hash, "dc0382565805d1c3f452a762f6c2a699f0e061eb8ed07521a43191d84a6d680a");
+    assert.isFalse(hatchRetiredPromptHashes.has(hash));
+  }).pipe(Effect.provide(NodeCrypto.layer)),
+);
+
+it.effect("moves an unedited Hatch to the current template and leaves an edited one", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const store = yield* BotStore.BotStore;
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const hatch = yield* bots.create({ name: "Hatch", template: "hatch" });
+      const [retired] = hatchRetiredPromptHashes;
+      yield* store.updateBot({ ...hatch, rolePrompt: "old hatch", identityHash: retired! });
+      yield* BotService.BotService.pipe(Effect.provide(Layer.fresh(BotService.layer)));
+      const upgraded = yield* bots.get({ id: hatch.id });
+      assert.equal(upgraded?.rolePrompt, hatchTemplate.rolePrompt);
+      assert.include((yield* memory.readFile(upgraded!, "IDENTITY.md"))?.content, "bot_create");
+
+      yield* store.updateBot({
+        ...upgraded!,
+        rolePrompt: "my hatch",
+        identityHash: "e".repeat(64),
+      });
+      yield* BotService.BotService.pipe(Effect.provide(Layer.fresh(BotService.layer)));
+      assert.equal((yield* bots.get({ id: hatch.id }))?.rolePrompt, "my hatch");
     }),
   ),
 );

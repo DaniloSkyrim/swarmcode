@@ -36,7 +36,7 @@ import * as ServerConfig from "../config.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "./BotFactoryPolicy.ts";
-import { hatchRoutines, hatchTemplate } from "./BotHatch.ts";
+import { hatchRetiredPromptHashes, hatchRoutines, hatchTemplate } from "./BotHatch.ts";
 
 export class BotServiceError extends Schema.TaggedError<
   BotServiceError,
@@ -311,6 +311,24 @@ const make = Effect.gen(function* () {
     new BotStore.BotStoreError({ operation, cause });
   const syncIdentity = (bot: BotRecord) =>
     memory.syncIdentity(bot).pipe(Effect.mapError(memoryFailure("bots.syncIdentity")));
+
+  // A Hatch still on a prompt R3 shipped earlier follows the template; an edited one is the user's.
+  yield* Effect.gen(function* () {
+    const current = yield* sha256(hatchTemplate.rolePrompt);
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
+      if (bot.template !== "hatch" || !hatchRetiredPromptHashes.has(bot.identityHash)) continue;
+      const next: BotRecord = {
+        ...bot,
+        rolePrompt: hatchTemplate.rolePrompt,
+        identityHash: current,
+        updatedAt: yield* nowIso,
+      };
+      yield* store.updateBot(next, syncIdentity(next));
+      yield* Effect.logInfo("Updated Hatch to the current template", { botId: bot.id });
+    }
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("Could not update Hatch's template", { cause })),
+  );
 
   return BotService.of({
     create: Effect.fn("BotService.create")(function* (request, factory) {
