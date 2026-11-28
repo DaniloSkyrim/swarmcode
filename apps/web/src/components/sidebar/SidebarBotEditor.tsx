@@ -13,8 +13,10 @@ import {
   useCreateBrowserProfileForBot,
 } from "../../state/bots";
 import { useProjects } from "../../state/entities";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { BotEditorDialog } from "../bots/BotEditorDialog";
+import { botProjectChoices } from "../bots/botProjectChoices";
 
 export function SidebarBotEditor({
   open,
@@ -24,6 +26,7 @@ export function SidebarBotEditor({
   readonly onClose: () => void;
 }) {
   const projects = useProjects();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const router = useRouter();
   const createBot = useCreateBot();
   const createBrowserProfileForBot = useCreateBrowserProfileForBot();
@@ -57,7 +60,7 @@ export function SidebarBotEditor({
         }
       }}
       open={open}
-      projects={projects.map((project) => ({ id: project.id, title: project.title }))}
+      projects={botProjectChoices(projects, primaryEnvironmentId)}
     />
   );
 }

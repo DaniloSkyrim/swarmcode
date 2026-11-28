@@ -94,7 +94,7 @@ const workspaceViewFixture = vi.hoisted(() => {
     hasPendingUserInput: false,
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
-  return { bot, navigate: vi.fn(), threadShell };
+  return { bot, inboxItems: [] as unknown[], navigate: vi.fn(), threadShell };
 });
 
 vi.mock("@effect/atom-react", async (importOriginal) => ({
@@ -139,7 +139,7 @@ vi.mock("~/rightPanelStore", () => ({
 }));
 vi.mock("~/state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/entities")>()),
-  useProjects: () => [{ id: "project:a", title: "t3code" }],
+  useProjects: () => [{ id: "project:a", title: "t3code", environmentId: "environment:a" }],
   useQuietThreadShell: () => workspaceViewFixture.threadShell,
   useQuietThreadShells: () => [workspaceViewFixture.threadShell],
 }));
@@ -166,7 +166,7 @@ vi.mock("~/state/query", async (importOriginal) => ({
   useEnvironmentQuery: (query: null | { kind?: string }) => {
     const data =
       query?.kind === "inbox"
-        ? { items: [] }
+        ? { items: workspaceViewFixture.inboxItems }
         : query?.kind === "memory"
           ? { files: [], identityDrift: false }
           : query?.kind === "playbooks"
@@ -330,6 +330,26 @@ describe("BotWorkspaceView chrome", () => {
     expect(html).not.toContain("Recent updates");
   });
 
+  it("leaves the main thread's requests to its composer and lists the other threads' requests", () => {
+    workspaceViewFixture.inboxItems = [
+      { ...inboxItem, kind: "permission_approval", title: "Approve on the main thread" },
+      {
+        ...inboxItem,
+        id: BotInboxItemId.make("inbox:b"),
+        kind: "permission_approval",
+        threadId: ThreadId.make("thread:b"),
+        title: "Approve on a task thread",
+      },
+    ];
+    try {
+      const html = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+      expect(html).toContain("Approve on a task thread");
+      expect(html).not.toContain("Approve on the main thread");
+    } finally {
+      workspaceViewFixture.inboxItems = [];
+    }
+  });
+
   it("shows the bot idle after its runs finish and working while its main thread runs", () => {
     const idle = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
     expect(idle).toContain("Idle");
@@ -356,9 +376,7 @@ describe("BotInboxStrip", () => {
     };
 
     expect(
-      renderToStaticMarkup(
-        <BotInboxStrip items={[updateItem]} onOpenThread={vi.fn()} onRespond={vi.fn()} />,
-      ),
+      renderToStaticMarkup(<BotInboxStrip items={[updateItem]} onOpenThread={vi.fn()} />),
     ).toBe("");
   });
 
@@ -383,11 +401,7 @@ describe("BotInboxStrip", () => {
     };
 
     const html = renderToStaticMarkup(
-      <BotInboxStrip
-        items={[approvalItem, updateItem, resolvedQuestion]}
-        onOpenThread={vi.fn()}
-        onRespond={vi.fn()}
-      />,
+      <BotInboxStrip items={[approvalItem, updateItem, resolvedQuestion]} onOpenThread={vi.fn()} />,
     );
 
     expect(html).toContain("Action required");
@@ -395,6 +409,44 @@ describe("BotInboxStrip", () => {
     expect(html).not.toContain("Recent updates");
     expect(html).not.toContain("Pull request updated");
     expect(html).not.toContain("Resolved question");
+  });
+
+  it("points each approval and question at its thread without answering it here", () => {
+    const approvalItem: BotInboxItem = {
+      ...inboxItem,
+      id: BotInboxItemId.make("inbox:approval"),
+      kind: "permission_approval",
+      title: "Approve the shell command",
+      payloadJson: JSON.stringify({
+        options: [
+          { decision: "accept", label: "Approve" },
+          { decision: "decline", label: "Decline" },
+        ],
+      }),
+    };
+    const questionItem: BotInboxItem = {
+      ...inboxItem,
+      payloadJson: JSON.stringify({
+        questions: [{ id: "q", header: "Scope", question: "Which branch?", options: [] }],
+      }),
+    };
+
+    const html = renderToStaticMarkup(
+      <BotInboxStrip
+        items={[questionItem, approvalItem]}
+        onOpenThread={vi.fn()}
+        threadContextByThreadId={() => ({ title: "Release checks", projectTitle: "t3code" })}
+      />,
+    );
+
+    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html.match(/Open thread/g)).toHaveLength(2);
+    expect(html).toContain("Release checks");
+    expect(html).not.toContain(">Approve<");
+    expect(html).not.toContain(">Decline<");
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("Submit answer");
+    expect(html.indexOf("Approve the shell command")).toBeLessThan(html.indexOf("Need input"));
   });
 });
 

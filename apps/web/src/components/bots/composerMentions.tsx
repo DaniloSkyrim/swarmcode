@@ -33,6 +33,7 @@ import type {
 } from "../chat/composerMentionProviders";
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotStatusDot } from "./BotStatusDot";
+import { useBotLinkClickHandlers } from "./botLinkClick";
 import { withEffectiveBotActivity } from "./botActivity";
 import { botMentionMarkdown, resolveTypedBotMentions } from "./botMentionTokens";
 
@@ -124,11 +125,21 @@ function BotMentionChip(props: {
   const bot = bots.find(
     ({ id }) => toKindScopedComposerContextId(BOT_MENTION_KIND, id) === props.contextId,
   );
+  const clickHandlers = useBotLinkClickHandlers(bot?.id ?? null);
   return (
     <ContextChip
       kind="thread"
       {...(bot
-        ? { render: <Link to="/bots/$botId" params={{ botId: bot.id }} draggable={false} /> }
+        ? {
+            render: (
+              <Link
+                {...clickHandlers}
+                to="/bots/$botId"
+                params={{ botId: bot.id }}
+                draggable={false}
+              />
+            ),
+          }
         : { state: "unresolved" as const })}
       data-markdown-copy={props.copyMarkdown}
       title={bot ? `@${bot.handle}` : props.label}

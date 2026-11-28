@@ -6,6 +6,7 @@ import { BotIcon } from "lucide-react";
 
 import { botsListAtom } from "~/state/bots";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
+import { useBotLinkClickHandlers } from "./botLinkClick";
 
 /** The bot a `/bots/<id>` link names. The bot tools hand these links to the agent for chat. */
 export function parseBotLinkHref(href: string): BotId | null {
@@ -25,11 +26,17 @@ export function MarkdownBotLink({ botId, written }: { botId: BotId; written: str
   // An autolink's text is its own URL, which is no label.
   const label = written && parseBotLinkHref(written) === null ? written : null;
   const name = bot?.name ?? label ?? gt("Bot");
+  const clickHandlers = useBotLinkClickHandlers(botId);
   return (
     <ContextChip
       kind="mention"
       render={
-        <Link aria-label={gt("Bot, {name}", { name })} params={{ botId }} to="/bots/$botId" />
+        <Link
+          {...clickHandlers}
+          aria-label={gt("Bot, {name}", { name })}
+          params={{ botId }}
+          to="/bots/$botId"
+        />
       }
     >
       <BotIcon aria-hidden />
