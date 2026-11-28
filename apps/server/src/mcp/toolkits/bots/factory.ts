@@ -18,10 +18,13 @@ import * as Schema from "effect/Schema";
 import { hatchRoutineId, hatchRoutines } from "../../../bots/BotHatch.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "../../../bots/BotFactoryPolicy.ts";
 import * as BotService from "../../../bots/BotService.ts";
+import { resolveBotDefaultModelSelection } from "../../../bots/BotModelSelection.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import { loadCaller, unavailable } from "../../threadAccess.ts";
@@ -143,15 +146,33 @@ const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
   return { caller, creator: bot, modelSelection: thread.modelSelection };
 });
 
-/** A bot's own model, else the default for all bots, else the calling thread's model. */
-const routineModel = Effect.fn("mcp.bots.routineModel")(function* (
+/**
+ * The model a bot runs on, resolved like the Bots screen: the bot's own model, the default for
+ * all bots, then the project, workspace and first ready provider defaults. `fallback` is used
+ * only when none of those resolve.
+ */
+export const botModel = Effect.fn("mcp.bots.botModel")(function* (
   bot: BotRecord,
-  fallback: ModelSelection,
+  projectId: ProjectId | null,
+  fallback?: ModelSelection,
 ) {
   if (bot.preferredModelSelection !== null) return bot.preferredModelSelection;
   const bots = yield* BotService.BotService;
-  const settings = yield* bots.getSettings.pipe(Effect.mapError(unavailable));
-  return settings.defaultModelSelection ?? fallback;
+  const [botSettings, settings, providers, project] = yield* Effect.all([
+    bots.getSettings,
+    Effect.flatMap(ServerSettings.ServerSettingsService, (service) => service.getSettings),
+    Effect.flatMap(ProviderRegistry.ProviderRegistry, (registry) => registry.getProviders),
+    projectId === null
+      ? Effect.succeed(null)
+      : Effect.flatMap(ProjectService.ProjectService, (service) =>
+          service.getById(projectId).pipe(Effect.map(Option.getOrNull)),
+        ),
+  ]).pipe(Effect.mapError(unavailable));
+  return (
+    resolveBotDefaultModelSelection({ bot, botSettings, project, settings, providers }) ??
+    fallback ??
+    null
+  );
 });
 
 const result = (bot: BotRecord) => ({
@@ -286,7 +307,7 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
   if (routines.length === 0 || projectId === undefined) return result(bot);
 
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
-  const modelSelection = yield* routineModel(bot, callerModel);
+  const modelSelection = (yield* botModel(bot, projectId, callerModel))!;
   yield* Effect.forEach(
     routines,
     (routine) => {
@@ -343,7 +364,7 @@ export const setupHatch = Effect.fn("mcp.bots.setupHatch")(function* (input: {
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
   const store = yield* BotStore.BotStore;
   const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-  const modelSelection = yield* routineModel(bot, thread.modelSelection);
+  const modelSelection = (yield* botModel(bot, thread.projectId, thread.modelSelection))!;
   const routines = yield* Effect.forEach(
     hatchRoutines,
     Effect.fnUntraced(function* ({ playbook, schedule }) {

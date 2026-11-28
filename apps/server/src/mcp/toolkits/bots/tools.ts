@@ -38,7 +38,9 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -83,6 +85,13 @@ const BotListTool = Tool.make("bot_list", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
 
+/** What resolving a bot's model reads: settings, providers and the project. */
+const modelDependencies = [
+  ServerSettings.ServerSettingsService,
+  ProviderRegistry.ProviderRegistry,
+  ProjectService.ProjectService,
+];
+
 const factoryDependencies = [
   ...shared.dependencies,
   ProjectionStore.ProjectionStoreV2,
@@ -96,11 +105,7 @@ const BotCreateTool = Tool.make("bot_create", {
     "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. The factory cannot grant itself access or install templates.",
   parameters: BotFactoryCreateInput,
   success: factoryResult,
-  dependencies: [
-    ...factoryDependencies,
-    ProjectService.ProjectService,
-    ScheduledTasks.ScheduledTaskService,
-  ],
+  dependencies: [...factoryDependencies, ...modelDependencies, ScheduledTasks.ScheduledTaskService],
 })
   .annotate(Tool.Title, "Create an R3 bot")
   .annotate(Tool.Strict, true)
@@ -141,7 +146,7 @@ const BotHatchSetupTool = Tool.make("bot_hatch_setup", {
     routines: Schema.Array(Schema.Struct({ id: ScheduledTaskId, created: Schema.Boolean })),
     offerCheckup: Schema.Boolean,
   }),
-  dependencies: [...factoryDependencies, ScheduledTasks.ScheduledTaskService],
+  dependencies: [...factoryDependencies, ...modelDependencies, ScheduledTasks.ScheduledTaskService],
 })
   .annotate(Tool.Title, "Set up Hatch healthchecks")
   .annotate(Tool.Strict, true)
@@ -165,6 +170,7 @@ const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
   }),
   dependencies: [
     ...shared.dependencies,
+    ...modelDependencies,
     ThreadLaunchService.ThreadLaunchService,
     ThreadManagementService.ThreadManagementService,
     ServerConfig.ServerConfig,
@@ -226,6 +232,7 @@ const BotHandoffTool = Tool.make("bot_handoff", {
   }),
   dependencies: [
     ...shared.dependencies,
+    ...modelDependencies,
     BotHandoffService.BotHandoffService,
     ThreadLaunchService.ThreadLaunchService,
     ThreadManagementService.ThreadManagementService,

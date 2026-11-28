@@ -14,6 +14,7 @@ import {
   type ScheduledTaskUpsertInput,
   ThreadId,
   type OrchestrationV2ThreadShell,
+  DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts";
 import { McpSchema } from "effect/ai";
 import * as Effect from "effect/Effect";
@@ -32,6 +33,8 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -49,6 +52,11 @@ const messageId = MessageId.make("message:factory");
 const modelSelection: ModelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-opus",
+};
+
+const workspaceModel: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "workspace-default",
 };
 
 const bot = (id: BotId, handle: string, main: ThreadId | null = null): BotRecord => ({
@@ -129,6 +137,7 @@ const harness = (input?: {
       capabilities: new Set(["orchestration" as const]),
     }),
     Layer.mock(BotService.BotService)({
+      getSettings: Effect.succeed({ defaultModelSelection: null }),
       list: () => Effect.succeed(bots.filter((record) => record.archivedAt === null)),
       get: ({ id }) => Effect.succeed(bots.find((record) => record.id === id) ?? null),
       create: (create, factory) =>
@@ -271,6 +280,13 @@ const harness = (input?: {
           return { task: schedule } as never;
         }),
     }),
+    Layer.mock(ServerSettings.ServerSettingsService)({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: workspaceModel,
+      }),
+    }),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     ServerConfig.ServerConfig.layerTest(process.cwd(), "/tmp/t3-bots-test"),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   return dependencies;
@@ -524,6 +540,23 @@ it.effect("bot_spawn_thread validates assigned projects and stamps the managing 
     assert.equal(launched[0]?.managedByBotId, botId);
     assert.deepStrictEqual(launched[0]?.modelSelection, modelSelection);
     assert.equal(launched[0]?.runtimeMode, "approval-required");
+  }),
+);
+
+it.effect("bot_spawn_thread falls back to the workspace model for a bot without one", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const dependencies = harness({
+      launched,
+      bots: [{ ...bot(botId, "ada"), preferredModelSelection: null }],
+    });
+    yield* callTool(dependencies, "bot_spawn_thread", {
+      botId,
+      projectId,
+      title: "Managed",
+      message: "Implement the feature",
+    });
+    assert.deepStrictEqual(launched[0]?.modelSelection, workspaceModel);
   }),
 );
 
