@@ -66,6 +66,138 @@ export function T3Wordmark(props: {
 }
 `;
 
+// Boot splash in apps/web/index.html: the bee in a honeycomb hex over a violet night glow.
+// Static except a one-shot entrance; no looping animation (AGENTS.md).
+const SPLASH_BEE = ["swarmcode-bee.svg", "apps/web/public/swarmcode-bee.svg"] as const;
+const SPLASH_MARKUP = `<div id="sc-splash-mark">
+            <svg class="sc-hex" viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <linearGradient id="sc-hex-fill" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#3c2473" /><stop offset="0.55" stop-color="#24164a" /><stop offset="1" stop-color="#140d2b" />
+                </linearGradient>
+                <linearGradient id="sc-hex-stroke" x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#ffee8c" stop-opacity="0.9" /><stop offset="0.5" stop-color="#ffce2e" stop-opacity="0.6" /><stop offset="1" stop-color="#a78bfa" stop-opacity="0.7" />
+                </linearGradient>
+                <radialGradient id="sc-hex-glow" cx="12" cy="12" r="9" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#ffce2e" stop-opacity="0.3" /><stop offset="1" stop-color="#ffce2e" stop-opacity="0" />
+                </radialGradient>
+              </defs>
+              <path d="M10.8 1.5a2.4 2.4 0 0 1 2.4 0l7.3 4.2a2.4 2.4 0 0 1 1.2 2.08v8.44a2.4 2.4 0 0 1-1.2 2.08l-7.3 4.2a2.4 2.4 0 0 1-2.4 0l-7.3-4.2a2.4 2.4 0 0 1-1.2-2.08V7.78A2.4 2.4 0 0 1 3.5 5.7z" fill="url(#sc-hex-fill)" stroke="url(#sc-hex-stroke)" stroke-width="0.6" />
+              <circle cx="12" cy="12" r="8.5" fill="url(#sc-hex-glow)" />
+            </svg>
+            <img id="boot-shell-logo" src="/swarmcode-bee.svg" alt="${NAME}" />
+            <i class="sc-star" style="top: 2px; right: -14px"></i>
+            <i class="sc-star" style="bottom: 10px; left: -18px; transform: scale(0.7)"></i>
+            <i class="sc-star" style="top: 30px; left: -30px; transform: scale(0.5); opacity: 0.6"></i>
+          </div>
+          <div id="sc-splash-word" aria-hidden="true"><span class="sc-swarm">Swarm</span><span class="sc-code">code</span></div>`;
+const SPLASH_STYLE = `    <style>
+      #boot-shell::before,
+      #boot-shell::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #boot-shell::before {
+        background:
+          radial-gradient(circle at 50% 44%, rgba(255, 206, 46, 0.14) 0, rgba(255, 206, 46, 0) 18%),
+          radial-gradient(ellipse 60% 55% at 50% 46%, rgba(124, 58, 237, 0.34) 0, rgba(76, 29, 149, 0.14) 45%, rgba(20, 13, 43, 0) 100%);
+      }
+      #boot-shell::after {
+        opacity: 0.09;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100'%3E%3Cpath d='M28 66L0 50V16L28 0l28 16v34L28 66v34' fill='none' stroke='%23ffce2e' stroke-width='1'/%3E%3C/svg%3E");
+        background-position: center;
+        -webkit-mask-image: radial-gradient(circle at 50% 46%, #000 0, transparent 42vmin);
+        mask-image: radial-gradient(circle at 50% 46%, #000 0, transparent 42vmin);
+      }
+      html:not(.dark) #boot-shell::before {
+        background:
+          radial-gradient(circle at 50% 44%, rgba(245, 158, 11, 0.12) 0, rgba(245, 158, 11, 0) 18%),
+          radial-gradient(ellipse 60% 55% at 50% 46%, rgba(139, 92, 246, 0.16) 0, rgba(139, 92, 246, 0) 100%);
+      }
+      html:not(.dark) #boot-shell::after {
+        opacity: 0.14;
+      }
+      #boot-shell:has(> #boot-error)::before,
+      #boot-shell:has(> #boot-error)::after {
+        display: none;
+      }
+      #boot-shell-card {
+        width: auto;
+        height: auto;
+        flex-direction: column;
+        gap: 20px;
+        animation: sc-rise 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+      }
+      #sc-splash-mark {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 112px;
+        height: 112px;
+        filter: drop-shadow(0 0 22px rgba(255, 206, 46, 0.22)) drop-shadow(0 10px 24px rgba(20, 13, 43, 0.5));
+      }
+      .sc-hex {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #boot-shell-logo {
+        position: relative;
+        width: 66px;
+        height: 66px;
+        transform: rotate(-6deg);
+        filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5));
+      }
+      .sc-star {
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3 3' shape-rendering='crispEdges'%3E%3Cpath d='M1 0h1v1H1zM0 1h1v1H0zM2 1h1v1H2zM1 2h1v1H1z' fill='%23c9a7ff'/%3E%3Cpath d='M1 1h1v1H1z' fill='%23ffee8c'/%3E%3C/svg%3E") center / contain no-repeat;
+      }
+      #sc-splash-word {
+        display: flex;
+        align-items: baseline;
+        font: 600 26px/1 -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+        letter-spacing: -0.02em;
+      }
+      .sc-swarm {
+        background: linear-gradient(180deg, #fff7cc 0%, #ffd447 52%, #f59e0b 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 0 10px rgba(255, 206, 46, 0.3));
+      }
+      .sc-code {
+        margin-left: 2px;
+        font: 500 21px/1 ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+        color: #d6f0ff;
+      }
+      html:not(.dark) .sc-swarm {
+        background-image: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
+        filter: none;
+      }
+      html:not(.dark) .sc-code {
+        color: #5b21b6;
+      }
+      #boot-shell-progress {
+        margin-top: 14px;
+      }
+      @keyframes sc-rise {
+        from {
+          opacity: 0;
+          transform: translateY(8px) scale(0.97);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-shell-card {
+          animation: none;
+        }
+      }
+    </style>`;
+
 const ICONS: ReadonlyArray<readonly [source: string, targets: ReadonlyArray<string>]> = [
   [
     "swarmcode-1024.png",
@@ -153,9 +285,16 @@ const edits = (
         `artifactName: "T3-Code-\${version}-\${arch}.\${ext}"`,
         `artifactName: "${NAME}-\${version}-\${arch}.\${ext}"`,
       ],
+      // NSIS writes this into the Start menu shortcut's comment; past 259 chars Windows
+      // corrupts the .lnk, which blanks the icon in Start and Task Manager.
       [
-        `"T3 Code is an open-source desktop app for coding agents.`,
-        `"${NAME} is an unofficial fork of T3 Code, not affiliated with T3 Tools, Inc. It is an open-source desktop app for coding agents.`,
+        `"T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely."`,
+        `"${NAME} is an unofficial fork of T3 Code, not affiliated with T3 Tools, Inc. An open-source desktop app for coding agents that works with your existing agent subscriptions."`,
+      ],
+      // The package name is the install folder; "t3code" would share the official app's.
+      [
+        `    name: "t3code",\n    version: appVersion,`,
+        `    name: "swarmcode",\n    version: appVersion,`,
       ],
       [`homepage: "https://t3.codes"`, `homepage: "https://github.com/${repository}"`],
       [`author: "T3 Tools"`, `author: "${NAME} contributors"`],
@@ -223,7 +362,11 @@ const edits = (
     replace: [
       ["<title>T3 Code</title>", `<title>${NAME}</title>`],
       [`aria-label="T3 Code splash screen"`, `aria-label="${NAME} splash screen"`],
-      [`alt="T3 Code"`, `alt="${NAME}"`],
+      [`<img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />`, SPLASH_MARKUP],
+      [
+        `    <!-- vite.config.ts stamps the web build's channel into this title. -->`,
+        `${SPLASH_STYLE}\n    <!-- vite.config.ts stamps the web build's channel into this title. -->`,
+      ],
     ],
   },
   {
@@ -354,6 +497,9 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
       if (!(yield* fs.exists(path.join(root, file)))) problems.push(`missing icon file: ${file}`);
     }
   }
+  if (!(yield* fs.exists(path.join(root, "scripts/agy/brand", SPLASH_BEE[0])))) {
+    problems.push(`missing splash bee: scripts/agy/brand/${SPLASH_BEE[0]}`);
+  }
   const wordmark = yield* fs.readFileString(path.join(root, WORDMARK_FILE)).pipe(Effect.option);
   if (wordmark._tag === "None" || !wordmark.value.includes("export function T3Wordmark(")) {
     problems.push(`${WORDMARK_FILE} no longer exports T3Wordmark`);
@@ -398,6 +544,10 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
       yield* fs.copyFile(path.join(root, "scripts/agy/brand", source), path.join(root, target));
     }
   }
+  yield* fs.copyFile(
+    path.join(root, "scripts/agy/brand", SPLASH_BEE[0]),
+    path.join(root, SPLASH_BEE[1]),
+  );
   yield* fs.writeFileString(path.join(root, WORDMARK_FILE), BEE_MARK);
   yield* fs.writeFileString(path.join(root, MOBILE_WORDMARK_FILE), MOBILE_BEE_MARK);
 

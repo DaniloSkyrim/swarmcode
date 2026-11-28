@@ -64,14 +64,14 @@ The version is `<upstream base>-nightly.<YYYYMMDD>.<N>`, from `scripts/resolve-n
 
 [TRADEMARK.md](../TRADEMARK.md) requires a published fork to replace T3 Code's name, wordmark and icons and to say it is unofficial. The source stays upstream's so merges stay clean; `scripts/agy/apply-brand.ts` rebrands only the release checkout, right before the build:
 
-- Product name `Swarmcode (Nightly)`, app id / Android package `io.github.daniloskyrim.swarmcode`, installer `Swarmcode-<version>-x64.exe`, Android APK `Swarmcode-<version>-android-arm64.apk`, and the startup-recovery releases link pointing at this repository.
-- The bee icons in `scripts/agy/brand/` over `assets/nightly`, `assets/prod`, `apps/web/public`, and the mobile Android launcher/splash assets, a bee mark in place of the web and mobile `T3Wordmark` artwork, the custom `SwarmcodeBrandMark` in the sidebar header, and the page titles.
+- Product name `Swarmcode (Nightly)`, staged package name `swarmcode` (the Windows install folder, so it never shares `Programs	3code` with the official app), app id / Android package `io.github.daniloskyrim.swarmcode`, installer `Swarmcode-<version>-x64.exe`, Android APK `Swarmcode-<version>-android-arm64.apk`, and the startup-recovery releases link pointing at this repository.
+- The bee icons in `scripts/agy/brand/` over `assets/nightly`, `assets/prod`, `apps/web/public`, and the mobile Android launcher/splash assets, a bee mark in place of the web and mobile `T3Wordmark` artwork, the custom `SwarmcodeBrandMark` in the sidebar header, the boot splash in `apps/web/index.html` (bee in a honeycomb hex, `swarmcode-bee.svg`), and the page titles.
 - The update channel is pinned to nightly in `DesktopUpdates.ts`, since the fork publishes nothing else and `desktop-settings.json` is shared with the official app, leaving the official app's saved channel untouched.
 - "T3 Code" becomes "Swarmcode" in web, desktop, mobile and client-runtime copy. Catalog keys hash the English text, so the script runs each installed app's `gt generate` and carries every existing translation over to its new key.
 
 `--check` only verifies that each spot still exists; the sync runs it, so an upstream change that moves one fails the sync instead of the next release. When it fails, update the strings in `apply-brand.ts`. Never commit the script's output.
 
-Swarmcode installs next to the official app, not over it. Both still use `~/.t3`, so they share projects and threads, and only one can run at a time.
+Swarmcode installs next to the official app, not over it (builds before the `swarmcode` package name used `Programs	3code`; existing installs keep updating in place there). Keep the rebranded description under 259 characters: NSIS writes it into the Start menu shortcut, and a longer one corrupts the `.lnk` and blanks the icon in Start and Task Manager. Both still use `~/.t3`, so they share projects and threads, and only one can run at a time.
 
 Differences from an upstream nightly: unsigned (SmartScreen warns on first install), no WSL runtime bundled (that needs the Linux CLI archive), no `update-feed` pointer release (the updater falls back to the releases feed, which is fine while the fork's releases are the newest tags), and telemetry reports `dev`.
 

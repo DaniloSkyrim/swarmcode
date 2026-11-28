@@ -1,4 +1,4 @@
-// Fork: interactive mobile swarm board sheet (Board, Members, Overview, and Add Worker).
+// Fork: interactive mobile swarm screen (Board, Members, Overview, and Add Worker).
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -24,6 +24,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -33,11 +34,11 @@ import { IconButton } from "../../components/ui/IconButton";
 import { KeyboardSheetBody } from "../../components/ui/KeyboardSheetBody";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 import { agySwarmEnvironment, useAgySwarm } from "../../state/agySwarm";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
+import { SwarmBeeAvatar } from "./SwarmBeeAvatar";
 import { SwarmcodeBeeIcon } from "./SwarmcodeBeeIcon";
 
 type SwarmTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -185,7 +186,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
       return;
     }
     navigation.dispatch(
-      StackActions.replace("Thread", {
+      StackActions.push("Thread", {
         environmentId: target.environmentId,
         threadId: member.threadId,
       }),
@@ -193,28 +194,11 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   };
 
   const title = swarm?.title.trim() ? swarm.title : gt("Swarm");
-  const subtitle = (() => {
-    if (swarm === null) return undefined;
-    const parts: string[] = [];
-    if (swarm.kind === "boost") parts.push(gt("Boost"));
-    else if (swarm.kind === "teamwork") parts.push(gt("Teamwork"));
-    parts.push(swarm.doneAt !== null ? gt("Done") : gt("Live"));
-    const metrics = swarm.metrics;
-    if (metrics && (metrics.turns > 0 || metrics.totalTokens > 0)) {
-      parts.push(`${metrics.turns}t`);
-      if (metrics.totalTokens > 0) parts.push(formatTokens(metrics.totalTokens));
-    }
-    return parts.join(" · ");
-  })();
 
   if (addingWorker && swarm !== null) {
     return (
       <View collapsable={false} className="flex-1 bg-sheet">
-        <SheetHeader
-          title={gt("Add worker")}
-          subtitle={title}
-          onCancel={() => setAddingWorker(false)}
-        />
+        <AppBar title={gt("Add worker")} subtitle={title} onBack={() => setAddingWorker(false)} />
         <ScreenContent>
           <AddWorkerForm
             target={target}
@@ -260,10 +244,9 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader
-        title={title}
-        subtitle={subtitle}
-        onClose={() => navigation.goBack()}
+      <AppBar
+        title={gt("Swarm")}
+        onBack={() => navigation.goBack()}
         actions={
           swarm !== null && canAdd
             ? [
@@ -287,64 +270,104 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
               )}
             </Text>
           </View>
-        ) : activeTab === "board" ? (
-          <MobileSwarmBoard
-            target={target}
-            swarm={swarm}
-            canPost={canPost}
-            tabHeader={
-              <View className="pb-3">
-                <SegmentedControl
-                  options={tabOptions}
-                  selected={activeTab}
-                  onSelect={setSelectedTab}
-                  role="tab"
-                  size="compact"
-                />
-              </View>
-            }
-          />
-        ) : activeTab === "members" ? (
-          <MobileSwarmMembers
-            target={target}
-            swarm={swarm}
-            canRetry={canRetry}
-            canKill={canKill}
-            resolveStateLabel={(state) => resolve(MEMBER_STATE_LABELS[state])}
-            onOpenMember={openMemberThread}
-            tabHeader={
-              <View className="pb-3">
-                <SegmentedControl
-                  options={tabOptions}
-                  selected={activeTab}
-                  onSelect={setSelectedTab}
-                  role="tab"
-                  size="compact"
-                />
-              </View>
-            }
-          />
         ) : (
-          <MobileSwarmOverview
-            swarm={swarm}
-            currentThreadId={target.threadId}
-            resolveStateLabel={(state) => resolve(MEMBER_STATE_LABELS[state])}
-            onOpenMember={openMemberThread}
-            onOpenBoard={() => setSelectedTab("board")}
-            tabHeader={
-              <View className="pb-3">
-                <SegmentedControl
-                  options={tabOptions}
-                  selected={activeTab}
-                  onSelect={setSelectedTab}
-                  role="tab"
-                  size="compact"
-                />
-              </View>
-            }
-          />
+          <View className="flex-1">
+            <SwarmHeader swarm={swarm} title={title} />
+            <View className="px-5 pb-2">
+              <SegmentedControl
+                options={tabOptions}
+                selected={activeTab}
+                onSelect={setSelectedTab}
+                role="tab"
+                size="compact"
+              />
+            </View>
+            {activeTab === "board" ? (
+              <MobileSwarmBoard target={target} swarm={swarm} canPost={canPost} />
+            ) : activeTab === "members" ? (
+              <MobileSwarmMembers
+                target={target}
+                swarm={swarm}
+                canRetry={canRetry}
+                canKill={canKill}
+                resolveStateLabel={(state) => resolve(MEMBER_STATE_LABELS[state])}
+                onOpenMember={openMemberThread}
+              />
+            ) : (
+              <MobileSwarmOverview
+                swarm={swarm}
+                currentThreadId={target.threadId}
+                resolveStateLabel={(state) => resolve(MEMBER_STATE_LABELS[state])}
+                onOpenMember={openMemberThread}
+                onOpenBoard={() => setSelectedTab("board")}
+              />
+            )}
+          </View>
         )}
       </ScreenContent>
+    </View>
+  );
+}
+
+/** Mirrors the web SwarmPanel header: bee, title, kind, Live or Done, metrics, needs-input count. */
+function SwarmHeader(props: { readonly swarm: AgySwarmSnapshot; readonly title: string }) {
+  const gt = useGT();
+  const { swarm } = props;
+  const needsInput = swarm.members.filter((member) => member.state === "needs-input").length;
+  const metrics = swarm.metrics;
+  const kindLabel =
+    swarm.kind === "boost" ? gt("Boost") : swarm.kind === "teamwork" ? gt("Teamwork") : null;
+  return (
+    <View className="flex-row items-center gap-2.5 px-5 pb-3 pt-1">
+      <View className="size-9 items-center justify-center rounded-lg border border-border bg-warning">
+        <SwarmcodeBeeIcon size={22} />
+      </View>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-center gap-1.5">
+          <Text numberOfLines={1} className="shrink text-base font-t3-bold text-foreground">
+            {props.title}
+          </Text>
+          {kindLabel ? (
+            <View className="rounded-md bg-subtle px-1.5 py-0.5">
+              <Text className="text-[11px] font-t3-medium text-foreground-muted">{kindLabel}</Text>
+            </View>
+          ) : null}
+        </View>
+        <View className="flex-row flex-wrap items-center gap-x-2.5 gap-y-0.5">
+          {swarm.doneAt !== null ? (
+            <View className="flex-row items-center gap-1">
+              <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground-muted" />
+              <Text className="text-xs text-adaptive-emerald-700-300">
+                <T>Done</T>
+              </Text>
+            </View>
+          ) : (
+            <View className="flex-row items-center gap-1.5">
+              <View className="size-1.5 rounded-full bg-adaptive-emerald-600-400" />
+              <Text className="text-xs text-foreground-muted">
+                <T>Live</T>
+              </Text>
+            </View>
+          )}
+          {metrics && (metrics.turns > 0 || metrics.totalTokens > 0) ? (
+            <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+              {metrics.totalTokens > 0
+                ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
+                : `${metrics.turns}t`}
+            </Text>
+          ) : null}
+          {needsInput > 0 ? (
+            <View className="flex-row items-center gap-1 rounded-md bg-warning px-1.5 py-0.5">
+              <View className="size-1.5 rounded-full bg-warning-foreground" />
+              <Text className="text-[11px] font-t3-medium text-warning-foreground">
+                {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
+                  count: needsInput,
+                })}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
     </View>
   );
 }
@@ -353,7 +376,6 @@ function MobileSwarmBoard(props: {
   readonly target: SwarmTarget;
   readonly swarm: AgySwarmSnapshot;
   readonly canPost: boolean;
-  readonly tabHeader: React.ReactNode;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -489,7 +511,6 @@ function MobileSwarmBoard(props: {
 
   return (
     <KeyboardSheetBody toolbar={toolbar}>
-      {props.tabHeader}
       <ScrollView
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
@@ -519,6 +540,7 @@ function MobileSwarmBoard(props: {
           allPosts.map((post) => {
             const body = stripLeadingMentions(post);
             const isNotice = post.kind === "system" || post.kind === "stall";
+            const sender = props.swarm.members.find((member) => member.name === post.from);
             if (isNotice) {
               return (
                 <View
@@ -547,33 +569,49 @@ function MobileSwarmBoard(props: {
               );
             }
             return (
-              <View key={post.seq} className="gap-1 rounded-2xl bg-subtle px-3.5 py-2.5">
-                <View className="flex-row items-center gap-1.5">
-                  <Text className="text-xs font-t3-bold text-foreground">
-                    {post.from === "user" ? gt("You") : `@${post.from}`}
-                  </Text>
-                  {post.mentions.length > 0 ? (
-                    <Text
-                      numberOfLines={1}
-                      className="min-w-0 flex-1 text-xs text-foreground-muted"
-                    >
-                      → {post.mentions.map((token) => `@${token}`).join(" ")}
+              <View
+                key={post.seq}
+                className="flex-row items-start gap-2.5 rounded-2xl bg-subtle px-3 py-2.5"
+              >
+                {sender ? (
+                  <SwarmBeeAvatar members={props.swarm.members} member={sender} size={32} />
+                ) : (
+                  <View className="size-8 items-center justify-center rounded-xl border border-border bg-screen">
+                    <SymbolView
+                      name="person.crop.circle"
+                      size={14}
+                      tintColorClassName="accent-foreground"
+                    />
+                  </View>
+                )}
+                <View className="min-w-0 flex-1 gap-1">
+                  <View className="flex-row items-center gap-1.5">
+                    <Text className="text-xs font-t3-bold text-foreground">
+                      {post.from === "user" ? gt("You") : `@${post.from}`}
                     </Text>
-                  ) : (
-                    <View className="flex-1" />
-                  )}
-                  {post.channel !== "main" ? (
-                    <Text className="text-xs text-foreground-muted">#{post.channel}</Text>
+                    {post.mentions.length > 0 ? (
+                      <Text
+                        numberOfLines={1}
+                        className="min-w-0 flex-1 text-xs text-foreground-muted"
+                      >
+                        → {post.mentions.map((token) => `@${token}`).join(" ")}
+                      </Text>
+                    ) : (
+                      <View className="flex-1" />
+                    )}
+                    {post.channel !== "main" ? (
+                      <Text className="text-xs text-foreground-muted">#{post.channel}</Text>
+                    ) : null}
+                    <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+                      #{post.seq}
+                    </Text>
+                  </View>
+                  {body ? (
+                    <Text selectable className="text-sm text-foreground">
+                      {body}
+                    </Text>
                   ) : null}
-                  <Text className="font-mono text-xs tabular-nums text-foreground-muted">
-                    #{post.seq}
-                  </Text>
                 </View>
-                {body ? (
-                  <Text selectable className="text-sm text-foreground">
-                    {body}
-                  </Text>
-                ) : null}
               </View>
             );
           })
@@ -590,7 +628,6 @@ function MobileSwarmMembers(props: {
   readonly canKill: boolean;
   readonly resolveStateLabel: (state: AgySwarmMemberState) => string;
   readonly onOpenMember: (member: AgySwarmMember) => void;
-  readonly tabHeader: React.ReactNode;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -699,84 +736,87 @@ function MobileSwarmMembers(props: {
           disabled={isCurrent}
           accessibilityRole={isCurrent ? undefined : "link"}
           onPress={() => props.onOpenMember(member)}
-          className="min-w-0 flex-1 gap-1 active:opacity-70"
+          className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-70"
         >
-          <View className="flex-row flex-wrap items-center gap-1.5">
-            <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
-              @{member.name}
-            </Text>
-            {member.canManage && member.role !== "coordinator" ? (
-              <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                <Text className="text-[11px] font-t3-medium text-foreground">
-                  <T>Manager</T>
-                </Text>
-              </View>
-            ) : null}
-            {member.readOnly ? (
-              <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                <Text className="text-[11px] font-t3-medium text-foreground-muted">
-                  <T>Read-only</T>
-                </Text>
-              </View>
-            ) : null}
-            <Text
-              className={cn(
-                "shrink-0 text-xs",
-                member.state === "needs-input"
-                  ? "font-t3-medium text-warning-foreground"
-                  : "text-foreground-muted",
-              )}
-            >
-              {props.resolveStateLabel(member.state)}
-            </Text>
-            {isCurrent ? (
-              <Text className="shrink-0 text-xs text-foreground-muted">
-                · <T>This thread</T>
+          <SwarmBeeAvatar members={props.swarm.members} member={member} size={40} />
+          <View className="min-w-0 flex-1 gap-1">
+            <View className="flex-row flex-wrap items-center gap-1.5">
+              <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
+                @{member.name}
               </Text>
-            ) : null}
-          </View>
-          {member.model || member.activity ? (
-            <Text numberOfLines={1} className="text-xs text-foreground-muted">
-              {[member.model, member.activity].filter(Boolean).join(" · ")}
-            </Text>
-          ) : null}
-          {branchLabel || owns.length > 0 || hasMetrics ? (
-            <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-              {branchLabel ? (
-                <View className="flex-row items-center gap-1">
-                  <SymbolView
-                    name="arrow.branch"
-                    size={11}
-                    tintColorClassName="accent-foreground-muted"
-                  />
-                  <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
-                    {branchLabel}
+              {member.canManage && member.role !== "coordinator" ? (
+                <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                  <Text className="text-[11px] font-t3-medium text-foreground">
+                    <T>Manager</T>
                   </Text>
                 </View>
               ) : null}
-              {owns.length > 0 ? (
-                <View className="flex-row items-center gap-1">
-                  <SymbolView
-                    name="folder"
-                    size={11}
-                    tintColorClassName="accent-foreground-muted"
-                  />
-                  <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
-                    {owns.length === 1
-                      ? owns[0]
-                      : gt("{first} +{rest}", { first: owns[0]!, rest: owns.length - 1 })}
+              {member.readOnly ? (
+                <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                  <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                    <T>Read-only</T>
                   </Text>
                 </View>
               ) : null}
-              {hasMetrics ? (
-                <Text className="font-mono text-xs tabular-nums text-foreground-muted">
-                  {metrics.totalTokens > 0
-                    ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
-                    : `${metrics.turns}t`}
+              <Text
+                className={cn(
+                  "shrink-0 text-xs",
+                  member.state === "needs-input"
+                    ? "font-t3-medium text-warning-foreground"
+                    : "text-foreground-muted",
+                )}
+              >
+                {props.resolveStateLabel(member.state)}
+              </Text>
+              {isCurrent ? (
+                <Text className="shrink-0 text-xs text-foreground-muted">
+                  · <T>This thread</T>
                 </Text>
               ) : null}
             </View>
-          ) : null}
+            {member.model || member.activity ? (
+              <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                {[member.model, member.activity].filter(Boolean).join(" · ")}
+              </Text>
+            ) : null}
+            {branchLabel || owns.length > 0 || hasMetrics ? (
+              <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+                {branchLabel ? (
+                  <View className="flex-row items-center gap-1">
+                    <SymbolView
+                      name="arrow.branch"
+                      size={11}
+                      tintColorClassName="accent-foreground-muted"
+                    />
+                    <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
+                      {branchLabel}
+                    </Text>
+                  </View>
+                ) : null}
+                {owns.length > 0 ? (
+                  <View className="flex-row items-center gap-1">
+                    <SymbolView
+                      name="folder"
+                      size={11}
+                      tintColorClassName="accent-foreground-muted"
+                    />
+                    <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
+                      {owns.length === 1
+                        ? owns[0]
+                        : gt("{first} +{rest}", { first: owns[0]!, rest: owns.length - 1 })}
+                    </Text>
+                  </View>
+                ) : null}
+                {hasMetrics ? (
+                  <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+                    {metrics.totalTokens > 0
+                      ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
+                      : `${metrics.turns}t`}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
         </Pressable>
         {showRetry ? (
           <IconButton
@@ -809,7 +849,6 @@ function MobileSwarmMembers(props: {
       contentContainerClassName="px-5 pt-2"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {props.tabHeader}
       {live.map(renderMember)}
       {retired.length > 0 ? (
         <View className="pt-4">
@@ -842,7 +881,6 @@ function MobileSwarmOverview(props: {
   readonly resolveStateLabel: (state: AgySwarmMemberState) => string;
   readonly onOpenMember: (member: AgySwarmMember) => void;
   readonly onOpenBoard: () => void;
-  readonly tabHeader: React.ReactNode;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -876,9 +914,6 @@ function MobileSwarmOverview(props: {
   const workingCount = props.swarm.members.filter((member) => member.state === "working").length;
   const liveCount = props.swarm.members.filter((member) => member.state !== "killed").length;
 
-  const coordinatorSleeping =
-    coordinator !== undefined &&
-    (coordinator.state === "waiting" || coordinator.state === "stopped");
   const coordinatorSnippet = coordinator
     ? mobileMemberSnippet(coordinator, props.swarm.posts) ||
       (coordinator.state === "working"
@@ -921,8 +956,6 @@ function MobileSwarmOverview(props: {
       contentContainerClassName="gap-4 px-5 pt-2"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {props.tabHeader}
-
       {plan === null ? (
         <View className="items-center gap-4 rounded-2xl border border-border bg-subtle/60 px-4 py-5">
           <View className="flex-row items-center gap-3">
@@ -1071,19 +1104,7 @@ function MobileSwarmOverview(props: {
             onPress={() => props.onOpenMember(coordinator)}
             className="flex-row items-center gap-3 rounded-2xl border border-border bg-subtle/70 p-3 active:opacity-80"
           >
-            <View className="relative size-14 items-center justify-center rounded-xl border border-border bg-warning">
-              <SwarmcodeBeeIcon size={28} />
-              {coordinatorSleeping ? (
-                <View className="absolute top-1 left-1">
-                  <SymbolView name="moon" size={10} tintColorClassName="accent-foreground-muted" />
-                </View>
-              ) : null}
-              {coordinator.state === "working" ? (
-                <View className="absolute top-1 right-1 size-2.5 rounded-full bg-adaptive-emerald-600-400" />
-              ) : coordinator.state === "needs-input" ? (
-                <View className="absolute top-1 right-1 size-2.5 rounded-full bg-warning-foreground" />
-              ) : null}
-            </View>
+            <SwarmBeeAvatar members={props.swarm.members} member={coordinator} size={56} />
             <View className="min-w-0 flex-1 gap-0.5">
               <View className="flex-row items-center gap-2">
                 <Text className="text-sm font-t3-bold text-foreground">
@@ -1152,7 +1173,6 @@ function MobileSwarmOverview(props: {
 
             {visibleWorkers.map((worker) => {
               const selected = selectedWorker?.name === worker.name;
-              const sleeping = worker.state === "waiting" || worker.state === "stopped";
               return (
                 <Pressable
                   key={worker.name}
@@ -1170,30 +1190,7 @@ function MobileSwarmOverview(props: {
                       selected ? "border-foreground" : "border-transparent",
                     )}
                   >
-                    <View
-                      className={cn(
-                        "relative size-12 items-center justify-center rounded-xl border border-border bg-subtle",
-                        worker.state === "killed" && "opacity-55",
-                      )}
-                    >
-                      <Text className="text-sm font-t3-bold text-foreground">
-                        {worker.name.slice(0, 2).toUpperCase()}
-                      </Text>
-                      {sleeping ? (
-                        <View className="absolute top-1 left-1">
-                          <SymbolView
-                            name="moon"
-                            size={9}
-                            tintColorClassName="accent-foreground-muted"
-                          />
-                        </View>
-                      ) : null}
-                      {worker.state === "working" ? (
-                        <View className="absolute top-1 right-1 size-2.5 rounded-full bg-adaptive-emerald-600-400" />
-                      ) : worker.state === "needs-input" ? (
-                        <View className="absolute top-1 right-1 size-2.5 rounded-full bg-warning-foreground" />
-                      ) : null}
-                    </View>
+                    <SwarmBeeAvatar members={props.swarm.members} member={worker} size={48} />
                   </View>
                   <Text
                     numberOfLines={1}

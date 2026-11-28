@@ -337,10 +337,6 @@
       "snippets": ["ThreadSwarm: createNativeStackScreen({"]
     },
     {
-      "file": "apps/mobile/src/features/layout/workspace-overlay-routes.ts",
-      "snippets": ["\"ThreadSwarm\","]
-    },
-    {
       "file": "apps/mobile/src/features/threads/ThreadDetailScreen.tsx",
       "snippets": ["<ThreadSwarmBar"]
     },

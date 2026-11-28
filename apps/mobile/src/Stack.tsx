@@ -807,7 +807,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadSwarm: createNativeStackScreen({
       screen: ThreadSwarmSheet,
-      options: sheetRoute({ detent: 0.75, androidMaxDetent: 0.95 }),
+      options: pageRoute({ header: "solid" }),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,
