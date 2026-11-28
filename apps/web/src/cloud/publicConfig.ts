@@ -128,7 +128,7 @@ export function hasCloudPublicConfig(): boolean {
 
 export function isR3CodeDesktopBrand(): boolean {
   if (typeof window === "undefined") return false;
-  return window.desktopBridge?.getAppBranding()?.baseName === "R3 Code";
+  return window.desktopBridge?.getAppBranding?.()?.baseName === "R3 Code";
 }
 
 export function isCloudConnectUiEnabled(): boolean {
