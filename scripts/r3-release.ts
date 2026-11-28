@@ -36,6 +36,10 @@ const cli = Command.make(
     output: optional("output-dir", "New build directory or existing verified output to reuse."),
     notes: optional("notes-file", "Optional Markdown release notes."),
     dryRun: bool("dry-run", "Build and verify locally without creating a GitHub release."),
+    verify: bool(
+      "verify",
+      "Re-verify an existing signed build in --output-dir without rebuilding or signing.",
+    ),
     draft: bool("draft", "Create or complete a draft from an existing verified output directory."),
     publish: bool("publish", "Publish the verified draft after maintainer approval."),
   },
@@ -56,7 +60,9 @@ const cli = Command.make(
         const output = Option.getOrUndefined(options.output);
         const reusing = options.draft || options.publish;
         if (
-          [options.dryRun, options.draft, options.publish].filter(Boolean).length > 1 ||
+          [options.dryRun, options.verify, options.draft, options.publish].filter(Boolean).length >
+            1 ||
+          (options.verify && !output) ||
           (reusing
             ? !output || Boolean(worktree || commit || readyStatus)
             : Boolean(worktree) === Boolean(commit)) ||
@@ -71,7 +77,8 @@ const cli = Command.make(
 
         const environment = yield* HostProcess.Environment;
         const env = { ...withoutAppleSigning(environment), GH_PROMPT_DISABLED: "1", GH_DEBUG: "" };
-        const target = options.dryRun ? undefined : yield* checkReleaseRepository(env);
+        const target =
+          options.dryRun || options.verify ? undefined : yield* checkReleaseRepository(env);
         const notes = Option.isSome(options.notes)
           ? yield* fs.readFileString(options.notes.value)
           : undefined;
@@ -111,6 +118,13 @@ const cli = Command.make(
           plan,
           env: buildEnv,
         });
+        if (options.verify) {
+          const directory = yield* fs.realPath(path.resolve(output ?? ""));
+          yield* verifyReleaseArtifacts(directory, plan, sourceCommit);
+          return yield* Console.log(
+            formatJson({ phase: "verified", tag: plan.tag, sourceCommit, output: directory }),
+          );
+        }
         const outputDir = output
           ? yield* fs
               .makeDirectory(path.resolve(output), { mode: 0o700 })

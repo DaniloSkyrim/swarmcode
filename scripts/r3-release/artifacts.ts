@@ -92,8 +92,8 @@ const verifyApp = Effect.fn("r3Release.verifyApp")(function* (
     "--verify",
     "--deep",
     "--strict",
-    "-R",
-    requirement,
+    // `=` marks inline requirement text; without it codesign reads a requirement file path.
+    `-R=${requirement}`,
     bundle.bundle,
   ]);
   yield* command("/usr/sbin/spctl", ["-a", "-vvv", "-t", "exec", bundle.bundle]);
