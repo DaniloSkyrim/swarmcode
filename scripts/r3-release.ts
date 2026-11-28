@@ -124,7 +124,13 @@ const cli = Command.make(
             : hostPlatform === "linux" && (yield* HostProcess.Architecture) === "x64"
               ? "linux"
               : undefined;
-        if (!platform) return yield* failure("build R3 release", "macOS or Linux x64 is required");
+        if (!platform)
+          return yield* failure(
+            "build R3 release",
+            hostPlatform === "win32"
+              ? "build Windows with node scripts/r3-release-windows.ts"
+              : "macOS or Linux x64 is required",
+          );
         const root = yield* fs.realPath(yield* path.fromFileUrl(new URL("..", import.meta.url)));
         const buildEnv = withoutGitHubAuth(env);
         const sourceCommit = yield* resolveReleaseSource({
