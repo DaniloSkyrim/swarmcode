@@ -20,7 +20,6 @@ import {
   CircleCheckIcon,
   CircleDotDashedIcon,
   MessageCircleQuestionIcon,
-  MessageSquareTextIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
 
@@ -35,7 +34,6 @@ import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useSidebar } from "../ui/sidebar";
 import type { SidebarBotsState } from "./SidebarBotsSection";
 
@@ -277,7 +275,7 @@ function SidebarBotTreeGroup({
     <li className="list-none">
       <div
         className={cn(
-          "group/bot-tree-row flex items-center gap-0.5 rounded-md pr-1",
+          "flex items-center gap-0.5 rounded-md pr-1",
           selected ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
         )}
       >
@@ -328,22 +326,6 @@ function SidebarBotTreeGroup({
             </span>
           </span>
         </button>
-        <span className="shrink-0 opacity-0 transition-opacity group-focus-within/bot-tree-row:opacity-100 group-hover/bot-tree-row:opacity-100">
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-micro"
-                variant="ghost-muted"
-                aria-label={gt("Open {bot} chat", { bot: bot.name })}
-                onClick={() => onOpenBot(bot.id)}
-              />
-            }
-            label={gt("Open {bot} chat", { bot: bot.name })}
-            side="right"
-          >
-            <MessageSquareTextIcon aria-hidden />
-          </SharedTooltipTrigger>
-        </span>
       </div>
       {expanded ? (
         <div className="ml-6 border-l border-sidebar-border/70 pl-2">
