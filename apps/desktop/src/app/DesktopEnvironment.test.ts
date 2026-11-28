@@ -75,11 +75,11 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it.effect("migrates legacy T3 Bots state while resolving a fresh R3 environment", () =>
+  it.effect("isolates R3 Code state paths without reading or copying legacy ~/.t3-bots state", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-environment-migration-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-environment-isolation-" });
       const legacyStateDir = path.join(home, ".t3-bots", "userdata");
       yield* fs.makeDirectory(legacyStateDir, { recursive: true });
       yield* fs.writeFileString(path.join(legacyStateDir, "settings.json"), '{"bots":true}');
@@ -89,11 +89,10 @@ describe("DesktopEnvironment", () => {
         { T3CODE_APP_FLAVOR: "r3" },
       );
 
+      assert.equal(environment.appFlavor, "r3");
+      assert.equal(environment.baseDir, path.join(home, ".r3-code"));
       assert.equal(environment.stateDir, path.join(home, ".r3-code", "userdata"));
-      assert.equal(
-        yield* fs.readFileString(path.join(environment.stateDir, "settings.json")),
-        '{"bots":true}',
-      );
+      assert.isFalse(yield* fs.exists(environment.stateDir));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

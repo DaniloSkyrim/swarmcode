@@ -6,13 +6,7 @@ import {
   parseProtocolVersion,
   summarizeCompatChecks,
 } from "./bots-compat.ts";
-import {
-  classifyUpstreamConflicts,
-  formatSyncCheckSummary,
-  isGeneratedUpstreamFile,
-  parseAheadBehind,
-  parseMergeTreeConflicts,
-} from "./sync-upstream.ts";
+import { classifyUpstreamConflicts, isGeneratedUpstreamFile } from "./r3-update/upstream.ts";
 
 describe("bots-compat protocol parser", () => {
   it("parses the orchestration protocol version", () => {
@@ -98,7 +92,7 @@ describe("bots-compat summary formatting", () => {
   });
 });
 
-describe("sync-upstream conflict classification", () => {
+describe("r3-update upstream conflict classification", () => {
   it("separates regenerable web artifacts from real seam conflicts", () => {
     const classification = classifyUpstreamConflicts([
       "apps/web/src/routeTree.gen.ts",
@@ -120,47 +114,5 @@ describe("sync-upstream conflict classification", () => {
     assert.isTrue(isGeneratedUpstreamFile("apps/web/src/i18n/translations/pt-BR.json"));
     assert.isTrue(isGeneratedUpstreamFile("apps/web/src/routeTree.gen.ts"));
     assert.isFalse(isGeneratedUpstreamFile("apps/web/src/i18n/translations/en.json5"));
-  });
-});
-
-describe("sync-upstream git output parsers", () => {
-  it("parses ahead and behind counts", () => {
-    assert.deepStrictEqual(parseAheadBehind("6\t1\n"), { ahead: 6, behind: 1 });
-    assert.deepStrictEqual(parseAheadBehind("  12 34  \n"), { ahead: 12, behind: 34 });
-    assert.strictEqual(parseAheadBehind("not-a-count"), undefined);
-  });
-
-  it("parses NUL-separated merge-tree conflict names after the tree oid", () => {
-    const tree = "0".repeat(40);
-    assert.deepStrictEqual(
-      parseMergeTreeConflicts(
-        `${tree}\0apps/web/src/i18n/translations/en.json\0apps/web/src/components/Sidebar.tsx\0`,
-      ),
-      ["apps/web/src/i18n/translations/en.json", "apps/web/src/components/Sidebar.tsx"],
-    );
-    assert.deepStrictEqual(parseMergeTreeConflicts(`${tree}\0`), []);
-  });
-});
-
-describe("sync-upstream summary formatting", () => {
-  it("prints exact generated and seam file paths", () => {
-    const summary = formatSyncCheckSummary({
-      upstreamRef: "upstream/main",
-      fetched: false,
-      ahead: 2,
-      behind: 3,
-      generatedConflicts: [
-        "apps/web/src/i18n/translations/en.json",
-        "apps/web/src/routeTree.gen.ts",
-      ],
-      seamConflicts: ["apps/web/src/components/Sidebar.tsx", "apps/server/src/ws/ws.ts"],
-    });
-
-    assert.ok(summary.includes("commits: 2 ahead, 3 behind"));
-    assert.ok(summary.includes("    - apps/web/src/i18n/translations/en.json"));
-    assert.ok(summary.includes("    - apps/web/src/routeTree.gen.ts"));
-    assert.ok(summary.includes("    - apps/web/src/components/Sidebar.tsx"));
-    assert.ok(summary.includes("    - apps/server/src/ws/ws.ts"));
-    assert.ok(summary.includes("listed seam files need manual attention"));
   });
 });

@@ -11,7 +11,7 @@ import {
   parseReleaseTag,
   selectLatestReleaseTag,
   UPSTREAM_GITHUB_REPO,
-} from "../sync-upstream.ts";
+} from "./upstream.ts";
 import {
   command,
   failure,

@@ -1,19 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  channelForReleaseTag,
   classifyUpstreamConflicts,
   compareReleaseTags,
-  formatMergeMessage,
-  formatSyncCheckSummary,
+  isGeneratedUpstreamFile,
   parseGhReleaseView,
   parseReleaseTag,
-  parseTagList,
-  R3_REBUILD_COMMAND,
   selectLatestReleaseTag,
   summarizeReleaseNotes,
-  type UpstreamSyncAnalysis,
-} from "./sync-upstream.ts";
+} from "./upstream.ts";
 
 const UPSTREAM_TAGS = [
   "android-beta-831",
@@ -69,12 +64,6 @@ describe("parseReleaseTag", () => {
     ]) {
       assert.strictEqual(parseReleaseTag(tag), undefined, tag);
     }
-  });
-
-  it("infers the channel of an explicit tag", () => {
-    assert.strictEqual(channelForReleaseTag("v0.1.13"), "stable");
-    assert.strictEqual(channelForReleaseTag("v0.1.14-nightly.20261127.5359"), "nightly");
-    assert.strictEqual(channelForReleaseTag("android-beta-831"), undefined);
   });
 });
 
@@ -140,14 +129,6 @@ describe("selectLatestReleaseTag", () => {
       undefined,
     );
   });
-
-  it("parses git tag --list output", () => {
-    assert.deepStrictEqual(parseTagList("v0.1.12\n\n  v0.1.13\r\nandroid-beta-831\n"), [
-      "v0.1.12",
-      "v0.1.13",
-      "android-beta-831",
-    ]);
-  });
 });
 
 describe("classifyUpstreamConflicts", () => {
@@ -177,6 +158,9 @@ describe("classifyUpstreamConflicts", () => {
         ],
       },
     );
+    assert.isTrue(isGeneratedUpstreamFile("apps/web/src/i18n/translations/pt-BR.json"));
+    assert.isTrue(isGeneratedUpstreamFile("apps/web/src/routeTree.gen.ts"));
+    assert.isFalse(isGeneratedUpstreamFile("apps/web/src/i18n/translations/en.json5"));
   });
 });
 
@@ -226,118 +210,5 @@ describe("release notes", () => {
     assert.strictEqual(parseGhReleaseView("not json"), undefined);
     assert.strictEqual(parseGhReleaseView(JSON.stringify({ name: "missing tag" })), undefined);
     assert.strictEqual(parseGhReleaseView("null"), undefined);
-  });
-});
-
-const baseReport: UpstreamSyncAnalysis = {
-  upstreamRef: "v0.1.14-nightly.20261127.5359",
-  fetched: true,
-  ahead: 120,
-  behind: 83,
-  generatedConflicts: ["apps/web/src/routeTree.gen.ts"],
-  seamConflicts: ["apps/server/src/server.ts"],
-  channel: "nightly",
-  explicitTag: false,
-  currentTag: "v0.1.13",
-  release: {
-    name: "T3 Code Nightly 0.1.14-nightly.20261127.5359 (f513ffe6f9a5)",
-    tagName: "v0.1.14-nightly.20261127.5359",
-    publishedAt: "2026-11-27T21:21:19Z",
-    url: "https://github.com/pingdotgg/t3code/releases/tag/v0.1.14-nightly.20261127.5359",
-    headline: "v0.1.14-nightly.20261127.5359 · 83 changes from 16 contributors",
-    highlights: ["Physical devices. Use enrolled phones."],
-  },
-};
-
-describe("formatSyncCheckSummary", () => {
-  it("includes channel, target tag, current tag, and release metadata", () => {
-    const summary = formatSyncCheckSummary(baseReport);
-    assert.ok(summary.includes("channel: nightly (official pingdotgg/t3code"));
-    assert.ok(summary.includes("upstream: v0.1.14-nightly.20261127.5359 (fetched)"));
-    assert.ok(summary.includes("current: v0.1.13"));
-    assert.ok(
-      summary.includes(
-        "release: T3 Code Nightly 0.1.14-nightly.20261127.5359 (f513ffe6f9a5) · published 2026-11-27T21:21:19Z",
-      ),
-    );
-    assert.ok(summary.includes("83 changes from 16 contributors"));
-    assert.ok(summary.includes("• Physical devices. Use enrolled phones."));
-    assert.ok(summary.includes("commits: 120 ahead, 83 behind"));
-    assert.ok(summary.includes("    - apps/web/src/routeTree.gen.ts"));
-    assert.ok(summary.includes("    - apps/server/src/server.ts"));
-    assert.ok(summary.includes("listed seam files need manual attention"));
-  });
-
-  it("reports an already-synced release without conflict noise", () => {
-    const summary = formatSyncCheckSummary({
-      ...baseReport,
-      behind: 0,
-      currentTag: baseReport.upstreamRef,
-    });
-    assert.ok(summary.includes("status: already synced"));
-    assert.ok(!summary.includes("merge:"));
-  });
-
-  it("labels stable, explicit-tag, and main targets", () => {
-    assert.ok(
-      formatSyncCheckSummary({ ...baseReport, channel: "stable", upstreamRef: "v0.1.13" }).includes(
-        "channel: stable (official pingdotgg/t3code Stable releases)",
-      ),
-    );
-    assert.ok(
-      formatSyncCheckSummary({ ...baseReport, explicitTag: true }).includes(
-        "channel: nightly (explicit --tag)",
-      ),
-    );
-    const main = formatSyncCheckSummary({
-      upstreamRef: "upstream/main",
-      fetched: false,
-      ahead: 1,
-      behind: 2,
-      generatedConflicts: [],
-      seamConflicts: [],
-      channel: "main",
-    });
-    assert.ok(main.includes("channel: main (raw upstream/main, unreleased)"));
-    assert.ok(main.includes("current: no official release tag is merged into HEAD yet"));
-    assert.ok(main.includes("merge: clean in-memory merge"));
-  });
-
-  it("stays compatible with legacy reports that carry no channel metadata", () => {
-    const summary = formatSyncCheckSummary({
-      upstreamRef: "upstream/main",
-      fetched: false,
-      ahead: 2,
-      behind: 3,
-      generatedConflicts: [],
-      seamConflicts: ["apps/web/src/components/Sidebar.tsx"],
-    });
-    assert.ok(!summary.includes("channel:"));
-    assert.ok(!summary.includes("current:"));
-    assert.ok(summary.includes("real seam conflicts: 1"));
-  });
-});
-
-describe("R3 Code branding", () => {
-  it("uses the r3 flavor and isolated dist directory", () => {
-    assert.ok(R3_REBUILD_COMMAND.includes("--flavor r3"));
-    assert.ok(R3_REBUILD_COMMAND.includes("T3CODE_DESKTOP_OUTPUT_DIR=/tmp/r3-code-dist"));
-    assert.ok(!R3_REBUILD_COMMAND.includes("bots"));
-  });
-
-  it("names the merged release in the merge commit message", () => {
-    assert.strictEqual(
-      formatMergeMessage(baseReport),
-      "Merge T3 Code v0.1.14-nightly.20261127.5359 into R3 Code (T3 Code Nightly 0.1.14-nightly.20261127.5359 (f513ffe6f9a5))",
-    );
-    const { release: _release, ...withoutRelease } = baseReport;
-    assert.strictEqual(
-      formatMergeMessage(withoutRelease),
-      "Merge T3 Code v0.1.14-nightly.20261127.5359 into R3 Code",
-    );
-    assert.strictEqual(
-      formatMergeMessage({ ...withoutRelease, upstreamRef: "upstream/main" }),
-      "Merge upstream/main into R3 Code",
-    );
   });
 });
