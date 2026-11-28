@@ -280,7 +280,7 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
           "dmg",
           "--flavor",
           "r3",
-          "--version",
+          "--build-version",
           release.tag.slice(1),
         ],
         {
