@@ -30,6 +30,7 @@ import {
   preRollbackRetention,
   R3_DATABASES,
   rollbackDatabases,
+  sameBuild,
 } from "./model.ts";
 import type { Report } from "./prepare.ts";
 
@@ -371,7 +372,7 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
   if (
     !automatic &&
     current &&
-    current.commit === old.commit &&
+    sameBuild(current, old) &&
     (yield* host.health(paths.state, current))
   ) {
     yield* report("complete", { rolledBack: true });
@@ -519,8 +520,8 @@ export const install = Effect.fn("r3Update.install")(function* (input: {
       yield* host.copyApp(next.bundle, host.staged);
       const staged = yield* host.inspect(host.staged);
       yield* host.verifyStaged(host.staged);
-      if (staged.commit !== next.commit)
-        return yield* failure("verify staged build", staged.commit);
+      if (!sameBuild(staged, next))
+        return yield* failure("verify staged build", `${staged.version} ${staged.commit}`);
       yield* report("waiting-for-idle");
       const idle = yield* waitForIdle(host, paths, current);
       yield* report("backing-up");
@@ -553,8 +554,8 @@ export const install = Effect.fn("r3Update.install")(function* (input: {
       yield* report("verifying");
       yield* host.open(host.app, paths.base);
       const installed = yield* host.inspect(host.app);
-      if (installed.commit !== next.commit)
-        return yield* failure("verify installed build", installed.commit);
+      if (!sameBuild(installed, next))
+        return yield* failure("verify installed build", `${installed.version} ${installed.commit}`);
       const health = yield* waitFor(
         host.health(paths.state, installed),
         "120 seconds",

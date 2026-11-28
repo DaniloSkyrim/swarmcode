@@ -32,6 +32,14 @@ export function backupRetention(names: ReadonlyArray<string>, keep = 3) {
  * one only when the older build cannot read it, so data written since survives. Live copies
  * are snapshotted first either way.
  */
+/** A rebuild under a new `.r3.N` tag keeps its commit, so a build is identified by both. */
+export function sameBuild(
+  a: { readonly version: string; readonly commit: string },
+  b: { readonly version: string; readonly commit: string },
+) {
+  return a.version === b.version && a.commit === b.commit;
+}
+
 export function rollbackDatabases(input: {
   readonly automatic: boolean;
   readonly stateMigrationsChanged: boolean;
