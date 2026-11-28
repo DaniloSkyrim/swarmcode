@@ -1,6 +1,9 @@
 import {
   BOT_HANDLE_PATTERN,
   type BotCreateInput,
+  type BotFactoryPlaybook,
+  type BotProvenance,
+  BotOperationError,
   type BotDeleteInput,
   type BotGlobalSettings,
   type BotHandoff,
@@ -21,15 +24,19 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
+import { type BotFactoryCaller, validateFactoryGrants } from "./BotFactoryPolicy.ts";
+import { hatchRoutines, hatchTemplate } from "./BotHatch.ts";
 
 export class BotServiceError extends Schema.TaggedError<
   BotServiceError,
@@ -76,7 +83,13 @@ type BotServiceFailure =
   | BotServiceError
   | BotNotFoundError
   | BotHandleTakenError
-  | BotHandleInvalidError;
+  | BotHandleInvalidError
+  | BotOperationError;
+
+interface FactoryCreation {
+  readonly caller: BotFactoryCaller;
+  readonly playbooks?: ReadonlyArray<BotFactoryPlaybook> | undefined;
+}
 
 /** Slug-normalizes a display name or handle without making it unique. */
 function normalizeBotHandle(value: string): string {
@@ -168,8 +181,14 @@ const activeThreadIds = (input: {
 export class BotService extends Context.Service<
   BotService,
   {
-    readonly create: (input: BotCreateInput) => Effect.Effect<BotRecord, BotServiceFailure>;
-    readonly update: (input: BotUpdateInput) => Effect.Effect<BotRecord, BotServiceFailure>;
+    readonly create: (
+      input: BotCreateInput,
+      factory?: FactoryCreation,
+    ) => Effect.Effect<BotRecord, BotServiceFailure>;
+    readonly update: (
+      input: BotUpdateInput,
+      caller?: BotFactoryCaller,
+    ) => Effect.Effect<BotRecord, BotServiceFailure>;
     readonly get: (input: BotGetInput) => Effect.Effect<BotRecord | null, BotServiceError>;
     readonly getSummary: (input: BotGetInput) => Effect.Effect<BotSummary | null, BotServiceError>;
     readonly list: (
@@ -203,9 +222,11 @@ const make = Effect.gen(function* () {
   const memory = yield* BotMemoryService.BotMemoryService;
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const changes = yield* PubSub.sliding<void>(1);
+  const writes = (yield* Semaphore.make(1)).withPermits(1);
 
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   const sha256 = (content: string) =>
@@ -273,14 +294,54 @@ const make = Effect.gen(function* () {
     return yield* Effect.forEach(bots, summarize);
   });
 
-  const syncAndPublish = Effect.fnUntraced(function* (bot: BotRecord) {
-    yield* memory.syncIdentity(bot).pipe(Effect.mapError(serviceError("bots.syncIdentity")));
-    yield* publish;
-    return bot;
+  const requireFactoryCreator = Effect.fnUntraced(function* (caller: BotFactoryCaller) {
+    if (caller.botId === undefined) return null;
+    const creator = yield* store
+      .getBot(caller.botId)
+      .pipe(Effect.mapError(serviceError("bots.get")));
+    if (creator === null || creator.archivedAt !== null || creator.canCreateBots !== true) {
+      return yield* new BotOperationError({
+        message: "This bot needs the Can create bots grant in the Bots UI.",
+      });
+    }
+    return creator;
   });
 
+  const memoryFailure = (operation: string) => (cause: unknown) =>
+    new BotStore.BotStoreError({ operation, cause });
+  const syncIdentity = (bot: BotRecord) =>
+    memory.syncIdentity(bot).pipe(Effect.mapError(memoryFailure("bots.syncIdentity")));
+
   return BotService.of({
-    create: Effect.fn("BotService.create")(function* (input) {
+    create: Effect.fn("BotService.create")(function* (request, factory) {
+      const caller = factory?.caller;
+      const creator = caller === undefined ? null : yield* requireFactoryCreator(caller);
+      const template = request.template;
+      const playbooks =
+        template === "hatch"
+          ? hatchRoutines.map(({ playbook }) => playbook)
+          : (factory?.playbooks ?? []);
+      if (caller !== undefined) {
+        if (template !== undefined || request.mainThreadId !== undefined) {
+          return yield* new BotOperationError({
+            message: "Only the Bots UI can install a built-in template or assign a main thread.",
+          });
+        }
+        yield* validateFactoryGrants(caller, creator, request);
+        if (new Set(playbooks.map(({ slug }) => slug)).size !== playbooks.length) {
+          return yield* new BotOperationError({ message: "Playbook slugs must be unique." });
+        }
+      }
+      const input =
+        template === "hatch"
+          ? {
+              ...hatchTemplate,
+              ...request,
+              name: hatchTemplate.name,
+              handle: hatchTemplate.handle,
+              rolePrompt: hatchTemplate.rolePrompt,
+            }
+          : request;
       const uuid = yield* random.uuidV4().pipe(Effect.mapError(serviceError("bots.createId")));
       const id = BotIdSchema.make(uuid);
       const baseHandle = normalizeBotHandle(input.handle ?? input.name);
@@ -292,6 +353,17 @@ const make = Effect.gen(function* () {
       const rolePrompt = input.rolePrompt ?? "";
       const identityHash = yield* sha256(rolePrompt);
       const at = yield* nowIso;
+      const provenance: BotProvenance =
+        caller === undefined
+          ? { kind: "user", createdAt: at }
+          : {
+              ...(creator === null
+                ? { kind: "thread" as const }
+                : { kind: "bot" as const, botId: creator.id, handle: creator.handle }),
+              threadId: caller.threadId,
+              threadTitle: caller.threadTitle,
+              createdAt: at,
+            };
       const bot: BotRecord = {
         id,
         name: input.name,
@@ -316,19 +388,82 @@ const make = Effect.gen(function* () {
         createdAt: at,
         updatedAt: at,
         archivedAt: null,
+        provenance,
+        canCreateBots: template === "hatch",
+        ...(template === undefined ? {} : { template }),
       };
-      yield* store.createBot(bot).pipe(Effect.mapError(serviceError("bots.create")));
-      yield* memory
-        .writeFile(bot, { relativePath: "MEMORY.md", content: "", expectedSha256: null })
-        .pipe(Effect.mapError(serviceError("bots.createMemory")));
-      return yield* syncAndPublish(bot);
-    }),
+      let initialized = false;
+      const initialize = Effect.gen(function* () {
+        initialized = true;
+        yield* memory
+          .writeFile(bot, { relativePath: "MEMORY.md", content: "", expectedSha256: null })
+          .pipe(Effect.mapError(memoryFailure("bots.createMemory")));
+        yield* syncIdentity(bot);
+        for (const playbook of playbooks) {
+          yield* memory
+            .savePlaybook(bot, { ...playbook, expectedSha256: null })
+            .pipe(Effect.mapError(memoryFailure("bots.seedPlaybook")));
+        }
+      });
+      yield* store.createBot(bot, initialize).pipe(
+        Effect.onError(() =>
+          initialized
+            ? fs.remove(bot.memoryRoot, { recursive: true, force: true }).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        Effect.mapError((error) =>
+          error._tag === "BotCreationLimitError"
+            ? new BotOperationError({ message: error.message })
+            : serviceError("bots.create")(error),
+        ),
+      );
+      yield* publish;
+      return bot;
+    }, writes),
 
-    update: Effect.fn("BotService.update")(function* (input) {
+    update: Effect.fn("BotService.update")(function* (input, caller) {
       const existing = yield* store
         .getBot(input.id)
         .pipe(Effect.mapError(serviceError("bots.get")));
       if (existing === null) return yield* new BotNotFoundError({ botId: input.id });
+      if (caller !== undefined) {
+        const creator = yield* requireFactoryCreator(caller);
+        if (input.canCreateBots !== undefined || input.mainThreadId !== undefined) {
+          return yield* new BotOperationError({
+            message: "Only the Bots UI can change the factory grant or main thread.",
+          });
+        }
+        if (
+          creator !== null &&
+          (existing.provenance?.kind !== "bot" ||
+            existing.provenance.botId !== creator.id ||
+            existing.canCreateBots === true)
+        ) {
+          return yield* new BotOperationError({
+            message: "A bot can only update bots it created that lack the Can create bots grant.",
+          });
+        }
+        const archiveOnly = Object.entries(input).every(
+          ([field, value]) =>
+            field === "id" || (field === "archived" && value === true) || value === undefined,
+        );
+        if (!archiveOnly) {
+          yield* validateFactoryGrants(caller, creator, {
+            ...(input.assignedProjectIds === undefined
+              ? {}
+              : { assignedProjectIds: input.assignedProjectIds }),
+            connectedAppIds: input.connectedAppIds ?? existing.connectedAppIds,
+            browserProfileId:
+              input.browserProfileId === undefined
+                ? existing.browserProfileId
+                : input.browserProfileId,
+            defaultRuntimeMode:
+              input.defaultRuntimeMode === undefined
+                ? existing.defaultRuntimeMode
+                : input.defaultRuntimeMode,
+          });
+        }
+      }
       const at = yield* nowIso;
       const handleSource = input.handle;
       const handle =
@@ -386,13 +521,15 @@ const make = Effect.gen(function* () {
         mainThreadId: input.mainThreadId === undefined ? existing.mainThreadId : input.mainThreadId,
         updatedAt: at,
         archivedAt,
+        canCreateBots: input.canCreateBots ?? existing.canCreateBots ?? false,
       };
       const updated = yield* store
-        .updateBot(bot)
+        .updateBot(bot, syncIdentity(bot))
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
-      return yield* syncAndPublish(bot);
-    }),
+      yield* publish;
+      return bot;
+    }, writes),
 
     get: Effect.fn("BotService.get")(function* (input) {
       return yield* store.getBot(input.id).pipe(Effect.mapError(serviceError("bots.get")));
@@ -434,7 +571,7 @@ const make = Effect.gen(function* () {
       if (!updated) return yield* new BotNotFoundError({ botId: id });
       yield* publish;
       return bot;
-    }),
+    }, writes),
 
     delete: Effect.fn("BotService.delete")(function* (input) {
       const deleted = yield* store
@@ -442,7 +579,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(serviceError("bots.delete")));
       if (deleted) yield* publish;
       return deleted;
-    }),
+    }, writes),
 
     setMainThreadId: Effect.fn("BotService.setMainThreadId")(function* (input) {
       const existing = yield* store
@@ -460,7 +597,7 @@ const make = Effect.gen(function* () {
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
       yield* publish;
       return bot;
-    }),
+    }, writes),
 
     getSettings: store.getGlobalSettings.pipe(Effect.mapError(serviceError("bots.getSettings"))),
 

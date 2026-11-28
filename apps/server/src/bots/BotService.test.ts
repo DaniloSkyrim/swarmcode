@@ -5,6 +5,7 @@ import {
   type BotHandoff,
   BotHandoffId,
   type BotId,
+  ProjectId,
   type BotInboxItem,
   BotInboxItemId,
   ProviderInstanceId,
@@ -20,12 +21,20 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as BotDatabase from "./BotDatabase.ts";
+import type { BotFactoryCaller } from "./BotFactoryPolicy.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 
 const at = "2026-01-01T00:00:00.000Z";
 const threadId = (value: string) => ThreadId.make(`thread:${value}`);
+const projectId = ProjectId.make("project:one");
+const factoryCaller: BotFactoryCaller = {
+  threadId: threadId("designer"),
+  threadTitle: "Design a bot",
+  existingProjectIds: new Set([projectId]),
+  runtimeMode: "approval-required",
+};
 
 const withService = <A, E, R>(
   use: Effect.Effect<
@@ -97,6 +106,232 @@ it.effect("creates bots with normalized unique handles and synced identity memor
         threadId: threadId("main"),
       });
       assert.equal(withThread.mainThreadId, threadId("main"));
+    }),
+  ),
+);
+
+it.effect(
+  "keeps provenance immutable and requires an explicit grant for a bot to use the factory",
+  () =>
+    withService(
+      Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        const parent = yield* bots.create({ name: "Designer" }, { caller: factoryCaller });
+        assert.deepStrictEqual(parent.provenance, {
+          kind: "thread",
+          threadId: factoryCaller.threadId,
+          threadTitle: factoryCaller.threadTitle,
+          createdAt: parent.createdAt,
+        });
+        const botCaller = {
+          ...factoryCaller,
+          botId: parent.id,
+          threadId: threadId("bot-designer"),
+        };
+        const createChild = bots.create({ name: "Scout" }, { caller: botCaller });
+        assert.include((yield* Effect.flip(createChild)).message, "Can create bots grant");
+        yield* bots.update({ id: parent.id, canCreateBots: true });
+        const child = yield* createChild;
+        assert.deepStrictEqual(child.provenance, {
+          kind: "bot",
+          botId: parent.id,
+          handle: parent.handle,
+          threadId: botCaller.threadId,
+          threadTitle: botCaller.threadTitle,
+          createdAt: child.createdAt,
+        });
+        assert.isFalse(child.canCreateBots);
+        assert.include(
+          (yield* Effect.flip(
+            bots.create({ name: "Grandchild" }, { caller: { ...botCaller, botId: child.id } }),
+          )).message,
+          "Can create bots grant",
+        );
+        assert.include(
+          (yield* Effect.flip(bots.update({ id: child.id, canCreateBots: true }, botCaller)))
+            .message,
+          "Only the Bots UI",
+        );
+        assert.include(
+          (yield* Effect.flip(
+            bots.update({ id: parent.id, rolePrompt: "Grant arbitrary access" }, botCaller),
+          )).message,
+          "bots it created",
+        );
+        yield* bots.update({ id: parent.id, handle: "new-designer" });
+        const archived = yield* bots.update({ id: child.id, archived: true }, botCaller);
+        assert.isNotNull(archived.archivedAt);
+        assert.deepStrictEqual((yield* bots.get({ id: child.id }))?.provenance, child.provenance);
+      }),
+    ),
+);
+
+it.effect("checks projects, apps, profiles, and runtime modes on create and update", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const creator = yield* bots.create({
+        name: "Designer",
+        connectedAppIds: ["read-app"],
+        browserProfileId: "profile:one",
+      });
+      yield* bots.update({ id: creator.id, canCreateBots: true });
+      const caller = { ...factoryCaller, botId: creator.id };
+      const child = yield* bots.create(
+        {
+          name: "Scout",
+          assignedProjectIds: [projectId],
+          connectedAppIds: ["read-app"],
+          browserProfileId: "profile:one",
+        },
+        { caller },
+      );
+      assert.deepStrictEqual(child.connectedAppIds, ["read-app"]);
+      assert.equal(child.browserProfileId, "profile:one");
+      const forbidden = [
+        [{ assignedProjectIds: [ProjectId.make("missing")] }, "does not exist"],
+        [{ connectedAppIds: ["other-app"] }, "outside the caller's bot grants"],
+        [{ browserProfileId: "profile:two" }, "outside the caller's bot grants"],
+        [{ defaultRuntimeMode: "full-access" }, "cannot exceed"],
+      ] as const;
+      for (const [grants, message] of forbidden) {
+        assert.include(
+          (yield* Effect.flip(bots.create({ name: "Rejected", ...grants }, { caller }))).message,
+          message,
+        );
+        assert.include(
+          (yield* Effect.flip(bots.update({ id: child.id, ...grants }, caller))).message,
+          message,
+        );
+      }
+      assert.include(
+        (yield* Effect.flip(
+          bots.create(
+            { name: "Escalated", connectedAppIds: ["read-app"] },
+            { caller: factoryCaller },
+          ),
+        )).message,
+        "outside the caller's bot grants",
+      );
+      assert.deepStrictEqual(yield* bots.get({ id: child.id }), child);
+    }),
+  ),
+);
+
+it.effect(
+  "enforces durable creation limits across concurrent requests, archive, and deletion",
+  () =>
+    withService(
+      Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        const attempts = yield* Effect.all(
+          Array.from({ length: BotStore.FACTORY_THREAD_LIMIT + 1 }, (_, index) =>
+            bots.create({ name: `Scout ${index}` }, { caller: factoryCaller }).pipe(Effect.result),
+          ),
+          { concurrency: "unbounded" },
+        );
+        const failures = attempts.flatMap((outcome) =>
+          outcome._tag === "Failure" ? [outcome.failure] : [],
+        );
+        assert.lengthOf(failures, 1);
+        assert.include(failures[0]?.message, "limit of 3 bot creations");
+        const [first] = yield* bots.list();
+        assert.isDefined(first);
+        yield* bots.archive(first.id);
+        yield* bots.delete({ id: first.id });
+        assert.include(
+          (yield* Effect.flip(bots.create({ name: "Retry" }, { caller: factoryCaller }))).message,
+          "limit of 3 bot creations",
+        );
+        const remaining = BotStore.BOT_FLEET_LIMIT - (BotStore.FACTORY_THREAD_LIMIT - 1);
+        yield* Effect.forEach(
+          Array.from({ length: remaining }, (_, index) => index),
+          (index) => bots.create({ name: `Bot ${index}` }),
+          { discard: true },
+        );
+        const [archiving] = yield* bots.list();
+        assert.isDefined(archiving);
+        yield* bots.archive(archiving.id);
+        assert.include(
+          (yield* Effect.flip(bots.create({ name: "One too many" }))).message,
+          "limit of 50 bots, including archived bots",
+        );
+      }),
+    ),
+);
+
+it.effect("rolls back failed playbook seeding and reserves no quota", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const configuration = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = { name: "Scout", handle: "scout", rolePrompt: "Read only." };
+      yield* Effect.flip(
+        bots.create(input, {
+          caller: factoryCaller,
+          playbooks: [{ slug: "../bad", title: "Invalid", content: "No directory traversal." }],
+        }),
+      );
+      assert.deepStrictEqual(yield* bots.list(), []);
+      assert.deepStrictEqual(
+        yield* fs.readDirectory(path.join(configuration.stateDir, "bots")),
+        [],
+      );
+      const created = yield* bots.create(input, {
+        caller: factoryCaller,
+        playbooks: [{ slug: "triage", title: "Triage", content: "Read mentions." }],
+      });
+      assert.equal((yield* memory.listPlaybooks(created))[0]?.content, "Read mentions.");
+      for (let index = 1; index < BotStore.FACTORY_THREAD_LIMIT; index += 1) {
+        yield* bots.create({ name: `Next ${index}` }, { caller: factoryCaller });
+      }
+    }),
+  ),
+);
+
+it.effect("installs Hatch only by template and seeds its first-run persona and healthchecks", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const store = yield* BotStore.BotStore;
+      assert.deepStrictEqual(yield* bots.list(), []);
+      const model = {
+        instanceId: ProviderInstanceId.make("configured-provider"),
+        model: "configured-model",
+      };
+      const hatch = yield* bots.create({
+        name: "Hatch",
+        template: "hatch",
+        preferredModelSelection: model,
+      });
+      assert.equal(hatch.handle, "hatch");
+      assert.equal(hatch.template, "hatch");
+      assert.isTrue(hatch.canCreateBots);
+      assert.deepStrictEqual(hatch.preferredModelSelection, model);
+      assert.deepStrictEqual(hatch.connectedAppIds, []);
+      assert.equal(hatch.browserProfileId, null);
+      assert.include((yield* memory.readFile(hatch, "IDENTITY.md"))?.content, "bot_hatch_setup");
+      assert.include(hatch.rolePrompt, "at most three");
+      assert.deepStrictEqual(
+        (yield* memory.listPlaybooks(hatch)).map(({ slug }) => slug),
+        ["friction-scan", "waste-audit"],
+      );
+      assert.isTrue(yield* store.claimHatchCheckupOffer(hatch.id));
+      assert.isFalse(yield* store.claimHatchCheckupOffer(hatch.id));
+      assert.include(
+        (yield* Effect.flip(
+          bots.create({ name: "Impostor", template: "hatch" }, { caller: factoryCaller }),
+        )).message,
+        "Only the Bots UI",
+      );
+      yield* bots.archive(hatch.id);
+      const ordinary = yield* bots.create({ name: "Hatch" });
+      assert.isFalse(ordinary.canCreateBots);
+      assert.isUndefined(ordinary.template);
     }),
   ),
 );

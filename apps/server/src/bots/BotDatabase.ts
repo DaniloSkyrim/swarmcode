@@ -49,6 +49,13 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
       WHERE archived_at IS NULL
     `;
   yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_factory_creations (
+        bot_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL
+      )
+    `;
+  yield* sql`CREATE INDEX IF NOT EXISTS bot_factory_creations_thread ON bot_factory_creations (thread_id)`;
+  yield* sql`
       CREATE TABLE IF NOT EXISTS bot_inbox_items (
         id TEXT PRIMARY KEY,
         bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,

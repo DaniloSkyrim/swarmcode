@@ -35,6 +35,20 @@ export class BotStoreError extends Schema.TaggedError<
   }
 }
 
+export const FACTORY_THREAD_LIMIT = 3;
+export const BOT_FLEET_LIMIT = 50;
+
+export class BotCreationLimitError extends Schema.TaggedError<
+  BotCreationLimitError,
+  { readonly brand: unique symbol }
+>()("BotCreationLimitError", { limit: Schema.Literals(["thread", "fleet"]) }) {
+  override get message(): string {
+    return this.limit === "thread"
+      ? `This thread has reached its limit of ${FACTORY_THREAD_LIMIT} bot creations.`
+      : `This environment has reached its limit of ${BOT_FLEET_LIMIT} bots, including archived bots.`;
+  }
+}
+
 interface BotRow {
   readonly id: string;
   readonly handle: string;
@@ -92,14 +106,20 @@ export interface BotScheduleBotLink {
 export class BotStore extends Context.Service<
   BotStore,
   {
-    readonly createBot: (bot: BotRecord) => Effect.Effect<void, BotStoreError>;
+    readonly createBot: (
+      bot: BotRecord,
+      initialize?: Effect.Effect<void, BotStoreError>,
+    ) => Effect.Effect<void, BotStoreError | BotCreationLimitError>;
     readonly getBot: (id: BotId) => Effect.Effect<BotRecord | null, BotStoreError>;
     readonly getBotByHandle: (handle: string) => Effect.Effect<BotRecord | null, BotStoreError>;
     readonly listBots: (input?: {
       readonly includeArchived?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<BotRecord>, BotStoreError>;
     /** False when no row with the record's id exists. */
-    readonly updateBot: (bot: BotRecord) => Effect.Effect<boolean, BotStoreError>;
+    readonly updateBot: (
+      bot: BotRecord,
+      syncIdentity?: Effect.Effect<unknown, BotStoreError>,
+    ) => Effect.Effect<boolean, BotStoreError>;
     readonly deleteBot: (id: BotId) => Effect.Effect<boolean, BotStoreError>;
 
     /**
@@ -151,6 +171,7 @@ export class BotStore extends Context.Service<
       key: string,
       lastSequence: number,
     ) => Effect.Effect<number, BotStoreError>;
+    readonly claimHatchCheckupOffer: (id: BotId) => Effect.Effect<boolean, BotStoreError>;
   }
 >()("t3/bots/BotStore") {}
 
@@ -228,14 +249,45 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
   });
 
   return BotStore.of({
-    createBot: Effect.fn("BotStore.createBot")(function* (bot) {
+    createBot: Effect.fn("BotStore.createBot")(function* (
+      bot: BotRecord,
+      initialize?: Effect.Effect<void, BotStoreError>,
+    ) {
       const payloadJson = yield* encodeBot(bot).pipe(Effect.mapError(storeError("bots.encode")));
-      yield* sql`
-        INSERT INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
-        VALUES (
-          ${bot.id}, ${bot.handle}, ${payloadJson}, ${bot.archivedAt}, ${bot.createdAt}, ${bot.updatedAt}
+      const threadId =
+        bot.provenance?.kind === "thread" || bot.provenance?.kind === "bot"
+          ? bot.provenance.threadId
+          : null;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [counts] = yield* sql<{ readonly fleet: number; readonly thread: number }>`
+          SELECT (SELECT COUNT(*) FROM bots) AS fleet,
+            (SELECT COUNT(*) FROM bot_factory_creations WHERE thread_id = ${threadId}) AS thread
+        `.pipe(Effect.mapError(storeError("bots.count")));
+            if ((counts?.fleet ?? 0) >= BOT_FLEET_LIMIT) {
+              return yield* new BotCreationLimitError({ limit: "fleet" });
+            }
+            if ((counts?.thread ?? 0) >= FACTORY_THREAD_LIMIT) {
+              return yield* new BotCreationLimitError({ limit: "thread" });
+            }
+            yield* sql`
+          INSERT INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
+          VALUES (
+            ${bot.id}, ${bot.handle}, ${payloadJson}, ${bot.archivedAt}, ${bot.createdAt}, ${bot.updatedAt}
+          )
+        `.pipe(Effect.mapError(storeError("bots.insert")));
+            if (threadId !== null) {
+              yield* sql`
+            INSERT INTO bot_factory_creations (bot_id, thread_id) VALUES (${bot.id}, ${threadId})
+          `.pipe(Effect.mapError(storeError("bots.recordCreation")));
+            }
+            if (initialize !== undefined) yield* initialize;
+          }),
         )
-      `.pipe(Effect.mapError(storeError("bots.insert")));
+        .pipe(
+          Effect.catchTags({ SqlError: (error) => Effect.fail(storeError("bots.create")(error)) }),
+        );
     }),
 
     getBot: Effect.fn("BotStore.getBot")(function* (id) {
@@ -263,15 +315,41 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       return yield* Effect.forEach(rows, decodeBotRow);
     }),
 
-    updateBot: Effect.fn("BotStore.updateBot")(function* (bot) {
+    updateBot: Effect.fn("BotStore.updateBot")(function* (
+      bot: BotRecord,
+      syncIdentity?: Effect.Effect<unknown, BotStoreError>,
+    ) {
       const payloadJson = yield* encodeBot(bot).pipe(Effect.mapError(storeError("bots.encode")));
-      const rows = yield* sql`
+      const update = sql`
         UPDATE bots SET
           handle = ${bot.handle}, payload_json = ${payloadJson}, archived_at = ${bot.archivedAt},
           created_at = ${bot.createdAt}, updated_at = ${bot.updatedAt}
         WHERE id = ${bot.id}
         RETURNING id
       `.pipe(Effect.mapError(storeError("bots.update")));
+      if (syncIdentity === undefined) {
+        return (yield* update).length > 0;
+      }
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            if ((yield* update).length === 0) return false;
+            yield* syncIdentity;
+            return true;
+          }),
+        )
+        .pipe(
+          Effect.catchTags({ SqlError: (error) => Effect.fail(storeError("bots.update")(error)) }),
+        );
+    }),
+
+    claimHatchCheckupOffer: Effect.fn("BotStore.claimHatchCheckupOffer")(function* (id) {
+      const at = DateTime.formatIso(yield* DateTime.now);
+      const rows = yield* sql`
+        INSERT OR IGNORE INTO bot_router_cursor (key, last_sequence, updated_at)
+        VALUES (${`hatch:checkup:${id}`}, 1, ${at})
+        RETURNING key
+      `.pipe(Effect.mapError(storeError("bots.claimHatchCheckupOffer")));
       return rows.length > 0;
     }),
 

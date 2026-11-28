@@ -48,6 +48,28 @@ export const BotActivityStatus = Schema.Literals([
 ]);
 export type BotActivityStatus = typeof BotActivityStatus.Type;
 
+export const BotProvenance = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("user"), createdAt: IsoDateTime }),
+  Schema.Struct({
+    kind: Schema.Literal("thread"),
+    threadId: ThreadId,
+    threadTitle: Schema.String,
+    createdAt: IsoDateTime,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("bot"),
+    botId: BotId,
+    handle: BotHandle,
+    threadId: ThreadId,
+    threadTitle: Schema.String,
+    createdAt: IsoDateTime,
+  }),
+]);
+export type BotProvenance = typeof BotProvenance.Type;
+
+export const BotTemplate = Schema.Literal("hatch");
+export type BotTemplate = typeof BotTemplate.Type;
+
 export const BotRecord = Schema.Struct({
   id: BotId,
   name: BotName,
@@ -68,6 +90,9 @@ export const BotRecord = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   archivedAt: Schema.NullOr(IsoDateTime),
+  provenance: Schema.optional(BotProvenance),
+  canCreateBots: Schema.optional(Schema.Boolean),
+  template: Schema.optional(BotTemplate),
 });
 export type BotRecord = typeof BotRecord.Type;
 
@@ -173,6 +198,7 @@ export const BotPlaybook = Schema.Struct({
 export type BotPlaybook = typeof BotPlaybook.Type;
 
 export const BotCreateInput = Schema.Struct({
+  template: Schema.optional(BotTemplate),
   name: BotName,
   handle: Schema.optional(TrimmedNonEmptyString),
   title: Schema.optional(Schema.NullOr(BotTitle)),
@@ -205,6 +231,7 @@ export const BotUpdateInput = Schema.Struct({
   browserProfileId: Schema.optional(Schema.NullOr(Schema.String)),
   mainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   archived: Schema.optional(Schema.Boolean),
+  canCreateBots: Schema.optional(Schema.Boolean),
 });
 export type BotUpdateInput = typeof BotUpdateInput.Type;
 
@@ -293,6 +320,38 @@ export const BotPlaybookSaveInput = Schema.Struct({
   expectedSha256: Schema.optional(Schema.NullOr(Sha256Hex)),
 });
 export type BotPlaybookSaveInput = typeof BotPlaybookSaveInput.Type;
+
+export const BotFactoryPlaybook = Schema.Struct({
+  slug: BotPlaybookSaveInput.fields.slug,
+  title: BotPlaybookSaveInput.fields.title,
+  description: BotPlaybookSaveInput.fields.description,
+  content: BotPlaybookSaveInput.fields.content.check(Schema.isMaxLength(24_000)),
+});
+export type BotFactoryPlaybook = typeof BotFactoryPlaybook.Type;
+
+const {
+  template: _template,
+  mainThreadId: _createMainThreadId,
+  ...agentCreateFields
+} = BotCreateInput.fields;
+const {
+  canCreateBots: _grant,
+  mainThreadId: _updateMainThreadId,
+  ...agentUpdateFields
+} = BotUpdateInput.fields;
+
+export const BotFactoryCreateInput = Schema.Struct({
+  ...agentCreateFields,
+  rolePrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(24_000)),
+  playbooks: Schema.optional(Schema.Array(BotFactoryPlaybook).check(Schema.isMaxLength(8))),
+});
+export type BotFactoryCreateInput = typeof BotFactoryCreateInput.Type;
+
+export const BotFactoryUpdateInput = Schema.Struct({
+  ...agentUpdateFields,
+  rolePrompt: Schema.optional(Schema.String.check(Schema.isMaxLength(24_000))),
+});
+export type BotFactoryUpdateInput = typeof BotFactoryUpdateInput.Type;
 
 export const BotPlaybookSaveResult = Schema.Struct({
   playbook: BotPlaybook,

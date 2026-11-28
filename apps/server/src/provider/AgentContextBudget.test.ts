@@ -166,18 +166,20 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
 it.effect("agent context matches the committed budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
-    // Ordinary coding threads do not have the bots capability, so bot-only schemas stay out of
-    // this baseline budget. Bot-managed threads deliberately pay for them. The remaining growth
-    // over the previous fixture is the deliberate preview history/profile/log/workflow surface.
+    // The factory is available in regular threads. Other bot tools still require a bot context.
+    const factoryTools = new Set(["bot_create", "bot_update", "bot_design_guide"]);
     const botTools = mcp.tools.filter(({ tool }) => tool.name.startsWith("bot_"));
     expect(botTools.length).toBeGreaterThan(0);
     expect(
-      botTools.every(
-        ({ annotations }) =>
-          Context.getOrUndefined(annotations, McpSchema.EnabledWhen) ===
-          McpInvocationContext.hiddenWithoutBots,
-      ),
-    ).toBe(true);
+      botTools
+        .filter(
+          ({ annotations }) =>
+            Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
+            McpInvocationContext.hiddenWithoutBots,
+        )
+        .map(({ tool }) => tool.name)
+        .toSorted(),
+    ).toEqual([...factoryTools].toSorted());
     const budgetedTools = mcp.tools.filter(
       ({ annotations }) =>
         Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==

@@ -5,13 +5,19 @@ import {
   type BotRecord,
   BotId,
   EnvironmentId,
+  MessageId,
   type ModelSelection,
   ProjectId,
   ProviderInstanceId,
+  RunId,
+  ScheduledTaskId,
+  type ScheduledTaskUpsertInput,
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -24,6 +30,8 @@ import * as ServerConfig from "../../../config.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as BotsHandlers from "./handlers.ts";
@@ -35,6 +43,8 @@ const targetBotId = BotId.make("bot:worker");
 const projectId = ProjectId.make("project:one");
 const sourceThreadId = ThreadId.make("thread:source");
 const mainThreadId = ThreadId.make("thread:main");
+const runId = RunId.make("run:factory");
+const messageId = MessageId.make("message:factory");
 const modelSelection: ModelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-opus",
@@ -73,7 +83,7 @@ const shell = (id: ThreadId) =>
     deletedAt: null,
     archivedAt: null,
     managedByBotId: botId,
-    updatedAt: { epochMillis: 1 },
+    updatedAt: DateTime.makeUnsafe(at),
   }) as unknown as OrchestrationV2ThreadShell;
 
 const harness = (input?: {
@@ -88,23 +98,62 @@ const harness = (input?: {
   readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly archivedShells?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly inbox?: ReadonlyArray<unknown>;
+  readonly factoryThread?: OrchestrationV2ThreadShell;
+  readonly factoryTrigger?: {
+    readonly senderThreadId?: ThreadId;
+    readonly scheduledTaskId?: ScheduledTaskId;
+  };
+  readonly routines?: Map<ScheduledTaskId, ScheduledTaskUpsertInput>;
 }) => {
-  const bots = input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)];
+  const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
+  const factoryThread = input?.factoryThread;
+  let checkupOffered = false;
   const dependencies = Layer.mergeAll(
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),
       requestNamespace: "client:session-1",
-      thread: undefined,
-      client: { sessionId: "session-1", label: "Test client", access: "full-access" as const },
+      thread:
+        factoryThread === undefined
+          ? undefined
+          : {
+              threadId: factoryThread.id,
+              providerInstanceId: factoryThread.providerInstanceId,
+              providerSessionId: "provider-session",
+            },
+      client:
+        factoryThread === undefined
+          ? { sessionId: "session-1", label: "Test client", access: "full-access" as const }
+          : undefined,
       issuedAt: 0,
       capabilities: new Set(["orchestration" as const]),
     }),
     Layer.mock(BotService.BotService)({
       list: () => Effect.succeed(bots.filter((record) => record.archivedAt === null)),
       get: ({ id }) => Effect.succeed(bots.find((record) => record.id === id) ?? null),
+      create: (create, factory) =>
+        Effect.sync(() => {
+          assert.equal(factory?.caller.threadId, factoryThread?.id);
+          assert.deepStrictEqual([...factory!.caller.existingProjectIds], [projectId]);
+          assert.equal(factory?.playbooks?.[0]?.slug, "inspect");
+          const created = { ...bot(BotId.make("bot:scout"), "scout"), name: create.name };
+          bots.push(created);
+          return created;
+        }),
+      update: (update, caller) =>
+        Effect.sync(() => {
+          assert.equal(caller?.threadId, factoryThread?.id);
+          assert.isTrue(update.archived);
+          return { ...bots.find((record) => record.id === update.id)!, archivedAt: at };
+        }),
     }),
     Layer.mock(BotStore.BotStore)({
       listInboxItems: () => Effect.succeed((input?.inbox ?? []) as never),
+      claimHatchCheckupOffer: () =>
+        Effect.sync(() => {
+          const first = !checkupOffered;
+          checkupOffered = true;
+          return first;
+        }),
     }),
     Layer.mock(BotMemoryService.BotMemoryService)({
       readFile: () => Effect.succeed(null),
@@ -183,13 +232,23 @@ const harness = (input?: {
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: (id) =>
-        Effect.succeed(id === sourceThreadId ? shell(id) : id === mainThreadId ? shell(id) : null),
+        Effect.succeed(
+          id === factoryThread?.id
+            ? factoryThread
+            : id === sourceThreadId || id === mainThreadId
+              ? shell(id)
+              : null,
+        ),
       sendToThread: (send) => {
         input?.sent?.push(send);
         return Effect.succeed({ delivery: "started", message: { attachments: [] } } as never);
       },
     }),
     Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThreadRecords: () =>
+        Effect.succeed({ runs: [{ id: runId, userMessageId: messageId }] } as never),
+      getMessagesById: () =>
+        Effect.succeed(new Map([[messageId, input?.factoryTrigger ?? {}]]) as never),
       readShellSnapshot: () =>
         Effect.succeed(
           Effect.succeed({
@@ -198,6 +257,18 @@ const harness = (input?: {
             sequence: 0,
           } as never),
         ),
+    }),
+    Layer.mock(ProjectService.ProjectService)({
+      getById: (id) =>
+        Effect.succeed(id === projectId ? Option.some({ id } as never) : Option.none()),
+    }),
+    Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+      list: () => Effect.succeed({ tasks: [...(input?.routines?.values() ?? [])] } as never),
+      upsert: (schedule) =>
+        Effect.sync(() => {
+          input?.routines?.set(schedule.id!, schedule);
+          return { task: schedule } as never;
+        }),
     }),
     ServerConfig.ServerConfig.layerTest(process.cwd(), "/tmp/t3-bots-test"),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
@@ -220,6 +291,109 @@ const callTool = <A>(
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
     return result.at(-1)?.result as A;
   }).pipe(Effect.provide(dependencies));
+
+const liveFactoryThread = (managedByBotId?: BotId): OrchestrationV2ThreadShell => ({
+  ...shell(mainThreadId),
+  activeRunId: runId,
+  createdBy: "user",
+  providerInstanceId: modelSelection.instanceId,
+  managedByBotId,
+});
+
+it.effect("a regular thread can read the guide, create a bot, and archive it", () =>
+  Effect.gen(function* () {
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
+    });
+    const guide = yield* callTool<{ guide: string }>(dependencies, "bot_design_guide", {});
+    assert.include(guide.guide, "Worked examples");
+    const created = yield* callTool<{ id: BotId; handle: string; link: string }>(
+      dependencies,
+      "bot_create",
+      {
+        name: "Scout",
+        rolePrompt: "Read new mentions. Stay quiet without results.",
+        assignedProjectIds: [projectId],
+        playbooks: [{ slug: "inspect", title: "Inspect", content: "Read mentions." }],
+      },
+    );
+    assert.deepStrictEqual(created, {
+      id: "bot:scout",
+      handle: "scout",
+      link: "/bots/bot%3Ascout",
+    });
+    const archived = yield* callTool<typeof created>(dependencies, "bot_update", {
+      id: created.id,
+      archived: true,
+    });
+    assert.deepStrictEqual(archived, created);
+  }),
+);
+
+it.effect("blocks an ungranted bot from creating bots through another thread", () =>
+  Effect.gen(function* () {
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:recipient") },
+      factoryTrigger: { senderThreadId: sourceThreadId },
+    });
+    const failure = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {
+      name: "Bypass",
+      rolePrompt: "Read only.",
+      assignedProjectIds: [projectId],
+    });
+    assert.equal(failure.code, "capability_denied");
+    assert.include(failure.message, "sending thread cannot use");
+  }),
+);
+
+it.effect("Hatch installs both healthchecks once and scheduled runs cannot use the factory", () =>
+  Effect.gen(function* () {
+    const hatch = { ...bot(botId, "hatch"), template: "hatch", canCreateBots: true } as const;
+    const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const factoryThread = liveFactoryThread(hatch.id);
+    const dependencies = harness({ factoryThread, bots: [hatch], routines });
+    const first = yield* callTool<{
+      offerCheckup: boolean;
+      routines: ReadonlyArray<{ id: ScheduledTaskId; created: boolean }>;
+    }>(dependencies, "bot_hatch_setup", {});
+    assert.isTrue(first.offerCheckup);
+    assert.lengthOf(first.routines, 2);
+    assert.deepStrictEqual(
+      [...routines.values()].map(({ schedule }) => schedule),
+      [
+        { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },
+        { type: "fixed_time", timeOfDay: "09:30", weekdays: [1] },
+      ],
+    );
+    for (const routine of routines.values()) {
+      assert.equal(routine.managedByBotId, hatch.id);
+      assert.equal(routine.runtimeMode, "approval-required");
+      assert.deepStrictEqual(routine.modelSelection, modelSelection);
+      assert.include(routine.prompt, "Use read tools only");
+    }
+    const second = yield* callTool<typeof first>(dependencies, "bot_hatch_setup", {});
+    assert.isFalse(second.offerCheckup);
+    assert.isTrue(second.routines.every(({ created }) => !created));
+    routines.delete(first.routines[0]!.id);
+    const third = yield* callTool<typeof first>(dependencies, "bot_hatch_setup", {});
+    assert.deepStrictEqual(
+      third.routines.map(({ created }) => created),
+      [true, false],
+    );
+    assert.isFalse(third.offerCheckup);
+    const scheduled = harness({
+      factoryThread,
+      bots: [hatch],
+      factoryTrigger: { scheduledTaskId: first.routines[0]!.id },
+    });
+    const failure = yield* callTool<{ code: string; message: string }>(scheduled, "bot_update", {
+      id: hatch.id,
+      archived: true,
+    });
+    assert.equal(failure.code, "capability_denied");
+    assert.include(failure.message, "scheduled run can propose bot changes");
+  }),
+);
 
 it.effect("bot_list returns non-archived bot routing and model metadata", () =>
   Effect.gen(function* () {

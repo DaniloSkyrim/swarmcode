@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
+import { botDesignGuide } from "../../../bots/BotDesignGuide.ts";
 import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
@@ -14,6 +15,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { newCommandId, unavailable } from "../../threadAccess.ts";
 import { BotsToolkit } from "./tools.ts";
+import * as BotFactory from "./factory.ts";
 
 const botMemoryReadPath = (relativePath: string) =>
   relativePath === "IDENTITY.md" ||
@@ -95,6 +97,11 @@ const handoffPrompt = (fromBot: BotRecord, prompt: string, summary: string | nul
     .join("\n\n");
 
 export const layer = McpToolAccess.toLayer(BotsToolkit, {
+  bot_design_guide: McpToolAccess.reads(() => Effect.succeed({ guide: botDesignGuide })),
+  bot_create: McpToolAccess.actsAsCaller(BotFactory.create),
+  bot_update: McpToolAccess.actsAsCaller(BotFactory.update),
+  bot_hatch_setup: McpToolAccess.writesWithCapability(BotFactory.setupHatch),
+
   bot_list: McpToolAccess.reads((_input) =>
     Effect.gen(function* () {
       const bots = yield* BotService.BotService;
@@ -108,6 +115,9 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
           assignedProjectIds: bot.assignedProjectIds,
           browserProfileId: bot.browserProfileId,
           preferredModelSelection: bot.preferredModelSelection,
+          connectedAppIds: bot.connectedAppIds,
+          skillNames: bot.skillNames,
+          canCreateBots: bot.canCreateBots === true,
         })),
       };
     }),
@@ -179,7 +189,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   bot_list_threads: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
-      yield* requireBot(input.botId);
+      const bot = yield* requireBot(input.botId);
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const store = yield* BotStore.BotStore;
       const decodeShells = yield* projections
@@ -199,7 +209,8 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
       const threads = [...shells.threads, ...shells.archivedThreads]
         .filter(
           (shell) =>
-            shell.managedByBotId === input.botId &&
+            (shell.managedByBotId === input.botId ||
+              (shell.managedByBotId === undefined && shell.id === bot.mainThreadId)) &&
             (input.includeArchived === true || shell.archivedAt === null),
         )
         .toSorted(
@@ -213,6 +224,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             projectId: shell.projectId,
             title: shell.title,
             status: shell.status,
+            updatedAt: DateTime.formatIso(shell.updatedAt),
             pendingApprovalsCount: count.approvals,
             pendingQuestionsCount: count.questions,
             link: McpInvocationContext.threadLinkFor(scope, shell.id, shell.title),
