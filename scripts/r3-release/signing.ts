@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { R3_RELEASE_TEAM } from "@t3tools/shared/r3ReleaseFeed";
 import { failure, run } from "../r3-update/io.ts";
 
@@ -92,32 +91,41 @@ export const withAppleSigning = Effect.fn("r3Release.withAppleSigning")(function
   );
 });
 
+/** Replaces every signing value, and each line of multi-line ones, so a log tail is safe to show. */
+export const redactSigning = (text: string, env: NodeJS.ProcessEnv) => {
+  const secrets = new Set<string>();
+  for (const [name, value] of Object.entries(env)) {
+    if (!signingVariables.has(name) || !value || value.length < 4) continue;
+    secrets.add(value);
+    for (const line of value.split(/\r?\n/)) if (line.trim().length >= 8) secrets.add(line.trim());
+  }
+  let redacted = text;
+  for (const secret of [...secrets].toSorted((a, b) => b.length - a.length)) {
+    redacted = redacted.split(secret).join("[redacted]");
+  }
+  return redacted;
+};
+
 export const runSignedBuilder = Effect.fn("r3Release.runSignedBuilder")(function* (
   node: string,
   args: ReadonlyArray<string>,
   cwd: string,
   env: NodeJS.ProcessEnv,
 ) {
-  // Builder and notarization diagnostics can include signing arguments. Keep them out of logs.
+  // Builder and notarization diagnostics can include signing arguments. Only a redacted tail of a
+  // failed build is shown.
   const operation = "build the Developer ID-signed and notarized R3 Code app";
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const exit = yield* Effect.scoped(
-    Effect.flatMap(
-      spawner.spawn(
-        ChildProcess.make(node, args, {
-          cwd,
-          env,
-          extendEnv: false,
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-        }),
-      ),
-      (child) => child.exitCode,
-    ),
-  ).pipe(Effect.mapError(() => failure(operation, "could not run desktop builder")));
-  if (Number(exit) !== 0)
-    return yield* failure(operation, `desktop builder exited with code ${exit}`);
+  const result = yield* run(node, args, { cwd, env, isolated: true }).pipe(
+    Effect.mapError(() => failure(operation, "could not run desktop builder")),
+  );
+  if (result.code !== 0) {
+    const tail = redactSigning(`${result.stdout}\n${result.stderr}`, env)
+      .split("\n")
+      .filter((line) => line.trim() && !/^\s+at /.test(line))
+      .slice(-40)
+      .join("\n");
+    return yield* failure(operation, `desktop builder exited with code ${result.code}\n${tail}`);
+  }
 });
 
 const decodeNotaryResult = Schema.decodeEffect(

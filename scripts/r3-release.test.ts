@@ -215,6 +215,7 @@ describe("R3 signing credentials", () => {
       assert.isTrue(Result.isFailure(failure));
       if (Result.isFailure(failure)) {
         assert.include(String(failure.failure), "exited with code 7");
+        assert.include(String(failure.failure), "[redacted]");
         for (const secret of Object.values(env)) assert.notInclude(String(failure.failure), secret);
       }
       assert.isFalse(yield* fs.exists(keyPath));
