@@ -106,7 +106,8 @@ import {
   botHandoffTargetBots,
   type BotHandoffSubmitInput,
 } from "./BotHandoffDialog";
-import { BotInboxStrip, type BotInboxResolutionInput } from "./BotInboxStrip";
+import { BotInboxStrip } from "./BotInboxStrip";
+import { botProjectChoices } from "./botProjectChoices";
 import {
   BotWorkspaceRightPanel,
   type BotManagedThread,
@@ -304,6 +305,8 @@ function BotWorkspace({
   const actionableInboxItems = pendingInboxItems.filter(
     (item) => item.kind === "permission_approval" || item.kind === "user_question",
   );
+  // The main thread's composer, on this page, already holds its own approvals and questions.
+  const stripInboxItems = actionableInboxItems.filter((item) => item.threadId !== mainThreadId);
   const activityInboxItems = pendingInboxItems
     .filter((item) => item.kind !== "permission_approval" && item.kind !== "user_question")
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
@@ -343,7 +346,7 @@ function BotWorkspace({
 
   const projectTitle = (projectId: ProjectId | null | undefined) =>
     projects.find((project) => project.id === projectId)?.title;
-  const workspaceProjects = projects.map((project) => ({ id: project.id, title: project.title }));
+  const workspaceProjects = botProjectChoices(projects, environmentId);
   // A bot with assigned projects launches work only there; without any it can use them all.
   const launchProjects =
     bot.assignedProjectIds.length === 0
@@ -427,9 +430,14 @@ function BotWorkspace({
       );
     });
   };
-  const respond = (item: BotInboxItem, response: BotInboxResolutionInput) => {
+  const dismissInboxItem = (item: BotInboxItem) => {
     setRespondingIds((current) => new Set([...current, item.id]));
-    void respondToBotInboxItem({ item, response, respond: respondToInbox, dismiss: dismissInbox })
+    void respondToBotInboxItem({
+      item,
+      response: { status: "dismissed" },
+      respond: respondToInbox,
+      dismiss: dismissInbox,
+    })
       .catch((error: unknown) => {
         showActionError(gt("Could not respond"), error);
       })
@@ -551,13 +559,10 @@ function BotWorkspace({
         };
 
   // Handlers that leave this long-lived component; see docs/internals/10_web-ui.md.
-  const onRespond = useStableCallback(respond);
   const onOpenThread = useStableCallback(openThread);
   const onOpenInboxThread = useStableCallback((item: BotInboxItem) => openThread(item.threadId));
   const onInboxThreadContext = useStableCallback(inboxThreadContext);
-  const onDismissActivityItem = useStableCallback((item: BotInboxItem) =>
-    respond(item, { status: "dismissed" }),
-  );
+  const onDismissActivityItem = useStableCallback(dismissInboxItem);
   const onLaunchThread = useStableCallback(launchBotThread);
   const onCreateSchedule = useStableCallback(createSchedule);
   const onToggleSchedule = useStableCallback((id: ScheduledTask["id"], enabled: boolean) =>
@@ -690,13 +695,11 @@ function BotWorkspace({
           </div>
         </WorkspacePageHeader>
 
-        {actionableInboxItems.length > 0 ? (
+        {stripInboxItems.length > 0 ? (
           <div className="shrink-0 border-b border-border bg-background px-4 py-3">
             <BotInboxStrip
-              items={actionableInboxItems}
+              items={stripInboxItems}
               onOpenThread={onOpenInboxThread}
-              onRespond={onRespond}
-              respondingItemIds={respondingIds}
               threadContextByThreadId={onInboxThreadContext}
             />
           </div>
