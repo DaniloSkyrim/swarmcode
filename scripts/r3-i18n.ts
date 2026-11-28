@@ -88,13 +88,38 @@ const scan = Effect.fn("r3I18n.scan")(function* (app: string, src: ReadonlyArray
   return yield* readCatalog(path.join(tmp, `${config.defaultLocale}.json`));
 }, Effect.scoped);
 
-function reconcile(source: Catalog, current: Catalog, other: Catalog, english: boolean): Catalog {
+export function reconcile(
+  source: Catalog,
+  current: Catalog,
+  other: Catalog,
+  english: boolean,
+): Catalog {
   // Retain the catalog's order when GT changes the order of files in its scan.
   const keys = new Set([...Object.keys(current), ...Object.keys(source)]);
   return Object.fromEntries(
     [...keys]
       .filter((key) => Object.hasOwn(source, key))
       .map((key) => [key, english ? source[key] : (current[key] ?? other[key] ?? source[key])]),
+  );
+}
+
+/**
+ * Preserve upstream catalog keys that R3 replaces in UI components with R3
+ * overlay strings so upstream translation files stay untouched and merge cleanly.
+ */
+export function mergePreservedUpstreamCatalog(
+  upstreamSource: Catalog,
+  existingUpstream: Catalog,
+  overlaySource: Catalog,
+): Catalog {
+  const keys = new Set([...Object.keys(existingUpstream), ...Object.keys(upstreamSource)]);
+  return Object.fromEntries(
+    [...keys]
+      .filter((key) => !Object.hasOwn(overlaySource, key))
+      .map((key) => [
+        key,
+        Object.hasOwn(upstreamSource, key) ? upstreamSource[key] : existingUpstream[key],
+      ]),
   );
 }
 
@@ -123,6 +148,12 @@ const updateCatalogs = Effect.fn("r3I18n.updateCatalogs")(function* (check: bool
     (overlay ? overlaySource : upstreamSource)[key] = value;
   }
 
+  const expectedUpstreamSource = mergePreservedUpstreamCatalog(
+    upstreamSource,
+    existingUpstream,
+    overlaySource,
+  );
+
   const problems: string[] = [];
   for (const locale of [config.defaultLocale, ...config.locales]) {
     const baseFile = path.join(app, upstreamDir, `${locale}.json`);
@@ -134,7 +165,7 @@ const updateCatalogs = Effect.fn("r3I18n.updateCatalogs")(function* (check: bool
     const overlay = overlayExists ? yield* readCatalog(overlayFile) : {};
     const english = locale === config.defaultLocale;
     for (const [file, current, expected, exists] of [
-      [baseFile, base, reconcile(upstreamSource, base, overlay, english), true],
+      [baseFile, base, reconcile(expectedUpstreamSource, base, overlay, english), true],
       [overlayFile, overlay, reconcile(overlaySource, overlay, base, english), overlayExists],
     ] as const) {
       if (exists && Equal.equals(current, expected)) continue;

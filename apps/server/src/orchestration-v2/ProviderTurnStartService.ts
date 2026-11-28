@@ -98,23 +98,20 @@ import {
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
 
-export class ProviderTurnStartError extends Schema.TaggedError<
-  ProviderTurnStartError,
-  { readonly brand: unique symbol }
->()("ProviderTurnStartError", {
-  runId: RunId,
-  cause: Schema.optional(Schema.Defect()),
-  attemptId: Schema.optional(RunAttemptId),
-  rootNodeId: Schema.optional(NodeId),
-}) {}
+export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
+  "ProviderTurnStartError",
+  {
+    runId: RunId,
+    cause: Schema.optional(Schema.Defect()),
+    attemptId: Schema.optional(RunAttemptId),
+    rootNodeId: Schema.optional(NodeId),
+  },
+) {}
 
-class WorktreeSetupScriptFailedError extends Schema.TaggedError<
-  WorktreeSetupScriptFailedError,
-  { readonly brand: unique symbol }
->()("WorktreeSetupScriptFailedError", {
-  worktreePath: Schema.String,
-  exitCode: Schema.NullOr(Schema.Number),
-}) {
+class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScriptFailedError>()(
+  "WorktreeSetupScriptFailedError",
+  { worktreePath: Schema.String, exitCode: Schema.NullOr(Schema.Number) },
+) {
   override get message(): string {
     return `Setup script exited with ${this.exitCode ?? "no exit code"} in '${this.worktreePath}'.`;
   }
@@ -345,12 +342,12 @@ const nativeSessionMissesKeptTurns = (
 };
 
 /** Missing execution records cannot be repaired by retrying a start. */
-export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<
-  ProviderTurnStartRunStateMissingError,
-  { readonly brand: unique symbol }
->()("ProviderTurnStartRunStateMissingError", {
-  runId: RunId,
-}) {}
+export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<ProviderTurnStartRunStateMissingError>()(
+  "ProviderTurnStartRunStateMissingError",
+  {
+    runId: RunId,
+  },
+) {}
 
 export const isProviderTurnStartRunStateMissingError = Schema.is(
   ProviderTurnStartRunStateMissingError,
