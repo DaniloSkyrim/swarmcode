@@ -4,6 +4,7 @@ import { createPackage } from "@electron/asar";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { launchR3UpdaterLinuxArgs } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -247,6 +248,8 @@ describe("R3 Linux processes", () => {
   it.effect("finds R3's main process through its profile's singleton lock", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        // It reads /proc, which only Linux has.
+        if ((yield* HostProcess.Platform) !== "linux") return;
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "r3-lock-" }));
         const profile = `${root}/r3code`;
