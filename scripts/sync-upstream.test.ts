@@ -158,6 +158,7 @@ describe("classifyUpstreamConflicts", () => {
         "apps/web/src/i18n/translations/en.json",
         "apps/web/src/routeTree.gen.ts",
         "apps/web/src/i18n/translations/nested/en.json",
+        "apps/web/src/r3/i18n/en.json",
         "apps/server/src/agentContextBudget.json",
         "apps/web\\src\\i18n\\translations\\de.json",
         "apps/server/src/server.ts",
@@ -172,6 +173,7 @@ describe("classifyUpstreamConflicts", () => {
           "apps/server/src/agentContextBudget.json",
           "apps/server/src/server.ts",
           "apps/web/src/i18n/translations/nested/en.json",
+          "apps/web/src/r3/i18n/en.json",
         ],
       },
     );

@@ -732,7 +732,7 @@ const applyUpstreamSync = Effect.fn("syncUpstream.apply")(function* (
         "  2. git add <resolved-files>",
         "  3. vp run --filter @t3tools/web i18n:generate",
         "  4. vp run --filter @t3tools/web build",
-        "  5. git add -- apps/web/src/i18n/translations apps/web/src/routeTree.gen.ts",
+        "  5. git add -- apps/web/src/i18n/translations apps/web/src/r3/i18n/*.json apps/web/src/routeTree.gen.ts",
         "  6. vp run bots:compat   (fix every FAIL before committing)",
         "  7. git commit --no-edit",
         `  8. ${R3_REBUILD_COMMAND}`,
@@ -756,6 +756,7 @@ const applyUpstreamSync = Effect.fn("syncUpstream.apply")(function* (
     "add",
     "--",
     "apps/web/src/i18n/translations",
+    "apps/web/src/r3/i18n/*.json",
     "apps/web/src/routeTree.gen.ts",
   ]);
 
