@@ -16,6 +16,7 @@ import {
   forkMigrations,
   isAppSource,
   isolationViolations,
+  persistenceSeamViolations,
   seamBudget,
 } from "./r3-update/compat.ts";
 import { migrationIds } from "./r3-update/model.ts";
@@ -51,6 +52,9 @@ export const COMPATIBILITY_TEST_FILES = [
   "apps/server/src/r3/UpdateDrain.test.ts",
   "apps/server/src/r3/ServerBrowser.test.ts",
   "apps/web/src/r3/i18n/loadTranslations.browser.test.ts",
+  "apps/desktop/src/app/R3SmokeMode.test.ts",
+  "scripts/r3-release.test.ts",
+  "scripts/bots-compat.test.ts",
 ] as const;
 
 const RepoRoot = Effect.service(Path.Path).pipe(
@@ -243,42 +247,33 @@ const relayIsolationCheck = Effect.fn("botsCompat.relayIsolationCheck")(function
 const persistenceIsolationCheck = Effect.fn("botsCompat.persistenceIsolationCheck")(function* (
   root: string,
 ) {
-  if (!(yield* refExists(root, "main"))) {
-    return makeCheck({
-      id: "persistence-isolation",
-      label: "Persistence isolation",
-      status: "warn",
-      detail: "main is unavailable, so apps/server/src/persistence could not be compared.",
-    });
-  }
-
+  const ref = "upstream/main";
+  const fail = (status: CompatCheckStatus, detail: string) =>
+    makeCheck({ id: "persistence-isolation", label: "Persistence isolation", status, detail });
+  if (!(yield* refExists(root, ref)))
+    return fail("warn", `${ref} is unavailable, so apps/server/src/persistence was not compared.`);
+  const mergeHeads = (yield* refExists(root, "MERGE_HEAD")) ? ["MERGE_HEAD"] : [];
+  const base = yield* runGit(root, ["merge-base", ref, "HEAD", ...mergeHeads]);
+  if (base.exitCode !== 0)
+    return fail("fail", `git merge-base failed: ${outputTail(base.stderr || base.stdout)}`);
   const result = yield* runGit(root, [
     "diff",
-    "--name-only",
-    "-z",
-    "main",
+    "--unified=0",
+    "--no-color",
+    "--no-renames",
+    base.stdout.trim(),
     "--",
     "apps/server/src/persistence/",
   ]);
-  if (result.exitCode !== 0) {
-    return makeCheck({
-      id: "persistence-isolation",
-      label: "Persistence isolation",
-      status: "warn",
-      detail: `git diff against main failed: ${outputTail(result.stderr || result.stdout)}`,
-    });
-  }
-
-  const files = diffPaths(result.stdout);
-  return makeCheck({
-    id: "persistence-isolation",
-    label: "Persistence isolation",
-    status: files.length === 0 ? "pass" : "warn",
-    detail:
-      files.length === 0
-        ? "git diff main -- apps/server/src/persistence/ is empty."
-        : `${files.length} persistence file(s) still differ from main (${files.slice(0, 8).join(", ")}${files.length > 8 ? ", …" : ""}); transitional warning until the dedicated bots.sqlite extraction is complete.`,
-  });
+  if (result.exitCode !== 0)
+    return fail("fail", `git diff failed: ${outputTail(result.stderr || result.stdout)}`);
+  const unexpected = persistenceSeamViolations(result.stdout);
+  return fail(
+    unexpected.length === 0 ? "pass" : "fail",
+    unexpected.length === 0
+      ? "apps/server/src/persistence matches upstream apart from the legacy-ledger hook."
+      : `R3 changes upstream persistence; keep R3 data in bots.sqlite: ${unexpected.slice(0, 8).join(", ")}${unexpected.length > 8 ? ", …" : ""}`,
+  );
 });
 
 const upstreamSeams = Effect.fn("botsCompat.upstreamSeams")(function* (root: string) {
@@ -314,8 +309,9 @@ const upstreamSeams = Effect.fn("botsCompat.upstreamSeams")(function* (root: str
         base,
         "--",
         "apps",
+        "packages",
       ]),
-      checkedGit(["ls-files", "--others", "--exclude-standard", "-z", "--", "apps"]),
+      checkedGit(["ls-files", "--others", "--exclude-standard", "-z", "--", "apps", "packages"]),
       checkedGit(["diff", "--numstat", "--no-renames", "-z", base]),
       checkedGit(["ls-tree", "-r", "--name-only", "-z", ref]),
     ],
@@ -412,15 +408,24 @@ const directoryTestFiles = Effect.fn("botsCompat.directoryTestFiles")(function* 
 const compatibilityTestFiles = Effect.fn("botsCompat.compatibilityTestFiles")(function* (
   root: string,
 ) {
-  const [serverBots, toolkitBots, webBots] = yield* Effect.all(
+  const [serverR3, serverBots, toolkitBots, webBots] = yield* Effect.all(
     [
+      directoryTestFiles(root, "apps/server/src/r3", ".test.ts"),
       directoryTestFiles(root, "apps/server/src/bots", ".test.ts"),
       directoryTestFiles(root, "apps/server/src/mcp/toolkits/bots", ".test.ts"),
       directoryTestFiles(root, "apps/web/src/components/bots", ".test.tsx"),
     ],
     { concurrency: "unbounded" },
   );
-  return [...new Set([...COMPATIBILITY_TEST_FILES, ...serverBots, ...toolkitBots, ...webBots])];
+  return [
+    ...new Set([
+      ...COMPATIBILITY_TEST_FILES,
+      ...serverR3,
+      ...serverBots,
+      ...toolkitBots,
+      ...webBots,
+    ]),
+  ];
 });
 
 const compatibilityTestsCheck = Effect.fn("botsCompat.compatibilityTestsCheck")(function* (

@@ -16,15 +16,26 @@ const NETWORK_HEADER_LIMIT = 64;
 const NETWORK_HEADER_VALUE_LIMIT = 1024;
 const NETWORK_BODY_PREVIEW_LIMIT = 4096;
 const REDACTED_HEADER_VALUE = "<REDACTED>";
-const boundedHeaders = (headers: Record<string, string>) => {
+/** Names that carry credentials: auth and cookie headers, API keys, CSRF and session tokens. */
+const SENSITIVE_NAME =
+  /auth(?!or(?:s|ity)?(?![a-z]))|cookie|token(?!s)|api[-_]?key|secret|csrf|xsrf|session|password|signature/i;
+export const boundedHeaders = (headers: Record<string, string>) => {
   const bounded: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers).slice(0, NETWORK_HEADER_LIMIT)) {
-    bounded[name] = ["authorization", "cookie", "set-cookie"].includes(name.toLowerCase())
+    bounded[name] = SENSITIVE_NAME.test(name)
       ? REDACTED_HEADER_VALUE
       : value.slice(0, NETWORK_HEADER_VALUE_LIMIT);
   }
   return bounded;
 };
+
+/** Masks string and number values of credential-named JSON fields in a body preview. */
+export const redactBodyPreview = (body: string) =>
+  body.replace(
+    /("([^"\\]*)"\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\w.+-]*)/g,
+    (match, prefix: string, name: string) =>
+      SENSITIVE_NAME.test(name) ? `${prefix}"${REDACTED_HEADER_VALUE}"` : match,
+  );
 
 const isTextualResponse = (contentType: string) =>
   /^(?:text\/|application\/(?:json|xml|graphql)\b|application\/[^;\s]+\+(?:json|xml)\b)/i.test(
@@ -92,9 +103,9 @@ export function createNetworkLog(entries: Array<PreviewAutomationNetworkEntry>) 
       if (!isTextualResponse(contentType)) return;
       const body = await response.body().catch(() => null);
       if (body === null) return;
-      entry.responseBodyPreview = body
-        .toString("utf8", 0, Math.min(body.length, NETWORK_BODY_PREVIEW_LIMIT * 2))
-        .slice(0, NETWORK_BODY_PREVIEW_LIMIT);
+      entry.responseBodyPreview = redactBodyPreview(
+        body.toString("utf8", 0, Math.min(body.length, NETWORK_BODY_PREVIEW_LIMIT * 2)),
+      ).slice(0, NETWORK_BODY_PREVIEW_LIMIT);
     })().catch(constVoid);
   };
   return {

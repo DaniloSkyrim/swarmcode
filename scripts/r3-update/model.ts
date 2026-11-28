@@ -85,3 +85,11 @@ export function updaterPath(node: string, pnpm: string) {
     ]),
   ].join(":");
 }
+
+/** A build of `tag`; a signed R3 release appends `.r3.N` to the upstream version. */
+export function sameRelease(version: string, tag: string) {
+  const upstream = tag.replace(/^v/, "");
+  if (version === upstream) return true;
+  const suffix = version.startsWith(`${upstream}.r3.`) ? version.slice(upstream.length + 4) : "";
+  return /^\d+$/.test(suffix);
+}

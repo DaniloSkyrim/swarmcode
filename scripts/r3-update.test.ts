@@ -13,6 +13,7 @@ import {
   forkMigrations,
   isAppSource,
   isolationViolations,
+  persistenceSeamViolations,
   seamBudget,
 } from "./r3-update/compat.ts";
 import {
@@ -40,6 +41,7 @@ import {
   planBuild,
   preRollbackRetention,
   rollbackDatabases,
+  sameRelease,
   updaterPath,
 } from "./r3-update/model.ts";
 
@@ -293,9 +295,35 @@ describe("R3 compatibility checks", () => {
         { line: 4, literal: "t3code://" },
       ],
     );
+    assert.deepEqual(
+      isolationViolations(
+        'const port = 3773;\nopen("/Applications/T3 Code.app");\nconst id = "com.t3tools.t3code";\nconst v = "1.3773.0";',
+      ).map(({ literal }) => literal),
+      ["3773", "T3 Code.app", "com.t3tools.t3code"],
+    );
+    assert.deepEqual(
+      isolationViolations('// talks to 3773\nconst id = "com.t3tools.t3code"; // r3-compat: allow'),
+      [],
+    );
+    assert.isTrue(isAppSource("packages/shared/src/paths.ts"));
     assert.isFalse(isAppSource("apps/web/src/file.browser.test.tsx"));
     assert.isFalse(isAppSource("apps/server/src/testkit/fixture.ts"));
     assert.isTrue(isAppSource("apps/desktop/src/app.ts"));
+  });
+
+  it("allows only the legacy-ledger hook in upstream persistence", () => {
+    const header = (file: string) =>
+      `diff --git a/${file} b/${file}\nindex 1..2 100644\n--- a/${file}\n+++ b/${file}\n`;
+    const migrations = "apps/server/src/persistence/Migrations.ts";
+    const hook = `${header(migrations)}@@ -12,0 +13 @@\n+import { pruneLegacyR3MigrationRows } from "../r3/LegacyMigrationLedger.ts";\n@@ -341,0 +343 @@\n+  yield* pruneLegacyR3MigrationRows(migrationManifest);\n`;
+    assert.deepEqual(persistenceSeamViolations(hook), []);
+    assert.deepEqual(persistenceSeamViolations(`${hook}+  [121, "Bots", Migration0121],\n`), [
+      migrations,
+    ]);
+    assert.deepEqual(
+      persistenceSeamViolations(`${header("apps/server/src/persistence/Layers/Bots.ts")}+x\n`),
+      ["apps/server/src/persistence/Layers/Bots.ts"],
+    );
   });
 
   it("detects fork-only migration entries even when their ID was reused", () => {
@@ -492,6 +520,10 @@ describe("leftover cleanup", () => {
       updaterPath("/fnm/node-versions/v26/bin/node", "/opt/homebrew/bin/pnpm"),
       "/fnm/node-versions/v26/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     );
+    assert.ok(sameRelease("0.1.14-nightly.20261127.5359", "v0.1.14-nightly.20261127.5359"));
+    assert.ok(sameRelease("0.1.14-nightly.20261127.5359.r3.2", "v0.1.14-nightly.20261127.5359"));
+    assert.notOk(sameRelease("0.1.14-nightly.20261127.5359.r3.", "v0.1.14-nightly.20261127.5359"));
+    assert.notOk(sameRelease("0.1.14-nightly.20261127.53590", "v0.1.14-nightly.20261127.5359"));
     assert.deepEqual(
       staleBuilds(
         ["v1.0.0-abc123", "v2.0.0-def456", "R3-Code-0.1.13-arm64.dmg", "v2.0.0-x"],

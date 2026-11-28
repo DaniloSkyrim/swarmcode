@@ -102,7 +102,7 @@ export class DesktopEnvironment extends Context.Service<
 
 const DESKTOP_APP_FLAVOR_IDENTITIES = {
   standard: {
-    appId: "com.t3tools.t3code",
+    appId: "com.t3tools.t3code", // r3-compat: allow (official flavor identity)
     baseName: "T3 Code",
     protocol: "t3code",
   },

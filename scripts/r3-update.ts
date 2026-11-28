@@ -28,7 +28,7 @@ import {
   writeJson,
 } from "./r3-update/io.ts";
 import { backendHealth, inspectBundle, mountDmg, smokeTest } from "./r3-update/macos.ts";
-import { R3_APP, updaterPath } from "./r3-update/model.ts";
+import { R3_APP, sameRelease, updaterPath } from "./r3-update/model.ts";
 import { pruneLeftovers } from "./r3-update/cleanup.ts";
 import { planR3Release } from "./r3-release/model.ts";
 import { install, recover, restore } from "./r3-update/install.ts";
@@ -253,7 +253,7 @@ const cli = Command.make("r3-update", options, (opts) =>
           yield* report("smoke", { dmg: prepared.dmg, sourceCommit: prepared.head });
           const bundle = yield* mountDmg(prepared.dmg);
           if (
-            bundle.version !== found.release.tag.slice(1) ||
+            !sameRelease(bundle.version, found.release.tag) ||
             !/^[0-9a-f]{12,40}$/.test(bundle.commit) ||
             !prepared.head.startsWith(bundle.commit)
           ) {

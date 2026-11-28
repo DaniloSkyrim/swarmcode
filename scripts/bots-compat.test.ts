@@ -89,6 +89,9 @@ describe("bots-compat summary formatting", () => {
       "apps/desktop/src/app/DesktopUserData.test.ts",
       "apps/desktop/src/updates/DesktopUpdates.test.ts",
       "scripts/build-desktop-artifact.test.ts",
+      "scripts/r3-update.test.ts",
+      "scripts/r3-release.test.ts",
+      "apps/desktop/src/app/R3SmokeMode.test.ts",
     ]) {
       assert.ok(
         (COMPATIBILITY_TEST_FILES as ReadonlyArray<string>).includes(file),

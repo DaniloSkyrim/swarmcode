@@ -5,10 +5,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { Command, Flag } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
 import { formatJson, failure } from "./r3-update/io.ts";
+import { mountDmg, smokeTest } from "./r3-update/macos.ts";
 import { readVerifiedArtifacts, verifyReleaseArtifacts } from "./r3-release/artifacts.ts";
 import { checkReleaseRepository, draftRelease, publishRelease } from "./r3-release/github.ts";
 import { planR3Release } from "./r3-release/model.ts";
@@ -184,6 +187,21 @@ const cli = Command.make(
             }),
         );
         const manifest = yield* verifyReleaseArtifacts(directory, plan, sourceCommit);
+        // Hardened runtime and entitlements only apply to the signed app, so boot that one.
+        yield* Console.log("Smoke testing the signed R3 Code app");
+        const realHome = yield* HostProcess.HomeDirectory;
+        yield* Effect.scoped(
+          mountDmg(path.join(directory, plan.dmg)).pipe(
+            Effect.flatMap((bundle) => smokeTest(bundle, realHome)),
+          ),
+        ).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              FetchHttpClient.layer,
+              Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
+            ),
+          ),
+        );
         const url =
           target === undefined
             ? undefined
