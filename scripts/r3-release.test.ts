@@ -44,6 +44,15 @@ describe("R3 release plan", () => {
       "R3-Code-0.1.14-r3.2-arm64.zip.blockmap",
       "latest-mac.yml",
     ]);
+    // electron-updater replaces an installed AppImage in place only when its name has no version.
+    assert.deepEqual(releaseAssetNames(nightly, "linux"), [
+      "R3-Code-Nightly-x86_64.AppImage",
+      "nightly-linux.yml",
+    ]);
+    assert.deepEqual(releaseAssetNames(stable, "linux"), [
+      "R3-Code-x86_64.AppImage",
+      "latest-linux.yml",
+    ]);
   });
 
   it.each([
@@ -58,7 +67,7 @@ describe("R3 release plan", () => {
     "v0.1.14-r3.1+metadata",
   ])("rejects %s", (tag) => assert.isUndefined(planR3Release(tag)));
 
-  it.effect("bakes the feed only into signed macOS release builds", () =>
+  it.effect("bakes the feed into signed macOS release builds but not local ones", () =>
     Effect.gen(function* () {
       for (const plan of [nightly, stable]) {
         const config = yield* createBuildConfig(
@@ -101,6 +110,40 @@ describe("R3 release plan", () => {
         assert.isNull(local.publish);
         assert.include(local.mac, { identity: "-", notarize: false });
       }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("bakes the R3 feed into Linux AppImages at a release version only", () =>
+    Effect.gen(function* () {
+      const linux = (version: string, flavor: "r3" | "standard") =>
+        createBuildConfig(
+          "linux",
+          "AppImage",
+          version,
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          flavor,
+        );
+      for (const plan of [nightly, stable]) {
+        const config = yield* linux(plan.version, "r3");
+        assert.deepEqual(config.publish, [r3ReleaseFeed(plan.channel)]);
+        assert.deepEqual(config.extraMetadata, { name: "r3code" });
+        assert.deepEqual((config.linux as { target: unknown }).target, ["AppImage"]);
+        const artifactName = (config.appImage as { artifactName: string }).artifactName
+          .replace("${arch}", "x86_64")
+          .replace("${ext}", "AppImage");
+        assert.equal(artifactName, plan.appImage);
+      }
+      const local = yield* linux(nightly.upstreamTag.slice(1), "r3");
+      assert.isNull(local.publish);
+      assert.isUndefined(local.appImage);
+      const official = yield* linux(nightly.upstreamTag.slice(1), "standard");
+      assert.deepEqual((official.linux as { target: unknown }).target, ["AppImage", "deb"]);
+      assert.isUndefined(official.extraMetadata);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

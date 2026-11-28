@@ -6,10 +6,10 @@ R3 Code uses official T3 Code release tags as merge targets. Developer ID builds
 
 Initialize the public `rohit3a/r3-code-releases` repository with a default branch. The GitHub release tags in this repository point at that branch. The draft notes record the app's exact source commit in the R3 fork. Keep released source commits reachable on the fork, and use a checkout containing the last released source and the release tooling when preparing a new sync.
 
-| Track   | Example tag                          | GitHub release                 | Update manifest   |
-| ------- | ------------------------------------ | ------------------------------ | ----------------- |
-| Nightly | `v0.1.14-nightly.20261127.5359.r3.1` | Prerelease                     | `nightly-mac.yml` |
-| Stable  | `v0.1.14-r3.1`                       | Regular release, marked Latest | `latest-mac.yml`  |
+| Track   | Example tag                          | GitHub release                 | Update manifests                       |
+| ------- | ------------------------------------ | ------------------------------ | -------------------------------------- |
+| Nightly | `v0.1.14-nightly.20261127.5359.r3.1` | Prerelease                     | `nightly-mac.yml`, `nightly-linux.yml` |
+| Stable  | `v0.1.14-r3.1`                       | Regular release, marked Latest | `latest-mac.yml`, `latest-linux.yml`   |
 
 Start at revision `1` for each upstream tag and increment the final number for R3-only fixes. Nightly retains `nightly` as its first SemVer prerelease identifier. The stable feed uses GitHub's Latest regular release. Separate tracks retain the standard desktop migration checks for switching tracks.
 
@@ -47,6 +47,30 @@ node scripts/r3-release.ts --publish \
 
 Run `--publish` after approving the exact draft. Omitting all three mode flags builds and creates a draft in one command. Keep the verified output through approval so the publisher can match it to the uploaded assets.
 
+One tag carries a macOS set and a Linux set. Each host builds and drafts its own set from the same source commit. A draft step uploads its set's seal, `r3-release-mac.json` or `r3-release-linux.json`, only after every asset in the set is uploaded and verified. `--publish` downloads both seals and refuses the draft until both are present and every sealed asset matches. It also refuses any asset that is not part of a set, so an interrupted upload can never be published. Rerun the same `--draft` command to finish an interrupted set. If an asset of an unsealed set must be replaced, delete it on GitHub first.
+
+### Linux x64
+
+Build the Linux set on a Linux x64 host with Docker, Node 26.13.1, pnpm and the release GitHub CLI login. The build runs in a pinned Ubuntu 24.04 container (`scripts/r3-release/linux-builder.Dockerfile`), so the AppImage needs no glibc newer than upstream's 2.39 whatever the host runs. The image is built on first use, and its pnpm store, Cargo registry and Electron downloads are cached in `~/.cache/r3code-linux-builder`. The smoke test needs `Xvfb`, and `--output-dir` must be on a filesystem that can run the AppImage (not `noexec`, and not one that drops execute bits). No signing credentials exist on Linux.
+
+Use the same tag and source as the macOS set. With the macOS draft's source commit:
+
+```sh
+node scripts/r3-release.ts \
+  --tag v0.1.14-nightly.20261127.5359.r3.1 \
+  --commit <source-sha> \
+  --output-dir /tmp/r3-linux-0.1.14-nightly-r3.1 \
+  --dry-run
+
+node scripts/r3-release.ts --draft \
+  --tag v0.1.14-nightly.20261127.5359.r3.1 \
+  --output-dir /tmp/r3-linux-0.1.14-nightly-r3.1
+```
+
+The dry run installs dependencies in the container, runs `bots:compat` on the host, builds `R3-Code-Nightly-x86_64.AppImage` (`R3-Code-x86_64.AppImage` on stable) and `nightly-linux.yml`, and verifies the AppImage's version, source commit, desktop entry, `r3code://` handler and R3 feed. It then starts the AppImage under Xvfb with a temporary home and checks that it serves away from port 3773, keeps its data in that home's `.r3-code`, and never opens `~/.t3`. `--worktree` and `--ready-status` work as on macOS. Either host can run `--publish` from its own verified output.
+
+The AppImage has no version in its name, so electron-updater replaces the installed copy in place. Install the first one with `pnpm r3:install-linux /path/to/R3-Code-Nightly-x86_64.AppImage`. It copies the AppImage to `~/Applications/R3-Code.AppImage` and adds an R3 Code launcher to the app menu. R3 keeps its data in `~/.r3-code`, its Electron profile in `~/.config/r3code`, its server compile cache in `~/.cache/r3code` and its update downloads in `~/.cache/r3code-updater`. It starts its port scan at 3774 and registers only `r3code://`, so it runs beside official T3 Code. It also ignores a `T3CODE_HOME` that names `~/.t3`, which T3 Code exports to its terminals and agents, so starting R3 from one of them keeps R3's data separate.
+
 Install the first Developer ID DMG manually over the existing R3 Code app. The bundle ID remains `com.rohit3a.r3code` and the data stays in `~/.r3-code`. macOS prompts again on first access to protected folders after the signing identity changes. Later updates signed by the same team retain those grants.
 
 ## Local maintainer updater
@@ -70,7 +94,9 @@ Nightly follows official stable releases and nightly builds. Use `--channel stab
 
 The updater merges in `~/.r3-code/update-worktrees/<tag>` on `sync/<tag>`. If a merge stops, read the worktree path and conflicts in the status report. Resolve conflicts and commit there, then rerun the same dry run. Build outputs live under `/tmp/r3-code-dist/`. An artifact from a successful dry run is reused for the same commit and smoke-tested again. Add `--push` to fast-forward and push `feat/bots-v1` after health verification. Check that branch out elsewhere only after the fast-forward.
 
-The install command returns after submitting a launchd job. See `~/.r3-code/update.log` and `~/.r3-code/userdata/update-status.json` for the result. The job reads the port from the R3 server runtime record, verifies the process and version, and waits for threads, provider work, approvals, and handoffs to settle. Backups are retained in `~/.r3-code/backups/`. A failed startup restores both databases. A manual restore also restores the state database when migration code or the recorded schema changed, so work created after that backup can be lost.
+On Linux x64 the updater builds the AppImage in the release container, installs it at `~/Applications/R3-Code.AppImage` with the previous copy kept beside it until the new one is healthy, and relaunches it as a systemd user unit. `--skip-build` takes an AppImage instead of a DMG.
+
+The install command returns after submitting a launchd job, or a systemd user unit on Linux. See `~/.r3-code/update.log` and `~/.r3-code/userdata/update-status.json` for the result. The job reads the port from the R3 server runtime record, verifies the process and version, and waits for threads, provider work, approvals, and handoffs to settle. Backups are retained in `~/.r3-code/backups/`. A failed startup restores both databases. A manual restore also restores the state database when migration code or the recorded schema changed, so work created after that backup can be lost.
 
 ### Keep the same signing identity
 

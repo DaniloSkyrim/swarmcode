@@ -45,6 +45,7 @@ import {
   planBuild,
   preRollbackRetention,
   rollbackDatabases,
+  sameBuild,
   sameRelease,
   updaterPath,
 } from "./r3-update/model.ts";
@@ -121,6 +122,13 @@ describe("R3 updater planning", () => {
     } as const;
     assert.isFalse(rollbackDatabases({ ...manual, botsSchemaChanged: false }).bots);
     assert.isTrue(rollbackDatabases({ ...manual, botsSchemaChanged: true }).bots);
+  });
+
+  it("tells apart two releases built from the same commit", () => {
+    const first = { version: "0.1.13-nightly.20261125.5258.r3.1", commit: "031fc4c3d7e7" };
+    assert.isTrue(sameBuild(first, { ...first }));
+    assert.isFalse(sameBuild(first, { ...first, version: "0.1.13-nightly.20261125.5258.r3.2" }));
+    assert.isFalse(sameBuild(first, { ...first, commit: "b3dafe2c9202" }));
   });
 
   it("keeps the newest three pre-rollback snapshots and ignores other entries", () => {

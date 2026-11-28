@@ -3,15 +3,29 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { command, failure, readJson } from "../r3-update/io.ts";
+import { failure, readJson, run } from "../r3-update/io.ts";
 import type { R3ReleasePlan } from "./model.ts";
 
+/** Runs a release step; a failure keeps its stdout, where gates like bots:compat report. */
 export const tool = (
   env: NodeJS.ProcessEnv,
   cwd: string,
   name: string,
   ...args: ReadonlyArray<string>
-) => command(name, args, { cwd, env, isolated: true });
+) =>
+  run(name, args, { cwd, env, isolated: true }).pipe(
+    Effect.flatMap(({ stdout, stderr, code }) =>
+      code === 0
+        ? Effect.succeed(stdout.trim())
+        : Effect.fail(
+            failure(
+              `${name} ${args.join(" ")}`,
+              [stdout.trim().slice(-6000), stderr.trim().slice(-2000)].filter(Boolean).join("\n") ||
+                `exit ${code}`,
+            ),
+          ),
+    ),
+  );
 
 export function matchesReadySource(
   status: UpdateStatus | undefined,

@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { R3UpdateDrainRecord, type OrchestrationV2ServerCommand } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isR3UpdatePlatform } from "@t3tools/shared/r3ReleaseFeed";
 import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -63,7 +64,7 @@ export const initializeR3UpdateDrain = Effect.fn("r3Update.initializeDrain")(fun
   state: string,
 ) {
   const env = yield* HostProcess.Environment;
-  if (env.T3CODE_APP_FLAVOR !== "r3" || (yield* HostProcess.Platform) !== "darwin") return;
+  if (env.T3CODE_APP_FLAVOR !== "r3" || !isR3UpdatePlatform(yield* HostProcess.Platform)) return;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   if (state !== path.join(home, ".r3-code", "userdata")) return;

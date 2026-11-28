@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 
-import { launchR3UpdaterArgs, UpdateConfig, UpdateStatus } from "@t3tools/contracts";
+import {
+  launchR3UpdaterArgs,
+  launchR3UpdaterLinuxArgs,
+  UpdateConfig,
+  UpdateStatus,
+} from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -27,8 +32,8 @@ import {
   updatePaths,
   writeJson,
 } from "./r3-update/io.ts";
-import { backendHealth, inspectBundle, mountDmg, smokeTest } from "./r3-update/macos.ts";
-import { R3_APP, sameRelease, updaterPath } from "./r3-update/model.ts";
+import { updateHost } from "./r3-update/host.ts";
+import { sameRelease, updaterPath } from "./r3-update/model.ts";
 import { pruneLeftovers } from "./r3-update/cleanup.ts";
 import { planR3Release } from "./r3-release/model.ts";
 import { install, recover, restore } from "./r3-update/install.ts";
@@ -86,8 +91,7 @@ const cli = Command.make("r3-update", options, (opts) =>
           formatJson((yield* readJson(UpdateStatus, paths.status)) ?? null),
         );
       }
-      if ((yield* HostProcess.Platform) !== "darwin")
-        return yield* failure("run R3 updater", "macOS is required");
+      const host = yield* updateHost;
       if (!opts.dryRun && !opts.check && !opts.rollback && !opts.yes) {
         return yield* failure(
           "authorize R3 installation",
@@ -132,19 +136,35 @@ const cli = Command.make("r3-update", options, (opts) =>
               }),
               ...(skipBuild ? ["--skip-build", skipBuild] : []),
             ];
-        yield* command(
-          "/bin/launchctl",
-          launchR3UpdaterArgs({
-            label,
+        const script = path.join(root, "scripts", "r3-update.ts");
+        if (host.platform === "mac") {
+          yield* command(
+            "/bin/launchctl",
+            launchR3UpdaterArgs({
+              label,
+              log,
+              home: paths.home,
+              path: env.PATH ?? "/usr/bin:/bin",
+              ...(signingIdentity ? { signingIdentity } : {}),
+              node,
+              script,
+              args,
+            }),
+          );
+        } else {
+          const unitArgs = launchR3UpdaterLinuxArgs({
+            unit: label,
             log,
             home: paths.home,
             path: env.PATH ?? "/usr/bin:/bin",
-            ...(signingIdentity ? { signingIdentity } : {}),
+            env,
             node,
-            script: path.join(root, "scripts", "r3-update.ts"),
+            script,
             args,
-          }),
-        );
+          });
+          if (!unitArgs) return yield* failure("start R3 updater", "unsupported path characters");
+          yield* command("systemd-run", unitArgs);
+        }
         return yield* Console.log(`R3 updater started. See ${paths.status} and ${log}.`);
       }
 
@@ -157,7 +177,7 @@ const cli = Command.make("r3-update", options, (opts) =>
         discard: true,
       });
       if (opts.check) {
-        const installed = yield* inspectBundle(R3_APP);
+        const installed = yield* host.inspect(host.app);
         const found = yield* findRelease({ root, channel, tag, installed });
         yield* writeJson(paths.release, found.current ? null : found.release);
         return yield* Console.log(
@@ -185,16 +205,22 @@ const cli = Command.make("r3-update", options, (opts) =>
 
       const result = yield* Effect.scoped(
         Effect.gen(function* () {
-          if (!opts.dryRun && (yield* recover(paths, report))) {
+          if (!opts.dryRun && (yield* recover(host, paths, report))) {
             return yield* failure(
               "recover R3 update",
               "the previous app was restored; retry when ready",
             );
           }
           if (opts.rollback) {
-            return yield* restore({ paths, report, backupPath: backupDir, automatic: false });
+            return yield* restore({
+              host,
+              paths,
+              report,
+              backupPath: backupDir,
+              automatic: false,
+            });
           }
-          const installed = opts.forRelease ? undefined : yield* inspectBundle(R3_APP);
+          const installed = opts.forRelease ? undefined : yield* host.inspect(host.app);
           if (yield* git(root, "diff", "--name-only", "--diff-filter=U")) {
             return yield* failure(
               "verify updater checkout",
@@ -213,7 +239,7 @@ const cli = Command.make("r3-update", options, (opts) =>
               if (
                 !installed ||
                 !found.installedCommit ||
-                !(yield* backendHealth(paths.state, installed))
+                !(yield* host.health(paths.state, installed))
               ) {
                 return yield* failure(
                   "publish installed R3 source",
@@ -249,24 +275,31 @@ const cli = Command.make("r3-update", options, (opts) =>
             skipBuild,
             signingIdentity,
             forRelease: opts.forRelease,
+            platform: host.platform,
           });
-          yield* report("smoke", { dmg: prepared.dmg, sourceCommit: prepared.head });
-          const bundle = yield* mountDmg(prepared.dmg);
+          yield* report("smoke", {
+            ...(host.platform === "mac"
+              ? { dmg: prepared.artifact }
+              : { artifact: prepared.artifact }),
+            sourceCommit: prepared.head,
+          });
+          const bundle = yield* host.openArtifact(prepared.artifact);
           if (
             !sameRelease(bundle.version, found.release.tag) ||
             !/^[0-9a-f]{12,40}$/.test(bundle.commit) ||
             !prepared.head.startsWith(bundle.commit)
           ) {
             return yield* failure(
-              "verify DMG provenance",
+              "verify build provenance",
               `expected ${found.release.tag} from ${prepared.head}, got ${bundle.version} from ${bundle.commit}`,
             );
           }
-          yield* smokeTest(bundle, paths.home);
+          yield* host.smokeTest(bundle, paths.home);
           yield* rememberArtifact(prepared);
           yield* report("ready");
           if (opts.dryRun || !installed) return;
           yield* install({
+            host,
             paths,
             report,
             current: installed,
@@ -297,7 +330,7 @@ const cli = Command.make("r3-update", options, (opts) =>
             root,
             paths,
             keepTag: found.release.tag,
-            keepDmg: prepared.dmg,
+            keepDmg: prepared.artifact,
           }).pipe(Effect.ignore({ log: true }));
         }),
       ).pipe(Effect.exit);
@@ -306,7 +339,7 @@ const cli = Command.make("r3-update", options, (opts) =>
         const recovery =
           opts.dryRun || opts.rollback || status.rolledBack
             ? undefined
-            : yield* recover(paths, report).pipe(Effect.exit);
+            : yield* recover(host, paths, report).pipe(Effect.exit);
         const recoveryError =
           recovery?._tag === "Failure" ? `\nRecovery failed: ${Cause.pretty(recovery.cause)}` : "";
         yield* report(status.phase === "conflicts" ? "conflicts" : "failed", {

@@ -22,10 +22,13 @@ it("resolves the previous R3 copy through GT in every supported locale", async (
   expect(Object.keys(previousCopy)).toEqual(SUPPORTED_LOCALES);
   initializeI18n(() => {});
   try {
-    for (const [locale, expected] of Object.entries(previousCopy)) {
-      const translations = await getTranslationsSnapshot(locale);
+    // Loading the catalogs one at a time outlasts the test timeout on a busy machine.
+    const snapshots = await Promise.all(
+      SUPPORTED_LOCALES.map((locale) => getTranslationsSnapshot(locale)),
+    );
+    for (const [index, [locale, expected]] of Object.entries(previousCopy).entries()) {
       if (locale !== DEFAULT_LOCALE) {
-        expect(translations[locale]?.["4bcfa3b976a421cf"]).toBeDefined();
+        expect(snapshots[index]?.[locale]?.["4bcfa3b976a421cf"]).toBeDefined();
       }
       setActiveLocale(locale);
       expect([

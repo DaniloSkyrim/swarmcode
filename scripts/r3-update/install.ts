@@ -6,7 +6,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
-  command,
   failure,
   guardPath,
   requestDrain,
@@ -16,15 +15,11 @@ import {
   backupDatabase,
   type UpdatePaths,
 } from "./io.ts";
+import type { UpdateHost } from "./host.ts";
 import {
-  appCount,
-  backendHealth,
-  inspectBundle,
   legacyIdle,
   migrationLedger,
-  openApp,
   schemaFingerprint,
-  quitApp,
   readRuntime,
   type Bundle,
 } from "./macos.ts";
@@ -33,20 +28,12 @@ import {
   backupRetention,
   PRE_ROLLBACK_DIR,
   preRollbackRetention,
-  R3_APP,
   R3_DATABASES,
   rollbackDatabases,
+  sameBuild,
 } from "./model.ts";
 import type { Report } from "./prepare.ts";
 
-const stagedApp = "/Applications/.R3 Code.app.new";
-// An ad hoc signed build is a new app to macOS privacy controls, so a Dock-style launch can block
-// the server on a Desktop/Documents access prompt until someone answers it.
-const INSTALLED_HEALTH_CHECK =
-  "verify installed R3 server (if R3 is waiting on a macOS folder-access prompt, allow it, or set up R3_CODESIGN_IDENTITY so permissions survive updates)";
-const previousApp = "/Applications/.R3 Code.app.old";
-const failedApp = "/Applications/.R3 Code.app.failed";
-const backupAppName = "R3 Code.app";
 const smallSettings = ["settings.json", "keybindings.json", "desktop-settings.json"] as const;
 /** Bot memory, playbooks, and connected apps; it belongs with bots.sqlite. */
 const botFilesDir = "bots";
@@ -58,15 +45,18 @@ const Journal = Schema.Struct({
   phase: Schema.Literals(["armed", "swapping", "verified"]),
 });
 const decodeIdle = Schema.decodeUnknownEffect(Schema.Struct({ idle: Schema.Boolean }));
-const copyBundle = (source: string, target: string) => command("/usr/bin/ditto", [source, target]);
 
-const copyBotFiles = Effect.fn("r3Update.copyBotFiles")(function* (from: string, to: string) {
+const copyBotFiles = Effect.fn("r3Update.copyBotFiles")(function* (
+  host: UpdateHost,
+  from: string,
+  to: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const source = path.join(from, botFilesDir);
   if (!(yield* fs.exists(source))) return false;
   yield* checkPath(source);
-  yield* command("/usr/bin/ditto", [source, path.join(to, botFilesDir)]);
+  yield* host.copyTree(source, path.join(to, botFilesDir));
   return true;
 });
 
@@ -100,6 +90,7 @@ const checkLivePaths = Effect.fn("r3Update.checkLivePaths")(function* (paths: Up
 });
 
 export const waitForIdle = Effect.fn("r3Update.waitForIdle")(function* (
+  host: UpdateHost,
   paths: UpdatePaths,
   installed: Bundle,
 ) {
@@ -110,7 +101,7 @@ export const waitForIdle = Effect.fn("r3Update.waitForIdle")(function* (
   const token = yield* Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4());
   yield* Effect.acquireRelease(writeJson(drain, { token, blockOnBoot: false }), () =>
     Effect.gen(function* () {
-      const health = yield* backendHealth(paths.state, installed);
+      const health = yield* host.health(paths.state, installed);
       if (health) yield* requestDrain(`${health.url}/api/r3-update/drain`, token, "DELETE");
       yield* fs.remove(drain, { force: true });
     }).pipe(
@@ -119,24 +110,20 @@ export const waitForIdle = Effect.fn("r3Update.waitForIdle")(function* (
     ),
   );
   const probe = Effect.gen(function* () {
-    const count = yield* appCount(installed.bundle);
+    const count = yield* host.appCount(installed.bundle);
     if (count > 1)
       return yield* failure("wait for R3", "multiple R3 processes at the installed app path");
     if (count === 0) {
       const runtime = yield* readRuntime(paths.state);
-      if (runtime) {
-        const live = yield* command("/bin/ps", ["-p", String(runtime.pid), "-o", "pid="]).pipe(
-          Effect.option,
+      if (runtime && (yield* host.isAlive(runtime.pid))) {
+        return yield* failure(
+          "verify R3 server ownership",
+          "a server still owns this home without the desktop app",
         );
-        if (live._tag === "Some")
-          return yield* failure(
-            "verify R3 server ownership",
-            "a server still owns this home without the desktop app",
-          );
       }
       return { running: false };
     }
-    const health = yield* backendHealth(paths.state, installed);
+    const health = yield* host.health(paths.state, installed);
     if (!health) return undefined;
     const response = yield* requestDrain(`${health.url}/api/r3-update/drain`, token);
     if (response.status === 404 || response.status === 405) {
@@ -173,6 +160,7 @@ export const waitForIdle = Effect.fn("r3Update.waitForIdle")(function* (
 });
 
 const makeBackup = Effect.fn("r3Update.makeBackup")(function* (input: {
+  readonly host: UpdateHost;
   readonly paths: UpdatePaths;
   readonly installed: Bundle;
   readonly next: Bundle;
@@ -181,7 +169,7 @@ const makeBackup = Effect.fn("r3Update.makeBackup")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { paths, installed, next, tag, stateMigrationsChanged } = input;
+  const { host, paths, installed, next, tag, stateMigrationsChanged } = input;
   const timestamp = DateTime.formatIso(yield* DateTime.now).replace(/[-:.]/g, "");
   const name = `${timestamp}-${installed.version}-to-${tag}`;
   if (!backupName.test(name)) return yield* failure("name backup", name);
@@ -192,8 +180,8 @@ const makeBackup = Effect.fn("r3Update.makeBackup")(function* (input: {
     prefix: ".pending-",
   });
   const backupPath = path.join(paths.backups, name);
-  yield* copyBundle(installed.bundle, path.join(partial, backupAppName));
-  yield* inspectBundle(path.join(partial, backupAppName));
+  yield* host.copyApp(installed.bundle, path.join(partial, host.backupApp));
+  yield* host.inspect(path.join(partial, host.backupApp));
   for (const filename of R3_DATABASES) {
     const source = path.join(paths.state, filename);
     yield* backupDatabase(source, path.join(partial, filename));
@@ -209,7 +197,7 @@ const makeBackup = Effect.fn("r3Update.makeBackup")(function* (input: {
       settings.push(name);
     }
   }
-  const botFiles = yield* copyBotFiles(paths.state, partial);
+  const botFiles = yield* copyBotFiles(host, paths.state, partial);
   const manifest = {
     targetTag: tag,
     fromVersion: installed.version,
@@ -233,6 +221,7 @@ const makeBackup = Effect.fn("r3Update.makeBackup")(function* (input: {
 });
 
 const readBackup = Effect.fn("r3Update.readBackup")(function* (
+  host: UpdateHost,
   paths: UpdatePaths,
   selected?: string,
 ) {
@@ -272,7 +261,7 @@ const readBackup = Effect.fn("r3Update.readBackup")(function* (
     ...(manifest.botFiles ? [botFilesDir] : []),
   ])
     yield* checkPath(path.join(directory, name));
-  const old = yield* inspectBundle(path.join(directory, backupAppName));
+  const old = yield* host.inspect(path.join(directory, host.backupApp));
   if (old.version !== manifest.fromVersion)
     return yield* failure("verify R3 backup version", directory);
   return { directory, manifest, old };
@@ -283,7 +272,10 @@ const readBackup = Effect.fn("r3Update.readBackup")(function* (
  * rollback can never be the step that loses data. Kept under `<backups>/pre-rollback/<time>/`,
  * outside the update backups' naming, and pruned to the newest three.
  */
-const snapshotLive = Effect.fn("r3Update.snapshotLive")(function* (paths: UpdatePaths) {
+const snapshotLive = Effect.fn("r3Update.snapshotLive")(function* (
+  host: UpdateHost,
+  paths: UpdatePaths,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.join(paths.backups, PRE_ROLLBACK_DIR);
@@ -304,7 +296,7 @@ const snapshotLive = Effect.fn("r3Update.snapshotLive")(function* (paths: Update
       yield* fs.copyFile(source, path.join(partial, name));
     }
   }
-  yield* copyBotFiles(paths.state, partial);
+  yield* copyBotFiles(host, paths.state, partial);
   const snapshot = path.join(root, timestamp);
   yield* fs.rename(partial, snapshot);
   yield* sync(root);
@@ -339,6 +331,7 @@ const restoreFile = Effect.fn("r3Update.restoreFile")(function* (
 });
 
 const restoreBotFiles = Effect.fn("r3Update.restoreBotFiles")(function* (
+  host: UpdateHost,
   backup: string,
   state: string,
 ) {
@@ -346,7 +339,7 @@ const restoreBotFiles = Effect.fn("r3Update.restoreBotFiles")(function* (
   const path = yield* Path.Path;
   const live = path.join(state, botFilesDir);
   const staging = yield* fs.makeTempDirectoryScoped({ directory: state, prefix: ".r3-restore-" });
-  yield* command("/usr/bin/ditto", [path.join(backup, botFilesDir), path.join(staging, "new")]);
+  yield* host.copyTree(path.join(backup, botFilesDir), path.join(staging, "new"));
   if (yield* fs.exists(live)) {
     yield* checkPath(live);
     yield* fs.rename(live, path.join(staging, "old"));
@@ -355,31 +348,32 @@ const restoreBotFiles = Effect.fn("r3Update.restoreBotFiles")(function* (
   yield* sync(state);
 });
 
-const cleanSwapFiles = (fs: FileSystem.FileSystem) =>
+const cleanSwapFiles = (fs: FileSystem.FileSystem, host: UpdateHost) =>
   Effect.forEach(
-    [stagedApp, previousApp, failedApp],
+    [host.staged, host.previous, host.failed],
     (file) => fs.remove(file, { recursive: true, force: true }),
     { discard: true },
   );
 
 export const restore = Effect.fn("r3Update.restore")(function* (input: {
+  readonly host: UpdateHost;
   readonly paths: UpdatePaths;
   readonly report: Report;
   readonly backupPath?: string | undefined;
   readonly automatic: boolean;
 }) {
-  const { paths, report, automatic } = input;
+  const { host, paths, report, automatic } = input;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { directory, manifest, old } = yield* readBackup(paths, input.backupPath);
+  const { directory, manifest, old } = yield* readBackup(host, paths, input.backupPath);
   yield* report("restoring", { backupPath: directory, targetTag: manifest.targetTag });
   yield* checkLivePaths(paths);
-  const current = (yield* fs.exists(R3_APP)) ? yield* inspectBundle(R3_APP) : undefined;
+  const current = (yield* fs.exists(host.app)) ? yield* host.inspect(host.app) : undefined;
   if (
     !automatic &&
     current &&
-    current.commit === old.commit &&
-    (yield* backendHealth(paths.state, current))
+    sameBuild(current, old) &&
+    (yield* host.health(paths.state, current))
   ) {
     yield* report("complete", { rolledBack: true });
     return;
@@ -390,7 +384,7 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
       `installed ${current.version}, backup is for ${manifest.toVersion}`,
     );
   }
-  const drain = !automatic && current ? yield* waitForIdle(paths, current) : undefined;
+  const drain = !automatic && current ? yield* waitForIdle(host, paths, current) : undefined;
   const walChanged = yield* Effect.gen(function* () {
     const backup = yield* migrationLedger(path.join(directory, "statev2.sqlite"));
     const live = yield* migrationLedger(path.join(paths.state, "statev2.sqlite"));
@@ -409,9 +403,9 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
     migrationLedgerChanged: walChanged,
     botsSchemaChanged,
   });
-  yield* fs.remove(stagedApp, { recursive: true, force: true });
-  yield* copyBundle(old.bundle, stagedApp);
-  yield* inspectBundle(stagedApp);
+  yield* fs.remove(host.staged, { recursive: true, force: true });
+  yield* host.copyApp(old.bundle, host.staged);
+  yield* host.inspect(host.staged);
   if (!automatic)
     yield* writeJson(paths.journal, {
       backupPath: directory,
@@ -421,17 +415,17 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
     } satisfies typeof Journal.Type);
   if (drain && !(yield* drain.recheck))
     return yield* failure("recheck before R3 restore", "new work was admitted");
-  yield* quitApp(R3_APP, paths.state);
+  yield* host.quit(host.app, paths.state);
   // Snapshot after quitting so the copy holds the final live state. A failed install may have
   // left a database unreadable; that must not block its automatic rollback.
-  const snapshot = yield* Effect.scoped(snapshotLive(paths)).pipe(
+  const snapshot = yield* Effect.scoped(snapshotLive(host, paths)).pipe(
     automatic ? Effect.option : Effect.map(Option.some),
   );
   if (Option.isSome(snapshot))
     yield* Effect.logInfo("saved live R3 data before rollback", { snapshot: snapshot.value });
-  if (yield* fs.exists(R3_APP)) {
-    yield* fs.remove(failedApp, { recursive: true, force: true });
-    yield* fs.rename(R3_APP, failedApp);
+  if (yield* fs.exists(host.app)) {
+    yield* fs.remove(host.failed, { recursive: true, force: true });
+    yield* fs.rename(host.app, host.failed);
   }
   if (databases.state)
     yield* restoreFile(
@@ -446,21 +440,17 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
       true,
     );
   if (databases.bots && manifest.botFiles)
-    yield* Effect.scoped(restoreBotFiles(directory, paths.state));
+    yield* Effect.scoped(restoreBotFiles(host, directory, paths.state));
   // An automatic rollback undoes a failed install, so the backup's settings are the user's own. A
   // manual one may come days later; keep the settings changed since (the snapshot has them too).
   if (automatic)
     for (const name of manifest.settings)
       yield* restoreFile(path.join(directory, name), path.join(paths.state, name), false);
-  yield* fs.rename(stagedApp, R3_APP);
+  yield* fs.rename(host.staged, host.app);
   yield* fs.remove(path.join(paths.state, "update-drain.json"), { force: true });
-  yield* openApp(R3_APP, paths.base);
+  yield* host.open(host.app, paths.base);
   yield* waitFor(
-    backendHealth(paths.state, {
-      ...old,
-      bundle: R3_APP,
-      executable: path.join(R3_APP, "Contents", "MacOS", path.basename(old.executable)),
-    }),
+    host.health(paths.state, host.installed(old, path)),
     "120 seconds",
     "verify restored R3 server",
   );
@@ -470,12 +460,13 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
     mode: "rollback",
     phase: "verified",
   } satisfies typeof Journal.Type);
-  yield* cleanSwapFiles(fs);
+  yield* cleanSwapFiles(fs, host);
   yield* fs.remove(paths.journal);
   if (!automatic) yield* report("complete", { rolledBack: true });
 });
 
 export const recover = Effect.fn("r3Update.recover")(function* (
+  host: UpdateHost,
   paths: UpdatePaths,
   report: Report,
 ) {
@@ -484,23 +475,25 @@ export const recover = Effect.fn("r3Update.recover")(function* (
   const journal = yield* readJson(Journal, paths.journal);
   if (!journal) return false;
   if (journal.phase === "verified") {
-    yield* cleanSwapFiles(fs);
+    yield* cleanSwapFiles(fs, host);
     yield* fs.remove(paths.journal);
     return false;
   }
   if (journal.phase === "armed") {
     yield* fs.remove(path.join(paths.state, "update-drain.json"), { force: true });
-    if (journal.wasRunning && (yield* appCount(R3_APP)) === 0) yield* openApp(R3_APP, paths.base);
-    yield* cleanSwapFiles(fs);
+    if (journal.wasRunning && (yield* host.appCount(host.app)) === 0)
+      yield* host.open(host.app, paths.base);
+    yield* cleanSwapFiles(fs, host);
     yield* fs.remove(paths.journal);
     return false;
   }
-  yield* restore({ paths, report, backupPath: journal.backupPath, automatic: true });
+  yield* restore({ host, paths, report, backupPath: journal.backupPath, automatic: true });
   yield* report("failed", { rolledBack: true, error: "Recovered an interrupted R3 update." });
   return true;
 });
 
 export const install = Effect.fn("r3Update.install")(function* (input: {
+  readonly host: UpdateHost;
   readonly paths: UpdatePaths;
   readonly current: Bundle;
   readonly next: Bundle;
@@ -508,10 +501,10 @@ export const install = Effect.fn("r3Update.install")(function* (input: {
   readonly stateMigrationsChanged: boolean;
   readonly report: Report;
 }) {
-  const { paths, current, next, tag, report } = input;
+  const { host, paths, current, next, tag, report } = input;
   const fs = yield* FileSystem.FileSystem;
   yield* checkLivePaths(paths);
-  for (const file of [stagedApp, previousApp, failedApp]) {
+  for (const file of [host.staged, host.previous, host.failed]) {
     if (yield* fs.exists(file)) return yield* failure("inspect prior installation files", file);
   }
   yield* Effect.scoped(
@@ -519,20 +512,21 @@ export const install = Effect.fn("r3Update.install")(function* (input: {
       yield* Effect.addFinalizer(() =>
         fs.exists(paths.journal).pipe(
           Effect.flatMap((exists) =>
-            exists ? Effect.void : fs.remove(stagedApp, { recursive: true, force: true }),
+            exists ? Effect.void : fs.remove(host.staged, { recursive: true, force: true }),
           ),
           Effect.ignore({ log: true }),
         ),
       );
-      yield* copyBundle(next.bundle, stagedApp);
-      const staged = yield* inspectBundle(stagedApp);
-      yield* command("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp]);
-      if (staged.commit !== next.commit)
-        return yield* failure("verify staged build", staged.commit);
+      yield* host.copyApp(next.bundle, host.staged);
+      const staged = yield* host.inspect(host.staged);
+      yield* host.verifyStaged(host.staged);
+      if (!sameBuild(staged, next))
+        return yield* failure("verify staged build", `${staged.version} ${staged.commit}`);
       yield* report("waiting-for-idle");
-      const idle = yield* waitForIdle(paths, current);
+      const idle = yield* waitForIdle(host, paths, current);
       yield* report("backing-up");
       const backupPath = yield* makeBackup({
+        host,
         paths,
         installed: current,
         next,
@@ -552,24 +546,25 @@ export const install = Effect.fn("r3Update.install")(function* (input: {
       yield* writeJson(paths.journal, journal);
       yield* report("quitting", { backupPath });
       yield* idle.armBoot;
-      yield* quitApp(R3_APP, paths.state);
+      yield* host.quit(host.app, paths.state);
       yield* report("swapping");
       yield* writeJson(paths.journal, { ...journal, phase: "swapping" });
-      yield* fs.rename(R3_APP, previousApp);
-      yield* fs.rename(stagedApp, R3_APP);
+      yield* fs.rename(host.app, host.previous);
+      yield* fs.rename(host.staged, host.app);
       yield* report("verifying");
-      yield* openApp(R3_APP, paths.base);
-      const installed = yield* inspectBundle(R3_APP);
-      if (installed.commit !== next.commit)
-        return yield* failure("verify installed build", installed.commit);
+      yield* host.open(host.app, paths.base);
+      const installed = yield* host.inspect(host.app);
+      if (!sameBuild(installed, next))
+        return yield* failure("verify installed build", `${installed.version} ${installed.commit}`);
       const health = yield* waitFor(
-        backendHealth(paths.state, installed),
+        host.health(paths.state, installed),
         "120 seconds",
-        INSTALLED_HEALTH_CHECK,
+        host.installedHealthCheck,
       );
       yield* writeJson(paths.journal, { ...journal, phase: "verified" });
       yield* idle.finish(health);
-      yield* cleanSwapFiles(fs);
+      yield* host.afterInstall.pipe(Effect.ignore({ log: true }));
+      yield* cleanSwapFiles(fs, host);
       yield* fs.remove(paths.journal);
     }),
   );

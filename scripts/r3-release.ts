@@ -12,9 +12,15 @@ import { Command, Flag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { formatJson, failure } from "./r3-update/io.ts";
 import { mountDmg, smokeTest } from "./r3-update/macos.ts";
+import { inspectAppImage, smokeTest as smokeTestLinux } from "./r3-update/linux.ts";
 import { readVerifiedArtifacts, verifyReleaseArtifacts } from "./r3-release/artifacts.ts";
 import { checkReleaseRepository, draftRelease, publishRelease } from "./r3-release/github.ts";
-import { planR3Release } from "./r3-release/model.ts";
+import {
+  buildLinuxArtifacts,
+  installLinuxDependencies,
+  verifyLinuxReleaseArtifacts,
+} from "./r3-release/linux.ts";
+import { planR3Release, type R3Platform } from "./r3-release/model.ts";
 import {
   notarizeDmg,
   runSignedBuilder,
@@ -109,8 +115,16 @@ const cli = Command.make(
           );
         }
 
-        if ((yield* HostProcess.Platform) !== "darwin")
-          return yield* failure("build R3 release", "macOS is required");
+        // Each host builds its own platform's set: macOS signs and notarizes, Linux x64 builds
+        // the AppImage. Both sets go on the same draft, and publishing needs both.
+        const hostPlatform = yield* HostProcess.Platform;
+        const platform: R3Platform | undefined =
+          hostPlatform === "darwin"
+            ? "mac"
+            : hostPlatform === "linux" && (yield* HostProcess.Architecture) === "x64"
+              ? "linux"
+              : undefined;
+        if (!platform) return yield* failure("build R3 release", "macOS or Linux x64 is required");
         const root = yield* fs.realPath(yield* path.fromFileUrl(new URL("..", import.meta.url)));
         const buildEnv = withoutGitHubAuth(env);
         const sourceCommit = yield* resolveReleaseSource({
@@ -123,7 +137,9 @@ const cli = Command.make(
         });
         if (options.verify) {
           const directory = yield* fs.realPath(path.resolve(output ?? ""));
-          yield* verifyReleaseArtifacts(directory, plan, sourceCommit);
+          yield* platform === "mac"
+            ? verifyReleaseArtifacts(directory, plan, sourceCommit)
+            : verifyLinuxReleaseArtifacts(directory, plan, sourceCommit);
           return yield* Console.log(
             formatJson({ phase: "verified", tag: plan.tag, sourceCommit, output: directory }),
           );
@@ -146,8 +162,38 @@ const cli = Command.make(
           T3CODE_APP_FLAVOR: "standard",
         };
         yield* Console.log(`Preparing ${plan.tag} from ${sourceCommit} in ${directory}`);
-        yield* Console.log(yield* tool(gateEnv, source, "pnpm", "install", "--frozen-lockfile"));
+        if (platform === "linux") yield* installLinuxDependencies(source);
+        else
+          yield* Console.log(yield* tool(gateEnv, source, "pnpm", "install", "--frozen-lockfile"));
         if (commit) yield* Console.log(yield* tool(gateEnv, source, "pnpm", "run", "bots:compat"));
+        const realHome = yield* HostProcess.HomeDirectory;
+        const smokeLayer = Layer.mergeAll(
+          FetchHttpClient.layer,
+          Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
+        );
+        if (platform === "linux") {
+          yield* Console.log("Building the R3 Code AppImage in the Linux builder");
+          yield* buildLinuxArtifacts({ source, output: directory, version: plan.version });
+          const manifest = yield* verifyLinuxReleaseArtifacts(directory, plan, sourceCommit);
+          yield* Console.log("Smoke testing the R3 Code AppImage");
+          yield* inspectAppImage(path.join(directory, plan.appImage)).pipe(
+            Effect.flatMap((app) => smokeTestLinux(app, realHome)),
+            Effect.provide(smokeLayer),
+          );
+          const url =
+            target === undefined
+              ? undefined
+              : yield* draftRelease({ plan, manifest, output: directory, target, notes, env });
+          return yield* Console.log(
+            formatJson({
+              phase: url === undefined ? "verified" : "draft",
+              tag: plan.tag,
+              sourceCommit,
+              output: directory,
+              url,
+            }),
+          );
+        }
 
         const node = yield* HostProcess.ExecutablePath;
         yield* withAppleSigning(
@@ -189,19 +235,11 @@ const cli = Command.make(
         const manifest = yield* verifyReleaseArtifacts(directory, plan, sourceCommit);
         // Hardened runtime and entitlements only apply to the signed app, so boot that one.
         yield* Console.log("Smoke testing the signed R3 Code app");
-        const realHome = yield* HostProcess.HomeDirectory;
         yield* Effect.scoped(
           mountDmg(path.join(directory, plan.dmg)).pipe(
             Effect.flatMap((bundle) => smokeTest(bundle, realHome)),
           ),
-        ).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              FetchHttpClient.layer,
-              Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
-            ),
-          ),
-        );
+        ).pipe(Effect.provide(smokeLayer));
         const url =
           target === undefined
             ? undefined

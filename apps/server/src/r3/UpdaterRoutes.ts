@@ -7,8 +7,10 @@ import {
   isLiveSubagentShell,
   isR3UpdateBusy,
   launchR3UpdaterArgs,
+  launchR3UpdaterLinuxArgs,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isR3UpdatePlatform } from "@t3tools/shared/r3ReleaseFeed";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -38,7 +40,7 @@ const getContext = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const ip = deriveAuthClientMetadata({ request }).ipAddress;
   const enabled =
-    (yield* HostProcess.Platform) === "darwin" &&
+    isR3UpdatePlatform(yield* HostProcess.Platform) &&
     isR3Desktop(env.T3CODE_APP_FLAVOR) &&
     state.stateDir === path.join(root, "userdata") &&
     (ip === "127.0.0.1" || ip === "::1");
@@ -128,21 +130,44 @@ const launch = Effect.fn("r3Update.launchDetached")(function* (
   const node =
     path.isAbsolute(config.node) && path.isAbsolute(config.repo) ? config.node : undefined;
   if (!node) return false;
+  const home = yield* HostProcess.HomeDirectory;
+  const script = path.join(config.repo, "scripts", "r3-update.ts");
+  // macOS submits a launchd job; Linux starts a transient user unit with this session's display.
+  const [launcher, launchArgs] =
+    (yield* HostProcess.Platform) === "linux"
+      ? [
+          "systemd-run",
+          launchR3UpdaterLinuxArgs({
+            unit: label,
+            log,
+            home,
+            path: config.path,
+            env: yield* HostProcess.Environment,
+            node,
+            script,
+            args,
+          }),
+        ]
+      : [
+          "/bin/launchctl",
+          launchR3UpdaterArgs({
+            label,
+            log,
+            home,
+            path: config.path,
+            ...(config.signingIdentity ? { signingIdentity: config.signingIdentity } : {}),
+            node,
+            script,
+            args,
+          }),
+        ];
+  if (!launchArgs) return false;
   const child = yield* spawner.spawn(
-    ChildProcess.make(
-      "/bin/launchctl",
-      launchR3UpdaterArgs({
-        label,
-        log,
-        home: yield* HostProcess.HomeDirectory,
-        path: config.path,
-        ...(config.signingIdentity ? { signingIdentity: config.signingIdentity } : {}),
-        node,
-        script: path.join(config.repo, "scripts", "r3-update.ts"),
-        args,
-      }),
-      { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-    ),
+    ChildProcess.make(launcher, launchArgs, {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    }),
   );
   return Number(yield* child.exitCode) === 0;
 }, Effect.scoped);

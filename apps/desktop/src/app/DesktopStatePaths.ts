@@ -24,8 +24,15 @@ export function resolveDesktopBaseDir(input: {
   readonly t3Home: Option.Option<string>;
   readonly appFlavor?: DesktopAppFlavor;
 }): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, input.appFlavor === "r3" ? ".r3-code" : ".t3"),
+  const officialHome = input.joinPath(input.homeDirectory, ".t3");
+  // T3 Code exports its T3CODE_HOME to its terminals and agents, so R3 launched from one of them
+  // would inherit T3 Code's data directory. R3 never uses it.
+  const configured = Option.filter(
+    normalizeConfiguredBaseDir(input.t3Home),
+    (dir) => input.appFlavor !== "r3" || dir.replace(/[\\/]+$/, "") !== officialHome,
+  );
+  return Option.getOrElse(configured, () =>
+    input.appFlavor === "r3" ? input.joinPath(input.homeDirectory, ".r3-code") : officialHome,
   );
 }
 

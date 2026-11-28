@@ -6,8 +6,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { command, failure, fetchJson, readJson, run, start, waitFor, withDatabase } from "./io.ts";
+import { command, failure, run, start, waitFor, withDatabase } from "./io.ts";
 import { R3_BUNDLE_ID, R3_SCHEME } from "./model.ts";
+import { readRuntime, serverHealth } from "./server.ts";
 
 const BundlePlist = Schema.Struct({
   CFBundleIdentifier: Schema.Literal(R3_BUNDLE_ID),
@@ -102,51 +103,19 @@ export const mountDmg = Effect.fn("r3Update.mountDmg")(function* (dmg: string) {
   return yield* inspectBundle(bundle);
 });
 
-const Runtime = Schema.Struct({
-  pid: Schema.Int,
-  port: Schema.Int,
-  serverVersion: Schema.String,
-  serviceManaged: Schema.optional(Schema.Boolean),
-});
-const Descriptor = Schema.Struct({ serverVersion: Schema.String });
-export const readRuntime = (state: string) =>
-  Effect.flatMap(Path.Path, (path) => readJson(Runtime, path.join(state, "server-runtime.json")));
+export { readRuntime };
 
-export const backendHealth = Effect.fn("r3Update.backendHealth")(function* (
-  state: string,
-  bundle: Bundle,
-) {
-  const runtime = yield* readRuntime(state);
-  if (
-    !runtime ||
-    runtime.serviceManaged ||
-    runtime.port < 1 ||
-    runtime.port > 65535 ||
-    runtime.pid < 1 ||
-    runtime.serverVersion !== bundle.version
-  )
-    return undefined;
-  const executable = yield* run("/bin/ps", ["-ww", "-p", String(runtime.pid), "-o", "comm="]);
-  if (executable.code !== 0) return undefined;
-  if (executable.stdout.trim() !== bundle.executable) {
-    const files = yield* run("/usr/sbin/lsof", [
-      "-a",
-      "-p",
-      String(runtime.pid),
-      "-d",
-      "txt",
-      "-Fn",
-    ]);
-    if (files.code !== 0 || !files.stdout.split("\n").includes(`n${bundle.executable}`))
-      return undefined;
-  }
-  const url = `http://127.0.0.1:${runtime.port}`;
-  const descriptor = yield* fetchJson(`${url}/.well-known/t3/environment`).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Descriptor)),
-    Effect.orElseSucceed(() => undefined),
-  );
-  return descriptor?.serverVersion === bundle.version ? { ...runtime, url } : undefined;
-});
+const ownsServer = (bundle: Bundle) =>
+  Effect.fn("r3Update.macOwnsServer")(function* (pid: number) {
+    const executable = yield* run("/bin/ps", ["-ww", "-p", String(pid), "-o", "comm="]);
+    if (executable.code !== 0) return false;
+    if (executable.stdout.trim() === bundle.executable) return true;
+    const files = yield* run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"]);
+    return files.code === 0 && files.stdout.split("\n").includes(`n${bundle.executable}`);
+  });
+
+export const backendHealth = (state: string, bundle: Bundle) =>
+  serverHealth(state, bundle.version, ownsServer(bundle));
 
 /** Every process descended from `root`, including it: the app's helpers and its server. */
 export const descendantPids = (table: string, root: number) => {

@@ -26,6 +26,7 @@ import {
 } from "./io.ts";
 import { planR3Release } from "../r3-release/model.ts";
 import { migrationIds, planBuild, R3_DIST_DIR } from "./model.ts";
+import { buildLinuxArtifacts, installLinuxDependencies } from "../r3-release/linux.ts";
 import type { Bundle } from "./macos.ts";
 
 const tagPrefix = "refs/r3-update/upstream/tags/";
@@ -144,7 +145,9 @@ export const findRelease = Effect.fn("r3Update.findRelease")(function* (input: {
 
 const Artifact = Schema.Struct({
   head: Schema.String,
-  dmg: Schema.String,
+  /** The built DMG or AppImage; caches written before Linux support name it `dmg`. */
+  artifact: Schema.optional(Schema.String),
+  dmg: Schema.optional(Schema.String),
   signingIdentity: Schema.optional(Schema.String),
 });
 
@@ -157,6 +160,7 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
   readonly skipBuild: string | undefined;
   readonly signingIdentity?: string | undefined;
   readonly forRelease?: boolean;
+  readonly platform?: "mac" | "linux";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -259,17 +263,21 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
     )) !== "";
   const artifactPath = path.join(input.paths.worktrees, `${release.tag}.artifact.json`);
   yield* guardPath(artifactPath);
-  const artifact = yield* readJson(Artifact, artifactPath);
-  const cachedDmg =
-    artifact?.head === head &&
-    artifact.signingIdentity === input.signingIdentity &&
-    (yield* fs.exists(artifact.dmg))
-      ? artifact.dmg
+  const platform = input.platform ?? "mac";
+  const extension = platform === "mac" ? ".dmg" : ".AppImage";
+  const cache = yield* readJson(Artifact, artifactPath);
+  const cachedFile = cache?.artifact ?? cache?.dmg;
+  const cached =
+    cache?.head === head &&
+    cache.signingIdentity === input.signingIdentity &&
+    cachedFile?.endsWith(extension) &&
+    (yield* fs.exists(cachedFile))
+      ? cachedFile
       : undefined;
-  let dmg = input.skipBuild ?? cachedDmg;
+  let artifact = input.skipBuild ?? cached;
   const plan = planBuild({
     skipBuild: input.skipBuild !== undefined,
-    ready: cachedDmg !== undefined,
+    ready: cached !== undefined,
   });
   const gateHome =
     plan[0] === "dependencies"
@@ -278,9 +286,15 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
   const gateEnv = gateHome ? { T3CODE_HOME: gateHome, T3CODE_APP_FLAVOR: "standard" } : {};
   if (plan[0] === "dependencies") {
     yield* report("dependencies", { sourceCommit: head });
-    yield* Console.log(
-      yield* command(input.pnpm, ["install", "--frozen-lockfile"], { cwd: worktree, env: gateEnv }),
-    );
+    // On Linux the builder container installs them, so native modules match its older glibc.
+    if (platform === "linux") yield* installLinuxDependencies(worktree);
+    else
+      yield* Console.log(
+        yield* command(input.pnpm, ["install", "--frozen-lockfile"], {
+          cwd: worktree,
+          env: gateEnv,
+        }),
+      );
     yield* report("compatibility");
     yield* Console.log(
       yield* command(input.pnpm, ["run", "bots:compat"], { cwd: worktree, env: gateEnv }),
@@ -291,44 +305,49 @@ export const prepare = Effect.fn("r3Update.prepare")(function* (input: {
     const output = R3_DIST_DIR;
     yield* fs.makeDirectory(output, { recursive: true, mode: 0o700 });
     const out = yield* fs.makeTempDirectory({ directory: output, prefix: `${release.tag}-` });
-    yield* Console.log(
-      yield* command(
-        input.pnpm,
-        [
-          "run",
-          "dist:desktop:artifact",
-          "--platform",
-          "mac",
-          "--target",
-          "dmg",
-          "--flavor",
-          "r3",
-          "--build-version",
-          release.tag.slice(1),
-        ],
-        {
-          cwd: worktree,
-          env: {
-            ...gateEnv,
-            T3CODE_DESKTOP_OUTPUT_DIR: out,
-            T3CODE_DESKTOP_SKIP_BUILD: "false",
-            R3_CODESIGN_IDENTITY: input.signingIdentity ?? "",
-            T3CODE_DESKTOP_PUBLISH: undefined,
+    if (platform === "linux") {
+      yield* buildLinuxArtifacts({ source: worktree, output: out, version: release.tag.slice(1) });
+    } else {
+      yield* Console.log(
+        yield* command(
+          input.pnpm,
+          [
+            "run",
+            "dist:desktop:artifact",
+            "--platform",
+            "mac",
+            "--target",
+            "dmg",
+            "--flavor",
+            "r3",
+            "--build-version",
+            release.tag.slice(1),
+          ],
+          {
+            cwd: worktree,
+            env: {
+              ...gateEnv,
+              T3CODE_DESKTOP_OUTPUT_DIR: out,
+              T3CODE_DESKTOP_SKIP_BUILD: "false",
+              R3_CODESIGN_IDENTITY: input.signingIdentity ?? "",
+              T3CODE_DESKTOP_PUBLISH: undefined,
+            },
           },
-        },
-      ),
-    );
-    const dmgs = (yield* fs.readDirectory(out)).filter((name) => name.endsWith(".dmg"));
-    if (dmgs.length !== 1 || dmgs[0] === undefined) return yield* failure("find built R3 DMG", out);
-    dmg = path.join(out, dmgs[0]);
+        ),
+      );
+    }
+    const built = (yield* fs.readDirectory(out)).filter((name) => name.endsWith(extension));
+    if (built.length !== 1 || built[0] === undefined)
+      return yield* failure("find built R3 app", out);
+    artifact = path.join(out, built[0]);
     if (yield* gitStatus(worktree))
       return yield* failure("build left changes in sync worktree", worktree);
   }
-  if (!dmg) return yield* failure("resolve R3 DMG", "missing artifact");
+  if (!artifact) return yield* failure("resolve R3 build", "missing artifact");
   return {
     worktree,
     head,
-    dmg,
+    artifact,
     changedMigrations,
     artifactPath,
     cache: input.skipBuild === undefined,
@@ -357,7 +376,7 @@ export const rememberArtifact = (prepared: Effect.Success<ReturnType<typeof prep
   prepared.cache
     ? writeJson(prepared.artifactPath, {
         head: prepared.head,
-        dmg: prepared.dmg,
+        artifact: prepared.artifact,
         signingIdentity: prepared.signingIdentity,
       })
     : Effect.void;

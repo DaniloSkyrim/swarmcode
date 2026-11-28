@@ -44,7 +44,7 @@ import {
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
 import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { readR3ReleaseFeed } from "@t3tools/shared/r3ReleaseFeed";
+import { isR3UpdatePlatform, readR3ReleaseFeed } from "@t3tools/shared/r3ReleaseFeed";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -461,7 +461,7 @@ export const make = Effect.gen(function* () {
   const readPackagedFeed = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
     Effect.flatMap((raw) =>
       isR3
-        ? environment.platform === "darwin"
+        ? isR3UpdatePlatform(environment.platform)
           ? readR3ReleaseFeed(raw)
           : Effect.succeed(false)
         : parseAppUpdateYml(raw).pipe(Effect.map(Option.isSome)),

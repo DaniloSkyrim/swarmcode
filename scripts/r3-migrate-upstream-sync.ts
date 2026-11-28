@@ -3,7 +3,6 @@
 import * as NodeSqlite from "node:sqlite";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -12,17 +11,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
-import { appCount, readRuntime } from "./r3-update/macos.ts";
-import {
-  failure,
-  formatJson,
-  guardPath,
-  holdLock,
-  readText,
-  run,
-  updatePaths,
-} from "./r3-update/io.ts";
-import { R3_APP } from "./r3-update/model.ts";
+import { updateHost } from "./r3-update/host.ts";
+import { readRuntime } from "./r3-update/server.ts";
+import { failure, formatJson, guardPath, holdLock, readText, updatePaths } from "./r3-update/io.ts";
 import {
   isLegacyUpstreamSyncMemory,
   legacyUpstreamSyncPlaybooks,
@@ -155,8 +146,7 @@ const migration = Command.make(
       Effect.gen(function* () {
         if (!apply)
           return yield* failure("migrate upstream-sync", "pass --apply while R3 Code is closed");
-        if ((yield* HostProcess.Platform) !== "darwin")
-          return yield* failure("migrate upstream-sync", "macOS is required");
+        const host = yield* updateHost;
         const path = yield* Path.Path;
         const fs = yield* FileSystem.FileSystem;
         const paths = yield* updatePaths;
@@ -164,16 +154,13 @@ const migration = Command.make(
           return yield* failure("verify R3 state path", paths.state);
         yield* guardPath(paths.lock);
         yield* holdLock(paths.lock);
-        if ((yield* appCount(R3_APP)) !== 0)
+        if ((yield* host.appCount(host.app)) !== 0)
           return yield* failure(
             "migrate upstream-sync",
             "quit R3 Code before applying the migration",
           );
         const runtime = yield* readRuntime(paths.state);
-        if (
-          runtime &&
-          (yield* run("/bin/ps", ["-p", String(runtime.pid), "-o", "pid="])).code === 0
-        ) {
+        if (runtime && (yield* host.isAlive(runtime.pid))) {
           return yield* failure("migrate upstream-sync", "the R3 server is still running");
         }
         const botDb = path.join(paths.state, "bots.sqlite");
