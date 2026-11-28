@@ -294,28 +294,39 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
           })
           .pipe(Effect.mapError(handoffFailure));
         const text = handoffPrompt(fromBot, input.prompt, input.summary);
+        const commandId = yield* newCommandId();
+        const targetMessageId = MessageId.make(commandId);
+        const liveMain =
+          targetBot.mainThreadId === null
+            ? null
+            : yield* threads
+                .getThreadShell(targetBot.mainThreadId)
+                .pipe(Effect.mapError(unavailable));
+        const mainShell =
+          liveMain !== null && liveMain.deletedAt === null && liveMain.archivedAt === null
+            ? liveMain
+            : null;
+        const targetThreadId = mainShell?.id ?? ThreadId.make(commandId);
+        // Recorded before delivery, with the message it sends, so a fast reply is never missed.
+        const started = yield* handoffs
+          .start(handoff.id, targetThreadId, { targetMessageId })
+          .pipe(Effect.mapError(handoffFailure));
         const deliver = Effect.gen(function* () {
-          if (targetBot.mainThreadId !== null) {
-            const targetShell = yield* threads
-              .getThreadShell(targetBot.mainThreadId)
-              .pipe(Effect.mapError(unavailable));
-            if (targetShell !== null && targetShell.deletedAt === null) {
-              const commandId = yield* newCommandId();
-              yield* ThreadMessageIntake.sendToThread({
-                projectId: targetShell.projectId,
-                commandId,
-                threadId: targetShell.id,
-                messageId: MessageId.make(commandId),
-                ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
-                text,
-                attachments: [],
-                // A handoff waits for the target's current turn instead of steering it.
-                mode: "queue",
-                createdBy: "agent",
-                creationSource: "mcp",
-              }).pipe(Effect.mapError(launchFailure));
-              return targetShell.id;
-            }
+          if (mainShell !== null) {
+            yield* ThreadMessageIntake.sendToThread({
+              projectId: mainShell.projectId,
+              commandId,
+              threadId: mainShell.id,
+              messageId: targetMessageId,
+              ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
+              text,
+              attachments: [],
+              // A handoff waits for the target's current turn instead of steering it.
+              mode: "queue",
+              createdBy: "agent",
+              creationSource: "mcp",
+            }).pipe(Effect.mapError(launchFailure));
+            return;
           }
           const projectId = targetBot.assignedProjectIds[0] ?? sourceShell.projectId;
           const modelSelection = (yield* BotFactory.botModel(
@@ -327,11 +338,9 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             targetBot.defaultRuntimeMode === null
               ? runtimeMode
               : yield* resolveRuntimeMode(runtimeMode, targetBot.defaultRuntimeMode);
-          const commandId = yield* newCommandId();
-          const threadId = ThreadId.make(commandId);
           yield* ThreadMessageIntake.launchThread({
             commandId,
-            threadId,
+            threadId: targetThreadId,
             projectId,
             title: botTitle(undefined, input.prompt),
             modelSelection,
@@ -340,7 +349,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             managedByBotId: targetBot.id,
             workspaceStrategy: { type: "root" },
             initialMessage: {
-              messageId: MessageId.make(commandId),
+              messageId: targetMessageId,
               ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
               text,
               attachments: [],
@@ -349,14 +358,8 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             creationSource: "mcp",
             ...(linkOrigin === undefined ? {} : { linkOrigin }),
           }).pipe(Effect.mapError(launchFailure));
-          return threadId;
         });
-        const targetThreadId = yield* deliver.pipe(
-          Effect.tapError(() => handoffs.cancel(handoff.id).pipe(Effect.ignore)),
-        );
-        const started = yield* handoffs
-          .start(handoff.id, targetThreadId)
-          .pipe(Effect.mapError(handoffFailure));
+        yield* deliver.pipe(Effect.tapError(() => handoffs.cancel(handoff.id).pipe(Effect.ignore)));
         return {
           handoffId: handoff.id,
           targetBotId: targetBot.id,

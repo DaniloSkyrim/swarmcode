@@ -5,6 +5,7 @@ import {
   type ServerSettings,
   type ServerSettingsError,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -94,7 +95,7 @@ export interface BotConnectedAppSetupRecipe {
   readonly docsUrl?: string;
 }
 
-const CONNECTED_APP_CATALOG = [
+const builtInCatalog = (appName: string): ReadonlyArray<BotConnectedAppCatalogItem> => [
   {
     id: "gmail",
     name: "Gmail",
@@ -124,8 +125,7 @@ const CONNECTED_APP_CATALOG = [
     description: "Read and triage repositories, issues, and pull requests.",
     icon: "github",
     authKind: "builtin",
-    setupHint:
-      "Uses T3 Code's GitHub source-control connection, GH_TOKEN, or GITHUB_MCP_URL for a dedicated MCP server.",
+    setupHint: `Uses ${appName}'s GitHub source-control connection, GH_TOKEN, or GITHUB_MCP_URL for a dedicated MCP server.`,
     defaultScope: "read",
   },
   {
@@ -146,8 +146,7 @@ const CONNECTED_APP_CATALOG = [
     description: "Read and triage Linear issues, cycles, and teams.",
     icon: "square-kanban",
     authKind: "builtin",
-    setupHint:
-      "Uses T3 Code's Linear issue-tracker connection or LINEAR_MCP_URL for a dedicated MCP server.",
+    setupHint: `Uses ${appName}'s Linear issue-tracker connection or LINEAR_MCP_URL for a dedicated MCP server.`,
     defaultScope: "read",
   },
   {
@@ -172,7 +171,7 @@ const CONNECTED_APP_CATALOG = [
       "Add the Composio Connect MCP endpoint and keep its API key in the server environment.",
     defaultScope: "read",
   },
-] as const satisfies ReadonlyArray<BotConnectedAppCatalogItem>;
+];
 
 const COMPOSIO_CONNECT_MCP_URL = "https://connect.composio.dev/mcp";
 const COMPOSIO_CONNECT_DOCS_URL = "https://docs.composio.dev/docs/composio-connect";
@@ -189,8 +188,13 @@ const CONNECTED_APP_ENV_VARS: Readonly<Record<string, ReadonlyArray<string>>> = 
 
 const MCP_CONTAINER_KEYS = ["mcpApps", "mcp_apps", "mcpServers", "mcp_servers", "mcp"] as const;
 const INTERNAL_MCP_IDS = new Set(["t3", "t3code", "t3_code"]);
-const BUILT_IN_APP_IDS = new Set<string>(CONNECTED_APP_CATALOG.map((app) => app.id));
+const BUILT_IN_APP_IDS = new Set<string>(Object.keys(CONNECTED_APP_ENV_VARS));
 const COMPOSIO_BACKED_APP_IDS = new Set(["gmail", "slack", "notion", "linear", "google_calendar"]);
+
+const readAppName = Effect.fnUntraced(function* () {
+  const env = yield* HostProcess.Environment;
+  return env["T3CODE_APP_FLAVOR"]?.trim().toLowerCase() === "r3" ? "R3 Code" : "T3 Code";
+});
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -537,16 +541,19 @@ const inferCustomCategory = (id: string): BotConnectedAppCategory => {
   return "custom";
 };
 
-const customCatalogEntry = (app: DiscoveredMcpApp): BotConnectedAppCatalogEntry => ({
+const customCatalogEntry = (
+  app: DiscoveredMcpApp,
+  appName: string,
+): BotConnectedAppCatalogEntry => ({
   id: app.id,
   name: app.name,
   category: inferCustomCategory(app.id),
-  description: app.description ?? "Custom MCP server configured in T3 Code.",
+  description: app.description ?? `Custom MCP server configured in ${appName}.`,
   icon: "plug",
   authKind: "mcp",
   status: app.configured && app.enabled ? "connected" : "needs_config",
   setupHint: app.configured
-    ? `Configured in T3 Code at ${app.sourcePath}; endpoint details stay in MCP settings.`
+    ? `Configured in ${appName} at ${app.sourcePath}; endpoint details stay in MCP settings.`
     : `MCP server metadata at ${app.sourcePath} needs an endpoint or command.`,
   defaultScope: "read",
 });
@@ -584,11 +591,14 @@ const builtInStatus = (
   return environment.composioConfigured ? "available" : "needs_config";
 };
 
-const savedCustomCatalogEntry = (config: PersistedConnectedApp): BotConnectedAppCatalogEntry => ({
+const savedCustomCatalogEntry = (
+  config: PersistedConnectedApp,
+  appName: string,
+): BotConnectedAppCatalogEntry => ({
   id: config.appId,
   name: humanizeAppId(config.appId),
   category: inferCustomCategory(config.appId),
-  description: "Custom MCP server configured in T3 Code.",
+  description: `Custom MCP server configured in ${appName}.`,
   icon: "plug",
   authKind: "mcp",
   status: config.mcpUrl === undefined ? "needs_config" : "connected",
@@ -600,16 +610,17 @@ const buildCatalog = (
   settings: ServerSettings,
   environment: ConnectorEnvironment,
   savedApps: Readonly<Record<string, PersistedConnectedApp>> = {},
+  appName = "T3 Code",
 ) => {
   const discovered = discoverMcpApps(settings);
-  const entries = CONNECTED_APP_CATALOG.map((app): BotConnectedAppCatalogEntry => {
+  const entries = builtInCatalog(appName).map((app): BotConnectedAppCatalogEntry => {
     const entry: BotConnectedAppCatalogEntry = {
       ...app,
       status: builtInStatus(app, environment, settings, discovered, savedApps),
     };
     return {
       ...entry,
-      setup: recipeFor(entry, discovered.get(canonicalConnectedAppId(entry.id))),
+      setup: recipeFor(entry, discovered.get(canonicalConnectedAppId(entry.id)), appName),
     };
   });
   const customEntries = [...discovered.values()]
@@ -617,7 +628,7 @@ const buildCatalog = (
     .sort((left, right) => left.id.localeCompare(right.id))
     .map((app) => {
       const saved = savedApps[app.canonicalId];
-      const entry = customCatalogEntry(app);
+      const entry = customCatalogEntry(app, appName);
       const merged =
         saved?.mcpUrl === undefined
           ? entry
@@ -627,7 +638,7 @@ const buildCatalog = (
               setupHint:
                 "Configured with Quick Connect; credentials stay in the server secret store.",
             };
-      return { ...merged, setup: recipeFor(merged, app) };
+      return { ...merged, setup: recipeFor(merged, app, appName) };
     });
   const discoveredCanonicalIds = new Set(discovered.keys());
   const savedCustomEntries = Object.values(savedApps)
@@ -636,8 +647,8 @@ const buildCatalog = (
     )
     .sort((left, right) => left.appId.localeCompare(right.appId))
     .map((config) => {
-      const entry = savedCustomCatalogEntry(config);
-      return { ...entry, setup: recipeFor(entry, undefined) };
+      const entry = savedCustomCatalogEntry(config, appName);
+      return { ...entry, setup: recipeFor(entry, undefined, appName) };
     });
   return {
     entries: [
@@ -743,14 +754,17 @@ const composioRecipe = (
   docsUrl: COMPOSIO_CONNECT_DOCS_URL,
 });
 
-const githubRecipe = (entry: BotConnectedAppCatalogEntry): BotConnectedAppSetupRecipe => ({
+const githubRecipe = (
+  entry: BotConnectedAppCatalogEntry,
+  appName: string,
+): BotConnectedAppSetupRecipe => ({
   appId: entry.id,
   name: entry.name,
   authKind: entry.authKind,
-  summary: "Use T3 Code's existing GitHub credential flow or a dedicated GitHub MCP server.",
+  summary: `Use ${appName}'s existing GitHub credential flow or a dedicated GitHub MCP server.`,
   steps: [
     "Open Settings → Source control & issues and connect GitHub, or provide GH_TOKEN in the server environment.",
-    "T3 Code keeps the credential in its secret store or secret provider; bot records store only the github app id.",
+    `${appName} keeps the credential in its secret store or secret provider; bot records store only the github app id.`,
     "Grant github to a bot only for the repositories and scope that bot needs.",
   ],
   envVars: [
@@ -772,14 +786,17 @@ const githubRecipe = (entry: BotConnectedAppCatalogEntry): BotConnectedAppSetupR
   settingsPath: "sourceControlHosts.github",
 });
 
-const linearRecipe = (entry: BotConnectedAppCatalogEntry): BotConnectedAppSetupRecipe => ({
+const linearRecipe = (
+  entry: BotConnectedAppCatalogEntry,
+  appName: string,
+): BotConnectedAppSetupRecipe => ({
   appId: entry.id,
   name: entry.name,
   authKind: entry.authKind,
-  summary: "Use T3 Code's existing Linear connection or a dedicated Linear MCP server.",
+  summary: `Use ${appName}'s existing Linear connection or a dedicated Linear MCP server.`,
   steps: [
     "Open Settings → Source control & issues and connect Linear.",
-    "T3 Code vets the credential and stores it in its secret store; bot records store only the linear app id.",
+    `${appName} vets the credential and stores it in its secret store; bot records store only the linear app id.`,
     "Grant linear to a bot only for the team scope that bot needs.",
   ],
   envVars: [
@@ -796,11 +813,12 @@ const linearRecipe = (entry: BotConnectedAppCatalogEntry): BotConnectedAppSetupR
 const customRecipe = (
   entry: BotConnectedAppCatalogEntry,
   discovered: DiscoveredMcpApp | undefined,
+  appName: string,
 ): BotConnectedAppSetupRecipe => ({
   appId: entry.id,
   name: entry.name,
   authKind: entry.authKind,
-  summary: "Use the custom MCP server already configured in T3 Code.",
+  summary: `Use the custom MCP server already configured in ${appName}.`,
   steps: [
     `Review the existing MCP server configuration at ${discovered?.sourcePath ?? "settings.mcpServers"}.`,
     "Keep endpoints and credentials in MCP settings, environment variables, or a configured secret provider; never copy them into bot memory.",
@@ -813,16 +831,17 @@ const customRecipe = (
 const recipeFor = (
   entry: BotConnectedAppCatalogEntry,
   discovered: DiscoveredMcpApp | undefined,
+  appName: string,
 ): BotConnectedAppSetupRecipe => {
-  if (entry.id === "github") return githubRecipe(entry);
-  if (entry.id === "linear") return linearRecipe(entry);
+  if (entry.id === "github") return githubRecipe(entry, appName);
+  if (entry.id === "linear") return linearRecipe(entry, appName);
   if (entry.authKind === "composio") {
     return composioRecipe(
       entry,
       entry.id === "composio" ? undefined : `${entry.id.toUpperCase()}_MCP_URL`,
     );
   }
-  return customRecipe(entry, discovered);
+  return customRecipe(entry, discovered, appName);
 };
 
 export class BotConnectedAppsService extends Context.Service<
@@ -965,11 +984,16 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings;
     const environment = yield* readConnectorEnvironment();
     const connectedApps = yield* readConnectedAppsFile();
-    return buildCatalog(
-      settings,
-      withLinearSecretStatus(environment, yield* linearConfiguredInSecretStore()),
-      connectedApps.apps,
-    );
+    const appName = yield* readAppName();
+    return {
+      ...buildCatalog(
+        settings,
+        withLinearSecretStatus(environment, yield* linearConfiguredInSecretStore()),
+        connectedApps.apps,
+        appName,
+      ),
+      appName,
+    };
   });
 
   const listCatalog: BotConnectedAppsService["Service"]["listCatalog"] = Effect.fn(
@@ -1026,13 +1050,14 @@ const make = Effect.gen(function* () {
   )(function* (appId) {
     const id = canonicalConnectedAppId(appId);
     if (id.length === 0) return null;
-    const { entries, discovered } = yield* catalog();
+    const { entries, discovered, appName } = yield* catalog();
     const entry = entries.find(
       (candidate) => candidate.id === appId.trim() || canonicalConnectedAppId(candidate.id) === id,
     );
     return entry === undefined
       ? null
-      : (entry.setup ?? recipeFor(entry, discovered.get(canonicalConnectedAppId(entry.id))));
+      : (entry.setup ??
+          recipeFor(entry, discovered.get(canonicalConnectedAppId(entry.id)), appName));
   });
 
   const configureApp: BotConnectedAppsService["Service"]["configureApp"] = Effect.fn(
@@ -1072,7 +1097,7 @@ const make = Effect.gen(function* () {
           const apps = { ...file.apps };
           delete apps[appId];
           yield* writeConnectedAppsFile({ version: 1, apps });
-          const { entries } = yield* catalog();
+          const { entries, appName } = yield* catalog();
           const entry = entries.find(
             (candidate) => canonicalConnectedAppId(candidate.id) === appId,
           );
@@ -1084,12 +1109,15 @@ const make = Effect.gen(function* () {
               "The connected app could not be reloaded after disconnecting.",
             );
           }
-          const disconnected = savedCustomCatalogEntry({
-            appId,
-            hasSecret: false,
-            updatedAt: yield* nowIso,
-          });
-          return { ...disconnected, setup: recipeFor(disconnected, undefined) };
+          const disconnected = savedCustomCatalogEntry(
+            {
+              appId,
+              hasSecret: false,
+              updatedAt: yield* nowIso,
+            },
+            appName,
+          );
+          return { ...disconnected, setup: recipeFor(disconnected, undefined, appName) };
         }
 
         const explicitUrl =

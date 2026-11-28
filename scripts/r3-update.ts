@@ -321,7 +321,7 @@ const cli = Command.make("r3-update", options, (opts) =>
   ),
 ).pipe(Command.withDescription("Prepare, install, or restore a local R3 Code desktop build."));
 
-import { compareReleaseTags } from "./sync-upstream.ts";
+import { compareReleaseTags } from "./r3-update/upstream.ts";
 
 if (import.meta.main) {
   Command.run(cli, { version: "1.0.0" }).pipe(

@@ -382,6 +382,18 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
+const layerBotServiceProduction = BotService.layer.pipe(
+  Layer.provideMerge(layerBotStoreProvided),
+  Layer.provideMerge(layerBotMemoryProvided),
+  Layer.provide(layerScheduledTaskProvided),
+);
+const layerBotsProduction = Layer.mergeAll(
+  layerBotServiceProduction,
+  layerBotHandoffServiceProvided,
+  layerBotMemoryUpkeepProvided,
+  BotConnectedAppsService.layer,
+  ConnectedAppMcpClient.layer,
+);
 const layerScratchThreadPromotionProvided = ScratchThreadPromotion.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -473,7 +485,7 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
   BotEventRouter.BotEventRouter.pipe(Effect.flatMap((router) => router.start())),
 ).pipe(
   Layer.provideMerge(BotEventRouter.layer),
-  Layer.provideMerge(layerBotsCore),
+  Layer.provideMerge(layerBotsProduction),
   Layer.provide(
     Layer.mergeAll(layerOrchestratorProvided, ProjectionStore.layer, ProjectStore.layer),
   ),
@@ -487,7 +499,7 @@ export const layerProduction = Layer.mergeAll(
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerScheduledTaskProvided,
-  layerBotsCore,
+  layerBotsProduction,
   layerBotEventRouterStarted,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,

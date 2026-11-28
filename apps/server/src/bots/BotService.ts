@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -33,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "./BotFactoryPolicy.ts";
@@ -220,6 +222,7 @@ export class BotService extends Context.Service<
 const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const memory = yield* BotMemoryService.BotMemoryService;
+  const scheduledTasks = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -592,6 +595,23 @@ const make = Effect.gen(function* () {
     }, writes),
 
     delete: Effect.fn("BotService.delete")(function* (input) {
+      const existing = yield* store
+        .getBot(input.id)
+        .pipe(Effect.mapError(serviceError("bots.get")));
+      if (existing === null) return false;
+      if (Option.isSome(scheduledTasks)) {
+        const links = yield* store
+          .listScheduleBotLinks()
+          .pipe(Effect.mapError(serviceError("bots.listScheduleLinks")));
+        yield* Effect.forEach(
+          links.filter((link) => link.botId === input.id),
+          (link) =>
+            scheduledTasks.value
+              .delete({ id: link.scheduledTaskId })
+              .pipe(Effect.mapError(serviceError("bots.deleteSchedule"))),
+          { discard: true },
+        );
+      }
       const deleted = yield* store
         .deleteBot(input.id)
         .pipe(Effect.mapError(serviceError("bots.delete")));

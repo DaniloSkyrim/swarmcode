@@ -9,6 +9,7 @@ import {
   type BotInboxItem,
   BotInboxItemId,
   ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -22,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BotDatabase from "./BotDatabase.ts";
 import type { BotFactoryCaller } from "./BotFactoryPolicy.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
@@ -638,4 +640,49 @@ it.effect("persists the global bot settings in the bots database", () =>
       assert.deepStrictEqual(yield* service.getSettings, { defaultModelSelection: null });
     }),
   ),
+);
+
+it.effect("deletes linked scheduled tasks and schedule links when deleting a bot", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-delete-schedules-" });
+    const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer));
+    const configLayer = ServerConfig.ServerConfig.layerTest(
+      process.cwd(),
+      path.join(directory, "home"),
+    ).pipe(Layer.provideMerge(platformLayer));
+    const storeLayer = BotStore.layer.pipe(
+      Layer.provide(BotDatabase.layerConfig),
+      Layer.provide(configLayer),
+    );
+    const deletedTaskIds: Array<ScheduledTaskId> = [];
+    const scheduledTaskLayer = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+      delete: (input) => {
+        deletedTaskIds.push(input.id);
+        return Effect.succeed({ id: input.id });
+      },
+    });
+    const serviceLayer = BotService.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer, scheduledTaskLayer)),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const store = yield* BotStore.BotStore;
+      const alpha = yield* service.create({ name: "Alpha" });
+      const beta = yield* service.create({ name: "Beta" });
+      const alphaTask = ScheduledTaskId.make("task:alpha");
+      const betaTask = ScheduledTaskId.make("task:beta");
+      yield* store.setScheduleBotLink(alphaTask, alpha.id);
+      yield* store.setScheduleBotLink(betaTask, beta.id);
+
+      assert.isTrue(yield* service.delete({ id: alpha.id }));
+      assert.deepStrictEqual(deletedTaskIds, [alphaTask]);
+      assert.deepStrictEqual(
+        (yield* store.listScheduleBotLinks()).map((link) => [link.scheduledTaskId, link.botId]),
+        [[betaTask, beta.id]],
+      );
+    }).pipe(Effect.provide(serviceLayer));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );

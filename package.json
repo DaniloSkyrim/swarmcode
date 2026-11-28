@@ -67,7 +67,6 @@
     "r3:release": "node scripts/r3-release.ts",
     "r3:update": "node scripts/r3-update.ts",
     "r3:migrate-upstream-sync": "node scripts/r3-migrate-upstream-sync.ts",
-    "sync:upstream": "node scripts/sync-upstream.ts",
     "sync:repos": "node scripts/sync-reference-repos.ts"
   },
   "devDependencies": {

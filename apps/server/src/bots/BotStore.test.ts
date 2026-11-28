@@ -215,6 +215,18 @@ it.effect("schedule bot links round-trip through the dedicated bots database", (
       );
       yield* store.deleteScheduleBotLink(taskId);
       assert.deepEqual(yield* store.listScheduleBotLinks(), []);
+
+      yield* store.createBot(bot("a"));
+      yield* store.createBot(bot("b"));
+      const aTask = ScheduledTaskId.make("task:bot-a");
+      const bTask = ScheduledTaskId.make("task:bot-b");
+      yield* store.setScheduleBotLink(aTask, botId("a"));
+      yield* store.setScheduleBotLink(bTask, botId("b"));
+      assert.isTrue(yield* store.deleteBot(botId("a")));
+      assert.deepEqual(
+        (yield* store.listScheduleBotLinks()).map((link) => [link.scheduledTaskId, link.botId]),
+        [[bTask, botId("b")]],
+      );
     }),
   ),
 );

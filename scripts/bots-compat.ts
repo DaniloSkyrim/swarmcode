@@ -177,7 +177,7 @@ const protocolVersionCheck = Effect.fn("botsCompat.protocolVersionCheck")(functi
         ? "ORCHESTRATION_PROTOCOL_VERSION is 2."
         : version === undefined
           ? "ORCHESTRATION_PROTOCOL_VERSION was not found in packages/contracts/src/environment.ts."
-          : `ORCHESTRATION_PROTOCOL_VERSION is ${version}; T3 Bots requires 2.`,
+          : `ORCHESTRATION_PROTOCOL_VERSION is ${version}; R3 Bots requires 2.`,
   });
 });
 
@@ -524,7 +524,7 @@ const reportJson = (report: CompatReport) =>
   );
 
 const printHumanReport = Effect.fn("botsCompat.printHumanReport")(function* (report: CompatReport) {
-  yield* Console.log(`T3 Bots compatibility gate (${report.mode})`);
+  yield* Console.log(`R3 Bots compatibility gate (${report.mode})`);
   yield* Console.log(formatCompatCheckTable(report.checks));
   for (const check of report.checks) {
     if (check.status !== "fail" || check.output === undefined || check.output.trim() === "") {
@@ -560,7 +560,7 @@ const command = Command.make(
         });
       }
     }),
-).pipe(Command.withDescription("Verify the T3 Bots compatibility surface."));
+).pipe(Command.withDescription("Verify the R3 Bots compatibility surface."));
 
 if (import.meta.main) {
   Effect.gen(function* () {

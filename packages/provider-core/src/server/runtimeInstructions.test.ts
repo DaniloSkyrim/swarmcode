@@ -22,15 +22,14 @@ describe("buildRuntimeInstructions", () => {
   it("describes the host app using the server's desktop flavor", () => {
     vi.stubEnv("T3CODE_APP_FLAVOR", "r3");
     try {
-      assert.include(
-        buildRuntimeInstructions({ harness: "Codex" }),
-        "running in R3 Code through the Codex harness",
-      );
+      const r3Instructions = buildRuntimeInstructions({ harness: "Codex" });
+      assert.include(r3Instructions, "running in R3 Code through the Codex harness");
+      assert.include(r3Instructions, "in R3 Code's files viewer.");
+      assert.notInclude(r3Instructions, "T3 Code");
       vi.stubEnv("T3CODE_APP_FLAVOR", "standard");
-      assert.include(
-        buildRuntimeInstructions({ harness: "Codex" }),
-        "running in T3 Code through the Codex harness",
-      );
+      const standardInstructions = buildRuntimeInstructions({ harness: "Codex" });
+      assert.include(standardInstructions, "running in T3 Code through the Codex harness");
+      assert.include(standardInstructions, "in T3 Code's files viewer.");
     } finally {
       vi.unstubAllEnvs();
     }

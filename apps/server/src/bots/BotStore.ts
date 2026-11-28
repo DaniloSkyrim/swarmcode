@@ -354,10 +354,15 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
     }),
 
     deleteBot: Effect.fn("BotStore.deleteBot")(function* (id) {
-      const rows = yield* sql`DELETE FROM bots WHERE id = ${id} RETURNING id`.pipe(
-        Effect.mapError(storeError("bots.delete")),
-      );
-      return rows.length > 0;
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM bot_schedule_links WHERE bot_id = ${id}`;
+            const rows = yield* sql`DELETE FROM bots WHERE id = ${id} RETURNING id`;
+            return rows.length > 0;
+          }),
+        )
+        .pipe(Effect.mapError(storeError("bots.delete")));
     }),
 
     upsertInboxItem: Effect.fn("BotStore.upsertInboxItem")(function* (item) {

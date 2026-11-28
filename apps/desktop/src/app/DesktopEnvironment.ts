@@ -10,18 +10,14 @@ import type {
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type * as PlatformError from "effect/PlatformError";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import {
-  migrateR3ServerState,
-  type R3StateMigrationError,
   normalizeDesktopAppFlavor,
   resolveDesktopBaseDir,
   resolveDesktopStateDir,
@@ -200,11 +196,7 @@ function resolveDesktopRuntimeInfo(input: {
 
 const make = Effect.fn("desktop.environment.make")(function* (
   input: MakeDesktopEnvironmentInput,
-): Effect.fn.Return<
-  DesktopEnvironment["Service"],
-  Config.ConfigError | PlatformError.PlatformError | R3StateMigrationError,
-  Path.Path | FileSystem.FileSystem
-> {
+): Effect.fn.Return<DesktopEnvironment["Service"], Config.ConfigError, Path.Path> {
   const path = yield* Path.Path;
   const config = yield* DesktopConfig.DesktopConfig;
   const configuredAppFlavor = config.appFlavor;
@@ -250,14 +242,6 @@ const make = Effect.fn("desktop.environment.make")(function* (
     isDevelopment,
     joinPath: path.join,
     t3Home: config.t3Home,
-  });
-  yield* migrateR3ServerState({
-    appFlavor,
-    baseDir,
-    stateDir,
-    homeDirectory,
-    isDevelopment,
-    joinPath: path.join,
   });
   const linuxApplicationsDir = path.join(
     Option.getOrElse(config.xdgDataHome, () => path.join(homeDirectory, ".local", "share")),
