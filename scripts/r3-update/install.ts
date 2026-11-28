@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -22,6 +23,7 @@ import {
   legacyIdle,
   migrationLedger,
   openApp,
+  schemaFingerprint,
   quitApp,
   readRuntime,
   type Bundle,
@@ -29,6 +31,8 @@ import {
 import {
   BackupManifest,
   backupRetention,
+  PRE_ROLLBACK_DIR,
+  preRollbackRetention,
   R3_APP,
   R3_DATABASES,
   rollbackDatabases,
@@ -252,6 +256,43 @@ const readBackup = Effect.fn("r3Update.readBackup")(function* (
   return { directory, manifest, old };
 });
 
+/**
+ * Copies the live databases and settings aside before a rollback overwrites any of them, so a
+ * rollback can never be the step that loses data. Kept under `<backups>/pre-rollback/<time>/`,
+ * outside the update backups' naming, and pruned to the newest three.
+ */
+const snapshotLive = Effect.fn("r3Update.snapshotLive")(function* (paths: UpdatePaths) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = path.join(paths.backups, PRE_ROLLBACK_DIR);
+  yield* fs.makeDirectory(root, { recursive: true, mode: 0o700 });
+  yield* checkPath(root);
+  const timestamp = DateTime.formatIso(yield* DateTime.now).replace(/[-:.]/g, "");
+  const partial = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".pending-" });
+  for (const filename of R3_DATABASES) {
+    const source = path.join(paths.state, filename);
+    if (!(yield* fs.exists(source))) continue;
+    yield* backupDatabase(source, path.join(partial, filename));
+    yield* sync(path.join(partial, filename));
+  }
+  for (const name of smallSettings) {
+    const source = path.join(paths.state, name);
+    if (yield* fs.exists(source)) {
+      yield* checkPath(source);
+      yield* fs.copyFile(source, path.join(partial, name));
+    }
+  }
+  const snapshot = path.join(root, timestamp);
+  yield* fs.rename(partial, snapshot);
+  yield* sync(root);
+  yield* Effect.forEach(
+    preRollbackRetention(yield* fs.readDirectory(root)),
+    (name) => fs.remove(path.join(root, name), { recursive: true }),
+    { discard: true },
+  ).pipe(Effect.ignore({ log: true }));
+  return snapshot;
+});
+
 const restoreFile = Effect.fn("r3Update.restoreFile")(function* (
   source: string,
   destination: string,
@@ -315,12 +356,18 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
     const live = yield* migrationLedger(path.join(paths.state, "statev2.sqlite"));
     return backup !== live;
   }).pipe(Effect.orElseSucceed(() => true));
+  const botsSchemaChanged = yield* Effect.gen(function* () {
+    const backup = yield* schemaFingerprint(path.join(directory, "bots.sqlite"));
+    const live = yield* schemaFingerprint(path.join(paths.state, "bots.sqlite"));
+    return backup !== live;
+  }).pipe(Effect.orElseSucceed(() => true));
   const databases = rollbackDatabases({
     automatic,
     stateMigrationsChanged:
       manifest.stateMigrationsChanged ||
       (current !== undefined && manifest.toCommit !== current.commit),
     migrationLedgerChanged: walChanged,
+    botsSchemaChanged,
   });
   yield* fs.remove(stagedApp, { recursive: true, force: true });
   yield* copyBundle(old.bundle, stagedApp);
@@ -335,6 +382,13 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
   if (drain && !(yield* drain.recheck))
     return yield* failure("recheck before R3 restore", "new work was admitted");
   yield* quitApp(R3_APP, paths.state);
+  // Snapshot after quitting so the copy holds the final live state. A failed install may have
+  // left a database unreadable; that must not block its automatic rollback.
+  const snapshot = yield* Effect.scoped(snapshotLive(paths)).pipe(
+    automatic ? Effect.option : Effect.map(Option.some),
+  );
+  if (Option.isSome(snapshot))
+    yield* Effect.logInfo("saved live R3 data before rollback", { snapshot: snapshot.value });
   if (yield* fs.exists(R3_APP)) {
     yield* fs.remove(failedApp, { recursive: true, force: true });
     yield* fs.rename(R3_APP, failedApp);

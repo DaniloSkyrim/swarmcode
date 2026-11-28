@@ -4,7 +4,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+/** How long after the installer arms a boot drain the relaunched build still honors it. */
+export const STALE_BOOT_DRAIN_MS = 10 * 60_000;
+
+export const honorsBootDrain = (writtenAt: number | undefined, now: number) =>
+  writtenAt !== undefined && now - writtenAt <= STALE_BOOT_DRAIN_MS;
 
 export const makeUpdateDrain = () => {
   let admitted = 0;
@@ -61,9 +68,20 @@ export const initializeR3UpdateDrain = Effect.fn("r3Update.initializeDrain")(fun
   const home = yield* HostProcess.HomeDirectory;
   if (state !== path.join(home, ".r3-code", "userdata")) return;
   const fs = yield* FileSystem.FileSystem;
-  const record = yield* fs.readFileString(path.join(state, "update-drain.json")).pipe(
+  const file = path.join(state, "update-drain.json");
+  const record = yield* fs.readFileString(file).pipe(
     Effect.flatMap(decodeDrain),
     Effect.catch(() => Effect.undefined),
   );
-  if (record?.blockOnBoot) r3UpdateDrain.close(record.token, yield* Clock.currentTimeMillis);
+  if (!record?.blockOnBoot) return;
+  const now = yield* Clock.currentTimeMillis;
+  // The installer arms this right before quitting and clears it once the new build is healthy.
+  // A record older than that window was left by an installer that died; honoring it would hold
+  // new work on every launch until the next update run.
+  const writtenAt = yield* fs.stat(file).pipe(
+    Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+    Effect.catch(() => Effect.undefined),
+  );
+  if (!honorsBootDrain(writtenAt, now)) return;
+  r3UpdateDrain.close(record.token, now);
 });

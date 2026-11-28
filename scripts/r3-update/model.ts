@@ -25,15 +25,32 @@ export function backupRetention(names: ReadonlyArray<string>, keep = 3) {
     .slice(keep);
 }
 
+/**
+ * A failed install restores both databases. A manual rollback, possibly days later, restores
+ * one only when the older build cannot read it, so data written since survives. Live copies
+ * are snapshotted first either way.
+ */
 export function rollbackDatabases(input: {
   readonly automatic: boolean;
   readonly stateMigrationsChanged: boolean;
   readonly migrationLedgerChanged: boolean;
+  readonly botsSchemaChanged: boolean;
 }) {
   return {
     state: input.automatic || input.stateMigrationsChanged || input.migrationLedgerChanged,
-    bots: true,
+    bots: input.automatic || input.botsSchemaChanged,
   };
+}
+
+export const PRE_ROLLBACK_DIR = "pre-rollback";
+const preRollbackName = /^\d{8}T\d{9}Z$/;
+
+export function preRollbackRetention(names: ReadonlyArray<string>, keep = 3) {
+  return names
+    .filter((name) => preRollbackName.test(name))
+    .sort()
+    .reverse()
+    .slice(keep);
 }
 
 export const migrationIds = (source: string) =>

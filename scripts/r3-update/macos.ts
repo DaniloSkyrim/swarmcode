@@ -298,3 +298,16 @@ export const migrationLedger = (file: string) =>
         .all(),
     ),
   );
+
+/** bots.sqlite has no migration ledger (its tables are created idempotently), so its schema
+ * DDL stands in: an older build reads the live file only when the DDL is unchanged. */
+export const schemaFingerprint = (file: string) =>
+  withDatabase(file, (db) =>
+    JSON.stringify(
+      db
+        .prepare(
+          "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+        )
+        .all(),
+    ),
+  );

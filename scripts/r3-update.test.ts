@@ -25,7 +25,12 @@ import {
   writeJson,
 } from "./r3-update/io.ts";
 import { prepare, type Report } from "./r3-update/prepare.ts";
-import { backupRetention, planBuild, rollbackDatabases } from "./r3-update/model.ts";
+import {
+  backupRetention,
+  planBuild,
+  preRollbackRetention,
+  rollbackDatabases,
+} from "./r3-update/model.ts";
 
 describe("R3 updater planning", () => {
   it("runs all gates for a fresh build and reuses a gated artifact", () => {
@@ -57,6 +62,7 @@ describe("R3 updater planning", () => {
         automatic: true,
         stateMigrationsChanged: false,
         migrationLedgerChanged: false,
+        botsSchemaChanged: false,
       }),
       { state: true, bots: true },
     );
@@ -68,6 +74,7 @@ describe("R3 updater planning", () => {
         automatic: false,
         stateMigrationsChanged: true,
         migrationLedgerChanged: false,
+        botsSchemaChanged: false,
       }).state,
     );
     assert.isTrue(
@@ -75,6 +82,7 @@ describe("R3 updater planning", () => {
         automatic: false,
         stateMigrationsChanged: false,
         migrationLedgerChanged: true,
+        botsSchemaChanged: false,
       }).state,
     );
     assert.deepEqual(
@@ -82,8 +90,27 @@ describe("R3 updater planning", () => {
         automatic: false,
         stateMigrationsChanged: false,
         migrationLedgerChanged: false,
+        botsSchemaChanged: false,
       }),
-      { state: false, bots: true },
+      { state: false, bots: false },
+    );
+  });
+
+  it("keeps live bot data on a manual rollback unless the bots schema changed", () => {
+    const manual = {
+      automatic: false,
+      stateMigrationsChanged: false,
+      migrationLedgerChanged: false,
+    } as const;
+    assert.isFalse(rollbackDatabases({ ...manual, botsSchemaChanged: false }).bots);
+    assert.isTrue(rollbackDatabases({ ...manual, botsSchemaChanged: true }).bots);
+  });
+
+  it("keeps the newest three pre-rollback snapshots and ignores other entries", () => {
+    const snap = (minute: number) => `20261128T0${minute}0000000Z`;
+    assert.deepEqual(
+      preRollbackRetention([snap(1), ".pending-x", snap(4), snap(2), snap(3), "notes"]),
+      [snap(1)],
     );
   });
 
