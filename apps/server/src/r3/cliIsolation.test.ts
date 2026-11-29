@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -18,13 +18,29 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import { ChildProcessSpawner } from "effect/process";
 
 import { makeCli } from "../binCli.ts";
+import { browserCommand } from "../cli/browser.ts";
 import { resolveServerConfig, type CliServerFlags } from "../cli/config.ts";
 import { DEFAULT_PORT } from "../config.ts";
-import { readPackagedAppFlavor } from "./cliIsolation.ts";
+import * as serviceLauncher from "../serviceLauncher.ts";
+
+const REFUSAL_PREFIX = "Refusing to use official T3 Code data directory";
+
+const assertOfficialHomeRefusal = (result: Result.Result<unknown, unknown>, label: string) => {
+  assert.isTrue(
+    Result.isFailure(result) &&
+      CliError.isCliError(result.failure) &&
+      result.failure.message.includes(REFUSAL_PREFIX),
+    `${label} (got: ${Result.isFailure(result) ? String(result.failure) : "success"})`,
+  );
+};
 
 const emptyServerFlags = (overrides: Partial<CliServerFlags> = {}): CliServerFlags => ({
   mode: Option.none(),
@@ -127,67 +143,94 @@ const startFakeDesktop = Effect.fn(function* (baseDir: string) {
 
 describe("R3 server CLI isolation", () => {
   it.layer(NodeServices.layer)("official T3 home guard", (it) => {
-    it.effect("refuses official T3 homes, variants, subfolders, ~, and symlinks in R3 mode", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-cli-home-" });
-        const officialT3 = path.join(home, ".t3");
-        const officialNightly = path.join(home, ".t3-nightly");
-        yield* fs.makeDirectory(officialT3, { recursive: true });
-        yield* fs.makeDirectory(officialNightly, { recursive: true });
-        yield* fs.symlink(officialT3, path.join(home, "t3-link"));
-        yield* fs.symlink(officialNightly, path.join(home, "nightly-link"));
-        yield* fs.symlink(path.join(home, ".t3-dev"), path.join(home, "dangling-dev-link"));
+    it.effect(
+      "refuses official T3 homes, variants, subfolders, ~, and symlinks in R3 mode while allowing worktrees",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-cli-home-" });
+          const officialT3 = path.join(home, ".t3");
+          const officialNightly = path.join(home, ".t3-nightly");
+          const worktreeDir = path.join(officialNightly, "worktrees", "r3code", "branch");
+          const worktreeStateDir = path.join(worktreeDir, ".t3");
+          yield* fs.makeDirectory(officialT3, { recursive: true });
+          yield* fs.makeDirectory(officialNightly, { recursive: true });
+          yield* fs.makeDirectory(worktreeDir, { recursive: true });
+          yield* fs.symlink(officialT3, path.join(home, "t3-link"));
+          yield* fs.symlink(officialNightly, path.join(home, "nightly-link"));
+          yield* fs.symlink(path.join(home, ".t3-dev"), path.join(home, "dangling-dev-link"));
+          yield* fs.symlink(path.join(officialT3, "userdata"), path.join(worktreeDir, "evil-link"));
+          yield* fs.symlink(officialNightly, path.join(worktreeDir, "nightly-escape"));
 
-        const forbidden = [
-          "~/.t3",
-          "~\\.t3",
-          "~/.t3/userdata",
-          "~/.t3-nightly",
-          "~/.t3-nightly/userdata",
-          "~/.t3-dev",
-          "~/.t3-dev/sub",
-          officialT3,
-          `${home}/./.t3`,
-          `${home}/other/../.t3-nightly`,
-          path.join(home, "t3-link"),
-          path.join(home, "t3-link", "new-child"),
-          path.join(home, "nightly-link", "userdata"),
-          path.join(home, "dangling-dev-link"),
-          path.join(home, "dangling-dev-link", "nested"),
-        ];
+          const forbidden = [
+            "~/.t3",
+            "~\\.t3",
+            "~/.t3/userdata",
+            "~/.t3/worktrees",
+            "~/.t3/worktrees/r3code",
+            "~/.t3-nightly",
+            "~/.t3-nightly/userdata",
+            "~/.t3-dev",
+            "~/.t3-dev/sub",
+            officialT3,
+            `${home}/./.t3`,
+            `${home}/other/../.t3-nightly`,
+            path.join(home, "t3-link"),
+            path.join(home, "t3-link", "new-child"),
+            path.join(home, "nightly-link", "userdata"),
+            path.join(home, "dangling-dev-link"),
+            path.join(home, "dangling-dev-link", "nested"),
+            path.join(worktreeDir, "evil-link"),
+            path.join(worktreeDir, "nightly-escape"),
+          ];
 
-        for (const candidate of forbidden) {
-          const viaFlag = yield* resolveConfigWithEnv({
+          for (const candidate of forbidden) {
+            const viaFlag = yield* resolveConfigWithEnv({
+              home,
+              flags: { baseDir: Option.some(candidate) },
+              env: { T3CODE_APP_FLAVOR: "r3" },
+              prepareDirectories: true,
+              selectAutomaticPort: () => Effect.succeed(3774),
+            }).pipe(Effect.result);
+            assertOfficialHomeRefusal(
+              viaFlag,
+              `expected --base-dir ${candidate} to be refused in R3 mode`,
+            );
+
+            const viaEnv = yield* resolveConfigWithEnv({
+              home,
+              env: { T3CODE_APP_FLAVOR: "r3", T3CODE_HOME: candidate },
+              prepareDirectories: true,
+              selectAutomaticPort: () => Effect.succeed(3774),
+            }).pipe(Effect.result);
+            assertOfficialHomeRefusal(
+              viaEnv,
+              `expected T3CODE_HOME=${candidate} to be refused in R3 mode`,
+            );
+          }
+
+          // Refusal happens before directory preparation, so no userdata directory was created.
+          assert.isFalse(yield* fs.exists(path.join(officialT3, "userdata")));
+          assert.isFalse(yield* fs.exists(path.join(officialNightly, "userdata")));
+          assert.isFalse(yield* fs.exists(path.join(home, ".t3-dev")));
+
+          // Linked git worktree checkouts under <officialHome>/worktrees/<project>/<worktree>/... stay allowed.
+          const allowedViaFlag = yield* resolveConfigWithEnv({
             home,
-            flags: { baseDir: Option.some(candidate) },
+            flags: { baseDir: Option.some(worktreeStateDir) },
             env: { T3CODE_APP_FLAVOR: "r3" },
-            prepareDirectories: true,
             selectAutomaticPort: () => Effect.succeed(3774),
-          }).pipe(Effect.result);
-          assert.isTrue(
-            Result.isFailure(viaFlag) && CliError.isCliError(viaFlag.failure),
-            `expected --base-dir ${candidate} to be refused in R3 mode`,
-          );
+          });
+          assert.equal(allowedViaFlag.baseDir, worktreeStateDir);
 
-          const viaEnv = yield* resolveConfigWithEnv({
+          const allowedViaEnv = yield* resolveConfigWithEnv({
             home,
-            env: { T3CODE_APP_FLAVOR: "r3", T3CODE_HOME: candidate },
-            prepareDirectories: true,
+            env: { T3CODE_APP_FLAVOR: "r3", T3CODE_HOME: worktreeStateDir },
             selectAutomaticPort: () => Effect.succeed(3774),
-          }).pipe(Effect.result);
-          assert.isTrue(
-            Result.isFailure(viaEnv) && CliError.isCliError(viaEnv.failure),
-            `expected T3CODE_HOME=${candidate} to be refused in R3 mode`,
-          );
-        }
-
-        // Refusal happens before directory preparation, so no userdata directory was created.
-        assert.isFalse(yield* fs.exists(path.join(officialT3, "userdata")));
-        assert.isFalse(yield* fs.exists(path.join(officialNightly, "userdata")));
-        assert.isFalse(yield* fs.exists(path.join(home, ".t3-dev")));
-      }).pipe(Effect.scoped),
+          });
+          assert.equal(allowedViaEnv.baseDir, worktreeStateDir);
+        }).pipe(Effect.scoped),
     );
 
     it.effect("defaults R3 to ~/.r3-code and leaves stock T3 Code unchanged", () =>
@@ -257,24 +300,169 @@ describe("R3 server CLI isolation", () => {
         const byFlag = yield* runApp(["--base-dir", "~/.t3", workspace], {
           T3CODE_APP_FLAVOR: "r3",
         }).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(byFlag) && CliError.isCliError(byFlag.failure));
+        assertOfficialHomeRefusal(byFlag, "expected t3 app --base-dir ~/.t3 to be refused");
 
         const bySymlink = yield* runApp(["--base-dir", path.join(home, "t3-link"), workspace], {
           T3CODE_APP_FLAVOR: "r3",
         }).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(bySymlink) && CliError.isCliError(bySymlink.failure));
+        assertOfficialHomeRefusal(bySymlink, "expected t3 app symlink --base-dir to be refused");
 
         const byEnv = yield* runApp([workspace], {
           T3CODE_APP_FLAVOR: "r3",
           T3CODE_HOME: "~/.t3",
         }).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(byEnv) && CliError.isCliError(byEnv.failure));
+        assertOfficialHomeRefusal(byEnv, "expected t3 app T3CODE_HOME=~/.t3 to be refused");
 
         assert.equal(desktop.received.length, 0);
 
         // Stock T3 Code still reaches the official desktop socket.
         yield* runApp(["--base-dir", "~/.t3", workspace], {});
         assert.equal(desktop.received.length, 1);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "probes SUDO_USER's ~/.r3-code in browser setup under R3 mode and ~/.t3 in stock mode",
+      () =>
+        Effect.gen(function* () {
+          const runBrowserSetupUnderSudo = (flavor?: string) => {
+            const probedDirs: Array<string> = [];
+            const fileSystem = FileSystem.makeNoop({
+              exists: () => Effect.succeed(false),
+              readFileString: () => Effect.succeed("0\n"),
+              readDirectory: (dir) =>
+                Effect.sync(() => {
+                  probedDirs.push(dir);
+                  return [];
+                }),
+            });
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.sync(() => {
+                const { command: name, args } = command as unknown as {
+                  readonly command: string;
+                  readonly args: ReadonlyArray<string>;
+                };
+                const output =
+                  name === "getent" && args[0] === "passwd" && args[1] === "alice"
+                    ? "alice:x:1000:1000::/home/alice:/bin/bash\n"
+                    : name === "fc-match"
+                      ? "/usr/share/fonts/sans.ttf\n"
+                      : "";
+                return ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.make(new TextEncoder().encode(output)),
+                  stderr: Stream.empty,
+                  all: Stream.make(new TextEncoder().encode(output)),
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                });
+              }),
+            );
+            const env = {
+              SUDO_USER: "alice",
+              ...(flavor === undefined ? {} : { T3CODE_APP_FLAVOR: flavor }),
+            };
+            return Command.runWith(browserCommand, { version: "0.0.0" })(["setup"]).pipe(
+              Effect.as(probedDirs),
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.provideService(HostProcess.UserId, 0),
+              Effect.provideService(HostProcess.Environment, env),
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  Layer.fresh(TestConsole.layer),
+                  ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+                ),
+              ),
+            );
+          };
+
+          const r3Dirs = yield* runBrowserSetupUnderSudo("r3");
+          assert.deepEqual(r3Dirs, ["/home/alice/.r3-code/tools/chrome-headless-shell"]);
+
+          const stockDirs = yield* runBrowserSetupUnderSudo();
+          assert.deepEqual(stockDirs, ["/home/alice/.t3/tools/chrome-headless-shell"]);
+        }),
+    );
+
+    it.effect("refuses official T3 homes in standalone serviceLauncher.main in R3 mode", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-cli-launcher-" });
+        const officialT3 = path.join(home, ".t3");
+        const worktreeDir = path.join(officialT3, "worktrees", "r3code", "branch");
+        yield* fs.makeDirectory(officialT3, { recursive: true });
+        yield* fs.makeDirectory(worktreeDir, { recursive: true });
+        yield* fs.symlink(officialT3, path.join(home, "t3-link"));
+        yield* fs.symlink(path.join(officialT3, "userdata"), path.join(worktreeDir, "evil-link"));
+
+        const existingDirLogFile = path.join(home, "launcher.log");
+        const missingDirLogFile = path.join(home, "missing-dir", "launcher.log");
+
+        yield* Effect.promise(async () => {
+          vi.stubEnv("HOME", home);
+          vi.stubEnv("USERPROFILE", home);
+          vi.stubEnv("T3CODE_APP_FLAVOR", "r3");
+          try {
+            const cases: ReadonlyArray<{
+              readonly label: string;
+              readonly options: serviceLauncher.LauncherOptions;
+              readonly t3Home?: string;
+            }> = [
+              { label: "~/.t3", options: { baseDir: "~/.t3", logFile: missingDirLogFile } },
+              {
+                label: "~/.t3-nightly",
+                options: { baseDir: "~/.t3-nightly", logFile: missingDirLogFile },
+              },
+              {
+                label: "t3-link",
+                options: { baseDir: path.join(home, "t3-link"), logFile: existingDirLogFile },
+              },
+              {
+                label: "worktree evil-link",
+                options: {
+                  baseDir: path.join(worktreeDir, "evil-link"),
+                  logFile: existingDirLogFile,
+                },
+              },
+              {
+                label: "T3CODE_HOME=~/.t3",
+                options: { logFile: missingDirLogFile },
+                t3Home: "~/.t3",
+              },
+            ];
+
+            for (const testCase of cases) {
+              if (testCase.t3Home !== undefined) {
+                vi.stubEnv("T3CODE_HOME", testCase.t3Home);
+              } else {
+                vi.stubEnv("T3CODE_HOME", "");
+              }
+              let caught: unknown;
+              try {
+                await serviceLauncher.main(testCase.options);
+              } catch (error) {
+                caught = error;
+              }
+              assert.isTrue(
+                caught instanceof Error && caught.message.includes(REFUSAL_PREFIX),
+                `expected serviceLauncher.main(${testCase.label}) to refuse official T3 home, got: ${String(caught)}`,
+              );
+            }
+          } finally {
+            vi.unstubAllEnvs();
+          }
+        });
+
+        assert.isFalse(yield* fs.exists(existingDirLogFile));
       }).pipe(Effect.scoped),
     );
   });
@@ -323,58 +511,6 @@ describe("R3 server CLI isolation", () => {
 
           assert.deepEqual(probed, [DEFAULT_PORT + 1, DEFAULT_PORT + 1, DEFAULT_PORT]);
         }).pipe(Effect.scoped),
-    );
-  });
-
-  it.layer(NodeServices.layer)("packaged flavor detection", (it) => {
-    it.effect("reads t3codeAppFlavor from app.asar and Windows sibling app.asar manifests", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "r3-packaged-flavor-" });
-
-        // macOS / Linux layout: app.asar/apps/server/dist + app.asar/package.json
-        const posixDist = path.join(root, "posix", "app.asar", "apps", "server", "dist");
-        yield* fs.makeDirectory(posixDist, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(root, "posix", "app.asar", "package.json"),
-          JSON.stringify({ name: "t3code", t3codeAppFlavor: "r3" }),
-        );
-        assert.equal(readPackagedAppFlavor(posixDist), "r3");
-
-        // Windows layout: resources/server.asar/apps/server/dist + sibling resources/app.asar/package.json
-        const winDist = path.join(
-          root,
-          "win",
-          "resources",
-          "server.asar",
-          "apps",
-          "server",
-          "dist",
-        );
-        yield* fs.makeDirectory(winDist, { recursive: true });
-        yield* fs.makeDirectory(path.join(root, "win", "resources", "app.asar"), {
-          recursive: true,
-        });
-        yield* fs.writeFileString(
-          path.join(root, "win", "resources", "server.asar", "package.json"),
-          JSON.stringify({ name: "t3code-server" }),
-        );
-        yield* fs.writeFileString(
-          path.join(root, "win", "resources", "app.asar", "package.json"),
-          JSON.stringify({ name: "t3code", t3codeAppFlavor: "r3" }),
-        );
-        assert.equal(readPackagedAppFlavor(winDist), "r3");
-
-        // Standard / unpacked layout: no t3codeAppFlavor field.
-        const standardDist = path.join(root, "standard", "app.asar", "apps", "server", "dist");
-        yield* fs.makeDirectory(standardDist, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(root, "standard", "app.asar", "package.json"),
-          JSON.stringify({ name: "t3code" }),
-        );
-        assert.isUndefined(readPackagedAppFlavor(standardDist));
-      }).pipe(Effect.scoped),
     );
   });
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - resolving symlinked state homes runs synchronously during startup.
+// @effect-diagnostics nodeBuiltinImport:off - resolving symlinked state homes and packaged manifests runs synchronously during startup.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -12,6 +12,40 @@ const MAX_SYMLINK_HOPS = 40;
 export function normalizeAppFlavor(value: string | null | undefined): "standard" | "r3" {
   const normalized = value?.trim().toLowerCase();
   return normalized === "r3" || normalized === "bots" ? "r3" : "standard";
+}
+
+export function officialT3HomeRefusalMessage(baseDir: string): string {
+  return `Refusing to use official T3 Code data directory (${baseDir}) in R3 Code. Unset T3CODE_HOME or pass a different --base-dir (default: ~/${R3_HOME_NAME}).`;
+}
+
+/**
+ * Reads `t3codeAppFlavor` from the packaged app manifest beside the bundled server entry:
+ * `app.asar/package.json` on macOS/Linux, or the sibling `app.asar/package.json` when running from
+ * Windows `resources/server.asar`. Unpacked dev checkouts carry no `t3codeAppFlavor` field.
+ */
+export function readPackagedR3AppFlavor(moduleDir: string | undefined): "r3" | undefined {
+  if (!moduleDir) return undefined;
+  const candidates = [
+    NodePath.resolve(moduleDir, "../../..", "package.json"),
+    NodePath.resolve(moduleDir, "../../../..", "app.asar", "package.json"),
+  ];
+  for (const manifestPath of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(NodeFS.readFileSync(manifestPath, "utf8"));
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        "t3codeAppFlavor" in parsed &&
+        typeof parsed.t3codeAppFlavor === "string" &&
+        normalizeAppFlavor(parsed.t3codeAppFlavor) === "r3"
+      ) {
+        return "r3";
+      }
+    } catch {
+      // Missing or unreadable manifest: keep checking candidates.
+    }
+  }
+  return undefined;
 }
 
 /** The path's segments with `.`, `..` and repeated or trailing separators resolved away. */
@@ -93,51 +127,60 @@ function resolveRealPath(value: string, windows: boolean): string | null {
   }
 }
 
-function matchesAnyTarget(
-  dir: string,
-  targets: ReadonlyArray<string>,
-  homeDirectory: string,
-  windows: boolean,
-  allowInside: boolean,
-): boolean {
-  const matches = (a: string, b: string) => {
-    if (!isAbsolutePath(a, windows) || !isAbsolutePath(b, windows)) return false;
-    const left = segments(a, windows);
-    const right = segments(b, windows);
-    if (allowInside ? left.length < right.length : left.length !== right.length) return false;
-    return right.every((segment, index) => left[index] === segment);
-  };
+function matchesOfficialTarget(candidate: string, target: string, windows: boolean): boolean {
+  if (!isAbsolutePath(candidate, windows) || !isAbsolutePath(target, windows)) return false;
+  const left = segments(candidate, windows);
+  const right = segments(target, windows);
+  if (left.length < right.length) return false;
+  if (!right.every((segment, index) => left[index] === segment)) return false;
+  // Allow user git worktree checkouts strictly inside `<officialHome>/worktrees/<project>/<worktree>/...`
+  // while keeping `<officialHome>/worktrees` and `<officialHome>/worktrees/<project>` refused.
+  if (left[right.length] === "worktrees" && left.length >= right.length + 3) return false;
+  return true;
+}
+
+/**
+ * Whether `dir` is or sits inside an official T3 Code home (`~/.t3`, `~/.t3-nightly`, `~/.t3-dev`)
+ * after expanding `~`, normalizing separators and `.`/`..`, and following symlinks. Worktree
+ * checkouts under `<officialHome>/worktrees/<project>/<worktree>/...` are allowed unless they
+ * resolve via symlink back into an official T3 Code home.
+ */
+export function isOfficialT3Home(dir: string, homeDirectory: string): boolean {
+  const windows = WINDOWS_PATH.test(homeDirectory);
+  if (!isAbsolutePath(homeDirectory, windows)) return false;
   const named = expandHome(dir.trim(), homeDirectory, windows);
-  if (targets.some((target) => matches(named, target))) return true;
-  // A symlink can name T3 Code's home too, either way round.
+  if (!isAbsolutePath(named, windows)) return false;
+  const pathMod = windows ? NodePath.win32 : NodePath.posix;
+  const targets = OFFICIAL_T3_HOME_NAMES.map((name) => pathMod.join(homeDirectory, name));
+  if (targets.some((target) => matchesOfficialTarget(named, target, windows))) return true;
+  // A symlink can name T3 Code's home too, either way round (including from inside a worktree).
   const realDir = resolveRealPath(named, windows);
   if (realDir === null) return false;
   return targets.some((target) => {
     const realTarget = resolveRealPath(target, windows);
-    return realTarget !== null && matches(realDir, realTarget);
+    return realTarget !== null && matchesOfficialTarget(realDir, realTarget, windows);
   });
 }
 
 /**
- * Whether `dir` names official T3 Code's home, `officialHome`. T3 Code exports its T3CODE_HOME
- * to its terminals and agents, so R3 started from one inherits it; on Windows the inherited value
- * may differ from R3's own spelling in case, separators or a trailing separator, start with an
- * unexpanded `~`, or be a symlink to it.
+ * Synchronous, zero-Effect guard for standalone startup paths such as `serviceLauncher.ts`.
  */
-export function isOfficialT3Home(dir: string, officialHome: string): boolean {
-  const windows = WINDOWS_PATH.test(officialHome);
+export function assertAllowedR3BaseDirSync(
+  baseDir: string,
+  options: {
+    readonly moduleDir?: string | undefined;
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+    readonly homeDirectory: string;
+  },
+): void {
+  const isR3 =
+    readPackagedR3AppFlavor(options.moduleDir) === "r3" ||
+    normalizeAppFlavor(options.env?.T3CODE_APP_FLAVOR) === "r3";
+  if (!isR3) return;
+  const windows = WINDOWS_PATH.test(options.homeDirectory);
   const pathMod = windows ? NodePath.win32 : NodePath.posix;
-  const homeDirectory = pathMod.dirname(stripTrailingSeparators(officialHome, windows));
-  return matchesAnyTarget(dir, [officialHome], homeDirectory, windows, false);
-}
-
-/**
- * Whether `dir` is or sits inside official T3 Code's home (`~/.t3` and its nightly and dev
- * variants) after expanding `~`, normalizing separators and `.`/`..`, and following symlinks.
- */
-export function isOfficialT3HomeOrInside(dir: string, homeDirectory: string): boolean {
-  const windows = WINDOWS_PATH.test(homeDirectory);
-  const pathMod = windows ? NodePath.win32 : NodePath.posix;
-  const targets = OFFICIAL_T3_HOME_NAMES.map((name) => pathMod.join(homeDirectory, name));
-  return matchesAnyTarget(dir, targets, homeDirectory, windows, true);
+  const resolved = pathMod.resolve(expandHome(baseDir.trim(), options.homeDirectory, windows));
+  if (isOfficialT3Home(resolved, options.homeDirectory)) {
+    throw new Error(officialT3HomeRefusalMessage(resolved));
+  }
 }

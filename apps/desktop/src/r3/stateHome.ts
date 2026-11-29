@@ -1,6 +1,6 @@
 import type { DesktopAppFlavor } from "../app/DesktopStatePaths.ts";
 
-export { isOfficialT3Home } from "@t3tools/shared/r3StateHome";
+export { isOfficialT3Home, normalizeAppFlavor } from "@t3tools/shared/r3StateHome";
 
 /**
  * The server prefers T3CODE_HOME to the desktop's bootstrap home, so an inherited T3 Code home the
