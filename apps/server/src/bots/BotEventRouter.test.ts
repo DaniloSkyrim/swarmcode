@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   BOT_MENTION_KIND,
+  type BotHandoff,
   type BotRecord,
   BotId,
   type OrchestrationV2AppThread,
@@ -162,6 +163,9 @@ const withRouter = <A, E, R>(
       fallback: () => Effect.Effect<number, BotStore.BotStoreError>,
     ) => Effect.Effect<number, BotStore.BotStoreError>;
     readonly onAdvanceRouterCursor?: (key: string, lastSequence: number) => void;
+    readonly listActiveHandoffs?: (
+      fallback: () => BotStore.BotStore["Service"]["listActiveHandoffs"],
+    ) => BotStore.BotStore["Service"]["listActiveHandoffs"];
     readonly findThread?: (
       id: ThreadId,
       fallback: () => Effect.Effect<OrchestrationV2AppThread | null>,
@@ -189,7 +193,9 @@ const withRouter = <A, E, R>(
       Layer.provide(platform),
     );
     const storeLayer =
-      input.onAdvanceRouterCursor === undefined && input.getRouterCursor === undefined
+      input.onAdvanceRouterCursor === undefined &&
+      input.getRouterCursor === undefined &&
+      input.listActiveHandoffs === undefined
         ? rawStoreLayer
         : Layer.effect(
             BotStore.BotStore,
@@ -209,6 +215,12 @@ const withRouter = <A, E, R>(
                       }),
                     ),
                   ),
+                listActiveHandoffs:
+                  input.listActiveHandoffs === undefined
+                    ? store.listActiveHandoffs
+                    : Effect.suspend(() =>
+                        input.listActiveHandoffs!(() => store.listActiveHandoffs),
+                      ),
               });
             }),
           ).pipe(
@@ -1573,7 +1585,7 @@ it.effect(
       let transientAttempts = 0;
       let poisonAttempts = 0;
       const transientAttempt1 = Deferred.makeUnsafe<void>();
-      const poisonAttemptDeferreds = Array.from({ length: 4 }, () => Deferred.makeUnsafe<void>());
+      const poisonAttemptDeferreds = Array.from({ length: 5 }, () => Deferred.makeUnsafe<void>());
       const cursorAt503 = Deferred.makeUnsafe<void>();
 
       const transientRequest = {
@@ -1682,10 +1694,20 @@ it.effect(
             Deferred.await(cursorAt503),
           );
           yield* TestClock.adjust("400 millis");
+          yield* Effect.race(
+            Deferred.await(poisonAttemptDeferreds[3]!),
+            Deferred.await(cursorAt503),
+          );
+          yield* TestClock.adjust("800 millis");
+          yield* Effect.race(
+            Deferred.await(poisonAttemptDeferreds[4]!),
+            Deferred.await(cursorAt503),
+          );
+          yield* TestClock.adjust("1000 millis");
           yield* Deferred.await(cursorAt503);
 
           assert.equal(transientAttempts, 2);
-          assert.equal(poisonAttempts, 4);
+          assert.equal(poisonAttempts, 6);
           const storedItems = yield* store.listInboxItems({ botId });
           assert.deepStrictEqual(
             storedItems.map((item) => item.runtimeRequestId),
@@ -1756,9 +1778,17 @@ it.effect(
   () => {
     const targetThread = thread(threadId, null);
     const completedRun = terminalRun("completed");
+    const upkeep = memoryUpkeepHarness(2);
+    let staleActiveHandoffs: ReadonlyArray<BotHandoff> | null = null;
 
     return withRouter(
-      { threads: [targetThread], runs: [completedRun] },
+      {
+        threads: [targetThread],
+        runs: [completedRun],
+        memoryUpkeep: upkeep.service,
+        listActiveHandoffs: (fallback) =>
+          staleActiveHandoffs === null ? fallback() : Effect.succeed(staleActiveHandoffs),
+      },
       Effect.gen(function* () {
         const router = yield* BotEventRouter.BotEventRouter;
         const store = yield* BotStore.BotStore;
@@ -1773,7 +1803,7 @@ it.effect(
           sourceThreadId: ThreadId.make("thread:source"),
           prompt: "Verify the release.",
         });
-        yield* handoffs.start(handoff.id, targetThread.id);
+        const workingHandoff = yield* handoffs.start(handoff.id, targetThread.id);
 
         const handoffSignals = yield* handoffs.subscribeHandoffSignals;
         const inboxSignals = yield* router.subscribeInboxSignals;
@@ -1795,9 +1825,12 @@ it.effect(
         assert.deepStrictEqual(yield* store.listInboxItems({ botId }), []);
         assert.deepStrictEqual(yield* PubSub.takeUpTo(handoffSignals, 10), []);
         assert.deepStrictEqual(yield* PubSub.takeUpTo(inboxSignals, 10), []);
+        assert.deepStrictEqual(upkeep.recorded, []);
 
         yield* sql`DROP TRIGGER fail_handoff_inbox`;
         yield* router.reconcileNow();
+        yield* Deferred.await(upkeep.recordDone);
+        yield* Deferred.await(upkeep.tidyDone);
 
         assert.equal((yield* store.getHandoff(handoff.id))?.status, "completed");
         const items = yield* store.listInboxItems({ botId });
@@ -1806,6 +1839,29 @@ it.effect(
         assert.equal(items[0]?.handoffId, handoff.id);
         assert.equal((yield* PubSub.takeUpTo(handoffSignals, 10)).length, 1);
         assert.equal((yield* PubSub.takeUpTo(inboxSignals, 10)).length, 1);
+        assert.equal(upkeep.recorded.length, 2);
+
+        const staleFinishError = yield* Effect.flip(
+          handoffs.finishWithInboxItem(
+            handoff.id,
+            "completed",
+            { summary: "stale overwrite", targetThreadId: targetThread.id },
+            () => ({ ...items[0]!, summary: "stale overwrite" }),
+          ),
+        );
+        assert.equal(staleFinishError._tag, "BotHandoffStatusError");
+
+        staleActiveHandoffs = [workingHandoff];
+        yield* router.handle(event("run.updated", completedRun));
+        yield* Effect.yieldNow;
+
+        const itemsAfterStale = yield* store.listInboxItems({ botId });
+        assert.equal(itemsAfterStale.length, 1);
+        assert.equal(itemsAfterStale[0]?.summary, items[0]?.summary);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(handoffSignals, 10), []);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(inboxSignals, 10), []);
+        assert.equal(upkeep.recorded.length, 2);
+        assert.equal(upkeep.tidied.length, 2);
       }),
     );
   },

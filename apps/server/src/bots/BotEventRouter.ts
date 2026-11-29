@@ -49,14 +49,14 @@ import * as BotStore from "./BotStore.ts";
 const BOT_ROUTER_CURSOR_KEY = "orchestration-events";
 // Matches EventSink.catchUp's page size so crash recovery replays at most one page of ignored events.
 const CURSOR_FLUSH_EVENT_THRESHOLD = 256;
-const EVENT_RETRY_MAX_ATTEMPTS = 4;
+const EVENT_RETRY_MAX_ATTEMPTS = 6;
 const EVENT_RETRY_BASE_DELAY_MS = 100;
 const EVENT_RETRY_MAX_DELAY_MS = 1_000;
 const STREAM_RESTART_BASE_DELAY_MS = 250;
 const STREAM_RESTART_MAX_DELAY_MS = 30_000;
 
 const boundedBackoffMs = (attempt: number, baseMs: number, maxMs: number) =>
-  Math.min(baseMs * 2 ** Math.min(Math.max(0, attempt - 1), 30), maxMs);
+  Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt - 1));
 
 const interruptCause = (cause: Cause.Cause<unknown>): Cause.Cause<never> =>
   Cause.fromReasons(cause.reasons.filter(Cause.isInterruptReason));
@@ -780,25 +780,6 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // One bad row or deleted projection must not kill the process-wide router.
-  const handleEvent = Effect.fnUntraced(
-    function* (event: OrchestrationV2DomainEvent) {
-      return yield* routeEvent(event);
-    },
-    (effect, event) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause)
-            ? Effect.failCause(interruptCause(cause))
-            : Effect.logWarning("routing an orchestration event to bots failed", {
-                threadId: event.threadId,
-                eventType: event.type,
-                cause,
-              }).pipe(Effect.as(false)),
-        ),
-      ),
-  );
-
   // Per-event stream loop: retries transient failures with bounded backoff before advancing past a poison event.
   const handleStreamedEvent = Effect.fnUntraced(function* (stored: OrchestrationV2StoredEvent) {
     for (let attempt = 1; ; attempt += 1) {
@@ -840,8 +821,20 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // One bad row or deleted projection must not kill the process-wide router.
   const handle: BotEventRouter["Service"]["handle"] = (event) =>
-    handleEvent(event).pipe(Effect.asVoid);
+    routeEvent(event).pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.failCause(interruptCause(cause))
+          : Effect.logWarning("routing an orchestration event to bots failed", {
+              threadId: event.threadId,
+              eventType: event.type,
+              cause,
+            }),
+      ),
+    );
 
   const reconcileThread = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,

@@ -207,6 +207,7 @@ const make = Effect.gen(function* () {
     return handoff;
   });
 
+  // Internal transition helper covered by the enclosing BotHandoffService.* operation spans.
   const buildFinishedHandoff = Effect.fnUntraced(function* (
     current: BotHandoff,
     status: "completed" | "failed" | "cancelled",
@@ -232,6 +233,7 @@ const make = Effect.gen(function* () {
     } satisfies BotHandoff;
   });
 
+  // Shared terminal-transition body covered by complete/fail/cancel operation spans.
   const finish = Effect.fnUntraced(function* (
     id: BotHandoffId,
     status: "completed" | "failed" | "cancelled",
@@ -374,12 +376,6 @@ const make = Effect.gen(function* () {
       buildInboxItem,
     ) {
       const current = yield* requireHandoff(id);
-      if (current.status === status) {
-        const inboxItemWritten = yield* store
-          .upsertInboxItemIfChanged(buildInboxItem(current))
-          .pipe(Effect.mapError(serviceError("handoffs.finishInbox")));
-        return { handoff: current, inboxItemWritten };
-      }
       const next = yield* buildFinishedHandoff(current, status, outcome);
       const result = yield* store
         .updateHandoffWithInboxItem(next, buildInboxItem(next))
