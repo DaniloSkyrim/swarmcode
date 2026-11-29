@@ -30,6 +30,7 @@ import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 import { hatchRetiredPromptHashes, hatchTemplate } from "./BotHatch.ts";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 const at = "2026-01-01T00:00:00.000Z";
 const threadId = (value: string) => ThreadId.make(`thread:${value}`);
@@ -685,4 +686,140 @@ it.effect("deletes linked scheduled tasks and schedule links when deleting a bot
       );
     }).pipe(Effect.provide(serviceLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.effect(
+  "listSummaries runs a fixed number of SQL queries without decoding resolved inbox history",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-summary-perf-" });
+      const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer));
+      const configLayer = ServerConfig.ServerConfig.layerTest(
+        process.cwd(),
+        path.join(directory, "home"),
+      ).pipe(Layer.provideMerge(platformLayer));
+
+      let sqlStatements = 0;
+      const countingDbLayer = Layer.effect(
+        BotDatabase.BotDatabase,
+        Effect.map(BotDatabase.BotDatabase, (sql) => {
+          const proxy = new Proxy(sql, {
+            apply(target, thisArg, argArray) {
+              sqlStatements += 1;
+              return Reflect.apply(target, thisArg, argArray);
+            },
+          });
+          return proxy as SqlClient.SqlClient;
+        }),
+      ).pipe(Layer.provide(BotDatabase.layerConfig), Layer.provide(configLayer));
+
+      const storeLayer = BotStore.layer.pipe(
+        Layer.provideMerge(countingDbLayer),
+        Layer.provide(configLayer),
+      );
+      const serviceLayer = BotService.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const store = yield* BotStore.BotStore;
+        const sql = yield* BotDatabase.BotDatabase;
+
+        const alpha = yield* service.create({ name: "Alpha" });
+
+        sqlStatements = 0;
+        const oneBotSummaries = yield* service.listSummaries();
+        const queriesForOneBot = sqlStatements;
+        assert.equal(oneBotSummaries.length, 1);
+        assert.equal(oneBotSummaries[0]?.activity, "idle");
+
+        const extraBots = yield* Effect.forEach(["Beta", "Gamma", "Delta", "Epsilon"], (name) =>
+          service.create({ name }),
+        );
+        const beta = extraBots[0]!;
+        const gamma = extraBots[1]!;
+
+        // Seed an older pending failure followed by a newer resolved completion on Alpha;
+        // the newer completion must still clear Alpha's error state.
+        yield* store.upsertInboxItem(
+          inboxItem(alpha.id, "old-fail", "run_failed", {
+            createdAt: "2026-01-01T00:00:00.000Z",
+          }),
+        );
+        yield* store.upsertInboxItem(
+          inboxItem(alpha.id, "newer-ok", "run_completed", {
+            createdAt: "2026-01-02T00:00:00.000Z",
+          }),
+        );
+        yield* store.updateInboxItemStatus(BotInboxItemId.make("bot-inbox:newer-ok"), "resolved");
+
+        // Seed a pending latest failure on Beta.
+        yield* store.upsertInboxItem(
+          inboxItem(beta.id, "beta-fail", "run_failed", {
+            createdAt: "2026-01-03T00:00:00.000Z",
+          }),
+        );
+
+        // Seed an overlapping pending approval + working handoff on Gamma's same thread to verify deduplication.
+        yield* store.upsertInboxItem(
+          inboxItem(gamma.id, "gamma-approval", "permission_approval", {
+            thread: threadId("shared"),
+          }),
+        );
+        yield* store.createHandoff({
+          id: BotHandoffId.make("bot-handoff:gamma-work"),
+          fromBotId: alpha.id,
+          toBotId: gamma.id,
+          sourceThreadId: threadId("src"),
+          targetThreadId: threadId("shared"),
+          prompt: "Help",
+          summary: null,
+          status: "working",
+          depth: 0,
+          createdAt: at,
+          updatedAt: at,
+          completedAt: null,
+        });
+
+        // Insert resolved/dismissed historical rows with intentionally invalid payload_json
+        // so any full-history row decoding in listSummaries would immediately fail.
+        for (let index = 0; index < 30; index += 1) {
+          const targetBot = [alpha, ...extraBots][index % 5]!;
+          yield* sql`
+            INSERT INTO bot_inbox_items (
+              id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
+              payload_json, created_at, updated_at, resolved_at
+            ) VALUES (
+              ${`bot-inbox:history:${index}`}, ${targetBot.id}, ${"pr_update"}, ${"dismissed"},
+              ${threadId(`hist-${index}`)}, ${null}, ${null}, ${null},
+              ${"{not-valid-json"}, ${"2025-12-01T00:00:00.000Z"}, ${"2025-12-01T00:00:00.000Z"},
+              ${"2025-12-01T00:00:00.000Z"}
+            )
+          `;
+        }
+
+        sqlStatements = 0;
+        const fiveBotSummaries = yield* service.listSummaries();
+        const queriesForFiveBots = sqlStatements;
+
+        assert.equal(
+          queriesForFiveBots,
+          queriesForOneBot,
+          `expected a fixed number of SQL queries regardless of bot count (1 bot=${queriesForOneBot}, 5 bots=${queriesForFiveBots})`,
+        );
+
+        const byId = new Map(fiveBotSummaries.map((summary) => [summary.id, summary]));
+        assert.equal(byId.get(alpha.id)?.activity, "idle");
+        assert.equal(byId.get(alpha.id)?.unreadCount, 1);
+        assert.equal(byId.get(beta.id)?.activity, "error");
+        assert.equal(byId.get(beta.id)?.unreadCount, 1);
+        assert.equal(byId.get(gamma.id)?.activity, "needs_approval");
+        assert.equal(byId.get(gamma.id)?.activeThreadsCount, 1);
+        assert.equal(byId.get(gamma.id)?.pendingApprovalsCount, 1);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );

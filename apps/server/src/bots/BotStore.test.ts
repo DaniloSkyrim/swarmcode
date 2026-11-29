@@ -97,10 +97,12 @@ it.effect("migration creates the bot tables and indexes and bot CRUD round-trips
           'bots', 'bot_inbox_items', 'bot_handoffs', 'bot_router_cursor',
           'bots_handle_active', 'bot_inbox_items_runtime_request_active',
           'bot_inbox_items_bot_status_created', 'bot_inbox_items_thread_runtime_request',
-          'bot_handoffs_from_bot', 'bot_handoffs_to_bot', 'bot_handoffs_target_thread'
+          'bot_inbox_items_pending_summary', 'bot_inbox_items_terminal_runs',
+          'bot_handoffs_from_bot', 'bot_handoffs_to_bot', 'bot_handoffs_target_thread',
+          'bot_handoffs_status', 'bot_handoffs_working_target'
         )
       `;
-      assert.equal(rows.length, 11);
+      assert.equal(rows.length, 15);
       const inboxForeignKeys = yield* sql<{ readonly table: string; readonly on_delete: string }>`
         PRAGMA foreign_key_list('bot_inbox_items')
       `;
@@ -170,6 +172,31 @@ it.effect("inbox upsert is idempotent by id and runtime request identity", () =>
         (yield* store.listInboxItems({ botId: botId("a"), status: "pending" })).length,
         1,
       );
+      // An identical re-upsert (even with a newer updatedAt) reports no change.
+      const unchanged = yield* store.upsertInboxItemIfChanged({
+        ...items[0]!,
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      });
+      assert.isNull(unchanged);
+      const pendingByIndex = yield* store.findPendingRuntimeRequestInboxItem({
+        botId: botId("a"),
+        threadId: threadId("one"),
+        runtimeRequestId: "runtime-request",
+      });
+      assert.equal(pendingByIndex?.id, first.id);
+
+      // Archived bots are omitted consistently from listBotSummaryStats({ includeArchived: false }).
+      yield* store.createBot({ ...bot("archived"), archivedAt: at });
+      yield* store.upsertInboxItem({
+        ...inboxItem("archived-fail"),
+        botId: botId("archived"),
+        kind: "run_failed",
+      });
+      const activeStats = yield* store.listBotSummaryStats({ includeArchived: false });
+      assert.isFalse(activeStats.has(botId("archived")));
+      const allStats = yield* store.listBotSummaryStats({ includeArchived: true });
+      assert.equal(allStats.get(botId("archived"))?.unreadCount, 1);
+      assert.isTrue(allStats.get(botId("archived"))?.hasPendingLatestFailure);
     }),
   ),
 );

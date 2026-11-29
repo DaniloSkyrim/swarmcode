@@ -6,10 +6,8 @@ import {
   BotOperationError,
   type BotDeleteInput,
   type BotGlobalSettings,
-  type BotHandoff,
   type BotGetInput,
   type BotId,
-  type BotInboxItem,
   type BotListInput,
   type BotRecord,
   type BotSetMainThreadInput,
@@ -30,6 +28,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
@@ -119,66 +118,18 @@ const monogramFor = (name: string) => {
   return letters === undefined || letters === "" ? "B" : letters;
 };
 
-const isTerminalRunItem = (item: BotInboxItem) =>
-  item.kind === "run_completed" || item.kind === "run_failed";
-
 /**
  * The bot's live state from its inbox and handoffs. Unread inbox items are not work:
  * a finished run leaves a pending `run_completed` until it is read, so only blocked
  * requests, a running handoff or an unrecovered latest failure change the status.
  */
-const liveActivity = (input: {
-  readonly inbox: ReadonlyArray<BotInboxItem>;
-  readonly handoffs: ReadonlyArray<BotHandoff>;
-  readonly botId: BotId;
-}): BotSummary["activity"] => {
-  const pending = input.inbox.filter((item) => item.status === "pending");
-  if (pending.some((item) => item.kind === "permission_approval")) return "needs_approval";
-  if (pending.some((item) => item.kind === "user_question")) return "needs_input";
-  if (
-    input.handoffs.some(
-      (handoff) => handoff.toBotId === input.botId && handoff.status === "working",
-    )
-  ) {
-    return "working";
-  }
-  const latestRun = input.inbox
-    .filter(isTerminalRunItem)
-    .reduce<BotInboxItem | null>(
-      (latest, item) =>
-        latest === null ||
-        item.createdAt > latest.createdAt ||
-        (item.createdAt === latest.createdAt && item.updatedAt > latest.updatedAt)
-          ? item
-          : latest,
-      null,
-    );
-  if (latestRun?.kind === "run_failed" && latestRun.status === "pending") return "error";
+const liveActivity = (stats: BotStore.BotSummaryStats): BotSummary["activity"] => {
+  if (stats.pendingApprovalsCount > 0) return "needs_approval";
+  if (stats.pendingQuestionsCount > 0) return "needs_input";
+  if (stats.hasWorkingHandoff) return "working";
+  if (stats.hasPendingLatestFailure) return "error";
   return "idle";
 };
-
-/** Threads with live or blocked work: pending requests and running handoffs, not unread history. */
-const activeThreadIds = (input: {
-  readonly inbox: ReadonlyArray<BotInboxItem>;
-  readonly handoffs: ReadonlyArray<BotHandoff>;
-  readonly botId: BotId;
-}) =>
-  new Set([
-    ...input.inbox
-      .filter(
-        (item) =>
-          item.status === "pending" &&
-          (item.kind === "permission_approval" || item.kind === "user_question"),
-      )
-      .map((item) => item.threadId),
-    ...input.handoffs.flatMap((handoff) =>
-      handoff.toBotId === input.botId &&
-      handoff.status === "working" &&
-      handoff.targetThreadId !== null
-        ? [handoff.targetThreadId]
-        : [],
-    ),
-  ]);
 
 export class BotService extends Context.Service<
   BotService,
@@ -216,6 +167,8 @@ export class BotService extends Context.Service<
     readonly streamBotUpdates: (
       input?: BotListInput,
     ) => Stream.Stream<ReadonlyArray<BotSummary>, BotServiceError>;
+    /** Scoped coalesced invalidation subscription ordered before an initial summary read. */
+    readonly subscribeBotChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
 >()("t3/bots/BotService") {}
 
@@ -265,25 +218,20 @@ const make = Effect.gen(function* () {
     return yield* new BotHandleTakenError({ handle: base });
   });
 
-  const summarize = Effect.fnUntraced(function* (bot: BotRecord) {
-    const inbox = yield* store
-      .listInboxItems({ botId: bot.id })
-      .pipe(Effect.mapError(serviceError("bots.listInbox")));
-    const handoffs = yield* store
-      .listHandoffs({ botId: bot.id, activeOnly: true })
-      .pipe(Effect.mapError(serviceError("bots.listHandoffs")));
+  const summarizeWithStats = Effect.fnUntraced(function* (
+    bot: BotRecord,
+    stats: BotStore.BotSummaryStats,
+  ) {
     const identityDrift = yield* memory
       .identityDrift(bot)
       .pipe(Effect.mapError(serviceError("bots.identityDrift")));
-    const pending = inbox.filter((item) => item.status === "pending");
-    const live = { inbox, handoffs, botId: bot.id };
     return {
       ...bot,
-      activity: liveActivity(live),
-      pendingApprovalsCount: pending.filter((item) => item.kind === "permission_approval").length,
-      pendingQuestionsCount: pending.filter((item) => item.kind === "user_question").length,
-      activeThreadsCount: activeThreadIds(live).size,
-      unreadCount: pending.length,
+      activity: liveActivity(stats),
+      pendingApprovalsCount: stats.pendingApprovalsCount,
+      pendingQuestionsCount: stats.pendingQuestionsCount,
+      activeThreadsCount: stats.activeThreadsCount,
+      unreadCount: stats.unreadCount,
       identityDrift,
     } satisfies BotSummary;
   });
@@ -291,10 +239,19 @@ const make = Effect.gen(function* () {
   const listSummaries: BotService["Service"]["listSummaries"] = Effect.fn(
     "BotService.listSummaries",
   )(function* (input) {
+    const includeArchived = input?.includeArchived === true;
     const bots = yield* store
-      .listBots({ includeArchived: input?.includeArchived === true })
+      .listBots({ includeArchived })
       .pipe(Effect.mapError(serviceError("bots.list")));
-    return yield* Effect.forEach(bots, summarize);
+    if (bots.length === 0) return [];
+    const statsByBot = yield* store
+      .listBotSummaryStats({ includeArchived })
+      .pipe(Effect.mapError(serviceError("bots.summaryStats")));
+    return yield* Effect.forEach(
+      bots,
+      (bot) => summarizeWithStats(bot, statsByBot.get(bot.id) ?? BotStore.EMPTY_BOT_SUMMARY_STATS),
+      { concurrency: 8 },
+    );
   });
 
   const requireFactoryCreator = Effect.fnUntraced(function* (caller: BotFactoryCaller) {
@@ -558,7 +515,14 @@ const make = Effect.gen(function* () {
 
     getSummary: Effect.fn("BotService.getSummary")(function* (input) {
       const bot = yield* store.getBot(input.id).pipe(Effect.mapError(serviceError("bots.get")));
-      return bot === null ? null : yield* summarize(bot);
+      if (bot === null) return null;
+      const statsByBot = yield* store
+        .listBotSummaryStats({ botId: bot.id })
+        .pipe(Effect.mapError(serviceError("bots.summaryStats")));
+      return yield* summarizeWithStats(
+        bot,
+        statsByBot.get(bot.id) ?? BotStore.EMPTY_BOT_SUMMARY_STATS,
+      );
     }),
 
     list: Effect.fn("BotService.list")(function* (input) {
@@ -659,6 +623,8 @@ const make = Effect.gen(function* () {
           );
         }),
       ),
+
+    subscribeBotChanges: PubSub.subscribe(changes),
   });
 });
 

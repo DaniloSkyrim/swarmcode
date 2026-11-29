@@ -363,12 +363,23 @@ export function makeBotsRpcHandlers(deps: {
 
   return {
     [WS_METHODS.botsSubscribe]: (input: { readonly includeArchived?: boolean | undefined }) =>
-      Stream.merge(
-        Stream.merge(
-          bots.streamBotUpdates(input).pipe(Stream.map((botSummaries) => ({ bots: botSummaries }))),
-          botEventRouter.streamInboxUpdates().pipe(Stream.mapEffect(() => botListResult(input))),
-        ),
-        botHandoffs.streamHandoffUpdates().pipe(Stream.mapEffect(() => botListResult(input))),
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const botSub = yield* bots.subscribeBotChanges;
+          const inboxSub = yield* botEventRouter.subscribeInboxSignals;
+          const handoffSub = yield* botHandoffs.subscribeHandoffSignals;
+          const signals = Stream.merge(
+            Stream.merge(Stream.fromSubscription(botSub), Stream.fromSubscription(inboxSub)),
+            Stream.fromSubscription(handoffSub),
+          );
+          return Stream.concat(
+            Stream.fromEffect(botListResult(input)),
+            signals.pipe(
+              Stream.buffer({ capacity: 1, strategy: "sliding" }),
+              Stream.mapEffect(() => botListResult(input)),
+            ),
+          );
+        }),
       ).pipe(Stream.mapError(operationError("Failed to subscribe to bots."))),
     [WS_METHODS.botsList]: botListResult,
     [WS_METHODS.botsGet]: (input: { readonly id: BotId }) =>
@@ -522,13 +533,9 @@ export function makeBotsRpcHandlers(deps: {
       readonly activeOnly?: boolean | undefined;
     }) {
       yield* requireBot(input.botId);
-      const all = yield* botStore
-        .listHandoffs({ botId: input.botId })
+      const handoffs = yield* botStore
+        .listHandoffs({ botId: input.botId, activeOnly: input.activeOnly })
         .pipe(Effect.mapError(operationError("Failed to list bot handoffs.", input.botId)));
-      const handoffs =
-        input.activeOnly === true
-          ? all.filter((handoff) => handoff.status === "pending" || handoff.status === "working")
-          : all;
       return { handoffs };
     }),
     [WS_METHODS.botsHandoffsCreate]: Effect.fn("BotsRpcHandlers.handoffsCreate")(function* (

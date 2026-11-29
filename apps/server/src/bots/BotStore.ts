@@ -9,6 +9,7 @@ import {
   type BotGlobalSettings,
   type BotRecord,
   type ScheduledTaskId,
+  type ThreadId,
   BotGlobalSettings as BotGlobalSettingsSchema,
   BotHandoff as BotHandoffSchema,
   BotInboxItem as BotInboxItemSchema,
@@ -103,6 +104,24 @@ export interface BotScheduleBotLink {
   readonly updatedAt: string;
 }
 
+export interface BotSummaryStats {
+  readonly unreadCount: number;
+  readonly pendingApprovalsCount: number;
+  readonly pendingQuestionsCount: number;
+  readonly activeThreadsCount: number;
+  readonly hasWorkingHandoff: boolean;
+  readonly hasPendingLatestFailure: boolean;
+}
+
+export const EMPTY_BOT_SUMMARY_STATS: BotSummaryStats = {
+  unreadCount: 0,
+  pendingApprovalsCount: 0,
+  pendingQuestionsCount: 0,
+  activeThreadsCount: 0,
+  hasWorkingHandoff: false,
+  hasPendingLatestFailure: false,
+};
+
 export class BotStore extends Context.Service<
   BotStore,
   {
@@ -127,9 +146,18 @@ export class BotStore extends Context.Service<
      * items; without one the item id dedupes retries. An item already resolved stays resolved.
      */
     readonly upsertInboxItem: (item: BotInboxItem) => Effect.Effect<BotInboxItem, BotStoreError>;
+    /** Like `upsertInboxItem`, returning `null` when an existing row had identical content. */
+    readonly upsertInboxItemIfChanged: (
+      item: BotInboxItem,
+    ) => Effect.Effect<BotInboxItem | null, BotStoreError>;
     readonly getInboxItem: (
       id: BotInboxItemId,
     ) => Effect.Effect<BotInboxItem | null, BotStoreError>;
+    readonly findPendingRuntimeRequestInboxItem: (input: {
+      readonly botId: BotId;
+      readonly threadId: ThreadId;
+      readonly runtimeRequestId: string;
+    }) => Effect.Effect<BotInboxItem | null, BotStoreError>;
     readonly listInboxItems: (
       filter?: BotInboxListFilter,
     ) => Effect.Effect<ReadonlyArray<BotInboxItem>, BotStoreError>;
@@ -137,6 +165,18 @@ export class BotStore extends Context.Service<
       id: BotInboxItemId,
       status: BotInboxItemStatus,
     ) => Effect.Effect<BotInboxItem | null, BotStoreError>;
+    /** Like `updateInboxItemStatus`, reporting whether the row's status actually changed. */
+    readonly updateInboxItemStatusWithChange: (
+      id: BotInboxItemId,
+      status: BotInboxItemStatus,
+    ) => Effect.Effect<
+      { readonly item: BotInboxItem | null; readonly changed: boolean },
+      BotStoreError
+    >;
+    readonly listBotSummaryStats: (input?: {
+      readonly botId?: BotId | undefined;
+      readonly includeArchived?: boolean | undefined;
+    }) => Effect.Effect<ReadonlyMap<BotId, BotSummaryStats>, BotStoreError>;
 
     readonly createHandoff: (handoff: BotHandoff) => Effect.Effect<void, BotStoreError>;
     readonly getHandoff: (id: BotHandoffId) => Effect.Effect<BotHandoff | null, BotStoreError>;
@@ -246,6 +286,92 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
         created_at = ${item.createdAt}, updated_at = ${item.updatedAt}, resolved_at = ${item.resolvedAt}
       WHERE id = ${item.id}
     `;
+  });
+
+  const upsertInboxItemInternal = Effect.fnUntraced(function* (item: BotInboxItem) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const existingRows = yield* sql<BotInboxItemRow>`
+            SELECT * FROM bot_inbox_items
+            WHERE id = ${item.id} OR (
+              ${item.runtimeRequestId !== null} AND bot_id = ${item.botId}
+              AND thread_id = ${item.threadId} AND runtime_request_id = ${item.runtimeRequestId}
+            )
+            ORDER BY created_at ASC, id ASC
+            LIMIT 1
+          `;
+          const existing = existingRows[0];
+          const current =
+            existing === undefined ? null : yield* decodeInboxItem(existing.payload_json);
+          const merged: BotInboxItem =
+            current === null
+              ? item
+              : {
+                  ...item,
+                  id: current.id,
+                  createdAt: current.createdAt,
+                  // Once a person or expiry has closed the item, a retried event does not reopen it.
+                  ...(current.status === "pending"
+                    ? {}
+                    : {
+                        status: current.status,
+                        resolvedAt: current.resolvedAt,
+                      }),
+                };
+          const payloadJson = yield* encodeInboxItem(merged);
+          if (current !== null) {
+            const currentWithMergedUpdatedAt = yield* encodeInboxItem({
+              ...current,
+              updatedAt: merged.updatedAt,
+            });
+            if (currentWithMergedUpdatedAt === payloadJson) {
+              return { item: current, changed: false } as const;
+            }
+          }
+          if (current === null) {
+            yield* insertInboxRow(merged, payloadJson);
+          } else {
+            yield* updateInboxRow(merged, payloadJson);
+          }
+          return { item: merged, changed: true } as const;
+        }),
+      )
+      .pipe(Effect.mapError(storeError("bot_inbox_items.upsert")));
+  });
+
+  const updateInboxItemStatusInternal = Effect.fnUntraced(function* (
+    id: BotInboxItemId,
+    status: BotInboxItemStatus,
+  ) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<BotInboxItemRow>`
+            SELECT * FROM bot_inbox_items WHERE id = ${id}
+          `;
+          const row = rows[0];
+          if (row === undefined) return { item: null, changed: false } as const;
+          const current = yield* decodeInboxItem(row.payload_json);
+          if (current.status === status) return { item: current, changed: false } as const;
+          const at = DateTime.formatIso(yield* DateTime.now);
+          const next: BotInboxItem = {
+            ...current,
+            status,
+            updatedAt: at,
+            resolvedAt: status === "pending" ? null : at,
+          };
+          const payloadJson = yield* encodeInboxItem(next);
+          yield* sql`
+            UPDATE bot_inbox_items
+            SET status = ${status}, payload_json = ${payloadJson}, updated_at = ${at},
+                resolved_at = ${next.resolvedAt}
+            WHERE id = ${id}
+          `;
+          return { item: next, changed: true } as const;
+        }),
+      )
+      .pipe(Effect.mapError(storeError("bot_inbox_items.updateStatus")));
   });
 
   return BotStore.of({
@@ -366,41 +492,12 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
     }),
 
     upsertInboxItem: Effect.fn("BotStore.upsertInboxItem")(function* (item) {
-      return yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const existingRows = yield* sql<BotInboxItemRow>`
-              SELECT * FROM bot_inbox_items
-              WHERE id = ${item.id} OR (
-                ${item.runtimeRequestId !== null} AND bot_id = ${item.botId}
-                AND thread_id = ${item.threadId} AND runtime_request_id = ${item.runtimeRequestId}
-              )
-              ORDER BY created_at ASC, id ASC
-              LIMIT 1
-            `;
-            const existing = existingRows[0];
-            const merged: BotInboxItem =
-              existing === undefined
-                ? item
-                : {
-                    ...item,
-                    id: existing.id as BotInboxItem["id"],
-                    createdAt: existing.created_at,
-                    // Once a person or expiry has closed the item, a retried event does not reopen it.
-                    ...(existing.status === "pending"
-                      ? {}
-                      : {
-                          status: existing.status as BotInboxItem["status"],
-                          resolvedAt: existing.resolved_at,
-                        }),
-                  };
-            const payloadJson = yield* encodeInboxItem(merged);
-            yield* insertInboxRow(merged, payloadJson);
-            yield* updateInboxRow(merged, payloadJson);
-            return merged;
-          }),
-        )
-        .pipe(Effect.mapError(storeError("bot_inbox_items.upsert")));
+      return (yield* upsertInboxItemInternal(item)).item;
+    }),
+
+    upsertInboxItemIfChanged: Effect.fn("BotStore.upsertInboxItemIfChanged")(function* (item) {
+      const result = yield* upsertInboxItemInternal(item);
+      return result.changed ? result.item : null;
     }),
 
     getInboxItem: Effect.fn("BotStore.getInboxItem")(function* (id) {
@@ -410,6 +507,21 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       const row = rows[0];
       return row === undefined ? null : yield* decodeInboxRow(row);
     }),
+
+    findPendingRuntimeRequestInboxItem: Effect.fn("BotStore.findPendingRuntimeRequestInboxItem")(
+      function* (input) {
+        const rows = yield* sql<BotInboxItemRow>`
+          SELECT * FROM bot_inbox_items
+          WHERE bot_id = ${input.botId}
+            AND thread_id = ${input.threadId}
+            AND runtime_request_id = ${input.runtimeRequestId}
+            AND status = 'pending'
+          LIMIT 1
+        `.pipe(Effect.mapError(storeError("bot_inbox_items.findPendingRuntimeRequest")));
+        const row = rows[0];
+        return row === undefined ? null : yield* decodeInboxRow(row);
+      },
+    ),
 
     listInboxItems: Effect.fn("BotStore.listInboxItems")(function* (filter) {
       const rows = yield* sql<BotInboxItemRow>`
@@ -424,33 +536,146 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
     }),
 
     updateInboxItemStatus: Effect.fn("BotStore.updateInboxItemStatus")(function* (id, status) {
+      return (yield* updateInboxItemStatusInternal(id, status)).item;
+    }),
+
+    updateInboxItemStatusWithChange: Effect.fn("BotStore.updateInboxItemStatusWithChange")(
+      function* (id, status) {
+        return yield* updateInboxItemStatusInternal(id, status);
+      },
+    ),
+
+    listBotSummaryStats: Effect.fn("BotStore.listBotSummaryStats")(function* (input) {
+      const botId = input?.botId;
+      const includeArchived = input?.includeArchived === true;
+      const activeOnly = botId === undefined && !includeArchived;
+
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const rows = yield* sql<BotInboxItemRow>`
-              SELECT * FROM bot_inbox_items WHERE id = ${id}
+            const pendingRows = yield* sql<{
+              readonly bot_id: string;
+              readonly unread_count: number | bigint;
+              readonly pending_approvals_count: number | bigint;
+              readonly pending_questions_count: number | bigint;
+            }>`
+              SELECT
+                bot_id,
+                COUNT(*) AS unread_count,
+                SUM(CASE WHEN kind = 'permission_approval' THEN 1 ELSE 0 END) AS pending_approvals_count,
+                SUM(CASE WHEN kind = 'user_question' THEN 1 ELSE 0 END) AS pending_questions_count
+              FROM bot_inbox_items
+              WHERE ${sql.and([
+                sql`status = 'pending'`,
+                ...(botId === undefined ? [] : [sql`bot_id = ${botId}`]),
+                ...(activeOnly
+                  ? [sql`bot_id IN (SELECT id FROM bots WHERE archived_at IS NULL)`]
+                  : []),
+              ])}
+              GROUP BY bot_id
             `;
-            const row = rows[0];
-            if (row === undefined) return null;
-            const current = yield* decodeInboxItem(row.payload_json);
-            const at = DateTime.formatIso(yield* DateTime.now);
-            const next: BotInboxItem = {
-              ...current,
-              status,
-              updatedAt: at,
-              resolvedAt: status === "pending" ? null : at,
+
+            const activeThreadRows = yield* sql<{
+              readonly bot_id: string;
+              readonly active_threads_count: number | bigint;
+            }>`
+              SELECT bot_id, COUNT(*) AS active_threads_count
+              FROM (
+                SELECT bot_id, thread_id
+                FROM bot_inbox_items
+                WHERE ${sql.and([
+                  sql`status = 'pending'`,
+                  sql`kind IN ('permission_approval', 'user_question')`,
+                  ...(botId === undefined ? [] : [sql`bot_id = ${botId}`]),
+                  ...(activeOnly
+                    ? [sql`bot_id IN (SELECT id FROM bots WHERE archived_at IS NULL)`]
+                    : []),
+                ])}
+                UNION
+                SELECT to_bot_id AS bot_id, target_thread_id AS thread_id
+                FROM bot_handoffs
+                WHERE ${sql.and([
+                  sql`status = 'working'`,
+                  sql`target_thread_id IS NOT NULL`,
+                  ...(botId === undefined ? [] : [sql`to_bot_id = ${botId}`]),
+                  ...(activeOnly
+                    ? [sql`to_bot_id IN (SELECT id FROM bots WHERE archived_at IS NULL)`]
+                    : []),
+                ])}
+              )
+              GROUP BY bot_id
+            `;
+
+            const workingHandoffRows = yield* sql<{ readonly bot_id: string }>`
+              SELECT DISTINCT to_bot_id AS bot_id
+              FROM bot_handoffs
+              WHERE ${sql.and([
+                sql`status = 'working'`,
+                ...(botId === undefined ? [] : [sql`to_bot_id = ${botId}`]),
+                ...(activeOnly
+                  ? [sql`to_bot_id IN (SELECT id FROM bots WHERE archived_at IS NULL)`]
+                  : []),
+              ])}
+            `;
+
+            const latestFailureRows = yield* sql<{
+              readonly bot_id: string;
+              readonly has_pending_latest_failure: number | bigint;
+            }>`
+              SELECT
+                b.id AS bot_id,
+                COALESCE((
+                  SELECT CASE WHEN i.kind = 'run_failed' AND i.status = 'pending' THEN 1 ELSE 0 END
+                  FROM bot_inbox_items i
+                  WHERE i.bot_id = b.id AND i.kind IN ('run_completed', 'run_failed')
+                  ORDER BY i.created_at DESC, i.updated_at DESC, i.id ASC
+                  LIMIT 1
+                ), 0) AS has_pending_latest_failure
+              FROM bots b
+              WHERE ${sql.and([
+                ...(botId === undefined ? [] : [sql`b.id = ${botId}`]),
+                ...(activeOnly ? [sql`b.archived_at IS NULL`] : []),
+              ])}
+            `;
+
+            const statsByBot = new Map<BotId, BotSummaryStats>();
+            const mutable = (id: BotId) => {
+              let entry = statsByBot.get(id);
+              if (entry === undefined) {
+                entry = { ...EMPTY_BOT_SUMMARY_STATS };
+                statsByBot.set(id, entry);
+              }
+              return entry as {
+                unreadCount: number;
+                pendingApprovalsCount: number;
+                pendingQuestionsCount: number;
+                activeThreadsCount: number;
+                hasWorkingHandoff: boolean;
+                hasPendingLatestFailure: boolean;
+              };
             };
-            const payloadJson = yield* encodeInboxItem(next);
-            yield* sql`
-              UPDATE bot_inbox_items
-              SET status = ${status}, payload_json = ${payloadJson}, updated_at = ${at},
-                  resolved_at = ${next.resolvedAt}
-              WHERE id = ${id}
-            `;
-            return next;
+
+            for (const row of pendingRows) {
+              const entry = mutable(row.bot_id as BotId);
+              entry.unreadCount = Number(row.unread_count);
+              entry.pendingApprovalsCount = Number(row.pending_approvals_count);
+              entry.pendingQuestionsCount = Number(row.pending_questions_count);
+            }
+            for (const row of activeThreadRows) {
+              mutable(row.bot_id as BotId).activeThreadsCount = Number(row.active_threads_count);
+            }
+            for (const row of workingHandoffRows) {
+              mutable(row.bot_id as BotId).hasWorkingHandoff = true;
+            }
+            for (const row of latestFailureRows) {
+              mutable(row.bot_id as BotId).hasPendingLatestFailure =
+                Number(row.has_pending_latest_failure) !== 0;
+            }
+
+            return statsByBot;
           }),
         )
-        .pipe(Effect.mapError(storeError("bot_inbox_items.updateStatus")));
+        .pipe(Effect.mapError(storeError("bot_inbox_items.summaryStats")));
     }),
 
     createHandoff: Effect.fn("BotStore.createHandoff")(function* (handoff) {

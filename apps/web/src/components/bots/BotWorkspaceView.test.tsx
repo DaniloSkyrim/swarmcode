@@ -94,7 +94,13 @@ const workspaceViewFixture = vi.hoisted(() => {
     hasPendingUserInput: false,
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
-  return { bot, inboxItems: [] as unknown[], navigate: vi.fn(), threadShell };
+  return {
+    bot,
+    inboxItems: [] as unknown[],
+    navigate: vi.fn(),
+    threadShell,
+    queriedKinds: [] as string[],
+  };
 });
 
 vi.mock("@effect/atom-react", async (importOriginal) => ({
@@ -102,9 +108,9 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   useAtomValue: (atom: unknown) =>
     atom === "bots-list-status"
       ? "ready"
-      : atom === "bots-default-model"
-        ? null
-        : [workspaceViewFixture.bot],
+      : atom === "bots-list"
+        ? [workspaceViewFixture.bot]
+        : null,
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -164,6 +170,9 @@ vi.mock("~/state/use-orchestration-command", () => ({
 vi.mock("~/state/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/query")>()),
   useEnvironmentQuery: (query: null | { kind?: string }) => {
+    if (query?.kind !== undefined) {
+      workspaceViewFixture.queriedKinds.push(query.kind);
+    }
     const data =
       query?.kind === "inbox"
         ? { items: workspaceViewFixture.inboxItems }
@@ -180,7 +189,7 @@ vi.mock("~/state/query", async (importOriginal) => ({
                   : query?.kind === "scheduled-tasks"
                     ? { tasks: [] }
                     : undefined;
-    return { data, isPending: false, refresh: vi.fn() };
+    return { data, error: null, isPending: false, refresh: vi.fn() };
   },
 }));
 vi.mock("~/state/bots", () => {
@@ -193,7 +202,10 @@ vi.mock("~/state/bots", () => {
     botMemoryAtom: () => ({ kind: "memory" }),
     botPlaybooksAtom: () => ({ kind: "playbooks" }),
     botsDefaultModelSelectionAtom: "bots-default-model",
-    botsListAtom: {},
+    botsSettingsLoadedAtom: "bots-settings-loaded",
+    refreshBotSettings: () => undefined,
+    refreshBotManageLists: () => undefined,
+    botsListAtom: "bots-list",
     botsListStatusAtom: "bots-list-status",
     useBotsSupported: () => true,
     useCreateBotHandoff: command,
@@ -316,6 +328,7 @@ const playbook: BotPlaybook = {
 
 describe("BotWorkspaceView chrome", () => {
   it("renders a minimal header with the manage drawer closed by default", () => {
+    workspaceViewFixture.queriedKinds.length = 0;
     const html = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
 
     expect(html).toContain("Ada");
@@ -328,6 +341,7 @@ describe("BotWorkspaceView chrome", () => {
     expect(html).not.toContain("Handoff to another bot");
     expect(html).not.toContain("Edit bot details");
     expect(html).not.toContain("Recent updates");
+    expect(workspaceViewFixture.queriedKinds).toEqual(["inbox"]);
   });
 
   it("leaves the main thread's requests to its composer and lists the other threads' requests", () => {

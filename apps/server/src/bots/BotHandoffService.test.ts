@@ -3,11 +3,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { type BotRecord, BotId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
+import * as PubSub from "effect/PubSub";
+import type * as Scope from "effect/Scope";
 
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotStore from "./BotStore.ts";
@@ -37,7 +37,7 @@ const bot = (value: string): BotRecord => ({
 });
 
 const withService = <A, E>(
-  use: Effect.Effect<A, E, BotHandoffService.BotHandoffService | BotStore.BotStore>,
+  use: Effect.Effect<A, E, BotHandoffService.BotHandoffService | BotStore.BotStore | Scope.Scope>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -226,7 +226,7 @@ it.effect(
     ),
 );
 
-it.effect("publishes live updates on handoff state changes and stores correlation ids", () =>
+it.effect("publishes coalesced signals on handoff state changes and stores correlation ids", () =>
   withService(
     Effect.gen(function* () {
       const store = yield* BotStore.BotStore;
@@ -234,10 +234,8 @@ it.effect("publishes live updates on handoff state changes and stores correlatio
       yield* store.createBot(bot("a"));
       yield* store.createBot(bot("b"));
 
-      const collect = yield* service
-        .streamHandoffUpdates()
-        .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
-      yield* Effect.yieldNow;
+      const subscription = yield* service.subscribeHandoffSignals;
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 10), []);
 
       const created = yield* service.create({
         fromBotId: botId("a"),
@@ -245,19 +243,25 @@ it.effect("publishes live updates on handoff state changes and stores correlatio
         sourceThreadId: threadId("source"),
         prompt: "inspect",
       });
+      assert.equal((yield* PubSub.takeUpTo(subscription, 10)).length, 1);
+      assert.equal((yield* store.getHandoff(created.id))?.status, "pending");
+
       const started = yield* service.start(created.id, threadId("target"), {
         targetMessageId: MessageId.make("msg:1"),
         targetRunId: RunId.make("run:1"),
       });
       assert.equal(started.targetMessageId, MessageId.make("msg:1"));
       assert.equal(started.targetRunId, RunId.make("run:1"));
-      yield* service.complete(created.id, { summary: "ok" });
+      assert.equal((yield* PubSub.takeUpTo(subscription, 10)).length, 1);
+      assert.equal((yield* store.getHandoff(created.id))?.status, "working");
 
-      const events = yield* Fiber.join(collect);
-      assert.deepStrictEqual(
-        events.map((handoff) => handoff.status),
-        ["pending", "working", "completed"],
-      );
+      yield* service.complete(created.id, { summary: "ok" });
+      assert.equal((yield* PubSub.takeUpTo(subscription, 10)).length, 1);
+      assert.equal((yield* store.getHandoff(created.id))?.status, "completed");
+
+      // Idempotent complete must not publish another signal.
+      yield* service.complete(created.id, { summary: "ok" });
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 10), []);
     }),
   ),
 );

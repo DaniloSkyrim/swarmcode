@@ -187,6 +187,10 @@ it.effect("syncs identity, detects drift, parses playbooks and bounds prompt mem
         expectedSha256: identity.sha256,
       });
       assert.isTrue(yield* memory.identityDrift(subject));
+      yield* memory.syncIdentity(subject);
+      assert.isFalse(yield* memory.identityDrift(subject));
+      yield* memory.deleteFile(subject, "IDENTITY.md");
+      assert.isTrue(yield* memory.identityDrift(subject));
     }),
   ),
 );

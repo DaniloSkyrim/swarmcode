@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -28,7 +28,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
 import { Archive, ArrowRightLeft, MoreHorizontal, Pencil, SlidersHorizontal } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import ChatView from "~/components/ChatView";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
@@ -75,6 +75,10 @@ import {
   botMemoryAtom,
   botPlaybooksAtom,
   botsDefaultModelSelectionAtom,
+  botsSettingsLoadedAtom,
+  refreshBotManageLists,
+  refreshBotSettings,
+  type BotManageList,
   botsListAtom,
   botsListStatusAtom,
   useBotsSupported,
@@ -230,7 +234,9 @@ function BotWorkspace({
   const environmentId = usePrimaryEnvironmentId();
   const threadShells = useQuietThreadShells();
   const projects = useProjects();
+  // Read before Manage opens: a playbook run or schedule picks its model as soon as it's clicked.
   const botsDefaultModelSelection = useAtomValue(botsDefaultModelSelectionAtom);
+  const botsSettingsLoaded = useAtomValue(botsSettingsLoadedAtom);
   const browserProfiles = useClientSettings((settings) =>
     resolveBrowserProfiles(settings.browserProfiles),
   );
@@ -258,6 +264,31 @@ function BotWorkspace({
   const [handoffDialogVersion, setHandoffDialogVersion] = useState(0);
   const [manageOpen, setManageOpen] = useState(false);
   const [manageTab, setManageTab] = useState<BotWorkspaceTabId>("threads");
+  const registry = useContext(RegistryContext);
+  // A closed tab's lists skip live refreshes, so a copy cached seconds ago would still count as
+  // fresh. Showing the tab again re-reads the lists the previous tab didn't already keep live.
+  const manageTabLists = (tab: BotWorkspaceTabId): ReadonlyArray<BotManageList> =>
+    tab === "threads"
+      ? ["handoffs", "managedThreads"]
+      : tab === "memory"
+        ? ["memory"]
+        : tab === "playbooks"
+          ? ["memory", "playbooks"]
+          : tab === "browser"
+            ? ["playbooks"]
+            : [];
+  const changeManageOpen = (open: boolean) => {
+    if (open && !manageOpen) refreshBotManageLists(registry, bot.id, manageTabLists(manageTab));
+    setManageOpen(open);
+  };
+  const changeManageTab = (tab: BotWorkspaceTabId) => {
+    if (manageOpen && tab !== manageTab) {
+      const live = manageTabLists(manageTab);
+      const lists = manageTabLists(tab).filter((list) => !live.includes(list));
+      refreshBotManageLists(registry, bot.id, lists);
+    }
+    setManageTab(tab);
+  };
   const [recording, setRecording] = useState<BotShowMeRecordingState>({ status: "idle" });
   const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(new Set());
   const [ensuredMainThreadId, setEnsuredMainThreadId] = useState<ThreadId | null>(null);
@@ -280,15 +311,25 @@ function BotWorkspace({
   const previewState = useThreadPreviewState(mainThreadRef);
 
   const inboxQuery = useEnvironmentQuery(botInboxAtom(bot.id));
-  const memoryQuery = useEnvironmentQuery(botMemoryAtom(bot.id));
-  const playbooksQuery = useEnvironmentQuery(botPlaybooksAtom(bot.id));
-  const handoffsQuery = useEnvironmentQuery(botHandoffsAtom(bot.id));
-  const managedThreadsQuery = useEnvironmentQuery(botManagedThreadsAtom(bot.id));
-  const connectedAppsQuery = useEnvironmentQuery(botConnectedAppsCatalogAtom);
+  const threadsTabActive = manageOpen && manageTab === "threads";
+  // Playbooks tab reads memoryFiles for fileSha256ByPath; Browser tab reads playbooks for playbookSlugs.
+  const memoryNeeded = manageOpen && (manageTab === "memory" || manageTab === "playbooks");
+  const playbooksNeeded = manageOpen && (manageTab === "playbooks" || manageTab === "browser");
+  const schedulesNeeded = manageOpen && manageTab === "schedules";
+  const connectedAppsNeeded = (manageOpen && manageTab === "ecosystem") || editorOpen;
+  const memoryQuery = useEnvironmentQuery(memoryNeeded ? botMemoryAtom(bot.id) : null);
+  const playbooksQuery = useEnvironmentQuery(playbooksNeeded ? botPlaybooksAtom(bot.id) : null);
+  const handoffsQuery = useEnvironmentQuery(threadsTabActive ? botHandoffsAtom(bot.id) : null);
+  const managedThreadsQuery = useEnvironmentQuery(
+    threadsTabActive ? botManagedThreadsAtom(bot.id) : null,
+  );
+  const connectedAppsQuery = useEnvironmentQuery(
+    connectedAppsNeeded ? botConnectedAppsCatalogAtom : null,
+  );
   const scheduledTasksQuery = useEnvironmentQuery(
-    environmentId === null
-      ? null
-      : serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+    schedulesNeeded && environmentId !== null
+      ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
+      : null,
   );
   const manageQueries = [
     inboxQuery,
@@ -366,6 +407,14 @@ function BotWorkspace({
   const botSchedules = botSchedulesForBot(scheduledTasks, bot.id);
   const modelSelectionForNewWork = () =>
     bot.preferredModelSelection ?? botsDefaultModelSelection ?? mainThreadShell?.modelSelection;
+  // Until settings arrive, a missing bots default could just be one that hasn't loaded yet.
+  const waitingForDefaultModel = () => {
+    if (bot.preferredModelSelection || botsSettingsLoaded) return false;
+    // Ask again, so trying again works even if the first read never answered.
+    refreshBotSettings(registry);
+    return true;
+  };
+  const defaultModelLoading = () => gt("Bot settings are still loading. Try again in a moment.");
 
   const showActionError = (title: string, error: unknown) => {
     toastManager.add({ type: "error", title, description: errorMessage(error) });
@@ -497,6 +546,10 @@ function BotWorkspace({
       showActionError(gt("Could not run playbook"), gt("The bot's main thread is not ready."));
       return;
     }
+    if (waitingForDefaultModel()) {
+      showActionError(gt("Could not run playbook"), defaultModelLoading());
+      return;
+    }
     // The run shows up in the main thread, so the sheet steps aside for it.
     setManageOpen(false);
     void runBotPlaybookNow({
@@ -513,6 +566,7 @@ function BotWorkspace({
     });
   };
   const createSchedule = (input: BotScheduleCreateInput) => {
+    if (waitingForDefaultModel()) return Promise.reject(new Error(defaultModelLoading()));
     const modelSelection = modelSelectionForNewWork();
     if (modelSelection === undefined || modelSelection === null) {
       return Promise.reject(
@@ -656,7 +710,7 @@ function BotWorkspace({
             <Button
               aria-expanded={manageOpen}
               aria-haspopup="dialog"
-              onClick={() => setManageOpen(true)}
+              onClick={() => changeManageOpen(true)}
               size="xs"
               variant="outline"
             >
@@ -737,7 +791,7 @@ function BotWorkspace({
         )}
       </div>
 
-      <Sheet onOpenChange={setManageOpen} open={manageOpen}>
+      <Sheet onOpenChange={changeManageOpen} open={manageOpen}>
         <SheetPopup className="max-w-3xl" side="right">
           <SheetHeader className="sr-only">
             <SheetTitle>{gt("Manage {name}", { name: bot.name })}</SheetTitle>
@@ -756,13 +810,13 @@ function BotWorkspace({
             loading={{
               threads: firstLoad(managedThreadsQuery) || firstLoad(handoffsQuery),
               memory: firstLoad(memoryQuery),
-              playbooks: firstLoad(playbooksQuery),
+              playbooks: firstLoad(playbooksQuery) || firstLoad(memoryQuery),
               schedules: firstLoad(scheduledTasksQuery),
               ecosystem: firstLoad(connectedAppsQuery),
             }}
             managedThreads={managedThreads}
             memoryFiles={memoryFiles}
-            onActiveTabChange={setManageTab}
+            onActiveTabChange={changeManageTab}
             onAddSkill={onAddSkill}
             onCreateDedicatedBrowserProfile={onCreateDedicatedBrowserProfile}
             onCreateSchedule={onCreateSchedule}

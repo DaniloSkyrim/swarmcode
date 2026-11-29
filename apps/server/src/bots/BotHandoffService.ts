@@ -16,8 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
 
 import * as BotStore from "./BotStore.ts";
 
@@ -143,8 +143,8 @@ export class BotHandoffService extends Context.Service<
       },
     ) => Effect.Effect<BotHandoff, HandoffFailure>;
     readonly cancel: (id: BotHandoffId) => Effect.Effect<BotHandoff, HandoffFailure>;
-    /** Live handoff state writes so bot subscribers reflect active and finished handoffs. */
-    readonly streamHandoffUpdates: () => Stream.Stream<BotHandoff>;
+    /** Scoped coalesced invalidation subscription ordered before an initial summary read. */
+    readonly subscribeHandoffSignals: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
 >()("t3/bots/BotHandoffService") {}
 
@@ -173,10 +173,10 @@ const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const random = yield* SecureRandom.SecureRandom;
   const handoffLock = yield* Semaphore.make(1);
-  const handoffChanges = yield* PubSub.unbounded<BotHandoff>();
+  const handoffSignals = yield* PubSub.sliding<void>(1);
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
-  const publish = (handoff: BotHandoff) => PubSub.publish(handoffChanges, handoff);
+  const publish = PubSub.publish(handoffSignals, undefined);
 
   const requireHandoff = Effect.fnUntraced(function* (id: BotHandoffId) {
     const handoff = yield* store.getHandoff(id).pipe(Effect.mapError(serviceError("handoffs.get")));
@@ -189,7 +189,7 @@ const make = Effect.gen(function* () {
       .updateHandoff(handoff)
       .pipe(Effect.mapError(serviceError("handoffs.update")));
     if (!updated) return yield* new BotHandoffNotFoundError({ handoffId: handoff.id });
-    yield* publish(handoff);
+    yield* publish;
     return handoff;
   });
 
@@ -289,7 +289,7 @@ const make = Effect.gen(function* () {
           yield* store
             .createHandoff(handoff)
             .pipe(Effect.mapError(serviceError("handoffs.create")));
-          yield* publish(handoff);
+          yield* publish;
           return handoff;
         }),
       );
@@ -339,13 +339,7 @@ const make = Effect.gen(function* () {
       return yield* finish(id, "cancelled", undefined);
     }),
 
-    streamHandoffUpdates: () =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(handoffChanges);
-          return Stream.fromSubscription(subscription);
-        }),
-      ),
+    subscribeHandoffSignals: PubSub.subscribe(handoffSignals),
   });
 });
 

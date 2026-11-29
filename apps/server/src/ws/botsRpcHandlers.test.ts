@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { afterEach, vi } from "vite-plus/test";
@@ -33,6 +34,7 @@ import * as BotMemoryService from "../bots/BotMemoryService.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -114,6 +116,12 @@ it.effect(
         Layer.provideMerge(handoffLayer),
         Layer.provideMerge(Layer.succeed(ProjectionStore.ProjectionStoreV2, projections)),
         Layer.provideMerge(Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+        Layer.provideMerge(
+          Layer.mock(EventSink.EventSinkV2)({
+            stream: () => Stream.never,
+            latestSequence: () => Effect.succeed(0),
+          }),
+        ),
       );
 
       const use = Effect.gen(function* () {
@@ -564,4 +572,224 @@ it.effect(
         ),
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.effect("does not rebuild bots.subscribe summaries on duplicate no-op inbox upserts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bots-ws-noop-" });
+    const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const storeLayer = BotStore.layerTest(path.join(directory, "bots.sqlite")).pipe(
+      Layer.provide(platform),
+    );
+    const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platform));
+    const configLayer = ServerConfig.ServerConfig.layerTest(
+      process.cwd(),
+      path.join(directory, "home"),
+    ).pipe(Layer.provideMerge(platform));
+    const serviceLayer = BotService.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
+    );
+    const handoffLayer = BotHandoffService.layer.pipe(
+      Layer.provideMerge(storeLayer),
+      Layer.provideMerge(platform),
+    );
+    const serverSettingsLayer = Layer.mock(ServerSettingsService.ServerSettingsService)({
+      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+    });
+    const secretStoreLayer = ServerSecretStore.layer.pipe(Layer.provideMerge(configLayer));
+    const connectedAppsLayer = BotConnectedAppsService.layer.pipe(
+      Layer.provideMerge(secretStoreLayer),
+      Layer.provide(serverSettingsLayer),
+      Layer.provideMerge(configLayer),
+    );
+
+    const managedThreadId = ThreadId.make("thread:managed");
+    const threads = new Map<string, unknown>();
+    const records = new Map<string, unknown>();
+    const projections = {
+      findThread: (id: ThreadId) => Effect.succeed(threads.get(id) ?? null),
+      getThreadRecords: (id: ThreadId) =>
+        Effect.succeed(
+          records.get(id) ?? { runtimeRequests: [], turnItems: [], runs: [], messages: [] },
+        ),
+      listActiveThreads: () => Effect.succeed([]),
+      getThreadShell: () => Effect.succeed(null),
+    } as unknown as ProjectionStore.ProjectionStoreV2["Service"];
+    const orchestrator = {
+      dispatch: (command: OrchestrationV2ServerCommand) =>
+        Effect.succeed({ commandId: command.commandId, storedEvents: [] }),
+      streamStoredEvents: Stream.never,
+    } as unknown as Orchestrator.OrchestratorV2["Service"];
+    const routerLayer = BotEventRouter.layer.pipe(
+      Layer.provideMerge(storeLayer),
+      Layer.provideMerge(handoffLayer),
+      Layer.provideMerge(Layer.succeed(ProjectionStore.ProjectionStoreV2, projections)),
+      Layer.provideMerge(Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+      Layer.provideMerge(
+        Layer.mock(EventSink.EventSinkV2)({
+          stream: () => Stream.never,
+          latestSequence: () => Effect.succeed(0),
+        }),
+      ),
+    );
+
+    const use = Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const botMemory = yield* BotMemoryService.BotMemoryService;
+      const botStore = yield* BotStore.BotStore;
+      const botHandoffs = yield* BotHandoffService.BotHandoffService;
+      const botEventRouter = yield* BotEventRouter.BotEventRouter;
+      const botConnectedApps = yield* BotConnectedAppsService.BotConnectedAppsService;
+
+      let listSummariesCalls = 0;
+      const instrumentedBots: BotService.BotService["Service"] = {
+        ...bots,
+        listSummaries: (input) =>
+          Effect.suspend(() => {
+            listSummariesCalls += 1;
+            return bots.listSummaries(input);
+          }),
+      };
+
+      const handlers = makeBotsRpcHandlers({
+        bots: instrumentedBots,
+        botMemory,
+        botHandoffs,
+        botConnectedApps,
+        botEventRouter,
+        botStore,
+        projections,
+        threadLaunch: {} as never,
+        threadManagement: {} as never,
+        managedFolders: { ensureScratchProject: Effect.succeed({ projectId }) } as never,
+        projectService: { getById: () => Effect.succeedNone } as never,
+        providerRegistry: { getProviders: Effect.succeed([]) } as never,
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) } as never,
+        serverEnvironment: {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("env:test")),
+        } as never,
+        previewAutomation: {} as never,
+        mcpProviderSessions: { read: () => Effect.succeed(null) } as never,
+        newCommandId: Effect.succeed(CommandId.make("cmd:1")),
+      });
+
+      const created = yield* bots.create({ name: "Sentinel" });
+      threads.set(managedThreadId, {
+        id: managedThreadId,
+        projectId,
+        title: "Managed",
+        managedByBotId: created.id,
+        pullRequests: [],
+        updatedAt: occurredAt,
+      });
+      records.set(managedThreadId, {
+        runtimeRequests: [],
+        turnItems: [],
+        runs: [],
+        messages: [],
+      });
+
+      const sawInitial = yield* Deferred.make<void>();
+      const sawPending = yield* Deferred.make<void>();
+      const sawSettled = yield* Deferred.make<void>();
+      let emissions = 0;
+      let observedPending = false;
+      const fiber = yield* Effect.forkChild(
+        handlers[WS_METHODS.botsSubscribe]({}).pipe(
+          Stream.tap(({ bots: summaries }) =>
+            Effect.gen(function* () {
+              emissions += 1;
+              if (emissions === 1) yield* Deferred.succeed(sawInitial, undefined);
+              if (summaries.some((entry) => entry.pendingApprovalsCount === 1)) {
+                observedPending = true;
+                yield* Deferred.succeed(sawPending, undefined);
+              } else if (
+                observedPending &&
+                summaries.some(
+                  (entry) => entry.id === created.id && entry.pendingApprovalsCount === 0,
+                )
+              ) {
+                yield* Deferred.succeed(sawSettled, undefined);
+              }
+            }),
+          ),
+          Stream.runDrain,
+        ),
+      );
+
+      yield* Deferred.await(sawInitial);
+      assert.equal(listSummariesCalls, 1);
+
+      const inboxSub = yield* botEventRouter.subscribeInboxSignals;
+      const requestEvent = {
+        id: "event:runtime-1",
+        type: "runtime-request.updated",
+        threadId: managedThreadId,
+        runId: "run:1",
+        payload: {
+          id: "request:1",
+          threadId: managedThreadId,
+          nodeId: "node:1",
+          kind: "command",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: occurredAt,
+          updatedAt: occurredAt,
+        },
+        occurredAt,
+      } as unknown as OrchestrationV2DomainEvent;
+
+      yield* botEventRouter.handle(requestEvent);
+      assert.equal((yield* PubSub.takeUpTo(inboxSub, 10)).length, 1);
+      yield* Deferred.await(sawPending);
+      const callsAfterFirstRequest = listSummariesCalls;
+      assert.equal(callsAfterFirstRequest, 2);
+
+      // Re-handle the exact same pending request 5 times with newer timestamps;
+      // check the raw signal subscription after each call so sliding(1) cannot mask a publish.
+      for (let index = 1; index <= 5; index += 1) {
+        yield* botEventRouter.handle({
+          ...requestEvent,
+          id: `event:runtime-dup-${index}`,
+          occurredAt: DateTime.makeUnsafe(`2026-01-01T00:0${index}:00.000Z`),
+        } as unknown as OrchestrationV2DomainEvent);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(inboxSub, 10), []);
+      }
+
+      // Resolve the same runtime request on the same inbox signal path as a deterministic barrier.
+      yield* botEventRouter.handle({
+        ...requestEvent,
+        id: "event:runtime-resolved",
+        payload: {
+          ...(requestEvent.payload as Record<string, unknown>),
+          status: "resolved",
+        },
+        occurredAt: DateTime.makeUnsafe("2026-01-01T00:06:00.000Z"),
+      } as unknown as OrchestrationV2DomainEvent);
+      assert.equal((yield* PubSub.takeUpTo(inboxSub, 10)).length, 1);
+      yield* Deferred.await(sawSettled);
+      yield* Fiber.interrupt(fiber);
+
+      assert.equal(
+        listSummariesCalls,
+        callsAfterFirstRequest + 1,
+        `expected no-op inbox upserts to trigger 0 summary rebuilds, got ${listSummariesCalls - callsAfterFirstRequest - 1}`,
+      );
+    });
+
+    return yield* use.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          serviceLayer,
+          memoryLayer,
+          storeLayer,
+          handoffLayer,
+          routerLayer,
+          connectedAppsLayer,
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );

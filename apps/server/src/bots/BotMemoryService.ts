@@ -7,6 +7,7 @@ import {
   type BotPlaybookSaveInput,
   type BotRecord,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -195,6 +196,31 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const writeLock = yield* Semaphore.make(1);
+  const identityHashCache = new Map<
+    string,
+    { readonly statKey: string; readonly sha256: string }
+  >();
+
+  const IDENTITY_STAT_CACHE_GRACE_MS = 2_000;
+  const identityStatKey = (info: FileSystem.File.Info, observedAtMs: number): string | null => {
+    if (Option.isNone(info.mtime)) return null;
+    const mtimeMs = info.mtime.value.getTime();
+    // Skip caching until mtime is past coarse kernel timer and filesystem granularity (up to 2s).
+    if (observedAtMs - mtimeMs < IDENTITY_STAT_CACHE_GRACE_MS) return null;
+    const ino = Option.getOrElse(info.ino, () => -1n);
+    return `${info.dev}:${ino}:${info.size}:${mtimeMs}`;
+  };
+
+  const cacheIdentityHash = (target: string, statKey: string | null, hash: string) => {
+    if (statKey === null) {
+      identityHashCache.delete(target);
+      return;
+    }
+    if (identityHashCache.size >= 256 && !identityHashCache.has(target)) {
+      identityHashCache.clear();
+    }
+    identityHashCache.set(target, { statKey, sha256: hash });
+  };
 
   const appName =
     (yield* HostProcess.Environment).T3CODE_APP_FLAVOR === "r3" ? "R3 Code" : "T3 Code";
@@ -358,6 +384,7 @@ const make = Effect.gen(function* () {
           yield* atomicWrite(target, input.content).pipe(
             Effect.mapError(ioError("write", input.relativePath)),
           );
+          if (input.relativePath === "IDENTITY.md") identityHashCache.delete(target);
           const written = yield* readFileAt(bot, input.relativePath, target);
           if (written === null) {
             return yield* new BotMemoryIoError({
@@ -373,6 +400,7 @@ const make = Effect.gen(function* () {
 
     deleteFile: Effect.fn("BotMemoryService.deleteFile")(function* (bot, relativePath) {
       const target = yield* resolveTarget(bot, relativePath);
+      if (relativePath === "IDENTITY.md") identityHashCache.delete(target);
       return yield* fs.remove(target).pipe(
         Effect.as(true),
         Effect.catchIf(
@@ -397,6 +425,7 @@ const make = Effect.gen(function* () {
           yield* atomicWrite(target, bot.rolePrompt).pipe(
             Effect.mapError(ioError("write", relativePath)),
           );
+          identityHashCache.delete(target);
           const written = yield* readFileAt(bot, relativePath, target);
           if (written === null) {
             return yield* new BotMemoryIoError({
@@ -411,8 +440,50 @@ const make = Effect.gen(function* () {
     }),
 
     identityDrift: Effect.fn("BotMemoryService.identityDrift")(function* (bot) {
-      const identity = yield* readFile(bot, "IDENTITY.md");
-      return identity === null || identity.sha256 !== bot.identityHash;
+      const relativePath = "IDENTITY.md";
+      const target = targetPath(bot, relativePath);
+      const root = path.resolve(bot.memoryRoot);
+      if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
+        return yield* new BotMemoryPathError({ relativePath });
+      }
+      const observedAtMs = yield* Clock.currentTimeMillis;
+      const info = yield* fs.lstat(target).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeedNone,
+        ),
+        Effect.mapError(ioError("stat", relativePath)),
+      );
+      if (Option.isNone(info)) {
+        identityHashCache.delete(target);
+        return true;
+      }
+      if (info.value.type === "SymbolicLink") {
+        return yield* new BotMemoryPathError({ relativePath });
+      }
+      const statKey = identityStatKey(info.value, observedAtMs);
+      if (statKey !== null) {
+        const cached = identityHashCache.get(target);
+        if (cached !== undefined && cached.statKey === statKey) {
+          return cached.sha256 !== bot.identityHash;
+        }
+      }
+      const content = yield* fs.readFileString(target).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeedNone,
+        ),
+        Effect.mapError(ioError("read", relativePath)),
+      );
+      if (Option.isNone(content)) {
+        identityHashCache.delete(target);
+        return true;
+      }
+      const hash = yield* sha256(content.value);
+      cacheIdentityHash(target, statKey, hash);
+      return hash !== bot.identityHash;
     }),
 
     savePlaybook: Effect.fn("BotMemoryService.savePlaybook")(function* (bot, input) {
