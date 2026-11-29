@@ -85,6 +85,16 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
       WHERE runtime_request_id IS NOT NULL
     `;
   yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_inbox_items_pending_summary
+      ON bot_inbox_items (bot_id, kind, thread_id)
+      WHERE status = 'pending'
+    `;
+  yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_inbox_items_terminal_runs
+      ON bot_inbox_items (bot_id, created_at DESC, updated_at DESC, id ASC, kind, status)
+      WHERE kind IN ('run_completed', 'run_failed')
+    `;
+  yield* sql`
       CREATE TABLE IF NOT EXISTS bot_handoffs (
         id TEXT PRIMARY KEY,
         from_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
@@ -102,6 +112,12 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
   yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_from_bot ON bot_handoffs (from_bot_id)`;
   yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_to_bot ON bot_handoffs (to_bot_id)`;
   yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_target_thread ON bot_handoffs (target_thread_id)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_status ON bot_handoffs (status)`;
+  yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_handoffs_working_target
+      ON bot_handoffs (to_bot_id, target_thread_id)
+      WHERE status = 'working'
+    `;
   yield* sql`
       CREATE TABLE IF NOT EXISTS bot_router_cursor (
         key TEXT PRIMARY KEY,

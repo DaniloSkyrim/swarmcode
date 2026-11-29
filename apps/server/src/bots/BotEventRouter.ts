@@ -125,8 +125,8 @@ export class BotEventRouter extends Context.Service<
       botId: BotId,
       itemId: BotInboxItemId,
     ) => Effect.Effect<BotInboxItem, BotEventRouterFailure>;
-    /** Live inbox writes, filtered to one bot when `botId` is given. */
-    readonly streamInboxUpdates: (botId?: BotId) => Stream.Stream<BotInboxItem>;
+    /** Scoped coalesced invalidation subscription ordered before an initial summary read. */
+    readonly subscribeInboxSignals: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
 >()("t3/bots/BotEventRouter") {}
 
@@ -234,17 +234,15 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity),
   );
   const serviceScope = yield* Effect.scope;
-  const inboxChanges = yield* PubSub.unbounded<BotInboxItem>();
+  const inboxSignals = yield* PubSub.sliding<void>(1);
 
-  const publish = Effect.fnUntraced(function* (item: BotInboxItem) {
-    yield* PubSub.publish(inboxChanges, item);
-  });
+  const publish = PubSub.publish(inboxSignals, undefined);
 
   const upsertInboxItem = Effect.fnUntraced(function* (item: BotInboxItem) {
     const written = yield* store
-      .upsertInboxItem(item)
+      .upsertInboxItemIfChanged(item)
       .pipe(Effect.mapError(routerError("inbox.upsert")));
-    yield* publish(written);
+    if (written !== null) yield* publish;
     return written;
   });
 
@@ -252,11 +250,11 @@ const make = Effect.gen(function* () {
     itemId: BotInboxItemId,
     status: BotInboxItem["status"],
   ) {
-    const updated = yield* store
-      .updateInboxItemStatus(itemId, status)
+    const result = yield* store
+      .updateInboxItemStatusWithChange(itemId, status)
       .pipe(Effect.mapError(routerError("inbox.updateStatus")));
-    if (updated !== null) yield* publish(updated);
-    return updated;
+    if (result.changed) yield* publish;
+    return result.item;
   });
 
   const findThread = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -349,16 +347,14 @@ const make = Effect.gen(function* () {
   ) {
     const botId = managedByBotIdOf(thread);
     if (botId === null) return;
-    const items = yield* store
-      .listInboxItems({ botId })
-      .pipe(Effect.mapError(routerError("inbox.list")));
-    const item = items.find(
-      (candidate) =>
-        candidate.threadId === thread.id &&
-        candidate.runtimeRequestId === request.id &&
-        candidate.status === "pending",
-    );
-    if (item === undefined) return;
+    const item = yield* store
+      .findPendingRuntimeRequestInboxItem({
+        botId,
+        threadId: thread.id,
+        runtimeRequestId: request.id,
+      })
+      .pipe(Effect.mapError(routerError("inbox.findPendingRuntimeRequest")));
+    if (item === null) return;
     yield* updateInboxStatus(item.id, request.status === "resolved" ? "resolved" : "expired");
   });
 
@@ -975,15 +971,7 @@ const make = Effect.gen(function* () {
     reconcileNow,
     respondToInboxItem,
     dismissInboxItem,
-    streamInboxUpdates: (botId) =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(inboxChanges);
-          return Stream.fromSubscription(subscription).pipe(
-            Stream.filter((item) => botId === undefined || item.botId === botId),
-          );
-        }),
-      ),
+    subscribeInboxSignals: PubSub.subscribe(inboxSignals),
   });
 });
 

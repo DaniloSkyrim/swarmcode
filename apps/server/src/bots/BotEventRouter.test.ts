@@ -26,17 +26,17 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as BotDatabase from "./BotDatabase.ts";
 import * as BotEventRouter from "./BotEventRouter.ts";
 import * as BotMemoryUpkeepService from "./BotMemoryUpkeepService.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
@@ -154,7 +154,11 @@ const withRouter = <A, E, R>(
   use: Effect.Effect<
     A,
     E,
-    BotEventRouter.BotEventRouter | BotStore.BotStore | BotHandoffService.BotHandoffService | R
+    | BotEventRouter.BotEventRouter
+    | BotStore.BotStore
+    | BotHandoffService.BotHandoffService
+    | BotDatabase.BotDatabase
+    | R
   >,
 ) =>
   Effect.gen(function* () {
@@ -452,19 +456,20 @@ it.effect("derives the bot from the inbox item, rejects mismatches, and dismisse
   );
 });
 
-it.effect("publishes live inbox updates for a bot subscription", () =>
+it.effect("publishes a coalesced inbox signal when an inbox item is written", () =>
   withRouter(
     { threads: [thread()], turnItems: [approvalTurnItem] },
     Effect.gen(function* () {
       const router = yield* BotEventRouter.BotEventRouter;
       const store = yield* BotStore.BotStore;
       yield* store.createBot(bot(botId, "manager"));
-      const next = yield* Stream.runHead(router.streamInboxUpdates(botId)).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
+      const subscription = yield* router.subscribeInboxSignals;
+      assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 10), []);
       yield* router.handle(event("runtime-request.updated", runtimeRequest("pending")));
-      const published = Option.getOrThrow(yield* Fiber.join(next));
-      assert.equal(published.botId, botId);
-      assert.equal(published.kind, "permission_approval");
+      assert.equal((yield* PubSub.takeUpTo(subscription, 10)).length, 1);
+      const items = yield* store.listInboxItems({ botId });
+      assert.equal(items.length, 1);
+      assert.equal(items[0]?.kind, "permission_approval");
     }),
   ),
 );
@@ -911,3 +916,60 @@ it.effect("suppresses run_completed inbox spam for interactive main-thread turns
     }),
   );
 });
+
+it.effect(
+  "skips no-op inbox publishes on duplicate events and settles runtime requests by index",
+  () =>
+    withRouter(
+      { threads: [thread()], turnItems: [approvalTurnItem] },
+      Effect.gen(function* () {
+        const router = yield* BotEventRouter.BotEventRouter;
+        const store = yield* BotStore.BotStore;
+        const sql = yield* BotDatabase.BotDatabase;
+        yield* store.createBot(bot(botId, "manager"));
+
+        const subscription = yield* router.subscribeInboxSignals;
+
+        const pendingEvent = event("runtime-request.updated", runtimeRequest("pending"));
+        yield* router.handle(pendingEvent);
+        assert.equal((yield* PubSub.takeUpTo(subscription, 10)).length, 1);
+        // Duplicate events (even with a newer occurredAt) must not republish.
+        yield* router.handle({
+          ...pendingEvent,
+          id: EventId.make("event:dup-1"),
+          occurredAt: DateTime.makeUnsafe("2026-01-01T00:01:00.000Z"),
+        } as OrchestrationV2DomainEvent);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 10), []);
+        yield* router.handle({
+          ...pendingEvent,
+          id: EventId.make("event:dup-2"),
+          occurredAt: DateTime.makeUnsafe("2026-01-01T00:02:00.000Z"),
+        } as OrchestrationV2DomainEvent);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 10), []);
+
+        // Insert an unrelated dismissed row with unparseable payload_json so an unfiltered
+        // listInboxItems({ botId }) scan inside settleRuntimeRequest would fail.
+        yield* sql`
+          INSERT INTO bot_inbox_items (
+            id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
+            payload_json, created_at, updated_at, resolved_at
+          ) VALUES (
+            ${"bot-inbox:unrelated-history"}, ${botId}, ${"pr_update"}, ${"dismissed"},
+            ${ThreadId.make("thread:other")}, ${null}, ${null}, ${null},
+            ${"{not-valid-json"}, ${at}, ${at}, ${at}
+          )
+        `;
+
+        yield* router.handle(event("runtime-request.updated", runtimeRequest("resolved")));
+        const settled = yield* store.getInboxItem(
+          `bot-inbox:runtime:${botId}:request:one` as never,
+        );
+        assert.equal(settled?.status, "resolved");
+        assert.equal((yield* PubSub.takeUpTo(subscription, 10)).length, 1);
+
+        // A repeated resolve must also be a no-op with no publish.
+        yield* router.handle(event("runtime-request.updated", runtimeRequest("resolved")));
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(subscription, 10), []);
+      }),
+    ),
+);
