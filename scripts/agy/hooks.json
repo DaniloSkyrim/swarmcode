@@ -244,6 +244,7 @@
       "file": "apps/server/src/orchestration-v2/ThreadForkService.ts",
       "snippets": [
         "readonly swarmMember?: boolean;",
+        "...(!input.swarmMember && managedByBotId !== undefined ? { managedByBotId } : {}),",
         "...(input.swarmMember ? { swarmMember: true } : {}),"
       ]
     },

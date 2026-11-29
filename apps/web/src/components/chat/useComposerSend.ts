@@ -472,20 +472,6 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
 
-    if (
-      !directAnnotation &&
-      !draftHasNonPromptContent(composerDraftTarget) &&
-      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
-      runAgyUiCommandText(routeThreadKey, promptAtSend)
-    ) {
-      setComposerDraftPrompt(composerDraftTarget, "");
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-      }
-      return;
-    }
-
     // Read before any wait; the composer on screen may belong to another thread after it.
     let sendCtx = detachedOverride
       ? detachedOverride.sendContext
@@ -498,6 +484,21 @@ export function useComposerSend(input: ComposerSendInput) {
         : null;
     const answeringQuestion =
       Boolean(activePendingUserInput) && sendCtx?.answeringPendingUserInput !== false;
+    if (
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !answeringQuestion &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
+      runAgyUiCommandText(routeThreadKey, promptAtSend)
+    ) {
+      setComposerDraftPrompt(composerDraftTarget, "");
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      return;
+    }
     const startsSideChat =
       onSideChat !== undefined && sideChatCommand !== null && sideChatDisabledReason === null;
     // An answer responds to the open request rather than starting a turn, so the new-message

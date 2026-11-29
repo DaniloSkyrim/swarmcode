@@ -440,7 +440,7 @@ jobs:
           set -e
           tree="$(head -n 1 <<< "$merged")"
           conflicted="$(sed -n '2,/^$/p' <<< "$merged")"
-          for path in .github scripts/agy/sync.sh; do
+          for path in .github scripts/agy; do
             if grep -q "^$path" <<< "$conflicted"; then
               echo "Upstream conflicts with the fork in $path; that needs a maintainer."
               exit 1

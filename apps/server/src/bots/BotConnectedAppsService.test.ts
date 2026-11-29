@@ -250,7 +250,7 @@ it.effect("configures and clears a connected app without persisting the raw secr
     expect(contents).toContain("https://connect.composio.dev/mcp");
     expect(contents).toContain('"hasSecret": true');
     expect(contents).not.toContain(secret);
-    const stored = yield* secretStore.get("bot-connected-app:composio:api-key");
+    const stored = yield* secretStore.get("bot-connected-app-composio-api-key");
     expect(Option.isSome(stored)).toBe(true);
     if (Option.isSome(stored)) {
       expect(new TextDecoder().decode(stored.value)).toBe(secret);
@@ -262,7 +262,7 @@ it.effect("configures and clears a connected app without persisting the raw secr
     const disconnected = yield* service.configureApp({ appId: "composio", clear: true });
 
     expect(disconnected).toMatchObject({ id: "composio", status: "needs_config" });
-    expect(Option.isNone(yield* secretStore.get("bot-connected-app:composio:api-key"))).toBe(true);
+    expect(Option.isNone(yield* secretStore.get("bot-connected-app-composio-api-key"))).toBe(true);
     const clearedContents = yield* fileSystem.readFileString(connectedAppsPath);
     expect(clearedContents).not.toContain(secret);
     expect(clearedContents).not.toContain("https://connect.composio.dev/mcp");

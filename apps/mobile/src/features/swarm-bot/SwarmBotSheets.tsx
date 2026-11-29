@@ -75,6 +75,7 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
   const palette = useSwarmBotPalette();
   const { bot } = useSwarmBot(environmentId, botId);
   const launch = useAtomCommand(swarmBotEnvironment.launchThread, { reportFailure: false });
+  const canLaunch = useAtomValue(swarmBotEnvironment.launchThread.permissionAtom(environmentId));
   const projects = useProjects().filter(
     (project) => project.environmentId === environmentId && project.archivedAt == null,
   );
@@ -89,7 +90,7 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
   const [busy, setBusy] = useState(false);
 
   const start = async () => {
-    if (chosen === null || message.trim() === "") return;
+    if (busy || !canLaunch || chosen === null || message.trim() === "") return;
     setBusy(true);
     const launched = await settleSwarmBotCommand(
       launch({ environmentId, input: { botId, projectId: chosen, message: message.trim() } }),
@@ -106,7 +107,7 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
       bot={bot}
       title={gt("Give a task")}
       confirmLabel={gt("Start")}
-      canConfirm={chosen !== null && message.trim() !== ""}
+      canConfirm={canLaunch && chosen !== null && message.trim() !== ""}
       busy={busy}
       onConfirm={() => void start()}
     >
@@ -159,6 +160,11 @@ export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBot
   const createHandoff = useAtomCommand(swarmBotEnvironment.createHandoff, {
     reportFailure: false,
   });
+  const canHandoff = useAtomValue(swarmBotEnvironment.createHandoff.permissionAtom(environmentId));
+  const canEnsureMainThread = useAtomValue(
+    swarmBotEnvironment.ensureMainThread.permissionAtom(environmentId),
+  );
+  const canConfirmHandoff = canHandoff && (bot?.mainThreadId !== null || canEnsureMainThread);
   const list = useAtomValue(swarmBotEnvironment.live({ environmentId, input: {} }));
   const others =
     list._tag === "Success"
@@ -170,7 +176,8 @@ export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBot
   const [busy, setBusy] = useState(false);
 
   const handOff = async () => {
-    if (bot === null || target === null || prompt.trim() === "") return;
+    if (busy || !canConfirmHandoff || bot === null || target === null || prompt.trim() === "")
+      return;
     setBusy(true);
     const sourceThreadId =
       bot.mainThreadId ??
@@ -207,7 +214,7 @@ export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBot
       bot={bot}
       title={gt("Hand off")}
       confirmLabel={gt("Hand off")}
-      canConfirm={target !== null && prompt.trim() !== ""}
+      canConfirm={canConfirmHandoff && bot !== null && target !== null && prompt.trim() !== ""}
       busy={busy}
       onConfirm={() => void handOff()}
     >

@@ -1,4 +1,5 @@
 // Fork: the Swarm Bot tab. What the bots wait on gathers at the top; the bots follow.
+import { useAtomValue } from "@effect/atom-react";
 import type { BotSummary, EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -12,6 +13,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { formatEnvironmentQueryError } from "../../state/query";
 import {
+  swarmBotEnvironment,
   useArchivedBots,
   useBotsAcross,
   useSwarmBotEnvironments,
@@ -140,16 +142,13 @@ function SwarmBotHive() {
             )}
           </Text>
           {createIn === null ? null : (
-            <View style={{ gap: 10, alignSelf: "stretch" }}>
-              <SwarmBotButton label={gt("Create a bot")} onPress={() => newBot(createIn)} />
-              <SwarmBotButton
-                tone="quiet"
-                label={gt("Start with Hatch, the bot that designs bots")}
-                onPress={() =>
-                  navigation.navigate("SwarmBotEditor", { environmentId: createIn, hatch: true })
-                }
-              />
-            </View>
+            <EmptyHiveCreateActions
+              environmentId={createIn}
+              onCreate={() => newBot(createIn)}
+              onStartWithHatch={() =>
+                navigation.navigate("SwarmBotEditor", { environmentId: createIn, hatch: true })
+              }
+            />
           )}
         </View>
       ) : (
@@ -163,23 +162,10 @@ function SwarmBotHive() {
               >
                 {labelled ? section.environment.label : gt("Your bots")}
               </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Create a bot")}
-                hitSlop={8}
+              <EnvironmentNewBotButton
+                environmentId={section.environment.environmentId}
                 onPress={() => newBot(section.environment.environmentId)}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: palette.honey,
-                  opacity: pressed ? 0.75 : 1,
-                })}
-              >
-                <Text className="font-t3-bold text-sm" style={{ color: palette.onHoney }}>
-                  {gt("New bot")}
-                </Text>
-              </Pressable>
+              />
             </View>
             {section.error === null ? null : (
               <Text className="text-sm" style={{ color: palette.nectar }}>
@@ -211,6 +197,55 @@ function SwarmBotHive() {
         />
       ) : null}
     </ScrollView>
+  );
+}
+
+function EmptyHiveCreateActions(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onCreate: () => void;
+  readonly onStartWithHatch: () => void;
+}) {
+  const gt = useGT();
+  const canCreate = useAtomValue(swarmBotEnvironment.create.permissionAtom(props.environmentId));
+  if (!canCreate) return null;
+  return (
+    <View style={{ gap: 10, alignSelf: "stretch" }}>
+      <SwarmBotButton label={gt("Create a bot")} onPress={props.onCreate} />
+      <SwarmBotButton
+        tone="quiet"
+        label={gt("Start with Hatch, the bot that designs bots")}
+        onPress={props.onStartWithHatch}
+      />
+    </View>
+  );
+}
+
+function EnvironmentNewBotButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const palette = useSwarmBotPalette();
+  const canCreate = useAtomValue(swarmBotEnvironment.create.permissionAtom(props.environmentId));
+  if (!canCreate) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("Create a bot")}
+      hitSlop={8}
+      onPress={props.onPress}
+      style={({ pressed }) => ({
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 999,
+        backgroundColor: palette.honey,
+        opacity: pressed ? 0.75 : 1,
+      })}
+    >
+      <Text className="font-t3-bold text-sm" style={{ color: palette.onHoney }}>
+        {gt("New bot")}
+      </Text>
+    </Pressable>
   );
 }
 

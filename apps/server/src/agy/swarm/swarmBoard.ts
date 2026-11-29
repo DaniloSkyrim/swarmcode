@@ -474,12 +474,53 @@ export interface MemberLiveState {
   readonly lastPostSeq: number | null;
 }
 
+export function isStoredSwarm(value: unknown): value is StoredSwarm {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (
+    record.version !== 1 ||
+    typeof record.id !== "string" ||
+    record.id.length === 0 ||
+    typeof record.title !== "string" ||
+    typeof record.projectId !== "string" ||
+    typeof record.coordinatorThreadId !== "string" ||
+    typeof record.createdAt !== "string" ||
+    (record.doneAt !== null && typeof record.doneAt !== "string") ||
+    !Array.isArray(record.members) ||
+    !Array.isArray(record.posts) ||
+    !Array.isArray(record.channels)
+  ) {
+    return false;
+  }
+  return record.members.every(
+    (member) =>
+      member !== null &&
+      typeof member === "object" &&
+      !Array.isArray(member) &&
+      typeof (member as Record<string, unknown>).name === "string" &&
+      typeof (member as Record<string, unknown>).threadId === "string" &&
+      Array.isArray((member as Record<string, unknown>).channels),
+  );
+}
+
 export function lastPostSeq(swarm: StoredSwarm, name: string): number | null {
   for (let index = swarm.posts.length - 1; index >= 0; index--) {
     const post = swarm.posts[index];
     if (post !== undefined && post.from === name && post.kind !== "brief") return post.seq;
   }
   return null;
+}
+
+export function lastNonStallPost(swarm: StoredSwarm): StoredPost | undefined {
+  for (let index = swarm.posts.length - 1; index >= 0; index--) {
+    const post = swarm.posts[index];
+    if (post !== undefined && post.kind !== "stall") return post;
+  }
+  return undefined;
+}
+
+function nonStallHead(swarm: StoredSwarm): number {
+  return lastNonStallPost(swarm)?.seq ?? 0;
 }
 
 /**
@@ -501,7 +542,8 @@ export function detectStall(
   if (input.nowMs - Date.parse(last.createdAt) < input.quietMs) return null;
 
   const coordinator = memberByName(swarm, COORDINATOR);
-  const since = last.createdAt.slice(11, 16);
+  const lastNonStall = lastNonStallPost(swarm);
+  const since = (lastNonStall ?? last).createdAt.slice(11, 16);
   let alert: { to: string; text: string; key: string } | null = null;
 
   const unaddressed = swarm.posts.filter(
@@ -546,6 +588,7 @@ export function detectStall(
           post.seq > own &&
           post.from !== member.name &&
           post.kind !== "stall" &&
+          visibleTo(member, post) &&
           mentionsMember(swarm, post, member),
       );
       if (mention === undefined) continue;
@@ -572,7 +615,7 @@ export function detectStall(
       .join(", ");
     alert = {
       to: COORDINATOR,
-      key: `idle:${head(swarm)}`,
+      key: `idle:${nonStallHead(swarm)}`,
       text: `@coordinator [stall] every member is waiting and the job is not done: ${roster}. Hand out the next step by name, or post [done] if it is finished.`,
     };
   }

@@ -14,6 +14,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const NAME = "Swarmcode";
 const APP_ID = "io.github.daniloskyrim.swarmcode";
 const rebrand = (text: string) => text.replaceAll("T3 Code", NAME);
+const rebrandAll = (text: string) => text.replaceAll("T3 Code", NAME).replaceAll("R3 Code", NAME);
 
 // UI copy that names the app. These files hold identifiers instead (legacy profile names,
 // the CLI shim marker), so they keep the upstream name.
@@ -445,6 +446,35 @@ const edits = (
     ],
   },
   {
+    file: "apps/web/src/components/bots/BotEcosystemTab.tsx",
+    replace: [[`R3 Code does not load these skills`, `${NAME} does not load these skills`]],
+  },
+  {
+    file: "apps/web/src/components/bots/BotMemoryTab.tsx",
+    replace: [
+      [`IDENTITY.md was changed outside R3 Code`, `IDENTITY.md was changed outside ${NAME}`],
+    ],
+  },
+  {
+    file: "apps/server/src/bots/BotConnectedAppsService.ts",
+    replace: [
+      [
+        `return env["T3CODE_APP_FLAVOR"]?.trim().toLowerCase() === "r3" ? "R3 Code" : "T3 Code";`,
+        `return env["T3CODE_APP_FLAVOR"]?.trim().toLowerCase() === "r3" ? "R3 Code" : "${NAME}";`,
+      ],
+      [`appName = "T3 Code",`, `appName = "${NAME}",`],
+    ],
+  },
+  {
+    file: "apps/server/src/bots/BotMemoryService.ts",
+    replace: [
+      [
+        `(yield* HostProcess.Environment).T3CODE_APP_FLAVOR === "r3" ? "R3 Code" : "T3 Code";`,
+        `(yield* HostProcess.Environment).T3CODE_APP_FLAVOR === "r3" ? "R3 Code" : "${NAME}";`,
+      ],
+    ],
+  },
+  {
     file: "apps/mobile/src/components/CompactBrandTitle.tsx",
     replace: [[`const WORDMARK_SUFFIX = "Code";`, `const WORDMARK_SUFFIX = "${NAME}";`]],
   },
@@ -579,7 +609,7 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   let carried = 0;
   let untranslated = 0;
-  for (const { app, generator } of CATALOGS) {
+  for (const { app, generator, overlay } of CATALOGS) {
     // Filtered CI jobs only install the workspace they build (desktop/web vs mobile).
     // Check node_modules/gt rather than generator[0] alone because apps/desktop's wrapper script is checked in.
     const hasGt = yield* fs.exists(path.join(root, app, "node_modules/gt/package.json"));
@@ -614,7 +644,7 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
     const newEn = after.get("en.json") ?? {};
     const oldKeyByText = new Map<string, string>();
     for (const [key, value] of Object.entries(oldEn)) {
-      if (!(key in newEn)) oldKeyByText.set(rebrand(yield* encodeJson(value)), key);
+      if (!(key in newEn)) oldKeyByText.set(rebrandAll(yield* encodeJson(value)), key);
     }
     for (const [file, catalog] of after) {
       const previous = old.get(file) ?? {};
@@ -632,8 +662,18 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
       }
       yield* fs.writeFileString(
         path.join(catalogDir(app), file),
-        rebrand(`${yield* encodeCatalog(catalog)}\n`),
+        rebrandAll(`${yield* encodeCatalog(catalog)}\n`),
       );
+    }
+    const overlayDir = overlay === undefined ? undefined : path.join(root, app, overlay);
+    if (overlayDir !== undefined && (yield* fs.exists(overlayDir))) {
+      for (const file of yield* fs.readDirectory(overlayDir)) {
+        if (!file.endsWith(".json")) continue;
+        const overlayPath = path.join(overlayDir, file);
+        const text = yield* fs.readFileString(overlayPath);
+        const next = rebrandAll(text);
+        if (next !== text) yield* fs.writeFileString(overlayPath, next);
+      }
     }
   }
 

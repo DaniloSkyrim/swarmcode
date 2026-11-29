@@ -191,6 +191,9 @@ const INTERNAL_MCP_IDS = new Set(["t3", "t3code", "t3_code"]);
 const BUILT_IN_APP_IDS = new Set<string>(Object.keys(CONNECTED_APP_ENV_VARS));
 const COMPOSIO_BACKED_APP_IDS = new Set(["gmail", "slack", "notion", "linear", "google_calendar"]);
 
+const connectedAppSecretName = (appId: string) => `bot-connected-app-${appId}-api-key`;
+const legacyConnectedAppSecretName = (appId: string) => `bot-connected-app:${appId}:api-key`;
+
 const readAppName = Effect.fnUntraced(function* () {
   const env = yield* HostProcess.Environment;
   return env["T3CODE_APP_FLAVOR"]?.trim().toLowerCase() === "r3" ? "R3 Code" : "T3 Code";
@@ -1075,7 +1078,8 @@ const make = Effect.gen(function* () {
     return yield* configureLock.withPermits(1)(
       Effect.gen(function* () {
         const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
-        const secretName = `bot-connected-app:${appId}:api-key`;
+        const secretName = connectedAppSecretName(appId);
+        const isWindows = (yield* HostProcess.Platform) === "win32";
         const file = yield* readConnectedAppsFile();
         const existing = file.apps[appId];
 
@@ -1093,6 +1097,11 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+            if (!isWindows) {
+              yield* secretStore.value
+                .remove(legacyConnectedAppSecretName(appId))
+                .pipe(Effect.ignore);
+            }
           }
           const apps = { ...file.apps };
           delete apps[appId];
@@ -1182,6 +1191,11 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
+          if (!isWindows) {
+            yield* secretStore.value
+              .remove(legacyConnectedAppSecretName(appId))
+              .pipe(Effect.ignore);
+          }
           hasSecret = true;
         }
 
@@ -1236,13 +1250,19 @@ const make = Effect.gen(function* () {
         savedId,
         "The server secret store is unavailable.",
       );
-    const secret = yield* secretStore.value
-      .get(`bot-connected-app:${savedId}:api-key`)
-      .pipe(
-        Effect.mapError((cause) =>
-          configurationError("secret", savedId, "Failed to read the saved credential.", cause),
-        ),
-      );
+    const isWindows = (yield* HostProcess.Platform) === "win32";
+    const readSecret = (name: string) =>
+      secretStore.value
+        .get(name)
+        .pipe(
+          Effect.mapError((cause) =>
+            configurationError("secret", savedId, "Failed to read the saved credential.", cause),
+          ),
+        );
+    let secret = yield* readSecret(connectedAppSecretName(savedId));
+    if (Option.isNone(secret) && !isWindows) {
+      secret = yield* readSecret(legacyConnectedAppSecretName(savedId));
+    }
     return Option.isNone(secret)
       ? { url }
       : { url, bearerToken: new TextDecoder().decode(secret.value) };

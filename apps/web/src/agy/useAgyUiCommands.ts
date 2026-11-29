@@ -51,6 +51,8 @@ export function runAgyUiCommandText(threadKey: string, text: string): boolean {
 
 export function useAgyUiCommands(input: {
   readonly environmentId: EnvironmentId;
+  readonly routeKind: "server" | "draft";
+  readonly isEmbedded?: boolean;
   readonly routeThreadRef: ScopedThreadRef;
   readonly activeThread: Thread | undefined;
   readonly activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
@@ -62,6 +64,8 @@ export function useAgyUiCommands(input: {
   readonly openEffortControl: () => void;
 }) {
   const { environmentId, routeThreadRef, activeThread, activeThreadRuns, timelineEntries } = input;
+  const isServerThread = input.routeKind === "server" && activeThread !== undefined;
+  const canOpenRightPanel = isServerThread && input.isEmbedded !== true;
   const navigate = useNavigate();
   const handleNewThread = useNewThreadHandler();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -91,15 +95,15 @@ export function useAgyUiCommands(input: {
     "effort",
     "help",
   ]);
-  if (activeThread) {
+  if (canOpenRightPanel) {
     uiAvailable.add("diff");
     uiAvailable.add("swarm board");
-    if (input.canOperateThread) {
-      uiAvailable.add("rename");
-      if (lastRun !== undefined) uiAvailable.add("fork");
-    }
-    if (lastAssistantText !== null) uiAvailable.add("copy");
   }
+  if (isServerThread && input.canOperateThread) {
+    uiAvailable.add("rename");
+    if (lastRun !== undefined) uiAvailable.add("fork");
+  }
+  if (lastAssistantText !== null) uiAvailable.add("copy");
   if (input.activeProjectId !== null) uiAvailable.add("new");
 
   const fail = (title: string, error: unknown) => {
@@ -113,10 +117,12 @@ export function useAgyUiCommands(input: {
   const run = async ({ name, argument }: AgyUiCommandCall) => {
     switch (name) {
       case "diff":
+        if (!canOpenRightPanel) return;
         useDiffPanelStore.getState().selectGitScope(routeThreadRef, "branch");
         useRightPanelStore.getState().open(routeThreadRef, "diff");
         return;
       case "swarm board":
+        if (!canOpenRightPanel) return;
         useRightPanelStore.getState().open(routeThreadRef, "swarm");
         return;
       case "settings":
@@ -157,7 +163,7 @@ export function useAgyUiCommands(input: {
         });
         return;
       case "rename": {
-        if (!activeThread) return;
+        if (!isServerThread || !input.canOperateThread) return;
         const result = await updateThreadMetadata({
           environmentId,
           input: { threadId: activeThread.id, title: argument },
@@ -168,7 +174,7 @@ export function useAgyUiCommands(input: {
         return;
       }
       case "fork": {
-        if (!activeThread || lastRun === undefined) return;
+        if (!isServerThread || !input.canOperateThread || lastRun === undefined) return;
         const targetThreadId = newThreadId();
         const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
         const result = await forkThreadFromRun({

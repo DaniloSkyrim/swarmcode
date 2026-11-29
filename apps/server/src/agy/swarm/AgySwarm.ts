@@ -531,6 +531,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   const createLock = yield* Semaphore.make(1);
   const swarmLocks = new Map<string, Semaphore.Semaphore>();
   const spawningNames = new Map<string, Set<string>>();
+  const spawningThreads = new Set<string>();
   const alertedFailedRuns = new Set<string>();
   const recordedRuns = new Set<string>();
   const recordedTurnUsage = new Map<
@@ -570,8 +571,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       .readFileString(path.join(dir, file))
       .pipe(Effect.flatMap(decodeJson), Effect.option);
     if (loaded._tag === "None") continue;
-    const swarm = loaded.value as Board.StoredSwarm;
-    if (swarm.version !== 1) continue;
+    if (!Board.isStoredSwarm(loaded.value)) {
+      yield* Effect.logWarning("agy swarm ignoring invalid stored file", { file });
+      continue;
+    }
+    const swarm = loaded.value;
     swarms.set(swarm.id, swarm);
     for (const member of swarm.members) byThread.set(member.threadId, swarm.id);
     syncActiveCoordinator(swarm);
@@ -688,12 +692,13 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     member: Board.StoredMember,
     shell: OrchestrationV2ThreadShell | null,
   ): { state: AgySwarmMemberState; activity: string | null } => {
-    if (
-      member.killedAt !== null ||
-      shell === null ||
-      shell.archivedAt !== null ||
-      shell.deletedAt !== null
-    ) {
+    if (member.killedAt !== null) {
+      return { state: "killed", activity: null };
+    }
+    if (spawningThreads.has(member.threadId)) {
+      return { state: "working", activity: null };
+    }
+    if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
       return { state: "killed", activity: null };
     }
     if (shell.pendingRuntimeRequest !== null)
@@ -866,7 +871,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     swarm: Board.StoredSwarm,
     target: Board.StoredMember,
   ) {
-    if (parked.has(target.threadId)) return;
+    if (parked.has(target.threadId) || spawningThreads.has(target.threadId)) return;
     // A turn that failed (quota, say) is not rung again until the board moves.
     const wakePosts = Board.unreadWakePosts(swarm, target, rungSeq.get(target.threadId) ?? 0);
     if (wakePosts.length === 0) return;
@@ -1072,6 +1077,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     adderShell: OrchestrationV2ThreadShell,
     coordinatorShell: OrchestrationV2ThreadShell | null,
     spec: {
+      readonly threadId: ThreadId;
       readonly name: string;
       readonly brief: string;
       readonly model: ModelSelection;
@@ -1089,7 +1095,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       rootThreadId:
         coordinatorShell?.lineage.rootThreadId ?? ThreadId.make(swarm.coordinatorThreadId),
     };
-    const threadId = ThreadId.make(yield* randomUuidV4);
+    const threadId = spec.threadId;
     spec.onThreadId?.(threadId);
     const commandId = CommandId.make(`agy-swarm:${swarm.id}:add:${spec.name}`);
     const title = `${swarm.title} · ${spec.name}`;
@@ -1132,12 +1138,32 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           ),
         );
 
+      const cleanupForkThread = threads
+        .dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make(`${commandId}:cleanup-stop`),
+          threadId,
+          reason: `Aborted swarm fork for ${spec.name}`,
+        })
+        .pipe(
+          Effect.ignore,
+          Effect.andThen(
+            threads
+              .dispatch({
+                type: "thread.delete",
+                commandId: CommandId.make(`${commandId}:cleanup-delete`),
+                threadId,
+              })
+              .pipe(Effect.ignore),
+          ),
+        );
       let forkWorktreePath: string | null = null;
       let forkBranch: string | null = null;
       let cleanupForkWorktree: Effect.Effect<void> = Effect.void;
       if (spec.workspace === "worktree") {
         const projectRoot = yield* projectRootOf(adderShell.projectId);
         if (projectRoot === null) {
+          yield* cleanupForkThread;
           return yield* refuse("Project workspace root was not found for fork worktree.");
         }
         const newRefName = `swarm/${spec.name}-${threadId.slice(0, 8)}`;
@@ -1149,6 +1175,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             path: null,
           })
           .pipe(
+            Effect.tapError(() => cleanupForkThread),
             Effect.mapError(
               (error) =>
                 new AgySwarmError({
@@ -1179,7 +1206,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             worktreePath: forkWorktreePath,
           })
           .pipe(
-            Effect.tapError(() => cleanupForkWorktree),
+            Effect.tapError(() => cleanupForkWorktree.pipe(Effect.andThen(cleanupForkThread))),
             Effect.mapError(
               (error) =>
                 new AgySwarmError({
@@ -1203,7 +1230,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           ...agentSent(true),
         })
         .pipe(
-          Effect.tapError(() => cleanupForkWorktree),
+          Effect.tapError(() => cleanupForkWorktree.pipe(Effect.andThen(cleanupForkThread))),
           Effect.mapError(
             (error) => new AgySwarmError({ reason: `Brief failed: ${error.message}` }),
           ),
@@ -1237,7 +1264,8 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         swarmLineage,
         modelSelection: spec.model,
         runtimeMode: adderShell.runtimeMode,
-        interactionMode: "default",
+        interactionMode: adderShell.interactionMode,
+        ...(adderShell.linkOrigin != null ? { linkOrigin: adderShell.linkOrigin } : {}),
         workspaceStrategy,
         initialMessage: {
           messageId: MessageId.make(`${commandId}:brief`),
@@ -1383,6 +1411,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         }
         const batchSeen = new Set<string>();
         const specs: Array<{
+          readonly threadId: ThreadId;
           readonly name: string;
           readonly brief: string;
           readonly model: ModelSelection;
@@ -1443,6 +1472,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             .filter((entry) => entry.length > 0);
 
           specs.push({
+            threadId: ThreadId.make(yield* randomUuidV4),
             name: raw.name,
             brief: raw.brief,
             model,
@@ -1525,6 +1555,56 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     }
 
     const leaderThreadIds = new Set<ThreadId>();
+    const launchedMembers = new Map<
+      ThreadId,
+      {
+        readonly member: Board.StoredMember;
+        readonly spec: (typeof prepared.specs)[number];
+      }
+    >();
+    const registerProvisional = (spec: (typeof prepared.specs)[number]) =>
+      withSwarmLock(
+        prepared.swarm.id,
+        Effect.gen(function* () {
+          const now = yield* nowIso;
+          const member: Board.StoredMember = {
+            name: spec.name,
+            threadId: spec.threadId,
+            role: "worker",
+            addedBy: prepared.adder.name,
+            instanceId: spec.model.instanceId,
+            model: modelLabel(spec.model),
+            workspace: spec.workspace,
+            worktreePath: null,
+            branch: null,
+            owns: [...spec.owns],
+            ...(spec.canManage ? { canManage: true } : {}),
+            ...(spec.readOnly ? { readOnly: true } : {}),
+            scratchDir: null,
+            channels: [...spec.channels],
+            brief: spec.brief,
+            createdAt: now,
+            killedAt: null,
+            lastReadSeq: Board.head(prepared.swarm),
+            lastWakeSeq: Board.head(prepared.swarm),
+            wakeOnAny: false,
+          };
+          prepared.swarm.members.push(member);
+          byThread.set(spec.threadId, prepared.swarm.id);
+          spawningThreads.add(spec.threadId);
+          return member;
+        }),
+      );
+    const rollbackProvisional = (threadId: ThreadId) =>
+      withSwarmLock(
+        prepared.swarm.id,
+        Effect.sync(() => {
+          spawningThreads.delete(threadId);
+          byThread.delete(threadId);
+          const index = prepared.swarm.members.findIndex((member) => member.threadId === threadId);
+          if (index !== -1) prepared.swarm.members.splice(index, 1);
+        }),
+      );
     const launchEntry = Effect.fn("AgySwarm.launchEntry")(function* (item: {
       readonly index: number;
       readonly spec: (typeof prepared.specs)[number];
@@ -1536,7 +1616,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           Effect.timeoutOption(Duration.millis(batchWarmupStaggerMs)),
         );
       }
+      // Register membership before launch so fast wave-1 workers and turn-0 domain events
+      // immediately resolve to this swarm instead of creating an orphan swarm or dropping metrics.
+      const provisionalMember = yield* registerProvisional(item.spec);
       let assignedThreadId: ThreadId | undefined;
+      let launchedOk = false;
       const result = yield* launchMember(
         prepared.swarm,
         prepared.adder,
@@ -1553,18 +1637,40 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           },
         },
       ).pipe(
+        Effect.tap((launched) =>
+          withSwarmLock(
+            prepared.swarm.id,
+            Effect.sync(() => {
+              launchedOk = true;
+              spawningThreads.delete(item.spec.threadId);
+              provisionalMember.worktreePath = launched.worktreePath;
+              provisionalMember.branch = launched.branch;
+              provisionalMember.scratchDir = launched.scratchDir;
+              launchedMembers.set(item.spec.threadId, {
+                member: provisionalMember,
+                spec: item.spec,
+              });
+            }),
+          ),
+        ),
         Effect.result,
         Effect.onInterrupt(() =>
           Effect.gen(function* () {
+            if (!launchedOk) {
+              yield* rollbackProvisional(item.spec.threadId);
+            }
             if (item.signal === undefined) return;
             if (assignedThreadId !== undefined) warmupSignalsByThread.delete(assignedThreadId);
             yield* Deferred.succeed(item.signal, void 0).pipe(Effect.ignore);
           }),
         ),
       );
-      if (item.signal !== undefined && result._tag === "Failure") {
-        if (assignedThreadId !== undefined) warmupSignalsByThread.delete(assignedThreadId);
-        yield* Deferred.succeed(item.signal, void 0);
+      if (result._tag === "Failure") {
+        yield* rollbackProvisional(item.spec.threadId);
+        if (item.signal !== undefined) {
+          if (assignedThreadId !== undefined) warmupSignalsByThread.delete(assignedThreadId);
+          yield* Deferred.succeed(item.signal, void 0);
+        }
       }
       return { index: item.index, spec: item.spec, result };
     });
@@ -1588,7 +1694,29 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           for (const sig of leaderSignals.values()) {
             yield* Deferred.succeed(sig, void 0).pipe(Effect.ignore);
           }
-          yield* releaseReserved;
+          yield* withSwarmLock(
+            prepared.swarm.id,
+            Effect.gen(function* () {
+              yield* releaseReserved;
+              if (launchedMembers.size === 0) return;
+              for (const { member, spec } of launchedMembers.values()) {
+                const now = yield* nowIso;
+                const briefPost = yield* appendOrRefuse(prepared.swarm, {
+                  from: prepared.adder.name,
+                  text: `@${spec.name} ${spec.brief}`,
+                  channel:
+                    spec.channels.find((channel) => channel !== Board.MAIN_CHANNEL) ??
+                    Board.MAIN_CHANNEL,
+                  kind: "brief",
+                  briefTarget: spec.name,
+                  now,
+                });
+                member.lastReadSeq = Math.max(member.lastReadSeq, briefPost.seq);
+                member.lastWakeSeq = Math.max(member.lastWakeSeq, briefPost.seq);
+              }
+              yield* save(prepared.swarm);
+            }),
+          ).pipe(Effect.ignore);
         }),
       ),
       Effect.ensuring(cleanupLeaderSignals),
@@ -1614,41 +1742,52 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             continue;
           }
           const { threadId, worktreePath, branch, scratchDir } = result.success;
-          const overlaps = Board.findOwnershipOverlaps(swarm.members, {
-            name: spec.name,
-            workspace: spec.workspace,
-            owns: spec.owns,
-          });
+          const overlaps = Board.findOwnershipOverlaps(
+            swarm.members.filter((candidate) => candidate.threadId !== threadId),
+            {
+              name: spec.name,
+              workspace: spec.workspace,
+              owns: spec.owns,
+            },
+          );
           for (const overlap of overlaps) {
             overlapWarnings.push(
               `@${spec.name} (${overlap.ownPath}) overlaps @${overlap.member} (${overlap.otherPath})`,
             );
           }
           const now = yield* nowIso;
-          const member: Board.StoredMember = {
-            name: spec.name,
-            threadId,
-            role: "worker",
-            addedBy: adder.name,
-            instanceId: spec.model.instanceId,
-            model: modelLabel(spec.model),
-            workspace: spec.workspace,
-            worktreePath,
-            branch,
-            owns: [...spec.owns],
-            ...(spec.canManage ? { canManage: true } : {}),
-            ...(spec.readOnly ? { readOnly: true } : {}),
-            scratchDir,
-            channels: [...spec.channels],
-            brief: spec.brief,
-            createdAt: now,
-            killedAt: null,
-            lastReadSeq: Board.head(swarm),
-            lastWakeSeq: Board.head(swarm),
-            wakeOnAny: false,
-          };
-          swarm.members.push(member);
-          byThread.set(threadId, swarm.id);
+          let member = Board.memberByThread(swarm, threadId);
+          if (member === undefined) {
+            member = {
+              name: spec.name,
+              threadId,
+              role: "worker",
+              addedBy: adder.name,
+              instanceId: spec.model.instanceId,
+              model: modelLabel(spec.model),
+              workspace: spec.workspace,
+              worktreePath,
+              branch,
+              owns: [...spec.owns],
+              ...(spec.canManage ? { canManage: true } : {}),
+              ...(spec.readOnly ? { readOnly: true } : {}),
+              scratchDir,
+              channels: [...spec.channels],
+              brief: spec.brief,
+              createdAt: now,
+              killedAt: null,
+              lastReadSeq: Board.head(swarm),
+              lastWakeSeq: Board.head(swarm),
+              wakeOnAny: false,
+            };
+            swarm.members.push(member);
+            byThread.set(threadId, swarm.id);
+          } else {
+            member.worktreePath = worktreePath;
+            member.branch = branch;
+            member.scratchDir = scratchDir;
+          }
+          spawningThreads.delete(threadId);
           const briefPost = yield* appendOrRefuse(swarm, {
             from: adder.name,
             text: `@${spec.name} ${spec.brief}`,
@@ -1659,8 +1798,8 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             now,
           });
           // The worker receives its brief as its initial thread message, so mark it read/woken.
-          member.lastReadSeq = briefPost.seq;
-          member.lastWakeSeq = briefPost.seq;
+          member.lastReadSeq = Math.max(member.lastReadSeq, briefPost.seq);
+          member.lastWakeSeq = Math.max(member.lastWakeSeq, briefPost.seq);
           added.push({ name: spec.name, model: modelWithEffortLabel(spec.model) });
         }
 
@@ -1708,22 +1847,36 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
 
         const projectRoot = yield* projectRootOf(swarm.projectId);
         const coordinatorShell = yield* shellOf(swarm.coordinatorThreadId);
+        const targetThreadIds = new Set(targets.map((target) => target.threadId));
+        const otherLiveWorktrees = new Set<string>();
+        for (const other of swarm.members) {
+          if (!Board.isLive(other) || targetThreadIds.has(other.threadId)) continue;
+          const otherPath =
+            other.worktreePath ?? (yield* shellOf(other.threadId))?.worktreePath ?? null;
+          if (otherPath !== null) otherLiveWorktrees.add(otherPath);
+        }
         const targetInfo: Array<{
           readonly target: Board.StoredMember;
           readonly shell: OrchestrationV2ThreadShell | null;
           readonly ownWorktreePath: string | null;
           readonly ownBranch: string | null;
+          readonly sharedWithLive: boolean;
         }> = [];
 
         // Check dirty worktrees before stopping or killing any target in the batch.
         for (const target of targets) {
           const shell = yield* shellOf(target.threadId);
           const candidatePath = target.worktreePath ?? shell?.worktreePath ?? null;
+          const sharedWithLive =
+            target.workspace === "worktree" &&
+            candidatePath !== null &&
+            otherLiveWorktrees.has(candidatePath);
           const ownWorktreePath =
             target.workspace === "worktree" &&
             candidatePath !== null &&
             candidatePath !== projectRoot &&
-            candidatePath !== coordinatorShell?.worktreePath
+            candidatePath !== coordinatorShell?.worktreePath &&
+            !sharedWithLive
               ? candidatePath
               : null;
           const ownBranch =
@@ -1740,12 +1893,14 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               );
             }
           }
-          targetInfo.push({ target, shell, ownWorktreePath, ownBranch });
+          targetInfo.push({ target, shell, ownWorktreePath, ownBranch, sharedWithLive });
         }
 
         const removedWorktrees: Array<string> = [];
+        const retainedSharedWorktrees: Array<string> = [];
+        const removedWorktreePaths = new Set<string>();
         const cleanupWarnings: Array<string> = [];
-        for (const { target, shell, ownWorktreePath, ownBranch } of targetInfo) {
+        for (const { target, shell, ownWorktreePath, ownBranch, sharedWithLive } of targetInfo) {
           yield* threads
             .dispatch({
               type: "thread.stop",
@@ -1759,7 +1914,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               ),
             );
           let removed = false;
-          if (ownWorktreePath !== null) {
+          if (sharedWithLive) {
+            retainedSharedWorktrees.push(target.name);
+          } else if (ownWorktreePath !== null && !removedWorktreePaths.has(ownWorktreePath)) {
             const repoCwd =
               projectRoot ??
               coordinatorShell?.worktreePath ??
@@ -1783,6 +1940,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                   }),
                 );
               if (removed) {
+                removedWorktreePaths.add(ownWorktreePath);
                 removedWorktrees.push(target.name);
                 if (ownBranch !== null) {
                   yield* gitWorkflow
@@ -1816,6 +1974,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         if (removedWorktrees.length > 0) {
           parts.push(`Removed worktree(s) for: ${removedWorktrees.join(", ")}.`);
         }
+        if (retainedSharedWorktrees.length > 0) {
+          parts.push(
+            `Kept shared worktree(s) still in use by live members for: ${retainedSharedWorktrees.join(", ")}.`,
+          );
+        }
         if (cleanupWarnings.length > 0) {
           parts.push(`Cleanup warning: ${cleanupWarnings.join("; ")}.`);
         }
@@ -1831,13 +1994,16 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         const target = Board.memberByName(swarm, targetName);
         if (target === undefined || !Board.isLive(target))
           return yield* refuse(`No live member "${targetName}".`);
+        if (target.role === "coordinator" && caller.role !== "coordinator") {
+          return yield* refuse("Only the coordinator may switch its own model.");
+        }
         if (
-          caller.role !== "coordinator" &&
+          !Board.canManageSwarm(caller) &&
           target.addedBy !== caller.name &&
           target.name !== caller.name
         ) {
           return yield* refuse(
-            `Only the coordinator or ${target.addedBy} may switch ${targetName}'s model.`,
+            `Only the coordinator, a delegated manager, or ${target.addedBy} may switch ${targetName}'s model.`,
           );
         }
         const shell = yield* shellOf(target.threadId);
@@ -1917,6 +2083,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     withEnsuredSwarmLock(callerThreadId, ({ swarm, member }) =>
       Effect.gen(function* () {
         consecutiveWaitTimeouts.delete(member.threadId);
+        if (member.killedAt !== null) return yield* refuse("You were removed from this swarm.");
         if (!Board.canManageSwarm(member)) {
           return yield* refuse("Only the coordinator or a delegated manager sets the overview.");
         }
@@ -1953,6 +2120,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     withEnsuredSwarmLock(callerThreadId, ({ swarm, member: caller }) =>
       Effect.gen(function* () {
         consecutiveWaitTimeouts.delete(caller.threadId);
+        if (caller.killedAt !== null) return yield* refuse("You were removed from this swarm.");
         if (input.op === "list") {
           return swarm.channels
             .map((item) => {
@@ -1997,6 +2165,14 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               return yield* refuse(
                 "Only the coordinator or a delegated manager moves other members between channels.",
               );
+            }
+            if (input.op === "join") {
+              if (existing.archived) {
+                return yield* refuse(`#${name} is archived and cannot be joined.`);
+              }
+              if (who.killedAt !== null) {
+                return yield* refuse(`${who.name} was removed from this swarm.`);
+              }
             }
             who.channels =
               input.op === "join"
@@ -2092,7 +2268,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   ) {
     const { swarm, member } = yield* requireMember(callerThreadId);
     const mentionsOnly = input.mentionsOnly ?? true;
-    const since = input.since ?? member.lastReadSeq;
+    const since =
+      input.since ??
+      (mentionsOnly
+        ? Math.max(member.lastReadSeq, rungSeq.get(member.threadId) ?? 0)
+        : member.lastReadSeq);
     const timeout = Duration.seconds(
       Math.min(Math.max(input.timeoutSeconds ?? MAX_WAIT_SECONDS, 1), MAX_WAIT_SECONDS),
     );
@@ -2133,9 +2313,12 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         swarm.id,
         Effect.gen(function* () {
           const last = matched.at(-1)?.seq;
-          if (last !== undefined && last > member.lastReadSeq) {
+          const readsEverything = !mentionsOnly && since <= member.lastReadSeq;
+          if (readsEverything && last !== undefined && last > member.lastReadSeq) {
             member.lastReadSeq = last;
             yield* save(swarm);
+          } else if (last !== undefined && last > (rungSeq.get(member.threadId) ?? 0)) {
+            rungSeq.set(member.threadId, last);
           }
         }),
       );
@@ -2410,8 +2593,10 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     const nowMs = yield* Clock.currentTimeMillis;
     for (const swarm of swarms.values()) {
       if (swarm.doneAt !== null) continue;
-      const lastAt = Date.parse(swarm.posts.at(-1)?.createdAt ?? swarm.createdAt);
+      const lastNonStall = Board.lastNonStallPost(swarm);
+      const lastAt = Date.parse(lastNonStall?.createdAt ?? swarm.createdAt);
       if (nowMs - lastAt > MONITOR_MAX_AGE_MS) continue;
+      const headBefore = Board.head(swarm);
       const states = yield* memberStates(swarm);
       const alert = Board.detectStall(
         swarm,
@@ -2426,6 +2611,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       yield* withSwarmLock(
         swarm.id,
         Effect.gen(function* () {
+          if (swarm.doneAt !== null || Board.head(swarm) !== headBefore) return;
+          const currentStates = yield* memberStates(swarm);
+          if (currentStates.some(({ state }) => state === "working" || state === "needs-input")) {
+            return;
+          }
           const now = yield* nowIso;
           const previous = swarm.stall;
           const post = yield* appendOrRefuse(swarm, {

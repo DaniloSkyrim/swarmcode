@@ -64,7 +64,8 @@ merge_r3() {
     echo "The R3 Code merge did not start."
     return 1
   fi
-  git restore --source=HEAD --staged --worktree -- "${R3_KEEP_OURS[@]}"
+  git rm -rf --ignore-unmatch -- "${R3_KEEP_OURS[@]}" >/dev/null
+  git checkout HEAD -- "${R3_KEEP_OURS[@]}"
   mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
   for file in "${conflicts[@]}"; do
     case "$file" in

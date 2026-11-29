@@ -34,15 +34,31 @@ const THINKING_LEVEL_NAMES: Readonly<Record<string, string>> = {
 function thinkingLevelChoicesForModel(
   modelSlug: (typeof ANTIGRAVITY_ORCHESTRATOR_EXECUTOR_MODELS)[number],
   thinkingLevels: AntigravityThinkingLevels,
+  standardModel?: ServerProviderModel,
 ): ReadonlyArray<{ readonly id: string; readonly label: string }> {
   const observed: ThinkingConfig | null | undefined = thinkingLevels.get(modelSlug);
   const observedValues =
     observed?.options.flatMap((entry) =>
       "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
     ) ?? [];
-  const values =
-    observedValues.length > 0 ? observedValues : supportedAntigravityThinkingLevels(modelSlug);
-  return values.map((id) => ({ id, label: THINKING_LEVEL_NAMES[id] ?? id }));
+  if (observedValues.length > 0) {
+    return observedValues.map((id) => ({ id, label: THINKING_LEVEL_NAMES[id] ?? id }));
+  }
+  const capabilitySelect = standardModel?.capabilities?.optionDescriptors?.find(
+    (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+      descriptor.type === "select" &&
+      (descriptor.role === "reasoning" || descriptor.id === "thinking_level"),
+  );
+  if (capabilitySelect && capabilitySelect.options.length > 0) {
+    return capabilitySelect.options.map((option) => ({
+      id: option.id,
+      label: THINKING_LEVEL_NAMES[option.id] ?? option.label,
+    }));
+  }
+  return supportedAntigravityThinkingLevels(modelSlug).map((id) => ({
+    id,
+    label: THINKING_LEVEL_NAMES[id] ?? id,
+  }));
 }
 
 function buildAntigravityOrchestratorModel(
@@ -77,7 +93,7 @@ function buildAntigravityOrchestratorModel(
       type: "select",
       label: "Orchestrator Thinking",
       role: "reasoning",
-      options: thinkingLevelChoicesForModel(plannerModel, thinkingLevels),
+      options: thinkingLevelChoicesForModel(plannerModel, thinkingLevels, bySlug.get(plannerModel)),
       currentValue: plannerEffort,
     },
     {
@@ -91,7 +107,11 @@ function buildAntigravityOrchestratorModel(
       id: ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorEffort,
       type: "select",
       label: "Executor Thinking",
-      options: thinkingLevelChoicesForModel(executorModel, thinkingLevels),
+      options: thinkingLevelChoicesForModel(
+        executorModel,
+        thinkingLevels,
+        bySlug.get(executorModel),
+      ),
       currentValue: executorEffort,
     },
   ];
@@ -130,7 +150,7 @@ export const standardAntigravityCurrentModel = (
     ? currentValue
     : entries[0]?.value;
 
-function readAntigravityOrchestratorSettingsFromConfig(
+export function readAntigravityOrchestratorSettingsFromConfig(
   config: unknown,
 ): AntigravityOrchestratorSettings {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
@@ -169,17 +189,43 @@ function readAntigravityOrchestratorSettingsFromConfig(
   };
 }
 
+function readAntigravityOrchestratorSettingsFromModel(
+  model: ServerProviderModel | undefined,
+): AntigravityOrchestratorSettings | undefined {
+  const descriptors = model?.capabilities?.optionDescriptors;
+  if (!descriptors || descriptors.length === 0) return undefined;
+  const valueOf = (id: string) => {
+    const found = descriptors.find((descriptor) => descriptor.id === id);
+    return found?.type === "select" ? found.currentValue : undefined;
+  };
+  return readAntigravityOrchestratorSettingsFromConfig({
+    orchestrator: {
+      plannerModel: valueOf(ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerModel),
+      plannerEffort: valueOf(ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerEffort),
+      executorModel: valueOf(ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorModel),
+      executorEffort: valueOf(ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorEffort),
+    },
+  });
+}
+
 /** Drops legacy orchestrator slugs and rebuilds the Orchestrator entry from the settings. */
 export function normalizeAntigravityCatalogModels(
   models: ReadonlyArray<ServerProviderModel>,
   orchestratorSettings?: AntigravityOrchestratorSettings,
 ): ReadonlyArray<ServerProviderModel> {
+  const existingOrchestrator = models.find(
+    (model) => model.slug === ANTIGRAVITY_ORCHESTRATOR_MODEL,
+  );
   const standardModels = models.filter(
     (model) =>
       !isAntigravityLegacyOrchestratorModel(model.slug) &&
       model.slug !== ANTIGRAVITY_ORCHESTRATOR_MODEL,
   );
-  return withAntigravityOrchestratorModel(standardModels, new Map(), orchestratorSettings);
+  return withAntigravityOrchestratorModel(
+    standardModels,
+    new Map(),
+    orchestratorSettings ?? readAntigravityOrchestratorSettingsFromModel(existingOrchestrator),
+  );
 }
 
 /** `normalizeAntigravityCatalogModels` for an Antigravity provider; other providers pass through. */

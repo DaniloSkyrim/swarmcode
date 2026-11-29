@@ -102,6 +102,7 @@ export function SwarmMemberModelControls(props: {
         environmentId={props.threadRef.environmentId}
         activeInstanceId={selection.instanceId}
         model={selection.model}
+        activeModelOptions={selection.options ?? null}
         lockedProvider={null}
         instanceEntries={entries}
         modelOptionsByInstance={modelOptions}
@@ -110,8 +111,12 @@ export function SwarmMemberModelControls(props: {
         disabled={!canOperate}
         triggerClassName="max-w-[min(10.5rem,100%)] shrink"
         triggerAriaLabel={gt("Model for {member}", { member: props.memberName })}
-        onInstanceModelChange={(instanceId, model) =>
-          void apply(pickModelSelection(selection, instanceId, model))
+        onInstanceModelChange={(instanceId, model, nextModelOptions) =>
+          void apply(
+            nextModelOptions !== undefined
+              ? createModelSelection(instanceId, model, nextModelOptions)
+              : pickModelSelection(selection, instanceId, model),
+          )
         }
       />
       {activeEntry ? (

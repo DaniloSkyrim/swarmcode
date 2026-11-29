@@ -1,8 +1,17 @@
 import { assert, it } from "@effect/vitest";
+import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
 import { advertisedJsonSchema } from "../../advertisedJsonSchema.ts";
+import * as SwarmHandlers from "./handlers.ts";
 import { SwarmToolkit } from "./tools.ts";
 
 function findForbiddenSchemaConstructs(node: unknown, path = "$"): string[] {
@@ -162,4 +171,52 @@ it("decodes batch workers, workerTasks, and planTasks cleanly", () => {
   assert.deepStrictEqual(targetedRead.seqs, [3, 7]);
   assert.strictEqual(targetedRead.includeBriefs, true);
   assert.strictEqual(targetedRead.includeSystem, false);
+});
+
+it.effect("rejects top-level per-worker options when batch workers array is supplied", () => {
+  const dependencies = Layer.mergeAll(
+    Layer.succeed(McpInvocationContext.McpInvocationContext, {
+      environmentId: EnvironmentId.make("env:test"),
+      requestNamespace: "thread:test",
+      thread: {
+        threadId: ThreadId.make("thread:coord"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerSessionId: "session:1",
+      },
+      client: undefined,
+      issuedAt: 0,
+      capabilities: new Set(["orchestration" as const]),
+    }),
+    Layer.succeed(AgySwarm.AgySwarm, {} as AgySwarm.AgySwarmShape),
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadShell: (threadId) =>
+        Effect.succeed({
+          id: threadId,
+          archivedAt: null,
+          deletedAt: null,
+          activeRunId: RunId.make("run:coord"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          linkOrigin: null,
+        } as never),
+    }),
+  );
+  return Effect.gen(function* () {
+    const toolkit = yield* SwarmToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const collected = yield* toolkit
+      .handle("t3_swarm", {
+        action: "add",
+        workers: [{ name: "api", brief: "implement endpoints" }],
+        workspace: "worktree",
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    const entry = collected.at(-1);
+    assert.isTrue(entry?.isFailure);
+    assert.include((entry?.result as { message?: string } | undefined)?.message ?? "", "workers[]");
+  });
 });

@@ -501,3 +501,79 @@ it("sumMetrics accumulates counters without summing live context window snapshot
   assert.isUndefined(total.lastContextTokens);
   assert.isUndefined(total.maxContextTokens);
 });
+
+it("detectStall caps idle alerts across stall posts and hides unread mentions in private channels", () => {
+  const swarm = swarmWith(["api", "ui"]);
+  swarm.channels.push({ name: "secret", topic: "", createdBy: "coordinator", archived: false });
+  Board.memberByName(swarm, Board.COORDINATOR)!.channels.push("secret");
+  Board.memberByName(swarm, "api")!.channels.push("secret");
+
+  // Mentioning @ui in a private channel @ui cannot read must NOT cause detectStall to blame @ui.
+  const secretMention = Board.appendPost(swarm, {
+    from: "api",
+    text: "@ui check secret detail",
+    channel: "secret",
+    now: at(1),
+  });
+  if ("refused" in secretMention) assert.fail("unexpected refusal");
+
+  // Coordinator has already read #1; @ui cannot read #secret, so detectStall must NOT blame @ui.
+  Board.memberByName(swarm, Board.COORDINATOR)!.lastReadSeq = secretMention.seq;
+  const states = () =>
+    swarm.members.map((member) => ({
+      name: member.name,
+      state: "waiting" as const,
+      lastPostSeq: Board.lastPostSeq(swarm, member.name),
+    }));
+
+  const first = Board.detectStall(swarm, states(), {
+    nowMs: Date.parse(at(6)),
+    quietMs: 3 * 60_000,
+    repeatMs: 10 * 60_000,
+  });
+  assert.strictEqual(first?.to, Board.COORDINATOR);
+  assert.strictEqual(first?.key, `idle:${secretMention.seq}`);
+
+  // Appending stall alerts must NOT re-key idle stalls or reset the 3-alert cap.
+  for (let count = 1; count <= 3; count++) {
+    swarm.stall = {
+      key: first!.key,
+      count,
+      lastAt: at(6 + count * 11),
+      headAtAlert: Board.head(swarm),
+    };
+    Board.appendPost(swarm, {
+      from: "monitor",
+      text: `@coordinator [stall] reminder ${count}`,
+      kind: "stall",
+      now: at(6 + count * 11),
+    });
+  }
+  const fourth = Board.detectStall(swarm, states(), {
+    nowMs: Date.parse(at(60)),
+    quietMs: 3 * 60_000,
+    repeatMs: 10 * 60_000,
+  });
+  assert.isNull(fourth);
+});
+
+it("isStoredSwarm validates persisted swarm files and rejects malformed JSON shapes", () => {
+  assert.isTrue(Board.isStoredSwarm(swarmWith(["worker"])));
+  assert.isFalse(Board.isStoredSwarm(null));
+  assert.isFalse(Board.isStoredSwarm([]));
+  assert.isFalse(Board.isStoredSwarm({ id: "s", members: "not-array", posts: [] }));
+  assert.isFalse(
+    Board.isStoredSwarm({
+      version: 1,
+      id: "s",
+      title: "t",
+      projectId: "p",
+      coordinatorThreadId: "t1",
+      createdAt: at(0),
+      doneAt: null,
+      channels: [],
+      members: [{ name: "a" }],
+      posts: [],
+    }),
+  );
+});

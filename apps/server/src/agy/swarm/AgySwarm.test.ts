@@ -51,6 +51,7 @@ function makeShell(
     modelSelection,
     runtimeMode: "full-access",
     interactionMode: "default",
+    linkOrigin: null,
     branch: null,
     worktreePath: null,
     linkedPullRequest: null,
@@ -129,8 +130,18 @@ const withSwarmHarness = <A, E>(
     readonly workerId: ThreadId;
     readonly stateDir: string;
     readonly sent: Array<{ readonly threadId: ThreadId; readonly text: string }>;
-    readonly launchedPrompts: Array<{ readonly threadId: ThreadId; readonly text: string }>;
+    readonly launchedPrompts: Array<{
+      readonly threadId: ThreadId;
+      readonly text: string;
+      readonly interactionMode?: string;
+      readonly linkOrigin?: unknown;
+    }>;
+    readonly removedWorktrees: Array<string>;
     readonly setStatus: (threadId: ThreadId, status: OrchestrationV2ThreadShell["status"]) => void;
+    readonly setShellFields: (
+      threadId: ThreadId,
+      patch: Partial<OrchestrationV2ThreadShell>,
+    ) => void;
     readonly setModelSelection: (threadId: ThreadId, selection: ModelSelection) => void;
     readonly deleteThread: (threadId: ThreadId) => void;
     readonly emitRunStatus: (
@@ -173,7 +184,13 @@ const withSwarmHarness = <A, E>(
       ]);
       const deletedThreads = new Set<ThreadId>();
       const sent: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
-      const launchedPrompts: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+      const launchedPrompts: Array<{
+        readonly threadId: ThreadId;
+        readonly text: string;
+        readonly interactionMode?: string;
+        readonly linkOrigin?: unknown;
+      }> = [];
+      const removedWorktrees: Array<string> = [];
       let wakeSignal = yield* Deferred.make<void>();
       let launchSignal = yield* Deferred.make<void>();
       const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
@@ -214,14 +231,34 @@ const withSwarmHarness = <A, E>(
       const launches = {
         launch: (input: {
           readonly threadId: ThreadId;
+          readonly interactionMode?: string;
+          readonly linkOrigin?: unknown;
+          readonly workspaceStrategy?:
+            | { readonly type: "worktree" }
+            | { readonly type: "existing_worktree"; readonly worktreePath: string }
+            | { readonly type: string };
           readonly initialMessage?: { readonly text: string };
         }) =>
           Effect.gen(function* () {
             launchedPrompts.push({
               threadId: input.threadId,
               text: input.initialMessage?.text ?? "",
+              ...(input.interactionMode !== undefined
+                ? { interactionMode: input.interactionMode }
+                : {}),
+              ...(input.linkOrigin !== undefined ? { linkOrigin: input.linkOrigin } : {}),
             });
-            shells.set(input.threadId, makeShell(input.threadId, "running"));
+            const worktreePath =
+              input.workspaceStrategy?.type === "worktree"
+                ? `/repo-wt/${input.threadId}`
+                : input.workspaceStrategy?.type === "existing_worktree" &&
+                    "worktreePath" in input.workspaceStrategy
+                  ? input.workspaceStrategy.worktreePath
+                  : null;
+            shells.set(input.threadId, {
+              ...makeShell(input.threadId, "running"),
+              worktreePath,
+            });
             yield* Deferred.succeed(launchSignal, undefined);
             launchSignal = yield* Deferred.make<void>();
             return {} as never;
@@ -250,7 +287,10 @@ const withSwarmHarness = <A, E>(
               refName: input.newRefName ?? "swarm/wt",
             },
           }),
-        removeWorktree: () => Effect.void,
+        removeWorktree: (input: { readonly worktreePath: string }) =>
+          Effect.sync(() => {
+            removedWorktrees.push(input.worktreePath);
+          }),
         deleteLocalBranch: () => Effect.void,
       } as unknown as GitWorkflowService.GitWorkflowService["Service"];
 
@@ -289,12 +329,19 @@ const withSwarmHarness = <A, E>(
         stateDir,
         sent,
         launchedPrompts,
+        removedWorktrees,
         setStatus: (threadId, status) => {
           const current = shells.get(threadId) ?? makeShell(threadId, status);
           shells.set(threadId, {
             ...makeShell(threadId, status),
             modelSelection: current.modelSelection,
+            interactionMode: current.interactionMode,
+            linkOrigin: current.linkOrigin,
           });
+        },
+        setShellFields: (threadId, patch) => {
+          const current = shells.get(threadId) ?? makeShell(threadId, "completed");
+          shells.set(threadId, { ...current, ...patch } as OrchestrationV2ThreadShell);
         },
         setModelSelection: (threadId, selection) => {
           const current = shells.get(threadId) ?? makeShell(threadId, "completed");
@@ -1996,4 +2043,145 @@ it.effect("skips batchWarmupStaggerMs for Antigravity worker batches", () =>
       }),
     { tuning: { wakeCoalesceMs: 0, batchWarmupStaggerMs: 2_000 } },
   ),
+);
+
+it.effect(
+  "registers wave-1 workers before launch finishes so fast posts resolve to the same swarm",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, launchedPrompts, nextLaunch, emitProviderThreadContext }) =>
+        Effect.gen(function* () {
+          const before = launchedPrompts.length;
+          const firstLaunch = nextLaunch();
+          const addFiber = yield* Effect.forkChild(
+            swarm.add(coordinatorId, {
+              workers: [
+                { name: "fast-1", brief: "first" },
+                { name: "slow-2", brief: "second" },
+              ],
+            }),
+          );
+          yield* firstLaunch;
+          const fastThreadId = launchedPrompts[before]!.threadId;
+
+          // fast-1 posts while slow-2 is still waiting to launch.
+          const posted = yield* swarm.post(fastThreadId, { text: "@coordinator already started" });
+          assert.isAbove(posted.seq, 0);
+          const snapDuringLaunch = yield* swarm.snapshot(fastThreadId);
+          const coordSnap = yield* swarm.snapshot(coordinatorId);
+          assert.strictEqual(snapDuringLaunch?.id, coordSnap?.id);
+
+          // Unblock slow-2 and verify both settle cleanly in the same swarm.
+          yield* emitProviderThreadContext(fastThreadId, { usedTokens: 500, maxTokens: 200_000 });
+          yield* Fiber.join(addFiber);
+          const finalSnap = yield* swarm.snapshot(coordinatorId);
+          assert.include(
+            finalSnap!.posts.map((post) => post.text),
+            "@coordinator already started",
+          );
+        }),
+      { tuning: { wakeCoalesceMs: 0, batchWarmupStaggerMs: 2_000 } },
+    ),
+);
+
+it.effect("workers inherit adder interactionMode and linkOrigin", () =>
+  withSwarmHarness(({ swarm, coordinatorId, launchedPrompts, setShellFields }) =>
+    Effect.gen(function* () {
+      const origin = { environmentId: "env:remote", threadId: "thread:remote" };
+      setShellFields(coordinatorId, {
+        interactionMode: "plan",
+        linkOrigin: origin as unknown as OrchestrationV2ThreadShell["linkOrigin"],
+      });
+      const before = launchedPrompts.length;
+      yield* swarm.add(coordinatorId, { name: "scoped", brief: "stay in bounds" });
+      assert.strictEqual(launchedPrompts[before]!.interactionMode, "plan");
+      assert.deepStrictEqual(launchedPrompts[before]!.linkOrigin, origin);
+    }),
+  ),
+);
+
+it.effect("killing a worker preserves a worktree still shared by another live member", () =>
+  withSwarmHarness(({ swarm, coordinatorId, removedWorktrees, setShellFields }) =>
+    Effect.gen(function* () {
+      yield* swarm.add(coordinatorId, {
+        name: "wt-lead",
+        brief: "own worktree",
+        workspace: "worktree",
+      });
+      const snapAfterLead = yield* swarm.snapshot(coordinatorId);
+      const lead = snapAfterLead!.members.find((member) => member.name === "wt-lead")!;
+      assert.isNotNull(lead.worktreePath);
+
+      // Lead spawns a helper in its inherited worktree; killing lead must not delete helper's worktree.
+      setShellFields(lead.threadId, { worktreePath: lead.worktreePath ?? null });
+      yield* swarm.add(lead.threadId, { name: "wt-helper", brief: "assist in same worktree" });
+
+      const killOutput = yield* swarm.kill(coordinatorId, "wt-lead");
+      assert.include(killOutput, "Kept shared worktree");
+      assert.deepStrictEqual(removedWorktrees, []);
+    }),
+  ),
+);
+
+it.effect(
+  "mentions-only swarm_wait leaves unread non-mention posts intact and does not replay mentions",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId, setStatus }) =>
+      Effect.gen(function* () {
+        setStatus(coordinatorId, "running");
+        yield* swarm.post(workerId, { text: "background status without mention" });
+        yield* swarm.post(workerId, { text: "@coordinator attention please" });
+
+        const waited = yield* swarm.wait(coordinatorId, { timeoutSeconds: 1, mentionsOnly: true });
+        assert.isFalse(waited.timedOut);
+        assert.include(waited.posts, "attention please");
+
+        // Unread non-mention post must still appear on the next read_board call.
+        const read = yield* swarm.read(coordinatorId, {});
+        assert.include(read.posts, "background status without mention");
+      }),
+    ),
+);
+
+it.effect(
+  "enforces manager model permissions and blocks killed members or archived channel joins",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId }) =>
+      Effect.gen(function* () {
+        yield* swarm.add(coordinatorId, {
+          name: "lead",
+          brief: "manage workers",
+          manager: true,
+        });
+        const snap = yield* swarm.snapshot(coordinatorId);
+        const leadId = snap!.members.find((member) => member.name === "lead")!.threadId;
+
+        // Delegated manager cannot switch the coordinator's model.
+        const coordSwitch = yield* swarm
+          .setModel(leadId, { name: "coordinator", model: "gpt-5" })
+          .pipe(Effect.flip);
+        assert.include(coordSwitch.message, "Only the coordinator");
+
+        // Archived channel cannot be joined.
+        yield* swarm.channel(coordinatorId, { op: "create", channel: "old" });
+        yield* swarm.channel(coordinatorId, { op: "archive", channel: "old" });
+        const joinArchived = yield* swarm
+          .channel(coordinatorId, { op: "join", channel: "old", name: "worker" })
+          .pipe(Effect.flip);
+        assert.include(joinArchived.message, "archived");
+
+        // Killed member cannot join channels or update plan, and cannot be joined by coordinator.
+        yield* swarm.kill(coordinatorId, "worker");
+        const killedPlan = yield* swarm
+          .setPlan(workerId, { goal: { title: "nope", line: "retired" } })
+          .pipe(Effect.flip);
+        assert.include(killedPlan.message, "removed");
+
+        yield* swarm.channel(coordinatorId, { op: "create", channel: "fresh" });
+        const joinKilled = yield* swarm
+          .channel(coordinatorId, { op: "join", channel: "fresh", name: "worker" })
+          .pipe(Effect.flip);
+        assert.include(joinKilled.message, "removed");
+      }),
+    ),
 );

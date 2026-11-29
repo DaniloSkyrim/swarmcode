@@ -20,7 +20,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
@@ -137,11 +137,28 @@ function SectionTitle(props: { children: ReactNode; meta?: ReactNode }) {
 function CopyPathButton(props: { path: string }) {
   const gt = useGT();
   const [copied, setCopied] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending clipboard feedback timer on unmount
+  useEffect(
+    () => () => {
+      if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
+
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(props.path).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
+    void navigator.clipboard
+      ?.writeText(props.path)
+      .then(() => {
+        setCopied(true);
+        if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = window.setTimeout(() => {
+          resetTimerRef.current = null;
+          setCopied(false);
+        }, 1500);
+      })
+      .catch(() => {});
   };
   return (
     <Tooltip>

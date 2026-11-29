@@ -410,6 +410,7 @@ export interface ChatComposerProps {
   supportsQuestionAttachments: boolean;
   maxFileAttachmentBytes: number | null;
   routeKind: "server" | "draft";
+  isEmbedded?: boolean;
   routeThreadRef: ScopedThreadRef;
   draftId: DraftId | null;
   multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -1272,6 +1273,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const agyUi = useAgyUiCommands({
     environmentId,
+    routeKind,
+    isEmbedded: props.isEmbedded === true,
     routeThreadRef,
     activeThread,
     activeThreadRuns,

@@ -292,15 +292,23 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const existingRows = yield* sql<BotInboxItemRow>`
-            SELECT * FROM bot_inbox_items
-            WHERE id = ${item.id} OR (
-              ${item.runtimeRequestId !== null} AND bot_id = ${item.botId}
-              AND thread_id = ${item.threadId} AND runtime_request_id = ${item.runtimeRequestId}
-            )
-            ORDER BY created_at ASC, id ASC
-            LIMIT 1
-          `;
+          const existingRows =
+            item.runtimeRequestId !== null
+              ? yield* sql<BotInboxItemRow>`
+                  SELECT * FROM bot_inbox_items
+                  WHERE id = ${item.id} OR (
+                    bot_id = ${item.botId}
+                    AND thread_id = ${item.threadId} AND runtime_request_id = ${item.runtimeRequestId}
+                  )
+                  ORDER BY created_at ASC, id ASC
+                  LIMIT 1
+                `
+              : yield* sql<BotInboxItemRow>`
+                  SELECT * FROM bot_inbox_items
+                  WHERE id = ${item.id}
+                  ORDER BY created_at ASC, id ASC
+                  LIMIT 1
+                `;
           const existing = existingRows[0];
           const current =
             existing === undefined ? null : yield* decodeInboxItem(existing.payload_json);

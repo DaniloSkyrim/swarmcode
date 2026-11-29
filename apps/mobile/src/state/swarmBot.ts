@@ -79,7 +79,7 @@ export function useSwarmBotEnvironments(): {
 }
 
 const environmentIdsKey = (environments: ReadonlyArray<EnvironmentPresentation>) =>
-  JSON.stringify(environments.map((environment) => environment.environmentId));
+  JSON.stringify([...new Set(environments.map((environment) => environment.environmentId))].sort());
 
 export function useBotsAcross(environments: ReadonlyArray<EnvironmentPresentation>) {
   return useAtomValue(botsAcross(environmentIdsKey(environments)));

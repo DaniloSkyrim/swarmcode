@@ -154,7 +154,7 @@ function RoleLevels(props: {
             type="button"
             role="radio"
             aria-checked={selected}
-            data-effort-level
+            data-effort-level={antigravityThinkingLevelLabel(level, messages)}
             data-effort-row
             // Only the orchestrator's checked row is a tab stop; arrows reach the rest.
             tabIndex={selected && props.role === "planner" ? 0 : -1}

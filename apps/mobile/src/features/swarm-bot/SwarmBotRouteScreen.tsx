@@ -1,5 +1,6 @@
 // Fork: one bot, as Swarm Bot shows it: what it waits on, its threads, its memory and its playbooks.
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   MessageId,
@@ -14,7 +15,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -27,6 +28,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { uuidv4 } from "../../lib/uuid";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import {
   swarmBotEnvironment,
@@ -94,6 +96,15 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   const deleteBot = useAtomCommand(swarmBotEnvironment.delete, { reportFailure: false });
   const canUpdate = useAtomValue(swarmBotEnvironment.update.permissionAtom(environmentId));
   const canDelete = useAtomValue(swarmBotEnvironment.delete.permissionAtom(environmentId));
+  const canEnsureMainThread = useAtomValue(
+    swarmBotEnvironment.ensureMainThread.permissionAtom(environmentId),
+  );
+  const canLaunchThread = useAtomValue(
+    swarmBotEnvironment.launchThread.permissionAtom(environmentId),
+  );
+  const canCreateHandoff = useAtomValue(
+    swarmBotEnvironment.createHandoff.permissionAtom(environmentId),
+  );
 
   if (bot === null) {
     return (
@@ -115,6 +126,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
     return ensured?.threadId ?? null;
   };
   const openChat = async () => {
+    if (opening) return;
     setOpening(true);
     const threadId = await mainThread().finally(() => setOpening(false));
     if (threadId !== null)
@@ -141,48 +153,53 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
         }),
     });
 
+  const actionItems = [
+    ...(canUpdate
+      ? [
+          {
+            id: "edit",
+            title: gt("Edit bot"),
+            icon: "pencil",
+            onPress: () => navigation.navigate("SwarmBotEditor", { environmentId, botId }),
+          },
+          {
+            id: "archive",
+            title: archived ? gt("Restore bot") : gt("Archive bot"),
+            icon: archived ? "tray.and.arrow.up" : "archivebox",
+            onPress: () => setArchived(!archived),
+          },
+        ]
+      : []),
+    ...(canDelete
+      ? [
+          {
+            id: "delete",
+            title: gt("Delete bot"),
+            icon: "trash",
+            destructive: true,
+            onPress: confirmDelete,
+          },
+        ]
+      : []),
+  ];
+
   return (
     <View className="flex-1" style={{ backgroundColor: palette.ground }}>
       <AppBar
         title={bot.name}
         subtitle={`@${bot.handle}`}
         onBack={() => navigation.goBack()}
-        menus={[
-          {
-            title: gt("Bot actions"),
-            icon: "ellipsis.circle",
-            items: [
-              ...(canUpdate
-                ? [
-                    {
-                      id: "edit",
-                      title: gt("Edit bot"),
-                      icon: "pencil",
-                      onPress: () =>
-                        navigation.navigate("SwarmBotEditor", { environmentId, botId }),
-                    },
-                    {
-                      id: "archive",
-                      title: archived ? gt("Restore bot") : gt("Archive bot"),
-                      icon: archived ? "tray.and.arrow.up" : "archivebox",
-                      onPress: () => setArchived(!archived),
-                    },
-                  ]
-                : []),
-              ...(canDelete
-                ? [
-                    {
-                      id: "delete",
-                      title: gt("Delete bot"),
-                      icon: "trash",
-                      destructive: true,
-                      onPress: confirmDelete,
-                    },
-                  ]
-                : []),
-            ],
-          },
-        ]}
+        {...(actionItems.length > 0
+          ? {
+              menus: [
+                {
+                  title: gt("Bot actions"),
+                  icon: "ellipsis.circle",
+                  items: actionItems,
+                },
+              ],
+            }
+          : {})}
       />
       <ScrollView
         contentContainerStyle={{
@@ -217,28 +234,38 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
           </Text>
         </View>
         {archived ? (
-          <SwarmBotButton label={gt("Restore bot")} onPress={() => setArchived(false)} />
+          canUpdate ? (
+            <SwarmBotButton label={gt("Restore bot")} onPress={() => setArchived(false)} />
+          ) : null
         ) : (
           <View style={{ gap: 10 }}>
-            <SwarmBotButton
-              label={gt("Open chat")}
-              loading={opening}
-              onPress={() => void openChat()}
-            />
-            <View style={{ flexDirection: "row", gap: 10 }}>
+            {bot.mainThreadId !== null || canEnsureMainThread ? (
               <SwarmBotButton
-                flex
-                tone="quiet"
-                label={gt("Give a task")}
-                onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
+                label={gt("Open chat")}
+                loading={opening}
+                onPress={() => void openChat()}
               />
-              <SwarmBotButton
-                flex
-                tone="quiet"
-                label={gt("Hand off")}
-                onPress={() => navigation.navigate("SwarmBotHandoff", { environmentId, botId })}
-              />
-            </View>
+            ) : null}
+            {canLaunchThread || canCreateHandoff ? (
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                {canLaunchThread ? (
+                  <SwarmBotButton
+                    flex
+                    tone="quiet"
+                    label={gt("Give a task")}
+                    onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
+                  />
+                ) : null}
+                {canCreateHandoff ? (
+                  <SwarmBotButton
+                    flex
+                    tone="quiet"
+                    label={gt("Hand off")}
+                    onPress={() => navigation.navigate("SwarmBotHandoff", { environmentId, botId })}
+                  />
+                ) : null}
+              </View>
+            ) : null}
           </View>
         )}
         <SegmentedControl
@@ -354,6 +381,26 @@ function BotActivity(props: SectionProps) {
     }),
   );
   const dismiss = useAtomCommand(swarmBotEnvironment.dismissInbox, { reportFailure: false });
+  const canDismiss = useAtomValue(
+    swarmBotEnvironment.dismissInbox.permissionAtom(props.environmentId),
+  );
+  const [dismissingIds, setDismissingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const dismissingRef = useRef<Set<string>>(new Set());
+  const handleDismiss = async (item: BotInboxItem) => {
+    const id = String(item.id);
+    if (dismissingRef.current.has(id)) return;
+    dismissingRef.current.add(id);
+    setDismissingIds(new Set(dismissingRef.current));
+    await settleSwarmBotCommand(
+      dismiss({
+        environmentId: props.environmentId,
+        input: { botId: props.bot.id, itemId: item.id },
+      }),
+      gt("Could not dismiss the update"),
+    );
+    dismissingRef.current.delete(id);
+    setDismissingIds(new Set(dismissingRef.current));
+  };
   const handleOf = (botId: BotId) =>
     bots?._tag === "Success"
       ? (bots.value.bots.find((candidate) => candidate.id === botId)?.handle ?? null)
@@ -388,24 +435,19 @@ function BotActivity(props: SectionProps) {
           timestamp={item.createdAt}
           onPress={() => open(String(item.threadId))}
           trailing={
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Dismiss {title}", { title: item.title })}
-              hitSlop={8}
-              onPress={() =>
-                void settleSwarmBotCommand(
-                  dismiss({
-                    environmentId: props.environmentId,
-                    input: { botId: props.bot.id, itemId: item.id },
-                  }),
-                  gt("Could not dismiss the update"),
-                )
-              }
-            >
-              <Text className="font-t3-medium text-xs" style={{ color: palette.inkMuted }}>
-                {gt("Dismiss")}
-              </Text>
-            </Pressable>
+            canDismiss ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Dismiss {title}", { title: item.title })}
+                disabled={dismissingIds.has(String(item.id))}
+                hitSlop={8}
+                onPress={() => void handleDismiss(item)}
+              >
+                <Text className="font-t3-medium text-xs" style={{ color: palette.inkMuted }}>
+                  {gt("Dismiss")}
+                </Text>
+              </Pressable>
+            ) : undefined
           }
         />
       ))}
@@ -516,6 +558,9 @@ function BotMemory(props: SectionProps) {
       input: { botId: props.bot.id },
     }),
   );
+  const canWriteMemory = useAtomValue(
+    swarmBotEnvironment.writeMemoryFile.permissionAtom(props.environmentId),
+  );
   const files = memory.data?.files.filter((file) => file.kind !== "playbook") ?? [];
   return (
     <View style={{ gap: 8 }}>
@@ -543,17 +588,19 @@ function BotMemory(props: SectionProps) {
           }
         />
       ))}
-      <SwarmBotButton
-        tone="quiet"
-        label={gt("Add a memory note")}
-        onPress={() =>
-          navigation.navigate("SwarmBotFile", {
-            environmentId: props.environmentId,
-            botId: props.bot.id,
-            file: { kind: "memory", relativePath: null },
-          })
-        }
-      />
+      {canWriteMemory ? (
+        <SwarmBotButton
+          tone="quiet"
+          label={gt("Add a memory note")}
+          onPress={() =>
+            navigation.navigate("SwarmBotFile", {
+              environmentId: props.environmentId,
+              botId: props.bot.id,
+              file: { kind: "memory", relativePath: null },
+            })
+          }
+        />
+      ) : null}
     </View>
   );
 }
@@ -579,38 +626,65 @@ function BotPlaybooks(
     reportFailure: false,
   });
   const runNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, { reportFailure: false });
+  const canStartTurn = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const canEnsureMainThread = useAtomValue(
+    swarmBotEnvironment.ensureMainThread.permissionAtom(props.environmentId),
+  );
+  const canRunPlaybook = canStartTurn && (props.bot.mainThreadId !== null || canEnsureMainThread);
+  const canSavePlaybook = useAtomValue(
+    swarmBotEnvironment.savePlaybook.permissionAtom(props.environmentId),
+  );
+  const canRunRoutine = useAtomValue(
+    serverEnvironment.runScheduledTaskNow.permissionAtom(props.environmentId),
+  );
+  const canToggleRoutine = useAtomValue(
+    serverEnvironment.setScheduledTaskEnabled.permissionAtom(props.environmentId),
+  );
+  const [runningPlaybookIds, setRunningPlaybookIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const runningPlaybooksRef = useRef<Set<string>>(new Set());
   const routines = (tasks.data?.tasks ?? []).filter((task) => task.managedByBotId === props.bot.id);
   const run = async (playbook: BotPlaybook) => {
-    const threadId = await props.mainThread();
-    if (threadId === null) return;
-    const shell = shells.find(
-      (candidate) => candidate.environmentId === props.environmentId && candidate.id === threadId,
-    );
-    const started = await settleSwarmBotCommand(
-      startTurn({
-        environmentId: props.environmentId,
-        input: {
-          threadId,
-          message: {
-            messageId: MessageId.make(uuidv4()),
-            role: "user",
-            text: playbook.content,
-            attachments: [],
-          },
-          runtimeMode: shell?.runtimeMode ?? props.bot.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
-          interactionMode: shell?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
-          // Behind whatever the bot is doing now, rather than failing while it works.
-          dispatchMode: "queue",
-          createdAt: new Date().toISOString(),
-        },
-      }),
-      gt("Could not run the playbook"),
-    );
-    if (started !== null) {
-      Dialog.alert(
-        gt("Playbook sent"),
-        gt("{title} runs in the bot's main chat.", { title: playbook.title }),
+    const id = String(playbook.id);
+    if (!canRunPlaybook || runningPlaybooksRef.current.has(id)) return;
+    runningPlaybooksRef.current.add(id);
+    setRunningPlaybookIds(new Set(runningPlaybooksRef.current));
+    try {
+      const threadId = await props.mainThread();
+      if (threadId === null) return;
+      const shell = shells.find(
+        (candidate) => candidate.environmentId === props.environmentId && candidate.id === threadId,
       );
+      const started = await settleSwarmBotCommand(
+        startTurn({
+          environmentId: props.environmentId,
+          input: {
+            threadId,
+            message: {
+              messageId: MessageId.make(uuidv4()),
+              role: "user",
+              text: playbook.content,
+              attachments: [],
+            },
+            runtimeMode: shell?.runtimeMode ?? props.bot.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+            interactionMode: shell?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+            // Behind whatever the bot is doing now, rather than failing while it works.
+            dispatchMode: "queue",
+            createdAt: new Date().toISOString(),
+          },
+        }),
+        gt("Could not run the playbook"),
+      );
+      if (started !== null) {
+        Dialog.alert(
+          gt("Playbook sent"),
+          gt("{title} runs in the bot's main chat.", { title: playbook.title }),
+        );
+      }
+    } finally {
+      runningPlaybooksRef.current.delete(id);
+      setRunningPlaybookIds(new Set(runningPlaybooksRef.current));
     }
   };
   const list = playbooks.data?.playbooks ?? [];
@@ -634,10 +708,11 @@ function BotPlaybooks(
             })
           }
           trailing={
-            props.bot.archivedAt === null ? (
+            props.bot.archivedAt === null && canRunPlaybook ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt("Run {title}", { title: playbook.title })}
+                disabled={runningPlaybookIds.has(String(playbook.id))}
                 hitSlop={8}
                 onPress={() => void run(playbook)}
                 style={({ pressed }) => ({
@@ -645,7 +720,7 @@ function BotPlaybooks(
                   paddingVertical: 5,
                   borderRadius: 999,
                   backgroundColor: palette.honey,
-                  opacity: pressed ? 0.75 : 1,
+                  opacity: runningPlaybookIds.has(String(playbook.id)) ? 0.5 : pressed ? 0.75 : 1,
                 })}
               >
                 <Text className="font-t3-bold text-xs" style={{ color: palette.onHoney }}>
@@ -656,17 +731,19 @@ function BotPlaybooks(
           }
         />
       ))}
-      <SwarmBotButton
-        tone="quiet"
-        label={gt("New playbook")}
-        onPress={() =>
-          navigation.navigate("SwarmBotFile", {
-            environmentId: props.environmentId,
-            botId: props.bot.id,
-            file: { kind: "playbook", slug: null },
-          })
-        }
-      />
+      {canSavePlaybook ? (
+        <SwarmBotButton
+          tone="quiet"
+          label={gt("New playbook")}
+          onPress={() =>
+            navigation.navigate("SwarmBotFile", {
+              environmentId: props.environmentId,
+              botId: props.bot.id,
+              file: { kind: "playbook", slug: null },
+            })
+          }
+        />
+      ) : null}
       {routines.length === 0 ? null : (
         <>
           <Heading>{gt("Routines")}</Heading>
@@ -677,15 +754,19 @@ function BotPlaybooks(
               detail={
                 task.enabled ? gt("On a schedule") : gt("Paused", { $context: "routine state" })
               }
-              onPress={() =>
-                void settleSwarmBotCommand(
-                  runNow({ environmentId: props.environmentId, input: { id: task.id } }),
-                  gt("Could not run the routine"),
-                )
-              }
+              {...(canRunRoutine
+                ? {
+                    onPress: () =>
+                      void settleSwarmBotCommand(
+                        runNow({ environmentId: props.environmentId, input: { id: task.id } }),
+                        gt("Could not run the routine"),
+                      ),
+                  }
+                : {})}
               trailing={
                 <NativeSwitch
                   accessibilityLabel={gt("Run {title} on its schedule", { title: task.title })}
+                  disabled={!canToggleRoutine}
                   value={task.enabled}
                   onValueChange={(enabled) =>
                     void settleSwarmBotCommand(
@@ -700,9 +781,11 @@ function BotPlaybooks(
               }
             />
           ))}
-          <Text className="text-xs" style={{ color: palette.inkMuted }}>
-            {gt("Tap a routine to run it now.")}
-          </Text>
+          {canRunRoutine ? (
+            <Text className="text-xs" style={{ color: palette.inkMuted }}>
+              {gt("Tap a routine to run it now.")}
+            </Text>
+          ) : null}
         </>
       )}
     </View>

@@ -44,10 +44,18 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                 input.name !== undefined ||
                 input.brief !== undefined ||
                 input.n !== undefined ||
-                input.workerTasks !== undefined
+                input.workerTasks !== undefined ||
+                input.model !== undefined ||
+                input.reasoningEffort !== undefined ||
+                input.fork !== undefined ||
+                input.workspace !== undefined ||
+                input.channels !== undefined ||
+                input.owns !== undefined ||
+                input.readOnly !== undefined ||
+                input.manager !== undefined
               ) {
                 return yield* invalid(
-                  "Pass either `workers` for a batch or `name`/`brief` for a single/numbered add, not both.",
+                  "Pass either `workers` (with each worker's own options inside `workers[]`) or top-level single/numbered add fields, not both.",
                 );
               }
               return { result: yield* swarm.add(threadId, { workers: input.workers }) };

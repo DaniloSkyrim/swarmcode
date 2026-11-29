@@ -41,6 +41,7 @@ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import {
   antigravityCatalogModels,
+  readAntigravityOrchestratorSettingsFromConfig,
   withAntigravityCatalog,
 } from "../agy/antigravityOrchestratorModel.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -384,6 +385,7 @@ const retainsReadyCatalog = (
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
+  currentSettings?: ServerSettingsType,
 ): ServerProvider => {
   if (!previousProvider) {
     return nextProvider;
@@ -393,6 +395,11 @@ export const mergeProviderSnapshot = (
   const models = antigravityCatalogModels(
     nextProvider,
     mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models),
+    currentSettings === undefined
+      ? undefined
+      : readAntigravityOrchestratorSettingsFromConfig(
+          currentSettings.providerInstances[nextProvider.instanceId]?.config,
+        ),
   );
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
@@ -676,7 +683,7 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(mergedProviders.get(key), provider, currentSettings),
             );
           }
 

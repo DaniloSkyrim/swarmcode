@@ -404,7 +404,7 @@ it.effect(
         const connectedAppsJson = yield* fs.readFileString(connectedAppsPath);
         assert.include(connectedAppsJson, "https://connect.composio.dev/mcp");
         assert.notInclude(connectedAppsJson, "secret-token");
-        const storedApiKey = yield* secretStore.get("bot-connected-app:composio:api-key");
+        const storedApiKey = yield* secretStore.get("bot-connected-app-composio-api-key");
         assert.isTrue(Option.isSome(storedApiKey));
         if (Option.isSome(storedApiKey)) {
           assert.equal(new TextDecoder().decode(storedApiKey.value), "secret-token");
@@ -414,7 +414,7 @@ it.effect(
           clear: true,
         });
         assert.equal(clearedApp.entry.status, "needs_config");
-        assert.isTrue(Option.isNone(yield* secretStore.get("bot-connected-app:composio:api-key")));
+        assert.isTrue(Option.isNone(yield* secretStore.get("bot-connected-app-composio-api-key")));
 
         const shell = threads.get(`${ensured.threadId}:shell`) as Record<string, unknown>;
         threads.set(ensured.threadId, {

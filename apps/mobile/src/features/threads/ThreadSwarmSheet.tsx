@@ -20,7 +20,7 @@ import type {
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -201,6 +201,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
         <AppBar title={gt("Add worker")} subtitle={title} onBack={() => setAddingWorker(false)} />
         <ScreenContent>
           <AddWorkerForm
+            key={swarm.id}
             target={target}
             swarm={swarm}
             onDone={() => setAddingWorker(false)}
@@ -283,9 +284,10 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
               />
             </View>
             {activeTab === "board" ? (
-              <MobileSwarmBoard target={target} swarm={swarm} canPost={canPost} />
+              <MobileSwarmBoard key={swarm.id} target={target} swarm={swarm} canPost={canPost} />
             ) : activeTab === "members" ? (
               <MobileSwarmMembers
+                key={swarm.id}
                 target={target}
                 swarm={swarm}
                 canRetry={canRetry}
@@ -408,8 +410,10 @@ function MobileSwarmBoard(props: {
 
   const insertMention = (token: string) => {
     const prefix = `@${token} `;
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const mentionRe = new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`);
     setDraft((current) => {
-      if (current.includes(`@${token}`)) return current;
+      if (mentionRe.test(current)) return current;
       const trimmed = current.trimStart();
       return trimmed.length === 0 ? prefix : `${prefix}${trimmed}`;
     });
@@ -443,12 +447,16 @@ function MobileSwarmBoard(props: {
       );
       return;
     }
-    setHistory((current) => ({
-      swarmId,
-      posts: mergePosts(result.value.posts, current.swarmId === swarmId ? current.posts : []),
-      hasMore: result.value.hasMore,
-      loading: false,
-    }));
+    setHistory((current) =>
+      current.swarmId !== swarmId
+        ? current
+        : {
+            swarmId,
+            posts: mergePosts(result.value.posts, current.posts),
+            hasMore: result.value.hasMore,
+            loading: false,
+          },
+    );
   };
 
   const handleSend = async () => {
@@ -632,7 +640,8 @@ function MobileSwarmMembers(props: {
   const gt = useGT();
   const resolve = useMessages();
   const insets = useSafeAreaInsets();
-  const [busyName, setBusyName] = useState<string | null>(null);
+  const [busyNames, setBusyNames] = useState<ReadonlySet<string>>(() => new Set());
+  const busyNamesRef = useRef<Set<string>>(new Set());
   const [retiredExpanded, setRetiredExpanded] = useState(false);
 
   const retryMember = useAtomCommand(agySwarmEnvironment.retry, {
@@ -647,14 +656,24 @@ function MobileSwarmMembers(props: {
   const live = props.swarm.members.filter((member) => member.state !== "killed");
   const retired = props.swarm.members.filter((member) => member.state === "killed");
 
+  const acquireBusy = (name: string): boolean => {
+    if (busyNamesRef.current.has(name)) return false;
+    busyNamesRef.current.add(name);
+    setBusyNames(new Set(busyNamesRef.current));
+    return true;
+  };
+  const releaseBusy = (name: string) => {
+    if (!busyNamesRef.current.delete(name)) return;
+    setBusyNames(new Set(busyNamesRef.current));
+  };
+
   const handleRetry = async (member: AgySwarmMember) => {
-    if (busyName !== null) return;
-    setBusyName(member.name);
+    if (!acquireBusy(member.name)) return;
     const result = await retryMember({
       environmentId: props.target.environmentId,
       input: { threadId: props.target.threadId, name: member.name },
     });
-    setBusyName(null);
+    releaseBusy(member.name);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       Dialog.alert(
@@ -667,7 +686,7 @@ function MobileSwarmMembers(props: {
   };
 
   const executeKill = async (member: AgySwarmMember, force: boolean) => {
-    setBusyName(member.name);
+    if (!acquireBusy(member.name)) return;
     const result = await killMember({
       environmentId: props.target.environmentId,
       input: {
@@ -676,7 +695,7 @@ function MobileSwarmMembers(props: {
         ...(force ? { force: true } : {}),
       },
     });
-    setBusyName(null);
+    releaseBusy(member.name);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       const message = thrownErrorMessage(squashAtomCommandFailure(result), resolve);
@@ -700,7 +719,7 @@ function MobileSwarmMembers(props: {
   };
 
   const confirmKill = (member: AgySwarmMember) => {
-    if (busyName !== null) return;
+    if (busyNamesRef.current.has(member.name)) return;
     Dialog.confirm({
       title: gt("Retire @{member}?", { member: member.name }),
       message:
@@ -822,7 +841,7 @@ function MobileSwarmMembers(props: {
           <IconButton
             icon="arrow.clockwise"
             accessibilityLabel={gt("Wake @{member}", { member: member.name })}
-            disabled={busyName === member.name}
+            disabled={busyNames.has(member.name)}
             onPress={() => void handleRetry(member)}
           />
         ) : null}
@@ -830,7 +849,7 @@ function MobileSwarmMembers(props: {
           <IconButton
             icon="trash"
             accessibilityLabel={gt("Retire @{member}", { member: member.name })}
-            disabled={busyName === member.name}
+            disabled={busyNames.has(member.name)}
             onPress={() => confirmKill(member)}
           />
         ) : null}

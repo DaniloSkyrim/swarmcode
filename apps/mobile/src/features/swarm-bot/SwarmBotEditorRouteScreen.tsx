@@ -1,4 +1,5 @@
 // Fork: create or edit a bot: how it looks, what it is called, and the role it plays.
+import { useAtomValue } from "@effect/atom-react";
 import type { BotAvatar, BotId, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -89,6 +90,9 @@ function BotEditor(props: {
   const insets = useSafeAreaInsets();
   const create = useAtomCommand(swarmBotEnvironment.create, { reportFailure: false });
   const update = useAtomCommand(swarmBotEnvironment.update, { reportFailure: false });
+  const canCreate = useAtomValue(swarmBotEnvironment.create.permissionAtom(props.environmentId));
+  const canUpdate = useAtomValue(swarmBotEnvironment.update.permissionAtom(props.environmentId));
+  const canSave = props.initial === null ? canCreate : canUpdate;
   const projects = useProjects().filter(
     (project) => project.environmentId === props.environmentId && project.archivedAt == null,
   );
@@ -123,7 +127,7 @@ function BotEditor(props: {
           projectIds: [],
         },
   );
-  const patch = (next: Partial<Draft>) => setDraft({ ...draft, ...next });
+  const patch = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
   // The Hatch template sets its own name, handle and role on the server.
   const templated = props.hatch && initial === null;
   const avatar: BotAvatar = {
@@ -150,7 +154,7 @@ function BotEditor(props: {
         : null;
 
   const save = async () => {
-    if (problem !== null) return;
+    if (saving || problem !== null || !canSave) return;
     setSaving(true);
     const fields = {
       name,
@@ -291,10 +295,11 @@ function BotEditor(props: {
               <TextInput
                 value={draft.name}
                 onChangeText={(next) =>
-                  patch({
+                  setDraft((current) => ({
+                    ...current,
                     name: next,
-                    ...(draft.handleTouched ? {} : { handle: slugifyBotHandle(next) }),
-                  })
+                    ...(current.handleTouched ? {} : { handle: slugifyBotHandle(next) }),
+                  }))
                 }
                 placeholder={gt("Release captain")}
                 maxLength={100}
@@ -363,11 +368,12 @@ function BotEditor(props: {
                       label={project.title}
                       selected={selected}
                       onPress={() =>
-                        patch({
-                          projectIds: selected
-                            ? draft.projectIds.filter((id) => id !== project.id)
-                            : [...draft.projectIds, project.id],
-                        })
+                        setDraft((current) => ({
+                          ...current,
+                          projectIds: current.projectIds.includes(project.id)
+                            ? current.projectIds.filter((id) => id !== project.id)
+                            : [...current.projectIds, project.id],
+                        }))
                       }
                     />
                   );
@@ -382,7 +388,7 @@ function BotEditor(props: {
         ) : null}
         <SwarmBotButton
           label={initial === null ? gt("Create bot") : gt("Save bot")}
-          disabled={problem !== null}
+          disabled={problem !== null || !canSave}
           loading={saving}
           onPress={() => void save()}
         />

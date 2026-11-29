@@ -345,6 +345,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
       >
         {view === "overview" ? (
           <SwarmOverview
+            key={swarm.id}
             swarm={swarm}
             threadRef={props.threadRef}
             onOpenMember={openMember}
@@ -356,6 +357,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
         ) : null}
         {view === "board" ? (
           <SwarmBoard
+            key={swarm.id}
             swarm={swarm}
             threadRef={props.threadRef}
             filter={filter}
@@ -364,11 +366,14 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
             onFollowChange={setFollow}
           />
         ) : null}
-        {view === "members" ? <SwarmMembers swarm={swarm} threadRef={props.threadRef} /> : null}
-        {view === "graph" ? <SwarmGraph swarm={swarm} /> : null}
+        {view === "members" ? (
+          <SwarmMembers key={swarm.id} swarm={swarm} threadRef={props.threadRef} />
+        ) : null}
+        {view === "graph" ? <SwarmGraph key={swarm.id} swarm={swarm} /> : null}
       </div>
       {canAddWorker ? (
         <SwarmAddWorkerDialog
+          key={swarm.id}
           open={addWorkerOpen}
           onOpenChange={setAddWorkerOpen}
           swarm={swarm}

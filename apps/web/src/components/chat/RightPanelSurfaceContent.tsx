@@ -258,7 +258,11 @@ export function RightPanelSurfaceContent(props: {
     case "swarm":
       return (
         <Suspense fallback={null}>
-          <SwarmPanel threadRef={threadRef} environmentId={props.environmentId} />
+          <SwarmPanel
+            key={scopedThreadKey(threadRef)}
+            threadRef={threadRef}
+            environmentId={props.environmentId}
+          />
         </Suspense>
       );
     case "device":

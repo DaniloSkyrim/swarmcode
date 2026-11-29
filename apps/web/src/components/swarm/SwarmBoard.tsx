@@ -555,12 +555,16 @@ export function SwarmBoard(props: {
       });
       return;
     }
-    setHistory((current) => ({
-      swarmId,
-      posts: mergePosts(result.value.posts, current.swarmId === swarmId ? current.posts : []),
-      hasMore: result.value.hasMore,
-      loading: false,
-    }));
+    setHistory((current) =>
+      current.swarmId !== swarmId
+        ? current
+        : {
+            swarmId,
+            posts: mergePosts(result.value.posts, current.posts),
+            hasMore: result.value.hasMore,
+            loading: false,
+          },
+    );
   };
 
   return (

@@ -320,7 +320,7 @@ export function SwarmMembers(props: { swarm: AgySwarmSnapshot; threadRef: Scoped
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [retiredOpen, setRetiredOpen] = useState(false);
-  const [retryingName, setRetryingName] = useState<string | null>(null);
+  const [retryingNames, setRetryingNames] = useState<ReadonlySet<string>>(() => new Set());
   const [killPrompt, setKillPrompt] = useState<{
     member: AgySwarmMember;
     dirtyReason: string | null;
@@ -356,13 +356,22 @@ export function SwarmMembers(props: { swarm: AgySwarmSnapshot; threadRef: Scoped
     });
 
   const handleRetry = async (member: AgySwarmMember) => {
-    if (retryingName !== null) return;
-    setRetryingName(member.name);
+    if (retryingNames.has(member.name)) return;
+    setRetryingNames((current) => {
+      const next = new Set(current);
+      next.add(member.name);
+      return next;
+    });
     const result = await retryMember({
       environmentId: props.threadRef.environmentId,
       input: { threadId: props.threadRef.threadId, name: member.name },
     });
-    setRetryingName(null);
+    setRetryingNames((current) => {
+      if (!current.has(member.name)) return current;
+      const next = new Set(current);
+      next.delete(member.name);
+      return next;
+    });
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       toastManager.add({
@@ -432,7 +441,7 @@ export function SwarmMembers(props: { swarm: AgySwarmSnapshot; threadRef: Scoped
       threadRef={scopeThreadRef(props.threadRef.environmentId, member.threadId)}
       canRetry={canRetry}
       canKill={canKill}
-      retrying={retryingName === member.name}
+      retrying={retryingNames.has(member.name)}
       onRetry={(target) => void handleRetry(target)}
       onRequestKill={(target) =>
         setKillPrompt({ member: target, dirtyReason: null, pending: false })

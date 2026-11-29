@@ -926,6 +926,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
     if (
+      agyView.flowPane !== null ||
       event.defaultPrevented ||
       event.repeat ||
       event.isComposing ||

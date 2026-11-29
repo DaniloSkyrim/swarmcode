@@ -218,4 +218,71 @@ describe("Antigravity Orchestrator catalog entry", () => {
     expect(antigravityCatalogModels(codex, cached)).toBe(cached);
     expect(withAntigravityCatalog(codex, settings)).toBe(codex);
   });
+
+  it("reads live thinking options from standard models and preserves orchestrator settings when omitted", () => {
+    const standardModels: ServerProviderModel[] = [
+      {
+        slug: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "thinking_level",
+              label: "Thinking",
+              type: "select",
+              role: "reasoning",
+              currentValue: "medium",
+              options: [
+                { id: "minimal", label: "Minimal" },
+                { id: "medium", label: "Medium" },
+                { id: "xhigh", label: "Extra" },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        slug: "gemini-4-hydrogen",
+        name: "Gemini 4 Hydrogen",
+        isCustom: false,
+        capabilities: null,
+      },
+    ];
+
+    const first = normalizeAntigravityCatalogModels(standardModels, {
+      plannerModel: "gemini-4-neon",
+      plannerEffort: "xhigh",
+      executorModel: "gemini-4-hydrogen",
+      executorEffort: "low",
+    });
+    const firstOrchestrator = first.find((model) => model.slug === ANTIGRAVITY_ORCHESTRATOR_MODEL);
+    expect(firstOrchestrator?.capabilities?.optionDescriptors?.[1]).toMatchObject({
+      id: ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerEffort,
+      currentValue: "xhigh",
+      options: [
+        { id: "minimal", label: "Minimal" },
+        { id: "medium", label: "Medium" },
+        { id: "xhigh", label: "Extra" },
+      ],
+    });
+
+    // Re-normalizing without orchestratorSettings keeps the existing orchestrator pair instead of resetting.
+    const second = normalizeAntigravityCatalogModels(first);
+    const secondOrchestrator = second.find(
+      (model) => model.slug === ANTIGRAVITY_ORCHESTRATOR_MODEL,
+    );
+    expect(secondOrchestrator?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+      id: ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerModel,
+      currentValue: "gemini-4-neon",
+    });
+    expect(secondOrchestrator?.capabilities?.optionDescriptors?.[1]).toMatchObject({
+      id: ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerEffort,
+      currentValue: "xhigh",
+    });
+    expect(secondOrchestrator?.capabilities?.optionDescriptors?.[3]).toMatchObject({
+      id: ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorEffort,
+      currentValue: "low",
+    });
+  });
 });

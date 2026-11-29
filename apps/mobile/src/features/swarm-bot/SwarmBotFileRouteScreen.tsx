@@ -1,4 +1,5 @@
 // Fork: reads and edits one of a bot's memory files or playbooks.
+import { useAtomValue } from "@effect/atom-react";
 import type { BotId, BotMemoryFile, BotPlaybook, EnvironmentId } from "@t3tools/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -34,8 +35,11 @@ export function SwarmBotFileRouteScreen({ route }: StaticScreenProps<SwarmBotFil
   const gt = useGT();
   const navigation = useNavigation();
   const palette = useSwarmBotPalette();
+  const isNew = file.kind === "memory" ? file.relativePath === null : file.slug === null;
   const playbooks = useEnvironmentQuery(
-    swarmBotEnvironment.playbooks({ environmentId, input: { botId } }),
+    file.kind === "playbook" && file.slug !== null
+      ? swarmBotEnvironment.playbooks({ environmentId, input: { botId } })
+      : null,
   );
   const playbook =
     file.kind === "playbook" && file.slug !== null
@@ -44,12 +48,13 @@ export function SwarmBotFileRouteScreen({ route }: StaticScreenProps<SwarmBotFil
   const relativePath =
     file.kind === "memory" ? file.relativePath : (playbook?.relativePath ?? null);
   const stored = useEnvironmentQuery(
-    swarmBotEnvironment.memoryFile({
-      environmentId,
-      input: { botId, relativePath: relativePath ?? IDENTITY },
-    }),
+    !isNew && relativePath !== null
+      ? swarmBotEnvironment.memoryFile({
+          environmentId,
+          input: { botId, relativePath },
+        })
+      : null,
   );
-  const isNew = file.kind === "memory" ? file.relativePath === null : file.slug === null;
   const ready = isNew || (stored.isSuccess && (file.kind === "memory" || playbook !== null));
   if (!ready) {
     return (
@@ -88,20 +93,31 @@ function FileEditor(props: {
   const palette = useSwarmBotPalette();
   const insets = useSafeAreaInsets();
   const { bot } = useSwarmBot(props.environmentId, props.botId);
+  const { stored, playbook } = props;
+  const isNew = props.kind === "memory" ? stored === null : playbook === null;
+  const isIdentity = stored?.relativePath === IDENTITY;
   const memory = useEnvironmentQuery(
-    swarmBotEnvironment.memory({
-      environmentId: props.environmentId,
-      input: { botId: props.botId },
-    }),
+    isIdentity
+      ? swarmBotEnvironment.memory({
+          environmentId: props.environmentId,
+          input: { botId: props.botId },
+        })
+      : null,
   );
   const writeMemoryFile = useAtomCommand(swarmBotEnvironment.writeMemoryFile, {
     reportFailure: false,
   });
   const savePlaybook = useAtomCommand(swarmBotEnvironment.savePlaybook, { reportFailure: false });
   const updateBot = useAtomCommand(swarmBotEnvironment.update, { reportFailure: false });
-  const { stored, playbook } = props;
-  const isNew = props.kind === "memory" ? stored === null : playbook === null;
-  const isIdentity = stored?.relativePath === IDENTITY;
+  const canWriteMemory = useAtomValue(
+    swarmBotEnvironment.writeMemoryFile.permissionAtom(props.environmentId),
+  );
+  const canSavePlaybook = useAtomValue(
+    swarmBotEnvironment.savePlaybook.permissionAtom(props.environmentId),
+  );
+  const canUpdateBot = useAtomValue(swarmBotEnvironment.update.permissionAtom(props.environmentId));
+  const canSave =
+    props.kind === "playbook" ? canSavePlaybook : isIdentity ? canUpdateBot : canWriteMemory;
   const [name, setName] = useState(playbook?.title ?? "");
   const [description, setDescription] = useState(playbook?.description ?? "");
   // memoryRead returns a playbook with its frontmatter; the list gives the body alone.
@@ -122,7 +138,7 @@ function FileEditor(props: {
     if (saved !== null) navigation.goBack();
   };
   const save = async () => {
-    if (problem !== null) return;
+    if (saving || problem !== null || !canSave) return;
     setSaving(true);
     if (props.kind === "playbook") {
       done(
@@ -168,7 +184,7 @@ function FileEditor(props: {
     );
   };
   const restoreRole = async () => {
-    if (bot === null) return;
+    if (saving || bot === null || !canUpdateBot) return;
     setSaving(true);
     done(
       await settleSwarmBotCommand(
@@ -219,12 +235,14 @@ function FileEditor(props: {
                 "This file was changed outside Swarmcode. Save to make this text the bot's role, or restore the role it had.",
               )}
             </Text>
-            <SwarmBotButton
-              tone="quiet"
-              label={gt("Restore the role")}
-              disabled={saving}
-              onPress={() => void restoreRole()}
-            />
+            {canUpdateBot ? (
+              <SwarmBotButton
+                tone="quiet"
+                label={gt("Restore the role")}
+                disabled={saving}
+                onPress={() => void restoreRole()}
+              />
+            ) : null}
           </View>
         ) : null}
         {isNew || props.kind === "playbook" ? (
@@ -272,12 +290,14 @@ function FileEditor(props: {
             {problem}
           </Text>
         ) : null}
-        <SwarmBotButton
-          label={gt("Save")}
-          disabled={problem !== null}
-          loading={saving}
-          onPress={() => void save()}
-        />
+        {canSave ? (
+          <SwarmBotButton
+            label={gt("Save")}
+            disabled={problem !== null}
+            loading={saving}
+            onPress={() => void save()}
+          />
+        ) : null}
       </ScrollView>
     </View>
   );

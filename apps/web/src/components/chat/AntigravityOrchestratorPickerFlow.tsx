@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon } from "lucide-react";
-import { type KeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
@@ -112,6 +112,14 @@ export function AntigravityOrchestratorPickerFlow({
 
   const planners = availableAntigravityOrchestratorPlanners(liveModels);
   const executors = availableAntigravityOrchestratorExecutors(liveModels);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves keyboard focus into the orchestrator flow pane when it mounts
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() =>
+      optionRefs.current[0]?.focus({ preventScroll: true }),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const focusOptionAt = (index: number, count: number) => {
     if (count === 0) return;
