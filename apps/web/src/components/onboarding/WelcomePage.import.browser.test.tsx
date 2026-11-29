@@ -66,7 +66,7 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
 });
 vi.mock(import("../../cloud/publicConfig"), async (original) => ({
   ...(await original()),
-  isCloudConnectUiEnabled: () => state.cloud,
+  hasCloudPublicConfig: () => state.cloud,
 }));
 vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),

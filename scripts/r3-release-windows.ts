@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { failure, formatJson, start } from "./r3-update/io.ts";
+import { connectBuildEnv } from "./r3-release/connectConfig.ts";
 import { planR3Release } from "./r3-release/model.ts";
 import { withoutAppleSigning, withoutGitHubAuth } from "./r3-release/signing.ts";
 import { tool } from "./r3-release/source.ts";
@@ -124,6 +125,7 @@ const cli = Command.make(
             cwd: root,
             env: {
               ...env,
+              ...(yield* connectBuildEnv(root)),
               CI: "1",
               // As on Linux: the build's own gates run as the standard app, in a throwaway home.
               T3CODE_HOME: builderHome,
