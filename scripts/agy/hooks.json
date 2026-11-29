@@ -1,6 +1,22 @@
 {
   "forkFiles": [
     ".github/README.md",
+    "apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/t3_bots.xml",
+    "apps/mobile/src/features/swarm-bot/BotCell.tsx",
+    "apps/mobile/src/features/swarm-bot/SwarmBotButton.tsx",
+    "apps/mobile/src/features/swarm-bot/SwarmBotEditorRouteScreen.tsx",
+    "apps/mobile/src/features/swarm-bot/SwarmBotFileRouteScreen.tsx",
+    "apps/mobile/src/features/swarm-bot/SwarmBotRouteScreen.tsx",
+    "apps/mobile/src/features/swarm-bot/SwarmBotScreen.tsx",
+    "apps/mobile/src/features/swarm-bot/SwarmBotSheets.tsx",
+    "apps/mobile/src/features/swarm-bot/WaitingForYou.tsx",
+    "apps/mobile/src/features/swarm-bot/swarm-bot-commands.ts",
+    "apps/mobile/src/features/swarm-bot/swarm-bot-curve.test.ts",
+    "apps/mobile/src/features/swarm-bot/swarm-bot-curve.ts",
+    "apps/mobile/src/features/swarm-bot/swarm-bot-logic.test.ts",
+    "apps/mobile/src/features/swarm-bot/swarm-bot-logic.ts",
+    "apps/mobile/src/features/swarm-bot/swarm-bot-motion.ts",
+    "apps/mobile/src/features/swarm-bot/swarm-bot-palette.ts",
     "apps/mobile/src/features/threads/SwarmcodeBeeIcon.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmBar.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmSheet.tsx",
@@ -9,6 +25,7 @@
     "apps/mobile/src/lib/agyModelOptions.test.ts",
     "apps/mobile/src/lib/agyModelOptions.ts",
     "apps/mobile/src/state/agySwarm.ts",
+    "apps/mobile/src/state/swarmBot.ts",
     "apps/server/src/agy/agyPromptExpansion.test.ts",
     "apps/server/src/agy/agyPromptExpansion.ts",
     "apps/server/src/agy/agyPrompts.ts",
@@ -334,7 +351,14 @@
     },
     {
       "file": "apps/mobile/src/Stack.tsx",
-      "snippets": ["ThreadSwarm: createNativeStackScreen({"]
+      "snippets": [
+        "ThreadSwarm: createNativeStackScreen({",
+        "SwarmBot: createNativeStackScreen({",
+        "SwarmBotEditor: createNativeStackScreen({",
+        "SwarmBotFile: createNativeStackScreen({",
+        "SwarmBotTask: createNativeStackScreen({",
+        "SwarmBotHandoff: createNativeStackScreen({"
+      ]
     },
     {
       "file": "apps/mobile/src/features/threads/ThreadDetailScreen.tsx",
@@ -486,6 +510,54 @@
     {
       "file": "apps/server/src/provider/CodexDeveloperInstructions.ts",
       "snippets": ["T3_CODE_SWARM_MEMBER_ORCHESTRATION_INSTRUCTIONS,", "isSwarmMember = false,"]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/navigation-tab-order.ts",
+      "snippets": ["\"usage\", \"bots\"] as const", "bots: msg(\"Swarm Bot\""]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/navigation-tabs.ts",
+      "snippets": ["bots: \"hexagon\","]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/workspace-tabs-state.ts",
+      "snippets": ["tab !== \"bots\"", "bots: emptyTab(),", "tab === \"bots\""]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/WorkspaceTabsContext.tsx",
+      "snippets": ["bots: 0,"]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/WorkspaceToolbar.tsx",
+      "snippets": ["selectedTab === \"bots\""]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/WorkspaceExtraTab.tsx",
+      "snippets": ["<SwarmBotScreen />"]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.android.tsx",
+      "snippets": ["tab === \"bots\""]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/AndroidWorkspaceSidebar.android.tsx",
+      "snippets": ["tab === \"bots\""]
+    },
+    {
+      "file": "apps/mobile/src/components/ui/AppSymbol.android.tsx",
+      "snippets": ["hexagon: IconHexagon,"]
+    },
+    {
+      "file": "apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3WorkspaceNavigationModule.kt",
+      "snippets": ["\"bots\" -> \"Swarm Bot\"", "\"bots\" -> R.drawable.t3_bots"]
+    },
+    {
+      "file": "apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift",
+      "snippets": ["\"bots\": \"Swarm Bot\"", "\"bots\": \"hexagon\""]
+    },
+    {
+      "file": "apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx",
+      "snippets": ["state.selectedTab !== \"bots\""]
     }
   ]
 }

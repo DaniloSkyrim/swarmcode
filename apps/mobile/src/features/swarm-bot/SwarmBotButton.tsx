@@ -1,0 +1,92 @@
+// Fork: Swarm Bot's buttons: honey for the one thing to do next, quiet wax for the rest.
+import type { ReactNode } from "react";
+import { ActivityIndicator, Pressable } from "react-native";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import { useSwarmBotPalette } from "./swarm-bot-palette";
+
+export function SwarmBotButton(props: {
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly tone?: "honey" | "quiet" | "danger";
+  readonly disabled?: boolean;
+  readonly loading?: boolean;
+  readonly flex?: boolean;
+}) {
+  const palette = useSwarmBotPalette();
+  const tone = props.tone ?? "honey";
+  const disabled = Boolean(props.disabled || props.loading);
+  const text =
+    tone === "honey" ? palette.onHoney : tone === "danger" ? palette.nectar : palette.ink;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled, busy: Boolean(props.loading) }}
+      disabled={disabled}
+      onPress={props.onPress}
+      style={({ pressed }) => ({
+        flex: props.flex ? 1 : undefined,
+        minHeight: 46,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        paddingHorizontal: 18,
+        borderRadius: 999,
+        borderWidth: tone === "honey" ? 0 : 1,
+        borderColor: palette.wax,
+        backgroundColor:
+          tone === "honey" ? palette.honey : pressed ? palette.cellPressed : palette.cell,
+        opacity: disabled ? 0.5 : pressed && tone === "honey" ? 0.8 : 1,
+      })}
+    >
+      {props.loading ? <ActivityIndicator size="small" color={text} /> : null}
+      <Text className="font-t3-bold text-base" style={{ color: text }} numberOfLines={1}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A pick in a row of choices: honey when chosen. */
+export function SwarmBotChip(props: {
+  readonly label: string;
+  readonly selected: boolean;
+  readonly onPress: () => void;
+  readonly role?: "radio" | "checkbox";
+  readonly leading?: ReactNode;
+}) {
+  const palette = useSwarmBotPalette();
+  const role = props.role ?? "radio";
+  return (
+    <Pressable
+      accessibilityRole={role}
+      accessibilityState={
+        role === "radio" ? { selected: props.selected } : { checked: props.selected }
+      }
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: props.selected ? palette.honey : palette.wax,
+        backgroundColor: props.selected ? palette.honey : palette.cell,
+      }}
+    >
+      {props.leading}
+      <Text
+        className="font-t3-medium text-sm"
+        style={{ color: props.selected ? palette.onHoney : palette.ink }}
+        numberOfLines={1}
+      >
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}

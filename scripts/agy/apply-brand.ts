@@ -32,7 +32,11 @@ const COPY_KEEP = new Set([
 // are carried over to them after each app's own generator runs.
 const CATALOGS = [
   // R3 Code keeps its strings' translations in an overlay merged over the catalogs at runtime.
-  { app: "apps/web", generator: ["node_modules/gt/bin/main.js", "generate"], overlay: "src/r3/i18n" },
+  {
+    app: "apps/web",
+    generator: ["node_modules/gt/bin/main.js", "generate"],
+    overlay: "src/r3/i18n",
+  },
   { app: "apps/desktop", generator: ["scripts/i18n-generate.mjs"] },
   { app: "apps/mobile", generator: ["node_modules/gt/bin/main.js", "generate"] },
 ];
@@ -477,7 +481,8 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
     let next = source.value;
     for (const [from, to] of replace) {
       const found = typeof from === "string" ? next.includes(from) : from.test(next);
-      if (found) next = typeof from === "string" ? next.replaceAll(from, to) : next.replace(from, to);
+      if (found)
+        next = typeof from === "string" ? next.replaceAll(from, to) : next.replace(from, to);
       else if (!next.includes(to)) problems.push(`${file}: no longer contains ${from}`);
     }
     if (next !== source.value) rewrites.push([file, next]);
@@ -578,7 +583,8 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
     // Filtered CI jobs only install the workspace they build (desktop/web vs mobile).
     // Check node_modules/gt rather than generator[0] alone because apps/desktop's wrapper script is checked in.
     const hasGt = yield* fs.exists(path.join(root, app, "node_modules/gt/package.json"));
-    const hasGenerator = yield* fs.exists(path.join(root, app, generator[0]));
+    const [script] = generator;
+    const hasGenerator = script !== undefined && (yield* fs.exists(path.join(root, app, script)));
     if (!hasGt || !hasGenerator) {
       yield* Effect.log(`Skipping ${app} i18n generator (workspace dependencies not installed).`);
       continue;

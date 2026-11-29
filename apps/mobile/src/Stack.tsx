@@ -70,6 +70,13 @@ import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { ThreadSwarmSheet } from "./features/threads/ThreadSwarmSheet";
+import { SwarmBotEditorRouteScreen } from "./features/swarm-bot/SwarmBotEditorRouteScreen";
+import { SwarmBotFileRouteScreen } from "./features/swarm-bot/SwarmBotFileRouteScreen";
+import { SwarmBotRouteScreen } from "./features/swarm-bot/SwarmBotRouteScreen";
+import {
+  SwarmBotHandoffRouteScreen,
+  SwarmBotTaskRouteScreen,
+} from "./features/swarm-bot/SwarmBotSheets";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
@@ -808,6 +815,26 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadSwarm: createNativeStackScreen({
       screen: ThreadSwarmSheet,
       options: pageRoute({ header: "solid" }),
+    }),
+    SwarmBot: createNativeStackScreen({
+      screen: SwarmBotRouteScreen,
+      options: pageRoute({ header: "solid" }),
+    }),
+    SwarmBotEditor: createNativeStackScreen({
+      screen: SwarmBotEditorRouteScreen,
+      options: pageRoute({ header: "solid" }),
+    }),
+    SwarmBotFile: createNativeStackScreen({
+      screen: SwarmBotFileRouteScreen,
+      options: pageRoute({ header: "solid" }),
+    }),
+    SwarmBotTask: createNativeStackScreen({
+      screen: SwarmBotTaskRouteScreen,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
+    SwarmBotHandoff: createNativeStackScreen({
+      screen: SwarmBotHandoffRouteScreen,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,
