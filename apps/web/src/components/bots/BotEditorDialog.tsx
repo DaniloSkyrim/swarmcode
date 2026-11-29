@@ -280,7 +280,6 @@ function BotEditorBody({
     const shared = {
       name: trimmedName,
       handle: normalizedHandle,
-      rolePrompt,
       avatar: { ...avatar, value: avatarValue.trim() },
       preferredModelSelection: preferredModel,
       assignedProjectIds: [...assignedProjectIds],
@@ -293,11 +292,13 @@ function BotEditorBody({
         id: initialBot.id,
         title: title.trim() || null,
         description: description.trim() || null,
+        ...(rolePrompt === initialBot.rolePrompt ? {} : { rolePrompt }),
         ...(canCreateBots === (initialBot.canCreateBots ?? false) ? {} : { canCreateBots }),
       });
     } else {
       await onSubmit({
         ...shared,
+        rolePrompt,
         ...(template === null ? {} : { template }),
         ...(title.trim() ? { title: title.trim() } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),

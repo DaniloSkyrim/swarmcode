@@ -502,7 +502,7 @@ const make = Effect.gen(function* () {
         canCreateBots: input.canCreateBots ?? existing.canCreateBots ?? false,
       };
       const updated = yield* store
-        .updateBot(bot, syncIdentity(bot))
+        .updateBot(bot, input.rolePrompt === undefined ? undefined : syncIdentity(bot))
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
       yield* publish;

@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -114,6 +115,76 @@ it.effect("creates bots with normalized unique handles and synced identity memor
       assert.equal(withThread.mainThreadId, threadId("main"));
     }),
   ),
+);
+
+it.effect(
+  "preserves externally edited or deleted IDENTITY.md on unrelated updates while still syncing when rolePrompt is provided",
+  () =>
+    withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const created = yield* service.create({
+          name: "Drift Bot",
+          rolePrompt: "Original role.",
+        });
+        const identityPath = path.join(created.memoryRoot, "IDENTITY.md");
+
+        // External edit with an aged mtime so BotMemoryService's identityHashCache caches the drift.
+        yield* fs.writeFileString(identityPath, "Externally edited role.");
+        yield* fs.utimes(identityPath, 1, 1);
+        yield* TestClock.setTime(10_000);
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // Unrelated updates must leave IDENTITY.md untouched and identityDrift true.
+        const withSkills = yield* service.update({
+          id: created.id,
+          skillNames: ["triage"],
+          browserProfileId: "profile:1",
+        });
+        assert.equal(withSkills.rolePrompt, "Original role.");
+        assert.equal(withSkills.identityHash, created.identityHash);
+        assert.equal(
+          (yield* memory.readFile(withSkills, "IDENTITY.md"))?.content,
+          "Externally edited role.",
+        );
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // Explicit Restore sends existing rolePrompt; it must overwrite IDENTITY.md and clear drift.
+        const restored = yield* service.update({
+          id: created.id,
+          rolePrompt: withSkills.rolePrompt,
+        });
+        assert.equal((yield* memory.readFile(restored, "IDENTITY.md"))?.content, "Original role.");
+        assert.isFalse((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // External delete: unrelated updates must not recreate IDENTITY.md or clear drift.
+        yield* fs.remove(identityPath);
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+        const renamed = yield* service.update({ id: created.id, name: "Drift Bot Renamed" });
+        assert.isNull(yield* memory.readFile(renamed, "IDENTITY.md"));
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // Explicit Use file / rolePrompt change writes IDENTITY.md, updates hash, and clears cached drift.
+        yield* fs.writeFileString(identityPath, "Adopted from disk.");
+        yield* fs.utimes(identityPath, 1, 1);
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+        const adopted = yield* service.update({
+          id: created.id,
+          rolePrompt: "Adopted from disk.",
+        });
+        assert.equal(adopted.rolePrompt, "Adopted from disk.");
+        assert.notEqual(adopted.identityHash, created.identityHash);
+        assert.equal(
+          (yield* memory.readFile(adopted, "IDENTITY.md"))?.content,
+          "Adopted from disk.",
+        );
+        assert.isFalse((yield* service.getSummary({ id: created.id }))?.identityDrift);
+      }),
+    ),
 );
 
 it.effect(
