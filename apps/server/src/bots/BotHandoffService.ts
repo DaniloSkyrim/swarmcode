@@ -4,6 +4,7 @@ import {
   type BotHandoffCreateInput,
   type BotHandoffId,
   type BotId,
+  type BotInboxItem,
   BotHandoffId as BotHandoffIdSchema,
   type MessageId,
   type RunId,
@@ -143,6 +144,19 @@ export class BotHandoffService extends Context.Service<
       },
     ) => Effect.Effect<BotHandoff, HandoffFailure>;
     readonly cancel: (id: BotHandoffId) => Effect.Effect<BotHandoff, HandoffFailure>;
+    /** Finishes a handoff and writes its completion inbox item in one bots.sqlite transaction. */
+    readonly finishWithInboxItem: (
+      id: BotHandoffId,
+      status: "completed" | "failed",
+      outcome: {
+        readonly summary?: string | null | undefined;
+        readonly targetThreadId?: ThreadId | null | undefined;
+      },
+      buildInboxItem: (handoff: BotHandoff) => BotInboxItem,
+    ) => Effect.Effect<
+      { readonly handoff: BotHandoff; readonly inboxItemWritten: BotInboxItem | null },
+      HandoffFailure
+    >;
     /** Scoped coalesced invalidation subscription ordered before an initial summary read. */
     readonly subscribeHandoffSignals: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
@@ -193,6 +207,31 @@ const make = Effect.gen(function* () {
     return handoff;
   });
 
+  const buildFinishedHandoff = Effect.fnUntraced(function* (
+    current: BotHandoff,
+    status: "completed" | "failed" | "cancelled",
+    outcome:
+      | {
+          readonly summary?: string | null | undefined;
+          readonly targetThreadId?: ThreadId | null | undefined;
+        }
+      | undefined,
+  ) {
+    if (current.status !== "pending" && current.status !== "working") {
+      return yield* new BotHandoffStatusError({ handoffId: current.id, status: current.status });
+    }
+    const at = yield* nowIso;
+    return {
+      ...current,
+      status,
+      summary: outcome?.summary === undefined ? current.summary : outcome.summary,
+      targetThreadId:
+        outcome?.targetThreadId === undefined ? current.targetThreadId : outcome.targetThreadId,
+      updatedAt: at,
+      completedAt: at,
+    } satisfies BotHandoff;
+  });
+
   const finish = Effect.fnUntraced(function* (
     id: BotHandoffId,
     status: "completed" | "failed" | "cancelled",
@@ -205,20 +244,9 @@ const make = Effect.gen(function* () {
   ) {
     const current = yield* requireHandoff(id);
     if (current.status === status) return current;
-    if (current.status !== "pending" && current.status !== "working") {
-      return yield* new BotHandoffStatusError({ handoffId: id, status: current.status });
-    }
-    const at = yield* nowIso;
-    return yield* updateHandoff({
-      ...current,
-      status,
-      summary: outcome?.summary === undefined ? current.summary : outcome.summary,
-      targetThreadId:
-        outcome?.targetThreadId === undefined ? current.targetThreadId : outcome.targetThreadId,
-      updatedAt: at,
-      completedAt: at,
-    });
-  });
+    const next = yield* buildFinishedHandoff(current, status, outcome);
+    return yield* updateHandoff(next);
+  }, handoffLock.withPermits(1));
 
   return BotHandoffService.of({
     create: Effect.fn("BotHandoffService.create")(function* (input) {
@@ -325,7 +353,7 @@ const make = Effect.gen(function* () {
         ...(nextRunId === undefined ? {} : { targetRunId: nextRunId }),
         updatedAt: yield* nowIso,
       });
-    }),
+    }, handoffLock.withPermits(1)),
 
     complete: Effect.fn("BotHandoffService.complete")(function* (id, outcome) {
       return yield* finish(id, "completed", outcome);
@@ -338,6 +366,28 @@ const make = Effect.gen(function* () {
     cancel: Effect.fn("BotHandoffService.cancel")(function* (id) {
       return yield* finish(id, "cancelled", undefined);
     }),
+
+    finishWithInboxItem: Effect.fn("BotHandoffService.finishWithInboxItem")(function* (
+      id,
+      status,
+      outcome,
+      buildInboxItem,
+    ) {
+      const current = yield* requireHandoff(id);
+      if (current.status === status) {
+        const inboxItemWritten = yield* store
+          .upsertInboxItemIfChanged(buildInboxItem(current))
+          .pipe(Effect.mapError(serviceError("handoffs.finishInbox")));
+        return { handoff: current, inboxItemWritten };
+      }
+      const next = yield* buildFinishedHandoff(current, status, outcome);
+      const result = yield* store
+        .updateHandoffWithInboxItem(next, buildInboxItem(next))
+        .pipe(Effect.mapError(serviceError("handoffs.finishWithInboxItem")));
+      if (!result.updated) return yield* new BotHandoffNotFoundError({ handoffId: id });
+      yield* publish;
+      return { handoff: next, inboxItemWritten: result.inboxItem };
+    }, handoffLock.withPermits(1)),
 
     subscribeHandoffSignals: PubSub.subscribe(handoffSignals),
   });

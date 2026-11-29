@@ -35,6 +35,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -164,7 +165,7 @@ const withRouter = <A, E, R>(
     readonly findThread?: (
       id: ThreadId,
       fallback: () => Effect.Effect<OrchestrationV2AppThread | null>,
-    ) => Effect.Effect<OrchestrationV2AppThread | null>;
+    ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStore.ProjectionStoreReadError>;
     readonly listActiveThreads?: (
       fallback: () => Effect.Effect<ReadonlyArray<never>>,
     ) => Effect.Effect<ReadonlyArray<never>>;
@@ -1559,3 +1560,337 @@ it.effect(
     return Effect.andThen(runGetCursorFailureCase, runLatestSequenceFailureCase);
   },
 );
+
+it.effect(
+  "retries failed streamed events with bounded backoff, skips poison events, and does not advance past interrupted events",
+  () => {
+    const transientThreadId = ThreadId.make("thread:transient");
+    const poisonThreadId = ThreadId.make("thread:poison");
+    const afterPoisonThreadId = ThreadId.make("thread:after-poison");
+
+    const runRetryAndPoisonCase = Effect.gen(function* () {
+      let streamStarted = false;
+      let transientAttempts = 0;
+      let poisonAttempts = 0;
+      const transientAttempt1 = Deferred.makeUnsafe<void>();
+      const poisonAttemptDeferreds = Array.from({ length: 4 }, () => Deferred.makeUnsafe<void>());
+      const cursorAt503 = Deferred.makeUnsafe<void>();
+
+      const transientRequest = {
+        ...runtimeRequest("pending"),
+        id: "request:transient",
+        threadId: transientThreadId,
+      } as unknown as OrchestrationV2RuntimeRequest;
+      const poisonRequest = {
+        ...runtimeRequest("pending"),
+        id: "request:poison",
+        threadId: poisonThreadId,
+      } as unknown as OrchestrationV2RuntimeRequest;
+      const afterPoisonRequest = {
+        ...runtimeRequest("pending"),
+        id: "request:after-poison",
+        threadId: afterPoisonThreadId,
+      } as unknown as OrchestrationV2RuntimeRequest;
+
+      const stored: Array<OrchestrationV2StoredEvent> = [
+        storedEvent(501, {
+          ...event("runtime-request.updated", transientRequest),
+          threadId: transientThreadId,
+        }),
+        storedEvent(502, {
+          ...event("runtime-request.updated", poisonRequest),
+          threadId: poisonThreadId,
+        }),
+        storedEvent(503, {
+          ...event("runtime-request.updated", afterPoisonRequest),
+          threadId: afterPoisonThreadId,
+        }),
+      ];
+
+      yield* withRouter(
+        {
+          threads: [
+            thread(transientThreadId, botId),
+            thread(poisonThreadId, botId),
+            thread(afterPoisonThreadId, botId),
+          ],
+          findThread: (id, fallback) => {
+            if (!streamStarted) return fallback();
+            if (id === transientThreadId) {
+              transientAttempts += 1;
+              if (transientAttempts === 1) {
+                Deferred.doneUnsafe(transientAttempt1, Exit.void);
+                return Effect.fail(
+                  new ProjectionStore.ProjectionStoreReadError({
+                    threadId: id,
+                    cause: new Error("transient projection failure"),
+                  }),
+                );
+              }
+            }
+            if (id === poisonThreadId) {
+              const attemptIndex = poisonAttempts;
+              poisonAttempts += 1;
+              const signal = poisonAttemptDeferreds[attemptIndex];
+              if (signal !== undefined) Deferred.doneUnsafe(signal, Exit.void);
+              return Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({
+                  threadId: id,
+                  cause: new Error("permanent poison event failure"),
+                }),
+              );
+            }
+            return fallback();
+          },
+          eventSink: {
+            latestSequence: () => Effect.succeed(500),
+            stream: (input) => {
+              streamStarted = true;
+              const afterSequence = input?.afterSequence ?? 0;
+              return Stream.fromIterable(
+                stored.filter((entry) => entry.sequence > afterSequence),
+              ).pipe(Stream.concat(Stream.never));
+            },
+          },
+          onAdvanceRouterCursor: (_key, seq) => {
+            if (seq >= 503) Deferred.doneUnsafe(cursorAt503, Exit.void);
+          },
+        },
+        Effect.gen(function* () {
+          const router = yield* BotEventRouter.BotEventRouter;
+          const store = yield* BotStore.BotStore;
+          yield* store.createBot(bot(botId, "manager"));
+          yield* store.advanceRouterCursor("orchestration-events", 500);
+
+          yield* router.start();
+          yield* Deferred.await(transientAttempt1);
+          assert.equal(yield* store.getRouterCursor("orchestration-events"), 500);
+
+          yield* TestClock.adjust("100 millis");
+          yield* Effect.race(
+            Deferred.await(poisonAttemptDeferreds[0]!),
+            Deferred.await(cursorAt503),
+          );
+          yield* TestClock.adjust("100 millis");
+          yield* Effect.race(
+            Deferred.await(poisonAttemptDeferreds[1]!),
+            Deferred.await(cursorAt503),
+          );
+          yield* TestClock.adjust("200 millis");
+          yield* Effect.race(
+            Deferred.await(poisonAttemptDeferreds[2]!),
+            Deferred.await(cursorAt503),
+          );
+          yield* TestClock.adjust("400 millis");
+          yield* Deferred.await(cursorAt503);
+
+          assert.equal(transientAttempts, 2);
+          assert.equal(poisonAttempts, 4);
+          const storedItems = yield* store.listInboxItems({ botId });
+          assert.deepStrictEqual(
+            storedItems.map((item) => item.runtimeRequestId),
+            ["request:after-poison", "request:transient"],
+          );
+          assert.equal(yield* store.getRouterCursor("orchestration-events"), 503);
+        }),
+      );
+    });
+
+    const runInterruptedRetryCase = Effect.gen(function* () {
+      let streamStarted = false;
+      const attempt1Failed = Deferred.makeUnsafe<void>();
+      const interruptedRequest = {
+        ...runtimeRequest("pending"),
+        id: "request:interrupted",
+        threadId: transientThreadId,
+      } as unknown as OrchestrationV2RuntimeRequest;
+
+      yield* withRouter(
+        {
+          threads: [thread(transientThreadId, botId)],
+          findThread: (id, fallback) => {
+            if (!streamStarted || id !== transientThreadId) return fallback();
+            Deferred.doneUnsafe(attempt1Failed, Exit.void);
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({
+                threadId: id,
+                cause: new Error("transient failure before shutdown"),
+              }),
+            );
+          },
+          eventSink: {
+            latestSequence: () => Effect.succeed(600),
+            stream: () => {
+              streamStarted = true;
+              return Stream.fromIterable([
+                storedEvent(601, {
+                  ...event("runtime-request.updated", interruptedRequest),
+                  threadId: transientThreadId,
+                }),
+              ]).pipe(Stream.concat(Stream.never));
+            },
+          },
+        },
+        Effect.gen(function* () {
+          const router = yield* BotEventRouter.BotEventRouter;
+          const store = yield* BotStore.BotStore;
+          yield* store.createBot(bot(botId, "manager"));
+          yield* store.advanceRouterCursor("orchestration-events", 600);
+
+          const routerScope = yield* Scope.make();
+          yield* router.start().pipe(Scope.provide(routerScope));
+          yield* Deferred.await(attempt1Failed);
+
+          yield* Scope.close(routerScope, Exit.void);
+          assert.equal(yield* store.getRouterCursor("orchestration-events"), 600);
+        }),
+      );
+    });
+
+    return Effect.andThen(runRetryAndPoisonCase, runInterruptedRetryCase);
+  },
+);
+
+it.effect(
+  "commits handoff completion and its inbox item atomically without publishing signals on rollback",
+  () => {
+    const targetThread = thread(threadId, null);
+    const completedRun = terminalRun("completed");
+
+    return withRouter(
+      { threads: [targetThread], runs: [completedRun] },
+      Effect.gen(function* () {
+        const router = yield* BotEventRouter.BotEventRouter;
+        const store = yield* BotStore.BotStore;
+        const handoffs = yield* BotHandoffService.BotHandoffService;
+        const sql = yield* BotDatabase.BotDatabase;
+
+        yield* store.createBot(bot(botId, "manager"));
+        yield* store.createBot(bot(otherBotId, "worker"));
+        const handoff = yield* handoffs.create({
+          fromBotId: botId,
+          toBotId: otherBotId,
+          sourceThreadId: ThreadId.make("thread:source"),
+          prompt: "Verify the release.",
+        });
+        yield* handoffs.start(handoff.id, targetThread.id);
+
+        const handoffSignals = yield* handoffs.subscribeHandoffSignals;
+        const inboxSignals = yield* router.subscribeInboxSignals;
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(handoffSignals, 10), []);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(inboxSignals, 10), []);
+
+        yield* sql`
+          CREATE TRIGGER fail_handoff_inbox
+          BEFORE INSERT ON bot_inbox_items
+          WHEN NEW.kind = 'handoff'
+          BEGIN
+            SELECT RAISE(ABORT, 'injected handoff inbox failure');
+          END
+        `;
+
+        yield* router.handle(event("run.updated", completedRun));
+
+        assert.equal((yield* store.getHandoff(handoff.id))?.status, "working");
+        assert.deepStrictEqual(yield* store.listInboxItems({ botId }), []);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(handoffSignals, 10), []);
+        assert.deepStrictEqual(yield* PubSub.takeUpTo(inboxSignals, 10), []);
+
+        yield* sql`DROP TRIGGER fail_handoff_inbox`;
+        yield* router.reconcileNow();
+
+        assert.equal((yield* store.getHandoff(handoff.id))?.status, "completed");
+        const items = yield* store.listInboxItems({ botId });
+        assert.equal(items.length, 1);
+        assert.equal(items[0]?.kind, "handoff");
+        assert.equal(items[0]?.handoffId, handoff.id);
+        assert.equal((yield* PubSub.takeUpTo(handoffSignals, 10)).length, 1);
+        assert.equal((yield* PubSub.takeUpTo(inboxSignals, 10)).length, 1);
+      }),
+    );
+  },
+);
+
+it.effect("flushes the cursor and restarts a failed event stream with bounded backoff", () => {
+  const streamCalls: Array<{ readonly afterSequence?: number | undefined } | undefined> = [];
+  const flushed502 = Deferred.makeUnsafe<void>();
+  const cursorAt503 = Deferred.makeUnsafe<void>();
+  const recoveredRequest = {
+    ...runtimeRequest("pending"),
+    id: "request:after-restart",
+  } as unknown as OrchestrationV2RuntimeRequest;
+
+  return withRouter(
+    {
+      threads: [thread()],
+      eventSink: {
+        latestSequence: () => Effect.succeed(500),
+        stream: (input) => {
+          streamCalls.push(input);
+          const attempt = streamCalls.length;
+          if (attempt === 1) {
+            return Stream.fromIterable([
+              storedEvent(501, ignoredTurnItemEvent(501)),
+              storedEvent(502, ignoredTurnItemEvent(502)),
+            ]).pipe(
+              Stream.concat(
+                Stream.fail(
+                  new EventSink.EventSinkStreamError({ cause: new Error("stream dropped") }),
+                ),
+              ),
+            );
+          }
+          if (attempt === 2) {
+            return Stream.fail(
+              new EventSink.EventSinkStreamError({ cause: new Error("stream still unavailable") }),
+            );
+          }
+          return Stream.fromIterable([
+            storedEvent(503, event("runtime-request.updated", recoveredRequest)),
+          ]).pipe(Stream.concat(Stream.never));
+        },
+      },
+      onAdvanceRouterCursor: (_key, seq) => {
+        if (seq >= 502) Deferred.doneUnsafe(flushed502, Exit.void);
+        if (seq >= 503) Deferred.doneUnsafe(cursorAt503, Exit.void);
+      },
+    },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot(bot(botId, "manager"));
+      yield* store.advanceRouterCursor("orchestration-events", 500);
+
+      const routerScope = yield* Scope.make();
+      yield* router.start().pipe(Scope.provide(routerScope));
+
+      yield* Deferred.await(flushed502);
+      assert.equal(yield* store.getRouterCursor("orchestration-events"), 502);
+      assert.deepStrictEqual(streamCalls, [{ afterSequence: 500 }]);
+
+      yield* TestClock.adjust("250 millis");
+      assert.deepStrictEqual(streamCalls, [{ afterSequence: 500 }, { afterSequence: 502 }]);
+
+      // Second consecutive failure escalates backoff to 500ms, so 250ms does not restart yet.
+      yield* TestClock.adjust("250 millis");
+      assert.equal(streamCalls.length, 2);
+
+      yield* TestClock.adjust("250 millis");
+      yield* Deferred.await(cursorAt503);
+
+      assert.deepStrictEqual(streamCalls, [
+        { afterSequence: 500 },
+        { afterSequence: 502 },
+        { afterSequence: 502 },
+      ]);
+      const storedItems = yield* store.listInboxItems({ botId });
+      assert.deepStrictEqual(
+        storedItems.map((item) => item.runtimeRequestId),
+        ["request:after-restart"],
+      );
+      assert.equal(yield* store.getRouterCursor("orchestration-events"), 503);
+
+      yield* Scope.close(routerScope, Exit.void);
+    }),
+  );
+});
