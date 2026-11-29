@@ -427,15 +427,14 @@ jobs:
           bundle="$RUNNER_TEMP/agy-repair/agy.bundle"
           git fetch --no-tags "$UPSTREAM_URL" main
           git cat-file -e "$UPSTREAM_SHA^{commit}"
+          # The bundle leaves out R3 Code's history too, so verify needs that commit first.
+          if [[ -n "$R3_SHA" ]]; then git fetch --no-tags "$R3_URL" "$R3_SHA"; fi
           git bundle verify "$bundle"
           git fetch --no-tags "$bundle" HEAD
           head="$(git rev-parse FETCH_HEAD)"
           git merge-base --is-ancestor origin/agy "$head"
           git merge-base --is-ancestor "$UPSTREAM_SHA" "$head"
-          if [[ -n "$R3_SHA" ]]; then
-            git fetch --no-tags "$R3_URL" "$R3_SHA"
-            git merge-base --is-ancestor "$R3_SHA" "$head"
-          fi
+          if [[ -n "$R3_SHA" ]]; then git merge-base --is-ancestor "$R3_SHA" "$head"; fi
           set +e
           merged="$(git merge-tree --write-tree --name-only origin/agy "$UPSTREAM_SHA")"
           set -e
