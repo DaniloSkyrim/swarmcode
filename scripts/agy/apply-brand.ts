@@ -298,8 +298,8 @@ const edits = (
       ],
       // The package name is the install folder; "t3code" would share the official app's.
       [
-        `    name: "t3code",\n    version: appVersion,`,
-        `    name: "swarmcode",\n    version: appVersion,`,
+        `    name: "t3code",\n    // Electron names`,
+        `    name: "swarmcode",\n    // Electron names`,
       ],
       [`: "https://t3.codes",`, `: "https://github.com/${repository}",`],
       [`: "T3 Tools",`, `: "${NAME} contributors",`],

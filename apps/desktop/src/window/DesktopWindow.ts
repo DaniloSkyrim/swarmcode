@@ -1084,6 +1084,7 @@ export const make = Effect.gen(function* () {
           Option.map(environment.devServerUrl, (url) => url.origin),
         ),
         isDevelopment: environment.isDevelopment,
+        clerkAsNativeClient: environment.appFlavor === "r3",
       },
     );
     loadApplication();
