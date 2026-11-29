@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { Argument, Command, Flag } from "effect/cli";
+import { hashFile } from "./r3-release/artifacts.ts";
 import { failure, formatJson, updatePaths } from "./r3-update/io.ts";
 import {
   appCount,
@@ -48,8 +49,15 @@ const cli = Command.make(
           env.XDG_DATA_HOME,
           env.XDG_CONFIG_HOME,
         );
-        const source = yield* inspectAppImage(yield* fs.realPath(path.resolve(options.appImage)));
-        if (source.bundle === paths.app) {
+        const sourcePath = yield* fs.realPath(path.resolve(options.appImage));
+        const sourceInfo = yield* fs.stat(sourcePath);
+        if (sourceInfo.type !== "File") {
+          return yield* failure("verify R3 AppImage", `${sourcePath} is not a regular file`);
+        }
+        const installedPath = yield* fs
+          .realPath(paths.app)
+          .pipe(Effect.orElseSucceed(() => paths.app));
+        if (sourcePath === installedPath) {
           return yield* failure(
             "install R3 AppImage",
             `${paths.app} is already the installed copy`,
@@ -61,16 +69,27 @@ const cli = Command.make(
         const previous = (yield* fs.exists(paths.app))
           ? (yield* inspectAppImage(paths.app)).version
           : null;
+        const sourceDigest = yield* hashFile(sourcePath, "sha256", "hex");
         yield* fs.makeDirectory(paths.dir, { recursive: true, mode: 0o755 });
-        yield* fs.remove(paths.staged, { force: true });
-        yield* fs.copyFile(source.bundle, paths.staged);
-        yield* fs.chmod(paths.staged, 0o755);
-        const staged = yield* inspectAppImage(paths.staged);
-        if (staged.commit !== source.commit) {
-          return yield* failure("verify staged R3 AppImage", paths.staged);
-        }
-        // A rename over the old copy: a launch never sees a half-written AppImage.
-        yield* fs.rename(paths.staged, paths.app);
+        const stagedDir = yield* fs.realPath(paths.dir);
+        const staged = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const stagedPath = yield* fs.makeTempFileScoped({
+              directory: stagedDir,
+              prefix: ".R3-Code.AppImage.",
+              suffix: ".new",
+            });
+            yield* fs.copyFile(sourcePath, stagedPath);
+            if ((yield* hashFile(stagedPath, "sha256", "hex")) !== sourceDigest) {
+              return yield* failure("verify staged R3 AppImage", stagedPath);
+            }
+            yield* fs.chmod(stagedPath, 0o755);
+            const inspected = yield* inspectAppImage(stagedPath);
+            // A rename over the old copy: a launch never sees a half-written AppImage.
+            yield* fs.rename(stagedPath, paths.app);
+            return inspected;
+          }),
+        );
         yield* ensureLauncher(paths);
         if (options.open) yield* openApp(paths.app, (yield* updatePaths).base);
         yield* Console.log(
