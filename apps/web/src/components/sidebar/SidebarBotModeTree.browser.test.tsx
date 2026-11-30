@@ -91,6 +91,12 @@ const botThreads = Array.from({ length: 10 }, (_, index) =>
 const threads = [
   ...botThreads,
   shell("bot-settled", 20, { managedByBotId: BOT_ID, settledOverride: "settled", settledAt }),
+  // Upstream auto-settle (thread.auto-settle) dispatches thread.settle: the same flag, no click.
+  shell("bot-auto-settled", 23, {
+    managedByBotId: BOT_ID,
+    settledOverride: "settled",
+    settledAt: "2026-04-25T10:23:00.000Z",
+  }),
   shell("thread-bot-main", 21),
   shell("user-thread", 22),
 ];
@@ -143,17 +149,18 @@ function botRowTitles(container: HTMLElement): string[] {
   ).flatMap((row) => (row.dataset.sidebarRow?.endsWith(":more") ? [] : [row.textContent ?? ""]));
 }
 
-it("previews a bot's newest active threads and leaves settled ones to the Settled shelf", async () => {
+it("previews a bot's newest active threads and leaves settled and auto-settled ones to the Settled shelf", async () => {
   await using screen = await renderSidebar();
   await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
 
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
   expect(botRowTitles(screen.container)[0]).toContain("bot-thread-9");
   expect(screen.getByText("bot-settled").query()).toBeNull();
+  expect(screen.getByText("bot-auto-settled").query()).toBeNull();
   expect(screen.getByText("thread-bot-main").query()).toBeNull();
   await expect.element(screen.getByText("user-thread")).toBeInTheDocument();
   const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
-  expect(shelf?.textContent).toBe("Settled1");
+  expect(shelf?.textContent).toBe("Settled2");
 
   await userEvent.click(screen.getByRole("button", { name: "Show 4 more", exact: true }));
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(10));

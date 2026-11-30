@@ -43,6 +43,37 @@ export function botSchedulesForBot(
   return tasks.filter((task) => task.managedByBotId === botId);
 }
 
+type SettleableThread = {
+  readonly id: ThreadId;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
+};
+
+// Upstream auto-settle dispatches thread.settle, so this one flag covers both ways in.
+function settledThreadIds(threads: readonly SettleableThread[]): ReadonlySet<ThreadId> {
+  return new Set(
+    threads.flatMap((thread) => (thread.settledOverride === "settled" ? [thread.id] : [])),
+  );
+}
+
+/** The Threads tab lists the bot's other threads, leaving settled ones to the Settled shelf. */
+export function listedBotManagedThreadIds(
+  threadIds: readonly ThreadId[],
+  mainThreadId: ThreadId | null,
+  threads: readonly SettleableThread[],
+): ThreadId[] {
+  const settled = settledThreadIds(threads);
+  return threadIds.filter((threadId) => threadId !== mainThreadId && !settled.has(threadId));
+}
+
+/** Run updates leave with their settled thread, as upstream's inbox drops settled threads. */
+export function listedBotActivityItems<T extends { readonly threadId: ThreadId }>(
+  items: readonly T[],
+  threads: readonly SettleableThread[],
+): T[] {
+  const settled = settledThreadIds(threads);
+  return items.filter((item) => !settled.has(item.threadId));
+}
+
 export function botWorkflowRecordingStarted(
   result: BotWorkflowStartResult,
 ): BotShowMeRecordingState {

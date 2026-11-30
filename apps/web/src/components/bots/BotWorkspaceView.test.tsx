@@ -32,6 +32,8 @@ import {
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
+  listedBotActivityItems,
+  listedBotManagedThreadIds,
   respondToBotInboxItem,
   runBotPlaybookNow,
 } from "./BotWorkspaceView.logic";
@@ -593,6 +595,41 @@ describe("BotWorkspaceView live schedule logic", () => {
       createdBy: "user",
       creationSource: "web",
     });
+  });
+});
+
+describe("BotWorkspaceView Threads tab", () => {
+  it("leaves out the main thread and threads upstream settled, including auto-settled ones", () => {
+    const main = ThreadId.make("thread:main");
+    const live = ThreadId.make("thread:live");
+    const autoSettled = ThreadId.make("thread:auto-settled");
+    const unsettled = ThreadId.make("thread:unsettled");
+    const unloaded = ThreadId.make("thread:unloaded");
+
+    expect(
+      listedBotManagedThreadIds([main, live, autoSettled, unsettled, unloaded], main, [
+        { id: live, settledOverride: null },
+        // thread.auto-settle dispatches thread.settle, so the shell carries the same flag.
+        { id: autoSettled, settledOverride: "settled" },
+        { id: unsettled, settledOverride: "active" },
+      ]),
+    ).toEqual([live, unsettled, unloaded]);
+  });
+
+  it("drops run updates for threads upstream settled, including auto-settled ones", () => {
+    const live = ThreadId.make("thread:live");
+    const autoSettled = ThreadId.make("thread:auto-settled");
+    const items = [
+      { id: "update:live", threadId: live },
+      { id: "update:auto-settled", threadId: autoSettled },
+    ];
+
+    expect(
+      listedBotActivityItems(items, [
+        { id: live, settledOverride: null },
+        { id: autoSettled, settledOverride: "settled" },
+      ]).map((item) => item.id),
+    ).toEqual(["update:live"]);
   });
 });
 
