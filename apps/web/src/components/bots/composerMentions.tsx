@@ -4,6 +4,7 @@ import {
   BOT_MENTION_KIND,
   isListedThreadLineage,
   type BotWithLiveState,
+  type EnvironmentId,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
@@ -15,9 +16,7 @@ import { use, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { botsListAtom, useBotsSupported } from "~/state/bots";
-import { usePrimaryEnvironmentId } from "~/state/environments";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { botsListAtom, type EnvironmentBot, useBotEnvironmentIds } from "~/state/bots";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { useProjects } from "~/state/entities";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -37,14 +36,24 @@ import { useBotLinkClickHandlers } from "./botLinkClick";
 import { withEffectiveBotActivity } from "./botActivity";
 import { botMentionMarkdown, resolveTypedBotMentions } from "./botMentionTokens";
 
+/** A composer can mention the bots its own server runs, since that server delivers the mention. */
+function botsOnEnvironment<B extends EnvironmentBot>(
+  bots: readonly B[],
+  environmentId: EnvironmentId | null,
+): B[] {
+  return bots.filter((bot) => bot.environmentId === environmentId);
+}
+
 export function useForkMentionInput(input: MentionMenuInput) {
-  const primary = usePrimaryEnvironmentId();
-  const supported = useBotsSupported();
-  const bots = useAtomValue(botsListAtom);
+  const botEnvironmentIds = useBotEnvironmentIds();
+  const bots = botsOnEnvironment(useAtomValue(botsListAtom), input.environmentId);
   const projects = useProjects();
   return {
     ...input,
-    query: supported && primary === input.environmentId ? input.query : null,
+    query:
+      input.environmentId !== null && botEnvironmentIds.includes(input.environmentId)
+        ? input.query
+        : null,
     bots,
     projects,
     m: useMessages(),
@@ -160,8 +169,7 @@ function MentionedThreadChip(props: {
 }) {
   const { environmentId } = use(ComposerContextActionsContext);
   const linked = useLinkedEnvironments(environmentId);
-  const primary = usePrimaryEnvironmentId();
-  const supported = useBotsSupported();
+  const botEnvironmentIds = useBotEnvironmentIds();
   return (
     <ThreadContextChip
       record={props.record}
@@ -171,7 +179,7 @@ function MentionedThreadChip(props: {
         props.record.environmentId !== environmentId &&
         !linked.has(props.record.environmentId)
       }
-      {...(supported && primary === props.record.environmentId
+      {...(botEnvironmentIds.includes(props.record.environmentId)
         ? { icon: <MessagesSquareIcon aria-hidden /> }
         : {})}
     />
@@ -254,8 +262,11 @@ export const forkMentionProviders: ReadonlyArray<MentionProvider<ForkMentionInpu
     },
     renderChip: (props) => <BotMentionChip {...props} />,
     resolveTypedTokens: (prompt, environmentId) =>
-      prompt.includes("@") && environmentId === appAtomRegistry.get(primaryEnvironmentIdAtom)
-        ? resolveTypedBotMentions(prompt, appAtomRegistry.get(botsListAtom))
+      prompt.includes("@")
+        ? resolveTypedBotMentions(
+            prompt,
+            botsOnEnvironment(appAtomRegistry.get(botsListAtom), environmentId),
+          )
         : prompt,
   },
   {

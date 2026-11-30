@@ -65,7 +65,7 @@ const bots = [
   bot("ship", "Ship Bot", "release"),
   bot("relay", "Relay Bot", "relay"),
   bot("review", "Review Bot", "review"),
-];
+].map((summary) => ({ ...summary, environmentId }));
 const shells = [
   shell("old", "Release notes", "2026-01-01T21:00:00.000Z"),
   shell("recent", "Release checks", "2026-01-01T23:59:00.000Z"),

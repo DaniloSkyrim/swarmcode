@@ -10,6 +10,7 @@ import { BotWorkspaceView } from "./BotWorkspaceView";
 const fixture = vi.hoisted(() => {
   const bot = {
     id: "bot:a",
+    environmentId: "environment:a",
     name: "Ada",
     handle: "ada",
     title: "Repository operator",
@@ -153,14 +154,14 @@ vi.mock("~/state/query", async (importOriginal) => ({
 vi.mock("~/state/bots", () => {
   const command = () => vi.fn(async () => ({ _tag: "Success", value: {} }));
   return {
-    botConnectedAppsCatalogAtom: { kind: "connected-apps" },
+    botConnectedAppsCatalogAtom: () => ({ kind: "connected-apps" }),
     botHandoffsAtom: () => ({ kind: "handoffs" }),
     botInboxAtom: () => ({ kind: "inbox" }),
     botManagedThreadsAtom: () => ({ kind: "managed-threads" }),
     botMemoryAtom: () => ({ kind: "memory" }),
     botPlaybooksAtom: () => ({ kind: "playbooks" }),
-    botsDefaultModelSelectionAtom: "bots-default-model",
-    botsSettingsLoadedAtom: "bots-settings-loaded",
+    botsDefaultModelSelectionAtom: () => "bots-default-model",
+    botsSettingsLoadedAtom: () => "bots-settings-loaded",
     refreshBotSettings: () => undefined,
     refreshBotManageLists: (_registry: unknown, _botId: unknown, lists: ReadonlyArray<string>) => {
       fixture.refreshedKinds.push(...lists);

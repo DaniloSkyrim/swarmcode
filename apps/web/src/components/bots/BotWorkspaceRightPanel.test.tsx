@@ -3,6 +3,7 @@ import {
   BotId,
   BotInboxItemId,
   BotPlaybookId,
+  EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -218,6 +219,7 @@ function panelMarkup(
     <BotWorkspaceRightPanel
       activeTab={activeTab}
       bot={bot}
+      environmentId={EnvironmentId.make("environment:a")}
       browserProfiles={[{ id: "default", name: "Default", kind: "persistent" }]}
       connectedApps={[
         connectedApp({ id: "github", name: "GitHub", description: "Read repositories." }),
