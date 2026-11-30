@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
 import { botDesignGuide } from "../../../bots/BotDesignGuide.ts";
+import { createdOverLink } from "../../../bots/BotLinkAccess.ts";
 import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
@@ -11,9 +12,10 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import { resolveRuntimeMode } from "../../delegatedTaskModes.ts";
+import { assertNotLinked, fencingLinkOrigin } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { newCommandId, unavailable } from "../../threadAccess.ts";
+import { loadCaller, newCommandId, unavailable } from "../../threadAccess.ts";
 import { BotsToolkit } from "./tools.ts";
 import * as BotApps from "./apps.ts";
 import * as BotFactory from "./factory.ts";
@@ -74,6 +76,22 @@ const requireActiveBot = Effect.fn("mcp.bots.requireActiveBot")(function* (botId
 });
 
 /**
+ * Work a link paired below full access started may act only for bots that link created: the
+ * rest are this environment's, with grants such as connected apps the link must not borrow.
+ */
+const requireLinkMayActFor = Effect.fn("mcp.bots.requireLinkMayActFor")(function* (
+  bot: BotRecord,
+  what: string,
+) {
+  const context = yield* loadCaller();
+  const origin = fencingLinkOrigin(context);
+  if (origin !== undefined && !createdOverLink(bot, origin)) {
+    yield* assertNotLinked(context, `${what}, a bot that link did not create`);
+  }
+  return bot;
+});
+
+/**
  * A bot's thread acts only as that bot: it can't write another bot's memory or playbooks, start
  * its threads, or hand off in its name. A user's thread or outside client acts for the user.
  */
@@ -89,7 +107,8 @@ const requireActingAs = Effect.fn("mcp.bots.requireActingAs")(function* (
       message: `A bot's thread can only ${action} for itself; ${handle} can hand the work off with bot_handoff instead.`,
     });
   }
-  return yield* requireActiveBot(botId);
+  const bot = yield* requireActiveBot(botId);
+  return yield* requireLinkMayActFor(bot, `${action} for @${bot.handle}`);
 });
 
 /** The model every bot without its own preferred model runs on, when one is set. */
@@ -112,8 +131,14 @@ const handoffPrompt = (fromBot: BotRecord, prompt: string, summary: string | nul
 
 export const layer = McpToolAccess.toLayer(BotsToolkit, {
   bot_design_guide: McpToolAccess.reads(() => Effect.succeed({ guide: botDesignGuide })),
-  bot_create: McpToolAccess.actsAsCaller(BotFactory.create),
-  bot_update: McpToolAccess.actsAsCaller(BotFactory.update),
+  bot_create: McpToolAccess.actsAsCallerAcrossLinks(
+    BotFactory.create,
+    BotFactory.checkFactoryCallerHere,
+  ),
+  bot_update: McpToolAccess.actsAsCallerAcrossLinks(
+    BotFactory.update,
+    BotFactory.checkFactoryCallerHere,
+  ),
   bot_hatch_setup: McpToolAccess.writesWithCapability(BotFactory.setupHatch),
   bot_app_tools: McpToolAccess.reads(BotApps.listAppTools),
   bot_app_call: McpToolAccess.writesWithCapability(BotApps.callAppTool),
@@ -276,6 +301,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
                     : Effect.succeed(target);
                 }),
               );
+        yield* requireLinkMayActFor(targetBot, `hand work off to @${targetBot.handle}`);
         const threads = yield* ThreadManagement.ThreadManagementService;
         const sourceShell = yield* threads
           .getThreadShell(input.sourceThreadId)
@@ -386,22 +412,25 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
     }),
   ),
 
-  bot_memory_write: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      if (!botMemoryWritePath(input.relativePath)) {
-        return yield* invalid("Write MEMORY.md or topics/<slug>.md.");
-      }
-      const bot = yield* requireActingAs(input.botId, "write memory");
-      const memory = yield* BotMemoryService.BotMemoryService;
-      const file = yield* memory
-        .writeFile(bot, {
-          relativePath: input.relativePath,
-          content: input.content,
-          ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
-        })
-        .pipe(Effect.mapError(memoryFailure));
-      return { file };
-    }),
+  bot_memory_write: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        if (!botMemoryWritePath(input.relativePath)) {
+          return yield* invalid("Write MEMORY.md or topics/<slug>.md.");
+        }
+        const bot = yield* requireActingAs(input.botId, "write memory");
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const file = yield* memory
+          .writeFile(bot, {
+            relativePath: input.relativePath,
+            content: input.content,
+            ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
+          })
+          .pipe(Effect.mapError(memoryFailure));
+        return { file };
+      }),
+    // A link's own bots only, which requireActingAs holds it to.
+    { linkedCallers: "allowed" },
   ),
 
   bot_playbook_list: McpToolAccess.reads((input) =>
@@ -413,20 +442,22 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
     }),
   ),
 
-  bot_playbook_save: McpToolAccess.writes((input) =>
-    Effect.gen(function* () {
-      const bot = yield* requireActingAs(input.botId, "save playbooks");
-      const memory = yield* BotMemoryService.BotMemoryService;
-      const playbook = yield* memory
-        .savePlaybook(bot, {
-          slug: input.slug,
-          title: input.title,
-          ...(input.description === undefined ? {} : { description: input.description }),
-          content: input.content,
-          ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
-        })
-        .pipe(Effect.mapError(memoryFailure));
-      return { playbook };
-    }),
+  bot_playbook_save: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const bot = yield* requireActingAs(input.botId, "save playbooks");
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const playbook = yield* memory
+          .savePlaybook(bot, {
+            slug: input.slug,
+            title: input.title,
+            ...(input.description === undefined ? {} : { description: input.description }),
+            content: input.content,
+            ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
+          })
+          .pipe(Effect.mapError(memoryFailure));
+        return { playbook };
+      }),
+    { linkedCallers: "allowed" },
   ),
 });

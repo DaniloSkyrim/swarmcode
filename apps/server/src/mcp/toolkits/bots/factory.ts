@@ -25,7 +25,7 @@ import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import { assertNotLinked } from "../../linkOrigin.ts";
+import { assertNotLinked, callerLinkOrigin } from "../../linkOrigin.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import { loadCaller, unavailable } from "../../threadAccess.ts";
 
@@ -124,10 +124,55 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
   return { thread, botId, bot };
 });
 
+/**
+ * Who asks for a factory change: a thread here, or the thread a linked environment calls for
+ * (`T3-Sender-Thread`). That environment held its thread to the factory rule before it called
+ * (`checkFactoryCallerHere`), since only it knows that thread and its bot.
+ */
+const factoryCaller = Effect.fn("mcp.bots.factoryCallerOrLink")(function* () {
+  const context = yield* loadCaller();
+  const origin = callerLinkOrigin(context);
+  if (
+    context.caller !== undefined ||
+    context.scope.client?.linked !== true ||
+    origin === undefined
+  ) {
+    const { thread, botId, bot } = yield* factoryThread();
+    return {
+      caller: {
+        threadId: thread.id,
+        threadTitle: thread.title,
+        botId,
+        runtimeMode: thread.runtimeMode,
+      },
+      creator: bot,
+      modelSelection: thread.modelSelection,
+    };
+  }
+  const sender = context.scope.client.senderThread;
+  if (sender === undefined) return yield* denied("Bot factory tools need an active R3 thread run.");
+  return {
+    caller: {
+      threadId: sender.threadId,
+      threadTitle: sender.title,
+      linkOrigin: origin,
+      // The link's access, narrowed to the calling thread's modes there.
+      runtimeMode: context.limits.runtimeMode,
+    },
+    creator: null,
+    modelSelection: undefined,
+  };
+});
+
+/** Before a factory call goes to a linked environment: the rule a call here is held to. */
+export const checkFactoryCallerHere = Effect.fn("mcp.bots.checkFactoryCallerHere")(function* () {
+  yield* factoryThread();
+});
+
 const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
   requestedProjects: ReadonlyArray<ProjectId> | undefined,
 ) {
-  const { thread, botId, bot } = yield* factoryThread();
+  const { caller, creator, modelSelection } = yield* factoryCaller();
   const existingProjectIds = new Set<ProjectId>();
   if (requestedProjects?.length) {
     const projects = yield* ProjectService.ProjectService;
@@ -136,14 +181,11 @@ const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
       if (Option.isSome(project)) existingProjectIds.add(id);
     }
   }
-  const caller: BotFactoryCaller = {
-    threadId: thread.id,
-    threadTitle: thread.title,
-    botId,
-    runtimeMode: thread.runtimeMode,
-    existingProjectIds,
+  return {
+    caller: { ...caller, existingProjectIds } satisfies BotFactoryCaller,
+    creator,
+    modelSelection,
   };
-  return { caller, creator: bot, modelSelection: thread.modelSelection };
 });
 
 /**
@@ -307,7 +349,14 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
   if (routines.length === 0 || projectId === undefined) return result(bot);
 
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
-  const modelSelection = (yield* botModel(bot, projectId, callerModel))!;
+  // Only a linked caller brings no thread model here to fall back on.
+  const modelSelection = yield* botModel(bot, projectId, callerModel);
+  if (modelSelection === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `Created @${bot.handle}, but no model is ready here to run its routines. Choose its model on the Bots screen.`,
+    });
+  }
   yield* Effect.forEach(
     routines,
     (routine) => {

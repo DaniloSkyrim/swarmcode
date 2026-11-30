@@ -648,6 +648,8 @@ export const layerMcpClientAuthenticator = Layer.effect(
                     "orchestration",
                     "worktree",
                     "pull-requests",
+                    // R3: a linked environment's agents manage bots here for their threads there.
+                    ...(client.peerLink ? (["bots"] as const) : []),
                   ]),
                   issuedAt,
                 })),

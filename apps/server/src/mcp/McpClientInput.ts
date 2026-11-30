@@ -24,6 +24,15 @@ export class McpClientInput extends Context.Service<
 >()("t3/mcp/McpClientInput") {}
 
 /**
+ * Tool annotation for a tool whose handler may ask the person through `askApproval`. A linked
+ * environment calls it so that the person behind the calling thread there is asked
+ * (`PeerMcpClient`), since this environment cannot reach them.
+ */
+export const AsksPerson = Context.Reference<boolean>("t3/mcp/McpClientInput/AsksPerson", {
+  defaultValue: () => false,
+});
+
+/**
  * "asked": the request went out with this call's answer, so the handler ends now and runs again
  * when the client calls back. "unavailable": this client cannot ask a person anything.
  * "unconfirmed": the client replied that the person accepted, and T3 Code, which showed the
@@ -32,6 +41,24 @@ export class McpClientInput extends Context.Service<
 export type Approval = "accepted" | "declined" | "unconfirmed" | "asked" | "unavailable";
 
 const consentForm = { type: "object", properties: {} } as const;
+
+/** The request is a form. A client that names no mode takes forms; one naming only URLs does not. */
+const takesForms = (context: McpSchema.McpRequestContext["Service"] | undefined) => {
+  const elicitation = context?.clientCapabilities.elicitation;
+  return (
+    elicitation !== undefined && (elicitation.form !== undefined || elicitation.url === undefined)
+  );
+};
+
+/** Whether `askApproval` can reach the person behind this call, over its session or with its answer. */
+export const canAsk = Effect.gen(function* () {
+  const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
+  if (!takesForms(context)) return false;
+  return (
+    Option.isSome(yield* Effect.serviceOption(McpSchema.McpServerClient)) ||
+    Option.isSome(yield* Effect.serviceOption(McpClientInput))
+  );
+});
 const decodeElicitRequest = Schema.decodeEffect(McpSchema.ElicitRequestFormParams);
 
 // A request left with a thread's session goes out with that record's id after its state, so the
@@ -103,15 +130,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   readonly pushHooks?: ProviderApprovalPushHooks;
 }): Effect.fn.Return<Approval> {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
-  const elicitation = context?.clientCapabilities.elicitation;
-  // The request is a form. A client that names no mode takes forms; one naming only URLs does not.
-  if (
-    context === undefined ||
-    elicitation === undefined ||
-    (elicitation.form === undefined && elicitation.url !== undefined)
-  ) {
-    return "unavailable";
-  }
+  if (context === undefined || !takesForms(context)) return "unavailable";
   const params = { mode: "form", message: input.message, requestedSchema: consentForm } as const;
   const pending = Option.getOrUndefined(yield* Effect.serviceOption(McpClientInput));
   const requests = yield* threadRequests;

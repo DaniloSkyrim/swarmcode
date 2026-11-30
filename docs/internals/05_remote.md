@@ -31,7 +31,8 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 - **Non-full-access links are fenced by `linkOrigin`.** Threads launched by a peer link (and their
   derived forks, subagents, and spawned threads) carry an immutable `linkOrigin` stamp enforced in
   shared access rules ([`mcp/linkOrigin.ts`](../../apps/server/src/mcp/linkOrigin.ts)). Below full
-  access, linked work can mutate only threads with the same origin, cannot touch projects, settings,
+  access, linked work can mutate only threads with the same origin (or of an R3 bot created through
+  that link, as its provenance records), cannot touch projects, settings,
   scheduled tasks, or further links, and skips project setup scripts and worktree layout commands
   (in a project that declares a layout, a worktree launch or handoff for such a thread fails;
   restoring a missing folder brings back plain checkouts). Full-access links are not fenced because
@@ -39,6 +40,11 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   layout command still runs only with a person's approval of its text, and for an agent only from
   a thread in Full access, both checked in
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
+- **Approvals go back to the caller.** The receiving side cannot reach the person behind a forwarded
+  call, so a tool annotated `AsksPerson` is forwarded over the sessionless MCP protocol and its
+  consent request is shown to the calling thread's client
+  ([`PeerMcpClient`](../../apps/server/src/peer/PeerMcpClient.ts)). The receiving side still asks
+  and decides; only empty consent forms are relayed.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**
