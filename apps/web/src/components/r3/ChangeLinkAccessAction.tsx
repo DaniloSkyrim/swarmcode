@@ -30,7 +30,8 @@ export function ChangeLinkAccessAction({
       environmentId={environmentId}
       open={open}
       onOpenChange={setOpen}
-      prefill={{ choice: link.environmentId, address: link.urls[0] ?? "" }}
+      // Opens at the link's own access, so linking without a look never lowers it.
+      prefill={{ choice: link.environmentId, address: link.urls[0] ?? "", access: link.access }}
       trigger={
         <DialogTrigger
           render={
