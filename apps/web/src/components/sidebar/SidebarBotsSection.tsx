@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { BotWithLiveState } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -29,9 +28,8 @@ import { SidebarGroup } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SidebarBotEditor } from "./SidebarBotEditor";
 import {
+  filterOutBotMainThreads,
   filterOutBotOwnedSidebarThreads,
-  groupSidebarBotThreads,
-  sidebarBotModeOtherThreads,
   useOpenBotWorkspace,
   useSelectedSidebarBotId,
 } from "./SidebarBotModeTree";
@@ -53,14 +51,6 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
   const exitBotMode = useStableCallback(() => setBotModeStored(false));
   const botMode = supported && botModeStored;
   const treeShown = botMode && !input.searching;
-  const treeThreads = treeShown
-    ? [
-        ...groupSidebarBotThreads(bots, input.listedThreads).flatMap((group) => group.threads),
-        ...sidebarBotModeOtherThreads(bots, input.listedThreads),
-      ]
-    : [];
-  const treeThreadKey = (thread: T) =>
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
   return {
     supported,
     botMode,
@@ -69,13 +59,10 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
     exitBotMode,
     // Unread finished runs are not work; a turn running in a bot thread is, before the server says so.
     bots: withEffectiveBotActivity(bots, input.threads),
-    /** The threads the regular list shows: bot threads live under their bots. */
-    userThreads: filterOutBotOwnedSidebarThreads(input.listedThreads, bots),
-    /** While the bot tree replaces the list, keyboard navigation walks the tree's rows instead. */
-    treeRowKeys: treeShown ? treeThreads.map(treeThreadKey) : null,
-    treeThreadByKey: treeShown
-      ? new Map(treeThreads.map((thread) => [treeThreadKey(thread), thread] as const))
-      : null,
+    /** The threads the list partitions: bot mode groups bot threads itself, the regular list leaves them out. */
+    userThreads: treeShown
+      ? filterOutBotMainThreads(input.listedThreads, bots)
+      : filterOutBotOwnedSidebarThreads(input.listedThreads, bots),
   };
 }
 

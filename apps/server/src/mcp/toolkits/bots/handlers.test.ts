@@ -698,9 +698,10 @@ it.effect("a bot reaches only its granted apps, within their scope", () =>
   }),
 );
 
-it.effect("bot_list_threads reports managed threads with pending inbox counts", () =>
+it.effect("bot_list_threads reports managed threads with settlement and pending inbox counts", () =>
   Effect.gen(function* () {
     const managedThreadId = ThreadId.make("thread:managed");
+    const settledThreadId = ThreadId.make("thread:settled");
     const archived = {
       ...shell(ThreadId.make("thread:archived")),
       archivedAt: {},
@@ -708,6 +709,7 @@ it.effect("bot_list_threads reports managed threads with pending inbox counts", 
     const result = yield* callTool<{
       threads: ReadonlyArray<{
         threadId: ThreadId;
+        settled: boolean;
         pendingApprovalsCount: number;
         pendingQuestionsCount: number;
       }>;
@@ -715,6 +717,7 @@ it.effect("bot_list_threads reports managed threads with pending inbox counts", 
       harness({
         shells: [
           shell(managedThreadId),
+          { ...shell(settledThreadId), settledOverride: "settled" },
           { ...shell(ThreadId.make("thread:other")), managedByBotId: undefined },
         ],
         archivedShells: [archived],
@@ -726,10 +729,12 @@ it.effect("bot_list_threads reports managed threads with pending inbox counts", 
       "bot_list_threads",
       { botId },
     );
-    assert.equal(result.threads.length, 1);
-    assert.equal(result.threads[0]?.threadId, managedThreadId);
-    assert.equal(result.threads[0]?.pendingApprovalsCount, 1);
-    assert.equal(result.threads[0]?.pendingQuestionsCount, 1);
+    const byId = new Map(result.threads.map((thread) => [thread.threadId, thread]));
+    assert.deepStrictEqual([...byId.keys()].toSorted(), [managedThreadId, settledThreadId]);
+    assert.equal(byId.get(managedThreadId)?.settled, false);
+    assert.equal(byId.get(settledThreadId)?.settled, true);
+    assert.equal(byId.get(managedThreadId)?.pendingApprovalsCount, 1);
+    assert.equal(byId.get(managedThreadId)?.pendingQuestionsCount, 1);
   }),
 );
 

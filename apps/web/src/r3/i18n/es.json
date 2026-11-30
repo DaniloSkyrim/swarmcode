@@ -324,5 +324,7 @@
   "3e2048b5571ea514": "Esta máquina no está enlazada con ninguna otra.",
   "cc9df3894c9190e7": "Incluir cambios sin commit",
   "cadf92bbb4538651": "Se guardan en un commit WIP que se sube a una rama transfer/.",
-  "fb981eddd9b38f86": "Mover a una máquina…"
+  "fb981eddd9b38f86": "Mover a una máquina…",
+  "504fe1de39dfc617": "Expandir todos los bots",
+  "3c791a82d053f16c": "Contraer todos los bots"
 }

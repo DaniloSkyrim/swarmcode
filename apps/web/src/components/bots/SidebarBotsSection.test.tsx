@@ -10,8 +10,10 @@ import {
 } from "./botActivity";
 
 import {
+  filterOutBotMainThreads,
   filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
+  previewSidebarBotGroup,
   sidebarBotModeOtherThreads,
   sidebarThreadManagingBotId,
 } from "../sidebar/SidebarBotModeTree";
@@ -177,6 +179,56 @@ describe("filterOutBotOwnedSidebarThreads", () => {
         [owner],
       ).map((entry) => entry.id),
     ).toEqual(["thread-user"]);
+  });
+});
+
+describe("filterOutBotMainThreads", () => {
+  it("keeps bot-managed threads and drops only the bots' main chats", () => {
+    const threads = [
+      { id: "main" as ThreadId, managedByBotId: null },
+      { id: "managed" as ThreadId, managedByBotId: "bot-1" as BotId },
+      { id: "user" as ThreadId, managedByBotId: null },
+    ];
+    expect(
+      filterOutBotMainThreads(threads, [bot({ mainThreadId: "main" as ThreadId })]).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["managed", "user"]);
+  });
+});
+
+describe("previewSidebarBotGroup", () => {
+  const threads = Array.from({ length: 9 }, (_, index) => `t${index}`);
+  const never = () => false;
+  const base = { isOpen: never, isLive: never };
+
+  it("previews six threads and hides the rest until shown", () => {
+    const preview = previewSidebarBotGroup({ ...base, threads, collapsed: false, showAll: false });
+    expect(preview.threads).toEqual(threads.slice(0, 6));
+    expect(preview.hiddenThreads).toEqual(["t6", "t7", "t8"]);
+    expect(previewSidebarBotGroup({ ...base, threads, collapsed: false, showAll: true })).toEqual({
+      threads,
+      hiddenThreads: [],
+      canShowLess: true,
+    });
+  });
+
+  it("keeps live and open threads past the preview; a closed group keeps only the open one", () => {
+    const isOpen = (thread: string) => thread === "t8";
+    const isLive = (thread: string) => thread === "t7";
+    expect(
+      previewSidebarBotGroup({ threads, collapsed: false, showAll: false, isOpen, isLive }).threads,
+    ).toEqual([...threads.slice(0, 6), "t7", "t8"]);
+    const collapsed = previewSidebarBotGroup({
+      threads,
+      collapsed: true,
+      showAll: true,
+      isOpen,
+      isLive,
+    });
+    expect(collapsed.threads).toEqual(["t8"]);
+    expect(collapsed.hiddenThreads).toHaveLength(8);
+    expect(collapsed.canShowLess).toBe(false);
   });
 });
 
