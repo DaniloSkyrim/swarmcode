@@ -120,7 +120,14 @@ const serveBox = (created: Ref.Ref<ReadonlyArray<Created>>) => {
     McpHttpServer.toolkitRegistration(BotsToolkit, BotsHandlers.layer).pipe(
       Layer.provide(
         Layer.mock(BotService.BotService)({
-          getSettings: Effect.succeed({ defaultModelSelection: null }),
+          // bot_create also starts the new bot's main thread, which needs a model there.
+          getSettings: Effect.succeed({
+            defaultModelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: "claude-opus",
+            },
+          }),
+          setMainThreadId: () => Effect.succeed(boxBot("scout")),
           list: () => Effect.succeed(bots),
           get: ({ id }) => Effect.succeed(bots.find((bot) => bot.id === id) ?? null),
           create: (input, factory) =>
@@ -131,6 +138,11 @@ const serveBox = (created: Ref.Ref<ReadonlyArray<Created>>) => {
       ),
       Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
       Layer.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({})),
+      Layer.provide(
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          launch: () => Effect.succeed({ threadId: ThreadId.make("thread:scout-main") } as never),
+        }),
+      ),
       Layer.provide(quietServices("t3-linked-bots-box-")),
     ),
   );
