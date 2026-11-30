@@ -507,6 +507,10 @@
       "types": "./src/r3/releaseFeed.ts",
       "import": "./src/r3/releaseFeed.ts"
     },
+    "./r3StateHome": {
+      "types": "./src/r3/stateHome.ts",
+      "import": "./src/r3/stateHome.ts"
+    },
     "./cliRelease": {
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
