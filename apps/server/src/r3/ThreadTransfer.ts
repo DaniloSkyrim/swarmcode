@@ -5,9 +5,11 @@ import {
   GitRefName,
   MessageId,
   ModelSelection,
+  type NodeId,
   OrchestrationV2ConversationMessage,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
@@ -134,8 +136,25 @@ const HISTORY_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
 
 type ExportedProjection = Pick<
   OrchestrationV2ThreadProjection,
-  "thread" | "runs" | "messages" | "turnItems"
+  "thread" | "runs" | "nodes" | "messages" | "turnItems"
 >;
+
+/**
+ * Whether a node is subagent work: a subagent node, or one under it on the way up to the run's
+ * root. The main agent's replies and tools sit on nodes of their own under the root.
+ */
+function underSubagent(
+  nodeId: NodeId,
+  nodes: ReadonlyMap<NodeId, OrchestrationV2ExecutionNode>,
+): boolean {
+  const seen = new Set<NodeId>();
+  for (let node = nodes.get(nodeId); node !== undefined && !seen.has(node.id);) {
+    if (node.kind === "subagent") return true;
+    seen.add(node.id);
+    node = node.parentNodeId === null ? undefined : nodes.get(node.parentNodeId);
+  }
+  return false;
+}
 
 /**
  * The visible conversation of a thread in send order: the main agent's history items of every
@@ -143,16 +162,14 @@ type ExportedProjection = Pick<
  */
 export function transferHistory(projection: Omit<ExportedProjection, "thread">) {
   const runs = new Map(projection.runs.map((run) => [run.id, run]));
+  const nodes = new Map(projection.nodes.map((node) => [node.id, node]));
   const turnItems = projection.turnItems
     .filter((item) => {
       if (!HISTORY_ITEM_TYPES.has(item.type)) return false;
+      if (item.nodeId !== null && underSubagent(item.nodeId, nodes)) return false;
       if (item.runId === null) return true;
       const run = runs.get(item.runId);
-      return (
-        run !== undefined &&
-        run.status !== "rolled_back" &&
-        (item.nodeId === null || item.nodeId === run.rootNodeId)
-      );
+      return run !== undefined && run.status !== "rolled_back";
     })
     .toSorted(
       (left, right) =>

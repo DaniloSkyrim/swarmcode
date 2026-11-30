@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
   ProjectId,
@@ -32,11 +33,16 @@ const decodeMessage = Schema.decodeUnknownSync(
 );
 const decodeItem = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2TurnItem));
 const decodeThread = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2AppThread));
+const decodeNode = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ExecutionNode));
 const encodeEvent = Schema.encodeSync(OrchestrationV2DomainEvent);
 
 const sourceThreadId = ThreadId.make("thread-source");
 const at = (minute: number) => `2026-11-30T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const model = { instanceId: "codex", model: "gpt-test" };
+
+// Node ids as the orchestrator writes them: a run's root, and a node per provider item under it.
+const rootOf = (runId: string) => `node:run:${runId}:root`;
+const native = (key: string) => `node:provider:codex:native-item:${key}`;
 
 const run = (id: string, ordinal: number, status: string) =>
   decodeRun({
@@ -47,7 +53,7 @@ const run = (id: string, ordinal: number, status: string) =>
     modelSelection: model,
     providerThreadId: "provider-thread",
     userMessageId: `${id}:user`,
-    rootNodeId: `${id}:root`,
+    rootNodeId: rootOf(id),
     activeAttemptId: null,
     status,
     requestedAt: at(ordinal),
@@ -72,7 +78,7 @@ const message = (id: string, runId: string, role: "user" | "assistant", text: st
     id,
     threadId: sourceThreadId,
     runId,
-    nodeId: `${runId}:root`,
+    nodeId: rootOf(runId),
     role,
     text,
     attachments: role === "user" ? [image] : [],
@@ -97,6 +103,40 @@ const item = (fields: Record<string, unknown>) =>
     ...fields,
   });
 
+const node = (id: string, runId: string, parentNodeId: string | null, kind: string) =>
+  decodeNode({
+    id,
+    threadId: sourceThreadId,
+    runId,
+    parentNodeId,
+    rootNodeId: rootOf(runId),
+    kind,
+    status: "completed",
+    countsForRun: true,
+    providerThreadId: "provider-thread",
+    providerTurnId: "provider-turn",
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: at(2),
+    completedAt: at(2),
+  });
+
+const nodes = [
+  node(rootOf("run-1"), "run-1", null, "root_turn"),
+  node(native("reasoning-1"), "run-1", rootOf("run-1"), "reasoning"),
+  node(native("command-1"), "run-1", rootOf("run-1"), "tool_call"),
+  node(native("approval-1"), "run-1", rootOf("run-1"), "approval_request"),
+  // A subagent the main agent started, and its own reply under it.
+  node(native("subagent-1"), "run-1", rootOf("run-1"), "subagent"),
+  node(native("subagent-1-reply"), "run-1", native("subagent-1"), "assistant_message"),
+  node(native("plan-1"), "run-1", rootOf("run-1"), "plan"),
+  node(native("msg-1"), "run-1", rootOf("run-1"), "assistant_message"),
+  node(rootOf("run-2"), "run-2", null, "root_turn"),
+  node(rootOf("run-3"), "run-3", null, "root_turn"),
+  node(native("msg-3"), "run-3", rootOf("run-3"), "assistant_message"),
+];
+
 const runs = [
   run("run-1", 1, "completed"),
   run("run-2", 2, "rolled_back"),
@@ -113,7 +153,7 @@ const turnItems = [
   item({
     id: "item-3a",
     runId: "run-3",
-    nodeId: "run-3:root",
+    nodeId: rootOf("run-3"),
     ordinal: 1,
     type: "user_message",
     createdBy: "user",
@@ -126,7 +166,7 @@ const turnItems = [
   item({
     id: "item-1a",
     runId: "run-1",
-    nodeId: "run-1:root",
+    nodeId: rootOf("run-1"),
     ordinal: 1,
     type: "user_message",
     createdBy: "user",
@@ -140,7 +180,7 @@ const turnItems = [
   item({
     id: "item-1b",
     runId: "run-1",
-    nodeId: "run-1:root",
+    nodeId: native("reasoning-1"),
     ordinal: 2,
     type: "reasoning",
     text: "Looking at the log",
@@ -149,7 +189,7 @@ const turnItems = [
   item({
     id: "item-1c",
     runId: "run-1",
-    nodeId: "run-1:root",
+    nodeId: native("command-1"),
     ordinal: 3,
     type: "command_execution",
     input: "vp build",
@@ -159,7 +199,7 @@ const turnItems = [
   item({
     id: "item-1d",
     runId: "run-1",
-    nodeId: "run-1:root",
+    nodeId: native("approval-1"),
     ordinal: 4,
     type: "approval_request",
     requestId: "request-1",
@@ -168,7 +208,7 @@ const turnItems = [
   item({
     id: "item-1e",
     runId: "run-1",
-    nodeId: "run-1:subagent",
+    nodeId: native("subagent-1-reply"),
     ordinal: 5,
     type: "assistant_message",
     messageId: "message-subagent",
@@ -178,7 +218,7 @@ const turnItems = [
   item({
     id: "item-1f",
     runId: "run-1",
-    nodeId: "run-1:root",
+    nodeId: native("plan-1"),
     ordinal: 6,
     type: "proposed_plan",
     planId: "plan-1",
@@ -188,7 +228,7 @@ const turnItems = [
   item({
     id: "item-1g",
     runId: "run-1",
-    nodeId: "run-1:root",
+    nodeId: native("msg-1"),
     ordinal: 7,
     type: "assistant_message",
     messageId: "message-2",
@@ -198,7 +238,7 @@ const turnItems = [
   item({
     id: "item-2a",
     runId: "run-2",
-    nodeId: "run-2:root",
+    nodeId: rootOf("run-2"),
     ordinal: 1,
     type: "user_message",
     createdBy: "user",
@@ -211,7 +251,7 @@ const turnItems = [
   item({
     id: "item-3b",
     runId: "run-3",
-    nodeId: "run-3:root",
+    nodeId: native("msg-3"),
     ordinal: 2,
     type: "assistant_message",
     messageId: "message-3-answer",
@@ -249,7 +289,7 @@ const source = {
 };
 
 const exported = exportThreadTransfer({
-  projection: { thread: sourceThread, runs, messages, turnItems },
+  projection: { thread: sourceThread, runs, nodes, messages, turnItems },
   source,
   driver: ProviderDriverKind.make("codex"),
   managingBotHandle: "builder",
@@ -296,6 +336,17 @@ it("a transfer survives its JSON form and keeps only the visible conversation", 
     "message-3",
   ]);
   expect(exported.thread).toMatchObject({ title: "Fix the build", driver: "codex" });
+});
+
+it("the main agent's replies on their own provider nodes move, and subagent work stays", () => {
+  const history = exported.turnItems.map(({ id, type }) => `${id} ${type}`);
+  // Replies, reasoning, tools and plans sit on provider nodes under the run root, not on it.
+  expect(history).toContain("item-1g assistant_message");
+  expect(history).toContain("item-3b assistant_message");
+  expect(history).toContain("item-1b reasoning");
+  expect(history).toContain("item-1c command_execution");
+  expect(history).not.toContain("item-1e assistant_message");
+  expect(exported.messages.map((entry) => entry.text)).toContain("Fixed it.");
 });
 
 it("imports as a run-less v1 import under new ids, with its files and a link back", () => {
