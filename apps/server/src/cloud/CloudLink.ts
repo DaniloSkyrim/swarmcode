@@ -154,9 +154,12 @@ export class CloudLinkRelayConfigInvalidError extends Schema.TaggedError<CloudLi
 
 export class CloudLinkOriginInvalidError extends Schema.TaggedError<CloudLinkOriginInvalidError>()(
   "CloudLinkOriginInvalidError",
-  { origin: Schema.Literals(["endpoint", "local"]) },
+  { origin: Schema.Literals(["endpoint", "local", "managed"]) },
 ) {
   override get message(): string {
+    if (this.origin === "managed") {
+      return "Managed T3 Connect tunnels require a loopback listener. Bind the server to loopback with --host 127.0.0.1 or select publish-only.";
+    }
     return this.origin === "endpoint"
       ? "Invalid managed endpoint origin."
       : "Could not resolve local environment origin.";
@@ -583,8 +586,8 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // The tunnel must reach this server, so the signed origin is its own loopback address, never the caller's.
-  const serverLoopbackOrigin = Effect.gen(function* () {
+  // Sign the bound address so callers cannot choose the tunnel's local destination.
+  const serverOrigin = Effect.gen(function* () {
     const address = httpServer.address;
     if (typeof address === "string" || !("port" in address)) {
       return yield* new CloudLinkInternalError({ operation: "resolve-server-origin" });
@@ -592,9 +595,6 @@ const make = Effect.gen(function* () {
     const { origin } = parseManagedEndpointLocalOrigin(
       `http://${loopbackUrlHostForAddress(address)}:${address.port}`,
     );
-    if (!isLoopbackEndpointOrigin(origin)) {
-      return yield* new CloudLinkOriginInvalidError({ origin: "local" });
-    }
     return origin;
   });
 
@@ -604,7 +604,13 @@ const make = Effect.gen(function* () {
     if (!isSupportedLinkProviderKind(request)) {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
-    const origin = yield* serverLoopbackOrigin;
+    const origin = yield* serverOrigin;
+    if (
+      request.endpoint.providerKind === "cloudflare_tunnel" &&
+      !isLoopbackEndpointOrigin(origin)
+    ) {
+      return yield* new CloudLinkOriginInvalidError({ origin: "managed" });
+    }
     const now = yield* DateTime.now;
     const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
     // Borrow only the relay clock; the relay still verifies and consumes the challenge.

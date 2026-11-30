@@ -1393,6 +1393,7 @@ const layerMakeServer = Layer.unwrap(
                   ),
                   Effect.catch((cause) =>
                     Effect.logWarning("Failed to reconcile T3 Connect desired link on startup", {
+                      message: cause.message,
                       cause,
                     }).pipe(Effect.as(null)),
                   ),
