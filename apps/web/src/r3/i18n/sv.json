@@ -308,5 +308,14 @@
   "ae4ee49c01c45edf": "Bot",
   "8fdfa9d05f077a5e": "Bot, {name}",
   "32ef652de613dbd4": "Browser profile",
-  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment."
+  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
+  "d390f18edf064da1": "Det gick inte att flytta tråden.",
+  "63739f23d55fa6a9": "Flyttar…",
+  "073d12445bafce07": "Flytta",
+  "13cbedf16ef5992f": "Flytta till en annan dator",
+  "182619f8b7a00ed8": "Tråden fortsätter där med sin historik och gren. Här blir den skrivskyddad.",
+  "3e2048b5571ea514": "Den här datorn är inte länkad till någon annan dator.",
+  "cc9df3894c9190e7": "Ta med ej committade ändringar",
+  "cadf92bbb4538651": "De läggs i en WIP-commit som pushas till en transfer/-gren.",
+  "fb981eddd9b38f86": "Flytta till dator…"
 }

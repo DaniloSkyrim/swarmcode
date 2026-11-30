@@ -100,6 +100,7 @@ import * as BotHandoffService from "./bots/BotHandoffService.ts";
 import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
 import * as BotEventRouter from "./bots/BotEventRouter.ts";
 import * as BotStore from "./bots/BotStore.ts";
+import * as ThreadMove from "./r3/ThreadMove.ts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -845,6 +846,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({}),
   Layer.mock(BotEventRouter.BotEventRouter)({}),
   Layer.mock(BotStore.BotStore)({}),
+  Layer.mock(ThreadMove.ThreadMove)({}),
   Layer.mock(McpProviderSessions)({}),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),

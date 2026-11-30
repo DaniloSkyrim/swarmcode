@@ -3,12 +3,14 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import { moveToMachineMenuItems, type MOVE_TO_MACHINE_ACTION } from "./r3/threadMove.logic";
 
 export type ThreadActionMenuId =
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
+  | typeof MOVE_TO_MACHINE_ACTION
   | "project-settings"
   | "pin"
   | "unpin"
@@ -127,6 +129,7 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  readonly canMoveToMachine?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -270,6 +273,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...moveToMachineMenuItems(state, resolve),
     ...(state.supports.autoSettleOptOut
       ? [
           {

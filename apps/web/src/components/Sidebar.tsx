@@ -170,6 +170,11 @@ import { SidebarBotsSection, useSidebarBots } from "./sidebar/SidebarBotsSection
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import {
+  openMoveThreadDialog,
+  readCanMoveThreadToMachine,
+  useThreadMoveAvailability,
+} from "./r3/threadMoveState";
+import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
@@ -962,6 +967,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectScopeItems: lookupProjectScopeItems,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
+  useThreadMoveAvailability();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -2790,6 +2796,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canMoveToMachine: readCanMoveThreadToMachine(threadRef),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2920,6 +2927,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
+            return;
+          case "move-to-machine":
+            openMoveThreadDialog(threadRef);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;

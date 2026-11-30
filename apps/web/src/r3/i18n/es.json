@@ -308,5 +308,14 @@
   "ae4ee49c01c45edf": "Bot",
   "8fdfa9d05f077a5e": "Bot, {name}",
   "32ef652de613dbd4": "Browser profile",
-  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment."
+  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
+  "d390f18edf064da1": "No se pudo mover el hilo.",
+  "63739f23d55fa6a9": "Moviendo…",
+  "073d12445bafce07": "Mover",
+  "13cbedf16ef5992f": "Mover a otra máquina",
+  "182619f8b7a00ed8": "El hilo continúa allí con su historial y su rama. Aquí queda de solo lectura.",
+  "3e2048b5571ea514": "Esta máquina no está enlazada con ninguna otra.",
+  "cc9df3894c9190e7": "Incluir cambios sin commit",
+  "cadf92bbb4538651": "Se guardan en un commit WIP que se sube a una rama transfer/.",
+  "fb981eddd9b38f86": "Mover a una máquina…"
 }

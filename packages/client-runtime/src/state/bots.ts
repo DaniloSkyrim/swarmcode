@@ -224,5 +224,11 @@ export function createBotEnvironmentAtoms<R, E>(
           registry.refresh(handoffs({ environmentId, input: { botId: input.fromBotId } })),
         ),
     }),
+    moveThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:r3:thread-move",
+      tag: WS_METHODS.r3ThreadsMove,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+    }),
   };
 }

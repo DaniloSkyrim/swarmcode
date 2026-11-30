@@ -308,5 +308,14 @@
   "ae4ee49c01c45edf": "Bot",
   "8fdfa9d05f077a5e": "Bot, {name}",
   "32ef652de613dbd4": "Browser profile",
-  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment."
+  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
+  "d390f18edf064da1": "无法移动会话。",
+  "63739f23d55fa6a9": "正在移动…",
+  "073d12445bafce07": "移动",
+  "13cbedf16ef5992f": "移动到另一台机器",
+  "182619f8b7a00ed8": "会话会带着历史记录和分支在那里继续。这里的会话将变为只读。",
+  "3e2048b5571ea514": "这台机器没有链接到其他机器。",
+  "cc9df3894c9190e7": "包含未提交的改动",
+  "cadf92bbb4538651": "这些改动会放进一个 WIP 提交，并推送到 transfer/ 分支。",
+  "fb981eddd9b38f86": "移动到机器…"
 }

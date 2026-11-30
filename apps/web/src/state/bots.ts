@@ -204,6 +204,13 @@ function useBotCommand<W, A, E>(
   return (input: W) => (environmentId === null ? unavailable<A>() : run({ environmentId, input }));
 }
 
+/** Moving a thread to a linked machine needs the operate scope where the thread is now. */
+export const moveThreadToMachinePermissionAtom = botEnvironment.moveThread.permissionAtom;
+
+export function useMoveThreadToMachine() {
+  return useAtomCommand(botEnvironment.moveThread, { reportFailure: false });
+}
+
 export function useCreateBot() {
   return useBotCommand<BotCreateInput, unknown, unknown>(botEnvironment.create);
 }

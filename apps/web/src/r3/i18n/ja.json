@@ -308,5 +308,14 @@
   "ae4ee49c01c45edf": "Bot",
   "8fdfa9d05f077a5e": "Bot, {name}",
   "32ef652de613dbd4": "Browser profile",
-  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment."
+  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
+  "d390f18edf064da1": "スレッドを移動できませんでした。",
+  "63739f23d55fa6a9": "移動中…",
+  "073d12445bafce07": "移動",
+  "13cbedf16ef5992f": "別のマシンに移動",
+  "182619f8b7a00ed8": "スレッドは履歴とブランチごと移動先で続きます。こちらでは読み取り専用になります。",
+  "3e2048b5571ea514": "このマシンは他のマシンとリンクしていません。",
+  "cc9df3894c9190e7": "コミットされていない変更を含める",
+  "cadf92bbb4538651": "WIP コミットにまとめ、transfer/ ブランチにプッシュします。",
+  "fb981eddd9b38f86": "マシンに移動…"
 }

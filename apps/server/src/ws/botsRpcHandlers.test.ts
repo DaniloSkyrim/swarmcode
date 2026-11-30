@@ -274,6 +274,7 @@ it.effect(
             },
           } as never,
           mcpProviderSessions: { read: () => Effect.succeed(null) } as never,
+          threadMove: {} as never,
           newCommandId: Effect.sync(() => CommandId.make(`bot-command:${++nextCommand}`)),
         });
 
@@ -672,6 +673,7 @@ it.effect("does not rebuild bots.subscribe summaries on duplicate no-op inbox up
         } as never,
         previewAutomation: {} as never,
         mcpProviderSessions: { read: () => Effect.succeed(null) } as never,
+        threadMove: {} as never,
         newCommandId: Effect.succeed(CommandId.make("cmd:1")),
       });
 
