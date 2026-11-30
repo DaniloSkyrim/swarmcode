@@ -33,7 +33,6 @@ import * as BotStore from "../bots/BotStore.ts";
 import type * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { resolveBotDefaultModelSelection } from "../bots/BotModelSelection.ts";
 import { moveThreadToBot } from "../bots/BotThreadMove.ts";
 import { makeBotThreadLauncher } from "../bots/BotThreadLauncher.ts";
 import * as Option from "effect/Option";
