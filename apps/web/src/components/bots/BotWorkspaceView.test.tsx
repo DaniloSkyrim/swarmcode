@@ -157,10 +157,15 @@ vi.mock("~/state/preview", () => ({ previewEnvironment: { open: {} } }));
 vi.mock("~/state/server", () => ({
   serverEnvironment: { scheduledTasksLive: () => ({ kind: "scheduled-tasks" }) },
 }));
-vi.mock("~/state/threads", () => ({
-  threadEnvironment: { startTurn: {} },
-  useEnvironmentThread: () => ({ data: { _tag: "None" } }),
-}));
+vi.mock("~/state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const noRequests = Atom.make(null);
+  return {
+    threadEnvironment: { startTurn: {}, respondToApproval: {} },
+    environmentThreadDetails: { pendingRequestsAtom: () => noRequests },
+    useEnvironmentThread: () => ({ data: { _tag: "None" } }),
+  };
+});
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn(async () => ({ _tag: "Success", value: {} })),
 }));
@@ -425,7 +430,7 @@ describe("BotInboxStrip", () => {
     expect(html).not.toContain("Resolved question");
   });
 
-  it("points each approval and question at its thread without answering it here", () => {
+  it("points each approval and question at its thread", () => {
     const approvalItem: BotInboxItem = {
       ...inboxItem,
       id: BotInboxItemId.make("inbox:approval"),

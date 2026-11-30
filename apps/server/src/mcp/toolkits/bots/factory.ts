@@ -65,6 +65,28 @@ export const callingBot = Effect.fn("mcp.bots.callingBot")(function* () {
   return botId === undefined ? undefined : { botId, bot };
 });
 
+/**
+ * The bot a thread launched from `caller` belongs to, as if the bot had called
+ * `bot_spawn_thread`: the calling bot while it is active and the project is one it may work in.
+ * Otherwise, or when the lookup fails, the thread is a top-level thread, as before bots.
+ */
+export const launchingBotId = Effect.fn("mcp.bots.launchingBotId")(function* (
+  caller: OrchestrationV2ThreadShell | undefined,
+  projectId: ProjectId,
+) {
+  const bots = yield* Effect.serviceOption(BotService.BotService);
+  if (caller === undefined || Option.isNone(bots)) return undefined;
+  const { bot } = yield* botForThread(caller).pipe(
+    Effect.provideService(BotService.BotService, bots.value),
+    Effect.orElseSucceed(() => ({ bot: null })),
+  );
+  return bot !== null &&
+    bot.archivedAt === null &&
+    (bot.assignedProjectIds.length === 0 || bot.assignedProjectIds.includes(projectId))
+    ? bot.id
+    : undefined;
+});
+
 const isAllowedCaller = (
   thread: OrchestrationV2ThreadShell,
   botId: BotId | undefined,
