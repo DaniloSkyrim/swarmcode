@@ -39,6 +39,7 @@ import {
   linkTo,
   servePeer,
 } from "../../../peer/PeerLinks.testkit.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -95,6 +96,7 @@ const quietServices = (prefix: string) =>
     Layer.mock(BotMemoryService.BotMemoryService)({}),
     Layer.mock(BotHandoffService.BotHandoffService)({}),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
     Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
     Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({}),
     Layer.mock(ConnectedAppMcpClient.ConnectedAppMcpClient)({}),
