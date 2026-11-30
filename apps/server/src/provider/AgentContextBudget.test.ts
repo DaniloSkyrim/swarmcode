@@ -176,8 +176,16 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
 it.effect("agent context matches the committed budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
-    // The factory is available in regular threads. Other bot tools still require a bot context.
-    const factoryTools = new Set(["bot_create", "bot_update", "bot_design_guide"]);
+    // Bot discovery, opening, and factory tools are available in regular threads. Bot-internal tools still require a bot context.
+    const regularThreadBotTools = new Set([
+      "bot_create",
+      "bot_design_guide",
+      "bot_list",
+      "bot_list_threads",
+      "bot_open",
+      "bot_spawn_thread",
+      "bot_update",
+    ]);
     const botTools = mcp.tools.filter(({ tool }) => tool.name.startsWith("bot_"));
     expect(botTools.length).toBeGreaterThan(0);
     expect(
@@ -189,7 +197,7 @@ it.effect("agent context matches the committed budget", () =>
         )
         .map(({ tool }) => tool.name)
         .toSorted(),
-    ).toEqual([...factoryTools].toSorted());
+    ).toEqual([...regularThreadBotTools].toSorted());
     // No agent in a thread is offered the hidden or linked-only tools, so they cost no context.
     const budgetedTools = mcp.tools.filter(({ annotations }) => {
       const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);

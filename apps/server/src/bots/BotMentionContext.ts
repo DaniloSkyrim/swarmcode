@@ -70,8 +70,8 @@ function formatBotMentionContext(
       : source.botId !== undefined
         ? `For an explicit handoff, call bot_handoff with fromBotId="${source.botId}", toHandle="${bot.handle}", sourceThreadId="${source.threadId}", and a task prompt.`
         : bot.mainThreadId !== null
-          ? `For an explicit handoff, use t3_thread_send with threadId="${bot.mainThreadId}" to send the task to this bot’s main thread.`
-          : "For an explicit handoff, ask the user to start this bot’s main thread from its workspace so you can send the task with t3_thread_send.";
+          ? `For an explicit handoff, call bot_open with handle="${bot.handle}" and message, or t3_thread_send with threadId="${bot.mainThreadId}".`
+          : `For an explicit handoff, call bot_open with handle="${bot.handle}" and message to open this bot’s main thread and send the task.`;
   return [
     `Bot: ${excerpt(bot.name, 100)} (@${bot.handle})`,
     `Role: ${excerpt(bot.title ?? bot.description ?? bot.rolePrompt, 220) || "Unspecified"}`,

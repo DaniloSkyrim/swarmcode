@@ -11,8 +11,6 @@ import {
   BotMemoryWriteInput,
   BotPlaybook,
   BotPlaybookSaveInput,
-  BotThreadsLaunchInput,
-  BotThreadsListInput,
   ModelSelection,
   NonNegativeInt,
   OrchestrationV2ShellThreadStatus,
@@ -20,10 +18,12 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
+  RuntimeMode,
   ScheduledTaskId,
   IsoDateTime,
   ThreadId,
   TrimmedNonEmptyString,
+  MessageId,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -39,6 +39,7 @@ import * as BotStore from "../../../bots/BotStore.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -64,6 +65,9 @@ const botSummary = Schema.Struct({
   name: TrimmedNonEmptyString,
   handle: TrimmedNonEmptyString,
   title: Schema.optional(TrimmedNonEmptyString),
+  description: Schema.optional(TrimmedNonEmptyString),
+  mainThreadId: Schema.NullOr(ThreadId),
+  defaultRuntimeMode: Schema.NullOr(RuntimeMode),
   assignedProjectIds: Schema.Array(ProjectId),
   browserProfileId: Schema.NullOr(Schema.String),
   preferredModelSelection: Schema.NullOr(ModelSelection),
@@ -75,7 +79,7 @@ const botSummary = Schema.Struct({
 const BotListTool = Tool.make("bot_list", {
   ...shared,
   description:
-    "List non-archived bots with their project, model, app, browser, skill and factory settings.",
+    "List non-archived bots with their main thread, project, model, app, browser, skill and factory settings.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
   }),
@@ -84,8 +88,7 @@ const BotListTool = Tool.make("bot_list", {
   .annotate(Tool.Title, "List bots")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+  .annotate(Tool.Destructive, false);
 
 /** What resolving a bot's model reads: settings, providers and the project. */
 const modelDependencies = [
@@ -155,13 +158,54 @@ const BotHatchSetupTool = Tool.make("bot_hatch_setup", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
 
+const BotOpenTool = Tool.make("bot_open", {
+  ...shared,
+  description:
+    "Open a bot's main thread by `botId` or `handle`, creating it if needed, and optionally send a message.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    botId: Schema.optional(BotId),
+    handle: Schema.optional(TrimmedNonEmptyString),
+    message: Schema.optional(TrimmedNonEmptyString),
+    projectId: Schema.optional(ProjectId),
+    modelSelection: Schema.optional(ModelSelection),
+  }),
+  success: Schema.Struct({
+    botId: BotId,
+    handle: TrimmedNonEmptyString,
+    threadId: ThreadId,
+    link: Schema.String,
+    created: Schema.Boolean,
+    messageId: Schema.optional(MessageId),
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    ...modelDependencies,
+    ManagedProjectFolders.ManagedProjectFolders,
+    ThreadLaunchService.ThreadLaunchService,
+    ThreadManagementService.ThreadManagementService,
+    ServerConfig.ServerConfig,
+    DocumentText.DocumentText,
+    FileSystem.FileSystem,
+  ],
+})
+  .annotate(Tool.Title, "Open a bot thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
 const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
   ...shared,
   description:
-    "Start a thread managed by a bot in one of its assigned projects. `modelSelection` defaults to the bot's preferred model; omit `workspaceStrategy` for the project root.",
+    "Start a new thread managed by a bot (`botId` or `handle`). Defaults project and model from the bot; omit `workspaceStrategy` for the project root.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    ...BotThreadsLaunchInput.fields,
+    botId: Schema.optional(BotId),
+    handle: Schema.optional(TrimmedNonEmptyString),
+    projectId: Schema.optional(ProjectId),
+    title: Schema.optional(TrimmedNonEmptyString),
+    message: Schema.String,
+    modelSelection: Schema.optional(ModelSelection),
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   }),
   success: Schema.Struct({
@@ -173,6 +217,7 @@ const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
   dependencies: [
     ...shared.dependencies,
     ...modelDependencies,
+    ManagedProjectFolders.ManagedProjectFolders,
     ThreadLaunchService.ThreadLaunchService,
     ThreadManagementService.ThreadManagementService,
     ServerConfig.ServerConfig,
@@ -183,8 +228,7 @@ const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
   .annotate(Tool.Title, "Spawn a bot thread")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+  .annotate(Tool.OpenWorld, true);
 
 const botThread = Schema.Struct({
   threadId: ThreadId,
@@ -192,6 +236,7 @@ const botThread = Schema.Struct({
   title: TrimmedNonEmptyString,
   status: OrchestrationV2ShellThreadStatus,
   updatedAt: IsoDateTime,
+  isMainThread: Schema.Boolean,
   pendingApprovalsCount: NonNegativeInt,
   pendingQuestionsCount: NonNegativeInt,
   link: Schema.optional(Schema.String),
@@ -199,10 +244,12 @@ const botThread = Schema.Struct({
 const BotListThreadsTool = Tool.make("bot_list_threads", {
   ...shared,
   description:
-    "List threads managed by a bot, with thread status and pending approval/question counts from its inbox.",
+    "List threads managed by a bot (`botId` or `handle`), with status and pending inbox counts.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    ...BotThreadsListInput.fields,
+    botId: Schema.optional(BotId),
+    handle: Schema.optional(TrimmedNonEmptyString),
+    includeArchived: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({ threads: Schema.Array(botThread) }),
   dependencies: [...shared.dependencies, ProjectionStore.ProjectionStoreV2],
@@ -210,8 +257,7 @@ const BotListThreadsTool = Tool.make("bot_list_threads", {
   .annotate(Tool.Title, "List bot threads")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+  .annotate(Tool.Destructive, false);
 
 const BotHandoffTool = Tool.make("bot_handoff", {
   ...shared,
@@ -371,6 +417,7 @@ export const BotsToolkit = Toolkit.make(
   BotUpdateTool,
   BotHatchSetupTool,
   BotListTool,
+  BotOpenTool,
   BotSpawnThreadTool,
   BotListThreadsTool,
   BotHandoffTool,

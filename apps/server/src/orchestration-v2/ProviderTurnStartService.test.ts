@@ -2562,6 +2562,9 @@ effectIt.effect("adds bot persona memory and connected-app context to the provid
     expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain(
       "Use GitHub read-only.",
     );
+    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain(`id="${botId}"`);
+    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain("t3_thread_send");
+    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain("bot_handoff");
   }),
 );
 

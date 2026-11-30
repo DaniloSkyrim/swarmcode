@@ -140,3 +140,38 @@ it.effect(
     }).pipe(Effect.provide(dependencies));
   },
 );
+
+it.effect("guides regular threads to use bot_open even when the bot has no main thread yet", () => {
+  const botWithoutMain: BotRecord = { ...bot, mainThreadId: null };
+  const projectionLayer = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    getThreadShell: () =>
+      Effect.succeed({
+        projectId,
+        title: "Regular thread",
+        deletedAt: null,
+        managedByBotId: undefined,
+      } as never),
+  });
+  const dependencies = Layer.mergeAll(
+    projectionLayer,
+    Layer.mock(BotService.BotService)({ list: () => Effect.succeed([botWithoutMain]) }),
+    Layer.mock(ProjectStore.ProjectStoreV2)({
+      getShell: () => Effect.succeedSome({ title: "R3 Code" } as never),
+    }),
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(environmentId),
+    }),
+  );
+  return Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const resolve = yield* makeMentionContextResolver(projections);
+    const botRef = formatComposerContextReference({
+      kind: BOT_MENTION_KIND,
+      contextId: toKindScopedComposerContextId(BOT_MENTION_KIND, botWithoutMain.id),
+      label: botWithoutMain.name,
+    });
+    const result = yield* resolve({ text: `Ping ${botRef}` }, threadId);
+    assert.include(result, 'call bot_open with handle="release"');
+    assert.notInclude(result, "ask the user to start");
+  }).pipe(Effect.provide(dependencies));
+});

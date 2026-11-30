@@ -56,11 +56,13 @@ export const makeBotTurnContext = Effect.gen(function* () {
         }).pipe(Effect.as(null)),
       ),
     );
-    if (memoryContext === null && connected === null) return [];
+    const fallbackIdentity = bot.rolePrompt.trim();
+    const body = memoryContext ?? (fallbackIdentity.length === 0 ? null : fallbackIdentity);
     const text = [
-      `<bot_persona name=${quoteJsonString(bot.name)} handle=${quoteJsonString(bot.handle)}>`,
-      `You are running as the bot ${bot.name} (@${bot.handle}). Stay in this persona unless the user explicitly changes it.`,
-      ...(memoryContext === null ? [] : [memoryContext]),
+      `<bot_persona id=${quoteJsonString(bot.id)} name=${quoteJsonString(bot.name)} handle=${quoteJsonString(bot.handle)} threadId=${quoteJsonString(thread.id)}>`,
+      `You are running as the bot ${bot.name} (@${bot.handle}, botId=${quoteJsonString(bot.id)}) in thread ${quoteJsonString(thread.id)}. Stay in this persona unless the user explicitly changes it.`,
+      "You can read other threads with t3_thread_read, reply or message threads with t3_thread_send / t3_thread_launch (within your runtime mode), and collaborate with other bots via bot_list and bot_handoff.",
+      ...(body === null ? [] : [body]),
       ...(connected === null ? [] : [connected.promptInstructions]),
       "</bot_persona>",
     ].join("\n\n");

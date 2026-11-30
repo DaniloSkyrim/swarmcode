@@ -46,6 +46,7 @@ import { HttpServer } from "effect/http";
 
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -698,6 +699,7 @@ function layerTest(input: {
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
+  readonly botStoreLayer?: Layer.Layer<BotStore.BotStore>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
 }) {
   const layerConfiguredEventSink =
@@ -799,6 +801,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
+          ...(input.botStoreLayer === undefined ? [] : [input.botStoreLayer]),
         ),
       ),
     ),
@@ -892,6 +895,7 @@ function runBrowserAccessScenario(input: {
   readonly settingsUnreadable?: boolean;
   readonly mcpServers?: ServerSettingsType["mcpServers"];
   readonly projectMcpServers?: McpServerProjectOverrides;
+  readonly botStoreLayer?: Layer.Layer<BotStore.BotStore>;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -942,6 +946,7 @@ function runBrowserAccessScenario(input: {
           idleTimeoutMs: 1_000,
           mcpConfigs,
           projectServiceLayer: layerProjectService,
+          ...(input.botStoreLayer === undefined ? {} : { botStoreLayer: input.botStoreLayer }),
           serverSettingsLayer: (input.settingsUnreadable === true
             ? unreadableSettings
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
@@ -6588,4 +6593,30 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
     });
     assert.isTrue(child?.capabilities?.has("device"));
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 grants bots capability when BotStore identifies a bot main thread",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-provider-session-manager-browser-access");
+      const botMain = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: false,
+        projectOverride: false,
+        botStoreLayer: Layer.mock(BotStore.BotStore)({
+          listBots: () => Effect.succeed([{ mainThreadId: threadId } as never]),
+        }),
+      });
+      assert.isTrue(botMain?.capabilities?.has("bots"));
+
+      const regular = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: false,
+        projectOverride: false,
+        botStoreLayer: Layer.mock(BotStore.BotStore)({
+          listBots: () =>
+            Effect.succeed([{ mainThreadId: ThreadId.make("thread-other-bot-main") } as never]),
+        }),
+      });
+      assert.isFalse(regular?.capabilities?.has("bots"));
+    }),
 );

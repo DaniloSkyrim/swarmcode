@@ -32,6 +32,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -116,6 +117,9 @@ const harness = (input?: {
   };
   readonly routines?: Map<ScheduledTaskId, ScheduledTaskUpsertInput>;
   readonly appCalls?: Array<string>;
+  readonly mainThreadUpdates?: Array<{ readonly id: BotId; readonly threadId: ThreadId | null }>;
+  readonly scratchProjectId?: ProjectId;
+  readonly extraShells?: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
 }) => {
   const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
   const factoryThread = input?.factoryThread;
@@ -157,6 +161,14 @@ const harness = (input?: {
           assert.equal(caller?.threadId, factoryThread?.id);
           assert.isTrue(update.archived);
           return { ...bots.find((record) => record.id === update.id)!, archivedAt: at };
+        }),
+      setMainThreadId: (update) =>
+        Effect.sync(() => {
+          input?.mainThreadUpdates?.push(update);
+          const index = bots.findIndex((record) => record.id === update.id);
+          const updated = { ...bots[index]!, mainThreadId: update.threadId };
+          bots[index] = updated;
+          return updated;
         }),
     }),
     Layer.mock(BotStore.BotStore)({
@@ -246,11 +258,12 @@ const harness = (input?: {
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: (id) =>
         Effect.succeed(
-          id === factoryThread?.id
-            ? factoryThread
-            : id === sourceThreadId || id === mainThreadId
-              ? shell(id)
-              : null,
+          input?.extraShells?.get(id) ??
+            (id === factoryThread?.id
+              ? factoryThread
+              : id === sourceThreadId || id === mainThreadId
+                ? shell(id)
+                : null),
         ),
       sendToThread: (send) => {
         input?.sent?.push(send);
@@ -274,6 +287,12 @@ const harness = (input?: {
     Layer.mock(ProjectService.ProjectService)({
       getById: (id) =>
         Effect.succeed(id === projectId ? Option.some({ id } as never) : Option.none()),
+    }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/tmp/t3-named-projects",
+      ensureScratchProject: Effect.succeed({
+        projectId: input?.scratchProjectId ?? ProjectId.make("project:scratch"),
+      }),
     }),
     Layer.mock(ScheduledTaskService.ScheduledTaskService)({
       list: () => Effect.succeed({ tasks: [...(input?.routines?.values() ?? [])] } as never),
@@ -535,6 +554,9 @@ it.effect("bot_list returns non-archived bot routing and model metadata", () =>
     assert.equal(result.bots.length, 2);
     assert.equal(result.bots[0]?.id, botId);
     assert.equal(result.bots[0]?.handle, "ada");
+    assert.equal(result.bots[0]?.mainThreadId, null);
+    assert.equal(result.bots[0]?.defaultRuntimeMode, "approval-required");
+    assert.equal(result.bots[1]?.mainThreadId, mainThreadId);
     assert.deepStrictEqual(result.bots[0]?.assignedProjectIds, [projectId]);
     assert.deepStrictEqual(result.bots[0]?.preferredModelSelection, modelSelection);
   }),
@@ -752,5 +774,166 @@ it.effect("bot_handoff sends to the target bot main thread and starts the handof
     assert.equal(sent.length, 1);
     assert.equal(sent[0]?.threadId, mainThreadId);
     assert.include(sent[0]?.text, "Finish the migration");
+  }),
+);
+
+it.effect("a regular thread can open a bot by handle, persist its main thread, and reuse it", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const sent: Array<ThreadManagement.ThreadManagementSendInput> = [];
+    const mainThreadUpdates: Array<{ readonly id: BotId; readonly threadId: ThreadId | null }> = [];
+    const userThreadId = ThreadId.make("thread:user-chat");
+    const extraShells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    const dependencies = harness({
+      factoryThread: { ...liveFactoryThread(), id: userThreadId, runtimeMode: "auto" },
+      bots: [{ ...bot(botId, "ada"), defaultRuntimeMode: "full-access" }],
+      launched,
+      sent,
+      mainThreadUpdates,
+      extraShells,
+    });
+
+    const opened = yield* callTool<{
+      botId: BotId;
+      handle: string;
+      threadId: ThreadId;
+      link: string;
+      created: boolean;
+      messageId?: MessageId;
+    }>(dependencies, "bot_open", {
+      handle: "@Ada",
+      message: "Check the release status",
+    });
+
+    assert.equal(opened.botId, botId);
+    assert.equal(opened.handle, "ada");
+    assert.isTrue(opened.created);
+    assert.isDefined(opened.messageId);
+    assert.include(opened.link, "t3-thread://");
+    assert.equal(launched.length, 1);
+    assert.equal(launched[0]?.managedByBotId, botId);
+    assert.equal(launched[0]?.runtimeMode, "auto");
+    assert.equal(launched[0]?.initialMessage?.senderThreadId, userThreadId);
+    assert.equal(launched[0]?.initialMessage?.text, "Check the release status");
+    assert.deepStrictEqual(mainThreadUpdates, [{ id: botId, threadId: opened.threadId }]);
+
+    extraShells.set(opened.threadId, {
+      ...shell(opened.threadId),
+      runtimeMode: "auto",
+      managedByBotId: botId,
+    });
+
+    const reused = yield* callTool<typeof opened>(dependencies, "bot_open", {
+      handle: "ada",
+      message: "Any update?",
+    });
+    assert.isFalse(reused.created);
+    assert.equal(reused.threadId, opened.threadId);
+    assert.isDefined(reused.messageId);
+    assert.equal(launched.length, 1);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.threadId, opened.threadId);
+    assert.equal(sent[0]?.senderThreadId, userThreadId);
+    assert.equal(sent[0]?.text, "Any update?");
+
+    const inspected = yield* callTool<typeof opened>(dependencies, "bot_open", { botId });
+    assert.isFalse(inspected.created);
+    assert.equal(inspected.threadId, opened.threadId);
+    assert.isUndefined(inspected.messageId);
+    assert.equal(sent.length, 1);
+  }),
+);
+
+it.effect("bot_open enforces mode limits and keeps bot threads using bot_handoff", () =>
+  Effect.gen(function* () {
+    const sent: Array<ThreadManagement.ThreadManagementSendInput> = [];
+    const userThreadId = ThreadId.make("thread:narrow-user");
+    const narrowDeps = harness({
+      factoryThread: {
+        ...liveFactoryThread(),
+        id: userThreadId,
+        runtimeMode: "approval-required",
+      },
+      sent,
+    });
+    const escalated = yield* callTool<{ code?: string }>(narrowDeps, "bot_open", {
+      botId: targetBotId,
+      message: "Run a shell command",
+    });
+    assert.equal(escalated.code, "runtime_mode_escalation_denied");
+    assert.equal(sent.length, 0);
+
+    const botCallerDeps = harness({
+      factoryThread: { ...liveFactoryThread(botId), id: ThreadId.make("thread:ada-run") },
+      sent,
+    });
+    const crossBot = yield* callTool<{ code?: string; message?: string }>(
+      botCallerDeps,
+      "bot_open",
+      {
+        handle: "worker",
+        message: "Take over",
+      },
+    );
+    assert.equal(crossBot.code, "capability_denied");
+    assert.include(crossBot.message!, "bot_handoff");
+  }),
+);
+
+it.effect("bot_spawn_thread and bot_list_threads accept handle and default projectId", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const scratchProjectId = ProjectId.make("project:scratch-bot");
+    const dependencies = harness({
+      bots: [{ ...bot(botId, "ada", mainThreadId), assignedProjectIds: [] }],
+      shells: [
+        { ...shell(mainThreadId), managedByBotId: botId },
+        { ...shell(ThreadId.make("thread:task")), managedByBotId: botId },
+      ],
+      launched,
+      scratchProjectId,
+    });
+
+    const spawned = yield* callTool<{ threadId: ThreadId; projectId: ProjectId }>(
+      dependencies,
+      "bot_spawn_thread",
+      {
+        handle: "@ada",
+        message: "Investigate the failure",
+      },
+    );
+    assert.equal(spawned.projectId, scratchProjectId);
+    assert.equal(launched[0]?.managedByBotId, botId);
+
+    const listed = yield* callTool<{
+      threads: ReadonlyArray<{ threadId: ThreadId; isMainThread: boolean }>;
+    }>(dependencies, "bot_list_threads", { handle: "ada" });
+    assert.equal(listed.threads.length, 2);
+    assert.isTrue(listed.threads.some((t) => t.threadId === mainThreadId && t.isMainThread));
+    assert.isTrue(
+      listed.threads.some((t) => t.threadId === ThreadId.make("thread:task") && !t.isMainThread),
+    );
+  }),
+);
+
+it.effect("bot_handoff refuses runtime mode escalation on an existing target main thread", () =>
+  Effect.gen(function* () {
+    const sent: Array<ThreadManagement.ThreadManagementSendInput> = [];
+    const dependencies = harness({
+      factoryThread: {
+        ...liveFactoryThread(botId),
+        id: sourceThreadId,
+        runtimeMode: "approval-required",
+      },
+      sent,
+    });
+    const refused = yield* callTool<{ code?: string }>(dependencies, "bot_handoff", {
+      fromBotId: botId,
+      toBotId: targetBotId,
+      sourceThreadId,
+      prompt: "Run privileged task",
+    });
+    assert.equal(refused.code, "runtime_mode_escalation_denied");
+    assert.equal(sent.length, 0);
   }),
 );

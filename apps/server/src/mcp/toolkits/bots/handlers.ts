@@ -1,4 +1,11 @@
-import { type BotRecord, MessageId, OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
+import {
+  type BotRecord,
+  MessageId,
+  OrchestratorMcpFailure,
+  type ProjectId,
+  type RuntimeMode,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -10,10 +17,17 @@ import * as BotStore from "../../../bots/BotStore.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
-import { resolveRuntimeMode } from "../../delegatedTaskModes.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import { runtimeModeRank } from "../../delegatedTaskModes.ts";
+import { assertSameLink, fencingLinkOrigin } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { newCommandId, unavailable } from "../../threadAccess.ts";
+import {
+  assertTargetWithinLimits,
+  loadCaller,
+  newCommandId,
+  unavailable,
+} from "../../threadAccess.ts";
 import { BotsToolkit } from "./tools.ts";
 import * as BotApps from "./apps.ts";
 import * as BotFactory from "./factory.ts";
@@ -73,6 +87,60 @@ const requireActiveBot = Effect.fn("mcp.bots.requireActiveBot")(function* (botId
   return bot;
 });
 
+const resolveBotByTarget = Effect.fn("mcp.bots.resolveBotByTarget")(function* (input: {
+  readonly botId?: BotRecord["id"] | undefined;
+  readonly handle?: string | undefined;
+}) {
+  if ((input.botId !== undefined) === (input.handle !== undefined)) {
+    return yield* invalid("Exactly one of botId or handle is required.");
+  }
+  if (input.botId !== undefined) return yield* requireBot(input.botId);
+  const bots = yield* BotService.BotService;
+  const normalized = input.handle!.replace(/^@/, "").toLowerCase();
+  const records = yield* bots
+    .list({ includeArchived: true })
+    .pipe(Effect.mapError(botServiceFailure));
+  const match =
+    records.find((bot) => bot.archivedAt === null && bot.handle === normalized) ??
+    records.find((bot) => bot.handle === normalized);
+  if (match === undefined) return yield* invalid(`No bot with handle @${normalized} was found.`);
+  return match;
+});
+
+const resolveActiveBotByTarget = Effect.fn("mcp.bots.resolveActiveBotByTarget")(function* (input: {
+  readonly botId?: BotRecord["id"] | undefined;
+  readonly handle?: string | undefined;
+}) {
+  const bot = yield* resolveBotByTarget(input);
+  if (bot.archivedAt !== null) return yield* invalid("An archived bot cannot start new work.");
+  return bot;
+});
+
+const clampRuntimeMode = (callerMode: RuntimeMode, preferred: RuntimeMode | null): RuntimeMode =>
+  preferred !== null && runtimeModeRank(preferred) <= runtimeModeRank(callerMode)
+    ? preferred
+    : callerMode;
+
+const resolveBotProject = Effect.fn("mcp.bots.resolveBotProject")(function* (
+  bot: BotRecord,
+  requestedProjectId: ProjectId | undefined,
+  callerProjectId: ProjectId | undefined,
+) {
+  if (requestedProjectId !== undefined) {
+    if (bot.assignedProjectIds.length > 0 && !bot.assignedProjectIds.includes(requestedProjectId)) {
+      return yield* invalid(`Project ${requestedProjectId} is not assigned to bot @${bot.handle}.`);
+    }
+    return requestedProjectId;
+  }
+  if (bot.assignedProjectIds[0] !== undefined) return bot.assignedProjectIds[0];
+  if (callerProjectId !== undefined) return callerProjectId;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const scratch = yield* folders.ensureScratchProject.pipe(
+    Effect.mapError((error) => invalid(error.message)),
+  );
+  return scratch.projectId;
+});
+
 /**
  * A bot's thread acts only as that bot: it can't write another bot's memory or playbooks, start
  * its threads, or hand off in its name. A user's thread or outside client acts for the user.
@@ -128,6 +196,9 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
           name: bot.name,
           handle: bot.handle,
           ...(bot.title === undefined ? {} : { title: bot.title }),
+          ...(bot.description === undefined ? {} : { description: bot.description }),
+          mainThreadId: bot.mainThreadId,
+          defaultRuntimeMode: bot.defaultRuntimeMode,
           assignedProjectIds: bot.assignedProjectIds,
           browserProfileId: bot.browserProfileId,
           preferredModelSelection: bot.preferredModelSelection,
@@ -139,38 +210,152 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
     }),
   ),
 
-  bot_spawn_thread: McpToolAccess.startsThreads(
+  bot_open: McpToolAccess.startsThreads(
     (_input) => ({}),
     (input, { runtimeMode, interactionMode, linkOrigin }) =>
       Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const bot = yield* requireActingAs(input.botId, "start threads");
-        if (
-          bot.assignedProjectIds.length > 0 &&
-          !bot.assignedProjectIds.includes(input.projectId)
-        ) {
-          return yield* invalid(
-            `Project ${input.projectId} is not assigned to bot @${bot.handle}.`,
+        const caller = yield* loadCaller();
+        const target = yield* resolveActiveBotByTarget(input);
+        const bot = yield* requireActingAs(target.id, "open a thread");
+        const liveMain =
+          bot.mainThreadId === null
+            ? null
+            : yield* caller.threads
+                .getThreadShell(bot.mainThreadId)
+                .pipe(Effect.mapError(unavailable));
+        const mainShell =
+          liveMain !== null && liveMain.deletedAt === null && liveMain.archivedAt === null
+            ? liveMain
+            : null;
+        if (mainShell !== null) {
+          const link = McpInvocationContext.threadLinkFor(
+            caller.scope,
+            mainShell.id,
+            mainShell.title,
           );
+          if (input.message === undefined) {
+            return {
+              botId: bot.id,
+              handle: bot.handle,
+              threadId: mainShell.id,
+              link,
+              created: false,
+            };
+          }
+          if (mainShell.id !== caller.scope.thread?.threadId) {
+            yield* assertTargetWithinLimits(caller.limits, mainShell);
+            yield* assertSameLink(caller, mainShell);
+          }
+          const commandId = yield* newCommandId();
+          const messageId = MessageId.make(commandId);
+          yield* ThreadMessageIntake.sendToThread({
+            projectId: mainShell.projectId,
+            commandId,
+            threadId: mainShell.id,
+            messageId,
+            ...(caller.scope.thread === undefined
+              ? {}
+              : { senderThreadId: caller.scope.thread.threadId }),
+            text: input.message,
+            attachments: [],
+            mode: "queue",
+            createdBy: "agent",
+            creationSource: "mcp",
+          }).pipe(Effect.mapError(launchFailure));
+          return {
+            botId: bot.id,
+            handle: bot.handle,
+            threadId: mainShell.id,
+            link,
+            created: false,
+            messageId,
+          };
         }
+        const projectId = yield* resolveBotProject(bot, input.projectId, caller.caller?.projectId);
         const modelSelection =
-          input.modelSelection ?? (yield* BotFactory.botModel(bot, input.projectId));
+          input.modelSelection ??
+          (yield* BotFactory.botModel(bot, projectId, caller.caller?.modelSelection));
         if (modelSelection === null) {
           return yield* invalid(
             `No model is configured for @${bot.handle} and no provider is ready. Pass modelSelection.`,
           );
         }
-        const startedRuntimeMode =
-          bot.defaultRuntimeMode === null
-            ? runtimeMode
-            : yield* resolveRuntimeMode(runtimeMode, bot.defaultRuntimeMode);
+        const commandId = yield* newCommandId();
+        const threadId = ThreadId.make(commandId);
+        const messageId = input.message === undefined ? undefined : MessageId.make(commandId);
+        const result = yield* ThreadMessageIntake.launchThread({
+          commandId,
+          threadId,
+          projectId,
+          title: `${bot.name} main`,
+          titleRenamed: true,
+          modelSelection,
+          runtimeMode: clampRuntimeMode(runtimeMode, bot.defaultRuntimeMode),
+          interactionMode,
+          managedByBotId: bot.id,
+          workspaceStrategy: { type: "root" },
+          ...(input.message === undefined || messageId === undefined
+            ? {}
+            : {
+                initialMessage: {
+                  messageId,
+                  ...(caller.scope.thread === undefined
+                    ? {}
+                    : { senderThreadId: caller.scope.thread.threadId }),
+                  text: input.message,
+                  attachments: [],
+                },
+              }),
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(linkOrigin === undefined ? {} : { linkOrigin }),
+        }).pipe(Effect.mapError(launchFailure));
+        if (fencingLinkOrigin(caller) === undefined) {
+          const bots = yield* BotService.BotService;
+          yield* bots
+            .setMainThreadId({ id: bot.id, threadId: result.threadId })
+            .pipe(Effect.mapError(unavailable));
+        }
+        return {
+          botId: bot.id,
+          handle: bot.handle,
+          threadId: result.threadId,
+          link: McpInvocationContext.threadLinkFor(
+            caller.scope,
+            result.threadId,
+            result.projection.thread.title,
+          ),
+          created: true,
+          ...(messageId === undefined ? {} : { messageId }),
+        };
+      }),
+    "stamped",
+  ),
+
+  bot_spawn_thread: McpToolAccess.startsThreads(
+    (_input) => ({}),
+    (input, { runtimeMode, interactionMode, linkOrigin }) =>
+      Effect.gen(function* () {
+        const caller = yield* loadCaller();
+        const target = yield* resolveActiveBotByTarget(input);
+        const bot = yield* requireActingAs(target.id, "start threads");
+        const projectId = yield* resolveBotProject(bot, input.projectId, caller.caller?.projectId);
+        const modelSelection =
+          input.modelSelection ??
+          (yield* BotFactory.botModel(bot, projectId, caller.caller?.modelSelection));
+        if (modelSelection === null) {
+          return yield* invalid(
+            `No model is configured for @${bot.handle} and no provider is ready. Pass modelSelection.`,
+          );
+        }
+        const startedRuntimeMode = clampRuntimeMode(runtimeMode, bot.defaultRuntimeMode);
         const commandId = yield* newCommandId();
         const threadId = ThreadId.make(commandId);
         const messageId = MessageId.make(commandId);
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
-          projectId: input.projectId,
+          projectId,
           title: botTitle(input.title, input.message),
           ...(input.title === undefined ? {} : { titleRenamed: true }),
           modelSelection,
@@ -180,7 +365,9 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
           workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
           initialMessage: {
             messageId,
-            ...(scope.thread === undefined ? {} : { senderThreadId: scope.thread.threadId }),
+            ...(caller.scope.thread === undefined
+              ? {}
+              : { senderThreadId: caller.scope.thread.threadId }),
             text: input.message,
             attachments: [],
           },
@@ -191,7 +378,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         return {
           threadId: result.threadId,
           link: McpInvocationContext.threadLinkFor(
-            scope,
+            caller.scope,
             result.threadId,
             result.projection.thread.title,
           ),
@@ -205,7 +392,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   bot_list_threads: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
-      const bot = yield* requireBot(input.botId);
+      const bot = yield* resolveBotByTarget(input);
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const store = yield* BotStore.BotStore;
       const decodeShells = yield* projections
@@ -213,7 +400,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         .pipe(Effect.mapError(unavailable));
       const shells = yield* decodeShells.pipe(Effect.mapError(unavailable));
       const inbox = yield* store
-        .listInboxItems({ botId: input.botId, status: "pending" })
+        .listInboxItems({ botId: bot.id, status: "pending" })
         .pipe(Effect.mapError(unavailable));
       const counts = new Map<string, { approvals: number; questions: number }>();
       for (const item of inbox) {
@@ -225,7 +412,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
       const threads = [...shells.threads, ...shells.archivedThreads]
         .filter(
           (shell) =>
-            (shell.managedByBotId === input.botId ||
+            (shell.managedByBotId === bot.id ||
               (shell.managedByBotId === undefined && shell.id === bot.mainThreadId)) &&
             (input.includeArchived === true || shell.archivedAt === null),
         )
@@ -241,6 +428,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             title: shell.title,
             status: shell.status,
             updatedAt: DateTime.formatIso(shell.updatedAt),
+            isMainThread: shell.id === bot.mainThreadId,
             pendingApprovalsCount: count.approvals,
             pendingQuestionsCount: count.questions,
             link: McpInvocationContext.threadLinkFor(scope, shell.id, shell.title),
@@ -257,7 +445,8 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         if ((input.toBotId !== undefined) === (input.toHandle !== undefined)) {
           return yield* invalid("Exactly one of toBotId or toHandle is required.");
         }
-        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const caller = yield* loadCaller();
+        const scope = caller.scope;
         const fromBot = yield* requireActingAs(input.fromBotId, "hand off work");
         const handoffs = yield* BotHandoffService.BotHandoffService;
         const bots = yield* BotService.BotService;
@@ -306,6 +495,10 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
           liveMain !== null && liveMain.deletedAt === null && liveMain.archivedAt === null
             ? liveMain
             : null;
+        if (mainShell !== null && mainShell.id !== caller.scope.thread?.threadId) {
+          yield* assertTargetWithinLimits(caller.limits, mainShell);
+          yield* assertSameLink(caller, mainShell);
+        }
         const targetThreadId = mainShell?.id ?? ThreadId.make(commandId);
         // Recorded before delivery, with the message it sends, so a fast reply is never missed.
         const started = yield* handoffs
@@ -334,10 +527,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             projectId,
             sourceShell.modelSelection,
           ))!;
-          const startedRuntimeMode =
-            targetBot.defaultRuntimeMode === null
-              ? runtimeMode
-              : yield* resolveRuntimeMode(runtimeMode, targetBot.defaultRuntimeMode);
+          const startedRuntimeMode = clampRuntimeMode(runtimeMode, targetBot.defaultRuntimeMode);
           yield* ThreadMessageIntake.launchThread({
             commandId,
             threadId: targetThreadId,
