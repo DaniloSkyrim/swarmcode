@@ -23,6 +23,7 @@ import type * as Tool from "effect/ai/Tool";
 
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
+import * as McpClientInput from "../mcp/McpClientInput.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -164,6 +165,29 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /**
+   * The person behind this call, for a tool there that may ask them (`McpClientInput.AsksPerson`).
+   * What it asks is asked here, naming the environment it comes from.
+   */
+  const personHere = Effect.fn("PeerForwarding.personHere")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const link = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    const label = Option.match(link, {
+      onNone: () => environmentId,
+      onSome: (found) => found.label,
+    });
+    return {
+      available: yield* McpClientInput.canAsk,
+      ask: ({ key, message, state }) =>
+        McpClientInput.askApproval({ key, state, message: `On ${label}: ${message}` }).pipe(
+          Effect.map((answer) =>
+            answer === "accepted" ? "accept" : answer === "asked" ? "pending" : "decline",
+          ),
+        ),
+    } satisfies PeerMcpClient.PeerAskPerson;
+  });
+
   /** Tool and contract schemas are plain data: they encode and decode without services. */
   const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
     scope: Scope,
@@ -172,6 +196,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
+    asksPerson = false,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -204,6 +229,7 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(asksPerson ? { askPerson: yield* personHere(environmentId) } : {}),
       success: success as Schema.Decoder<A>,
     });
   });
@@ -267,7 +293,15 @@ const make = Effect.gen(function* () {
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        Context.get(tool.annotations, McpClientInput.AsksPerson),
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,

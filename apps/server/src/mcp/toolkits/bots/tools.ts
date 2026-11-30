@@ -27,7 +27,9 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -48,7 +50,19 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+/**
+ * `McpSchema.EnabledWhen` for factory tools: threads act as themselves, and a linked
+ * environment acts for the thread that called there. Other outside clients have no thread.
+ */
+const hiddenFromOutsideClientsButLinks = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  return scope === undefined || scope.thread !== undefined || scope.client?.linked === true;
+};
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -108,7 +122,10 @@ const BotCreateTool = Tool.make("bot_create", {
   ...shared,
   description:
     "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. Optional firstTask starts its first job in a thread it manages. The factory cannot grant itself access or install templates.",
-  parameters: BotFactoryCreateInput,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotFactoryCreateInput.fields,
+  }),
   success: Schema.Struct({
     ...factoryResult.fields,
     mainThreadId: ThreadId,
@@ -125,20 +142,24 @@ const BotCreateTool = Tool.make("bot_create", {
   .annotate(Tool.Title, "Create an R3 bot")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpClientInput.AsksPerson, true)
+  .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClientsButLinks);
 
 const BotUpdateTool = Tool.make("bot_update", {
   ...shared,
   description:
     "Update an R3 bot by id. Omitted fields keep their values. archived=true archives it, archived=false restores it. Read bot_design_guide for permissions and field meanings.",
-  parameters: BotFactoryUpdateInput,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotFactoryUpdateInput.fields,
+  }),
   success: factoryResult,
   dependencies: [...factoryDependencies, ProjectService.ProjectService],
 })
   .annotate(Tool.Title, "Update an R3 bot")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClientsButLinks);
 
 const BotDesignGuideTool = Tool.make("bot_design_guide", {
   ...shared,

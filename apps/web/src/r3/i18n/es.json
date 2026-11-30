@@ -317,5 +317,6 @@
   "66accad0c5e8ac8c": "Mover a bot",
   "086ae167541c3496": "Asignar a un bot",
   "15751a8b427533d2": "Se ejecuta en: {mode}",
-  "ba74ff98a0c870fd": "Los hilos y rutinas nuevos que inicia este bot usan este modo. Las rutinas existentes conservan el suyo."
+  "ba74ff98a0c870fd": "Los hilos y rutinas nuevos que inicia este bot usan este modo. Las rutinas existentes conservan el suyo.",
+  "dd8f2e8000738922": "Cambiar acceso"
 }

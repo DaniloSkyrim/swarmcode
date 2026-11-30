@@ -15,6 +15,7 @@ import {
   type BotSummary,
   type BotUpdateInput,
   BotId as BotIdSchema,
+  linkOriginIsFenced,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -37,6 +38,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "./BotFactoryPolicy.ts";
+import { createdOverLink } from "./BotLinkAccess.ts";
 import { hatchRetiredPromptHashes, hatchRoutines, hatchTemplate } from "./BotHatch.ts";
 
 export class BotServiceError extends Schema.TaggedError<
@@ -340,6 +342,7 @@ const make = Effect.gen(function* () {
                 : { kind: "bot" as const, botId: creator.id, handle: creator.handle }),
               threadId: caller.threadId,
               threadTitle: caller.threadTitle,
+              ...(caller.linkOrigin === undefined ? {} : { linkOrigin: caller.linkOrigin }),
               createdAt: at,
             };
       const bot: BotRecord = {
@@ -406,6 +409,15 @@ const make = Effect.gen(function* () {
       if (existing === null) return yield* new BotNotFoundError({ botId: input.id });
       if (caller !== undefined) {
         const creator = yield* requireFactoryCreator(caller);
+        if (
+          caller.linkOrigin !== undefined &&
+          linkOriginIsFenced(caller.linkOrigin) &&
+          !createdOverLink(existing, caller.linkOrigin)
+        ) {
+          return yield* new BotOperationError({
+            message: `${caller.linkOrigin.label} links here below full access, so it can update only bots it created. Link it again with Full access to update @${existing.handle}.`,
+          });
+        }
         if (input.canCreateBots !== undefined || input.mainThreadId !== undefined) {
           return yield* new BotOperationError({
             message: "Only the Bots UI can change the factory grant or main thread.",

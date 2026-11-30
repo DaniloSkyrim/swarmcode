@@ -15,6 +15,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { OrchestrationV2LinkOrigin } from "./orchestrationV2.ts";
 import {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
@@ -56,6 +57,8 @@ export const BotProvenance = Schema.Union([
     kind: Schema.Literal("thread"),
     threadId: ThreadId,
     threadTitle: Schema.String,
+    /** Set when a linked environment's thread created it; `threadId` is that environment's. */
+    linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     createdAt: IsoDateTime,
   }),
   Schema.Struct({

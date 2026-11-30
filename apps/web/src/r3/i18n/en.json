@@ -317,5 +317,6 @@
   "66accad0c5e8ac8c": "Move to bot",
   "086ae167541c3496": "Assign to bot",
   "15751a8b427533d2": "Runs in: {mode}",
-  "ba74ff98a0c870fd": "New threads and routines this bot starts use this mode. Existing routines keep their own."
+  "ba74ff98a0c870fd": "New threads and routines this bot starts use this mode. Existing routines keep their own.",
+  "dd8f2e8000738922": "Change access"
 }

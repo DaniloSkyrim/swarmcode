@@ -276,6 +276,54 @@ it.effect(
     ),
 );
 
+it.effect(
+  "records the link a bot was created through, and a limited link updates only its own",
+  () =>
+    withService(
+      Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        const laptop = {
+          sessionId: "session:laptop",
+          label: "T3 Code · Laptop",
+          access: "auto" as const,
+        };
+        const linkCaller: BotFactoryCaller = {
+          ...factoryCaller,
+          threadId: threadId("laptop-designer"),
+          threadTitle: "Design a bot on the laptop",
+          linkOrigin: laptop,
+        };
+        const linked = yield* bots.create({ name: "Remote scout" }, { caller: linkCaller });
+        assert.deepStrictEqual(linked.provenance, {
+          kind: "thread",
+          threadId: linkCaller.threadId,
+          threadTitle: linkCaller.threadTitle,
+          linkOrigin: laptop,
+          createdAt: linked.createdAt,
+        });
+        const local = yield* bots.create({ name: "Local scout" }, { caller: factoryCaller });
+
+        const renamed = yield* bots.update({ id: linked.id, title: "Renamed" }, linkCaller);
+        assert.equal(renamed.title, "Renamed");
+        assert.include(
+          (yield* Effect.flip(bots.update({ id: local.id, title: "Taken" }, linkCaller))).message,
+          "only bots it created",
+        );
+        const otherLink = { ...linkCaller, linkOrigin: { ...laptop, sessionId: "session:desk" } };
+        assert.include(
+          (yield* Effect.flip(bots.update({ id: linked.id, title: "Taken" }, otherLink))).message,
+          "only bots it created",
+        );
+        // A full-access link acts for the user, as a thread here does.
+        const trusted = {
+          ...linkCaller,
+          linkOrigin: { ...laptop, access: "full-access" as const },
+        };
+        assert.equal((yield* bots.update({ id: local.id, title: "Mine" }, trusted)).title, "Mine");
+      }),
+    ),
+);
+
 it.effect("checks projects, apps, profiles, and runtime modes on create and update", () =>
   withService(
     Effect.gen(function* () {

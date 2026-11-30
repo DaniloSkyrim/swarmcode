@@ -317,5 +317,6 @@
   "66accad0c5e8ac8c": "Mover para bot",
   "086ae167541c3496": "Atribuir a um bot",
   "15751a8b427533d2": "Executa em: {mode}",
-  "ba74ff98a0c870fd": "Novos threads e rotinas que este bot inicia usam este modo. Rotinas existentes mantêm o próprio modo."
+  "ba74ff98a0c870fd": "Novos threads e rotinas que este bot inicia usam este modo. Rotinas existentes mantêm o próprio modo.",
+  "dd8f2e8000738922": "Alterar acesso"
 }
