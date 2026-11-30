@@ -65,13 +65,20 @@ export const callingBot = Effect.fn("mcp.bots.callingBot")(function* () {
   return botId === undefined ? undefined : { botId, bot };
 });
 
+const isAllowedRegularThread = (thread: OrchestrationV2ThreadShell) =>
+  thread.lineage?.relationshipToParent !== "subagent" &&
+  thread.lineage?.workflowStep !== true &&
+  thread.lineage?.swarmMember !== true &&
+  thread.delegatedFrom == null &&
+  thread.workflowRun == null;
+
 const isAllowedCaller = (
   thread: OrchestrationV2ThreadShell,
   botId: BotId | undefined,
   bot: BotRecord | null,
 ) =>
   botId === undefined
-    ? thread.createdBy === "user"
+    ? isAllowedRegularThread(thread)
     : bot !== null && bot.archivedAt === null && bot.canCreateBots === true;
 
 const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
@@ -85,7 +92,7 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
   if (!isAllowedCaller(thread, botId, bot)) {
     return yield* denied(
       botId === undefined
-        ? "Use a user-created thread or a bot with the Can create bots grant."
+        ? "Use a regular thread or a bot with the Can create bots grant."
         : "This bot needs the Can create bots grant in the Bots UI.",
     );
   }
@@ -105,6 +112,9 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
     return yield* denied(
       "This scheduled run can propose bot changes. Apply them from an interactive thread.",
     );
+  }
+  if (trigger.linkedSender !== undefined) {
+    return yield* denied("Linked messages cannot use the bot factory.");
   }
   if (trigger.senderThreadId !== undefined && trigger.senderThreadId !== thread.id) {
     const sender = yield* context.threads

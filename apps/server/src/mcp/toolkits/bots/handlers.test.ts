@@ -114,6 +114,10 @@ const harness = (input?: {
   readonly factoryTrigger?: {
     readonly senderThreadId?: ThreadId;
     readonly scheduledTaskId?: ScheduledTaskId;
+    readonly linkedSender?: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+    };
   };
   readonly routines?: Map<ScheduledTaskId, ScheduledTaskUpsertInput>;
   readonly appCalls?: Array<string>;
@@ -492,6 +496,129 @@ it.effect("blocks an ungranted bot from creating bots through another thread", (
     });
     assert.equal(failure.code, "capability_denied");
     assert.include(failure.message, "sending thread cannot use");
+  }),
+);
+
+it.effect("allows an MCP-launched top-level thread to create and update bots", () =>
+  Effect.gen(function* () {
+    const launchedId = ThreadId.make("mcp:launch:39c61957");
+    const dependencies = harness({
+      factoryThread: {
+        ...liveFactoryThread(),
+        id: launchedId,
+        createdBy: "agent",
+        creationSource: "mcp",
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: launchedId,
+        },
+        delegatedFrom: undefined,
+        workflowRun: undefined,
+      },
+    });
+    const created = yield* callTool<{ id: BotId; handle: string; link: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    ).pipe(approving("accept"));
+    assert.equal(created.handle, "scout");
+    const archived = yield* callTool<typeof created>(dependencies, "bot_update", {
+      id: created.id,
+      archived: true,
+    });
+    assert.deepStrictEqual(archived, created);
+  }),
+);
+
+it.effect("blocks delegated, subagent, workflow, swarm, and linked-sender factory calls", () =>
+  Effect.gen(function* () {
+    const base = liveFactoryThread();
+    const cases: ReadonlyArray<{
+      readonly thread: OrchestrationV2ThreadShell;
+      readonly trigger?: {
+        readonly linkedSender?: {
+          readonly environmentId: EnvironmentId;
+          readonly threadId: ThreadId;
+        };
+      };
+      readonly expectedMessage: string;
+    }> = [
+      {
+        thread: {
+          ...base,
+          id: ThreadId.make("thread:subagent"),
+          createdBy: "agent",
+          lineage: {
+            parentThreadId: mainThreadId,
+            relationshipToParent: "subagent",
+            rootThreadId: mainThreadId,
+          },
+        },
+        expectedMessage: "Use a regular thread or a bot with the Can create bots grant.",
+      },
+      {
+        thread: {
+          ...base,
+          id: ThreadId.make("thread:delegated"),
+          createdBy: "agent",
+          delegatedFrom: { parentThreadId: mainThreadId, taskId: "task:1" } as never,
+        },
+        expectedMessage: "Use a regular thread or a bot with the Can create bots grant.",
+      },
+      {
+        thread: {
+          ...base,
+          id: ThreadId.make("thread:workflow"),
+          createdBy: "agent",
+          lineage: {
+            parentThreadId: mainThreadId,
+            relationshipToParent: null,
+            rootThreadId: mainThreadId,
+            workflowStep: true,
+          },
+        },
+        expectedMessage: "Use a regular thread or a bot with the Can create bots grant.",
+      },
+      {
+        thread: {
+          ...base,
+          id: ThreadId.make("thread:swarm"),
+          createdBy: "agent",
+          lineage: {
+            parentThreadId: mainThreadId,
+            relationshipToParent: null,
+            rootThreadId: mainThreadId,
+            swarmMember: true,
+          },
+        },
+        expectedMessage: "Use a regular thread or a bot with the Can create bots grant.",
+      },
+      {
+        thread: { ...base, id: ThreadId.make("thread:linked-trigger") },
+        trigger: {
+          linkedSender: {
+            environmentId: EnvironmentId.make("environment:remote"),
+            threadId: ThreadId.make("thread:remote"),
+          },
+        },
+        expectedMessage: "Linked messages cannot use the bot factory.",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const dependencies = harness({
+        factoryThread: testCase.thread,
+        ...(testCase.trigger === undefined ? {} : { factoryTrigger: testCase.trigger }),
+      });
+      const failure = yield* callTool<{ code: string; message: string }>(
+        dependencies,
+        "bot_create",
+        scoutDesign,
+      ).pipe(approving("accept"));
+      assert.equal(failure.code, "capability_denied");
+      assert.include(failure.message, testCase.expectedMessage);
+    }
   }),
 );
 
