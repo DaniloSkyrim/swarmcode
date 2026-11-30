@@ -152,7 +152,9 @@ it("adds Assign to bot to a thread's context menu and handles it there", async (
   await userEvent.click(page.getByRole("button", { name: "result:" }));
   await expect.element(page.getByRole("button", { name: "result:null" })).toBeVisible();
   expect(menus).toEqual([["Rename", "Assign to bot"]]);
-  expect(fixture.moves).toEqual([{ threadId: "thread:user", toBotId: "bot:worker" }]);
+  expect(fixture.moves).toEqual([
+    { environmentId: "environment:a", threadId: "thread:user", toBotId: "bot:worker" },
+  ]);
 });
 
 it("passes the menu's own choices through", async () => {
