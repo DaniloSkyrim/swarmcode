@@ -22,6 +22,7 @@ import {
   MessageCircleQuestionIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -38,6 +39,9 @@ import { useSidebar } from "../ui/sidebar";
 import type { SidebarBotsState } from "./SidebarBotsSection";
 
 const CollapsedBotIdsSchema = Schema.Array(Schema.String);
+// Paged like the settled shelf in the regular list, so hundreds of chats never render at once.
+const OTHER_THREADS_INITIAL_COUNT = 10;
+const OTHER_THREADS_PAGE_COUNT = 25;
 
 type SidebarBotOwnershipBot = Pick<BotWithLiveState, "id" | "mainThreadId">;
 type SidebarBotTreeBot = Pick<BotWithLiveState, "id" | "mainThreadId" | "archivedAt">;
@@ -112,6 +116,16 @@ export function groupSidebarBotThreads<T extends SidebarBotTreeThread>(
         (left, right) => botTreeThreadActivityMs(right) - botTreeThreadActivityMs(left),
       ),
     }));
+}
+
+/** Bot mode's last group: non-archived threads that no bot owns, newest first. */
+export function sidebarBotModeOtherThreads<T extends SidebarBotTreeThread>(
+  bots: readonly SidebarBotOwnershipBot[],
+  threads: readonly T[],
+): T[] {
+  return filterOutBotOwnedSidebarThreads(threads, bots)
+    .filter((thread) => thread.archivedAt === null)
+    .toSorted((left, right) => botTreeThreadActivityMs(right) - botTreeThreadActivityMs(left));
 }
 
 function BotTreeThreadStatusIndicator({ thread }: { readonly thread: EnvironmentThreadShell }) {
@@ -244,6 +258,119 @@ function SidebarBotTreeThreadRow({
   );
 }
 
+function SidebarBotTreeThreadList({
+  threads,
+  activeThreadKey,
+  projectByKey,
+  projectDisplayNameByKey,
+  onOpenThread,
+}: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly activeThreadKey: string | null;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
+  readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+}) {
+  return (
+    <ul className="flex flex-col gap-px py-0.5">
+      {threads.map((thread) => {
+        const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        const projectKey = `${thread.environmentId}:${thread.projectId}`;
+        return (
+          <li key={threadKey}>
+            <SidebarBotTreeThreadRow
+              thread={thread}
+              active={activeThreadKey === threadKey}
+              project={projectByKey.get(projectKey) ?? null}
+              projectDisplayName={projectDisplayNameByKey.get(projectKey) ?? null}
+              onOpenThread={onOpenThread}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function SidebarBotTreeOtherGroup({
+  threads,
+  activeThreadKey,
+  projectByKey,
+  projectDisplayNameByKey,
+  onOpenThread,
+}: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly activeThreadKey: string | null;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
+  readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+}) {
+  const gt = useGT();
+  const [collapsed, setCollapsed] = useLocalStorage(
+    "r3code:sidebar-bot-mode-other-collapsed",
+    false,
+    Schema.Boolean,
+  );
+  const [visibleCount, setVisibleCount] = useState(OTHER_THREADS_INITIAL_COUNT);
+  const visibleThreads = (() => {
+    const visible = threads.slice(0, visibleCount);
+    // The open thread stays reachable even when it sits past the shown page.
+    const activeThread = threads.find(
+      (thread) =>
+        activeThreadKey === scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    return activeThread === undefined || visible.includes(activeThread)
+      ? visible
+      : [...visible, activeThread];
+  })();
+  const hiddenCount = threads.length - visibleThreads.length;
+  return (
+    <li className="list-none" data-testid="sidebar-bot-mode-other-group">
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((current) => !current)}
+        className="flex h-8 w-full cursor-pointer items-center gap-0.5 rounded-md pr-2 text-left text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="flex size-6 shrink-0 items-center justify-center">
+          <ChevronDownIcon
+            aria-hidden
+            className={cn("size-3.5 transition-transform", collapsed && "-rotate-90")}
+          />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium">
+          <T>Other threads</T>
+        </span>
+        <span className="shrink-0 text-3xs tabular-nums">{threads.length}</span>
+      </button>
+      {collapsed ? null : (
+        <div className="ml-6 border-l border-sidebar-border/70 pl-2">
+          <SidebarBotTreeThreadList
+            threads={visibleThreads}
+            activeThreadKey={activeThreadKey}
+            projectByKey={projectByKey}
+            projectDisplayNameByKey={projectDisplayNameByKey}
+            onOpenThread={onOpenThread}
+          />
+          {hiddenCount > 0 ? (
+            <button
+              type="button"
+              data-testid="sidebar-bot-mode-other-more"
+              onClick={() => setVisibleCount((current) => current + OTHER_THREADS_PAGE_COUNT)}
+              className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+              {gt("{count, plural, one {Show {count} more} other {Show {count} more}}", {
+                count: Math.min(hiddenCount, OTHER_THREADS_PAGE_COUNT),
+              })}
+            </button>
+          ) : null}
+        </div>
+      )}
+    </li>
+  );
+}
+
 function SidebarBotTreeGroup({
   bot,
   threads,
@@ -334,25 +461,13 @@ function SidebarBotTreeGroup({
               <T>No threads yet</T>
             </p>
           ) : (
-            <ul className="flex flex-col gap-px py-0.5">
-              {threads.map((thread) => {
-                const projectKey = `${thread.environmentId}:${thread.projectId}`;
-                return (
-                  <li key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}>
-                    <SidebarBotTreeThreadRow
-                      thread={thread}
-                      active={
-                        activeThreadKey ===
-                        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-                      }
-                      project={projectByKey.get(projectKey) ?? null}
-                      projectDisplayName={projectDisplayNameByKey.get(projectKey) ?? null}
-                      onOpenThread={onOpenThread}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
+            <SidebarBotTreeThreadList
+              threads={threads}
+              activeThreadKey={activeThreadKey}
+              projectByKey={projectByKey}
+              projectDisplayNameByKey={projectDisplayNameByKey}
+              onOpenThread={onOpenThread}
+            />
           )}
         </div>
       ) : null}
@@ -386,6 +501,7 @@ export function SidebarBotModeTree({
   );
   if (!state.treeShown) return null;
   const groups = groupSidebarBotThreads(bots, threads);
+  const otherThreads = sidebarBotModeOtherThreads(bots, threads);
   const toggleBotExpanded = (botId: BotId) => {
     setCollapsedBotIds((current) =>
       current.includes(botId) ? current.filter((id) => id !== botId) : [...current, botId],
@@ -408,7 +524,8 @@ export function SidebarBotModeTree({
         <p className="px-3 py-2 text-xs text-sidebar-muted-foreground">
           <T>No bots yet</T>
         </p>
-      ) : (
+      ) : null}
+      {groups.length === 0 && otherThreads.length === 0 ? null : (
         <ul className="flex flex-col gap-1">
           {groups.map(({ bot, threads: botThreads }) => {
             const fullBot = bots.find((candidate) => candidate.id === bot.id);
@@ -428,6 +545,15 @@ export function SidebarBotModeTree({
               />
             );
           })}
+          {otherThreads.length > 0 ? (
+            <SidebarBotTreeOtherGroup
+              threads={otherThreads}
+              activeThreadKey={activeThreadKey}
+              projectByKey={projectByKey}
+              projectDisplayNameByKey={projectDisplayNameByKey}
+              onOpenThread={onOpenThread}
+            />
+          ) : null}
         </ul>
       )}
     </section>

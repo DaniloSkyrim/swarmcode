@@ -25,6 +25,7 @@ import { SidebarBotEditor } from "./SidebarBotEditor";
 import {
   filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
+  sidebarBotModeOtherThreads,
   useOpenBotWorkspace,
   useSelectedSidebarBotId,
 } from "./SidebarBotModeTree";
@@ -47,7 +48,10 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
   const botMode = supported && botModeStored;
   const treeShown = botMode && !input.searching;
   const treeThreads = treeShown
-    ? groupSidebarBotThreads(bots, input.listedThreads).flatMap((group) => group.threads)
+    ? [
+        ...groupSidebarBotThreads(bots, input.listedThreads).flatMap((group) => group.threads),
+        ...sidebarBotModeOtherThreads(bots, input.listedThreads),
+      ]
     : [];
   const treeThreadKey = (thread: T) =>
     scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
