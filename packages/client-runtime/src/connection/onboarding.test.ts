@@ -398,7 +398,7 @@ describe("connection onboarding", () => {
       const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
       expect(entry?.enabled).toBe(true);
       expect(entry?.unsupportedReason).toBeUndefined();
-      expect(entry?.target.label).toBe("Old label");
+      expect(entry?.target.label).toBe("Remote development box");
       expect(settlements).toEqual([true]);
     }).pipe(
       Effect.provide(
