@@ -308,5 +308,10 @@
   "ae4ee49c01c45edf": "Bot",
   "8fdfa9d05f077a5e": "Bot, {name}",
   "32ef652de613dbd4": "Browser profile",
-  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment."
+  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
+  "61ca6bea72000f9b": "{bot}(으)로 이동함",
+  "73d9e876321196c0": "스레드를 이동할 수 없습니다",
+  "0c361770fe512f2c": "스레드 작업",
+  "66accad0c5e8ac8c": "봇으로 이동",
+  "086ae167541c3496": "봇에 할당"
 }

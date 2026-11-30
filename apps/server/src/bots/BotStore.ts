@@ -5,6 +5,7 @@ import {
   type BotId,
   type BotInboxItem,
   type BotInboxItemId,
+  type BotInboxItemKind,
   type BotInboxItemStatus,
   type BotGlobalSettings,
   type BotRecord,
@@ -13,6 +14,7 @@ import {
   BotGlobalSettings as BotGlobalSettingsSchema,
   BotHandoff as BotHandoffSchema,
   BotInboxItem as BotInboxItemSchema,
+  BotInboxItemId as BotInboxItemIdSchema,
   BotRecord as BotRecordSchema,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -165,6 +167,14 @@ export class BotStore extends Context.Service<
       id: BotInboxItemId,
       status: BotInboxItemStatus,
     ) => Effect.Effect<BotInboxItem | null, BotStoreError>;
+    /**
+     * Moves a thread's owner items (approvals, questions, runs, PRs) to the bot that now manages
+     * it, so they keep matching later events. Returns how many items moved.
+     */
+    readonly reassignThreadInboxItems: (input: {
+      readonly threadId: ThreadId;
+      readonly botId: BotId;
+    }) => Effect.Effect<number, BotStoreError>;
     /** Like `updateInboxItemStatus`, reporting whether the row's status actually changed. */
     readonly updateInboxItemStatusWithChange: (
       id: BotInboxItemId,
@@ -220,6 +230,15 @@ const BotInboxItemJson = Schema.fromJsonString(BotInboxItemSchema);
 const BotHandoffJson = Schema.fromJsonString(BotHandoffSchema);
 const encodeBot = Schema.encodeEffect(BotRecordJson);
 const encodeInboxItem = Schema.encodeEffect(BotInboxItemJson);
+
+/** Items keyed to whoever manages the thread; handoff and mention items belong to other bots. */
+const THREAD_OWNER_INBOX_KINDS: ReadonlyArray<BotInboxItemKind> = [
+  "permission_approval",
+  "user_question",
+  "pr_update",
+  "run_completed",
+  "run_failed",
+];
 const encodeHandoff = Schema.encodeEffect(BotHandoffJson);
 const decodeBot = Schema.decodeUnknownEffect(BotRecordJson);
 const decodeInboxItem = Schema.decodeUnknownEffect(BotInboxItemJson);
@@ -374,6 +393,36 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       .pipe(Effect.mapError(storeError("bot_inbox_items.updateStatus")));
   });
 
+  const reassignThreadInboxItems = Effect.fnUntraced(function* (input: {
+    readonly threadId: ThreadId;
+    readonly botId: BotId;
+  }) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<BotInboxItemRow>`
+            SELECT * FROM bot_inbox_items
+            WHERE thread_id = ${input.threadId} AND bot_id != ${input.botId}
+              AND ${sql.in("kind", THREAD_OWNER_INBOX_KINDS)}
+          `;
+          for (const row of rows) {
+            const current = yield* decodeInboxItem(row.payload_json);
+            const moved: BotInboxItem = {
+              ...current,
+              id: BotInboxItemIdSchema.make(
+                current.id.replace(`:${current.botId}:`, `:${input.botId}:`),
+              ),
+              botId: input.botId,
+            };
+            yield* sql`DELETE FROM bot_inbox_items WHERE id = ${current.id}`;
+            yield* insertInboxRow(moved, yield* encodeInboxItem(moved));
+          }
+          return rows.length;
+        }),
+      )
+      .pipe(Effect.mapError(storeError("bot_inbox_items.reassignThread")));
+  });
+
   return BotStore.of({
     createBot: Effect.fn("BotStore.createBot")(function* (
       bot: BotRecord,
@@ -499,6 +548,10 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       const result = yield* upsertInboxItemInternal(item);
       return result.changed ? result.item : null;
     }),
+
+    reassignThreadInboxItems: Effect.fn("BotStore.reassignThreadInboxItems")(
+      reassignThreadInboxItems,
+    ),
 
     getInboxItem: Effect.fn("BotStore.getInboxItem")(function* (id) {
       const rows = yield* sql<BotInboxItemRow>`

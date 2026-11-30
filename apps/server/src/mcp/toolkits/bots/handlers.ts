@@ -7,6 +7,7 @@ import { botDesignGuide } from "../../../bots/BotDesignGuide.ts";
 import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
+import { moveThreadToBot } from "../../../bots/BotThreadMove.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
@@ -368,6 +369,34 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         };
       }),
     "stamped",
+  ),
+
+  bot_transfer_thread: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const shell = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.mapError(unavailable));
+      // A bot moves only threads it manages, and adopts an unowned thread only for itself.
+      const caller = yield* BotFactory.callingBot();
+      const owner = shell?.managedByBotId;
+      if (
+        caller !== undefined &&
+        caller.botId !== owner &&
+        !(owner === undefined && caller.botId === input.toBotId)
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "A bot's thread can only move threads its own bot manages, or adopt a thread no bot manages for itself.",
+        });
+      }
+      return yield* moveThreadToBot({ ...input, commandId: yield* newCommandId() }).pipe(
+        Effect.mapError((error) =>
+          error._tag === "BotThreadMoveRefusedError" ? invalid(error.message) : unavailable(),
+        ),
+      );
+    }),
   ),
 
   bot_memory_read: McpToolAccess.reads((input) =>

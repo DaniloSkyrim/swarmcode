@@ -42,6 +42,8 @@ import {
   BotThreadsLaunchResult,
   BotThreadsListInput,
   BotThreadsListResult,
+  BotThreadsMoveInput,
+  BotThreadsMoveResult,
   BotUpdateInput,
   BotWorkflowStartInput,
   BotWorkflowStartResult,
@@ -65,6 +67,7 @@ export const BOT_WS_METHODS = {
   botsInboxDismiss: "bots.inbox.dismiss",
   botsThreadsList: "bots.threads.list",
   botsThreadsLaunch: "bots.threads.launch",
+  botsThreadsMove: "bots.threads.move",
   botsMemoryList: "bots.memory.list",
   botsMemoryRead: "bots.memory.read",
   botsMemoryWrite: "bots.memory.write",
@@ -153,6 +156,12 @@ const WsBotsThreadsListRpc = Rpc.make(BOT_WS_METHODS.botsThreadsList, {
 const WsBotsThreadsLaunchRpc = Rpc.make(BOT_WS_METHODS.botsThreadsLaunch, {
   payload: BotThreadsLaunchInput,
   success: BotThreadsLaunchResult,
+  error: BotRpcError,
+});
+
+const WsBotsThreadsMoveRpc = Rpc.make(BOT_WS_METHODS.botsThreadsMove, {
+  payload: BotThreadsMoveInput,
+  success: BotThreadsMoveResult,
   error: BotRpcError,
 });
 
@@ -253,6 +262,7 @@ export const BOT_RPCS = [
   WsBotsInboxDismissRpc,
   WsBotsThreadsListRpc,
   WsBotsThreadsLaunchRpc,
+  WsBotsThreadsMoveRpc,
   WsBotsMemoryListRpc,
   WsBotsMemoryReadRpc,
   WsBotsMemoryWriteRpc,

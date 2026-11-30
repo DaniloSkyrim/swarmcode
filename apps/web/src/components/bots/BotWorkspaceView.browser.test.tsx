@@ -175,6 +175,7 @@ vi.mock("~/state/bots", () => {
     useDismissBotInbox: command,
     useEnsureBotMainThread: command,
     useLaunchBotThread: command,
+    useMoveBotThread: command,
     useRespondToBotInbox: command,
     useRunBotScheduledTaskNow: command,
     useSaveBotPlaybook: command,

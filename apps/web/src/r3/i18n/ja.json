@@ -308,5 +308,10 @@
   "ae4ee49c01c45edf": "Bot",
   "8fdfa9d05f077a5e": "Bot, {name}",
   "32ef652de613dbd4": "Browser profile",
-  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment."
+  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
+  "61ca6bea72000f9b": "{bot} に移動しました",
+  "73d9e876321196c0": "スレッドを移動できませんでした",
+  "0c361770fe512f2c": "スレッドの操作",
+  "66accad0c5e8ac8c": "ボットに移動",
+  "086ae167541c3496": "ボットに割り当て"
 }

@@ -13,6 +13,8 @@ import {
   BotPlaybookSaveInput,
   BotThreadsLaunchInput,
   BotThreadsListInput,
+  BotThreadsMoveInput,
+  BotThreadsMoveResult,
   ModelSelection,
   NonNegativeInt,
   OrchestrationV2ShellThreadStatus,
@@ -250,6 +252,23 @@ const BotHandoffTool = Tool.make("bot_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
 
+const BotTransferThreadTool = Tool.make("bot_transfer_thread", {
+  ...shared,
+  description:
+    "Hand an existing thread to a bot: move it from the bot that manages it, or assign a thread no bot manages. It then shows under that bot, and that bot's inbox gets its approvals and questions. A running turn keeps running; only the managing bot changes. A bot's thread can move only threads its bot manages, or adopt an unmanaged thread for itself. A bot's main thread stays with it. To give another bot a new task instead, use bot_handoff.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotThreadsMoveInput.fields,
+  }),
+  success: BotThreadsMoveResult,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
+})
+  .annotate(Tool.Title, "Move or assign a thread to a bot")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
 const BotMemoryReadTool = Tool.make("bot_memory_read", {
   ...shared,
   description:
@@ -374,6 +393,7 @@ export const BotsToolkit = Toolkit.make(
   BotSpawnThreadTool,
   BotListThreadsTool,
   BotHandoffTool,
+  BotTransferThreadTool,
   BotMemoryReadTool,
   BotMemoryWriteTool,
   BotPlaybookListTool,

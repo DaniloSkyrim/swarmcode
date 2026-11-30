@@ -22,6 +22,8 @@ import {
   type BotSettingsResult,
   type BotSettingsUpdateInput,
   type BotThreadsLaunchInput,
+  type BotThreadsMoveInput,
+  type BotThreadsMoveResult,
   type BotThreadsListInput,
   type BotUpdateInput,
   type BotWorkflowStartInput,
@@ -230,6 +232,11 @@ export function useDismissBotInbox() {
 }
 export function useLaunchBotThread() {
   return useBotCommand<BotThreadsLaunchInput, unknown, unknown>(botEnvironment.launchThread);
+}
+export function useMoveBotThread() {
+  return useBotCommand<BotThreadsMoveInput, BotThreadsMoveResult, unknown>(
+    botEnvironment.moveThread,
+  );
 }
 export function useCreateBotHandoff() {
   return useBotCommand<BotHandoffCreateInput, BotHandoffMutationResult, unknown>(

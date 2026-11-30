@@ -5,6 +5,7 @@ import {
   BOT_MENTION_KIND,
   type BotRecord,
   BotId,
+  BotInboxItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2DomainEvent,
@@ -441,6 +442,92 @@ it.effect(
       }),
     ),
 );
+
+it.effect("moves a thread's approvals to the bot that now manages it", () => {
+  let owner = botId;
+  return withRouter(
+    {
+      threads: [thread()],
+      turnItems: [approvalTurnItem],
+      runtimeRequests: [runtimeRequest("pending")],
+      findThread: (id) => Effect.succeed(id === threadId ? thread(threadId, owner) : null),
+    },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot(bot(botId, "manager"));
+      yield* store.createBot(bot(otherBotId, "worker"));
+      yield* router.handle(event("runtime-request.updated", runtimeRequest("pending")));
+      const handoffItem = {
+        ...(yield* store.listInboxItems({ botId }))[0]!,
+        id: BotInboxItemId.make(`bot-inbox:handoff-completion:handoff:one`),
+        kind: "handoff" as const,
+        runtimeRequestId: null,
+      };
+      yield* store.upsertInboxItem(handoffItem);
+
+      owner = otherBotId;
+      yield* router.handle({
+        id: "event:moved",
+        type: "thread.metadata-updated",
+        threadId,
+        payload: thread(threadId, otherBotId),
+        occurredAt,
+      } as unknown as OrchestrationV2DomainEvent);
+
+      const left = yield* store.listInboxItems({ botId });
+      assert.deepStrictEqual(
+        left.map((item) => item.kind),
+        ["handoff"],
+      );
+      const moved = yield* store.listInboxItems({ botId: otherBotId });
+      assert.equal(moved.length, 1);
+      assert.equal(moved[0]?.kind, "permission_approval");
+      assert.equal(moved[0]?.status, "pending");
+      assert.equal(moved[0]?.id, `bot-inbox:runtime:${otherBotId}:request:one`);
+
+      yield* router.reconcileNow();
+      assert.equal((yield* store.listInboxItems({ botId: otherBotId })).length, 1);
+
+      yield* router.handle(event("runtime-request.updated", runtimeRequest("resolved")));
+      const settled = yield* store.listInboxItems({ botId: otherBotId });
+      assert.equal(settled[0]?.status, "resolved");
+    }),
+  );
+});
+
+it.effect("files a waiting approval for the bot that adopts a thread no bot managed", () => {
+  let owner: BotId | null = null;
+  return withRouter(
+    {
+      threads: [thread(threadId, null)],
+      turnItems: [approvalTurnItem],
+      runtimeRequests: [runtimeRequest("pending")],
+      findThread: (id) => Effect.succeed(id === threadId ? thread(threadId, owner) : null),
+    },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot(bot(otherBotId, "worker"));
+      yield* router.handle(event("runtime-request.updated", runtimeRequest("pending")));
+      assert.lengthOf(yield* store.listInboxItems({ botId: otherBotId }), 0);
+
+      owner = otherBotId;
+      yield* router.handle({
+        id: "event:adopted",
+        type: "thread.metadata-updated",
+        threadId,
+        payload: thread(threadId, otherBotId),
+        occurredAt,
+      } as unknown as OrchestrationV2DomainEvent);
+
+      const filed = yield* store.listInboxItems({ botId: otherBotId });
+      assert.equal(filed.length, 1);
+      assert.equal(filed[0]?.kind, "permission_approval");
+      assert.equal(filed[0]?.status, "pending");
+    }),
+  );
+});
 
 it.effect("answers actionable inbox items through the canonical orchestrator command", () => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];

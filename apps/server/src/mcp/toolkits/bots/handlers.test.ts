@@ -13,6 +13,7 @@ import {
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   ThreadId,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
   DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts";
@@ -49,6 +50,7 @@ const targetBotId = BotId.make("bot:worker");
 const projectId = ProjectId.make("project:one");
 const sourceThreadId = ThreadId.make("thread:source");
 const mainThreadId = ThreadId.make("thread:main");
+const unownedThreadId = ThreadId.make("thread:unowned");
 const runId = RunId.make("run:factory");
 const messageId = MessageId.make("message:factory");
 const modelSelection: ModelSelection = {
@@ -116,6 +118,7 @@ const harness = (input?: {
   };
   readonly routines?: Map<ScheduledTaskId, ScheduledTaskUpsertInput>;
   readonly appCalls?: Array<string>;
+  readonly dispatched?: Array<OrchestrationV2ServerCommand>;
 }) => {
   const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
   const factoryThread = input?.factoryThread;
@@ -160,6 +163,8 @@ const harness = (input?: {
         }),
     }),
     Layer.mock(BotStore.BotStore)({
+      getBot: (id) => Effect.succeed(bots.find((record) => record.id === id) ?? null),
+      listBots: () => Effect.succeed(bots),
       listInboxItems: () => Effect.succeed((input?.inbox ?? []) as never),
       claimHatchCheckupOffer: () =>
         Effect.sync(() => {
@@ -250,11 +255,17 @@ const harness = (input?: {
             ? factoryThread
             : id === sourceThreadId || id === mainThreadId
               ? shell(id)
-              : null,
+              : id === unownedThreadId
+                ? { ...shell(id), managedByBotId: undefined }
+                : null,
         ),
       sendToThread: (send) => {
         input?.sent?.push(send);
         return Effect.succeed({ delivery: "started", message: { attachments: [] } } as never);
+      },
+      dispatch: (command) => {
+        input?.dispatched?.push(command);
+        return Effect.succeed({ commandId: command.commandId, storedEvents: [] } as never);
       },
     }),
     Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -752,5 +763,48 @@ it.effect("bot_handoff sends to the target bot main thread and starts the handof
     assert.equal(sent.length, 1);
     assert.equal(sent[0]?.threadId, mainThreadId);
     assert.include(sent[0]?.text, "Finish the migration");
+  }),
+);
+
+it.effect("bot_transfer_thread moves a thread for the user or the bot that manages it", () =>
+  Effect.gen(function* () {
+    const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    const move = { threadId: sourceThreadId, toBotId: targetBotId };
+    const denied = yield* callTool<{ code?: string }>(
+      harness({ factoryThread: liveFactoryThread(targetBotId), dispatched }),
+      "bot_transfer_thread",
+      move,
+    );
+    assert.equal(denied.code, "capability_denied");
+    assert.lengthOf(dispatched, 0);
+
+    const moved = yield* callTool<{ threadId: string; fromBotId: string; toBotId: string }>(
+      harness({ dispatched }),
+      "bot_transfer_thread",
+      move,
+    );
+    assert.deepEqual(moved, { threadId: sourceThreadId, fromBotId: botId, toBotId: targetBotId });
+    assert.equal(dispatched[0]?.type, "thread.bot-manager.set");
+  }),
+);
+
+it.effect("bot_transfer_thread lets a bot adopt an unmanaged thread only for itself", () =>
+  Effect.gen(function* () {
+    const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    const worker = harness({ factoryThread: liveFactoryThread(targetBotId), dispatched });
+    const denied = yield* callTool<{ code?: string }>(worker, "bot_transfer_thread", {
+      threadId: unownedThreadId,
+      toBotId: botId,
+    });
+    assert.equal(denied.code, "capability_denied");
+    assert.lengthOf(dispatched, 0);
+
+    const adopted = yield* callTool<{
+      threadId: string;
+      fromBotId: string | null;
+      toBotId: string;
+    }>(worker, "bot_transfer_thread", { threadId: unownedThreadId, toBotId: targetBotId });
+    assert.deepEqual(adopted, { threadId: unownedThreadId, fromBotId: null, toBotId: targetBotId });
+    assert.equal(dispatched[0]?.type, "thread.bot-manager.set");
   }),
 );
