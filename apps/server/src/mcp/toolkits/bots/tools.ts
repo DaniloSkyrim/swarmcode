@@ -39,6 +39,7 @@ import * as BotStore from "../../../bots/BotStore.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -104,10 +105,20 @@ const factoryResult = Schema.Struct({ id: BotId, handle: BotHandle, link: Schema
 const BotCreateTool = Tool.make("bot_create", {
   ...shared,
   description:
-    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. The factory cannot grant itself access or install templates.",
+    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. Optional firstTask starts its first job in a thread it manages. The factory cannot grant itself access or install templates.",
   parameters: BotFactoryCreateInput,
-  success: factoryResult,
-  dependencies: [...factoryDependencies, ...modelDependencies, ScheduledTasks.ScheduledTaskService],
+  success: Schema.Struct({
+    ...factoryResult.fields,
+    mainThreadId: ThreadId,
+    threadId: Schema.optional(ThreadId),
+  }),
+  dependencies: [
+    ...factoryDependencies,
+    ...modelDependencies,
+    ScheduledTasks.ScheduledTaskService,
+    ThreadLaunchService.ThreadLaunchService,
+    ManagedProjectFolders.ManagedProjectFolders,
+  ],
 })
   .annotate(Tool.Title, "Create an R3 bot")
   .annotate(Tool.Strict, true)

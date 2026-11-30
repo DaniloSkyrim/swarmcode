@@ -9,6 +9,7 @@ import { Clock3, Play, Plus, Trash2, Webhook } from "lucide-react";
 import { useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import { BOT_RUNTIME_MODE_LABELS } from "./botRuntimeModes";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -276,6 +277,11 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                     <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{task.prompt}</p>
                     <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span>{botScheduleLabel(task.schedule, locale, messages)}</span>
+                      <span>
+                        {gt("Runs in: {mode}", {
+                          mode: messages(BOT_RUNTIME_MODE_LABELS[task.runtimeMode]),
+                        })}
+                      </span>
                       {task.nextRunAt ? (
                         <span>
                           {gt("Next: {time}", { time: formatDateTime(task.nextRunAt, locale) })}

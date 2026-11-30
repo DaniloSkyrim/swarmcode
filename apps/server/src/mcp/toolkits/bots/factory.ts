@@ -1,5 +1,6 @@
 import {
   BotFactoryCreateInput,
+  ThreadId,
   type BotFactoryRoutine,
   type BotFactoryUpdateInput,
   type BotId,
@@ -10,6 +11,7 @@ import {
   type ProjectId,
   ScheduledTaskId,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
@@ -21,13 +23,16 @@ import * as BotService from "../../../bots/BotService.ts";
 import { resolveBotDefaultModelSelection } from "../../../bots/BotModelSelection.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import { makeBotThreadLauncher } from "../../../bots/BotThreadLauncher.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
-import { loadCaller, unavailable } from "../../threadAccess.ts";
+import { loadCaller, newCommandId, unavailable } from "../../threadAccess.ts";
 
 const BOT_CREATE_APPROVAL = "bot-create";
 
@@ -230,6 +235,13 @@ const createApprovalMessage = (
           .join("; ")}, in ${input.defaultRuntimeMode ?? "approval-required"} mode`
       : "Schedule: none",
   );
+  if (input.firstTask !== undefined) {
+    const { message, title, projectId } = input.firstTask;
+    lines.push(
+      `First task${title === undefined ? "" : ` (${title})`} · Project: ${projectId ?? input.assignedProjectIds?.[0] ?? "bot scratch project"} · Runs in: ${input.defaultRuntimeMode ?? "approval-required"}`,
+      message,
+    );
+  }
   return lines.join("\n");
 };
 
@@ -252,6 +264,7 @@ const factoryRoutineId = (botId: BotId, slug: string) =>
 export const create = Effect.fn("mcp.bots.create")(function* ({
   playbooks = [],
   routines = [],
+  firstTask,
   ...input
 }: BotFactoryCreateInput) {
   const {
@@ -283,9 +296,24 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
     });
   }
 
+  if (firstTask?.projectId !== undefined) {
+    const projects = yield* ProjectService.ProjectService;
+    const project = yield* projects.getById(firstTask.projectId).pipe(Effect.mapError(unavailable));
+    const assigned = input.assignedProjectIds ?? [];
+    if (
+      Option.isNone(project) ||
+      (assigned.length > 0 && !assigned.includes(firstTask.projectId))
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The first task needs an existing project within the bot's project grants.",
+      });
+    }
+  }
+
   // Creating a bot is the user's decision whatever the thread's runtime mode.
   // The answer covers this exact design: a changed design is asked about again.
-  const state = yield* encodeCreateInput({ ...input, playbooks, routines }).pipe(
+  const state = yield* encodeCreateInput({ ...input, playbooks, routines, firstTask }).pipe(
     Effect.map((json) => `${json.length}:${Hash.string(json)}`),
     Effect.mapError(unavailable),
   );
@@ -296,7 +324,7 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       : yield* McpClientInput.askApproval({
           key: BOT_CREATE_APPROVAL,
           state,
-          message: createApprovalMessage({ ...input, routines }, playbooks),
+          message: createApprovalMessage({ ...input, routines, firstTask }, playbooks),
         });
   if (answer !== "accepted") return yield* approvalDenied(answer);
 
@@ -304,7 +332,45 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
   const bot = yield* bots
     .create(input, { caller, playbooks })
     .pipe(Effect.mapError(factoryFailure));
-  if (routines.length === 0 || projectId === undefined) return result(bot);
+  const launcher = makeBotThreadLauncher({
+    bots,
+    managedFolders: yield* ManagedProjectFolders.ManagedProjectFolders,
+    projectService: yield* ProjectService.ProjectService,
+    providerRegistry: yield* ProviderRegistry.ProviderRegistry,
+    serverSettings: yield* ServerSettings.ServerSettingsService,
+    threadLaunch: yield* ThreadLaunchService.ThreadLaunchService,
+    newCommandId: newCommandId().pipe(
+      Effect.provideService(SecureRandom.SecureRandom, yield* SecureRandom.SecureRandom),
+    ),
+  });
+  const createdBotFailure = (operation: string) => (error: { readonly message: string }) =>
+    new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `Created @${bot.handle} (${result(bot).link}), but could not ${operation}: ${error.message}`,
+    });
+  const mainThreadId = yield* launcher
+    .createMainThread(bot, callerModel)
+    .pipe(Effect.mapError(createdBotFailure("create its main thread")));
+  const created = { ...result(bot), mainThreadId };
+  const startFirstTask = Effect.gen(function* () {
+    if (firstTask === undefined) return created;
+    const commandId = yield* newCommandId();
+    const threadId = yield* launcher
+      .launchBotThread({
+        ...firstTask,
+        bot,
+        // Like routines, agent-started work stays supervised unless the bot says otherwise.
+        runtimeMode: bot.defaultRuntimeMode ?? "approval-required",
+        commandId,
+        threadId: ThreadId.make(commandId),
+        senderThreadId: caller.threadId,
+        fallbackModel: callerModel,
+        createdBy: "agent",
+      })
+      .pipe(Effect.mapError(createdBotFailure("start its first task")));
+    return { ...created, threadId };
+  });
+  if (routines.length === 0 || projectId === undefined) return yield* startFirstTask;
 
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
   const modelSelection = (yield* botModel(bot, projectId, callerModel))!;
@@ -341,7 +407,7 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
     },
     { discard: true },
   );
-  return result(bot);
+  return yield* startFirstTask;
 });
 
 export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryUpdateInput) {

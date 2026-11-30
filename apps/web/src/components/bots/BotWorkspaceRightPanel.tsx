@@ -9,7 +9,6 @@ import type {
   BrowserProfile,
   PreviewAutomationWorkflowStep,
   ProjectId,
-  RuntimeMode,
   ScheduledTask,
   ScheduledTaskUpsertSchedule,
   ThreadId,
@@ -168,7 +167,6 @@ export interface BotWorkspaceRightPanelProps {
   readonly onToggleProject?: (projectId: ProjectId, assigned: boolean) => BotWorkspaceActionResult;
   /** The model and effort picker for the bot's own model. */
   readonly preferredModelPicker?: ReactNode | undefined;
-  readonly onUpdateRuntimeMode?: (mode: RuntimeMode | null) => BotWorkspaceActionResult;
   readonly onAddSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onRemoveSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onSetConnectedAppGranted?: (appId: string, granted: boolean) => BotWorkspaceActionResult;
@@ -245,7 +243,6 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
     onRemoveSkill: props.onRemoveSkill,
     onSetConnectedAppGranted: props.onSetConnectedAppGranted,
     onToggleProject: props.onToggleProject,
-    onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     preferredModelPicker: props.preferredModelPicker,
     projects: props.projects,
   };

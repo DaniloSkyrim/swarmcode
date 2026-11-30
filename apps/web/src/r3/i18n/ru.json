@@ -40,8 +40,6 @@
   "7fd75d26da73fc51": "code-review",
   "146afff96c55608a": "Grant {name} to this bot",
   "9e6f1e048849cf92": "No projects are available on this machine.",
-  "9cdc0e6026da6308": "Workspace default",
-  "7b9a4bcc1421f93e": "Runtime mode",
   "4ebad3a0708124a9": "Skills",
   "ca0d1499b1d9b061": "No skills assigned.",
   "8ec0442c1c7acd4b": "Add skill",
@@ -214,7 +212,6 @@
   "220d1adedfae2620": "Stored in the server's secret store and never shown again.",
   "3a16e63273d7d383": "Projects",
   "67f2c4f829d97ce3": "Where this bot can work. With none chosen, it can work in any project.",
-  "1e91c3f30eddc5d9": "Model and runtime",
   "c3b839c6241d1acd": "Used for the work this bot starts.",
   "486de1aba91b486d": "Names for reference only. R3 Code does not load these skills for the bot; put anything it must follow in its role or a playbook.",
   "043fa143bd2f66c4": "Repo engineer",
@@ -308,5 +305,7 @@
   "ae4ee49c01c45edf": "Bot",
   "8fdfa9d05f077a5e": "Bot, {name}",
   "32ef652de613dbd4": "Browser profile",
-  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment."
+  "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
+  "15751a8b427533d2": "Режим: {mode}",
+  "ba74ff98a0c870fd": "Новые треды и рутины этого бота используют этот режим. Существующие рутины сохраняют свой."
 }
