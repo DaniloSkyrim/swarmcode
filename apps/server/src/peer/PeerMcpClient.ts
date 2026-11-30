@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -31,6 +32,22 @@ const SENDER_TITLE_MAX_LENGTH = 200;
 export interface PeerCallLimits {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+}
+
+/**
+ * The person behind the call here, whom a peer's tool may ask to approve something. Over
+ * 2026-07-28 the peer answers the call with its question, which is asked here; the call is then
+ * made again with the answer. `available` is false where nobody here can be asked, so the peer
+ * refuses as it would for any client that cannot ask.
+ */
+export interface PeerAskPerson {
+  readonly available: boolean;
+  /** "pending" when the question went out with this call's own answer; the call ends here. */
+  readonly ask: (question: {
+    readonly key: string;
+    readonly message: string;
+    readonly state: string;
+  }) => Effect.Effect<"accept" | "decline" | "pending">;
 }
 
 /**
@@ -49,19 +66,44 @@ export class PeerMcpClient extends Context.Service<
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** For a tool that may ask its person: the call goes sessionless, and the peer's questions come here. */
+      readonly askPerson?: PeerAskPerson;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
 >()("t3/peer/PeerMcpClient") {}
 
+/** The protocol a call that may ask its person goes over: it answers with the question. */
+const SESSIONLESS_PROTOCOL_VERSION = "2026-07-28";
+/** A peer that asks again after every answer is not asking a question this side can settle. */
+const MAX_QUESTION_ROUNDS = 3;
+
+const PeerQuestion = Schema.Struct({
+  method: Schema.String,
+  params: Schema.optional(
+    Schema.Struct({
+      mode: Schema.optional(Schema.String),
+      message: Schema.optional(Schema.String),
+      requestedSchema: Schema.optional(
+        Schema.Struct({
+          properties: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+        }),
+      ),
+    }),
+  ),
+});
+
 const ToolCallResponse = Schema.Struct({
   result: Schema.optional(
     Schema.Struct({
-      content: Schema.Array(
-        Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+      content: Schema.optional(
+        Schema.Array(Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) })),
       ),
       structuredContent: Schema.optional(Schema.Unknown),
       isError: Schema.optional(Schema.Boolean),
+      resultType: Schema.optional(Schema.String),
+      inputRequests: Schema.optional(Schema.Record(Schema.String, PeerQuestion)),
+      requestState: Schema.optional(Schema.String),
     }),
   ),
   error: Schema.optional(Schema.Struct({ code: Schema.Number, message: Schema.String })),
@@ -141,6 +183,16 @@ const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
     "The linked environment has Linked environments turned off. Turn it on in its Settings → Labs.",
 });
 
+const unrelayableQuestion = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message: "The linked environment asked for input that this environment cannot pass on.",
+});
+
+/** Ends a call whose question went out with this call's answer; that request replaces it. */
+const waitingForPerson = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message: "Waiting for the user's answer.",
+});
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
 const responseJson = (contentType: string | undefined, text: string) =>
   contentType?.includes("text/event-stream") === true
@@ -266,65 +318,129 @@ const make = Effect.gen(function* () {
                 .map((part) => encodeURIComponent(part.toWellFormed()))
                 .join("/"),
             };
-      const sessionKey = `${input.environmentId} ${resolved.url}`;
-      const callOnce = (sessionId: string) =>
-        post(
-          resolved.url,
-          resolved.token,
-          {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: input.tool, arguments: input.arguments },
-          },
-          {
+      const toolCall = (extra: Record<string, unknown>) => ({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: input.tool, arguments: input.arguments, ...extra },
+      });
+      const overSession = Effect.gen(function* () {
+        const sessionKey = `${input.environmentId} ${resolved.url}`;
+        const callOnce = (sessionId: string) =>
+          post(resolved.url, resolved.token, toolCall({}), {
             ...limitHeader,
             ...senderHeader,
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,
-          },
-        );
-      const existing = (yield* Ref.get(sessions)).get(sessionKey);
-      const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
-      // The initialized session outlives a tool request, including a long wait or cancellation.
-      if (existing === undefined) {
-        yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
-      }
-      let response = yield* callOnce(sessionId);
-      if (response.status === 404) {
+          });
+        const existing = (yield* Ref.get(sessions)).get(sessionKey);
+        const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
+        // The initialized session outlives a tool request, including a long wait or cancellation.
+        if (existing === undefined) {
+          yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
+        }
+        const response = yield* callOnce(sessionId);
+        if (response.status !== 404) return response;
         const renewed = yield* openSession(resolved, limitHeader);
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
-        response = yield* callOnce(renewed);
-      }
-      if (response.status === 401) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
-        });
-      }
-      if (response.status === 403) return yield* linkedEnvironmentsOffThere;
-      if (response.status >= 500) {
-        return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
-      }
-      if (response.status !== 200) {
-        return yield* new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message: `The linked environment answered HTTP ${response.status}.`,
-        });
-      }
-      yield* recordLinkExpiry(resolved.link, response.headers);
-      const body = yield* decodeToolCallResponse(
-        responseJson(response.headers["content-type"], yield* response.text),
-      ).pipe(
-        Effect.mapError(
-          () =>
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "The linked environment answered in an unexpected shape.",
+        return yield* callOnce(renewed);
+      });
+      const readBody = Effect.fnUntraced(function* (
+        response: HttpClientResponse.HttpClientResponse,
+      ) {
+        if (response.status === 401) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
+          });
+        }
+        if (response.status === 403) return yield* linkedEnvironmentsOffThere;
+        if (response.status >= 500) {
+          return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
+        }
+        if (response.status !== 200) {
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: `The linked environment answered HTTP ${response.status}.`,
+          });
+        }
+        yield* recordLinkExpiry(resolved.link, response.headers);
+        return yield* decodeToolCallResponse(
+          responseJson(response.headers["content-type"], yield* response.text),
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "The linked environment answered in an unexpected shape.",
+              }),
+          ),
+        );
+      });
+      const askPerson = input.askPerson;
+      let body: typeof ToolCallResponse.Type;
+      if (askPerson === undefined) {
+        body = yield* readBody(yield* overSession);
+      } else {
+        const sessionless = (continuation: Record<string, unknown>) =>
+          post(
+            resolved.url,
+            resolved.token,
+            toolCall({
+              ...continuation,
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": SESSIONLESS_PROTOCOL_VERSION,
+                "io.modelcontextprotocol/clientCapabilities": askPerson.available
+                  ? { elicitation: { form: {} } }
+                  : {},
+                "io.modelcontextprotocol/clientInfo": { name: "t3code-peer", version: "1" },
+              },
             }),
-        ),
-      );
+            {
+              ...limitHeader,
+              ...senderHeader,
+              "mcp-method": "tools/call",
+              "mcp-name": input.tool,
+              "mcp-protocol-version": SESSIONLESS_PROTOCOL_VERSION,
+            },
+          );
+        let continuation: Record<string, unknown> = {};
+        for (let round = 1; ; round++) {
+          body = yield* readBody(yield* sessionless(continuation));
+          const asked = body.result;
+          if (asked?.resultType !== "input_required") break;
+          if (round === MAX_QUESTION_ROUNDS) return Result.fail(unrelayableQuestion);
+          const inputResponses: Record<
+            string,
+            { action: "accept"; content: Record<string, never> } | { action: "decline" }
+          > = {};
+          for (const [key, question] of Object.entries(asked.inputRequests ?? {})) {
+            const message = question.params?.message;
+            // Only a yes-or-no question can be put to the person here as it was asked there.
+            if (
+              question.method !== "elicitation/create" ||
+              (question.params?.mode ?? "form") !== "form" ||
+              message === undefined ||
+              Object.keys(question.params?.requestedSchema?.properties ?? {}).length > 0
+            ) {
+              return Result.fail(unrelayableQuestion);
+            }
+            const answer = yield* askPerson.ask({
+              key,
+              message,
+              state: `${input.environmentId} ${asked.requestState ?? ""}`,
+            });
+            if (answer === "pending") return Result.fail(waitingForPerson);
+            inputResponses[key] =
+              answer === "accept" ? { action: "accept", content: {} } : { action: "decline" };
+          }
+          continuation = {
+            inputResponses,
+            ...(asked.requestState === undefined ? {} : { requestState: asked.requestState }),
+          };
+        }
+      }
       if (body.error !== undefined) {
         return Result.fail(
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
@@ -336,7 +452,7 @@ const make = Effect.gen(function* () {
           message: "The linked environment returned no result.",
         });
       }
-      const text = body.result.content.map((part) => part.text ?? "").join("");
+      const text = (body.result.content ?? []).map((part) => part.text ?? "").join("");
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);

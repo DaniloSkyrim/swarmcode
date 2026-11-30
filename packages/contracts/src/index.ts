@@ -83,3 +83,4 @@ export * from "./clientRpcPermissions.ts";
 export * from "./agy.ts";
 export * from "./antigravityOrchestrator.ts";
 export * from "./r3Update.ts";
+export * from "./r3ThreadMove.ts";

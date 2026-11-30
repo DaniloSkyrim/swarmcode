@@ -3,6 +3,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  BotId,
+  type BotRecord,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -20,6 +22,7 @@ import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as BotStore from "../bots/BotStore.ts";
 import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -298,6 +301,54 @@ const usersOwnThread = Effect.gen(function* () {
   return threadId;
 });
 
+/** A user's thread here that `bot` manages, or, without `bot`, an unmanaged one. */
+const userThread = (id: string, managedByBotId?: BotId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make(id);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${id}`),
+      threadId,
+      projectId,
+      title: id,
+      modelSelection: { instanceId, model: "gpt-5" },
+      runtimeMode: "auto",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      ...(managedByBotId === undefined ? {} : { managedByBotId }),
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return threadId;
+  });
+
+const botRecord = (
+  id: string,
+  provenance: BotRecord["provenance"],
+  mainThreadId: ThreadId | null = null,
+): BotRecord => ({
+  id: BotId.make(id),
+  name: id,
+  handle: id,
+  rolePrompt: "",
+  identityHash: "0".repeat(64),
+  avatar: { kind: "monogram", value: "B", color: "blue" },
+  preferredModelSelection: null,
+  defaultRuntimeMode: null,
+  assignedProjectIds: [projectId],
+  skillNames: [],
+  connectedAppIds: [],
+  browserProfileId: null,
+  mainThreadId,
+  memoryRoot: `/tmp/${id}`,
+  createdAt: "2026-10-18T00:00:00.000Z",
+  updatedAt: "2026-10-18T00:00:00.000Z",
+  archivedAt: null,
+  provenance,
+});
+
 it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts", (it) => {
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
@@ -407,6 +458,46 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+    }),
+  );
+
+  it.effect("includes the threads of a bot that link created, and no other bot's", () =>
+    Effect.gen(function* () {
+      const createdAt = "2026-10-18T00:00:00.000Z";
+      const linkMain = ThreadId.make("thread:link-bot-main");
+      const linkBot = botRecord(
+        "link-bot",
+        {
+          kind: "thread",
+          threadId: ThreadId.make("thread:on-the-laptop"),
+          threadTitle: "Design a bot",
+          linkOrigin: { sessionId: "laptop", label: "T3 Code · laptop", access: "auto" },
+          createdAt,
+        },
+        linkMain,
+      );
+      const ownBot = botRecord("own-bot", { kind: "user", createdAt });
+      const managed = yield* userThread("thread:link-bot-task", linkBot.id);
+      yield* userThread(linkMain);
+      const others = yield* userThread("thread:own-bot-task", ownBot.id);
+      const layerBots = Layer.mock(BotStore.BotStore)({
+        getBot: (id) => Effect.succeed([linkBot, ownBot].find((bot) => bot.id === id) ?? null),
+        listBots: () => Effect.succeed([linkBot, ownBot]),
+      });
+      const rename = (scope: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
+        call(scope, "t3_thread_update", { threadId, action: "rename", title: "Steered" }).pipe(
+          Effect.provide(layerBots),
+        );
+
+      // The link messages and steers its bot's threads, its main thread included.
+      assert.equal((yield* rename(laptop, managed)).isError, false);
+      assert.equal((yield* rename(laptop, linkMain)).isError, false);
+      // Not a bot the user made here, nor another link's bot.
+      const refused = yield* rename(laptop, others);
+      assert.equal(failureCode(refused), "capability_denied");
+      const text = refused.content[0];
+      assert.include(text?.type === "text" ? text.text : "", "Change access");
+      assert.equal(failureCode(yield* rename(desk, managed)), "capability_denied");
     }),
   );
 

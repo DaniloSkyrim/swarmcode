@@ -108,6 +108,7 @@ import {
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
+import { useBotThreadContextMenu } from "./bots/useBotThreadContextMenu";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
@@ -173,6 +174,11 @@ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import {
+  openMoveThreadDialog,
+  readCanMoveThreadToMachine,
+  useThreadMoveAvailability,
+} from "./r3/threadMoveState";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -979,6 +985,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectScopeItems: lookupProjectScopeItems,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
+  useThreadMoveAvailability();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -2729,6 +2736,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const withBotThreadMenu = useBotThreadContextMenu();
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -2781,7 +2789,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ) ?? null;
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          withBotThreadMenu(api.contextMenu, thread)(
             buildThreadActionMenuItems({
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
@@ -2812,6 +2820,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canMoveToMachine: readCanMoveThreadToMachine(threadRef),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2945,6 +2954,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "continue-elsewhere":
             openThreadHandoffDialog(threadRef);
+            return;
+          case "move-to-machine":
+            openMoveThreadDialog(threadRef);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;

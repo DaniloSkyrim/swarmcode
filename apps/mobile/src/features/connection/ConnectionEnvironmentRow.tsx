@@ -20,7 +20,9 @@ import { IconButton } from "../../components/ui/IconButton";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
+import { environmentCatalog } from "../../connection/catalog";
 import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
@@ -72,6 +74,7 @@ export function ConnectionEnvironmentRow(props: {
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
+  const setEnvironmentLabel = useAtomCommand(environmentCatalog.setLabel, "environment rename");
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(
     props.environment.environmentId,
@@ -243,6 +246,23 @@ export function ConnectionEnvironmentRow(props: {
                 value={label}
                 onChangeText={setLabel}
               />
+              {presentation?.entry.target.machineLabel !== undefined && (
+                <Button
+                  label={gt("Reset to the machine’s name")}
+                  tone="text"
+                  size="compact"
+                  onPress={() => {
+                    void setEnvironmentLabel({
+                      environmentId: props.environment.environmentId,
+                      label: null,
+                    }).then((result) => {
+                      if (result._tag === "Success") {
+                        setLabel(presentation.entry.target.machineLabel ?? label);
+                      }
+                    });
+                  }}
+                />
+              )}
 
               <ConnectionFormField
                 label="URL"

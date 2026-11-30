@@ -11,6 +11,10 @@
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"
     },
+    "./environmentLabels": {
+      "types": "./src/environmentLabels.ts",
+      "import": "./src/environmentLabels.ts"
+    },
     "./changedFileKind": {
       "types": "./src/changedFileKind.ts",
       "import": "./src/changedFileKind.ts"
@@ -510,6 +514,10 @@
     "./r3ReleaseFeed": {
       "types": "./src/r3/releaseFeed.ts",
       "import": "./src/r3/releaseFeed.ts"
+    },
+    "./r3StateHome": {
+      "types": "./src/r3/stateHome.ts",
+      "import": "./src/r3/stateHome.ts"
     },
     "./cliRelease": {
       "types": "./src/cliRelease.ts",

@@ -66,6 +66,7 @@ import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as BotDatabase from "./bots/BotDatabase.ts";
+import * as ThreadMove from "./r3/ThreadMove.ts";
 import * as R3UpdaterRoutes from "./r3/UpdaterRoutes.ts";
 import { initializeR3UpdateDrain } from "./r3/UpdateDrain.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
@@ -967,6 +968,8 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+  // R3: moving a thread to a linked machine, from /mcp and the thread menu.
+  Layer.provide(ThreadMove.layer),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Fork: the swarm board, shared by its MCP tools and the WebSocket subscription.
@@ -1411,6 +1414,7 @@ const layerMakeServer = Layer.unwrap(
                   ),
                   Effect.catch((cause) =>
                     Effect.logWarning("Failed to reconcile T3 Connect desired link on startup", {
+                      message: cause.message,
                       cause,
                     }).pipe(Effect.as(null)),
                   ),

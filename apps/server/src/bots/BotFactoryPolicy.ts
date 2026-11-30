@@ -4,6 +4,7 @@ import {
   type BotId,
   type BotRecord,
   type BotUpdateInput,
+  type OrchestrationV2LinkOrigin,
   type ProjectId,
   type RuntimeMode,
   type ThreadId,
@@ -13,6 +14,8 @@ import * as Effect from "effect/Effect";
 export interface BotFactoryCaller {
   readonly threadId: ThreadId;
   readonly threadTitle: string;
+  /** The link a linked environment's thread called through; `threadId` is that environment's. */
+  readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
   readonly botId?: BotId | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly existingProjectIds: ReadonlySet<ProjectId>;

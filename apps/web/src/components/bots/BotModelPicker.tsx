@@ -7,7 +7,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { botsDefaultModelSelectionAtom, useUpdateBotSettings } from "../../state/bots";
+import { primaryBotsDefaultModelSelectionAtom, useUpdateBotSettings } from "../../state/bots";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -156,7 +156,7 @@ export function BotPreferredModelPicker({
   readonly disabled?: boolean;
 }) {
   const gt = useGT();
-  const botsDefault = useAtomValue(botsDefaultModelSelectionAtom);
+  const botsDefault = useAtomValue(primaryBotsDefaultModelSelectionAtom);
   const workspaceDefault = useWorkspaceModelSelection();
   return (
     <BotModelPicker
@@ -173,7 +173,7 @@ export function BotPreferredModelPicker({
 /** The model every bot without its own runs on, saved on the primary environment. */
 export function BotsDefaultModelPicker() {
   const gt = useGT();
-  const botsDefault = useAtomValue(botsDefaultModelSelectionAtom);
+  const botsDefault = useAtomValue(primaryBotsDefaultModelSelectionAtom);
   const workspaceDefault = useWorkspaceModelSelection();
   const updateSettings = useUpdateBotSettings();
   const save = (defaultModelSelection: ModelSelection | null) => {

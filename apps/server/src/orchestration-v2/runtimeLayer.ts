@@ -389,18 +389,6 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
-const layerBotServiceProduction = BotService.layer.pipe(
-  Layer.provideMerge(layerBotStoreProvided),
-  Layer.provideMerge(layerBotMemoryProvided),
-  Layer.provide(layerScheduledTaskProvided),
-);
-const layerBotsProduction = Layer.mergeAll(
-  layerBotServiceProduction,
-  layerBotHandoffServiceProvided,
-  layerBotMemoryUpkeepProvided,
-  BotConnectedAppsService.layer,
-  ConnectedAppMcpClient.layer,
-);
 const layerScratchThreadPromotionProvided = ScratchThreadPromotion.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -492,7 +480,7 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
   BotEventRouter.BotEventRouter.pipe(Effect.flatMap((router) => router.start())),
 ).pipe(
   Layer.provideMerge(BotEventRouter.layer),
-  Layer.provideMerge(layerBotsProduction),
+  Layer.provideMerge(layerBotsCore),
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
@@ -511,8 +499,7 @@ export const layerProduction = Layer.mergeAll(
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,
-  layerScheduledTaskProvided,
-  layerBotsProduction,
+  layerBotsCore,
   layerBotEventRouterStarted,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
@@ -535,7 +522,9 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
-  Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provide(ResourceCleanupService.layer),
+  // Wraps every layer that builds BotService.layer, so its one memoized instance sees ScheduledTaskService.
+  Layer.provideMerge(layerScheduledTaskProvided),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),

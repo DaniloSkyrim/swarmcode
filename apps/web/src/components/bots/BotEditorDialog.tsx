@@ -7,6 +7,7 @@ import type {
   BrowserProfile,
   ModelSelection,
   ProjectId,
+  RuntimeMode,
 } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -16,6 +17,7 @@ import { cn } from "~/lib/utils";
 import { lucideIconByName } from "~/lib/lucideIconByName";
 import { BOT_AVATAR_COLORS, BotAvatarBadge, resolveBotAvatarColor } from "./BotAvatarBadge";
 import { BotPreferredModelPicker } from "./BotModelPicker";
+import { BOT_RUNTIME_MODE_LABELS, BOT_RUNTIME_MODES } from "./botRuntimeModes";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -67,6 +69,8 @@ const DEFAULT_BROWSER_PROFILE_VALUE = "__bot_default_browser_profile";
 const NEW_BROWSER_PROFILE_VALUE = "__bot_new_browser_profile";
 const CUSTOM_PRESET_KEY = "custom";
 const HATCH_NAME = "Hatch";
+
+const SYSTEM_VALUE = "system";
 
 const PERSONA_PRESETS = [
   {
@@ -214,6 +218,15 @@ function BotEditorBody({
   const [assignedProjectIds, setAssignedProjectIds] = useState<readonly ProjectId[]>(
     initialBot?.assignedProjectIds ?? [],
   );
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode | null>(
+    initialBot?.defaultRuntimeMode ?? null,
+  );
+  const selectRuntimeMode = (value: string | null) => {
+    if (value === null) return;
+    const mode = BOT_RUNTIME_MODES.find((candidate) => candidate === value);
+    setRuntimeMode(mode ?? null);
+  };
+
   const [preferredModel, setPreferredModel] = useState<ModelSelection | null>(
     initialBot?.preferredModelSelection ?? null,
   );
@@ -280,9 +293,9 @@ function BotEditorBody({
     const shared = {
       name: trimmedName,
       handle: normalizedHandle,
-      rolePrompt,
       avatar: { ...avatar, value: avatarValue.trim() },
       preferredModelSelection: preferredModel,
+      defaultRuntimeMode: runtimeMode,
       assignedProjectIds: [...assignedProjectIds],
       connectedAppIds: [...connectedAppIds],
       browserProfileId: selectedBrowserProfileId,
@@ -293,11 +306,13 @@ function BotEditorBody({
         id: initialBot.id,
         title: title.trim() || null,
         description: description.trim() || null,
+        ...(rolePrompt === initialBot.rolePrompt ? {} : { rolePrompt }),
         ...(canCreateBots === (initialBot.canCreateBots ?? false) ? {} : { canCreateBots }),
       });
     } else {
       await onSubmit({
         ...shared,
+        rolePrompt,
         ...(template === null ? {} : { template }),
         ...(title.trim() ? { title: title.trim() } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
@@ -603,6 +618,31 @@ function BotEditorBody({
               <p className="text-xs text-muted-foreground">
                 {gt(
                   "Unset, this bot runs on the default model for bots, set in Settings. A change applies from the bot's next turn.",
+                )}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="bot-runtime-mode">{gt("Runtime mode")}</Label>
+              <Select onValueChange={selectRuntimeMode} value={runtimeMode ?? SYSTEM_VALUE}>
+                <SelectTrigger id="bot-runtime-mode">
+                  <SelectValue>
+                    {runtimeMode === null
+                      ? gt("Workspace default")
+                      : m(BOT_RUNTIME_MODE_LABELS[runtimeMode])}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={SYSTEM_VALUE}>{gt("Workspace default")}</SelectItem>
+                  {BOT_RUNTIME_MODES.map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {m(BOT_RUNTIME_MODE_LABELS[mode])}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {gt(
+                  "New threads and routines this bot starts use this mode. Existing routines keep their own.",
                 )}
               </p>
             </div>

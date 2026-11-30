@@ -1,13 +1,12 @@
 import * as Option from "effect/Option";
 
-import { isOfficialT3Home } from "../r3/stateHome.ts";
+import { isOfficialT3Home, normalizeAppFlavor } from "../r3/stateHome.ts";
 
 const DESKTOP_APP_FLAVORS = ["standard", "r3"] as const;
 export type DesktopAppFlavor = (typeof DESKTOP_APP_FLAVORS)[number];
 
 export function normalizeDesktopAppFlavor(value: string | null | undefined): DesktopAppFlavor {
-  const normalized = value?.trim().toLowerCase();
-  return normalized === "r3" || normalized === "bots" ? "r3" : "standard";
+  return normalizeAppFlavor(value);
 }
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
@@ -31,7 +30,7 @@ export function resolveDesktopBaseDir(input: {
   // would inherit T3 Code's data directory. R3 never uses it.
   const configured = Option.filter(
     normalizeConfiguredBaseDir(input.t3Home),
-    (dir) => input.appFlavor !== "r3" || !isOfficialT3Home(dir, officialHome),
+    (dir) => input.appFlavor !== "r3" || !isOfficialT3Home(dir, input.homeDirectory),
   );
   return Option.getOrElse(configured, () =>
     input.appFlavor === "r3" ? input.joinPath(input.homeDirectory, ".r3-code") : officialHome,

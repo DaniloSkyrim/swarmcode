@@ -273,7 +273,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     { direction: "ahead", skewSeconds: 600 },
     { direction: "behind", skewSeconds: -600 },
   ])(
-    "signs a link proof accepted at relay time when the host clock is $direction",
+    "signs a publish-only proof on a non-loopback listener when the host clock is $direction",
     ({ skewSeconds }) => {
       const { store } = makeMemorySecretStore();
 
@@ -301,15 +301,26 @@ describe("releaseManagedTunnelOnShutdown", () => {
         });
         yield* TestClock.setTime((relayNow + skewSeconds) * 1_000);
         const link = yield* CloudLink.CloudLink;
-        const proof = yield* link.linkProof({
+        const request = {
           challenge,
           relayIssuer,
           endpoint: {
-            httpBaseUrl: "http://127.0.0.1:3773",
-            wsBaseUrl: "ws://127.0.0.1:3773",
-            providerKind: "manual",
+            httpBaseUrl: "http://192.0.2.10:3774",
+            wsBaseUrl: "ws://192.0.2.10:3774",
+            providerKind: "manual" as const,
           },
-          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          origin: { localHttpHost: "192.0.2.10", localHttpPort: 3774 },
+        };
+        const proof = yield* link.linkProof(request);
+        const managedError = yield* link
+          .linkProof({
+            ...request,
+            endpoint: { ...request.endpoint, providerKind: "cloudflare_tunnel" },
+          })
+          .pipe(Effect.flip);
+        expect(managedError).toMatchObject({
+          _tag: "CloudLinkOriginInvalidError",
+          origin: "managed",
         });
         const environmentKeys =
           yield* EnvironmentKeys.getOrCreateEnvironmentKeyPairFromSecretStore(store);
@@ -328,8 +339,17 @@ describe("releaseManagedTunnelOnShutdown", () => {
           challenge,
           environmentId: "env_123",
           scopes: ["agent_activity_notifications"],
+          endpoint: request.endpoint,
+          origin: { localHttpHost: "192.0.2.10", localHttpPort: 3774 },
         });
-      }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests: [] }));
+      }).pipe(
+        provideReleaseHarness({
+          store,
+          applyConfigCalls: [],
+          requests: [],
+          address: NetAddress.inetAddressFromIpStringUnsafe("192.0.2.10", 3774),
+        }),
+      );
     },
   );
 

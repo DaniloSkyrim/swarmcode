@@ -42,6 +42,8 @@ import {
   BotThreadsLaunchResult,
   BotThreadsListInput,
   BotThreadsListResult,
+  BotThreadsMoveInput,
+  BotThreadsMoveResult,
   BotUpdateInput,
   BotWorkflowStartInput,
   BotWorkflowStartResult,
@@ -51,6 +53,7 @@ import {
   BotSettingsUpdateInput,
   BotSettingsResult,
 } from "./bots.ts";
+import { R3ThreadMoveError, R3ThreadMoveInput, R3ThreadMoveResult } from "./r3ThreadMove.ts";
 
 export const BOT_WS_METHODS = {
   botsSubscribe: "bots.subscribe",
@@ -65,6 +68,7 @@ export const BOT_WS_METHODS = {
   botsInboxDismiss: "bots.inbox.dismiss",
   botsThreadsList: "bots.threads.list",
   botsThreadsLaunch: "bots.threads.launch",
+  botsThreadsMove: "bots.threads.move",
   botsMemoryList: "bots.memory.list",
   botsMemoryRead: "bots.memory.read",
   botsMemoryWrite: "bots.memory.write",
@@ -79,6 +83,7 @@ export const BOT_WS_METHODS = {
   botsWorkflowStop: "bots.workflowStop",
   botsSettingsGet: "bots.settings.get",
   botsSettingsUpdate: "bots.settings.update",
+  r3ThreadsMove: "r3.threads.move",
 } as const;
 
 const BotRpcError = Schema.Union([BotOperationError, EnvironmentAuthorizationError]);
@@ -153,6 +158,12 @@ const WsBotsThreadsListRpc = Rpc.make(BOT_WS_METHODS.botsThreadsList, {
 const WsBotsThreadsLaunchRpc = Rpc.make(BOT_WS_METHODS.botsThreadsLaunch, {
   payload: BotThreadsLaunchInput,
   success: BotThreadsLaunchResult,
+  error: BotRpcError,
+});
+
+const WsBotsThreadsMoveRpc = Rpc.make(BOT_WS_METHODS.botsThreadsMove, {
+  payload: BotThreadsMoveInput,
+  success: BotThreadsMoveResult,
   error: BotRpcError,
 });
 
@@ -240,6 +251,12 @@ const WsBotsSettingsUpdateRpc = Rpc.make(BOT_WS_METHODS.botsSettingsUpdate, {
   error: BotRpcError,
 });
 
+const WsR3ThreadsMoveRpc = Rpc.make(BOT_WS_METHODS.r3ThreadsMove, {
+  payload: R3ThreadMoveInput,
+  success: R3ThreadMoveResult,
+  error: Schema.Union([R3ThreadMoveError, EnvironmentAuthorizationError]),
+});
+
 export const BOT_RPCS = [
   WsBotsSubscribeRpc,
   WsBotsListRpc,
@@ -253,6 +270,7 @@ export const BOT_RPCS = [
   WsBotsInboxDismissRpc,
   WsBotsThreadsListRpc,
   WsBotsThreadsLaunchRpc,
+  WsBotsThreadsMoveRpc,
   WsBotsMemoryListRpc,
   WsBotsMemoryReadRpc,
   WsBotsMemoryWriteRpc,
@@ -267,4 +285,5 @@ export const BOT_RPCS = [
   WsBotsWorkflowStopRpc,
   WsBotsSettingsGetRpc,
   WsBotsSettingsUpdateRpc,
+  WsR3ThreadsMoveRpc,
 ] as const;

@@ -416,6 +416,101 @@ it.effect("persists managedByBotId through SQL save and reload", () =>
   }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
 );
 
+it.effect("an archived bot's routine holds until the bot is unarchived", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scheduled-bot-archive-" });
+    const botStoreLayer = BotStore.layerTest(path.join(directory, "bots.sqlite"));
+    const launches = yield* Ref.make(0);
+    const dueWork: { run?: Effect.Effect<void> } = {};
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          botStoreLayer,
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: () =>
+              Ref.update(launches, (count) => count + 1).pipe(
+                Effect.as({ threadId: ThreadId.make("thread:routine"), resumed: false } as never),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          // Captures the due-work loop so the test fires it instead of waiting on a timer.
+          Layer.succeed(Scheduler.Scheduler, {
+            register: (name, runDueWork) =>
+              Effect.map(Effect.context(), (context) => {
+                if (name === "scheduled-tasks")
+                  dueWork.run = Effect.orDie(Effect.provideContext(runDueWork, context as never));
+              }),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const botStore = yield* BotStore.BotStore;
+      const at = "2026-01-01T00:00:00.000Z";
+      const archived = {
+        id: BotId.make("bot:archived"),
+        name: "Archived",
+        handle: "archived",
+        rolePrompt: "You are archived.",
+        identityHash: "a".repeat(64),
+        avatar: { kind: "monogram", value: "AR", color: "blue" },
+        preferredModelSelection: null,
+        defaultRuntimeMode: null,
+        assignedProjectIds: [],
+        skillNames: [],
+        connectedAppIds: [],
+        browserProfileId: null,
+        mainThreadId: null,
+        memoryRoot: "/tmp/archived",
+        createdAt: at,
+        updatedAt: at,
+        archivedAt: at,
+      } as const;
+      yield* botStore.createBot(archived);
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:archived-bot"),
+        title: "Archived bot routine",
+        prompt: "Run the routine",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadId: null,
+        threadMode: "new_thread",
+        managedByBotId: archived.id,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+
+      const refused = yield* service.runNow({ id: task.id }).pipe(Effect.flip);
+      assert.include(refused.message, "@archived is archived");
+
+      yield* TestClock.adjust("2 minutes");
+      yield* dueWork.run ?? Effect.die("the service registered no due work");
+      const held = (yield* service.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(yield* Ref.get(launches), 0);
+      assert.equal(held?.enabled, true);
+      assert.equal(held?.lastRunStatus, "never");
+      assert.isAbove(Date.parse(held?.nextRunAt ?? ""), Date.parse(task.nextRunAt ?? ""));
+
+      yield* botStore.updateBot({ ...archived, archivedAt: null });
+      yield* service.runNow({ id: task.id });
+      assert.equal(yield* Ref.get(launches), 1);
+    }).pipe(Effect.provide(Layer.mergeAll(layer, botStoreLayer)));
+  }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
+);
+
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();

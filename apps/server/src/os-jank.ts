@@ -23,6 +23,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 
+import { assertAllowedServerBaseDir, resolveServerDefaultHomeName } from "./r3/cliIsolation.ts";
+
 function logPathHydrationWarning(message: string, error?: unknown): void {
   process.stderr.write(
     `[server] ${message} ${error instanceof Error ? error.message : (error ?? "")}\n`,
@@ -292,8 +294,12 @@ export const expandHomePath = Effect.fn(function* (input: string) {
 
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   const { join, resolve } = yield* Path.Path;
-  if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
+  const home = yield* HostProcess.HomeDirectory;
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return join(home, yield* resolveServerDefaultHomeName());
   }
-  return resolve(yield* expandHomePath(raw.trim()));
+  const resolved = resolve(yield* expandHomePath(trimmed));
+  yield* assertAllowedServerBaseDir(resolved, home);
+  return resolved;
 });

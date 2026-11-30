@@ -5,7 +5,6 @@ import type {
   BotConnectedAppStatusContract,
   BotSummary,
   ProjectId,
-  RuntimeMode,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -34,13 +33,6 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
@@ -61,10 +53,6 @@ export interface BotEcosystemTabProps {
   readonly onToggleProject?:
     | ((projectId: ProjectId, assigned: boolean) => BotWorkspaceActionResult)
     | undefined;
-  /** Null returns the bot to the workspace's runtime mode. */
-  readonly onUpdateRuntimeMode?:
-    | ((mode: RuntimeMode | null) => BotWorkspaceActionResult)
-    | undefined;
   /** The model and effort picker for the bot's own model. */
   readonly preferredModelPicker?: ReactNode | undefined;
   readonly onAddSkill?: ((name: string) => BotWorkspaceActionResult) | undefined;
@@ -77,15 +65,6 @@ export interface BotEcosystemTabProps {
     | undefined;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
 }
-
-const SYSTEM_VALUE = "system";
-
-const RUNTIME_MODE_OPTIONS = [
-  { value: "approval-required", label: msg("Approval required") },
-  { value: "auto-accept-edits", label: msg("Auto-accept edits") },
-  { value: "auto", label: msg("Auto", { $context: "runtime mode" }) },
-  { value: "full-access", label: msg("Full access") },
-] as const;
 
 const APP_STATUS_LABELS: Record<BotConnectedAppStatusContract, string> = {
   connected: msg("Connected"),
@@ -405,25 +384,6 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
   const [skillName, setSkillName] = useState("");
   const [openSetupAppId, setOpenSetupAppId] = useState<string | null>(null);
 
-  const runtimeValue = props.bot.defaultRuntimeMode ?? SYSTEM_VALUE;
-  const runtimeLabel =
-    runtimeValue === SYSTEM_VALUE
-      ? gt("Workspace default")
-      : messages(
-          RUNTIME_MODE_OPTIONS.find((option) => option.value === runtimeValue)?.label ??
-            msg("Workspace default"),
-        );
-
-  const selectRuntimeMode = (value: string | null) => {
-    if (value === null) return;
-    if (value === SYSTEM_VALUE) {
-      void props.onUpdateRuntimeMode?.(null);
-      return;
-    }
-    const option = RUNTIME_MODE_OPTIONS.find((candidate) => candidate.value === value);
-    if (option) void props.onUpdateRuntimeMode?.(option.value);
-  };
-
   const addSkill = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = skillName.trim();
@@ -501,7 +461,7 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
 
       <section className="rounded-lg border border-border bg-card p-3">
         <h3 className="text-sm font-semibold text-foreground">
-          <T>Model and runtime</T>
+          <T>Model</T>
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
           <T>Used for the work this bot starts.</T>
@@ -512,26 +472,6 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
               <T>Model</T>
             </Label>
             {props.preferredModelPicker}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="bot-runtime-mode">
-              <T>Runtime mode</T>
-            </Label>
-            <Select onValueChange={selectRuntimeMode} value={runtimeValue}>
-              <SelectTrigger aria-label={gt("Runtime mode")} id="bot-runtime-mode">
-                <SelectValue>{runtimeLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value={SYSTEM_VALUE}>
-                  <T>Workspace default</T>
-                </SelectItem>
-                {RUNTIME_MODE_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {messages(option.label)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
           </div>
         </div>
       </section>

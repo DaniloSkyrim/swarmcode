@@ -11,6 +11,8 @@ import {
   BotMemoryWriteInput,
   BotPlaybook,
   BotPlaybookSaveInput,
+  BotThreadsMoveInput,
+  BotThreadsMoveResult,
   ModelSelection,
   NonNegativeInt,
   OrchestrationV2ShellThreadStatus,
@@ -25,7 +27,9 @@ import {
   TrimmedNonEmptyString,
   MessageId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -46,7 +50,19 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+/**
+ * `McpSchema.EnabledWhen` for factory tools: threads act as themselves, and a linked
+ * environment acts for the thread that called there. Other outside clients have no thread.
+ */
+const hiddenFromOutsideClientsButLinks = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  return scope === undefined || scope.thread !== undefined || scope.client?.linked === true;
+};
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -107,28 +123,45 @@ const factoryResult = Schema.Struct({ id: BotId, handle: BotHandle, link: Schema
 const BotCreateTool = Tool.make("bot_create", {
   ...shared,
   description:
-    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. The factory cannot grant itself access or install templates.",
-  parameters: BotFactoryCreateInput,
-  success: factoryResult,
-  dependencies: [...factoryDependencies, ...modelDependencies, ScheduledTasks.ScheduledTaskService],
+    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. Optional firstTask starts its first job in a thread it manages. The factory cannot grant itself access or install templates.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotFactoryCreateInput.fields,
+  }),
+  success: Schema.Struct({
+    ...factoryResult.fields,
+    mainThreadId: ThreadId,
+    threadId: Schema.optional(ThreadId),
+  }),
+  dependencies: [
+    ...factoryDependencies,
+    ...modelDependencies,
+    ScheduledTasks.ScheduledTaskService,
+    ThreadLaunchService.ThreadLaunchService,
+    ManagedProjectFolders.ManagedProjectFolders,
+  ],
 })
   .annotate(Tool.Title, "Create an R3 bot")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpClientInput.AsksPerson, true)
+  .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClientsButLinks);
 
 const BotUpdateTool = Tool.make("bot_update", {
   ...shared,
   description:
     "Update an R3 bot by id. Omitted fields keep their values. archived=true archives it, archived=false restores it. Read bot_design_guide for permissions and field meanings.",
-  parameters: BotFactoryUpdateInput,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotFactoryUpdateInput.fields,
+  }),
   success: factoryResult,
   dependencies: [...factoryDependencies, ProjectService.ProjectService],
 })
   .annotate(Tool.Title, "Update an R3 bot")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClientsButLinks);
 
 const BotDesignGuideTool = Tool.make("bot_design_guide", {
   ...shared,
@@ -296,6 +329,23 @@ const BotHandoffTool = Tool.make("bot_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
 
+const BotTransferThreadTool = Tool.make("bot_transfer_thread", {
+  ...shared,
+  description:
+    "Hand an existing thread to a bot: move it from the bot that manages it, or assign a thread no bot manages. It then shows under that bot, and that bot's inbox gets its approvals and questions. A running turn keeps running; only the managing bot changes. A bot's thread can move only threads its bot manages, or adopt an unmanaged thread for itself. A bot's main thread stays with it. To give another bot a new task instead, use bot_handoff.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotThreadsMoveInput.fields,
+  }),
+  success: BotThreadsMoveResult,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
+})
+  .annotate(Tool.Title, "Move or assign a thread to a bot")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
 const BotMemoryReadTool = Tool.make("bot_memory_read", {
   ...shared,
   description:
@@ -421,6 +471,7 @@ export const BotsToolkit = Toolkit.make(
   BotSpawnThreadTool,
   BotListThreadsTool,
   BotHandoffTool,
+  BotTransferThreadTool,
   BotMemoryReadTool,
   BotMemoryWriteTool,
   BotPlaybookListTool,

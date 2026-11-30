@@ -303,6 +303,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsInboxDismiss]: "bots",
   [WS_METHODS.botsThreadsList]: "bots",
   [WS_METHODS.botsThreadsLaunch]: "bots",
+  [WS_METHODS.botsThreadsMove]: "bots",
   [WS_METHODS.botsMemoryList]: "bots",
   [WS_METHODS.botsMemoryRead]: "bots",
   [WS_METHODS.botsMemoryWrite]: "bots",
@@ -317,6 +318,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsWorkflowStop]: "bots",
   [WS_METHODS.botsSettingsGet]: "bots",
   [WS_METHODS.botsSettingsUpdate]: "bots",
+  [WS_METHODS.r3ThreadsMove]: "orchestrationV2",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

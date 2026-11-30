@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { isLinkBotThread } from "../bots/BotLinkAccess.ts";
 import { assertFullAccess, type Caller } from "./threadAccess.ts";
 
 /**
@@ -35,7 +36,7 @@ export const fencingLinkOrigin = (caller: Pick<Caller, "scope" | "caller">) => {
 };
 
 const outsideLinkMessage = (origin: OrchestrationV2LinkOrigin, message: string) =>
-  `This work was started from ${origin.label} through a linked environment, so ${message} A link paired with full access is not limited this way.`;
+  `This work was started from ${origin.label} through a linked environment, so ${message} A link paired with full access is not limited this way: on the linking machine, open Settings → Connections → Linked environments, choose Change access, and pick Full access.`;
 
 const outsideLink = (origin: OrchestrationV2LinkOrigin, message: string) =>
   new OrchestratorMcpFailure({
@@ -43,15 +44,25 @@ const outsideLink = (origin: OrchestrationV2LinkOrigin, message: string) =>
     message: outsideLinkMessage(origin, message),
   });
 
-/** A thread a fenced caller may change: one its own link started. */
+/** A thread a fenced caller may change: one its own link started, or a bot that link created runs. */
 export const assertSameLink = (
   caller: Pick<Caller, "scope" | "caller">,
-  target: Pick<OrchestrationV2ThreadShell, "id" | "linkOrigin">,
+  target: Pick<OrchestrationV2ThreadShell, "id" | "linkOrigin" | "managedByBotId">,
 ) => {
   const origin = fencingLinkOrigin(caller);
-  return origin === undefined || target.linkOrigin?.sessionId === origin.sessionId
-    ? Effect.void
-    : Effect.fail(outsideLink(origin, `it may change only threads that link started.`));
+  if (origin === undefined || target.linkOrigin?.sessionId === origin.sessionId) return Effect.void;
+  return isLinkBotThread(origin, target).pipe(
+    Effect.flatMap((ours) =>
+      ours
+        ? Effect.void
+        : Effect.fail(
+            outsideLink(
+              origin,
+              "it may change only threads that link started, or threads of a bot it created.",
+            ),
+          ),
+    ),
+  );
 };
 
 /** Fenced work never changes what the environment already has: projects, settings, scheduled runs. */

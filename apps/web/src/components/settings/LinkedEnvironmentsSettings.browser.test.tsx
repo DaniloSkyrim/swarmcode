@@ -28,6 +28,7 @@ const server = vi.hoisted(() => ({
   started: 0,
   interrupted: 0,
   answer: Promise.resolve(),
+  mayLink: false,
 }));
 
 function setup() {
@@ -35,6 +36,7 @@ function setup() {
   server.started = 0;
   server.interrupted = 0;
   server.answer = Promise.resolve();
+  server.mayLink = false;
 }
 
 vi.mock(import("~/state/peerLinks"), async (original) => {
@@ -56,12 +58,16 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
     ),
   ).pipe(AtomModule.swr({ staleTime: 10_000, revalidateOnMount: true }));
   const denied = AtomModule.make(false);
+  const allowed = AtomModule.make(true);
   return {
     ...actual,
     peerLinkEnvironment: {
       ...actual.peerLinkEnvironment,
       list: (() => list) as never,
-      link: { ...actual.peerLinkEnvironment.link, permissionAtom: () => denied },
+      link: {
+        ...actual.peerLinkEnvironment.link,
+        permissionAtom: () => (server.mayLink ? allowed : denied),
+      },
       unlink: { ...actual.peerLinkEnvironment.unlink, permissionAtom: () => denied },
     },
   };
@@ -124,5 +130,29 @@ describe("LinkedEnvironmentsSettings", () => {
     answer();
     await expect.element(screen.getByRole("heading", { name: "boat-task" })).toBeVisible();
     expect(server).toMatchObject({ started: 1, interrupted: 0 });
+  });
+
+  it("changes a link's access starting from the access it has", async () => {
+    setup();
+    server.mayLink = true;
+    server.links = [{ ...vmLink, access: "auto" }];
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <LinkedEnvironmentsSettings
+          environmentId={EnvironmentId.make("mac-relink")}
+          environmentLabel={null}
+          isSearchTarget={false}
+        />
+      </RegistryContext.Provider>,
+    );
+
+    await screen.getByRole("button", { name: "Change access" }).click();
+    // Linking again at Supervised would lower an Auto link for anyone who clicks Link unread.
+    const picked = screen.getByRole("combobox", { name: "What agents here may do there" });
+    await expect.element(picked).toHaveTextContent("Auto");
+    await expect.element(picked).not.toHaveTextContent("Supervised");
+    await expect.element(picked).not.toHaveTextContent("Auto-accept edits");
   });
 });

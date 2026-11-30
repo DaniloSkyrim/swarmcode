@@ -38,6 +38,7 @@ import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
+import { ChangeLinkAccessAction } from "../r3/ChangeLinkAccessAction";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -180,8 +181,9 @@ function LinkedEnvironmentRow({
           </p>
           <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
         </div>
-        {canUnlink ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+        <div className="flex w-full shrink-0 items-center gap-2 empty:hidden sm:w-auto sm:justify-end">
+          <ChangeLinkAccessAction environmentId={environmentId} link={link} disabled={busy} />
+          {canUnlink ? (
             <Button
               size="xs"
               variant="destructive-outline"
@@ -190,8 +192,8 @@ function LinkedEnvironmentRow({
             >
               {busy ? gt("Forgetting…") : gt("Forget")}
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -224,6 +226,8 @@ export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
   readonly address?: string;
+  /** The access picked when it opens, as a link's own access when it is linked again. */
+  readonly access?: AuthMcpClientAccess;
   /**
    * With `address`: the machine there, and one of this app's that links to it at full access and
    * so can get the pairing code from it.
@@ -279,7 +283,7 @@ export function LinkEnvironmentDialog({
   const [choice, setChoice] = useState<string | null>(prefill?.choice ?? null);
   const [address, setAddress] = useState(prefill?.address ?? "");
   const [pairingCode, setPairingCode] = useState("");
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [access, setAccess] = useState<AuthMcpClientAccess>(prefill?.access ?? "approval-required");
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -358,7 +362,7 @@ export function LinkEnvironmentDialog({
       setChoice(prefill?.choice ?? null);
       setAddress(prefill?.address ?? "");
       setPairingCode("");
-      setAccess("approval-required");
+      setAccess(prefill?.access ?? "approval-required");
       setMintFailed(new Set());
       setThroughFailed(new Set());
       setAlsoLinkBack(false);

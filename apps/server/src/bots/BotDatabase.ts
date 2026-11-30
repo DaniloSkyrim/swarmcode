@@ -140,6 +140,16 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
         updated_at TEXT NOT NULL
       )
     `;
+  // Threads that moved to another machine; they stay read-only here.
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS r3_thread_moves (
+        source_thread_id TEXT PRIMARY KEY,
+        target_environment_id TEXT NOT NULL,
+        target_label TEXT NOT NULL,
+        target_thread_id TEXT NOT NULL,
+        moved_at TEXT NOT NULL
+      )
+    `;
 });
 
 const botsDatabaseEmpty = Effect.fn("BotDatabase.empty")(function* (sql: SqlClient.SqlClient) {

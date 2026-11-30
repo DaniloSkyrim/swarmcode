@@ -3,6 +3,7 @@ import {
   BotId,
   BotInboxItemId,
   BotPlaybookId,
+  EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -218,6 +219,7 @@ function panelMarkup(
     <BotWorkspaceRightPanel
       activeTab={activeTab}
       bot={bot}
+      environmentId={EnvironmentId.make("environment:a")}
       browserProfiles={[{ id: "default", name: "Default", kind: "persistent" }]}
       connectedApps={[
         connectedApp({ id: "github", name: "GitHub", description: "Read repositories." }),
@@ -390,6 +392,7 @@ describe("BotWorkspaceRightPanel", () => {
     const html = panelMarkup("schedules");
     expect(html).toContain("Morning triage");
     expect(html).toContain("Every 60 min");
+    expect(html).toContain("Runs in: Full access");
     expect(html).toContain("Run now");
     expect(html).toContain("New schedule");
     // The selects show labels, not the raw project id or trigger value.
@@ -398,9 +401,9 @@ describe("BotWorkspaceRightPanel", () => {
     expect(html).not.toContain(">project:a<");
   });
 
-  it("renders the runtime label instead of a raw select value", () => {
+  it("keeps the runtime mode control out of Apps", () => {
     const html = panelMarkup("ecosystem");
-    expect(html).toContain("Workspace default");
+    expect(html).not.toContain("bot-runtime-mode");
   });
 
   it("renders connected app grants as off by default", () => {

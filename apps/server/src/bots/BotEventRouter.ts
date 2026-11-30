@@ -13,6 +13,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2TurnItem,
   type ProviderUserInputAnswers,
   RuntimeRequestId,
@@ -21,9 +22,12 @@ import {
 } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -45,6 +49,17 @@ import * as BotStore from "./BotStore.ts";
 const BOT_ROUTER_CURSOR_KEY = "orchestration-events";
 // Matches EventSink.catchUp's page size so crash recovery replays at most one page of ignored events.
 const CURSOR_FLUSH_EVENT_THRESHOLD = 256;
+const EVENT_RETRY_MAX_ATTEMPTS = 6;
+const EVENT_RETRY_BASE_DELAY_MS = 100;
+const EVENT_RETRY_MAX_DELAY_MS = 1_000;
+const STREAM_RESTART_BASE_DELAY_MS = 250;
+const STREAM_RESTART_MAX_DELAY_MS = 30_000;
+
+const boundedBackoffMs = (attempt: number, baseMs: number, maxMs: number) =>
+  Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt - 1));
+
+const interruptCause = (cause: Cause.Cause<unknown>): Cause.Cause<never> =>
+  Cause.fromReasons(cause.reasons.filter(Cause.isInterruptReason));
 
 const APPROVAL_KINDS = new Set<OrchestrationV2RuntimeRequest["kind"]>([
   "command",
@@ -260,6 +275,14 @@ const make = Effect.gen(function* () {
     return result.item;
   });
 
+  const followThreadOwner = Effect.fnUntraced(function* (threadId: ThreadId, botId: BotId) {
+    const moved = yield* store
+      .reassignThreadInboxItems({ threadId, botId })
+      .pipe(Effect.mapError(routerError("inbox.reassignThread")));
+    if (moved > 0) yield* publish;
+    return moved > 0;
+  });
+
   const findThread = Effect.fnUntraced(function* (threadId: ThreadId) {
     return yield* projections
       .findThread(threadId)
@@ -365,6 +388,31 @@ const make = Effect.gen(function* () {
     return updated !== null;
   });
 
+  /** Files a thread's waiting approvals and questions for its bot, as when a bot adopts it. */
+  const fileOpenRequests = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    updatedAt: string,
+  ) {
+    const { runtimeRequests } = yield* projections
+      .getThreadRecords(thread.id, ["runtimeRequests"])
+      .pipe(Effect.mapError(routerError("thread.records")));
+    const open = runtimeRequests.filter(
+      (request) =>
+        request.status === "pending" &&
+        (APPROVAL_KINDS.has(request.kind) || request.kind === "user_input"),
+    );
+    if (open.length === 0) return false;
+    const { turnItems } = yield* projections
+      .getThreadRecords(thread.id, ["turnItems"])
+      .pipe(Effect.mapError(routerError("thread.records")));
+    let filed = false;
+    for (const request of open) {
+      const written = yield* upsertRuntimeRequest(thread, request, turnItems, updatedAt);
+      if (written !== null) filed = true;
+    }
+    return filed;
+  });
+
   const projectTitleFor = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
     if (Option.isNone(projectStore)) return thread.projectId;
     return yield* projectStore.value.getShell(thread.projectId).pipe(
@@ -401,39 +449,49 @@ const make = Effect.gen(function* () {
       Effect.mapError(routerError("handoffs.listActive")),
     );
     for (const handoff of active.filter((candidate) => handoffMatchesRun(candidate, thread, run))) {
-      const outcome = { summary, targetThreadId: thread.id };
-      const finish =
-        run.status === "completed"
-          ? handoffs.complete(handoff.id, outcome)
-          : handoffs.fail(handoff.id, outcome);
-      const finished = yield* finish.pipe(Effect.mapError(routerError("handoff.finish")));
-      finishedHandoffs.push(handoff);
-      yield* upsertInboxItem({
-        id: BotInboxItemIdSchema.make(`bot-inbox:handoff-completion:${handoff.id}`),
-        botId: handoff.fromBotId,
-        kind: "handoff",
-        status: "pending",
-        threadId: thread.id,
-        projectId: thread.projectId,
-        runtimeRequestId: null,
-        runId: run.id,
-        turnItemId: null,
-        handoffId: handoff.id,
-        title: run.status === "completed" ? "Handoff completed" : "Handoff failed",
-        summary,
-        payloadJson: jsonText({
-          handoffId: handoff.id,
-          fromBotId: handoff.fromBotId,
-          toBotId: handoff.toBotId,
-          sourceThreadId: handoff.sourceThreadId,
-          targetThreadId: thread.id,
-          prompt: handoff.prompt,
-          status: finished.status,
-        }),
-        createdAt: finished.completedAt ?? DateTime.formatIso(run.completedAt ?? run.requestedAt),
-        updatedAt: finished.updatedAt,
-        resolvedAt: null,
-      });
+      const result = yield* handoffs
+        .finishWithInboxItem(
+          handoff.id,
+          run.status === "completed" ? "completed" : "failed",
+          { summary, targetThreadId: thread.id },
+          (finished) => ({
+            id: BotInboxItemIdSchema.make(`bot-inbox:handoff-completion:${handoff.id}`),
+            botId: handoff.fromBotId,
+            kind: "handoff",
+            status: "pending",
+            threadId: thread.id,
+            projectId: thread.projectId,
+            runtimeRequestId: null,
+            runId: run.id,
+            turnItemId: null,
+            handoffId: handoff.id,
+            title: run.status === "completed" ? "Handoff completed" : "Handoff failed",
+            summary,
+            payloadJson: jsonText({
+              handoffId: handoff.id,
+              fromBotId: handoff.fromBotId,
+              toBotId: handoff.toBotId,
+              sourceThreadId: handoff.sourceThreadId,
+              targetThreadId: thread.id,
+              prompt: handoff.prompt,
+              status: finished.status,
+            }),
+            createdAt:
+              finished.completedAt ?? DateTime.formatIso(run.completedAt ?? run.requestedAt),
+            updatedAt: finished.updatedAt,
+            resolvedAt: null,
+          }),
+        )
+        .pipe(
+          Effect.catchTags({
+            BotHandoffNotFoundError: () => Effect.succeed(null),
+            BotHandoffStatusError: () => Effect.succeed(null),
+          }),
+          Effect.mapError(routerError("handoff.finish")),
+        );
+      if (result === null) continue;
+      if (result.inboxItemWritten !== null) yield* publish;
+      finishedHandoffs.push(result.handoff);
     }
     return finishedHandoffs;
   });
@@ -740,6 +798,13 @@ const make = Effect.gen(function* () {
           DateTime.formatIso(event.occurredAt),
         );
       }
+      case "thread.metadata-updated": {
+        const botId = managedByBotIdOf(event.payload);
+        if (botId === null) return false;
+        const moved = yield* followThreadOwner(event.payload.id, botId);
+        const filed = yield* fileOpenRequests(event.payload, DateTime.formatIso(event.occurredAt));
+        return moved || filed;
+      }
       case "thread.pull-request-synced": {
         if (managedByBotIdOf(event.payload) === null) return false;
         const links = visiblePullRequests(event.payload);
@@ -755,25 +820,61 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // One bad row or deleted projection must not kill the process-wide router.
-  const handleEvent = Effect.fnUntraced(
-    function* (event: OrchestrationV2DomainEvent) {
-      return yield* routeEvent(event);
-    },
-    (effect, event) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("routing an orchestration event to bots failed", {
-            threadId: event.threadId,
-            eventType: event.type,
-            cause,
-          }).pipe(Effect.as(false)),
-        ),
-      ),
-  );
+  // Per-event stream loop: retries transient failures with bounded backoff before advancing past a poison event.
+  const handleStreamedEvent = Effect.fnUntraced(function* (stored: OrchestrationV2StoredEvent) {
+    for (let attempt = 1; ; attempt += 1) {
+      const exit = yield* Effect.exit(routeEvent(stored.event));
+      if (Exit.isSuccess(exit)) {
+        return { acted: exit.value, skipped: false } as const;
+      }
+      if (Cause.hasInterrupts(exit.cause)) {
+        return yield* Effect.failCause(interruptCause(exit.cause));
+      }
+      if (attempt >= EVENT_RETRY_MAX_ATTEMPTS) {
+        yield* Effect.logWarning(
+          "skipping orchestration event after bot router retries exhausted",
+          {
+            sequence: stored.sequence,
+            threadId: stored.event.threadId,
+            eventType: stored.event.type,
+            attempts: EVENT_RETRY_MAX_ATTEMPTS,
+            cause: exit.cause,
+          },
+        );
+        return { acted: false, skipped: true } as const;
+      }
+      const retryDelayMs = boundedBackoffMs(
+        attempt,
+        EVENT_RETRY_BASE_DELAY_MS,
+        EVENT_RETRY_MAX_DELAY_MS,
+      );
+      yield* Effect.logWarning("routing an orchestration event to bots failed; retrying", {
+        sequence: stored.sequence,
+        threadId: stored.event.threadId,
+        eventType: stored.event.type,
+        attempt,
+        maxAttempts: EVENT_RETRY_MAX_ATTEMPTS,
+        retryDelayMs,
+        cause: exit.cause,
+      });
+      yield* Effect.sleep(Duration.millis(retryDelayMs));
+    }
+  });
 
+  // One bad row or deleted projection must not kill the process-wide router.
   const handle: BotEventRouter["Service"]["handle"] = (event) =>
-    handleEvent(event).pipe(Effect.asVoid);
+    routeEvent(event).pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.failCause(interruptCause(cause))
+          : Effect.logWarning("routing an orchestration event to bots failed", {
+              threadId: event.threadId,
+              eventType: event.type,
+              cause,
+            }),
+      ),
+    );
 
   const reconcileThread = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
@@ -797,6 +898,7 @@ const make = Effect.gen(function* () {
       }
     }
     if (botId !== null) {
+      yield* followThreadOwner(thread.id, botId);
       for (const request of records.runtimeRequests) {
         if (request.status !== "pending") continue;
         yield* upsertRuntimeRequest(
@@ -1040,28 +1142,53 @@ const make = Effect.gen(function* () {
           let seenCursor = startAfter;
           let unflushedCount = 0;
 
-          yield* Stream.runForEach(eventSink.stream({ afterSequence: startAfter }), (stored) =>
-            Effect.gen(function* () {
-              if (stored.sequence <= seenCursor) return;
-              const acted = yield* handleEvent(stored.event);
-              seenCursor = Math.max(seenCursor, stored.sequence);
-              if (acted) {
-                unflushedCount = 0;
-                yield* persistCursor(seenCursor);
-                return;
+          yield* Effect.gen(function* () {
+            let streamFailures = 0;
+            while (true) {
+              let progressed = false;
+              const exit = yield* Effect.exit(
+                Effect.suspend(() =>
+                  Stream.runForEach(eventSink.stream({ afterSequence: seenCursor }), (stored) =>
+                    Effect.gen(function* () {
+                      if (stored.sequence <= seenCursor) return;
+                      const outcome = yield* handleStreamedEvent(stored);
+                      progressed = true;
+                      seenCursor = Math.max(seenCursor, stored.sequence);
+                      if (outcome.acted || outcome.skipped) {
+                        unflushedCount = 0;
+                        yield* persistCursor(seenCursor);
+                        return;
+                      }
+                      unflushedCount += 1;
+                      if (unflushedCount >= CURSOR_FLUSH_EVENT_THRESHOLD) {
+                        unflushedCount = 0;
+                        yield* persistCursor(seenCursor);
+                      }
+                    }),
+                  ),
+                ),
+              );
+              if (Exit.isSuccess(exit)) return;
+              if (Cause.hasInterrupts(exit.cause)) {
+                return yield* Effect.failCause(interruptCause(exit.cause));
               }
-              unflushedCount += 1;
-              if (unflushedCount >= CURSOR_FLUSH_EVENT_THRESHOLD) {
-                unflushedCount = 0;
-                yield* persistCursor(seenCursor);
-              }
-            }),
-          ).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("bot event router event stream failed", { cause }),
-            ),
-            Effect.ensuring(Effect.suspend(() => persistCursor(seenCursor))),
-          );
+              unflushedCount = 0;
+              yield* persistCursor(seenCursor);
+              streamFailures = progressed ? 1 : streamFailures + 1;
+              const retryDelayMs = boundedBackoffMs(
+                streamFailures,
+                STREAM_RESTART_BASE_DELAY_MS,
+                STREAM_RESTART_MAX_DELAY_MS,
+              );
+              yield* Effect.logWarning("bot event router event stream failed; restarting", {
+                afterSequence: seenCursor,
+                attempt: streamFailures,
+                retryDelayMs,
+                cause: exit.cause,
+              });
+              yield* Effect.sleep(Duration.millis(retryDelayMs));
+            }
+          }).pipe(Effect.ensuring(Effect.suspend(() => persistCursor(seenCursor))));
         }),
       );
     }),

@@ -173,6 +173,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
     readonly beforeProfilePut?: Effect.Effect<void, ConnectionTransientError>;
     readonly beforeSetRoutes?: Effect.Effect<void>;
+    readonly descriptorLabel?: string;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -412,6 +413,18 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
             ? { _tag: "Bearer", token: credential.value.token }
             : null,
         target,
+        ...(options?.descriptorLabel === undefined
+          ? {}
+          : {
+              descriptor: {
+                environmentId: target.environmentId,
+                label: options.descriptorLabel,
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "1.0.0",
+                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                capabilities: { repositoryIdentity: true },
+              },
+            }),
       };
       if (options?.prepareError) return yield* options.prepareError;
       const heldError = options?.beforePrepareRoute
@@ -2512,6 +2525,101 @@ describe("EnvironmentRegistry routes", () => {
         expect(
           (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.target.label,
         ).toBe("Studio");
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("an environment the user never renamed takes the machine's name when re-paired", () =>
+    Effect.gen(function* () {
+      const environmentId = LAN_TARGET.environmentId;
+      const harness = yield* makeHarness(
+        [LAN_TARGET],
+        [LAN_PROFILE],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.register(
+          lanRegistration(
+            new BearerConnectionTarget({ ...LAN_TARGET, label: "ROG · R3" }),
+            new BearerConnectionProfile({ ...LAN_PROFILE, label: "ROG · R3" }),
+          ),
+        );
+
+        const target = (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.target;
+        expect(target?.label).toBe("ROG · R3");
+        expect(target?.machineLabel).toBeUndefined();
+        expect(
+          routesOf(yield* Ref.get(harness.storedTargets), environmentId).map(
+            (target) => target.label,
+          ),
+        ).toEqual(["ROG · R3"]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("an environment the user never renamed follows the label its server reports", () =>
+    Effect.gen(function* () {
+      const environmentId = LAN_TARGET.environmentId;
+      const harness = yield* makeHarness(
+        [LAN_TARGET],
+        [LAN_PROFILE],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+        { descriptorLabel: "ROG · R3" },
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
+        );
+        yield* SubscriptionRef.changes(registry.entries).pipe(
+          Stream.filter((entries) => entries.get(environmentId)?.target.label === "ROG · R3"),
+          Stream.runHead,
+        );
+
+        expect(
+          routesOf(yield* Ref.get(harness.storedTargets), environmentId).map(
+            (target) => target.label,
+          ),
+        ).toEqual(["ROG · R3"]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("a rename outlasts the machine's name changing and resets to it", () =>
+    Effect.gen(function* () {
+      const environmentId = LAN_TARGET.environmentId;
+      const harness = yield* makeHarness(
+        [LAN_TARGET],
+        [LAN_PROFILE],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const current = Effect.map(
+          SubscriptionRef.get(registry.entries),
+          (entries) => entries.get(environmentId)?.target,
+        );
+        yield* registry.setLabel(environmentId, "Studio");
+        expect(yield* current).toMatchObject({ label: "Studio", machineLabel: LAN_TARGET.label });
+
+        yield* registry.register(
+          lanRegistration(
+            new BearerConnectionTarget({ ...LAN_TARGET, label: "ROG · R3" }),
+            new BearerConnectionProfile({ ...LAN_PROFILE, label: "ROG · R3" }),
+          ),
+        );
+        expect(yield* current).toMatchObject({ label: "Studio", machineLabel: "ROG · R3" });
+
+        yield* registry.setLabel(environmentId, null);
+        const reset = yield* current;
+        expect(reset?.label).toBe("ROG · R3");
+        expect(reset?.machineLabel).toBeUndefined();
+        expect(routesOf(yield* Ref.get(harness.storedTargets), environmentId)).toEqual([
+          new BearerConnectionTarget({ ...LAN_TARGET, label: "ROG · R3" }),
+        ]);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );

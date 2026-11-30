@@ -16,11 +16,9 @@ import {
   type BotPlaybook,
   type BotRecord,
   type BotUpdateInput,
-  type BotWithLiveState,
   type BrowserProfile,
   type ModelSelection,
   type ProjectId,
-  type RuntimeMode,
   type ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -61,7 +59,6 @@ import { newMessageId } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjects, useQuietThreadShell, useQuietThreadShells } from "~/state/entities";
-import { usePrimaryEnvironmentId } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment, useEnvironmentThread } from "~/state/threads";
@@ -76,6 +73,7 @@ import {
   botPlaybooksAtom,
   botsDefaultModelSelectionAtom,
   botsSettingsLoadedAtom,
+  type EnvironmentBot,
   refreshBotManageLists,
   refreshBotSettings,
   type BotManageList,
@@ -226,34 +224,34 @@ function BotWorkspace({
   bot,
   bots,
 }: {
-  readonly bot: BotWithLiveState;
-  readonly bots: readonly BotWithLiveState[];
+  readonly bot: EnvironmentBot;
+  readonly bots: readonly EnvironmentBot[];
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const environmentId = usePrimaryEnvironmentId();
+  const { environmentId } = bot;
   const threadShells = useQuietThreadShells();
   const projects = useProjects();
   // Read before Manage opens: a playbook run or schedule picks its model as soon as it's clicked.
-  const botsDefaultModelSelection = useAtomValue(botsDefaultModelSelectionAtom);
-  const botsSettingsLoaded = useAtomValue(botsSettingsLoadedAtom);
+  const botsDefaultModelSelection = useAtomValue(botsDefaultModelSelectionAtom(environmentId));
+  const botsSettingsLoaded = useAtomValue(botsSettingsLoadedAtom(environmentId));
   const browserProfiles = useClientSettings((settings) =>
     resolveBrowserProfiles(settings.browserProfiles),
   );
-  const ensureMainThread = useEnsureBotMainThread();
-  const updateBot = useUpdateBot();
-  const respondToInbox = useRespondToBotInbox();
-  const dismissInbox = useDismissBotInbox();
-  const launchThread = useLaunchBotThread();
-  const createHandoff = useCreateBotHandoff();
-  const writeMemoryFile = useWriteBotMemoryFile();
-  const savePlaybook = useSaveBotPlaybook();
-  const startWorkflow = useStartBotWorkflow();
-  const stopWorkflow = useStopBotWorkflow();
-  const upsertScheduledTask = useUpsertBotScheduledTask();
-  const toggleScheduledTask = useToggleBotScheduledTask();
-  const runScheduledTaskNow = useRunBotScheduledTaskNow();
-  const deleteScheduledTask = useDeleteBotScheduledTask();
+  const ensureMainThread = useEnsureBotMainThread(environmentId);
+  const updateBot = useUpdateBot(environmentId);
+  const respondToInbox = useRespondToBotInbox(environmentId);
+  const dismissInbox = useDismissBotInbox(environmentId);
+  const launchThread = useLaunchBotThread(environmentId);
+  const createHandoff = useCreateBotHandoff(environmentId);
+  const writeMemoryFile = useWriteBotMemoryFile(environmentId);
+  const savePlaybook = useSaveBotPlaybook(environmentId);
+  const startWorkflow = useStartBotWorkflow(environmentId);
+  const stopWorkflow = useStopBotWorkflow(environmentId);
+  const upsertScheduledTask = useUpsertBotScheduledTask(environmentId);
+  const toggleScheduledTask = useToggleBotScheduledTask(environmentId);
+  const runScheduledTaskNow = useRunBotScheduledTaskNow(environmentId);
+  const deleteScheduledTask = useDeleteBotScheduledTask(environmentId);
   const createBrowserProfile = useCreateBrowserProfileForBot();
   const openPreview = useAtomCommand(previewEnvironment.open);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -297,10 +295,7 @@ function BotWorkspace({
   const recordingTabIdRef = useRef<string | null>(null);
 
   const mainThreadId = bot.mainThreadId ?? ensuredMainThreadId;
-  const mainThreadRef =
-    environmentId !== null && mainThreadId !== null
-      ? scopeThreadRef(environmentId, mainThreadId)
-      : null;
+  const mainThreadRef = mainThreadId === null ? null : scopeThreadRef(environmentId, mainThreadId);
   const mainThreadShell = useQuietThreadShell(mainThreadRef);
   const mainThreadDetail = useEnvironmentThread(
     mainThreadRef !== null && mainThreadShell === null ? mainThreadRef.environmentId : null,
@@ -324,12 +319,10 @@ function BotWorkspace({
     threadsTabActive ? botManagedThreadsAtom(bot.id) : null,
   );
   const connectedAppsQuery = useEnvironmentQuery(
-    connectedAppsNeeded ? botConnectedAppsCatalogAtom : null,
+    connectedAppsNeeded ? botConnectedAppsCatalogAtom(environmentId) : null,
   );
   const scheduledTasksQuery = useEnvironmentQuery(
-    schedulesNeeded && environmentId !== null
-      ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
-      : null,
+    schedulesNeeded ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
   const manageQueries = [
     inboxQuery,
@@ -369,7 +362,7 @@ function BotWorkspace({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to allocate the bot's main thread; after a failure it waits for Try again
   useEffect(() => {
-    if (environmentId === null || mainThreadId !== null || mainThreadError !== null) return;
+    if (mainThreadId !== null || mainThreadError !== null) return;
     if (ensuringRef.current) return;
     ensuringRef.current = true;
     void ensureMainThread({ botId: bot.id })
@@ -383,7 +376,7 @@ function BotWorkspace({
       .finally(() => {
         ensuringRef.current = false;
       });
-  }, [bot.id, ensureMainThread, environmentId, mainThreadError, mainThreadId]);
+  }, [bot.id, ensureMainThread, mainThreadError, mainThreadId]);
 
   const projectTitle = (projectId: ProjectId | null | undefined) =>
     projects.find((project) => project.id === projectId)?.title;
@@ -403,7 +396,11 @@ function BotWorkspace({
       updatedAt: shell?.updatedAt ?? bot.updatedAt,
     };
   });
-  const handoffTargets = botHandoffTargetBots(bots, bot.id);
+  // A handoff is delivered by the bot's own server, which only knows its own bots.
+  const handoffTargets = botHandoffTargetBots(
+    bots.filter((candidate) => candidate.environmentId === environmentId),
+    bot.id,
+  );
   const botSchedules = botSchedulesForBot(scheduledTasks, bot.id);
   const modelSelectionForNewWork = () =>
     bot.preferredModelSelection ?? botsDefaultModelSelection ?? mainThreadShell?.modelSelection;
@@ -411,7 +408,7 @@ function BotWorkspace({
   const waitingForDefaultModel = () => {
     if (bot.preferredModelSelection || botsSettingsLoaded) return false;
     // Ask again, so trying again works even if the first read never answered.
-    refreshBotSettings(registry);
+    refreshBotSettings(registry, environmentId);
     return true;
   };
   const defaultModelLoading = () => gt("Bot settings are still loading. Try again in a moment.");
@@ -425,7 +422,6 @@ function BotWorkspace({
     });
 
   const openThread = (threadId: ThreadId) => {
-    if (environmentId === null) return;
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
   };
   const inboxThreadContext = (threadId: ThreadId) => {
@@ -542,7 +538,7 @@ function BotWorkspace({
     }
   };
   const runPlaybook = (playbook: BotPlaybook) => {
-    if (environmentId === null || mainThreadId === null) {
+    if (mainThreadId === null) {
       showActionError(gt("Could not run playbook"), gt("The bot's main thread is not ready."));
       return;
     }
@@ -676,9 +672,6 @@ function BotWorkspace({
   const onRemoveSkill = useStableCallback((name: string) =>
     updateBotFields({ skillNames: bot.skillNames.filter((skill) => skill !== name) }),
   );
-  const onUpdateRuntimeMode = useStableCallback((mode: RuntimeMode | null) =>
-    updateBotFields({ defaultRuntimeMode: mode }),
-  );
   const onUpdatePreferredModel = useStableCallback((selection: ModelSelection | null) => {
     void updateBotFields({ preferredModelSelection: selection });
   });
@@ -752,6 +745,7 @@ function BotWorkspace({
         {stripInboxItems.length > 0 ? (
           <div className="shrink-0 border-b border-border bg-background px-4 py-3">
             <BotInboxStrip
+              environmentId={environmentId}
               items={stripInboxItems}
               onOpenThread={onOpenInboxThread}
               threadContextByThreadId={onInboxThreadContext}
@@ -797,6 +791,7 @@ function BotWorkspace({
             <SheetTitle>{gt("Manage {name}", { name: bot.name })}</SheetTitle>
           </SheetHeader>
           <BotWorkspaceRightPanel
+            environmentId={environmentId}
             activeTab={manageTab}
             activityItems={activityInboxItems}
             activityRespondingItemIds={respondingIds}
@@ -841,7 +836,6 @@ function BotWorkspace({
             onSyncIdentityFromDisk={onSyncIdentityFromDisk}
             onToggleProject={onToggleProject}
             onToggleSchedule={onToggleSchedule}
-            onUpdateRuntimeMode={onUpdateRuntimeMode}
             playbooks={playbooks}
             preferredModelPicker={
               <BotPreferredModelPicker

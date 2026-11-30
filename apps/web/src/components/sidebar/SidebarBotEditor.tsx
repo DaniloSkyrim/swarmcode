@@ -33,7 +33,9 @@ export function SidebarBotEditor({
   const browserProfiles = useClientSettings((settings) =>
     resolveBrowserProfiles(settings.browserProfiles),
   );
-  const botConnectedAppsQuery = useEnvironmentQuery(botConnectedAppsCatalogAtom);
+  const botConnectedAppsQuery = useEnvironmentQuery(
+    primaryEnvironmentId === null ? null : botConnectedAppsCatalogAtom(primaryEnvironmentId),
+  );
   const botConnectedApps = botConnectedAppsQuery.data?.apps ?? [];
   return (
     <BotEditorDialog

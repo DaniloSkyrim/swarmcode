@@ -152,6 +152,7 @@ import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
 import * as BotEventRouter from "./bots/BotEventRouter.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import { makeBotsRpcHandlers } from "./ws/botsRpcHandlers.ts";
+import * as ThreadMove from "./r3/ThreadMove.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1658,6 +1659,7 @@ export const layerWsRpc = (
       const botConnectedApps = yield* BotConnectedAppsService.BotConnectedAppsService;
       const botEventRouter = yield* BotEventRouter.BotEventRouter;
       const botStore = yield* BotStore.BotStore;
+      const threadMove = yield* ThreadMove.ThreadMove;
       const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
       const mcpProviderSessions = yield* McpProviderSessions.McpProviderSessions;
       const projections = yield* ProjectionStoreV2;
@@ -2140,6 +2142,7 @@ export const layerWsRpc = (
         serverEnvironment,
         previewAutomation,
         mcpProviderSessions,
+        threadMove,
         newCommandId: serverCommandId("bot"),
       });
 
@@ -4100,6 +4103,7 @@ export const layer = Layer.unwrap(
     const agySwarm = yield* Effect.serviceOption(AgySwarm.AgySwarm);
     const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const threadMove = yield* ThreadMove.ThreadMove;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4212,6 +4216,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+                  Layer.succeed(ThreadMove.ThreadMove, threadMove),
                   agySwarm._tag === "Some"
                     ? Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)
                     : Layer.empty,

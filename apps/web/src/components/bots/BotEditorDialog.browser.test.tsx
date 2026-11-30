@@ -1,4 +1,9 @@
-import { BotId, type BotRecord } from "@t3tools/contracts";
+import {
+  type BotCreateInput,
+  BotId,
+  type BotRecord,
+  type BotUpdateInput,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -77,4 +82,57 @@ it("saves an explicit factory grant on a bot", async () => {
   expect(onSubmit).toHaveBeenCalledWith(
     expect.objectContaining({ id: bot.id, canCreateBots: true }),
   );
+});
+
+it("omits unchanged rolePrompt on edit and sends it when edited", async () => {
+  {
+    const onSubmit = vi.fn<(input: BotCreateInput | BotUpdateInput) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    await using _screen = await render(
+      <BotEditorDialog
+        open
+        mode="edit"
+        initialBot={bot}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+        projects={[]}
+        browserProfiles={[]}
+        connectedApps={[]}
+      />,
+    );
+    const nameInput = page.getByRole("textbox", { name: "Name", exact: true });
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Scout Renamed");
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submitted = onSubmit.mock.calls[0]?.[0];
+    expect(submitted).toEqual(expect.objectContaining({ id: bot.id, name: "Scout Renamed" }));
+    expect(submitted).not.toHaveProperty("rolePrompt");
+  }
+
+  {
+    const onSubmit = vi.fn<(input: BotCreateInput | BotUpdateInput) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    await using _screen = await render(
+      <BotEditorDialog
+        open
+        mode="edit"
+        initialBot={bot}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+        projects={[]}
+        browserProfiles={[]}
+        connectedApps={[]}
+      />,
+    );
+    const roleInput = page.getByRole("textbox", { name: "Role", exact: true });
+    await userEvent.clear(roleInput);
+    await userEvent.type(roleInput, "Read and triage mentions.");
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ id: bot.id, rolePrompt: "Read and triage mentions." }),
+    );
+  }
 });

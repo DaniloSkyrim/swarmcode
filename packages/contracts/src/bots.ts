@@ -15,6 +15,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { OrchestrationV2LinkOrigin } from "./orchestrationV2.ts";
 import {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
@@ -56,6 +57,8 @@ export const BotProvenance = Schema.Union([
     kind: Schema.Literal("thread"),
     threadId: ThreadId,
     threadTitle: Schema.String,
+    /** Set when a linked environment's thread created it; `threadId` is that environment's. */
+    linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     createdAt: IsoDateTime,
   }),
   Schema.Struct({
@@ -373,6 +376,14 @@ export const BotFactoryCreateInput = Schema.Struct({
   ...agentCreateFields,
   rolePrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(24_000)),
   playbooks: Schema.optional(Schema.Array(BotFactoryPlaybook).check(Schema.isMaxLength(8))),
+  firstTask: Schema.optional(
+    Schema.Struct({
+      // Short enough that the approval card shows all of it.
+      message: TrimmedNonEmptyString.check(Schema.isMaxLength(4_000)),
+      title: Schema.optional(TrimmedNonEmptyString),
+      projectId: Schema.optional(ProjectId),
+    }),
+  ),
   routines: Schema.optional(Schema.Array(BotFactoryRoutine).check(Schema.isMaxLength(4))),
 });
 export type BotFactoryCreateInput = typeof BotFactoryCreateInput.Type;
@@ -489,6 +500,21 @@ export const BotThreadsLaunchResult = Schema.Struct({
   threadId: ThreadId,
 });
 export type BotThreadsLaunchResult = typeof BotThreadsLaunchResult.Type;
+
+/** Hands a thread to a bot, from its current bot or from none, without touching its run or session. */
+export const BotThreadsMoveInput = Schema.Struct({
+  threadId: ThreadId,
+  toBotId: BotId,
+});
+export type BotThreadsMoveInput = typeof BotThreadsMoveInput.Type;
+
+export const BotThreadsMoveResult = Schema.Struct({
+  threadId: ThreadId,
+  /** Null when no bot managed the thread before. */
+  fromBotId: Schema.NullOr(BotId),
+  toBotId: BotId,
+});
+export type BotThreadsMoveResult = typeof BotThreadsMoveResult.Type;
 
 export const BotPlaybookListInput = Schema.Struct({
   botId: BotId,

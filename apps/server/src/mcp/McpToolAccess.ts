@@ -168,6 +168,29 @@ export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
   );
 
 /**
+ * Acts as the calling thread, here or in a linked environment. There, `handle` gets that
+ * environment's link as its client, calling for the thread named in `T3-Sender-Thread`, and
+ * must refuse other outside clients itself. Bound there, `checkHere` first checks the calling
+ * thread here, which the linked environment cannot see.
+ */
+export const actsAsCallerAcrossLinks = <P, A, E, R, R2>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+  checkHere: () => Effect.Effect<unknown, OrchestratorMcpFailure, R2>,
+) =>
+  declare(
+    (params: P): Effect.Effect<A, E | OrchestratorMcpFailure, R | R2 | WritingServices> =>
+      writingCaller.pipe(Effect.flatMap(() => handle(params))),
+    // Its tool depends on R2, and the handler that forwards runs with its tool's services.
+    (() =>
+      requireThreadCaller.pipe(
+        Effect.andThen(writingCaller),
+        Effect.andThen(checkHere()),
+      )) as RemoteCheck<P>,
+  );
+
+type WritingServices = Effect.Services<typeof writingCaller>;
+
+/**
  * Changes something that belongs to no thread, such as a pending upload or a
  * scheduled task. Work a linked environment started may not: none of it
  * carries the link's origin, so none of it is that link's.

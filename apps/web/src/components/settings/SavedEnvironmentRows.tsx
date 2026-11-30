@@ -495,6 +495,7 @@ export function SavedBackendListRow({
         onOpenChange={setRenameOpen}
         environmentId={environmentId}
         label={environment.label}
+        isRenamed={environment.entry.target.machineLabel !== undefined}
       />
     </EnvironmentRow>
   );

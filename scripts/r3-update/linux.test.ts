@@ -24,7 +24,7 @@ import {
   renderLauncherEntry,
   singletonLockPid,
 } from "./linux.ts";
-import { start } from "./io.ts";
+import { run, start } from "./io.ts";
 
 const plan = planR3Release("v0.1.13-nightly.20261125.5258.r3.1")!;
 const commit = "abcdef123456";
@@ -113,6 +113,10 @@ describe("R3 AppImage inspection", () => {
           desktopEntry: r3Entry.replace("x-scheme-handler/r3code", "x-scheme-handler/t3code"),
         });
         assert.isTrue(Result.isFailure(yield* Effect.result(inspectAppImage(t3))));
+
+        const nonExecutable = yield* fakeAppImage(root, "NonExec.AppImage");
+        yield* fs.chmod(nonExecutable, 0o644);
+        assert.isTrue(Result.isFailure(yield* Effect.result(inspectAppImage(nonExecutable))));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -234,6 +238,117 @@ describe("R3 Linux install", () => {
     // Quoting escapes `"` as `\"`; the string-value rule then doubles that backslash.
     assert.include(entry, 'Exec="/home/u/My \\\\"Apps\\\\"/R3 100%%.AppImage" %U');
   });
+
+  it.effect(
+    "installs non-executable downloaded AppImages without mutating source permissions and cleans up on rejection",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          if (
+            (yield* HostProcess.Platform) !== "linux" ||
+            (yield* HostProcess.Architecture) !== "x64"
+          ) {
+            return;
+          }
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+          const installer = path.join(repoRoot, "scripts", "r3-linux-install.ts");
+          const root = yield* fs.realPath(
+            yield* fs.makeTempDirectoryScoped({ prefix: "r3-install-" }),
+          );
+          const home = path.join(root, "home");
+          const data = path.join(root, "data");
+          const config = path.join(root, "config");
+          const downloads = path.join(root, "downloads");
+          yield* fs.makeDirectory(home, { recursive: true });
+          yield* fs.makeDirectory(downloads, { recursive: true });
+          const paths = linuxInstallPaths(home, data, config);
+
+          const runInstall = (target: string) =>
+            run(process.execPath, [installer, target], {
+              cwd: repoRoot,
+              env: {
+                HOME: home,
+                XDG_DATA_HOME: data,
+                XDG_CONFIG_HOME: config,
+                PATH: "/usr/bin:/bin",
+              },
+              isolated: true,
+            });
+
+          // Freshly downloaded 0644 AppImage installs as 0755 without changing the source mode.
+          const downloaded = yield* fakeAppImage(downloads, "R3-Code-0644.AppImage");
+          yield* fs.chmod(downloaded, 0o644);
+          const first = yield* runInstall(downloaded);
+          assert.equal(first.code, 0, first.stderr || first.stdout);
+          assert.deepEqual(JSON.parse(first.stdout), {
+            installed: paths.app,
+            version: plan.version,
+            commit,
+            previous: null,
+            launcher: paths.launcher,
+            opened: false,
+          });
+          assert.equal((yield* fs.stat(downloaded)).mode & 0o777, 0o644);
+          assert.equal((yield* fs.stat(paths.app)).mode & 0o777, 0o755);
+          assert.include(yield* inspectAppImage(paths.app), { version: plan.version, commit });
+          assert.deepEqual(yield* fs.readDirectory(paths.dir), [path.basename(paths.app)]);
+          assert.isTrue(yield* fs.exists(paths.launcher));
+          assert.isTrue(yield* fs.exists(paths.icon));
+
+          // An existing updater staging file in paths.dir stays untouched across installs and rejections.
+          const unrelatedStaged = "keep-unrelated-staged";
+          yield* fs.writeFileString(paths.staged, unrelatedStaged);
+          yield* fs.chmod(paths.staged, 0o644);
+          const expectedEntries = [
+            path.basename(paths.staged),
+            path.basename(paths.app),
+          ].toSorted();
+
+          // Read-only 0444 AppImage via a symlink reinstalls cleanly and keeps source read-only.
+          const readOnly = yield* fakeAppImage(downloads, "R3-Code-0444.AppImage");
+          yield* fs.chmod(readOnly, 0o444);
+          const symlink = path.join(downloads, "latest.AppImage");
+          yield* fs.symlink(readOnly, symlink);
+          const reinstall = yield* runInstall(symlink);
+          assert.equal(reinstall.code, 0, reinstall.stderr || reinstall.stdout);
+          assert.equal(JSON.parse(reinstall.stdout).previous, plan.version);
+          assert.equal((yield* fs.stat(readOnly)).mode & 0o777, 0o444);
+          assert.equal((yield* fs.stat(paths.app)).mode & 0o777, 0o755);
+          assert.deepEqual((yield* fs.readDirectory(paths.dir)).toSorted(), expectedEntries);
+          assert.equal(yield* fs.readFileString(paths.staged), unrelatedStaged);
+          assert.equal((yield* fs.stat(paths.staged)).mode & 0o777, 0o644);
+
+          // Non-R3 0644 AppImage is rejected without leaving a temp file or altering source/staged files.
+          const nonR3 = yield* fakeAppImage(downloads, "Other.AppImage", {
+            desktopEntry: r3Entry.replace("x-scheme-handler/r3code", "x-scheme-handler/t3code"),
+          });
+          yield* fs.chmod(nonR3, 0o644);
+          const rejected = yield* runInstall(nonR3);
+          assert.notEqual(rejected.code, 0);
+          assert.include(rejected.stderr || rejected.stdout, "verify R3 desktop entry and scheme");
+          assert.equal((yield* fs.stat(nonR3)).mode & 0o777, 0o644);
+          assert.deepEqual((yield* fs.readDirectory(paths.dir)).toSorted(), expectedEntries);
+          assert.equal(yield* fs.readFileString(paths.staged), unrelatedStaged);
+          assert.equal((yield* fs.stat(paths.staged)).mode & 0o777, 0o644);
+
+          // Non-regular files (directories) are rejected cleanly.
+          const dirResult = yield* runInstall(downloads);
+          assert.notEqual(dirResult.code, 0);
+          assert.include(dirResult.stderr || dirResult.stdout, "is not a regular file");
+
+          // Passing the installed copy is rejected without unlinking it.
+          const alreadyInstalled = yield* runInstall(paths.app);
+          assert.notEqual(alreadyInstalled.code, 0);
+          assert.include(
+            alreadyInstalled.stderr || alreadyInstalled.stdout,
+            "is already the installed copy",
+          );
+          assert.isTrue(yield* fs.exists(paths.app));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("R3 Linux processes", () => {

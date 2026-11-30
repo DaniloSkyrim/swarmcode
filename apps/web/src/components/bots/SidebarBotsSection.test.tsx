@@ -12,6 +12,7 @@ import {
 import {
   filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
+  sidebarBotModeOtherThreads,
   sidebarThreadManagingBotId,
 } from "../sidebar/SidebarBotModeTree";
 import {
@@ -249,6 +250,58 @@ describe("groupSidebarBotThreads", () => {
     expect(groupSidebarBotThreads([owner], [child])[0]?.threads.map((entry) => entry.id)).toEqual([
       "thread-child",
     ]);
+  });
+});
+
+describe("sidebarBotModeOtherThreads", () => {
+  it("lists every non-archived thread no bot owns once, newest first", () => {
+    const owner = bot({
+      id: "bot-owner" as BotId,
+      mainThreadId: "thread-bot-main" as ThreadId,
+    });
+    const archivedOwner = bot({
+      id: "bot-archived" as BotId,
+      mainThreadId: "thread-archived-bot-main" as ThreadId,
+      archivedAt: "2026-04-25T01:00:00.000Z",
+    });
+    const userOlder = thread({
+      id: "thread-user-older" as ThreadId,
+      updatedAt: "2026-04-25T08:00:00.000Z",
+    });
+    const userNewer = thread({
+      id: "thread-user-newer" as ThreadId,
+      latestUserMessageAt: "2026-04-25T11:00:00.000Z",
+      updatedAt: "2026-04-25T07:00:00.000Z",
+    });
+    const managed = thread({ id: "thread-managed" as ThreadId, managedByBotId: owner.id });
+    const sourceManaged = thread({
+      id: "thread-source-managed" as ThreadId,
+      managedByBotId: undefined,
+      source: { managedByBotId: owner.id },
+    });
+    const botMain = thread({ id: "thread-bot-main" as ThreadId });
+    const archivedBotMain = thread({ id: "thread-archived-bot-main" as ThreadId });
+    const archivedUser = thread({
+      id: "thread-user-archived" as ThreadId,
+      archivedAt: "2026-04-25T12:30:00.000Z",
+    });
+    const bots = [owner, archivedOwner];
+    const threads = [
+      userOlder,
+      managed,
+      sourceManaged,
+      botMain,
+      archivedBotMain,
+      archivedUser,
+      userNewer,
+    ];
+
+    const other = sidebarBotModeOtherThreads(bots, threads).map((entry) => entry.id);
+    expect(other).toEqual(["thread-user-newer", "thread-user-older"]);
+    const grouped = groupSidebarBotThreads(bots, threads).flatMap((group) =>
+      group.threads.map((entry) => entry.id),
+    );
+    expect(grouped.filter((id) => other.includes(id))).toEqual([]);
   });
 });
 

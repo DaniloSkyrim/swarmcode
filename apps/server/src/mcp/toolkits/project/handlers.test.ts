@@ -3,6 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  BotId,
+  type BotRecord,
   EnvironmentId,
   GitCommandError,
   ProjectId,
@@ -31,6 +33,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as BotService from "../../../bots/BotService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -71,6 +74,9 @@ const clientLaunchHarness = (input: {
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
+  /** A thread making the call instead of an outside client, and the bots it may belong to. */
+  readonly caller?: OrchestrationV2ThreadShell;
+  readonly bots?: ReadonlyArray<BotRecord>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -115,12 +121,13 @@ const clientLaunchHarness = (input: {
       environmentId: EnvironmentId.make("environment"),
       requestNamespace: "client:session-1",
       thread:
-        input.callerThread === undefined
+        (input.callerThread ?? input.caller) === undefined
           ? undefined
           : {
-              threadId: input.callerThread.id,
-              providerSessionId: "provider-session-caller",
-              providerInstanceId: input.callerThread.modelSelection.instanceId,
+              threadId: (input.callerThread ?? input.caller)!.id,
+              providerSessionId:
+                input.callerThread !== undefined ? "provider-session-caller" : "session-1",
+              providerInstanceId: (input.callerThread ?? input.caller)!.modelSelection.instanceId,
             },
       client:
         input.callerThread === undefined
@@ -138,7 +145,8 @@ const clientLaunchHarness = (input: {
     Layer.mock(ThreadManagement.ThreadManagementService)({
       // A thread exists once a launch started it.
       getThreadShell: (threadId) => {
-        if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
+        if (threadId === (input.callerThread ?? input.caller)?.id)
+          return Effect.succeed((input.callerThread ?? input.caller)!);
         const launch = input.launched.find((candidate) => candidate.threadId === threadId);
         return Effect.succeed(
           launch === undefined
@@ -206,6 +214,12 @@ const clientLaunchHarness = (input: {
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
     }),
+    input.bots === undefined
+      ? Layer.empty
+      : Layer.mock(BotService.BotService)({
+          get: ({ id }) => Effect.succeed(input.bots?.find((bot) => bot.id === id) ?? null),
+          list: () => Effect.succeed(input.bots ?? []),
+        }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
   ).pipe(
     Layer.provideMerge(GitVcsDriver.layer),
@@ -219,6 +233,82 @@ const clientLaunchHarness = (input: {
   );
   return { projectId, modelSelection, projectDefaults, dependencies: layerDependencies };
 };
+
+it.effect("a bot's thread launches into that bot's threads, as bot_spawn_thread does", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("bot:hatch");
+    const mainThreadId = ThreadId.make("thread:hatch-main");
+    const at = "2026-01-01T00:00:00.000Z";
+    const hatch = (
+      assignedProjectIds: ReadonlyArray<ProjectId>,
+      archivedAt: string | null = null,
+    ) =>
+      ({
+        id: botId,
+        handle: "hatch",
+        assignedProjectIds,
+        mainThreadId,
+        archivedAt,
+        createdAt: at,
+        updatedAt: at,
+      }) as unknown as BotRecord;
+    const callerShell = (id: ThreadId, managedByBotId?: BotId) =>
+      ({
+        id,
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:caller",
+        archivedAt: null,
+        deletedAt: null,
+        createdBy: "user",
+        ...(managedByBotId === undefined ? {} : { managedByBotId }),
+      }) as unknown as OrchestrationV2ThreadShell;
+    const launchFrom = Effect.fn("test.launchFrom")(function* (
+      caller: OrchestrationV2ThreadShell,
+      bot: BotRecord,
+    ) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        caller,
+        bots: [bot],
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const result = yield* toolkit
+        .handle("t3_thread_launch", { title: "Fix", message: "Fix the bug", projectId })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(result.at(-1)?.result).toMatchObject({ projectId });
+      expect(launched).toHaveLength(1);
+      return launched[0]?.managedByBotId;
+    });
+    const target = ProjectId.make("project:client-target");
+    const managed = callerShell(ThreadId.make("thread:hatch-work"), botId);
+
+    // A thread the bot manages, and the bot's main thread, both nest the new thread under it.
+    expect(yield* launchFrom(managed, hatch([target]))).toBe(botId);
+    expect(yield* launchFrom(callerShell(mainThreadId), hatch([]))).toBe(botId);
+    // Outside the bot's projects, or once it is archived, the thread stays top-level.
+    expect(yield* launchFrom(managed, hatch([ProjectId.make("project:other")]))).toBeUndefined();
+    expect(yield* launchFrom(managed, hatch([target], at))).toBeUndefined();
+    // A user's own thread is not a bot's.
+    expect(yield* launchFrom(callerShell(ThreadId.make("thread:user")), hatch([target]))).toBe(
+      undefined,
+    );
+  }),
+);
 
 it.effect(
   "a client launches with the project's default model and mode, capped at its ceiling",

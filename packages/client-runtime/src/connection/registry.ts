@@ -106,8 +106,8 @@ export class EnvironmentRegistry extends Context.Service<
     /**
      * Succeeds with `false` and changes nothing when the environment is
      * platform-managed, since the host owns that entry. With `knownAddressOnly`, it fails like
-     * `assertKnownAddress`, checked under the environment's lease. A route added to a saved
-     * environment keeps the saved label unless `useRegistrationLabel` marks it as a requested edit.
+     * `assertKnownAddress`, checked under the lease. A re-paired route takes the registration's
+     * label unless the user renamed the environment or `useRegistrationLabel` marks an edit.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -160,9 +160,10 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
       | ConnectionBlockedError
     >;
+    /** A `null` label drops a local rename, so the environment shows its server's name again. */
     readonly setLabel: (
       environmentId: EnvironmentId,
-      label: string,
+      label: string | null,
     ) => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
@@ -407,6 +408,52 @@ export const make = Effect.gen(function* () {
             ),
             Effect.forkIn(scope),
           );
+          yield* SubscriptionRef.changes(supervisor.prepared).pipe(
+            Stream.runForEach((prepared) => {
+              const descriptor = Option.getOrUndefined(prepared)?.descriptor;
+              if (descriptor === undefined) return Effect.void;
+              return withLeaseLock(
+                environmentId,
+                Effect.gen(function* () {
+                  const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+                  const current = (yield* SubscriptionRef.get(entries)).get(environmentId);
+                  if (lease?.supervisor !== supervisor || current === undefined) return;
+                  // Platform hosts and T3 Connect own those labels and re-register them.
+                  if (
+                    (yield* Ref.get(platformEnvironmentIds)).has(environmentId) ||
+                    hasRelayRoute(current)
+                  ) {
+                    return;
+                  }
+                  const renamed = current.target.machineLabel !== undefined;
+                  if ((current.target.machineLabel ?? current.target.label) === descriptor.label) {
+                    return;
+                  }
+                  const next = entryWithRoutes(
+                    current,
+                    connectionRoutes(current).map((route) => ({
+                      ...route,
+                      target: renamed
+                        ? targetWithLabel(route.target, current.target.label, descriptor.label)
+                        : targetWithLabel(route.target, descriptor.label, null),
+                    })),
+                  );
+                  yield* registrations.setRoutes(environmentId, persistedRoutes(next));
+                  yield* SubscriptionRef.update(serviceScopes, (scopes) =>
+                    new Map(scopes).set(environmentId, { ...lease, entry: next }),
+                  );
+                  yield* SubscriptionRef.update(entries, (entries) =>
+                    new Map(entries).set(environmentId, next),
+                  );
+                }),
+              ).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not refresh environment label.", error),
+                ),
+              );
+            }),
+            Effect.forkIn(scope),
+          );
           return supervisor;
         }),
       ),
@@ -602,20 +649,29 @@ export const make = Effect.gen(function* () {
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         let entry = registered;
         if (previous !== undefined) {
-          // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
-          const route =
-            incoming.target._tag === "RelayConnectionTarget" ||
-            options?.useRegistrationLabel === true
-              ? incoming
-              : { ...incoming, target: targetWithLabel(incoming.target, previous.target.label) };
+          // A local rename survives re-pairing; otherwise the paired label is the machine's own.
+          const editing = options?.useRegistrationLabel === true;
+          const wasRenamed = previous.target.machineLabel !== undefined;
+          const renamed =
+            wasRenamed || (editing && incoming.target.label !== previous.target.label);
+          const label = wasRenamed && !editing ? previous.target.label : incoming.target.label;
+          const machineLabel = editing
+            ? (previous.target.machineLabel ?? previous.target.label)
+            : incoming.target.label;
           const existing = connectionRoutes(previous);
-          const sameAddress = findRouteToSameAddress(existing, route);
+          const sameAddress = findRouteToSameAddress(existing, incoming);
           const routes = existing.filter(
             (existing) =>
               existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(route.target),
+              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
           );
-          const next = withRoutes(previous, upsertRoute(routes, route));
+          const next = withRoutes(
+            previous,
+            upsertRoute(routes, incoming).map((route) => ({
+              ...route,
+              target: targetWithLabel(route.target, label, renamed ? machineLabel : null),
+            })),
+          );
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
           }
@@ -1068,9 +1124,9 @@ export const make = Effect.gen(function* () {
 
   const setLabel = Effect.fn("EnvironmentRegistry.setLabel")(function* (
     environmentId: EnvironmentId,
-    label: string,
+    label: string | null,
   ) {
-    const trimmed = label.trim();
+    const trimmed = label?.trim();
     if (trimmed === "") {
       return yield* new ConnectionBlockedError({
         reason: "configuration",
@@ -1088,12 +1144,29 @@ export const make = Effect.gen(function* () {
             ...translatableDetail(msg("T3 Connect environments cannot be renamed here.")),
           });
         }
+        const machineLabel = entry.target.machineLabel ?? entry.target.label;
+        const renamed = trimmed !== undefined && trimmed !== machineLabel;
         const routes = connectionRoutes(entry);
-        if (routes.every((route) => route.target.label === trimmed)) return;
+        if (
+          routes.every(
+            (route) =>
+              route.target.label === (trimmed ?? machineLabel) &&
+              route.target.machineLabel === (renamed ? machineLabel : undefined),
+          )
+        ) {
+          return;
+        }
         // Only targets' labels are read, so profiles keep what the SSH broker last saved.
         yield* replaceRoutesLocked(
           entry,
-          routes.map((route) => ({ ...route, target: targetWithLabel(route.target, trimmed) })),
+          routes.map((route) => ({
+            ...route,
+            target: targetWithLabel(
+              route.target,
+              trimmed ?? machineLabel,
+              renamed ? machineLabel : null,
+            ),
+          })),
         );
       }),
     );

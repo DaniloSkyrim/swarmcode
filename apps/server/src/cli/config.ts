@@ -27,6 +27,7 @@ import { readBootstrapEnvelope } from "../bootstrap.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { resolveServerDefaultPort } from "../r3/cliIsolation.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
@@ -453,6 +454,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const host = Option.getOrElse(explicitHost, () =>
     privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );
+  const defaultPort = yield* resolveServerDefaultPort(ServerConfig.DEFAULT_PORT);
   const port = yield* Option.match(
     resolveOptionPrecedence(
       normalizedFlags.port,
@@ -463,9 +465,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       onSome: (value) => Effect.succeed(value),
       onNone: () => {
         if (mode === "desktop") {
-          return Effect.succeed(ServerConfig.DEFAULT_PORT);
+          return Effect.succeed(defaultPort);
         }
-        return selectAutomaticPort(ServerConfig.DEFAULT_PORT, host);
+        return selectAutomaticPort(defaultPort, host);
       },
     },
   );

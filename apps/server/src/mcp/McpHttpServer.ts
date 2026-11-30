@@ -90,6 +90,8 @@ import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as BotsHandlers from "./toolkits/bots/handlers.ts";
+import { R3Toolkit } from "./toolkits/r3/tools.ts";
+import * as R3Handlers from "./toolkits/r3/handlers.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import { SwarmToolkit } from "./toolkits/swarm/tools.ts";
 import * as SwarmHandlers from "./toolkits/swarm/handlers.ts";
@@ -1524,6 +1526,7 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerBotsToolkit = toolkitRegistration(BotsToolkit, BotsHandlers.layer);
+const layerR3Toolkit = toolkitRegistration(R3Toolkit, R3Handlers.layer);
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
@@ -1622,6 +1625,7 @@ export const layerTools = Layer.mergeAll(
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerBotsToolkit,
+  layerR3Toolkit,
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,

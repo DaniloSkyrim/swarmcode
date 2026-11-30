@@ -1,4 +1,5 @@
-import type { BotHandoff, BotInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { BotHandoff, BotId, BotInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import { ArrowRightLeft, AtSign, CircleCheck, CircleX, GitBranch, Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -18,6 +19,8 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 
+import { BotThreadMoveMenu } from "./BotThreadMoveMenu";
+
 import type {
   BotManagedThread,
   BotWorkspaceActionResult,
@@ -30,6 +33,8 @@ export interface BotActivityThreadContext {
 }
 
 export interface BotThreadsTabProps {
+  readonly botId: BotId;
+  readonly environmentId: EnvironmentId;
   readonly projects: readonly BotWorkspaceProject[];
   readonly managedThreads: readonly BotManagedThread[];
   readonly handoffs: readonly BotHandoff[];
@@ -138,6 +143,8 @@ function ActivityRow(props: {
 }
 
 function ManagedThreadRow(props: {
+  readonly botId: BotId;
+  readonly environmentId: EnvironmentId;
   readonly thread: BotManagedThread;
   readonly locale: string | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
@@ -145,30 +152,39 @@ function ManagedThreadRow(props: {
   const m = useMessages();
   const thread = props.thread;
   return (
-    <button
-      className="flex w-full cursor-pointer flex-col gap-1 rounded-lg border border-border bg-card px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      onClick={() => props.onOpenThread(thread.threadId)}
-      type="button"
-    >
-      <span className="min-w-0 truncate text-sm font-medium text-foreground">{thread.title}</span>
-      <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        {thread.status ? (
-          <span className={cn("inline-flex shrink-0 items-center gap-1", thread.status.colorClass)}>
+    <div className="flex items-center gap-1 rounded-lg border border-border bg-card pr-2 transition-colors hover:bg-accent/50">
+      <button
+        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={() => props.onOpenThread(thread.threadId)}
+        type="button"
+      >
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">{thread.title}</span>
+        <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          {thread.status ? (
             <span
-              aria-hidden
-              className={cn(
-                "size-1.5 rounded-full",
-                thread.status.dotClass,
-                thread.status.pulse && "animate-pulse",
-              )}
-            />
-            {m(thread.status.label)}
-          </span>
-        ) : null}
-        {thread.projectTitle ? <span className="truncate">{thread.projectTitle}</span> : null}
-        <span className="shrink-0">{formatBotThreadTime(thread.updatedAt, props.locale)}</span>
-      </span>
-    </button>
+              className={cn("inline-flex shrink-0 items-center gap-1", thread.status.colorClass)}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "size-1.5 rounded-full",
+                  thread.status.dotClass,
+                  thread.status.pulse && "animate-pulse",
+                )}
+              />
+              {m(thread.status.label)}
+            </span>
+          ) : null}
+          {thread.projectTitle ? <span className="truncate">{thread.projectTitle}</span> : null}
+          <span className="shrink-0">{formatBotThreadTime(thread.updatedAt, props.locale)}</span>
+        </span>
+      </button>
+      <BotThreadMoveMenu
+        environmentId={props.environmentId}
+        ownerBotId={props.botId}
+        threadId={thread.threadId}
+      />
+    </div>
   );
 }
 
@@ -275,6 +291,8 @@ export function BotThreadsTab(props: BotThreadsTabProps) {
           <div className="space-y-2">
             {props.managedThreads.map((thread) => (
               <ManagedThreadRow
+                botId={props.botId}
+                environmentId={props.environmentId}
                 key={thread.threadId}
                 locale={locale}
                 onOpenThread={props.onOpenThread}

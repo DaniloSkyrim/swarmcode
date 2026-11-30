@@ -5,6 +5,7 @@ import {
   type BotId,
   type BotInboxItem,
   type BotInboxItemId,
+  type BotInboxItemKind,
   type BotInboxItemStatus,
   type BotGlobalSettings,
   type BotRecord,
@@ -13,6 +14,7 @@ import {
   BotGlobalSettings as BotGlobalSettingsSchema,
   BotHandoff as BotHandoffSchema,
   BotInboxItem as BotInboxItemSchema,
+  BotInboxItemId as BotInboxItemIdSchema,
   BotRecord as BotRecordSchema,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -165,6 +167,14 @@ export class BotStore extends Context.Service<
       id: BotInboxItemId,
       status: BotInboxItemStatus,
     ) => Effect.Effect<BotInboxItem | null, BotStoreError>;
+    /**
+     * Moves a thread's owner items (approvals, questions, runs, PRs) to the bot that now manages
+     * it, so they keep matching later events. Returns how many items moved.
+     */
+    readonly reassignThreadInboxItems: (input: {
+      readonly threadId: ThreadId;
+      readonly botId: BotId;
+    }) => Effect.Effect<number, BotStoreError>;
     /** Like `updateInboxItemStatus`, reporting whether the row's status actually changed. */
     readonly updateInboxItemStatusWithChange: (
       id: BotInboxItemId,
@@ -186,6 +196,14 @@ export class BotStore extends Context.Service<
     readonly listActiveHandoffs: Effect.Effect<ReadonlyArray<BotHandoff>, BotStoreError>;
     /** False when no row with the handoff's id exists. */
     readonly updateHandoff: (handoff: BotHandoff) => Effect.Effect<boolean, BotStoreError>;
+    /** Updates a handoff and upserts an inbox item in one bots.sqlite transaction. */
+    readonly updateHandoffWithInboxItem: (
+      handoff: BotHandoff,
+      inboxItem: BotInboxItem,
+    ) => Effect.Effect<
+      { readonly updated: boolean; readonly inboxItem: BotInboxItem | null },
+      BotStoreError
+    >;
 
     readonly setScheduleBotLink: (
       scheduledTaskId: ScheduledTaskId,
@@ -220,6 +238,15 @@ const BotInboxItemJson = Schema.fromJsonString(BotInboxItemSchema);
 const BotHandoffJson = Schema.fromJsonString(BotHandoffSchema);
 const encodeBot = Schema.encodeEffect(BotRecordJson);
 const encodeInboxItem = Schema.encodeEffect(BotInboxItemJson);
+
+/** Items keyed to whoever manages the thread; handoff and mention items belong to other bots. */
+const THREAD_OWNER_INBOX_KINDS: ReadonlyArray<BotInboxItemKind> = [
+  "permission_approval",
+  "user_question",
+  "pr_update",
+  "run_completed",
+  "run_failed",
+];
 const encodeHandoff = Schema.encodeEffect(BotHandoffJson);
 const decodeBot = Schema.decodeUnknownEffect(BotRecordJson);
 const decodeInboxItem = Schema.decodeUnknownEffect(BotInboxItemJson);
@@ -288,64 +315,79 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
     `;
   });
 
+  // Shared transactional body so single-table and compound writes share one SQLite transaction without duplicate spans.
+  const upsertInboxItemInTransaction = Effect.fnUntraced(function* (item: BotInboxItem) {
+    const existingRows =
+      item.runtimeRequestId !== null
+        ? yield* sql<BotInboxItemRow>`
+            SELECT * FROM bot_inbox_items
+            WHERE id = ${item.id} OR (
+              bot_id = ${item.botId}
+              AND thread_id = ${item.threadId} AND runtime_request_id = ${item.runtimeRequestId}
+            )
+            ORDER BY created_at ASC, id ASC
+            LIMIT 1
+          `
+        : yield* sql<BotInboxItemRow>`
+            SELECT * FROM bot_inbox_items
+            WHERE id = ${item.id}
+            ORDER BY created_at ASC, id ASC
+            LIMIT 1
+          `;
+    const existing = existingRows[0];
+    const current = existing === undefined ? null : yield* decodeInboxItem(existing.payload_json);
+    const merged: BotInboxItem =
+      current === null
+        ? item
+        : {
+            ...item,
+            id: current.id,
+            createdAt: current.createdAt,
+            // Once a person or expiry has closed the item, a retried event does not reopen it.
+            ...(current.status === "pending"
+              ? {}
+              : {
+                  status: current.status,
+                  resolvedAt: current.resolvedAt,
+                }),
+          };
+    const payloadJson = yield* encodeInboxItem(merged);
+    if (current !== null) {
+      const currentWithMergedUpdatedAt = yield* encodeInboxItem({
+        ...current,
+        updatedAt: merged.updatedAt,
+      });
+      if (currentWithMergedUpdatedAt === payloadJson) {
+        return { item: current, changed: false } as const;
+      }
+    }
+    if (current === null) {
+      yield* insertInboxRow(merged, payloadJson);
+    } else {
+      yield* updateInboxRow(merged, payloadJson);
+    }
+    return { item: merged, changed: true } as const;
+  });
+
   const upsertInboxItemInternal = Effect.fnUntraced(function* (item: BotInboxItem) {
     return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const existingRows =
-            item.runtimeRequestId !== null
-              ? yield* sql<BotInboxItemRow>`
-                  SELECT * FROM bot_inbox_items
-                  WHERE id = ${item.id} OR (
-                    bot_id = ${item.botId}
-                    AND thread_id = ${item.threadId} AND runtime_request_id = ${item.runtimeRequestId}
-                  )
-                  ORDER BY created_at ASC, id ASC
-                  LIMIT 1
-                `
-              : yield* sql<BotInboxItemRow>`
-                  SELECT * FROM bot_inbox_items
-                  WHERE id = ${item.id}
-                  ORDER BY created_at ASC, id ASC
-                  LIMIT 1
-                `;
-          const existing = existingRows[0];
-          const current =
-            existing === undefined ? null : yield* decodeInboxItem(existing.payload_json);
-          const merged: BotInboxItem =
-            current === null
-              ? item
-              : {
-                  ...item,
-                  id: current.id,
-                  createdAt: current.createdAt,
-                  // Once a person or expiry has closed the item, a retried event does not reopen it.
-                  ...(current.status === "pending"
-                    ? {}
-                    : {
-                        status: current.status,
-                        resolvedAt: current.resolvedAt,
-                      }),
-                };
-          const payloadJson = yield* encodeInboxItem(merged);
-          if (current !== null) {
-            const currentWithMergedUpdatedAt = yield* encodeInboxItem({
-              ...current,
-              updatedAt: merged.updatedAt,
-            });
-            if (currentWithMergedUpdatedAt === payloadJson) {
-              return { item: current, changed: false } as const;
-            }
-          }
-          if (current === null) {
-            yield* insertInboxRow(merged, payloadJson);
-          } else {
-            yield* updateInboxRow(merged, payloadJson);
-          }
-          return { item: merged, changed: true } as const;
-        }),
-      )
+      .withTransaction(upsertInboxItemInTransaction(item))
       .pipe(Effect.mapError(storeError("bot_inbox_items.upsert")));
+  });
+
+  // Shared SQL UPDATE helper covered by the caller's BotStore span.
+  const updateHandoffRow = Effect.fnUntraced(function* (handoff: BotHandoff, payloadJson: string) {
+    const rows = yield* sql`
+      UPDATE bot_handoffs SET
+        from_bot_id = ${handoff.fromBotId}, to_bot_id = ${handoff.toBotId},
+        source_thread_id = ${handoff.sourceThreadId}, target_thread_id = ${handoff.targetThreadId},
+        status = ${handoff.status}, depth = ${handoff.depth}, payload_json = ${payloadJson},
+        created_at = ${handoff.createdAt}, updated_at = ${handoff.updatedAt},
+        completed_at = ${handoff.completedAt}
+      WHERE id = ${handoff.id}
+      RETURNING id
+    `;
+    return rows.length > 0;
   });
 
   const updateInboxItemStatusInternal = Effect.fnUntraced(function* (
@@ -380,6 +422,36 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
         }),
       )
       .pipe(Effect.mapError(storeError("bot_inbox_items.updateStatus")));
+  });
+
+  const reassignThreadInboxItems = Effect.fnUntraced(function* (input: {
+    readonly threadId: ThreadId;
+    readonly botId: BotId;
+  }) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<BotInboxItemRow>`
+            SELECT * FROM bot_inbox_items
+            WHERE thread_id = ${input.threadId} AND bot_id != ${input.botId}
+              AND ${sql.in("kind", THREAD_OWNER_INBOX_KINDS)}
+          `;
+          for (const row of rows) {
+            const current = yield* decodeInboxItem(row.payload_json);
+            const moved: BotInboxItem = {
+              ...current,
+              id: BotInboxItemIdSchema.make(
+                current.id.replace(`:${current.botId}:`, `:${input.botId}:`),
+              ),
+              botId: input.botId,
+            };
+            yield* sql`DELETE FROM bot_inbox_items WHERE id = ${current.id}`;
+            yield* insertInboxRow(moved, yield* encodeInboxItem(moved));
+          }
+          return rows.length;
+        }),
+      )
+      .pipe(Effect.mapError(storeError("bot_inbox_items.reassignThread")));
   });
 
   return BotStore.of({
@@ -507,6 +579,10 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       const result = yield* upsertInboxItemInternal(item);
       return result.changed ? result.item : null;
     }),
+
+    reassignThreadInboxItems: Effect.fn("BotStore.reassignThreadInboxItems")(
+      reassignThreadInboxItems,
+    ),
 
     getInboxItem: Effect.fn("BotStore.getInboxItem")(function* (id) {
       const rows = yield* sql<BotInboxItemRow>`
@@ -738,18 +814,33 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       const payloadJson = yield* encodeHandoff(handoff).pipe(
         Effect.mapError(storeError("bot_handoffs.encode")),
       );
-      const rows = yield* sql`
-        UPDATE bot_handoffs SET
-          from_bot_id = ${handoff.fromBotId}, to_bot_id = ${handoff.toBotId},
-          source_thread_id = ${handoff.sourceThreadId}, target_thread_id = ${handoff.targetThreadId},
-          status = ${handoff.status}, depth = ${handoff.depth}, payload_json = ${payloadJson},
-          created_at = ${handoff.createdAt}, updated_at = ${handoff.updatedAt},
-          completed_at = ${handoff.completedAt}
-        WHERE id = ${handoff.id}
-        RETURNING id
-      `.pipe(Effect.mapError(storeError("bot_handoffs.update")));
-      return rows.length > 0;
+      return yield* updateHandoffRow(handoff, payloadJson).pipe(
+        Effect.mapError(storeError("bot_handoffs.update")),
+      );
     }),
+
+    updateHandoffWithInboxItem: Effect.fn("BotStore.updateHandoffWithInboxItem")(
+      function* (handoff, inboxItem) {
+        const payloadJson = yield* encodeHandoff(handoff).pipe(
+          Effect.mapError(storeError("bot_handoffs.encode")),
+        );
+        return yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const updated = yield* updateHandoffRow(handoff, payloadJson);
+              if (!updated) {
+                return { updated: false, inboxItem: null } as const;
+              }
+              const inboxResult = yield* upsertInboxItemInTransaction(inboxItem);
+              return {
+                updated: true,
+                inboxItem: inboxResult.changed ? inboxResult.item : null,
+              } as const;
+            }),
+          )
+          .pipe(Effect.mapError(storeError("bot_handoffs.updateWithInboxItem")));
+      },
+    ),
 
     setScheduleBotLink: Effect.fn("BotStore.setScheduleBotLink")(
       function* (scheduledTaskId, botId) {

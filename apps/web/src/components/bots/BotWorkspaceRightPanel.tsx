@@ -6,10 +6,10 @@ import type {
   BotMemoryFile,
   BotPlaybook,
   BotSummary,
+  EnvironmentId,
   BrowserProfile,
   PreviewAutomationWorkflowStep,
   ProjectId,
-  RuntimeMode,
   ScheduledTask,
   ScheduledTaskUpsertSchedule,
   ThreadId,
@@ -113,6 +113,8 @@ export type BotConnectedAppItem = BotConnectedAppCatalogEntryContract;
 
 export interface BotWorkspaceRightPanelProps {
   readonly bot: BotSummary;
+  /** The server that runs the bot. */
+  readonly environmentId: EnvironmentId;
   /** Every project, for assigning them to the bot. */
   readonly projects: readonly BotWorkspaceProject[];
   /** The projects the bot may start threads in; all of `projects` when omitted. */
@@ -168,7 +170,6 @@ export interface BotWorkspaceRightPanelProps {
   readonly onToggleProject?: (projectId: ProjectId, assigned: boolean) => BotWorkspaceActionResult;
   /** The model and effort picker for the bot's own model. */
   readonly preferredModelPicker?: ReactNode | undefined;
-  readonly onUpdateRuntimeMode?: (mode: RuntimeMode | null) => BotWorkspaceActionResult;
   readonly onAddSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onRemoveSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onSetConnectedAppGranted?: (appId: string, granted: boolean) => BotWorkspaceActionResult;
@@ -198,8 +199,11 @@ export function botWorkspaceTabForKey(
   return next === null ? null : (WORKSPACE_TABS[next]?.id ?? null);
 }
 
-function BotEcosystemTabWithConfigure(props: Omit<BotEcosystemTabProps, "onConfigureApp">) {
-  const configureConnectedApp = useConfigureBotConnectedApp();
+function BotEcosystemTabWithConfigure({
+  environmentId,
+  ...props
+}: Omit<BotEcosystemTabProps, "onConfigureApp"> & { readonly environmentId: EnvironmentId }) {
+  const configureConnectedApp = useConfigureBotConnectedApp(environmentId);
   const onConfigureApp = async (input: BotConnectedAppConfigureInput) => {
     const result = await configureConnectedApp(input);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
@@ -245,7 +249,6 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
     onRemoveSkill: props.onRemoveSkill,
     onSetConnectedAppGranted: props.onSetConnectedAppGranted,
     onToggleProject: props.onToggleProject,
-    onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     preferredModelPicker: props.preferredModelPicker,
     projects: props.projects,
   };
@@ -349,6 +352,8 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               {activeTab === "threads" ? (
                 <BotThreadsTab
                   activityItems={activityItems}
+                  botId={props.bot.id}
+                  environmentId={props.environmentId}
                   activityRespondingItemIds={props.activityRespondingItemIds}
                   activityThreadContextByThreadId={props.activityThreadContextByThreadId}
                   handoffs={props.handoffs}
@@ -411,7 +416,10 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               ) : null}
               {activeTab === "ecosystem" ? (
                 props.onConfigureApp === undefined ? (
-                  <BotEcosystemTabWithConfigure {...ecosystemProps} />
+                  <BotEcosystemTabWithConfigure
+                    {...ecosystemProps}
+                    environmentId={props.environmentId}
+                  />
                 ) : (
                   <BotEcosystemTab {...ecosystemProps} onConfigureApp={props.onConfigureApp} />
                 )

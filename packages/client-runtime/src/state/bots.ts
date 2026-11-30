@@ -169,6 +169,19 @@ export function createBotEnvironmentAtoms<R, E>(
           registry.refresh(managedThreads({ environmentId, input: { botId: input.botId } })),
         ),
     }),
+    moveThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:threads-move",
+      tag: WS_METHODS.botsThreadsMove,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: ({ environmentId }, registry, result) =>
+        Effect.sync(() => {
+          for (const botId of [result.fromBotId, result.toBotId]) {
+            if (botId !== null)
+              registry.refresh(managedThreads({ environmentId, input: { botId } }));
+          }
+        }),
+    }),
     writeMemoryFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:memory-write",
       tag: WS_METHODS.botsMemoryWrite,
@@ -223,6 +236,12 @@ export function createBotEnvironmentAtoms<R, E>(
         Effect.sync(() =>
           registry.refresh(handoffs({ environmentId, input: { botId: input.fromBotId } })),
         ),
+    }),
+    moveThreadToMachine: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:r3:thread-move",
+      tag: WS_METHODS.r3ThreadsMove,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
     }),
   };
 }

@@ -10,7 +10,13 @@ import { useState } from "react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
-import { botsListAtom, useBotsSupported } from "~/state/bots";
+import {
+  botsListAtom,
+  type EnvironmentBot,
+  useBotsSupported,
+  usePrimaryBotsSupported,
+} from "~/state/bots";
+import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
 import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
 import { withEffectiveBotActivity } from "../bots/botActivity";
@@ -25,6 +31,7 @@ import { SidebarBotEditor } from "./SidebarBotEditor";
 import {
   filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
+  sidebarBotModeOtherThreads,
   useOpenBotWorkspace,
   useSelectedSidebarBotId,
 } from "./SidebarBotModeTree";
@@ -47,7 +54,10 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
   const botMode = supported && botModeStored;
   const treeShown = botMode && !input.searching;
   const treeThreads = treeShown
-    ? groupSidebarBotThreads(bots, input.listedThreads).flatMap((group) => group.threads)
+    ? [
+        ...groupSidebarBotThreads(bots, input.listedThreads).flatMap((group) => group.threads),
+        ...sidebarBotModeOtherThreads(bots, input.listedThreads),
+      ]
     : [];
   const treeThreadKey = (thread: T) =>
     scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -71,7 +81,9 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
 
 export type SidebarBotsState = ReturnType<typeof useSidebarBots>;
 
-export function visibleSidebarBots(bots: readonly BotWithLiveState[]): readonly BotWithLiveState[] {
+export function visibleSidebarBots<B extends Pick<BotWithLiveState, "archivedAt">>(
+  bots: readonly B[],
+): readonly B[] {
   return bots.filter((bot) => bot.archivedAt === null);
 }
 
@@ -101,23 +113,32 @@ function BotAvatarWithStatus({ bot, size }: { bot: BotWithLiveState; size: "sm" 
   );
 }
 
+/** The machine a bot runs on, when that is not the primary server. */
+function useBotMachineLabel(bot: EnvironmentBot): string | null {
+  const primary = usePrimaryEnvironmentId();
+  const environment = useEnvironment(bot.environmentId);
+  return bot.environmentId === primary ? null : (environment?.label ?? null);
+}
+
 function SidebarBotRow({
   bot,
   selected,
   onSelect,
 }: {
-  readonly bot: BotWithLiveState;
+  readonly bot: EnvironmentBot;
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
   const m = useMessages();
+  const machine = useBotMachineLabel(bot);
   const detailKind = sidebarBotDetailKind(bot);
-  const detail =
+  const role =
     detailKind === "title"
       ? bot.title
       : detailKind === "handle"
         ? `@${bot.handle}`
         : m(botActivityLabel(detailKind));
+  const detail = machine === null ? role : `${role} · ${machine}`;
   const pendingCount = pendingBotRequestCount(bot);
   return (
     <button
@@ -151,16 +172,18 @@ function SidebarBotAvatarButton({
   selected,
   onSelect,
 }: {
-  readonly bot: BotWithLiveState;
+  readonly bot: EnvironmentBot;
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const label = gt("{name} · {status}", {
+  const machine = useBotMachineLabel(bot);
+  const status = gt("{name} · {status}", {
     name: bot.name,
     status: m(botActivityLabel(bot.activity)),
   });
+  const label = machine === null ? status : `${status} · ${machine}`;
   return (
     <SharedTooltipTrigger
       render={
@@ -210,7 +233,7 @@ function SidebarBotsSectionBody({
   treeShown,
   onToggleBotMode,
 }: {
-  readonly bots: readonly BotWithLiveState[];
+  readonly bots: readonly EnvironmentBot[];
   readonly botMode: boolean;
   readonly treeShown: boolean;
   readonly onToggleBotMode: () => void;
@@ -222,6 +245,8 @@ function SidebarBotsSectionBody({
     Schema.Boolean,
   );
   const [editorOpen, setEditorOpen] = useState(false);
+  // New bots are made on the primary server.
+  const canCreate = usePrimaryBotsSupported();
   const openBot = useOpenBotWorkspace();
   const selectedBotId = useSelectedSidebarBotId();
   const visibleBots = visibleSidebarBots(bots);
@@ -268,23 +293,25 @@ function SidebarBotsSectionBody({
           >
             <ListTreeIcon aria-hidden className="size-3.5" />
           </SharedTooltipTrigger>
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt("New bot")}
-                onClick={() => setEditorOpen(true)}
-              />
-            }
-            label={gt("New bot")}
-            side="bottom"
-          >
-            <PlusIcon aria-hidden />
-          </SharedTooltipTrigger>
+          {canCreate ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt("New bot")}
+                  onClick={() => setEditorOpen(true)}
+                />
+              }
+              label={gt("New bot")}
+              side="bottom"
+            >
+              <PlusIcon aria-hidden />
+            </SharedTooltipTrigger>
+          ) : null}
         </span>
       </div>
-      {treeShown ? null : visibleBots.length === 0 ? (
+      {treeShown ? null : visibleBots.length === 0 && canCreate ? (
         <button
           type="button"
           onClick={() => setEditorOpen(true)}

@@ -12,18 +12,52 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as DeviceService from "../device/DeviceService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as PreviewManager from "../preview/Manager.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as WorkflowForge from "../workflows/WorkflowForge.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as BotDatabase from "./BotDatabase.ts";
 import type { BotFactoryCaller } from "./BotFactoryPolicy.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
@@ -117,6 +151,76 @@ it.effect("creates bots with normalized unique handles and synced identity memor
 );
 
 it.effect(
+  "preserves externally edited or deleted IDENTITY.md on unrelated updates while still syncing when rolePrompt is provided",
+  () =>
+    withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const created = yield* service.create({
+          name: "Drift Bot",
+          rolePrompt: "Original role.",
+        });
+        const identityPath = path.join(created.memoryRoot, "IDENTITY.md");
+
+        // External edit with an aged mtime so BotMemoryService's identityHashCache caches the drift.
+        yield* fs.writeFileString(identityPath, "Externally edited role.");
+        yield* fs.utimes(identityPath, 1, 1);
+        yield* TestClock.setTime(10_000);
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // Unrelated updates must leave IDENTITY.md untouched and identityDrift true.
+        const withSkills = yield* service.update({
+          id: created.id,
+          skillNames: ["triage"],
+          browserProfileId: "profile:1",
+        });
+        assert.equal(withSkills.rolePrompt, "Original role.");
+        assert.equal(withSkills.identityHash, created.identityHash);
+        assert.equal(
+          (yield* memory.readFile(withSkills, "IDENTITY.md"))?.content,
+          "Externally edited role.",
+        );
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // Explicit Restore sends existing rolePrompt; it must overwrite IDENTITY.md and clear drift.
+        const restored = yield* service.update({
+          id: created.id,
+          rolePrompt: withSkills.rolePrompt,
+        });
+        assert.equal((yield* memory.readFile(restored, "IDENTITY.md"))?.content, "Original role.");
+        assert.isFalse((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // External delete: unrelated updates must not recreate IDENTITY.md or clear drift.
+        yield* fs.remove(identityPath);
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+        const renamed = yield* service.update({ id: created.id, name: "Drift Bot Renamed" });
+        assert.isNull(yield* memory.readFile(renamed, "IDENTITY.md"));
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+
+        // Explicit Use file / rolePrompt change writes IDENTITY.md, updates hash, and clears cached drift.
+        yield* fs.writeFileString(identityPath, "Adopted from disk.");
+        yield* fs.utimes(identityPath, 1, 1);
+        assert.isTrue((yield* service.getSummary({ id: created.id }))?.identityDrift);
+        const adopted = yield* service.update({
+          id: created.id,
+          rolePrompt: "Adopted from disk.",
+        });
+        assert.equal(adopted.rolePrompt, "Adopted from disk.");
+        assert.notEqual(adopted.identityHash, created.identityHash);
+        assert.equal(
+          (yield* memory.readFile(adopted, "IDENTITY.md"))?.content,
+          "Adopted from disk.",
+        );
+        assert.isFalse((yield* service.getSummary({ id: created.id }))?.identityDrift);
+      }),
+    ),
+);
+
+it.effect(
   "keeps provenance immutable and requires an explicit grant for a bot to use the factory",
   () =>
     withService(
@@ -168,6 +272,54 @@ it.effect(
         const archived = yield* bots.update({ id: child.id, archived: true }, botCaller);
         assert.isNotNull(archived.archivedAt);
         assert.deepStrictEqual((yield* bots.get({ id: child.id }))?.provenance, child.provenance);
+      }),
+    ),
+);
+
+it.effect(
+  "records the link a bot was created through, and a limited link updates only its own",
+  () =>
+    withService(
+      Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        const laptop = {
+          sessionId: "session:laptop",
+          label: "T3 Code · Laptop",
+          access: "auto" as const,
+        };
+        const linkCaller: BotFactoryCaller = {
+          ...factoryCaller,
+          threadId: threadId("laptop-designer"),
+          threadTitle: "Design a bot on the laptop",
+          linkOrigin: laptop,
+        };
+        const linked = yield* bots.create({ name: "Remote scout" }, { caller: linkCaller });
+        assert.deepStrictEqual(linked.provenance, {
+          kind: "thread",
+          threadId: linkCaller.threadId,
+          threadTitle: linkCaller.threadTitle,
+          linkOrigin: laptop,
+          createdAt: linked.createdAt,
+        });
+        const local = yield* bots.create({ name: "Local scout" }, { caller: factoryCaller });
+
+        const renamed = yield* bots.update({ id: linked.id, title: "Renamed" }, linkCaller);
+        assert.equal(renamed.title, "Renamed");
+        assert.include(
+          (yield* Effect.flip(bots.update({ id: local.id, title: "Taken" }, linkCaller))).message,
+          "only bots it created",
+        );
+        const otherLink = { ...linkCaller, linkOrigin: { ...laptop, sessionId: "session:desk" } };
+        assert.include(
+          (yield* Effect.flip(bots.update({ id: linked.id, title: "Taken" }, otherLink))).message,
+          "only bots it created",
+        );
+        // A full-access link acts for the user, as a thread here does.
+        const trusted = {
+          ...linkCaller,
+          linkOrigin: { ...laptop, access: "full-access" as const },
+        };
+        assert.equal((yield* bots.update({ id: local.id, title: "Mine" }, trusted)).title, "Mine");
       }),
     ),
 );
@@ -821,5 +973,100 @@ it.effect(
         assert.equal(byId.get(gamma.id)?.activeThreadsCount, 1);
         assert.equal(byId.get(gamma.id)?.pendingApprovalsCount, 1);
       }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.effect(
+  "deletes linked scheduled tasks in the production runtime layer when deleting a bot",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-prod-delete-" });
+      const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const configLayer = ServerConfig.ServerConfig.layerTest(
+        process.cwd(),
+        path.join(directory, "home"),
+      ).pipe(Layer.provideMerge(platformLayer));
+      const productionLayer = RuntimeLayer.layerProduction.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ProjectStore.layer,
+            ServerSettings.layerTest(),
+            ManagedPolicy.layerTest(),
+            ModelManifest.layerTest,
+            McpSessionRegistryTestkit.layer,
+            McpProviderSessions.layer,
+            ServerSecretStore.layer,
+            FetchHttpClient.layer,
+            // Unused by bot deletion; only satisfy layerProduction's type requirements.
+            Layer.mock(AnalyticsService.AnalyticsService)({}),
+            Layer.mock(CheckpointStore.CheckpointStore)({}),
+            Layer.mock(CloudManagedEndpointRuntime.CloudManagedEndpointRuntime)({}),
+            Layer.mock(DeviceService.DeviceService)({}),
+            Layer.mock(DocumentText.DocumentText)({}),
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+            Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+            Layer.mock(PreviewManager.PreviewManager)({}),
+            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+            Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({}),
+            Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+            Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+            Layer.mock(SecretResolver.SecretResolver)({}),
+            Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => Effect.die("unused"),
+            }),
+            Layer.mock(TaskFolders.TaskFolders)({}),
+            Layer.mock(TerminalManager.TerminalManager)({}),
+            Layer.mock(TextGeneration.TextGeneration)({}),
+            Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
+              streamBranchChanges: Stream.empty,
+            }),
+            Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
+            Layer.mock(WorkspacePaths.WorkspacePaths)({}),
+            Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
+          ),
+        ),
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provide(configLayer),
+      );
+      yield* Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+        const alpha = yield* bots.create({ name: "Alpha" });
+        const beta = yield* bots.create({ name: "Beta" });
+        const routine = (id: string, title: string, managedByBotId: BotId) => ({
+          id: ScheduledTaskId.make(id),
+          title,
+          prompt: `Run ${title}`,
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60_000 },
+          projectId,
+          threadId: null,
+          managedByBotId,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+        });
+        const { task: alphaTask } = yield* scheduledTasks.upsert(
+          routine("task:prod-alpha", "Alpha routine", alpha.id),
+        );
+        const { task: betaTask } = yield* scheduledTasks.upsert(
+          routine("task:prod-beta", "Beta routine", beta.id),
+        );
+
+        assert.deepStrictEqual(
+          (yield* scheduledTasks.list()).tasks.map((task) => task.id),
+          [alphaTask.id, betaTask.id],
+        );
+        assert.isTrue(yield* bots.delete({ id: alpha.id }));
+        assert.deepStrictEqual(
+          (yield* scheduledTasks.list()).tasks.map((task) => task.id),
+          [betaTask.id],
+        );
+      }).pipe(Effect.provide(productionLayer));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
