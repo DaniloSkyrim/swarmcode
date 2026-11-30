@@ -26,7 +26,8 @@ const owner = {
   activity: "idle",
   pendingApprovalsCount: 0,
   pendingQuestionsCount: 0,
-} as BotWithLiveState;
+  environmentId: EnvironmentId.make("local"),
+} as BotWithLiveState & { readonly environmentId: EnvironmentId };
 
 function shell(id: string, minute: number, managedByBotId: BotId | null = null) {
   const timestamp = `2026-04-25T10:${String(minute).padStart(2, "0")}:00.000Z`;

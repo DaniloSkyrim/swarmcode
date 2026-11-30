@@ -35,6 +35,7 @@ const fixture = vi.hoisted(() => {
     activeThreadsCount: 0,
     unreadCount: 0,
     identityDrift: false,
+    environmentId: "environment:a",
   });
   return {
     bots: [
@@ -52,8 +53,8 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
 }));
 vi.mock("~/state/bots", () => ({
   botsListAtom: "bots-list",
-  useMoveBotThread: () => async (input: unknown) => {
-    fixture.moves.push(input);
+  useMoveBotThread: () => async (environmentId: unknown, input: object) => {
+    fixture.moves.push({ environmentId, ...input });
     return { _tag: "Success", value: {} };
   },
 }));
@@ -67,6 +68,7 @@ vi.mock("~/components/ui/toast", async (importOriginal) => ({
 it("moves a bot's thread to another active bot", async () => {
   await using _screen = await render(
     <BotThreadMoveMenu
+      environmentId={"environment:a" as EnvironmentId}
       ownerBotId={BotId.make("bot:ada")}
       threadId={ThreadId.make("thread:work")}
     />,
@@ -77,12 +79,15 @@ it("moves a bot's thread to another active bot", async () => {
   await expect.element(page.getByRole("menuitem", { name: /Retired/ })).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("menuitem", { name: /Worker/ }));
 
-  expect(fixture.moves).toEqual([{ threadId: "thread:work", toBotId: "bot:worker" }]);
+  expect(fixture.moves).toEqual([
+    { environmentId: "environment:a", threadId: "thread:work", toBotId: "bot:worker" },
+  ]);
 });
 
 it("offers nothing for a bot's main thread", async () => {
   await using _screen = await render(
     <BotThreadMoveMenu
+      environmentId={"environment:a" as EnvironmentId}
       ownerBotId={BotId.make("bot:ada")}
       threadId={ThreadId.make("thread:ada-main")}
     />,
@@ -96,14 +101,20 @@ it("offers nothing for a bot's main thread", async () => {
 it("assigns a thread no bot manages from the menu", async () => {
   fixture.moves.length = 0;
   await using _screen = await render(
-    <BotThreadMoveMenu ownerBotId={null} threadId={ThreadId.make("thread:user")} />,
+    <BotThreadMoveMenu
+      environmentId={"environment:a" as EnvironmentId}
+      ownerBotId={null}
+      threadId={ThreadId.make("thread:user")}
+    />,
   );
 
   await userEvent.click(page.getByRole("button", { name: "Thread actions" }));
   await expect.element(page.getByText("Assign to bot")).toBeVisible();
   await userEvent.click(page.getByRole("menuitem", { name: /Ada/ }));
 
-  expect(fixture.moves).toEqual([{ threadId: "thread:user", toBotId: "bot:ada" }]);
+  expect(fixture.moves).toEqual([
+    { environmentId: "environment:a", threadId: "thread:user", toBotId: "bot:ada" },
+  ]);
 });
 
 function ContextMenuProbe(props: { readonly pick: (items: readonly ContextMenuItem[]) => string }) {
