@@ -237,7 +237,7 @@ const make = Effect.gen(function* () {
       const projection = yield* commands
         .withLock(
           threadId,
-          orchestrator.getThreadRecords(threadId, ["runs", "messages", "turnItems"]),
+          orchestrator.getThreadRecords(threadId, ["runs", "nodes", "messages", "turnItems"]),
         )
         .pipe(Effect.mapError(because("Could not read the thread.")));
       const stillBusy = busyReason(projection.runs);
