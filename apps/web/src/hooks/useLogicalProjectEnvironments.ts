@@ -1,3 +1,4 @@
+import { distinctEnvironmentLabels } from "@t3tools/shared/environmentLabels";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -71,5 +72,11 @@ export function useLogicalProjectEnvironments(
     if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
     return a.label.localeCompare(b.label);
   });
-  return envs;
+  const labels = distinctEnvironmentLabels(
+    envs.map(({ environmentId, label }) => ({
+      label,
+      displayUrl: environmentById.get(environmentId)?.displayUrl ?? null,
+    })),
+  );
+  return envs.map((option, index) => ({ ...option, label: labels[index] ?? option.label }));
 }

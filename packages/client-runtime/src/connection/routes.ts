@@ -73,16 +73,22 @@ export function routeEntry(
   return entryWithRoutes(entry, [route]);
 }
 
-export function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
-  switch (target._tag) {
+export function targetWithLabel(
+  target: ConnectionTarget,
+  label: string,
+  machineLabel: string | null = target.machineLabel ?? null,
+): ConnectionTarget {
+  const { machineLabel: _previous, ...fields } = target;
+  const labels = { label, ...(machineLabel === null ? {} : { machineLabel }) };
+  switch (fields._tag) {
     case "PrimaryConnectionTarget":
-      return new PrimaryConnectionTarget({ ...target, label });
+      return new PrimaryConnectionTarget({ ...fields, ...labels });
     case "BearerConnectionTarget":
-      return new BearerConnectionTarget({ ...target, label });
+      return new BearerConnectionTarget({ ...fields, ...labels });
     case "RelayConnectionTarget":
-      return new RelayConnectionTarget({ ...target, label });
+      return new RelayConnectionTarget({ ...fields, ...labels });
     case "SshConnectionTarget":
-      return new SshConnectionTarget({ ...target, label });
+      return new SshConnectionTarget({ ...fields, ...labels });
   }
 }
 

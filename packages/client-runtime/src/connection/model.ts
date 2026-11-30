@@ -7,6 +7,8 @@ import { MarkedText } from "../errors/translatable.ts";
 const ConnectionTargetBase = {
   environmentId: EnvironmentId,
   label: Schema.String,
+  /** Set only after a local rename: the name the environment's server reports for itself. */
+  machineLabel: Schema.optionalKey(Schema.String),
 };
 
 export class PrimaryConnectionTarget extends Schema.TaggedClass<PrimaryConnectionTarget>()(

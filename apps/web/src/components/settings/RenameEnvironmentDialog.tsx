@@ -28,10 +28,12 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 function RenameEnvironmentForm({
   environmentId,
   label: currentLabel,
+  isRenamed,
   onSaveStart,
 }: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly isRenamed: boolean;
   readonly onSaveStart: () => () => void;
 }) {
   const gt = useGT();
@@ -40,11 +42,11 @@ function RenameEnvironmentForm({
   const setEnvironmentLabel = useAtomCommand(environmentCatalog.setLabel);
   const canSave = !saving && label.trim() !== "";
 
-  const save = async () => {
-    if (!canSave) return;
+  const save = async (nextLabel: string | null) => {
+    if (saving) return;
     const onDone = onSaveStart();
     setSaving(true);
-    const result = await setEnvironmentLabel({ environmentId, label });
+    const result = await setEnvironmentLabel({ environmentId, label: nextLabel });
     setSaving(false);
     if (result._tag === "Success") {
       onDone();
@@ -69,7 +71,7 @@ function RenameEnvironmentForm({
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
-        void save();
+        if (canSave) void save(label);
       }}
     >
       <DialogHeader>
@@ -93,6 +95,11 @@ function RenameEnvironmentForm({
         </div>
       </DialogPanel>
       <DialogFooter>
+        {isRenamed && (
+          <Button type="button" variant="outline" disabled={saving} onClick={() => void save(null)}>
+            <T>Reset to the machine’s name</T>
+          </Button>
+        )}
         <DialogClose render={<Button type="button" variant="outline" />}>
           <T>Cancel</T>
         </DialogClose>
@@ -109,11 +116,13 @@ export function RenameEnvironmentDialog({
   onOpenChange,
   environmentId,
   label,
+  isRenamed,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly isRenamed: boolean;
 }) {
   const openingRef = useRef(0);
   const handleOpenChange = (nextOpen: boolean) => {
@@ -127,6 +136,7 @@ export function RenameEnvironmentDialog({
         <RenameEnvironmentForm
           environmentId={environmentId}
           label={label}
+          isRenamed={isRenamed}
           onSaveStart={() => {
             const opening = openingRef.current;
             return () => {
