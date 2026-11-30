@@ -186,7 +186,10 @@ export function createEnvironmentCatalogAtoms<R, E>(
     label: "environment-catalog:set-label",
     scheduler: commandScheduler,
     concurrency: serial,
-    execute: (input: { readonly environmentId: EnvironmentIdType; readonly label: string }) =>
+    execute: (input: {
+      readonly environmentId: EnvironmentIdType;
+      readonly label: string | null;
+    }) =>
       EnvironmentRegistry.EnvironmentRegistry.pipe(
         Effect.flatMap((registry) => registry.setLabel(input.environmentId, input.label)),
       ),

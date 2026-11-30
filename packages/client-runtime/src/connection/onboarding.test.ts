@@ -291,7 +291,7 @@ describe("connection onboarding", () => {
     }),
   );
 
-  it.effect("turns a switched-off environment back on, keeping its label, when paired again", () =>
+  it.effect("turns a switched-off environment back on, with its new name, when paired again", () =>
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const onboarding = yield* Onboarding.ConnectionOnboarding;
@@ -310,7 +310,7 @@ describe("connection onboarding", () => {
         new BearerConnectionTarget({
           environmentId,
           connectionId: PAIRED_PROFILE.connectionId,
-          label: "Old label",
+          label: PAIRED_PROFILE.label,
         }),
       );
     }).pipe(Effect.provide(layerPairingOnboarding())),

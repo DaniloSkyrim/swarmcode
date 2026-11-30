@@ -1,4 +1,5 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
+import { distinctEnvironmentLabels } from "@t3tools/shared/environmentLabels";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -871,17 +872,13 @@ export function NewTaskFlowProvider(
     ? workspaceFolderName(selectedProject.workspaceRoot)
     : null;
   const selectedProjectTitle = selectedProject?.title ?? null;
-  const environments = (() => {
-    if (isScratchDraft) {
-      return scratchEnvironments.map((environment) => ({
-        environmentId: environment.environmentId,
-        environmentLabel: environment.environmentLabel,
-      }));
-    }
+  const candidateEnvironments = (() => {
+    if (isScratchDraft) return scratchEnvironments;
     const seen = new Set<EnvironmentId>();
     const result: Array<{
       readonly environmentId: EnvironmentId;
       readonly environmentLabel: string;
+      readonly displayUrl: string;
     }> = [];
     const hostsSelectedRepository = (project: EnvironmentProject) => {
       if (selectedRepositoryKey === null && selectedWorkspaceBasename === null) {
@@ -914,10 +911,21 @@ export function NewTaskFlowProvider(
       result.push({
         environmentId: project.environmentId,
         environmentLabel: environment.environmentLabel,
+        displayUrl: environment.displayUrl,
       });
     }
     return result;
   })();
+  const environmentLabels = distinctEnvironmentLabels(
+    candidateEnvironments.map(({ environmentLabel, displayUrl }) => ({
+      label: environmentLabel,
+      displayUrl,
+    })),
+  );
+  const environments = candidateEnvironments.map((environment, index) => ({
+    environmentId: environment.environmentId,
+    environmentLabel: environmentLabels[index] ?? environment.environmentLabel,
+  }));
 
   const value = {
     activeNewTask,
