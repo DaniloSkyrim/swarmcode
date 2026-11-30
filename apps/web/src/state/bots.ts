@@ -24,7 +24,6 @@ import {
   type BotSettingsUpdateInput,
   type BotThreadsLaunchInput,
   type BotThreadsMoveInput,
-  type BotThreadsMoveResult,
   type BotThreadsListInput,
   type BotUpdateInput,
   type BotWorkflowStartInput,
@@ -293,6 +292,13 @@ function useBotCommand<W, A, E>(
   return (input: W) => (environmentId === null ? unavailable<A>() : run({ environmentId, input }));
 }
 
+/** Moving a thread to a linked machine needs the operate scope where the thread is now. */
+export const moveThreadToMachinePermissionAtom = botEnvironment.moveThreadToMachine.permissionAtom;
+
+export function useMoveThreadToMachine() {
+  return useAtomCommand(botEnvironment.moveThreadToMachine, { reportFailure: false });
+}
+
 export function useCreateBot() {
   return useBotCommand<BotCreateInput, unknown, unknown>(botEnvironment.create);
 }
@@ -331,7 +337,8 @@ export function useLaunchBotThread(environmentId: EnvironmentId | null) {
 /** Moves a thread between bots on the server named in each call, since bots come from every server. */
 export function useMoveBotThread() {
   const run = useAtomCommand(botEnvironment.moveThread, { reportFailure: false });
-  return (environmentId: EnvironmentId, input: BotThreadsMoveInput) => run({ environmentId, input });
+  return (environmentId: EnvironmentId, input: BotThreadsMoveInput) =>
+    run({ environmentId, input });
 }
 export function useCreateBotHandoff(environmentId: EnvironmentId | null) {
   return useBotCommand<BotHandoffCreateInput, BotHandoffMutationResult, unknown>(

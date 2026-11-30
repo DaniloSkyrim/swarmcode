@@ -44,6 +44,7 @@ import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProv
 import type * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import type * as ThreadMove from "../r3/ThreadMove.ts";
 
 const isBotOperationError = Schema.is(BotOperationError);
 
@@ -87,6 +88,7 @@ export function makeBotsRpcHandlers(deps: {
   readonly serverEnvironment: ServerEnvironment.ServerEnvironment["Service"];
   readonly previewAutomation: PreviewAutomationBroker.PreviewAutomationBroker["Service"];
   readonly mcpProviderSessions: McpProviderSessions.McpProviderSessions["Service"];
+  readonly threadMove: ThreadMove.ThreadMove["Service"];
   readonly newCommandId: Effect.Effect<CommandId>;
 }) {
   const {
@@ -102,6 +104,7 @@ export function makeBotsRpcHandlers(deps: {
     serverEnvironment,
     previewAutomation,
     mcpProviderSessions,
+    threadMove,
     newCommandId,
   } = deps;
   const { modelForBot, launchBotThread, createMainThread } = makeBotThreadLauncher(deps);
@@ -246,6 +249,8 @@ export function makeBotsRpcHandlers(deps: {
   });
 
   return {
+    [WS_METHODS.r3ThreadsMove]: (input: Parameters<typeof threadMove.move>[0]) =>
+      threadMove.move(input),
     [WS_METHODS.botsSubscribe]: (input: { readonly includeArchived?: boolean | undefined }) =>
       Stream.unwrap(
         Effect.gen(function* () {

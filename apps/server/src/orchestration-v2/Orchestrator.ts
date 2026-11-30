@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
 } from "@t3tools/contracts";
+import { movedThreadRefusal } from "../r3/ThreadMoveGuard.ts";
 import { startsR3Work, withR3UpdateAdmission } from "../r3/UpdateDrain.ts";
 import {
   latestExecutedRun,
@@ -17614,6 +17615,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }),
     dispatch: Effect.fn("OrchestratorV2.dispatch")((command) => {
       const dispatch = dispatchWithReceipt(command);
+      const moved = movedThreadRefusal(command);
+      if (moved !== undefined) {
+        const { commandId, type: commandType } = command;
+        return Effect.fail(
+          new OrchestratorCommandRejectedError({ commandId, commandType, cause: moved }),
+        );
+      }
       return startsR3Work(command.type)
         ? withR3UpdateAdmission(
             dispatch,

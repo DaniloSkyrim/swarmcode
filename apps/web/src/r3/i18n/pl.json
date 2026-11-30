@@ -318,5 +318,14 @@
   "086ae167541c3496": "Przypisz do bota",
   "15751a8b427533d2": "Działa w trybie: {mode}",
   "ba74ff98a0c870fd": "Nowe wątki i rutyny uruchamiane przez tego bota używają tego trybu. Istniejące rutyny zachowują własny.",
-  "dd8f2e8000738922": "Zmień dostęp"
+  "dd8f2e8000738922": "Zmień dostęp",
+  "d390f18edf064da1": "Nie udało się przenieść wątku.",
+  "63739f23d55fa6a9": "Przenoszenie…",
+  "073d12445bafce07": "Przenieś",
+  "13cbedf16ef5992f": "Przenieś na inny komputer",
+  "182619f8b7a00ed8": "Wątek będzie kontynuowany tam, razem z historią i gałęzią. Tutaj stanie się tylko do odczytu.",
+  "3e2048b5571ea514": "Ten komputer nie jest połączony z żadnym innym komputerem.",
+  "cc9df3894c9190e7": "Uwzględnij niezacommitowane zmiany",
+  "cadf92bbb4538651": "Trafią do commita WIP wypchniętego na gałąź transfer/.",
+  "fb981eddd9b38f86": "Przenieś na komputer…"
 }

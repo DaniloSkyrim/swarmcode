@@ -318,5 +318,14 @@
   "086ae167541c3496": "Tilldela en bot",
   "15751a8b427533d2": "Körs i: {mode}",
   "ba74ff98a0c870fd": "Nya trådar och rutiner som den här boten startar använder det här läget. Befintliga rutiner behåller sitt eget.",
-  "dd8f2e8000738922": "Ändra åtkomst"
+  "dd8f2e8000738922": "Ändra åtkomst",
+  "d390f18edf064da1": "Det gick inte att flytta tråden.",
+  "63739f23d55fa6a9": "Flyttar…",
+  "073d12445bafce07": "Flytta",
+  "13cbedf16ef5992f": "Flytta till en annan dator",
+  "182619f8b7a00ed8": "Tråden fortsätter där med sin historik och gren. Här blir den skrivskyddad.",
+  "3e2048b5571ea514": "Den här datorn är inte länkad till någon annan dator.",
+  "cc9df3894c9190e7": "Ta med ej committade ändringar",
+  "cadf92bbb4538651": "De läggs i en WIP-commit som pushas till en transfer/-gren.",
+  "fb981eddd9b38f86": "Flytta till dator…"
 }

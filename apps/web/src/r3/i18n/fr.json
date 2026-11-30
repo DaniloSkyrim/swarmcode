@@ -318,5 +318,14 @@
   "086ae167541c3496": "Attribuer à un bot",
   "15751a8b427533d2": "S’exécute en : {mode}",
   "ba74ff98a0c870fd": "Les nouveaux fils et routines lancés par ce bot utilisent ce mode. Les routines existantes gardent le leur.",
-  "dd8f2e8000738922": "Modifier l’accès"
+  "dd8f2e8000738922": "Modifier l’accès",
+  "d390f18edf064da1": "Le fil n’a pas pu être déplacé.",
+  "63739f23d55fa6a9": "Déplacement…",
+  "073d12445bafce07": "Déplacer",
+  "13cbedf16ef5992f": "Déplacer vers une autre machine",
+  "182619f8b7a00ed8": "Le fil continue là-bas avec son historique et sa branche. Ici, il passe en lecture seule.",
+  "3e2048b5571ea514": "Cette machine n’est liée à aucune autre machine.",
+  "cc9df3894c9190e7": "Inclure les modifications non commitées",
+  "cadf92bbb4538651": "Elles vont dans un commit WIP poussé sur une branche transfer/.",
+  "fb981eddd9b38f86": "Déplacer vers une machine…"
 }

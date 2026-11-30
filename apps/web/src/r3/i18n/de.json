@@ -318,5 +318,14 @@
   "086ae167541c3496": "Einem Bot zuweisen",
   "15751a8b427533d2": "Läuft in: {mode}",
   "ba74ff98a0c870fd": "Neue Threads und Routinen dieses Bots nutzen diesen Modus. Bestehende Routinen behalten ihren eigenen.",
-  "dd8f2e8000738922": "Zugriff ändern"
+  "dd8f2e8000738922": "Zugriff ändern",
+  "d390f18edf064da1": "Der Thread konnte nicht verschoben werden.",
+  "63739f23d55fa6a9": "Wird verschoben…",
+  "073d12445bafce07": "Verschieben",
+  "13cbedf16ef5992f": "Auf einen anderen Rechner verschieben",
+  "182619f8b7a00ed8": "Der Thread geht dort mit seinem Verlauf und Branch weiter. Hier ist er danach schreibgeschützt.",
+  "3e2048b5571ea514": "Dieser Rechner ist mit keinem anderen Rechner verknüpft.",
+  "cc9df3894c9190e7": "Nicht committete Änderungen mitnehmen",
+  "cadf92bbb4538651": "Sie landen in einem WIP-Commit, der auf einen transfer/-Branch gepusht wird.",
+  "fb981eddd9b38f86": "Auf Rechner verschieben…"
 }

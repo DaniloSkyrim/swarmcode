@@ -132,6 +132,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsWorkflowStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSettingsGet]: AuthOrchestrationReadScope,
   [WS_METHODS.botsSettingsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.r3ThreadsMove]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

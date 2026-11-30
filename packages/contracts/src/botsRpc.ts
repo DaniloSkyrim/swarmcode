@@ -53,6 +53,7 @@ import {
   BotSettingsUpdateInput,
   BotSettingsResult,
 } from "./bots.ts";
+import { R3ThreadMoveError, R3ThreadMoveInput, R3ThreadMoveResult } from "./r3ThreadMove.ts";
 
 export const BOT_WS_METHODS = {
   botsSubscribe: "bots.subscribe",
@@ -82,6 +83,7 @@ export const BOT_WS_METHODS = {
   botsWorkflowStop: "bots.workflowStop",
   botsSettingsGet: "bots.settings.get",
   botsSettingsUpdate: "bots.settings.update",
+  r3ThreadsMove: "r3.threads.move",
 } as const;
 
 const BotRpcError = Schema.Union([BotOperationError, EnvironmentAuthorizationError]);
@@ -249,6 +251,12 @@ const WsBotsSettingsUpdateRpc = Rpc.make(BOT_WS_METHODS.botsSettingsUpdate, {
   error: BotRpcError,
 });
 
+const WsR3ThreadsMoveRpc = Rpc.make(BOT_WS_METHODS.r3ThreadsMove, {
+  payload: R3ThreadMoveInput,
+  success: R3ThreadMoveResult,
+  error: Schema.Union([R3ThreadMoveError, EnvironmentAuthorizationError]),
+});
+
 export const BOT_RPCS = [
   WsBotsSubscribeRpc,
   WsBotsListRpc,
@@ -277,4 +285,5 @@ export const BOT_RPCS = [
   WsBotsWorkflowStopRpc,
   WsBotsSettingsGetRpc,
   WsBotsSettingsUpdateRpc,
+  WsR3ThreadsMoveRpc,
 ] as const;
