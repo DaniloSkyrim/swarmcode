@@ -315,5 +315,7 @@
   "73d9e876321196c0": "Impossible de déplacer le fil",
   "0c361770fe512f2c": "Actions du fil",
   "66accad0c5e8ac8c": "Déplacer vers un bot",
-  "086ae167541c3496": "Attribuer à un bot"
+  "086ae167541c3496": "Attribuer à un bot",
+  "15751a8b427533d2": "S’exécute en : {mode}",
+  "ba74ff98a0c870fd": "Les nouveaux fils et routines lancés par ce bot utilisent ce mode. Les routines existantes gardent le leur."
 }

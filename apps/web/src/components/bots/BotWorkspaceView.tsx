@@ -19,7 +19,6 @@ import {
   type BrowserProfile,
   type ModelSelection,
   type ProjectId,
-  type RuntimeMode,
   type ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -673,9 +672,6 @@ function BotWorkspace({
   const onRemoveSkill = useStableCallback((name: string) =>
     updateBotFields({ skillNames: bot.skillNames.filter((skill) => skill !== name) }),
   );
-  const onUpdateRuntimeMode = useStableCallback((mode: RuntimeMode | null) =>
-    updateBotFields({ defaultRuntimeMode: mode }),
-  );
   const onUpdatePreferredModel = useStableCallback((selection: ModelSelection | null) => {
     void updateBotFields({ preferredModelSelection: selection });
   });
@@ -840,7 +836,6 @@ function BotWorkspace({
             onSyncIdentityFromDisk={onSyncIdentityFromDisk}
             onToggleProject={onToggleProject}
             onToggleSchedule={onToggleSchedule}
-            onUpdateRuntimeMode={onUpdateRuntimeMode}
             playbooks={playbooks}
             preferredModelPicker={
               <BotPreferredModelPicker

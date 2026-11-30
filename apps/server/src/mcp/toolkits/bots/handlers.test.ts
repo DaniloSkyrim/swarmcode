@@ -33,6 +33,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -102,6 +103,7 @@ const shell = (id: ThreadId) =>
 const harness = (input?: {
   readonly bots?: ReadonlyArray<BotRecord>;
   readonly launched?: Array<ThreadLaunch.ThreadLaunchInput>;
+  readonly mainThreadWrites?: Array<{ readonly id: BotId; readonly threadId: ThreadId | null }>;
   readonly sent?: Array<ThreadManagement.ThreadManagementSendInput>;
   readonly memoryWrites?: Array<{
     readonly relativePath: string;
@@ -124,6 +126,7 @@ const harness = (input?: {
   const factoryThread = input?.factoryThread;
   let checkupOffered = false;
   const dependencies = Layer.mergeAll(
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),
       requestNamespace: "client:session-1",
@@ -151,9 +154,22 @@ const harness = (input?: {
           assert.equal(factory?.caller.threadId, factoryThread?.id);
           assert.deepStrictEqual([...factory!.caller.existingProjectIds], [projectId]);
           assert.equal(factory?.playbooks?.[0]?.slug, "inspect");
-          const created = { ...bot(BotId.make("bot:scout"), "scout"), name: create.name };
+          const created = {
+            ...bot(BotId.make("bot:scout"), "scout"),
+            name: create.name,
+            assignedProjectIds: create.assignedProjectIds ?? [],
+            defaultRuntimeMode: create.defaultRuntimeMode ?? null,
+          };
           bots.push(created);
           return created;
+        }),
+      setMainThreadId: ({ id, threadId }) =>
+        Effect.sync(() => {
+          input?.mainThreadWrites?.push({ id, threadId });
+          const index = bots.findIndex((record) => record.id === id);
+          const updated = { ...bots[index]!, mainThreadId: threadId };
+          bots[index] = updated;
+          return updated;
         }),
       update: (update, caller) =>
         Effect.sync(() => {
@@ -350,6 +366,8 @@ const liveFactoryThread = (managedByBotId?: BotId): OrchestrationV2ThreadShell =
   managedByBotId,
 });
 
+const designerThread = () => ({ ...liveFactoryThread(), id: ThreadId.make("thread:designer") });
+
 /** A client with an MCP session that answers every approval request with `action`. */
 const approving =
   (action: "accept" | "decline", asked: Array<string> = []) =>
@@ -384,7 +402,7 @@ const scoutDesign = {
 it.effect("a regular thread can read the guide, create a bot, and archive it", () =>
   Effect.gen(function* () {
     const dependencies = harness({
-      factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
+      factoryThread: designerThread(),
     });
     const guide = yield* callTool<{ guide: string }>(dependencies, "bot_design_guide", {});
     assert.include(guide.guide, "Worked examples");
@@ -398,16 +416,58 @@ it.effect("a regular thread can read the guide, create a bot, and archive it", (
     assert.include(asked[0]!, 'Create the bot "Scout" (@Scout)?');
     assert.include(asked[0]!, "Playbooks: inspect");
     assert.include(asked[0]!, "Schedule: none");
-    assert.deepStrictEqual(created, {
-      id: "bot:scout",
-      handle: "scout",
-      link: "/bots/bot%3Ascout",
-    });
+    assert.equal(created.link, "/bots/bot%3Ascout");
     const archived = yield* callTool<typeof created>(dependencies, "bot_update", {
       id: created.id,
       archived: true,
     });
-    assert.deepStrictEqual(archived, created);
+    assert.deepStrictEqual(archived, {
+      id: created.id,
+      handle: created.handle,
+      link: created.link,
+    });
+  }),
+);
+
+it.effect("bot_create persists and returns the main thread", () =>
+  Effect.gen(function* () {
+    const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+    const mainThreadWrites: Array<{ id: BotId; threadId: ThreadId | null }> = [];
+    const dependencies = harness({ factoryThread: designerThread(), launched, mainThreadWrites });
+    const created = yield* callTool<{ id: BotId; mainThreadId: ThreadId }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    ).pipe(approving("accept"));
+    assert.equal(created.mainThreadId, "thread:launched");
+    assert.deepStrictEqual(mainThreadWrites, [{ id: created.id, threadId: created.mainThreadId }]);
+    assert.lengthOf(launched, 1);
+    assert.equal(launched[0]?.managedByBotId, created.id);
+    assert.isUndefined(launched[0]?.initialMessage);
+  }),
+);
+
+it.effect("bot_create shows and launches the approved first task", () =>
+  Effect.gen(function* () {
+    const asked: string[] = [];
+    const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+    const dependencies = harness({ factoryThread: designerThread(), launched });
+    const created = yield* callTool<{ threadId: ThreadId; mainThreadId: ThreadId }>(
+      dependencies,
+      "bot_create",
+      {
+        ...scoutDesign,
+        defaultRuntimeMode: "auto",
+        firstTask: { message: "Inspect the build", title: "Build inspection", projectId },
+      },
+    ).pipe(approving("accept", asked));
+    assert.include(asked[0]!, "Inspect the build");
+    assert.notEqual(created.threadId, created.mainThreadId);
+    assert.equal(launched[1]?.threadId, created.threadId);
+    assert.equal(launched[1]?.title, "Build inspection");
+    assert.equal(launched[1]?.managedByBotId, "bot:scout");
+    assert.equal(launched[1]?.runtimeMode, "auto");
+    assert.equal(launched[1]?.initialMessage?.text, "Inspect the build");
   }),
 );
 

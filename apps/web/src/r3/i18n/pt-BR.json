@@ -315,5 +315,7 @@
   "73d9e876321196c0": "Não foi possível mover a thread",
   "0c361770fe512f2c": "Ações da thread",
   "66accad0c5e8ac8c": "Mover para bot",
-  "086ae167541c3496": "Atribuir a um bot"
+  "086ae167541c3496": "Atribuir a um bot",
+  "15751a8b427533d2": "Executa em: {mode}",
+  "ba74ff98a0c870fd": "Novos threads e rotinas que este bot inicia usam este modo. Rotinas existentes mantêm o próprio modo."
 }

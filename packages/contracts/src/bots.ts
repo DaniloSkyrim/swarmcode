@@ -373,6 +373,14 @@ export const BotFactoryCreateInput = Schema.Struct({
   ...agentCreateFields,
   rolePrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(24_000)),
   playbooks: Schema.optional(Schema.Array(BotFactoryPlaybook).check(Schema.isMaxLength(8))),
+  firstTask: Schema.optional(
+    Schema.Struct({
+      // Short enough that the approval card shows all of it.
+      message: TrimmedNonEmptyString.check(Schema.isMaxLength(4_000)),
+      title: Schema.optional(TrimmedNonEmptyString),
+      projectId: Schema.optional(ProjectId),
+    }),
+  ),
   routines: Schema.optional(Schema.Array(BotFactoryRoutine).check(Schema.isMaxLength(4))),
 });
 export type BotFactoryCreateInput = typeof BotFactoryCreateInput.Type;

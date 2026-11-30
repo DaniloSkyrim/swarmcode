@@ -5,8 +5,6 @@ import {
   type BotId,
   type BotRecord,
   MessageId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
   type BotConnectedAppConfigureInput,
   type BotInboxRespondInput,
   type BotThreadsLaunchInput,
@@ -18,8 +16,6 @@ import {
   type ModelSelection,
   type PreviewAutomationWorkflowStartResult,
   type PreviewAutomationWorkflowResult,
-  type Project,
-  type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -39,6 +35,7 @@ import type * as ProjectService from "../project/ProjectService.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { resolveBotDefaultModelSelection } from "../bots/BotModelSelection.ts";
 import { moveThreadToBot } from "../bots/BotThreadMove.ts";
+import { makeBotThreadLauncher } from "../bots/BotThreadLauncher.ts";
 import * as Option from "effect/Option";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -74,12 +71,6 @@ const sameModelSelection = (left: ModelSelection, right: ModelSelection) =>
   left.model === right.model &&
   optionsKey(left) === optionsKey(right);
 
-const missingModelSelection = (botId: BotId) =>
-  new BotOperationError({
-    message: "Choose a model for this bot before launching a thread.",
-    botId,
-  });
-
 export function makeBotsRpcHandlers(deps: {
   readonly bots: BotService.BotService["Service"];
   readonly botMemory: BotMemoryService.BotMemoryService["Service"];
@@ -107,17 +98,14 @@ export function makeBotsRpcHandlers(deps: {
     botEventRouter,
     botStore,
     projections,
-    threadLaunch,
     threadManagement,
-    managedFolders,
     projectService,
-    providerRegistry,
-    serverSettings,
     serverEnvironment,
     previewAutomation,
     mcpProviderSessions,
     newCommandId,
   } = deps;
+  const { modelForBot, launchBotThread, createMainThread } = makeBotThreadLauncher(deps);
 
   const requireBot = Effect.fn("BotsRpcHandlers.requireBot")(function* (botId: BotId) {
     const bot = yield* botStore
@@ -133,58 +121,6 @@ export function makeBotsRpcHandlers(deps: {
       return yield* new BotOperationError({ message: "Archived bots cannot start work.", botId });
     }
     return bot;
-  });
-
-  const projectForBot = Effect.fn("BotsRpcHandlers.projectForBot")(function* (
-    bot: BotRecord,
-    projectId?: ProjectId,
-  ): Effect.fn.Return<
-    { readonly projectId: ProjectId; readonly project: Project | null },
-    BotOperationError
-  > {
-    const resolvedProjectId = yield* Effect.gen(function* () {
-      if (projectId !== undefined) {
-        if (bot.assignedProjectIds.length > 0 && !bot.assignedProjectIds.includes(projectId)) {
-          return yield* new BotOperationError({
-            message: "That project is not assigned to this bot.",
-            botId: bot.id,
-          });
-        }
-        return projectId;
-      }
-      const assigned = bot.assignedProjectIds[0];
-      if (assigned !== undefined) return assigned;
-      return (yield* managedFolders.ensureScratchProject.pipe(
-        Effect.mapError(operationError("Failed to prepare a project for this bot.", bot.id)),
-      )).projectId;
-    });
-    const project = yield* projectService
-      .getById(resolvedProjectId)
-      .pipe(
-        Effect.mapError(operationError("Failed to load the bot project.", bot.id)),
-        Effect.map(Option.getOrNull),
-      );
-    return { projectId: resolvedProjectId, project };
-  });
-
-  const modelForBot = Effect.fn("BotsRpcHandlers.modelForBot")(function* (
-    bot: BotRecord,
-    project: Project | null,
-    explicit?: BotThreadsLaunchInput["modelSelection"],
-  ) {
-    if (explicit !== undefined) return explicit;
-    const [settings, providers, botSettings] = yield* Effect.all(
-      [serverSettings.getSettings, providerRegistry.getProviders, bots.getSettings],
-      { concurrency: 1 },
-    ).pipe(Effect.mapError(operationError("Failed to resolve a model for this bot.", bot.id)));
-    const resolved = resolveBotDefaultModelSelection({
-      bot,
-      botSettings,
-      project,
-      settings,
-      providers,
-    });
-    return resolved ?? (yield* missingModelSelection(bot.id));
   });
 
   const liveThread = Effect.fn("BotsRpcHandlers.liveThread")(function* (threadId: ThreadId | null) {
@@ -229,53 +165,6 @@ export function makeBotsRpcHandlers(deps: {
       ),
     );
 
-  const launchBotThread = Effect.fn("BotsRpcHandlers.launchBotThread")(function* (input: {
-    readonly bot: BotRecord;
-    readonly commandId?: CommandId | undefined;
-    readonly threadId?: ThreadId | undefined;
-    readonly messageId?: MessageId | undefined;
-    readonly senderThreadId?: ThreadId | undefined;
-    readonly projectId?: ProjectId | undefined;
-    readonly title?: string | undefined;
-    readonly message?: string | undefined;
-    readonly modelSelection?: BotThreadsLaunchInput["modelSelection"] | undefined;
-  }) {
-    const bot = input.bot;
-    const target = yield* projectForBot(bot, input.projectId);
-    const projectId = target.projectId;
-    const modelSelection = yield* modelForBot(bot, target.project, input.modelSelection);
-    const commandId = input.commandId ?? (yield* newCommandId);
-    const result = yield* threadLaunch
-      .launch({
-        commandId,
-        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-        projectId,
-        title: input.title ?? `${bot.name}`,
-        titleRenamed: input.title !== undefined,
-        modelSelection,
-        runtimeMode: bot.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
-        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-        managedByBotId: bot.id,
-        workspaceStrategy: { type: "root" },
-        ...(input.message === undefined || input.message.length === 0
-          ? {}
-          : {
-              initialMessage: {
-                ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
-                ...(input.senderThreadId === undefined
-                  ? {}
-                  : { senderThreadId: input.senderThreadId }),
-                text: input.message,
-                attachments: [],
-              },
-            }),
-        createdBy: "user",
-        creationSource: "server",
-      })
-      .pipe(Effect.mapError(operationError("Failed to launch the bot thread.", bot.id)));
-    return result.threadId;
-  });
-
   const botListResult = (input: { readonly includeArchived?: boolean | undefined }) =>
     bots.listSummaries(input).pipe(
       Effect.map((botSummaries) => ({ bots: botSummaries })),
@@ -292,13 +181,7 @@ export function makeBotsRpcHandlers(deps: {
       if (summary === null) return yield* notFound(botId);
       return { bot: summary, threadId: existing.id };
     }
-    const threadId = yield* launchBotThread({
-      bot,
-      title: `${bot.name} main`,
-    });
-    yield* bots
-      .setMainThreadId({ id: botId, threadId })
-      .pipe(Effect.mapError(operationError("Failed to save the bot main thread.", botId)));
+    const threadId = yield* createMainThread(bot);
     const summary = yield* bots
       .getSummary({ id: botId })
       .pipe(Effect.mapError(operationError("Failed to load bot.", botId)));
