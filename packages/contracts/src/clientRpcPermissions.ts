@@ -124,6 +124,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsInboxRespond]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsInboxDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsThreadsLaunch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsThreadsMove]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsMemoryWrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsPlaybooksSave]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsHandoffsCreate]: AuthOrchestrationOperateScope,

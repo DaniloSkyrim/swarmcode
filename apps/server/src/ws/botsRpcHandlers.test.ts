@@ -221,6 +221,7 @@ it.effect(
               threadCommands.push(command);
               return Effect.succeed({ commandId: command.commandId, storedEvents: [] });
             },
+            getThreadShell: (id: ThreadId) => Effect.succeed(threads.get(`${id}:shell`) ?? null),
           } as never,
           managedFolders: {
             ensureScratchProject: Effect.succeed({ projectId }),
@@ -314,6 +315,28 @@ it.effect(
         });
         assert.equal(defaultBotEnsured.threadId, ThreadId.make("thread:launched:3"));
         assert.deepEqual(launched[2]?.modelSelection, modelSelection);
+
+        const moved = yield* handlers[WS_METHODS.botsThreadsMove]({
+          threadId: spawned.threadId,
+          toBotId: defaultBotCreated.bot.id,
+        });
+        assert.deepEqual(moved, {
+          threadId: spawned.threadId,
+          fromBotId: bot.id,
+          toBotId: defaultBotCreated.bot.id,
+        });
+        const moveCommand = threadCommands.at(-1);
+        assert.equal(moveCommand?.type, "thread.bot-manager.set");
+        if (moveCommand?.type === "thread.bot-manager.set") {
+          assert.equal(moveCommand.threadId, spawned.threadId);
+          assert.equal(moveCommand.managedByBotId, defaultBotCreated.bot.id);
+        }
+        const mainMove = yield* handlers[WS_METHODS.botsThreadsMove]({
+          threadId: ensured.threadId,
+          toBotId: defaultBotCreated.bot.id,
+        }).pipe(Effect.flip);
+        assert.equal(mainMove.message, "A bot's main thread stays with its bot.");
+        threadCommands.length = 0;
 
         // The default for all bots outranks workspace defaults and reaches idle main threads.
         const botsDefault = {

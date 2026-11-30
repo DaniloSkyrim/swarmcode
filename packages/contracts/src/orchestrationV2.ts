@@ -3903,6 +3903,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),
+  /** R3: sets the bot that manages a thread. It never touches the thread's run or session. */
+  Schema.Struct({
+    type: Schema.Literal("thread.bot-manager.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    managedByBotId: BotId,
+  }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
     type: Schema.Literal("thread.project.adopt-folder"),

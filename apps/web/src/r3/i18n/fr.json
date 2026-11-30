@@ -310,5 +310,10 @@
   "32ef652de613dbd4": "Browser profile",
   "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
   "36bfe351df8e3ac3": "Le processus du fournisseur n’existe plus. Ouvrez le fil pour l’interrompre ou le redémarrer.",
-  "ea64e3280d1052b1": "Autres fils"
+  "ea64e3280d1052b1": "Autres fils",
+  "61ca6bea72000f9b": "Déplacé vers {bot}",
+  "73d9e876321196c0": "Impossible de déplacer le fil",
+  "0c361770fe512f2c": "Actions du fil",
+  "66accad0c5e8ac8c": "Déplacer vers un bot",
+  "086ae167541c3496": "Attribuer à un bot"
 }

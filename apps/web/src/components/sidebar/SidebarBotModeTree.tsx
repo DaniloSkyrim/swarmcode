@@ -1,4 +1,4 @@
-import type { BotId, BotWithLiveState, ThreadId } from "@t3tools/contracts";
+import type { BotId, BotWithLiveState, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -29,8 +29,10 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useUiStateStore } from "../../uiStateStore";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
+import { BotThreadMoveMenu } from "../bots/BotThreadMoveMenu";
 import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Badge } from "../ui/badge";
@@ -214,12 +216,16 @@ function BotTreeRelativeTime({ timestamp }: { readonly timestamp: string | null 
 
 function SidebarBotTreeThreadRow({
   thread,
+  ownerBotId,
+  movable,
   active,
   project,
   projectDisplayName,
   onOpenThread,
 }: {
   readonly thread: EnvironmentThreadShell;
+  readonly ownerBotId: BotId | null;
+  readonly movable: boolean;
   readonly active: boolean;
   readonly project: EnvironmentProject | null;
   readonly projectDisplayName: string | null;
@@ -227,34 +233,43 @@ function SidebarBotTreeThreadRow({
 }) {
   const projectName = projectDisplayName ?? project?.title ?? null;
   return (
-    <button
-      type="button"
-      aria-current={active ? "page" : undefined}
-      data-testid="sidebar-bot-thread-row"
-      onClick={() => onOpenThread(thread)}
-      className={cn(
-        "flex min-h-10 w-full cursor-pointer items-center rounded-md px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        active
-          ? "bg-sidebar-row-active text-sidebar-foreground"
-          : "text-sidebar-foreground hover:bg-sidebar-row-hover",
-      )}
-    >
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">{thread.title}</span>
-          <BotTreeRelativeTime timestamp={resolveThreadActivityTimestamp(thread)} />
+    <div className="group/bot-thread relative">
+      <button
+        type="button"
+        aria-current={active ? "page" : undefined}
+        data-testid="sidebar-bot-thread-row"
+        onClick={() => onOpenThread(thread)}
+        className={cn(
+          "flex min-h-10 w-full cursor-pointer items-center rounded-md px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          active
+            ? "bg-sidebar-row-active text-sidebar-foreground"
+            : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+        )}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">{thread.title}</span>
+            <BotTreeRelativeTime timestamp={resolveThreadActivityTimestamp(thread)} />
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
+            {projectName !== null ? (
+              <span className="inline-flex max-w-24 shrink-0 items-center gap-1 rounded-sm bg-sidebar-control-surface px-1 py-0.5 text-3xs text-sidebar-muted-foreground ring-1 ring-sidebar-border/60">
+                {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
+                <span className="min-w-0 truncate">{projectName}</span>
+              </span>
+            ) : null}
+            <BotTreeThreadStatusIndicator thread={thread} />
+          </span>
         </span>
-        <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
-          {projectName !== null ? (
-            <span className="inline-flex max-w-24 shrink-0 items-center gap-1 rounded-sm bg-sidebar-control-surface px-1 py-0.5 text-3xs text-sidebar-muted-foreground ring-1 ring-sidebar-border/60">
-              {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
-              <span className="min-w-0 truncate">{projectName}</span>
-            </span>
-          ) : null}
-          <BotTreeThreadStatusIndicator thread={thread} />
-        </span>
-      </span>
-    </button>
+      </button>
+      {movable ? (
+        <BotThreadMoveMenu
+          className="absolute top-1 right-1 rounded-md bg-sidebar-row-hover opacity-0 group-hover/bot-thread:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100"
+          ownerBotId={ownerBotId}
+          threadId={thread.id}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -264,7 +279,11 @@ function SidebarBotTreeThreadList({
   projectByKey,
   projectDisplayNameByKey,
   onOpenThread,
+  ownerBotId,
+  primaryEnvironmentId,
 }: {
+  readonly ownerBotId: BotId | null;
+  readonly primaryEnvironmentId: EnvironmentId | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly activeThreadKey: string | null;
   readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
@@ -280,6 +299,8 @@ function SidebarBotTreeThreadList({
           <li key={threadKey}>
             <SidebarBotTreeThreadRow
               thread={thread}
+              ownerBotId={ownerBotId}
+              movable={thread.environmentId === primaryEnvironmentId}
               active={activeThreadKey === threadKey}
               project={projectByKey.get(projectKey) ?? null}
               projectDisplayName={projectDisplayNameByKey.get(projectKey) ?? null}
@@ -305,6 +326,7 @@ function SidebarBotTreeOtherGroup({
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
 }) {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const gt = useGT();
   const [collapsed, setCollapsed] = useLocalStorage(
     "r3code:sidebar-bot-mode-other-collapsed",
@@ -351,6 +373,8 @@ function SidebarBotTreeOtherGroup({
             projectByKey={projectByKey}
             projectDisplayNameByKey={projectDisplayNameByKey}
             onOpenThread={onOpenThread}
+            ownerBotId={null}
+            primaryEnvironmentId={primaryEnvironmentId}
           />
           {hiddenCount > 0 ? (
             <button
@@ -395,6 +419,7 @@ function SidebarBotTreeGroup({
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const gt = useGT();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const m = useMessages();
   const pendingCount = bot.pendingApprovalsCount + bot.pendingQuestionsCount;
   const detail = bot.activity === "idle" ? `@${bot.handle}` : m(botActivityLabel(bot.activity));
@@ -467,6 +492,8 @@ function SidebarBotTreeGroup({
               projectByKey={projectByKey}
               projectDisplayNameByKey={projectDisplayNameByKey}
               onOpenThread={onOpenThread}
+              ownerBotId={bot.id}
+              primaryEnvironmentId={primaryEnvironmentId}
             />
           )}
         </div>

@@ -310,5 +310,10 @@
   "32ef652de613dbd4": "Browser profile",
   "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
   "36bfe351df8e3ac3": "Leverantörsprocessen finns inte längre. Öppna tråden för att avbryta eller starta om den.",
-  "ea64e3280d1052b1": "Andra trådar"
+  "ea64e3280d1052b1": "Andra trådar",
+  "61ca6bea72000f9b": "Flyttad till {bot}",
+  "73d9e876321196c0": "Det gick inte att flytta tråden",
+  "0c361770fe512f2c": "Trådåtgärder",
+  "66accad0c5e8ac8c": "Flytta till bot",
+  "086ae167541c3496": "Tilldela en bot"
 }

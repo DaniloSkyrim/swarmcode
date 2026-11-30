@@ -310,5 +310,10 @@
   "32ef652de613dbd4": "Browser profile",
   "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
   "36bfe351df8e3ac3": "El proceso del proveedor ya no existe. Abre el hilo para interrumpirlo o reiniciarlo.",
-  "ea64e3280d1052b1": "Otros hilos"
+  "ea64e3280d1052b1": "Otros hilos",
+  "61ca6bea72000f9b": "Movido a {bot}",
+  "73d9e876321196c0": "No se pudo mover el hilo",
+  "0c361770fe512f2c": "Acciones del hilo",
+  "66accad0c5e8ac8c": "Mover a bot",
+  "086ae167541c3496": "Asignar a un bot"
 }

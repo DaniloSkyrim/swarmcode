@@ -10,6 +10,7 @@ import {
   type BotConnectedAppConfigureInput,
   type BotInboxRespondInput,
   type BotThreadsLaunchInput,
+  type BotThreadsMoveInput,
   type BotSettingsUpdateInput,
   type BotUpdateInput,
   type BotWorkflowStartInput,
@@ -32,15 +33,16 @@ import type * as BotMemoryService from "../bots/BotMemoryService.ts";
 import type * as BotHandoffService from "../bots/BotHandoffService.ts";
 import type * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
 import type * as BotEventRouter from "../bots/BotEventRouter.ts";
-import type * as BotStore from "../bots/BotStore.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import type * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { resolveBotDefaultModelSelection } from "../bots/BotModelSelection.ts";
+import { moveThreadToBot } from "../bots/BotThreadMove.ts";
 import * as Option from "effect/Option";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
@@ -474,6 +476,23 @@ export function makeBotsRpcHandlers(deps: {
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       });
       return { threadId };
+    }),
+    [WS_METHODS.botsThreadsMove]: Effect.fn("BotsRpcHandlers.threadsMove")(function* (
+      input: BotThreadsMoveInput,
+    ) {
+      return yield* moveThreadToBot({ ...input, commandId: yield* newCommandId }).pipe(
+        Effect.provideService(BotStore.BotStore, botStore),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+        Effect.mapError((error) =>
+          error._tag === "BotThreadMoveRefusedError"
+            ? new BotOperationError({ message: error.message, botId: input.toBotId })
+            : new BotOperationError({
+                message: "Failed to move the thread.",
+                botId: input.toBotId,
+                cause: error,
+              }),
+        ),
+      );
     }),
     [WS_METHODS.botsMemoryList]: Effect.fn("BotsRpcHandlers.memoryList")(
       function* (input: { readonly botId: BotId }) {

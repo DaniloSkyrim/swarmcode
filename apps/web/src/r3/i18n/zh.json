@@ -310,5 +310,10 @@
   "32ef652de613dbd4": "Browser profile",
   "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
   "36bfe351df8e3ac3": "提供方进程已退出。请打开会话以中断或重启它。",
-  "ea64e3280d1052b1": "其他会话"
+  "ea64e3280d1052b1": "其他会话",
+  "61ca6bea72000f9b": "已移至 {bot}",
+  "73d9e876321196c0": "无法移动会话",
+  "0c361770fe512f2c": "会话操作",
+  "66accad0c5e8ac8c": "移至机器人",
+  "086ae167541c3496": "分配给机器人"
 }

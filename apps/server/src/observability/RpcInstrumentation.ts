@@ -285,6 +285,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsInboxDismiss]: "bots",
   [WS_METHODS.botsThreadsList]: "bots",
   [WS_METHODS.botsThreadsLaunch]: "bots",
+  [WS_METHODS.botsThreadsMove]: "bots",
   [WS_METHODS.botsMemoryList]: "bots",
   [WS_METHODS.botsMemoryRead]: "bots",
   [WS_METHODS.botsMemoryWrite]: "bots",

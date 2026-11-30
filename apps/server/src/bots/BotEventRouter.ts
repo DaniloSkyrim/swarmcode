@@ -275,6 +275,14 @@ const make = Effect.gen(function* () {
     return result.item;
   });
 
+  const followThreadOwner = Effect.fnUntraced(function* (threadId: ThreadId, botId: BotId) {
+    const moved = yield* store
+      .reassignThreadInboxItems({ threadId, botId })
+      .pipe(Effect.mapError(routerError("inbox.reassignThread")));
+    if (moved > 0) yield* publish;
+    return moved > 0;
+  });
+
   const findThread = Effect.fnUntraced(function* (threadId: ThreadId) {
     return yield* projections
       .findThread(threadId)
@@ -378,6 +386,31 @@ const make = Effect.gen(function* () {
       request.status === "resolved" ? "resolved" : "expired",
     );
     return updated !== null;
+  });
+
+  /** Files a thread's waiting approvals and questions for its bot, as when a bot adopts it. */
+  const fileOpenRequests = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    updatedAt: string,
+  ) {
+    const { runtimeRequests } = yield* projections
+      .getThreadRecords(thread.id, ["runtimeRequests"])
+      .pipe(Effect.mapError(routerError("thread.records")));
+    const open = runtimeRequests.filter(
+      (request) =>
+        request.status === "pending" &&
+        (APPROVAL_KINDS.has(request.kind) || request.kind === "user_input"),
+    );
+    if (open.length === 0) return false;
+    const { turnItems } = yield* projections
+      .getThreadRecords(thread.id, ["turnItems"])
+      .pipe(Effect.mapError(routerError("thread.records")));
+    let filed = false;
+    for (const request of open) {
+      const written = yield* upsertRuntimeRequest(thread, request, turnItems, updatedAt);
+      if (written !== null) filed = true;
+    }
+    return filed;
   });
 
   const projectTitleFor = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
@@ -765,6 +798,13 @@ const make = Effect.gen(function* () {
           DateTime.formatIso(event.occurredAt),
         );
       }
+      case "thread.metadata-updated": {
+        const botId = managedByBotIdOf(event.payload);
+        if (botId === null) return false;
+        const moved = yield* followThreadOwner(event.payload.id, botId);
+        const filed = yield* fileOpenRequests(event.payload, DateTime.formatIso(event.occurredAt));
+        return moved || filed;
+      }
       case "thread.pull-request-synced": {
         if (managedByBotIdOf(event.payload) === null) return false;
         const links = visiblePullRequests(event.payload);
@@ -858,6 +898,7 @@ const make = Effect.gen(function* () {
       }
     }
     if (botId !== null) {
+      yield* followThreadOwner(thread.id, botId);
       for (const request of records.runtimeRequests) {
         if (request.status !== "pending") continue;
         yield* upsertRuntimeRequest(

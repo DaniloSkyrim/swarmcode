@@ -490,6 +490,21 @@ export const BotThreadsLaunchResult = Schema.Struct({
 });
 export type BotThreadsLaunchResult = typeof BotThreadsLaunchResult.Type;
 
+/** Hands a thread to a bot, from its current bot or from none, without touching its run or session. */
+export const BotThreadsMoveInput = Schema.Struct({
+  threadId: ThreadId,
+  toBotId: BotId,
+});
+export type BotThreadsMoveInput = typeof BotThreadsMoveInput.Type;
+
+export const BotThreadsMoveResult = Schema.Struct({
+  threadId: ThreadId,
+  /** Null when no bot managed the thread before. */
+  fromBotId: Schema.NullOr(BotId),
+  toBotId: BotId,
+});
+export type BotThreadsMoveResult = typeof BotThreadsMoveResult.Type;
+
 export const BotPlaybookListInput = Schema.Struct({
   botId: BotId,
 });

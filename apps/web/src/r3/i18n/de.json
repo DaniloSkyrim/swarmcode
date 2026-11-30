@@ -310,5 +310,10 @@
   "32ef652de613dbd4": "Browser profile",
   "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
   "36bfe351df8e3ac3": "Der Anbieterprozess ist beendet. Öffne den Thread, um ihn zu unterbrechen oder neu zu starten.",
-  "ea64e3280d1052b1": "Andere Threads"
+  "ea64e3280d1052b1": "Andere Threads",
+  "61ca6bea72000f9b": "Verschoben zu {bot}",
+  "73d9e876321196c0": "Thread konnte nicht verschoben werden",
+  "0c361770fe512f2c": "Thread-Aktionen",
+  "66accad0c5e8ac8c": "Zu Bot verschieben",
+  "086ae167541c3496": "Einem Bot zuweisen"
 }

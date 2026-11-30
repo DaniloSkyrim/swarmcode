@@ -310,5 +310,10 @@
   "32ef652de613dbd4": "Browser profile",
   "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
   "36bfe351df8e3ac3": "O processo do provedor não existe mais. Abra a thread para interrompê-la ou reiniciá-la.",
-  "ea64e3280d1052b1": "Outras threads"
+  "ea64e3280d1052b1": "Outras threads",
+  "61ca6bea72000f9b": "Movido para {bot}",
+  "73d9e876321196c0": "Não foi possível mover a thread",
+  "0c361770fe512f2c": "Ações da thread",
+  "66accad0c5e8ac8c": "Mover para bot",
+  "086ae167541c3496": "Atribuir a um bot"
 }

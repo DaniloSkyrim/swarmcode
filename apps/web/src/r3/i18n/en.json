@@ -310,5 +310,10 @@
   "32ef652de613dbd4": "Browser profile",
   "52c1691ec2e2384e": "Bot settings are still loading. Try again in a moment.",
   "36bfe351df8e3ac3": "Provider process is gone. Open the thread to interrupt or restart it.",
-  "ea64e3280d1052b1": "Other threads"
+  "ea64e3280d1052b1": "Other threads",
+  "61ca6bea72000f9b": "Moved to {bot}",
+  "73d9e876321196c0": "Could not move the thread",
+  "0c361770fe512f2c": "Thread actions",
+  "66accad0c5e8ac8c": "Move to bot",
+  "086ae167541c3496": "Assign to bot"
 }
