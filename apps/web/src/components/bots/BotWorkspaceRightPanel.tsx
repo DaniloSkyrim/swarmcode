@@ -356,6 +356,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 <BotThreadsTab
                   activityItems={activityItems}
                   botId={props.bot.id}
+                  environmentId={props.environmentId}
                   activityRespondingItemIds={props.activityRespondingItemIds}
                   activityThreadContextByThreadId={props.activityThreadContextByThreadId}
                   handoffs={props.handoffs}

@@ -1,4 +1,4 @@
-import type { BotId, BotWithLiveState, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { BotId, BotWithLiveState, ThreadId } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -29,7 +29,6 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
-import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useUiStateStore } from "../../uiStateStore";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
 import { BotThreadMoveMenu } from "../bots/BotThreadMoveMenu";
@@ -265,6 +264,7 @@ function SidebarBotTreeThreadRow({
       {movable ? (
         <BotThreadMoveMenu
           className="absolute top-1 right-1 rounded-md bg-sidebar-row-hover opacity-0 group-hover/bot-thread:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100"
+          environmentId={thread.environmentId}
           ownerBotId={ownerBotId}
           threadId={thread.id}
         />
@@ -280,10 +280,8 @@ function SidebarBotTreeThreadList({
   projectDisplayNameByKey,
   onOpenThread,
   ownerBotId,
-  primaryEnvironmentId,
 }: {
   readonly ownerBotId: BotId | null;
-  readonly primaryEnvironmentId: EnvironmentId | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly activeThreadKey: string | null;
   readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
@@ -300,7 +298,7 @@ function SidebarBotTreeThreadList({
             <SidebarBotTreeThreadRow
               thread={thread}
               ownerBotId={ownerBotId}
-              movable={thread.environmentId === primaryEnvironmentId}
+              movable
               active={activeThreadKey === threadKey}
               project={projectByKey.get(projectKey) ?? null}
               projectDisplayName={projectDisplayNameByKey.get(projectKey) ?? null}
@@ -326,7 +324,6 @@ function SidebarBotTreeOtherGroup({
   readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
 }) {
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const gt = useGT();
   const [collapsed, setCollapsed] = useLocalStorage(
     "r3code:sidebar-bot-mode-other-collapsed",
@@ -374,7 +371,6 @@ function SidebarBotTreeOtherGroup({
             projectDisplayNameByKey={projectDisplayNameByKey}
             onOpenThread={onOpenThread}
             ownerBotId={null}
-            primaryEnvironmentId={primaryEnvironmentId}
           />
           {hiddenCount > 0 ? (
             <button
@@ -419,7 +415,6 @@ function SidebarBotTreeGroup({
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const gt = useGT();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const m = useMessages();
   const pendingCount = bot.pendingApprovalsCount + bot.pendingQuestionsCount;
   const detail = bot.activity === "idle" ? `@${bot.handle}` : m(botActivityLabel(bot.activity));
@@ -493,7 +488,6 @@ function SidebarBotTreeGroup({
               projectDisplayNameByKey={projectDisplayNameByKey}
               onOpenThread={onOpenThread}
               ownerBotId={bot.id}
-              primaryEnvironmentId={primaryEnvironmentId}
             />
           )}
         </div>

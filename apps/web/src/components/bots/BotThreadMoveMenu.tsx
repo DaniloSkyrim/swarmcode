@@ -1,4 +1,4 @@
-import type { BotId, BotSummary, ThreadId } from "@t3tools/contracts";
+import type { BotId, BotSummary, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import { MoreHorizontal } from "lucide-react";
@@ -14,7 +14,6 @@ import {
 } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import { botsListAtom, useMoveBotThread } from "~/state/bots";
-import { usePrimaryEnvironmentId } from "~/state/environments";
 
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { unwrapBotCommandResult } from "./BotWorkspaceView.logic";
@@ -35,10 +34,9 @@ export function botThreadMoveTargets(
 /** Hands a thread to a bot and reports the outcome in a toast. */
 export function useMoveThreadToBot() {
   const gt = useGT();
-  // Threads move only between bots on the primary server, where the menu is offered.
-  const moveThread = useMoveBotThread(usePrimaryEnvironmentId());
-  return (threadId: ThreadId, target: BotSummary) => {
-    unwrapBotCommandResult(moveThread({ threadId, toBotId: target.id })).then(
+  const moveThread = useMoveBotThread();
+  return (environmentId: EnvironmentId, threadId: ThreadId, target: BotSummary) => {
+    unwrapBotCommandResult(moveThread(environmentId, { threadId, toBotId: target.id })).then(
       () =>
         toastManager.add({ type: "success", title: gt("Moved to {bot}", { bot: target.name }) }),
       (error: unknown) =>
@@ -53,15 +51,16 @@ export function useMoveThreadToBot() {
 
 /** A thread's "Move to bot" menu, or "Assign to bot" when no bot manages it yet. */
 export function BotThreadMoveMenu(props: {
+  /** The server the thread lives on. Only that server's bots can take it. */
+  readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly ownerBotId: BotId | null;
   /** Classes for the wrapper, such as positioning it over a row. */
   readonly className?: string | undefined;
 }) {
   const gt = useGT();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const bots = useAtomValue(botsListAtom).filter(
-    (bot) => bot.environmentId === primaryEnvironmentId,
+    (bot) => bot.environmentId === props.environmentId,
   );
   const move = useMoveThreadToBot();
   const targets = botThreadMoveTargets(bots, props.threadId, props.ownerBotId);
@@ -83,7 +82,7 @@ export function BotThreadMoveMenu(props: {
               {props.ownerBotId === null ? gt("Assign to bot") : gt("Move to bot")}
             </MenuGroupLabel>
             {targets.map((target) => (
-              <MenuItem key={target.id} onClick={() => move(props.threadId, target)}>
+              <MenuItem key={target.id} onClick={() => move(props.environmentId, props.threadId, target)}>
                 <BotAvatarBadge avatar={target.avatar} size="sm" />
                 <span className="min-w-0 truncate">{target.name}</span>
               </MenuItem>

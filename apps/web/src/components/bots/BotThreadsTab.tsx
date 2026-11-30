@@ -1,4 +1,5 @@
 import type { BotHandoff, BotId, BotInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import { ArrowRightLeft, AtSign, CircleCheck, CircleX, GitBranch, Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -33,6 +34,7 @@ export interface BotActivityThreadContext {
 
 export interface BotThreadsTabProps {
   readonly botId: BotId;
+  readonly environmentId: EnvironmentId;
   readonly projects: readonly BotWorkspaceProject[];
   readonly managedThreads: readonly BotManagedThread[];
   readonly handoffs: readonly BotHandoff[];
@@ -142,6 +144,7 @@ function ActivityRow(props: {
 
 function ManagedThreadRow(props: {
   readonly botId: BotId;
+  readonly environmentId: EnvironmentId;
   readonly thread: BotManagedThread;
   readonly locale: string | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
@@ -176,7 +179,11 @@ function ManagedThreadRow(props: {
           <span className="shrink-0">{formatBotThreadTime(thread.updatedAt, props.locale)}</span>
         </span>
       </button>
-      <BotThreadMoveMenu ownerBotId={props.botId} threadId={thread.threadId} />
+      <BotThreadMoveMenu
+        environmentId={props.environmentId}
+        ownerBotId={props.botId}
+        threadId={thread.threadId}
+      />
     </div>
   );
 }
@@ -285,6 +292,7 @@ export function BotThreadsTab(props: BotThreadsTabProps) {
             {props.managedThreads.map((thread) => (
               <ManagedThreadRow
                 botId={props.botId}
+                environmentId={props.environmentId}
                 key={thread.threadId}
                 locale={locale}
                 onOpenThread={props.onOpenThread}

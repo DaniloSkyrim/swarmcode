@@ -328,11 +328,10 @@ export function useLaunchBotThread(environmentId: EnvironmentId | null) {
     environmentId,
   );
 }
-export function useMoveBotThread(environmentId: EnvironmentId | null) {
-  return useBotCommand<BotThreadsMoveInput, BotThreadsMoveResult, unknown>(
-    botEnvironment.moveThread,
-    environmentId,
-  );
+/** Moves a thread between bots on the server named in each call, since bots come from every server. */
+export function useMoveBotThread() {
+  const run = useAtomCommand(botEnvironment.moveThread, { reportFailure: false });
+  return (environmentId: EnvironmentId, input: BotThreadsMoveInput) => run({ environmentId, input });
 }
 export function useCreateBotHandoff(environmentId: EnvironmentId | null) {
   return useBotCommand<BotHandoffCreateInput, BotHandoffMutationResult, unknown>(

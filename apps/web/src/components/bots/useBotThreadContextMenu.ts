@@ -11,7 +11,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 
 import { botsListAtom } from "~/state/bots";
-import { usePrimaryEnvironmentId } from "~/state/environments";
 import { readEnvironmentScope } from "~/state/session";
 
 import { botThreadMoveTargets, useMoveThreadToBot } from "./BotThreadMoveMenu";
@@ -26,20 +25,22 @@ interface MenuThread {
 
 /**
  * Adds R3's "Move to bot" / "Assign to bot" entries to a thread's context menu and handles them,
- * so the menu's own caller only ever sees its own items. Bots live on the primary environment,
- * so threads from other environments get none.
+ * so the menu's own caller only ever sees its own items. Only bots on the thread's own server
+ * are offered, because a thread moves between bots on one server.
  */
 export function useBotThreadContextMenu() {
   const gt = useGT();
   const bots = useAtomValue(botsListAtom);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const move = useMoveThreadToBot();
 
   const botItems = (thread: MenuThread): ReadonlyArray<ContextMenuItem> => {
-    if (thread.environmentId !== primaryEnvironmentId) return [];
     if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return [];
     const owner = thread.managedByBotId ?? null;
-    const targets = botThreadMoveTargets(bots, thread.id, owner);
+    const targets = botThreadMoveTargets(
+      bots.filter((bot) => bot.environmentId === thread.environmentId),
+      thread.id,
+      owner,
+    );
     if (targets.length === 0) return [];
     return [
       {
@@ -65,7 +66,7 @@ export function useBotThreadContextMenu() {
       // Anything without the prefix is one of the caller's own items.
       if (clicked === null || !clicked.startsWith(PREFIX)) return clicked as T | null;
       const target = bots.find((bot) => `${PREFIX}${bot.id}` === clicked);
-      if (target !== undefined) move(thread.id, target);
+      if (target !== undefined) move(thread.environmentId, thread.id, target);
       return null;
     };
 }
