@@ -82,7 +82,10 @@ export function BotThreadMoveMenu(props: {
               {props.ownerBotId === null ? gt("Assign to bot") : gt("Move to bot")}
             </MenuGroupLabel>
             {targets.map((target) => (
-              <MenuItem key={target.id} onClick={() => move(props.environmentId, props.threadId, target)}>
+              <MenuItem
+                key={target.id}
+                onClick={() => move(props.environmentId, props.threadId, target)}
+              >
                 <BotAvatarBadge avatar={target.avatar} size="sm" />
                 <span className="min-w-0 truncate">{target.name}</span>
               </MenuItem>
