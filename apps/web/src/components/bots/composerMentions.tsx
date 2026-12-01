@@ -60,7 +60,7 @@ export function useForkMentionInput(input: MentionMenuInput) {
   };
 }
 
-function matchingMentionBots(bots: ReadonlyArray<BotWithLiveState>, query: string) {
+function matchingMentionBots<B extends BotWithLiveState>(bots: ReadonlyArray<B>, query: string) {
   const normalized = query.trim().toLowerCase();
   const handleQuery = normalized.replace(/^@/, "");
   const matches = bots.filter(

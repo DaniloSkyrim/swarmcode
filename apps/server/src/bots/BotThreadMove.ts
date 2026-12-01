@@ -47,6 +47,31 @@ export const moveThreadToBot = Effect.fn("BotThreadMove.moveThreadToBot")(functi
   if (shell === null || shell.deletedAt !== null) {
     return yield* refused("That thread no longer exists.");
   }
+  const fromBotId = shell.managedByBotId ?? shell.managedByLinkedBot?.botId ?? null;
+  if (input.toBotEnvironmentId !== undefined) {
+    // The bot lives on a linked environment, which the client that offered it can reach.
+    const bots = yield* store
+      .listBots({ includeArchived: true })
+      .pipe(Effect.mapError(failed("bots.list")));
+    if (bots.some((bot) => bot.mainThreadId === shell.id)) {
+      return yield* refused("A bot's main thread stays with its bot.");
+    }
+    const result = { threadId: shell.id, fromBotId, toBotId: input.toBotId };
+    const current = shell.managedByLinkedBot;
+    if (current?.botId === input.toBotId && current.environmentId === input.toBotEnvironmentId) {
+      return result;
+    }
+    yield* threads
+      .dispatch({
+        type: "thread.bot-manager.set",
+        commandId: input.commandId,
+        threadId: shell.id,
+        managedByBotId: input.toBotId,
+        botEnvironmentId: input.toBotEnvironmentId,
+      })
+      .pipe(Effect.mapError(failed("thread.dispatch")));
+    return result;
+  }
   const toBot = yield* store.getBot(input.toBotId).pipe(Effect.mapError(failed("bot.get")));
   if (toBot === null || toBot.archivedAt !== null) {
     return yield* refused("The bot to move the thread to was not found.");
@@ -59,9 +84,8 @@ export const moveThreadToBot = Effect.fn("BotThreadMove.moveThreadToBot")(functi
   if (mainOwner !== undefined && mainOwner.id !== toBot.id) {
     return yield* refused("A bot's main thread stays with its bot.");
   }
-  const fromBotId = shell.managedByBotId ?? null;
   const result = { threadId: shell.id, fromBotId, toBotId: toBot.id };
-  if (fromBotId === toBot.id) return result;
+  if (shell.managedByBotId === toBot.id) return result;
   yield* threads
     .dispatch({
       type: "thread.bot-manager.set",

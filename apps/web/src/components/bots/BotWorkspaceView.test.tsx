@@ -33,6 +33,7 @@ import {
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
   listedBotActivityItems,
+  linkedBotThreads,
   listedBotManagedThreadIds,
   respondToBotInboxItem,
   runBotPlaybookNow,
@@ -87,6 +88,8 @@ const workspaceViewFixture = vi.hoisted(() => {
   };
   const threadShell = {
     id: "thread:a",
+    environmentId: "environment:a",
+    archivedAt: null,
     title: "Ada main thread",
     projectId: "project:a",
     runtime: { status: "idle" },
@@ -630,6 +633,37 @@ describe("BotWorkspaceView Threads tab", () => {
         { id: autoSettled, settledOverride: "settled" },
       ]).map((item) => item.id),
     ).toEqual(["update:live"]);
+  });
+
+  it("adds the bot's live threads on linked machines, leaving settled ones out", () => {
+    const rog = EnvironmentId.make("environment:rog");
+    const mac = EnvironmentId.make("environment:mac");
+    const manager = { id: BotId.make("bot:manager"), environmentId: rog, mainThreadId: null };
+    const owned = { managedByLinkedBot: { botId: manager.id, environmentId: rog } };
+    const macThread = (id: string, extra: object = {}) => ({
+      id: ThreadId.make(id),
+      environmentId: mac,
+      archivedAt: null,
+      settledOverride: null,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      source: owned,
+      ...extra,
+    });
+
+    expect(
+      linkedBotThreads(manager, [
+        macThread("thread:sync", { updatedAt: "2026-12-01T11:00:00.000Z" }),
+        macThread("thread:older"),
+        macThread("thread:settled", { settledOverride: "settled" }),
+        macThread("thread:archived", { archivedAt: "2026-12-01T12:00:00.000Z" }),
+        macThread("thread:mac-user", { source: {} }),
+        // Its threads on its own server come from that server's list instead.
+        {
+          ...macThread("thread:rog-own", { source: { managedByBotId: manager.id } }),
+          environmentId: rog,
+        },
+      ]).map((thread) => thread.id),
+    ).toEqual(["thread:sync", "thread:older"]);
   });
 });
 

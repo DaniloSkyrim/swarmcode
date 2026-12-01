@@ -509,6 +509,46 @@ it.effect("moves a thread's approvals to the bot that now manages it", () => {
   );
 });
 
+it.effect("a thread handed to a linked machine's bot leaves this bot's inbox", () => {
+  const linkedOwner = {
+    botId: BotId.make("bot:on-rog"),
+    environmentId: EnvironmentId.make("environment-rog"),
+  };
+  const linkedThread = {
+    ...thread(threadId, null),
+    managedByLinkedBot: linkedOwner,
+  } as unknown as OrchestrationV2AppThread;
+  let current = thread();
+  return withRouter(
+    {
+      threads: [thread()],
+      turnItems: [approvalTurnItem],
+      runtimeRequests: [runtimeRequest("pending")],
+      findThread: (id) => Effect.succeed(id === threadId ? current : null),
+    },
+    Effect.gen(function* () {
+      const router = yield* BotEventRouter.BotEventRouter;
+      const store = yield* BotStore.BotStore;
+      yield* store.createBot(bot(botId, "manager"));
+      yield* router.handle(event("runtime-request.updated", runtimeRequest("pending")));
+      assert.equal((yield* store.listInboxItems({ botId, status: "pending" })).length, 1);
+
+      current = linkedThread;
+      yield* router.handle({
+        id: "event:moved-to-linked",
+        type: "thread.metadata-updated",
+        threadId,
+        payload: linkedThread,
+        occurredAt,
+      } as unknown as OrchestrationV2DomainEvent);
+
+      assert.deepStrictEqual(yield* store.listInboxItems({ botId, status: "pending" }), []);
+      yield* router.reconcileNow();
+      assert.deepStrictEqual(yield* store.listInboxItems({ botId, status: "pending" }), []);
+    }),
+  );
+});
+
 it.effect("files a waiting approval for the bot that adopts a thread no bot managed", () => {
   let owner: BotId | null = null;
   return withRouter(

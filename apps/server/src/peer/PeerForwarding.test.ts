@@ -3,6 +3,8 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BotId,
+  type BotRecord,
   EnvironmentId,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
@@ -23,6 +25,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as BotService from "../bots/BotService.ts";
 import * as ServerConfig from "../config.ts";
 import type { ProjectionTimelinePageOptions } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -73,6 +76,14 @@ const nothingSeen: Seen = {
   clones: [],
   stops: [],
 };
+
+/** A bot on the laptop, and a thread of its there. */
+const laptopBot = {
+  id: BotId.make("bot:laptop-manager"),
+  mainThreadId: ThreadId.make("thread:laptop-manager-main"),
+  archivedAt: null,
+} as BotRecord;
+const laptopBotThread = ThreadId.make("thread:laptop-bot-work");
 
 /** The box user's own thread, which no link started. */
 const usersThread = ThreadId.make("thread:box-users-own");
@@ -326,12 +337,17 @@ const makeLaptop = Effect.gen(function* () {
                   // Work another environment's link started on this laptop.
                   linkOrigin: { sessionId: "session:desk", label: "T3 Code · Desk" },
                 }
-              : liveThreadShell(
-                  threadId,
-                  threadId === ThreadId.make("thread:laptop-plan")
-                    ? { runtimeMode: "full-access", interactionMode: "plan" }
-                    : { runtimeMode: "full-access" },
-                ),
+              : threadId === laptopBotThread
+                ? {
+                    ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+                    managedByBotId: laptopBot.id,
+                  }
+                : liveThreadShell(
+                    threadId,
+                    threadId === ThreadId.make("thread:laptop-plan")
+                      ? { runtimeMode: "full-access", interactionMode: "plan" }
+                      : { runtimeMode: "full-access" },
+                  ),
           ),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
@@ -353,6 +369,10 @@ const makeLaptop = Effect.gen(function* () {
           followUp: (_scope, _environmentId, _request, sent) => Effect.succeed(sent),
         }),
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+        Layer.mock(BotService.BotService)({
+          get: ({ id }) => Effect.succeed(id === laptopBot.id ? laptopBot : null),
+          list: () => Effect.succeed([laptopBot]),
+        }),
       ),
     ),
     Layer.fresh,
@@ -577,6 +597,45 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a bot's launch in a linked environment is owned there by that bot, here", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const launch = (caller: string, clientRequestId: string, args = {}) =>
+        a.call(caller, "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Sync the nightly there",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "Sync it.",
+          clientRequestId,
+          ...args,
+        });
+      const owner = { botId: laptopBot.id, environmentId: laptop.environmentId };
+
+      // From the bot's thread, its main thread, and a user's thread that claims a bot itself.
+      expect((yield* launch(laptopBotThread, "bot-work")).isError).toBe(false);
+      expect((yield* launch(laptopBot.mainThreadId!, "bot-main")).isError).toBe(false);
+      expect(
+        (yield* launch("thread:laptop-full", "forged", {
+          managedByLinkedBot: { botId: "bot:someone-else", environmentId: "environment-elsewhere" },
+        })).isError,
+      ).toBe(false);
+      const [fromWork, fromMain, forged] = (yield* Ref.get(seen)).launches;
+      expect(fromWork?.managedByLinkedBot).toEqual(owner);
+      expect(fromMain?.managedByLinkedBot).toEqual(owner);
+      // No bot here owns them: the owner lives on the laptop.
+      expect(fromWork?.managedByBotId).toBeUndefined();
+      // Only the environment the call leaves from says which bot it is for.
+      expect(forged?.managedByLinkedBot).toBeUndefined();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

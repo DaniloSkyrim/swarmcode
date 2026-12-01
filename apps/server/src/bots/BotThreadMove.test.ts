@@ -4,6 +4,7 @@ import {
   BotId,
   type BotRecord,
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -160,5 +161,66 @@ it.effect("refuses moves that would strand a bot or a thread", () =>
       yield* refusal(ThreadId.make("thread:missing"), toBotId),
       "That thread no longer exists.",
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("hands a running thread to a linked environment's bot and back, run untouched", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const linkedBot = {
+      botId: BotId.make("bot:on-rog"),
+      environmentId: EnvironmentId.make("environment-rog"),
+    };
+    yield* createThread(workThreadId, fromBotId);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-linked-work"),
+      threadId: workThreadId,
+      messageId: MessageId.make("message:linked-work"),
+      text: "Keep going",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const run = (yield* orchestrator.getThreadShell(workThreadId))?.activeRunId;
+    assert.isNotNull(run);
+
+    const moved = yield* moveThreadToBot({
+      threadId: workThreadId,
+      toBotId: linkedBot.botId,
+      toBotEnvironmentId: linkedBot.environmentId,
+      commandId: CommandId.make("move-to-linked"),
+    });
+    assert.deepEqual(moved, { threadId: workThreadId, fromBotId, toBotId: linkedBot.botId });
+    const shell = yield* orchestrator.getThreadShell(workThreadId);
+    // No bot here owns it any more, so nothing here acts as that bot for it.
+    assert.isUndefined(shell?.managedByBotId);
+    assert.deepEqual(shell?.managedByLinkedBot, linkedBot);
+    assert.equal(shell?.activeRunId, run);
+    assert.deepEqual(
+      (yield* projections.getThreadProjection(workThreadId)).thread.managedByLinkedBot,
+      linkedBot,
+    );
+
+    yield* moveThreadToBot({
+      threadId: workThreadId,
+      toBotId,
+      commandId: CommandId.make("move-back"),
+    });
+    const back = yield* orchestrator.getThreadShell(workThreadId);
+    assert.equal(back?.managedByBotId, toBotId);
+    assert.isUndefined(back?.managedByLinkedBot);
+
+    // A bot's main thread stays with its bot, wherever the other bot lives.
+    yield* createThread(mainThreadId, fromBotId);
+    const refused = yield* moveThreadToBot({
+      threadId: mainThreadId,
+      toBotId: linkedBot.botId,
+      toBotEnvironmentId: linkedBot.environmentId,
+      commandId: CommandId.make("move-main"),
+    }).pipe(Effect.flip);
+    assert.equal(refused.message, "A bot's main thread stays with its bot.");
   }).pipe(Effect.provide(layerTest)),
 );

@@ -150,6 +150,15 @@ export class BotEventRouter extends Context.Service<
 const routerError = (operation: string) => (cause: unknown) =>
   new BotEventRouterError({ operation, cause });
 
+// The items that follow a thread's owner; handoff and mention items belong to other bots.
+const LINKED_RELEASE_KINDS: ReadonlySet<string> = new Set([
+  "permission_approval",
+  "user_question",
+  "pr_update",
+  "run_completed",
+  "run_failed",
+]);
+
 const managedByBotIdOf = (thread: Pick<OrchestrationV2AppThread, "id">): BotId | null =>
   (thread as { readonly managedByBotId?: BotId | null }).managedByBotId ?? null;
 
@@ -281,6 +290,24 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(routerError("inbox.reassignThread")));
     if (moved > 0) yield* publish;
     return moved > 0;
+  });
+
+  /** A thread handed to a linked environment's bot leaves every inbox here. */
+  const releaseToLinkedBot = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+    if (thread.managedByLinkedBot === undefined) return false;
+    const pending = yield* store
+      .listInboxItems({ status: "pending" })
+      .pipe(Effect.mapError(routerError("inbox.list")));
+    const owned = pending.filter(
+      (item) => item.threadId === thread.id && LINKED_RELEASE_KINDS.has(item.kind),
+    );
+    for (const item of owned) {
+      yield* store
+        .updateInboxItemStatus(item.id, "dismissed")
+        .pipe(Effect.mapError(routerError("inbox.dismiss")));
+    }
+    if (owned.length > 0) yield* publish;
+    return owned.length > 0;
   });
 
   const findThread = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -800,7 +827,7 @@ const make = Effect.gen(function* () {
       }
       case "thread.metadata-updated": {
         const botId = managedByBotIdOf(event.payload);
-        if (botId === null) return false;
+        if (botId === null) return yield* releaseToLinkedBot(event.payload);
         const moved = yield* followThreadOwner(event.payload.id, botId);
         const filed = yield* fileOpenRequests(event.payload, DateTime.formatIso(event.occurredAt));
         return moved || filed;

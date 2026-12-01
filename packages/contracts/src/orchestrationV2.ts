@@ -152,6 +152,16 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
 
 /**
+ * R3: a bot on a linked environment that manages this thread. It only names the owner; a bot
+ * here stays in `managedByBotId`, so nothing here mistakes a remote bot for a local one.
+ */
+export const OrchestrationV2LinkedBot = Schema.Struct({
+  botId: BotId,
+  environmentId: EnvironmentId,
+});
+export type OrchestrationV2LinkedBot = typeof OrchestrationV2LinkedBot.Type;
+
+/**
  * The thread in a linked environment whose agent sent this message here, and its title
  * then, for a client that cannot reach that environment. `senderThreadId` names only a
  * thread in this environment.
@@ -521,6 +531,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   managedByBotId: Schema.optional(BotId),
+  managedByLinkedBot: Schema.optional(OrchestrationV2LinkedBot),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
@@ -2448,6 +2459,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   managedByBotId: Schema.optional(BotId),
+  managedByLinkedBot: Schema.optional(OrchestrationV2LinkedBot),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3361,6 +3373,8 @@ export const OrchestrationV2Command = Schema.Union([
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     /** The bot that manages this thread. Optional for older clients and ordinary threads. */
     managedByBotId: Schema.optional(BotId),
+    /** Only the server sets this, with `linkOrigin`, for a linked environment's bot. */
+    managedByLinkedBot: Schema.optional(OrchestrationV2LinkedBot),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3909,6 +3923,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     managedByBotId: BotId,
+    /** Set when the bot lives on a linked environment rather than here. */
+    botEnvironmentId: Schema.optional(EnvironmentId),
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
