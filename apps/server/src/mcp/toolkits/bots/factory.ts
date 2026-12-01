@@ -507,7 +507,37 @@ export const setupHatch = Effect.fn("mcp.bots.setupHatch")(function* (input: {
     Effect.fnUntraced(function* ({ playbook, schedule }) {
       const id = hatchRoutineId(bot.id, playbook.slug);
       const existing = tasks.find((task) => task.id === id);
-      if (existing?.managedByBotId === bot.id) return { id, created: false };
+      if (existing?.managedByBotId === bot.id) {
+        // Setup installed these in approval-required before healthchecks ran in auto. Any
+        // other mode was chosen since, so it stays.
+        if (existing.runtimeMode === "approval-required") {
+          yield* scheduler
+            .upsert({
+              id,
+              requireExisting: true,
+              title: existing.title,
+              prompt: existing.prompt,
+              enabled: existing.enabled,
+              schedule: existing.schedule,
+              projectId: existing.projectId,
+              managedByBotId: bot.id,
+              workspaceStrategy: existing.workspaceStrategy,
+              modelSelection: existing.modelSelection,
+              runtimeMode: "auto",
+              interactionMode: existing.interactionMode,
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({
+                    code: "orchestration_error",
+                    message: `Could not move Hatch's ${playbook.title} to auto: ${error.message}`,
+                  }),
+              ),
+            );
+        }
+        return { id, created: false };
+      }
       if (existing !== undefined)
         return yield* denied("A scheduled task conflicts with a Hatch healthcheck ID.");
       yield* scheduler
