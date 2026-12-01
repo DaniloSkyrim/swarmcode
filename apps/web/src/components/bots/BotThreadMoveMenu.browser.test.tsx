@@ -11,7 +11,12 @@ import { BotThreadMoveMenu } from "./BotThreadMoveMenu";
 import { useBotThreadContextMenu } from "./useBotThreadContextMenu";
 
 const fixture = vi.hoisted(() => {
-  const bot = (id: string, name: string, mainThreadId: string | null) => ({
+  const bot = (
+    id: string,
+    name: string,
+    mainThreadId: string | null,
+    environmentId = "environment:a",
+  ) => ({
     id,
     name,
     handle: name.toLowerCase(),
@@ -35,13 +40,15 @@ const fixture = vi.hoisted(() => {
     activeThreadsCount: 0,
     unreadCount: 0,
     identityDrift: false,
-    environmentId: "environment:a",
+    environmentId,
   });
   return {
     bots: [
       bot("bot:ada", "Ada", "thread:ada-main"),
       bot("bot:worker", "Worker", null),
       { ...bot("bot:retired", "Retired", null), archivedAt: "2026-01-02T00:00:00.000Z" },
+      // A bot on the linked MacBook; this client's primary server is environment:a.
+      bot("bot:hatch", "Hatch", "thread:hatch-main", "environment:b"),
     ],
     moves: [] as unknown[],
   };
@@ -58,7 +65,10 @@ vi.mock("~/state/bots", () => ({
     return { _tag: "Success", value: {} };
   },
 }));
-vi.mock("~/state/environments", () => ({ usePrimaryEnvironmentId: () => "environment:a" }));
+vi.mock("~/state/environments", () => ({
+  usePrimaryEnvironmentId: () => "environment:a",
+  readEnvironment: (id: string) => ({ label: id === "environment:b" ? "MacBook" : "ROG" }),
+}));
 vi.mock("~/state/session", () => ({ readEnvironmentScope: () => true }));
 vi.mock("~/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/components/ui/toast")>()),
@@ -69,7 +79,7 @@ it("moves a bot's thread to another active bot", async () => {
   await using _screen = await render(
     <BotThreadMoveMenu
       environmentId={"environment:a" as EnvironmentId}
-      ownerBotId={BotId.make("bot:ada")}
+      owner={{ botId: BotId.make("bot:ada"), environmentId: "environment:a" as EnvironmentId }}
       threadId={ThreadId.make("thread:work")}
     />,
   );
@@ -88,7 +98,7 @@ it("offers nothing for a bot's main thread", async () => {
   await using _screen = await render(
     <BotThreadMoveMenu
       environmentId={"environment:a" as EnvironmentId}
-      ownerBotId={BotId.make("bot:ada")}
+      owner={{ botId: BotId.make("bot:ada"), environmentId: "environment:a" as EnvironmentId }}
       threadId={ThreadId.make("thread:ada-main")}
     />,
   );
@@ -103,7 +113,7 @@ it("assigns a thread no bot manages from the menu", async () => {
   await using _screen = await render(
     <BotThreadMoveMenu
       environmentId={"environment:a" as EnvironmentId}
-      ownerBotId={null}
+      owner={null}
       threadId={ThreadId.make("thread:user")}
     />,
   );
@@ -117,17 +127,25 @@ it("assigns a thread no bot manages from the menu", async () => {
   ]);
 });
 
-function ContextMenuProbe(props: { readonly pick: (items: readonly ContextMenuItem[]) => string }) {
+type ProbeThread = Parameters<ReturnType<typeof useBotThreadContextMenu>>[1];
+
+function ContextMenuProbe(props: {
+  readonly pick: (items: readonly ContextMenuItem[]) => string;
+  readonly thread?: ProbeThread;
+}) {
   const withBotThreadMenu = useBotThreadContextMenu();
   const [result, setResult] = useState<string>("");
   const contextMenu = {
     show: async (items: readonly ContextMenuItem[]) => props.pick(items),
   } as unknown as LocalApi["contextMenu"];
   const open = async () => {
-    const clicked = await withBotThreadMenu(contextMenu, {
-      environmentId: "environment:a" as EnvironmentId,
-      id: ThreadId.make("thread:user"),
-    })([{ id: "rename", label: "Rename" }]);
+    const clicked = await withBotThreadMenu(
+      contextMenu,
+      props.thread ?? {
+        environmentId: "environment:a" as EnvironmentId,
+        id: ThreadId.make("thread:user"),
+      },
+    )([{ id: "rename", label: "Rename" }]);
     setResult(String(clicked));
   };
   return (
@@ -162,4 +180,68 @@ it("passes the menu's own choices through", async () => {
 
   await userEvent.click(page.getByRole("button", { name: "result:" }));
   await expect.element(page.getByRole("button", { name: "result:rename" })).toBeVisible();
+});
+
+it("assigns a thread on the MacBook to a bot on the ROG, labelled by machine", async () => {
+  fixture.moves.length = 0;
+  const offered: string[][] = [];
+  await using _screen = await render(
+    <ContextMenuProbe
+      thread={{
+        environmentId: "environment:b" as EnvironmentId,
+        id: ThreadId.make("thread:mac-sync"),
+      }}
+      pick={(items) => {
+        const menu = items.at(-1)!;
+        offered.push([menu.label, ...menu.children!.map((child) => child.label)]);
+        return menu.children!.find((child) => child.label === "Ada")!.id;
+      }}
+    />,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "result:" }));
+  await expect.element(page.getByRole("button", { name: "result:null" })).toBeVisible();
+  // Bots from every connected machine; the primary server's need no label.
+  expect(offered).toEqual([["Assign to bot", "Ada", "Worker", "Hatch · MacBook"]]);
+  // The thread stays on the MacBook, which records the ROG bot as its owner.
+  expect(fixture.moves).toEqual([
+    {
+      environmentId: "environment:b",
+      threadId: "thread:mac-sync",
+      toBotId: "bot:ada",
+      toBotEnvironmentId: "environment:a",
+    },
+  ]);
+});
+
+it("moves a thread a ROG bot owns on the MacBook to another bot, not to its owner", async () => {
+  fixture.moves.length = 0;
+  const offered: string[][] = [];
+  await using _screen = await render(
+    <ContextMenuProbe
+      thread={{
+        environmentId: "environment:b" as EnvironmentId,
+        id: ThreadId.make("thread:mac-sync"),
+        source: {
+          managedByLinkedBot: {
+            botId: BotId.make("bot:ada"),
+            environmentId: "environment:a" as EnvironmentId,
+          },
+        },
+      }}
+      pick={(items) => {
+        const menu = items.at(-1)!;
+        offered.push([menu.label, ...menu.children!.map((child) => child.label)]);
+        return menu.children!.find((child) => child.label === "Hatch · MacBook")!.id;
+      }}
+    />,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "result:" }));
+  await expect.element(page.getByRole("button", { name: "result:null" })).toBeVisible();
+  expect(offered).toEqual([["Move to bot", "Worker", "Hatch · MacBook"]]);
+  // A bot on the thread's own machine is a local owner again.
+  expect(fixture.moves).toEqual([
+    { environmentId: "environment:b", threadId: "thread:mac-sync", toBotId: "bot:hatch" },
+  ]);
 });

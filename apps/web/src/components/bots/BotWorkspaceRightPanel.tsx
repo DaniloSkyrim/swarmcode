@@ -57,6 +57,8 @@ export interface BotManagedThread {
   /** The status the thread shows in the sidebar, or null once it has settled. */
   readonly status: ThreadStatusPill | null;
   readonly updatedAt: string;
+  /** Set for a thread that runs on a linked machine rather than the bot's own server. */
+  readonly linked?: { readonly environmentId: EnvironmentId; readonly machine: string | null };
 }
 
 export interface BotWorkspaceProject {
@@ -142,7 +144,7 @@ export interface BotWorkspaceRightPanelProps {
   readonly activeTab?: BotWorkspaceTabId | undefined;
   readonly defaultActiveTab?: BotWorkspaceTabId | undefined;
   readonly onActiveTabChange?: ((tab: BotWorkspaceTabId) => void) | undefined;
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onLaunchThread: (projectId: ProjectId, message: string) => BotWorkspaceActionResult;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
   readonly onSaveMemoryFile?: (input: BotMemoryFileSaveInput) => BotWorkspaceActionResult;

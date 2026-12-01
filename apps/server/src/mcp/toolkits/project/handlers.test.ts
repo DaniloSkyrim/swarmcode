@@ -72,6 +72,8 @@ const clientLaunchHarness = (input: {
   /** A thread making the call instead of an outside client, and the bots it may belong to. */
   readonly caller?: OrchestrationV2ThreadShell;
   readonly bots?: ReadonlyArray<BotRecord>;
+  /** The call comes over an authenticated link from another environment. */
+  readonly linked?: true;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -128,6 +130,7 @@ const clientLaunchHarness = (input: {
         label: "Claude Code",
         access: input.runtimeModeCeiling,
         hostedAppUrl: input.hostedAppUrl,
+        ...(input.linked === undefined ? {} : { linked: true }),
       },
       issuedAt: 0,
       capabilities: new Set(["orchestration" as const]),
@@ -296,6 +299,75 @@ it.effect("a bot's thread launches into that bot's threads, as bot_spawn_thread 
     expect(yield* launchFrom(callerShell(ThreadId.make("thread:user")), hatch([target]))).toBe(
       undefined,
     );
+  }),
+);
+
+it.effect("a linked bot's launch here is owned by that bot on its own environment", () =>
+  Effect.gen(function* () {
+    const at = "2026-01-01T00:00:00.000Z";
+    const localBot = {
+      id: BotId.make("bot:local"),
+      handle: "local",
+      assignedProjectIds: [],
+      mainThreadId: ThreadId.make("thread:local-main"),
+      archivedAt: null,
+      createdAt: at,
+      updatedAt: at,
+    } as unknown as BotRecord;
+    const launchWith = Effect.fn("test.launchWith")(function* (
+      linked: boolean,
+      claim: { readonly botId: BotId; readonly environmentId: EnvironmentId },
+    ) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        bots: [localBot],
+        ...(linked ? { linked: true as const } : {}),
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      yield* toolkit
+        .handle("t3_thread_launch", {
+          title: "Sync",
+          message: "Sync the nightly",
+          projectId,
+          managedByLinkedBot: claim,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(launched).toHaveLength(1);
+      return {
+        managedByBotId: launched[0]?.managedByBotId,
+        managedByLinkedBot: launched[0]?.managedByLinkedBot,
+      };
+    });
+    const rogBot = {
+      botId: BotId.make("bot:r3-manager"),
+      environmentId: EnvironmentId.make("environment-rog"),
+    };
+
+    // Bot X on environment A launches here (B): the thread is X's, on A, and no bot here owns it.
+    expect(yield* launchWith(true, rogBot)).toEqual({
+      managedByBotId: undefined,
+      managedByLinkedBot: rogBot,
+    });
+    // A claim naming this environment is a bot here, and only if that bot exists.
+    expect(
+      yield* launchWith(true, {
+        botId: localBot.id,
+        environmentId: EnvironmentId.make("environment"),
+      }),
+    ).toEqual({ managedByBotId: localBot.id, managedByLinkedBot: undefined });
+    // Without an authenticated link the claim is ignored.
+    expect(yield* launchWith(false, rogBot)).toEqual({
+      managedByBotId: undefined,
+      managedByLinkedBot: undefined,
+    });
   }),
 );
 

@@ -367,7 +367,13 @@ export function makeBotsRpcHandlers(deps: {
     [WS_METHODS.botsThreadsMove]: Effect.fn("BotsRpcHandlers.threadsMove")(function* (
       input: BotThreadsMoveInput,
     ) {
-      return yield* moveThreadToBot({ ...input, commandId: yield* newCommandId }).pipe(
+      const hereId = yield* serverEnvironment.getEnvironmentId.pipe(
+        Effect.mapError(operationError("Failed to move the thread.", input.toBotId)),
+      );
+      const { toBotEnvironmentId, ...local } = input;
+      const target =
+        toBotEnvironmentId === undefined || toBotEnvironmentId === hereId ? local : input;
+      return yield* moveThreadToBot({ ...target, commandId: yield* newCommandId }).pipe(
         Effect.provideService(BotStore.BotStore, botStore),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
         Effect.mapError((error) =>

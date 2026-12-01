@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
+import { linkedBotClaim } from "../bots/BotLinkOwner.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpClientInput from "../mcp/McpClientInput.ts";
@@ -213,6 +214,13 @@ const make = Effect.gen(function* () {
     }
     if (typeof args.clientRequestId === "string") {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
+    }
+    // R3: work launched there names the bot it is for; only this side may say which.
+    if (toolName === "t3_thread_launch") {
+      delete args.managedByLinkedBot;
+      const owner =
+        caller === undefined ? undefined : yield* linkedBotClaim(scope.environmentId, caller);
+      if (owner !== undefined) args.managedByLinkedBot = owner;
     }
     // So a message sent there names the thread that sent it, even to a client that cannot reach here.
     const sender =

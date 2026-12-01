@@ -4212,6 +4212,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
       ...(command.managedByBotId === undefined ? {} : { managedByBotId: command.managedByBotId }),
+      // R3: like delegatedFrom, only stamped link work names a linked bot as its owner.
+      ...(command.linkOrigin === undefined || command.managedByLinkedBot === undefined
+        ? {}
+        : { managedByLinkedBot: command.managedByLinkedBot }),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -5282,8 +5286,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : current.filter((tag) => tag !== command.tag),
           };
         }
-        case "thread.bot-manager.set":
-          return { ...thread, managedByBotId: command.managedByBotId };
+        case "thread.bot-manager.set": {
+          const { managedByBotId: _local, managedByLinkedBot: _linked, ...rest } = thread;
+          return command.botEnvironmentId === undefined
+            ? { ...rest, managedByBotId: command.managedByBotId }
+            : {
+                ...rest,
+                managedByLinkedBot: {
+                  botId: command.managedByBotId,
+                  environmentId: command.botEnvironmentId,
+                },
+              };
+        }
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =

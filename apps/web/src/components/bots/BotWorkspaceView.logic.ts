@@ -27,6 +27,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import type { BotShowMeRecordingState } from "./BotWorkspaceRightPanel";
+import { type BotOwnedThread, type BotOwner, isThreadOwnedByBot } from "./botActivity";
 
 export async function unwrapBotCommandResult<A, E>(
   command: Promise<AtomCommandResult<A, E>>,
@@ -63,6 +64,25 @@ export function listedBotManagedThreadIds(
 ): ThreadId[] {
   const settled = settledThreadIds(threads);
   return threadIds.filter((threadId) => threadId !== mainThreadId && !settled.has(threadId));
+}
+
+/** The bot's live threads on linked machines, newest first, leaving settled ones out. */
+export function linkedBotThreads<
+  T extends BotOwnedThread &
+    SettleableThread & {
+      readonly archivedAt: string | null;
+      readonly updatedAt: string;
+    },
+>(bot: BotOwner, threads: readonly T[]): T[] {
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId !== bot.environmentId &&
+        thread.archivedAt === null &&
+        thread.settledOverride !== "settled" &&
+        isThreadOwnedByBot(thread, bot),
+    )
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
 /** Run updates leave with their settled thread, as upstream's inbox drops settled threads. */
