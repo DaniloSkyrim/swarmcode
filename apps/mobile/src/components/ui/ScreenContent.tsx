@@ -17,12 +17,15 @@ const SURFACE_CLASS_NAMES = {
 export function ScreenContent({
   children,
   surface = "sheet",
+  backgroundColor,
   insetHorizontal,
   fitToContents = false,
   onLayout,
 }: {
   readonly children: ReactNode;
   readonly surface?: keyof typeof SURFACE_CLASS_NAMES;
+  /** Overrides `surface` when a screen draws its own palette inside the card. */
+  readonly backgroundColor?: string;
   /** Keeps the card off the window edge. Defaults to on wherever the workspace is split. */
   readonly insetHorizontal?: boolean;
   readonly fitToContents?: boolean;
@@ -42,10 +45,15 @@ export function ScreenContent({
   return (
     <View className={fitToContents ? "shrink bg-header" : "flex-1 bg-header"}>
       <View
-        className={`overflow-hidden rounded-t-[28px] ${SURFACE_CLASS_NAMES[surface]}`}
+        className={
+          backgroundColor
+            ? "overflow-hidden rounded-t-[28px]"
+            : `overflow-hidden rounded-t-[28px] ${SURFACE_CLASS_NAMES[surface]}`
+        }
         collapsable={false}
         onLayout={onLayout}
         style={{
+          ...(backgroundColor ? { backgroundColor } : undefined),
           flexShrink: 1,
           flexGrow: fitToContents ? 0 : 1,
           flexBasis: fitToContents ? "auto" : 0,

@@ -48,7 +48,7 @@ function BotSheet(props: {
         />
       }
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 20 }}
+      contentContainerClassName="px-4 pt-4"
     >
       <View style={{ gap: 16 }} pointerEvents={props.busy ? "none" : "auto"}>
         {props.children}

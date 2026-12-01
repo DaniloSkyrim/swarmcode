@@ -652,6 +652,10 @@
     {
       "file": "apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx",
       "snippets": ["state.selectedTab !== \"bots\""]
+    },
+    {
+      "file": "apps/mobile/src/components/ui/ScreenContent.tsx",
+      "snippets": ["readonly backgroundColor?: string;"]
     }
   ]
 }

@@ -4,11 +4,13 @@ import type { BotId, BotMemoryFile, BotPlaybook, EnvironmentId } from "@t3tools/
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentQuery } from "../../state/query";
 import { swarmBotEnvironment, useSwarmBot } from "../../state/swarmBot";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -58,14 +60,20 @@ export function SwarmBotFileRouteScreen({ route }: StaticScreenProps<SwarmBotFil
   const ready = isNew || (stored.isSuccess && (file.kind === "memory" || playbook !== null));
   if (!ready) {
     return (
-      <View className="flex-1" style={{ backgroundColor: palette.ground }}>
+      <View
+        className="flex-1 android:bg-header"
+        style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
+      >
         <AppBar
           title={file.kind === "memory" ? (relativePath ?? "") : (file.slug ?? "")}
           onBack={() => navigation.goBack()}
+          hideBottomBorder
         />
-        <Text className="px-6 py-10 text-center text-sm" style={{ color: palette.inkMuted }}>
-          {stored.error ?? playbooks.error ?? gt("Loading…")}
-        </Text>
+        <ScreenContent backgroundColor={palette.ground}>
+          <Text className="px-6 py-10 text-center text-sm" style={{ color: palette.inkMuted }}>
+            {stored.error ?? playbooks.error ?? gt("Loading…")}
+          </Text>
+        </ScreenContent>
       </View>
     );
   }
@@ -205,100 +213,107 @@ function FileEditor(props: {
       ? (playbook?.title ?? "")
       : (stored?.relativePath ?? "");
   return (
-    <View className="flex-1" style={{ backgroundColor: palette.ground }}>
+    <View
+      className="flex-1 android:bg-header"
+      style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
+    >
       <AppBar
         title={title}
         {...(bot ? { subtitle: `@${bot.handle}` } : {})}
         onBack={() => navigation.goBack()}
+        hideBottomBorder
       />
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-        contentContainerStyle={{
-          width: "100%",
-          maxWidth: 720,
-          alignSelf: "center",
-          padding: 16,
-          paddingBottom: insets.bottom + 96,
-          gap: 14,
-        }}
-      >
-        {isIdentity ? (
-          <Text className="text-sm" style={{ color: palette.inkMuted }}>
-            {gt("This is the bot's role. It reads it before every turn.")}
-          </Text>
-        ) : null}
-        {isIdentity && memory.data?.identityDrift ? (
-          <View style={{ gap: 10 }}>
-            <Text className="text-sm" style={{ color: palette.honeyInk }}>
-              {gt(
-                "This file was changed outside Swarmcode. Save to make this text the bot's role, or restore the role it had.",
-              )}
+      <ScreenContent backgroundColor={palette.ground}>
+        <ScrollView
+          style={{ backgroundColor: palette.ground }}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+          contentContainerStyle={{
+            width: "100%",
+            maxWidth: 720,
+            alignSelf: "center",
+            padding: 16,
+            paddingBottom: insets.bottom + 96,
+            gap: 14,
+          }}
+        >
+          {isIdentity ? (
+            <Text className="text-sm" style={{ color: palette.inkMuted }}>
+              {gt("This is the bot's role. It reads it before every turn.")}
             </Text>
-            {canUpdateBot ? (
-              <SwarmBotButton
-                tone="quiet"
-                label={gt("Restore the role")}
-                disabled={saving}
-                onPress={() => void restoreRole()}
-              />
-            ) : null}
-          </View>
-        ) : null}
-        {isNew || props.kind === "playbook" ? (
+          ) : null}
+          {isIdentity && memory.data?.identityDrift ? (
+            <View style={{ gap: 10 }}>
+              <Text className="text-sm" style={{ color: palette.honeyInk }}>
+                {gt(
+                  "This file was changed outside Swarmcode. Save to make this text the bot's role, or restore the role it had.",
+                )}
+              </Text>
+              {canUpdateBot ? (
+                <SwarmBotButton
+                  tone="quiet"
+                  label={gt("Restore the role")}
+                  disabled={saving}
+                  onPress={() => void restoreRole()}
+                />
+              ) : null}
+            </View>
+          ) : null}
+          {isNew || props.kind === "playbook" ? (
+            <TextInput
+              value={name}
+              onChangeText={setName}
+              placeholder={
+                props.kind === "memory" ? gt("Release process") : gt("Weekly dependency check")
+              }
+              maxLength={160}
+              accessibilityLabel={props.kind === "memory" ? gt("Note name") : gt("Playbook name")}
+            />
+          ) : null}
+          {props.kind === "playbook" ? (
+            <TextInput
+              value={description}
+              onChangeText={setDescription}
+              placeholder={gt("When to run it, in one line")}
+              accessibilityLabel={gt("Description")}
+            />
+          ) : null}
+          {isNew && slug !== "" ? (
+            <Text className="text-xs" style={{ color: palette.inkMuted }}>
+              {props.kind === "memory"
+                ? gt("Saved as topics/{slug}.md", { slug })
+                : gt("Saved as playbooks/{slug}.md", { slug })}
+            </Text>
+          ) : null}
           <TextInput
-            value={name}
-            onChangeText={setName}
+            value={content}
+            onChangeText={setContent}
+            multiline
+            textAlignVertical="top"
+            autoCapitalize="sentences"
+            style={{ minHeight: 320 }}
             placeholder={
-              props.kind === "memory" ? gt("Release process") : gt("Weekly dependency check")
+              props.kind === "memory"
+                ? gt("What the bot should remember.")
+                : gt("The steps the bot follows when it runs this playbook.")
             }
-            maxLength={160}
-            accessibilityLabel={props.kind === "memory" ? gt("Note name") : gt("Playbook name")}
+            accessibilityLabel={gt("Content")}
           />
-        ) : null}
-        {props.kind === "playbook" ? (
-          <TextInput
-            value={description}
-            onChangeText={setDescription}
-            placeholder={gt("When to run it, in one line")}
-            accessibilityLabel={gt("Description")}
-          />
-        ) : null}
-        {isNew && slug !== "" ? (
-          <Text className="text-xs" style={{ color: palette.inkMuted }}>
-            {props.kind === "memory"
-              ? gt("Saved as topics/{slug}.md", { slug })
-              : gt("Saved as playbooks/{slug}.md", { slug })}
-          </Text>
-        ) : null}
-        <TextInput
-          value={content}
-          onChangeText={setContent}
-          multiline
-          textAlignVertical="top"
-          autoCapitalize="sentences"
-          style={{ minHeight: 320 }}
-          placeholder={
-            props.kind === "memory"
-              ? gt("What the bot should remember.")
-              : gt("The steps the bot follows when it runs this playbook.")
-          }
-          accessibilityLabel={gt("Content")}
-        />
-        {problem !== null && name.length > 0 ? (
-          <Text className="text-sm" style={{ color: palette.nectar }}>
-            {problem}
-          </Text>
-        ) : null}
-        {canSave ? (
-          <SwarmBotButton
-            label={gt("Save")}
-            disabled={problem !== null}
-            loading={saving}
-            onPress={() => void save()}
-          />
-        ) : null}
-      </ScrollView>
+          {problem !== null && name.length > 0 ? (
+            <Text className="text-sm" style={{ color: palette.nectar }}>
+              {problem}
+            </Text>
+          ) : null}
+          {canSave ? (
+            <SwarmBotButton
+              label={gt("Save")}
+              disabled={problem !== null}
+              loading={saving}
+              onPress={() => void save()}
+            />
+          ) : null}
+        </ScrollView>
+      </ScreenContent>
     </View>
   );
 }

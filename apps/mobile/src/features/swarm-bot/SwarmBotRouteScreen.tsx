@@ -16,7 +16,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -24,7 +24,9 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { NativeSwitch } from "../../components/ui/NativeSwitch";
+import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
 import { uuidv4 } from "../../lib/uuid";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -108,11 +110,16 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
 
   if (bot === null) {
     return (
-      <View className="flex-1" style={{ backgroundColor: palette.ground }}>
-        <AppBar title={gt("Bot")} onBack={() => navigation.goBack()} />
-        <Text className="px-6 py-10 text-center text-sm" style={{ color: palette.inkMuted }}>
-          {status === "loading" ? gt("Loading bot…") : gt("This bot is gone.")}
-        </Text>
+      <View
+        className="flex-1 android:bg-header"
+        style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
+      >
+        <AppBar title={gt("Bot")} onBack={() => navigation.goBack()} hideBottomBorder />
+        <ScreenContent backgroundColor={palette.ground}>
+          <Text className="px-6 py-10 text-center text-sm" style={{ color: palette.inkMuted }}>
+            {status === "loading" ? gt("Loading bot…") : gt("This bot is gone.")}
+          </Text>
+        </ScreenContent>
       </View>
     );
   }
@@ -184,11 +191,15 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   ];
 
   return (
-    <View className="flex-1" style={{ backgroundColor: palette.ground }}>
+    <View
+      className="flex-1 android:bg-header"
+      style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
+    >
       <AppBar
         title={bot.name}
         subtitle={`@${bot.handle}`}
         onBack={() => navigation.goBack()}
+        hideBottomBorder
         {...(actionItems.length > 0
           ? {
               menus: [
@@ -201,90 +212,95 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
             }
           : {})}
       />
-      <ScrollView
-        contentContainerStyle={{
-          width: "100%",
-          maxWidth: 720,
-          alignSelf: "center",
-          paddingHorizontal: 16,
-          paddingBottom: insets.bottom + 96,
-          gap: 18,
-        }}
-      >
-        <View style={{ alignItems: "center", gap: 8, paddingTop: 18 }}>
-          <BotCell avatar={bot.avatar} size={76} activity={bot.activity} />
-          {bot.title ? (
-            <Text className="text-center font-t3-bold text-lg" style={{ color: palette.ink }}>
-              {bot.title}
-            </Text>
-          ) : null}
-          {bot.description ? (
+      <ScreenContent backgroundColor={palette.ground}>
+        <ScrollView
+          style={{ backgroundColor: palette.ground }}
+          contentContainerStyle={{
+            width: "100%",
+            maxWidth: 720,
+            alignSelf: "center",
+            paddingHorizontal: 16,
+            paddingBottom: insets.bottom + 96,
+            gap: 18,
+          }}
+        >
+          <View style={{ alignItems: "center", gap: 8, paddingTop: 18 }}>
+            <BotCell avatar={bot.avatar} size={76} activity={bot.activity} />
+            {bot.title ? (
+              <Text className="text-center font-t3-bold text-lg" style={{ color: palette.ink }}>
+                {bot.title}
+              </Text>
+            ) : null}
+            {bot.description ? (
+              <Text
+                className="text-center text-sm leading-normal"
+                style={{ color: palette.inkMuted, maxWidth: 320 }}
+              >
+                {bot.description}
+              </Text>
+            ) : null}
             <Text
-              className="text-center text-sm leading-normal"
-              style={{ color: palette.inkMuted, maxWidth: 320 }}
+              className="text-center font-t3-medium text-sm"
+              style={{ color: swarmBotActivityColor(bot.activity, palette) }}
             >
-              {bot.description}
+              {botStatusLine(bot, m)}
             </Text>
-          ) : null}
-          <Text
-            className="text-center font-t3-medium text-sm"
-            style={{ color: swarmBotActivityColor(bot.activity, palette) }}
-          >
-            {botStatusLine(bot, m)}
-          </Text>
-        </View>
-        {archived ? (
-          canUpdate ? (
-            <SwarmBotButton label={gt("Restore bot")} onPress={() => setArchived(false)} />
-          ) : null
-        ) : (
-          <View style={{ gap: 10 }}>
-            {bot.mainThreadId !== null || canEnsureMainThread ? (
-              <SwarmBotButton
-                label={gt("Open chat")}
-                loading={opening}
-                onPress={() => void openChat()}
-              />
-            ) : null}
-            {canLaunchThread || canCreateHandoff ? (
-              <View style={{ flexDirection: "row", gap: 10 }}>
-                {canLaunchThread ? (
-                  <SwarmBotButton
-                    flex
-                    tone="quiet"
-                    label={gt("Give a task")}
-                    onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
-                  />
-                ) : null}
-                {canCreateHandoff ? (
-                  <SwarmBotButton
-                    flex
-                    tone="quiet"
-                    label={gt("Hand off")}
-                    onPress={() => navigation.navigate("SwarmBotHandoff", { environmentId, botId })}
-                  />
-                ) : null}
-              </View>
-            ) : null}
           </View>
-        )}
-        <SegmentedControl
-          options={SECTIONS.map((option) => ({ ...option, label: m(option.label) }))}
-          selected={section}
-          onSelect={setSection}
-          role="tab"
-          size="compact"
-        />
-        {section === "activity" ? (
-          <BotActivity bot={bot} environmentId={environmentId} />
-        ) : section === "threads" ? (
-          <BotThreads bot={bot} environmentId={environmentId} />
-        ) : section === "memory" ? (
-          <BotMemory bot={bot} environmentId={environmentId} />
-        ) : (
-          <BotPlaybooks bot={bot} environmentId={environmentId} mainThread={mainThread} />
-        )}
-      </ScrollView>
+          {archived ? (
+            canUpdate ? (
+              <SwarmBotButton label={gt("Restore bot")} onPress={() => setArchived(false)} />
+            ) : null
+          ) : (
+            <View style={{ gap: 10 }}>
+              {bot.mainThreadId !== null || canEnsureMainThread ? (
+                <SwarmBotButton
+                  label={gt("Open chat")}
+                  loading={opening}
+                  onPress={() => void openChat()}
+                />
+              ) : null}
+              {canLaunchThread || canCreateHandoff ? (
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  {canLaunchThread ? (
+                    <SwarmBotButton
+                      flex
+                      tone="quiet"
+                      label={gt("Give a task")}
+                      onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
+                    />
+                  ) : null}
+                  {canCreateHandoff ? (
+                    <SwarmBotButton
+                      flex
+                      tone="quiet"
+                      label={gt("Hand off")}
+                      onPress={() =>
+                        navigation.navigate("SwarmBotHandoff", { environmentId, botId })
+                      }
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          )}
+          <SegmentedControl
+            options={SECTIONS.map((option) => ({ ...option, label: m(option.label) }))}
+            selected={section}
+            onSelect={setSection}
+            role="tab"
+            size="compact"
+          />
+          {section === "activity" ? (
+            <BotActivity bot={bot} environmentId={environmentId} />
+          ) : section === "threads" ? (
+            <BotThreads bot={bot} environmentId={environmentId} />
+          ) : section === "memory" ? (
+            <BotMemory bot={bot} environmentId={environmentId} />
+          ) : (
+            <BotPlaybooks bot={bot} environmentId={environmentId} mainThread={mainThread} />
+          )}
+        </ScrollView>
+      </ScreenContent>
     </View>
   );
 }

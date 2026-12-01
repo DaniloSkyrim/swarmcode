@@ -1,7 +1,8 @@
 // Fork: Swarm Bot's buttons: honey for the one thing to do next, quiet wax for the rest.
 import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable } from "react-native";
+import { Pressable } from "react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useSwarmBotPalette } from "./swarm-bot-palette";
 
@@ -41,7 +42,7 @@ export function SwarmBotButton(props: {
         opacity: disabled ? 0.5 : pressed && tone === "honey" ? 0.8 : 1,
       })}
     >
-      {props.loading ? <ActivityIndicator size="small" color={text} /> : null}
+      {props.loading ? <AppActivityIndicator size="small" color={text} /> : null}
       <Text className="font-t3-bold text-base" style={{ color: text }} numberOfLines={1}>
         {props.label}
       </Text>

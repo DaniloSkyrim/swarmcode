@@ -4,12 +4,14 @@ import type { BotSummary, EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { formatEnvironmentQueryError } from "../../state/query";
 import {
@@ -33,9 +35,17 @@ export function SwarmBotScreen() {
   // The workspace can ask a tab for its header alone, as Usage does.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   return (
-    <View collapsable={false} className="flex-1" style={{ backgroundColor: palette.ground }}>
+    <View
+      collapsable={false}
+      className="flex-1 android:bg-header"
+      style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
+    >
       <AppBar title={m(NAVIGATION_TAB_LABELS.bots)} hideBottomBorder />
-      {headerOnly ? null : <SwarmBotHive />}
+      {headerOnly ? null : (
+        <ScreenContent backgroundColor={palette.ground}>
+          <SwarmBotHive />
+        </ScreenContent>
+      )}
     </View>
   );
 }
@@ -105,7 +115,8 @@ function SwarmBotHive() {
         alignSelf: "center",
         paddingHorizontal: 16,
         paddingTop: 12,
-        paddingBottom: insets.bottom + 96,
+        paddingBottom:
+          Platform.OS === "android" ? Math.max(insets.bottom, 18) + 18 : insets.bottom + 96,
         gap: 20,
       }}
     >
