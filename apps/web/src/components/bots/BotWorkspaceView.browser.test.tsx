@@ -50,6 +50,17 @@ const fixture = vi.hoisted(() => {
   return {
     bot,
     threadShell,
+    navigate: vi.fn(),
+    playbooks: [] as Array<{
+      id: string;
+      slug: string;
+      title: string;
+      description: string | null;
+      relativePath: string;
+      content: string;
+      updatedAt: string;
+    }>,
+    startTurn: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
     subscribedKinds: new Set<string>(),
     lastRenderKinds: new Set<string>(),
     lastRenderAtoms: new Set<string>(),
@@ -91,7 +102,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => fixture.navigate,
 }));
 
 vi.mock("~/components/ChatView", () => ({
@@ -160,7 +171,7 @@ vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn(async () => ({ _tag: "Success", value: {} })),
 }));
 vi.mock("~/state/use-orchestration-command", () => ({
-  useOrchestrationCommand: () => vi.fn(async () => ({ _tag: "Success", value: {} })),
+  useOrchestrationCommand: () => fixture.startTurn,
 }));
 vi.mock("~/state/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/query")>()),
@@ -175,7 +186,7 @@ vi.mock("~/state/query", async (importOriginal) => ({
         : query?.kind === "memory"
           ? { files: [], identityDrift: false }
           : query?.kind === "playbooks"
-            ? { playbooks: [] }
+            ? { playbooks: fixture.playbooks }
             : query?.kind === "handoffs"
               ? { handoffs: [] }
               : query?.kind === "managed-threads"
@@ -407,5 +418,42 @@ it("opens normal and private browser tabs in the right panel, closes Manage, and
     expect(fixture.stopWorkflow).toHaveBeenCalledTimes(1);
   } finally {
     fixture.bot.browserProfileId = previousProfileId;
+  }
+});
+
+it("runs a playbook from the 1-click header popover and routes integrations settings to /settings/integrations", async () => {
+  fixture.playbooks = [
+    {
+      id: "playbook:a",
+      slug: "weekly-review",
+      title: "Weekly review",
+      description: "Audit the repo.",
+      relativePath: "playbooks/weekly-review.md",
+      content: "Review recent changes.",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  ];
+  fixture.navigate.mockClear();
+  fixture.startTurn.mockClear();
+  const previousDrift = fixture.bot.identityDrift;
+  fixture.bot.identityDrift = true;
+  try {
+    await using _screen = await render(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+    await expect.element(page.getByText("chat-view")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Playbooks" }));
+    await expect.element(page.getByText("Weekly review")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: /Weekly review/ }));
+    expect(fixture.startTurn).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(page.getByRole("button", { name: "Review changed IDENTITY.md file" }));
+    await expect.element(page.getByRole("tab", { name: "Memory", selected: true })).toBeVisible();
+
+    await userEvent.click(page.getByRole("tab", { name: "Apps" }));
+    await userEvent.click(page.getByRole("button", { name: "Integrations settings" }));
+    expect(fixture.navigate).toHaveBeenCalledWith({ to: "/settings/integrations" });
+  } finally {
+    fixture.playbooks = [];
+    fixture.bot.identityDrift = previousDrift;
   }
 });

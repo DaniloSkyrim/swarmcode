@@ -14,6 +14,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
   type SelectProviderOptionDescriptor,
@@ -22,6 +23,11 @@ import {
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
+import {
+  classifyToolActivity,
+  collectToolFilePaths,
+  searchToolLabelParts,
+} from "@t3tools/shared/toolActivity";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -344,6 +350,235 @@ const MAX_ALERTED_FAILED_RUNS = 500;
 const MAX_RECORDED_METRIC_KEYS = 2_000;
 const LOAD_POSTS_DEFAULT_LIMIT = 100;
 const LOAD_POSTS_MAX_LIMIT = 400;
+const MAX_LIVE_ACTIVITY_CHARS = 96;
+const LIVE_ACTIVITY_ITEM_TYPES = new Set<string>([
+  "file_change",
+  "command_execution",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+  "todo_list",
+]);
+
+function truncateActivity(text: string, maxChars = MAX_LIVE_ACTIVITY_CHARS): string {
+  const collapsed = text.replace(/\s+/gu, " ").trim();
+  if (collapsed.length <= maxChars) return collapsed;
+  return `${collapsed.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+function firstNonEmptyLine(text: string): string {
+  for (const line of text.split(/\r?\n/u)) {
+    const trimmed = line.replace(/\s+/gu, " ").trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return "";
+}
+
+function baseNameOf(filePath: string): string {
+  const cleaned = filePath.replace(/[\\/]+$/u, "").trim();
+  const parts = cleaned.split(/[\\/]/u);
+  return parts.at(-1)?.trim() || cleaned;
+}
+
+function extractRecordString(
+  record: Record<string, unknown> | undefined,
+  keys: ReadonlyArray<string>,
+): string | undefined {
+  if (record === undefined) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+  return undefined;
+}
+
+function extractDynamicToolPaths(input: unknown): ReadonlyArray<string> {
+  const collected = collectToolFilePaths({ input });
+  if (collected.length > 0) return collected;
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return [];
+  const record = input as Record<string, unknown>;
+  const direct = extractRecordString(record, [
+    "Path",
+    "TargetFile",
+    "AbsolutePath",
+    "FilePath",
+    "file",
+  ]);
+  if (direct !== undefined) return [direct];
+  if (Array.isArray(record.paths)) {
+    return record.paths.filter(
+      (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+    );
+  }
+  if (Array.isArray(record.edits)) {
+    const paths: string[] = [];
+    for (const edit of record.edits) {
+      if (typeof edit === "object" && edit !== null && !Array.isArray(edit)) {
+        const editPath = extractRecordString(edit as Record<string, unknown>, [
+          "path",
+          "Path",
+          "filePath",
+          "file_path",
+        ]);
+        if (editPath !== undefined) paths.push(editPath);
+      }
+    }
+    return paths;
+  }
+  return [];
+}
+
+function extractDynamicToolCommand(input: unknown): string | undefined {
+  if (typeof input === "string") {
+    const line = firstNonEmptyLine(input);
+    return line.length > 0 ? line : undefined;
+  }
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
+  const raw = extractRecordString(input as Record<string, unknown>, [
+    "command",
+    "CommandLine",
+    "cmd",
+    "input",
+  ]);
+  if (raw === undefined) return undefined;
+  const line = firstNonEmptyLine(raw);
+  return line.length > 0 ? line : undefined;
+}
+
+function formatTurnItemActivity(item: OrchestrationV2TurnItem): string | null {
+  switch (item.type) {
+    case "file_change": {
+      const firstChange = item.changes?.[0];
+      const rawPath = firstChange?.path ?? item.fileName;
+      const name = baseNameOf(rawPath);
+      const op = firstChange?.operation.trim().toLowerCase();
+      const verb =
+        op === "delete" || op === "remove"
+          ? "Delete"
+          : op === "create" || op === "add" || op === "write"
+            ? "Write"
+            : "Edit";
+      const extra =
+        item.changes !== undefined && item.changes.length > 1
+          ? ` (+${item.changes.length - 1})`
+          : "";
+      return truncateActivity(name.length > 0 ? `${verb} ${name}${extra}` : `${verb} file`);
+    }
+    case "command_execution": {
+      const cmd = firstNonEmptyLine(item.input);
+      if (cmd.length > 0) return truncateActivity(`Run ${cmd}`);
+      const title = item.title?.trim() ?? "";
+      return truncateActivity(title.length > 0 ? title : "Run command");
+    }
+    case "file_search": {
+      const pattern = item.pattern?.trim() ?? "";
+      if (pattern.length > 0) return truncateActivity(`Search ${pattern}`);
+      const title = item.title?.trim() ?? "";
+      return truncateActivity(title.length > 0 ? title : "Search files");
+    }
+    case "web_search": {
+      const queries = (item.patterns ?? [])
+        .map((entry) => entry.replace(/\s+/gu, " ").trim())
+        .filter((entry) => entry.length > 0);
+      if (queries.length > 0) return truncateActivity(`Web search ${queries.join(", ")}`);
+      const title = item.title?.trim() ?? "";
+      return truncateActivity(title.length > 0 ? title : "Web search");
+    }
+    case "dynamic_tool": {
+      if (item.viewedImagePath !== undefined && item.viewedImagePath.trim().length > 0) {
+        return truncateActivity(`Read ${baseNameOf(item.viewedImagePath)}`);
+      }
+      const rawToolName = item.toolName?.trim() ?? "";
+      const normalizedTool = rawToolName.replace(/[_\s-]+/gu, "").toLowerCase();
+      const classified = classifyToolActivity({
+        itemType: "dynamic_tool_call",
+        data: { toolName: rawToolName || undefined, input: item.input },
+      });
+      const action =
+        classified !== "other"
+          ? classified
+          : normalizedTool === "runcommand" ||
+              normalizedTool === "execcommand" ||
+              normalizedTool.endsWith("runchecks")
+            ? "command"
+            : normalizedTool === "editfile" ||
+                normalizedTool === "writefile" ||
+                normalizedTool === "multiedit" ||
+                normalizedTool.endsWith("applyedits")
+              ? "file_change"
+              : normalizedTool.endsWith("search") ||
+                  normalizedTool === "findbyname" ||
+                  normalizedTool === "grepsearch"
+                ? "search"
+                : "other";
+      if (action === "read") {
+        const paths = extractDynamicToolPaths(item.input);
+        const first = paths[0];
+        if (first !== undefined) {
+          const extra = paths.length > 1 ? ` (+${paths.length - 1})` : "";
+          return truncateActivity(`Read ${baseNameOf(first)}${extra}`);
+        }
+        return "Read file";
+      }
+      if (action === "file_change") {
+        const paths = extractDynamicToolPaths(item.input);
+        const first = paths[0];
+        const verb = normalizedTool === "writefile" ? "Write" : "Edit";
+        if (first !== undefined) {
+          const extra = paths.length > 1 ? ` (+${paths.length - 1})` : "";
+          return truncateActivity(`${verb} ${baseNameOf(first)}${extra}`);
+        }
+        return `${verb} file`;
+      }
+      if (action === "search") {
+        const { query, glob, target } = searchToolLabelParts({ input: item.input });
+        if (query !== undefined) {
+          return truncateActivity(`Search ${query}${target !== undefined ? ` in ${target}` : ""}`);
+        }
+        if (glob !== undefined) {
+          return truncateActivity(`Search ${glob}${target !== undefined ? ` in ${target}` : ""}`);
+        }
+        if (target !== undefined) return truncateActivity(`Search ${target}`);
+        const title = item.title?.trim() ?? "";
+        return truncateActivity(title.length > 0 ? title : "Search files");
+      }
+      if (action === "command") {
+        const cmd = extractDynamicToolCommand(item.input);
+        if (cmd !== undefined) return truncateActivity(`Run ${cmd}`);
+        const title = item.title?.trim() ?? "";
+        return truncateActivity(title.length > 0 ? title : "Run command");
+      }
+      const title = item.title?.trim() ?? "";
+      if (title.length > 0) return truncateActivity(title);
+      if (rawToolName.length > 0) return truncateActivity(rawToolName);
+      return null;
+    }
+    case "subagent": {
+      const summary = item.progress?.trim() || item.title?.trim() || firstNonEmptyLine(item.prompt);
+      if (summary.length === 0) return "Subagent";
+      if (/^subagent\b/iu.test(summary)) return truncateActivity(summary);
+      return truncateActivity(`Subagent: ${summary}`);
+    }
+    case "todo_list": {
+      const active =
+        item.steps.find((step) => step.status === "running") ??
+        item.steps.find((step) => step.status === "pending");
+      if (active !== undefined) return truncateActivity(active.text);
+      if (item.steps.length > 0) {
+        const done = item.steps.filter((step) => step.status === "completed").length;
+        return truncateActivity(`Tasks ${done}/${item.steps.length}`);
+      }
+      const fallback = item.explanation?.trim() || item.title?.trim() || "";
+      return fallback.length > 0 ? truncateActivity(fallback) : null;
+    }
+    default:
+      return null;
+  }
+}
 
 function packWakePosts(allUnread: ReadonlyArray<Board.StoredPost>): {
   readonly shown: ReadonlyArray<Board.StoredPost>;
@@ -499,6 +734,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     }
   >();
   const warmupSignalsByThread = new Map<string, Deferred.Deferred<void>>();
+  const liveActivityByThread = new Map<string, string>();
   activeCoordinatorsByStateDir.set(config.stateDir, activeCoordinators);
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
@@ -512,6 +748,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       }
       pendingCoordinatorWakes.clear();
       warmupSignalsByThread.clear();
+      liveActivityByThread.clear();
     }),
   );
   const syncActiveCoordinator = (swarm: Board.StoredSwarm) => {
@@ -528,6 +765,14 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   /** The highest post each thread was last rung for. */
   const rungSeq = new Map<string, number>();
   const changed = yield* PubSub.unbounded<string>();
+  const activityChanged = yield* PubSub.unbounded<string>();
+  const clearLiveActivity = (threadId: string): Effect.Effect<void> => {
+    if (!liveActivityByThread.delete(threadId)) return Effect.void;
+    const swarmId = byThread.get(threadId);
+    return swarmId === undefined
+      ? Effect.void
+      : PubSub.publish(activityChanged, swarmId).pipe(Effect.asVoid);
+  };
   const createLock = yield* Semaphore.make(1);
   const swarmLocks = new Map<string, Semaphore.Semaphore>();
   const spawningNames = new Map<string, Set<string>>();
@@ -696,7 +941,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       return { state: "killed", activity: null };
     }
     if (spawningThreads.has(member.threadId)) {
-      return { state: "working", activity: null };
+      return { state: "working", activity: liveActivityByThread.get(member.threadId) ?? null };
     }
     if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
       return { state: "killed", activity: null };
@@ -705,10 +950,13 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       return { state: "needs-input", activity: "Needs input" };
     if (parked.has(member.threadId)) return { state: "waiting", activity: "swarm_wait" };
     if (shell.activeRunId !== null || BUSY_STATUSES.includes(shell.status)) {
+      const liveActivity = liveActivityByThread.get(member.threadId);
       const latest = shell.latestVisibleMessage;
       return {
         state: "working",
-        activity: latest !== null && latest.role === "assistant" ? latest.text.slice(0, 160) : null,
+        activity:
+          liveActivity ??
+          (latest !== null && latest.role === "assistant" ? latest.text.slice(0, 160) : null),
       };
     }
     if (STOPPED_STATUSES.includes(shell.status)) {
@@ -1601,6 +1849,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         Effect.sync(() => {
           spawningThreads.delete(threadId);
           byThread.delete(threadId);
+          liveActivityByThread.delete(threadId);
           const index = prepared.swarm.members.findIndex((member) => member.threadId === threadId);
           if (index !== -1) prepared.swarm.members.splice(index, 1);
         }),
@@ -1959,6 +2208,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           parked.delete(target.threadId);
           rungSeq.delete(target.threadId);
           consecutiveWaitTimeouts.delete(target.threadId);
+          liveActivityByThread.delete(target.threadId);
           yield* appendOrRefuse(swarm, {
             from: caller.name,
             text: removed ? `killed ${target.name} (worktree removed)` : `killed ${target.name}`,
@@ -2295,6 +2545,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       swarm.id,
       Effect.sync(() => {
         parked.set(member.threadId, (parked.get(member.threadId) ?? 0) + 1);
+        liveActivityByThread.delete(member.threadId);
         if (!mentionsOnly) member.wakeOnAny = true;
       }).pipe(Effect.andThen(PubSub.publish(changed, swarm.id))),
     );
@@ -2510,9 +2761,12 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     const boardEvents = Stream.fromPubSub(changed).pipe(
       Stream.filter((swarmId) => swarmId === byThread.get(threadId)),
     );
+    const activityEvents = Stream.fromPubSub(activityChanged).pipe(
+      Stream.filter((swarmId) => swarmId === byThread.get(threadId)),
+    );
     return Stream.concat(
       Stream.fromEffect(snapshot(threadId)),
-      Stream.merge(boardEvents, threadEvents).pipe(
+      Stream.merge(Stream.merge(boardEvents, activityEvents), threadEvents).pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.mapEffect(() => snapshot(threadId)),
       ),
@@ -2652,18 +2906,41 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     );
   };
 
-  // Track member turn counts, token usage, failure alerts, and deferred board wakes.
+  // Track member turn counts, token usage, live tool activity, failure alerts, and deferred board wakes.
   yield* forkParked(
     threads.streamDomainEvents.pipe(
       Stream.filter(
         (event) =>
           (byThread.has(event.threadId) || warmupSignalsByThread.has(event.threadId)) &&
-          ((event.type === "run.updated" && !BUSY_STATUSES.includes(event.payload.status)) ||
+          ((event.type === "run.updated" &&
+            (!BUSY_STATUSES.includes(event.payload.status) ||
+              event.payload.status === "queued" ||
+              event.payload.status === "preparing")) ||
             event.type === "provider-turn.updated" ||
-            event.type === "provider-thread.updated"),
+            event.type === "provider-thread.updated" ||
+            event.type === "thread.archived" ||
+            event.type === "thread.deleted" ||
+            (event.type === "turn-item.updated" &&
+              LIVE_ACTIVITY_ITEM_TYPES.has(event.payload.type))),
       ),
       Stream.catchCause(() => Stream.empty),
       Stream.runForEach((event) => {
+        if (event.type === "turn-item.updated") {
+          const found = callerOf(ThreadId.make(event.threadId));
+          if (found === undefined || !Board.isLive(found.member)) {
+            liveActivityByThread.delete(event.threadId);
+            return Effect.void;
+          }
+          const nextActivity = formatTurnItemActivity(event.payload);
+          if (nextActivity === null || liveActivityByThread.get(event.threadId) === nextActivity) {
+            return Effect.void;
+          }
+          liveActivityByThread.set(event.threadId, nextActivity);
+          return PubSub.publish(activityChanged, found.swarm.id).pipe(Effect.asVoid);
+        }
+        if (event.type === "thread.archived" || event.type === "thread.deleted") {
+          return clearLiveActivity(event.threadId);
+        }
         if (event.type === "provider-thread.updated") {
           const contextUsage = event.payload.contextUsage;
           const notifyWarmup =
@@ -2795,11 +3072,17 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             ),
           );
         }
+        if (event.type !== "run.updated") return Effect.void;
+        if (BUSY_STATUSES.includes(event.payload.status)) {
+          return clearLiveActivity(event.threadId);
+        }
+        const clearActivity = clearLiveActivity(event.threadId);
         const notifyWarmup = releaseWarmupSignal(event.threadId);
         const swarmId = byThread.get(event.threadId);
-        if (swarmId === undefined || event.type !== "run.updated") return notifyWarmup;
+        if (swarmId === undefined) return clearActivity.pipe(Effect.andThen(notifyWarmup));
         consecutiveWaitTimeouts.delete(event.threadId);
-        return notifyWarmup.pipe(
+        return clearActivity.pipe(
+          Effect.andThen(notifyWarmup),
           Effect.andThen(
             withSwarmLock(
               swarmId,

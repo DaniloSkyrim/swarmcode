@@ -6,6 +6,8 @@ import {
   type BotConnectedAppConfigureInput,
   type BotConnectedAppConfigureResult,
   type BotCreateInput,
+  type BotDeleteInput,
+  type BotDeleteResult,
   type BotEnsureMainThreadResult,
   type BotHandoffCreateInput,
   type BotHandoffListInput,
@@ -44,6 +46,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   persistClientSettingsUpdate,
@@ -133,6 +136,31 @@ const botEnvironmentIdsAtom = botLists.environmentIdsAtom;
 const botEnvironmentIdAtom = botLists.botEnvironmentIdAtom;
 export const botsListAtom = botLists.listAtom;
 export const botsListStatusAtom = botLists.statusAtom;
+
+const botListsWithArchived = createBotListAtoms({
+  primaryEnvironmentIdAtom,
+  serverConfigsAtom: environmentServerConfigsAtom,
+  liveAtom: (environmentId) =>
+    botEnvironment.live({ environmentId, input: { includeArchived: true } }),
+});
+const botsWithArchivedListAtom = botListsWithArchived.listAtom;
+export const botsWithArchivedListStatusAtom = botListsWithArchived.statusAtom;
+export const archivedBotsListAtom = Atom.make((get): readonly EnvironmentBot[] =>
+  get(botsWithArchivedListAtom).filter((bot) => bot.archivedAt !== null),
+).pipe(Atom.withLabel("web-archived-bots-list"));
+
+export const createBotDialogOpenAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web-bots:create-dialog-open"),
+);
+
+export function openCreateBotDialog(): void {
+  appAtomRegistry.set(createBotDialogOpenAtom, true);
+}
+
+export function closeCreateBotDialog(): void {
+  appAtomRegistry.set(createBotDialogOpenAtom, false);
+}
 
 const botsSupportedAtom = Atom.make((get): boolean => get(botEnvironmentIdsAtom).length > 0).pipe(
   Atom.withLabel("web-bots-supported"),
@@ -304,6 +332,12 @@ export function useCreateBot() {
 }
 export function useUpdateBot(environmentId: EnvironmentId | null) {
   return useBotCommand<BotUpdateInput, unknown, unknown>(botEnvironment.update, environmentId);
+}
+export function useDeleteBot(environmentId: EnvironmentId | null) {
+  return useBotCommand<BotDeleteInput, BotDeleteResult, unknown>(
+    botEnvironment.delete,
+    environmentId,
+  );
 }
 export function useUpdateBotSettings() {
   return useBotCommand<BotSettingsUpdateInput, BotSettingsResult, unknown>(

@@ -3,16 +3,23 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   boostRoundProgress,
+  draftWakeTargets,
   filterPosts,
   firstUnreadSeq,
+  formatElapsedShort,
   formatTokenCount,
   graphFrame,
   groupMembers,
   isDirtyWorktreeKillError,
+  latestSwarmTimestamp,
   layoutGraph,
   memberBee,
+  memberBriefPreview,
+  memberContextPercent,
   memberCue,
   memberSnippet,
+  memberTaskStatus,
+  memberUnreadCount,
   mergePosts,
   milestoneProgress,
   needsInputMembers,
@@ -20,11 +27,16 @@ import {
   NO_POST_FILTER,
   overviewWorkers,
   parseDelimitedList,
+  parsePostTag,
   postBody,
   postCue,
   previewWorkerBees,
   QUEEN_BEE,
+  runningMembers,
+  swarmTaskSummary,
+  threadProgress,
   visibleChannels,
+  WORKER_BEES,
 } from "./swarmBoard.logic";
 
 const member = (name: string, overrides: Partial<AgySwarmMember> = {}): AgySwarmMember =>
@@ -306,5 +318,176 @@ describe("swarm board logic", () => {
     expect(bees).toHaveLength(3);
     expect(bees[0]).toBe(memberBee(few, "alpha"));
     expect(bees.every((bee) => !bee.queen)).toBe(true);
+    expect(QUEEN_BEE.stroke).toBe("stroke-amber-400");
+    expect(QUEEN_BEE.bgDot).toBe("bg-amber-400");
+    expect(
+      WORKER_BEES.every((bee) => bee.stroke.startsWith("stroke-") && bee.bgDot.startsWith("bg-")),
+    ).toBe(true);
+  });
+
+  it("derives member task status, thread progress, and unified swarm task summary", () => {
+    const members = [
+      member("coordinator", { state: "waiting" }),
+      member("alpha", { state: "working", activity: "Edit SwarmPanel.tsx" }),
+      member("beta", { state: "waiting", lastPostSeq: 2 }),
+      member("gamma", { state: "needs-input", activity: "Approve schema" }),
+      member("delta", { state: "waiting" }),
+      member("epsilon", { state: "killed" }),
+      member("zeta", { state: "stopped" }),
+    ];
+    const posts = [
+      post(1, { from: "coordinator", text: "Go" }),
+      post(2, { from: "beta", mentions: ["coordinator"], text: "@coordinator [done] Finished" }),
+    ];
+
+    expect(memberTaskStatus(members[1], posts)).toBe("running");
+    expect(memberTaskStatus(members[2], posts)).toBe("done");
+    expect(memberTaskStatus(members[3], posts)).toBe("needs-input");
+    expect(memberTaskStatus(members[4], posts)).toBe("queued");
+    expect(memberTaskStatus(members[5], posts)).toBe("done");
+    expect(memberTaskStatus(members[6], posts)).toBe("stopped");
+    expect(memberTaskStatus(undefined, posts)).toBe("queued");
+
+    const movingThread = threadProgress(
+      { id: "t1", title: "Chrome", goal: "Header & tabs", tasks: ["alpha", "beta"] },
+      members,
+      posts,
+    );
+    expect(movingThread).toMatchObject({
+      total: 2,
+      done: 1,
+      running: 1,
+      needsInput: 0,
+      status: "moving",
+      activeCue: "Edit SwarmPanel.tsx",
+    });
+    expect(movingThread.activeMember?.name).toBe("alpha");
+
+    const blockedThread = threadProgress(
+      { id: "t2", title: "Schema", goal: "Wire check", tasks: ["gamma", "alpha"] },
+      members,
+      posts,
+    );
+    expect(blockedThread.status).toBe("needs-input");
+    expect(blockedThread.activeMember?.name).toBe("gamma");
+
+    const doneThread = threadProgress(
+      { id: "t3", title: "Cleanup", goal: "Retire old code", tasks: ["beta", "epsilon"] },
+      members,
+      posts,
+    );
+    expect(doneThread.status).toBe("done");
+    expect(doneThread.activeMember).toBeNull();
+
+    const plannedSwarm = {
+      ...snapshot(members, posts),
+      plan: {
+        goal: { title: "Ship", line: "All work" },
+        tasks: { alpha: "Header", beta: "Tests", delta: "Docs" },
+        threads: [
+          { id: "t1", title: "Chrome", goal: "Header", tasks: ["alpha", "beta"] },
+          { id: "t3", title: "Cleanup", goal: "Done", tasks: ["epsilon"] },
+        ],
+      },
+    } as unknown as AgySwarmSnapshot;
+
+    expect(swarmTaskSummary(plannedSwarm)).toEqual({
+      total: 4,
+      done: 2,
+      running: 1,
+      needsInput: 0,
+      stopped: 0,
+      queued: 1,
+      openThreads: 1,
+      doneThreads: 1,
+      totalThreads: 2,
+    });
+  });
+
+  it("parses semantic post tags, context %, unread counts, brief previews, elapsed time, and wake targets", () => {
+    expect(
+      parsePostTag(
+        post(1, {
+          from: "alpha",
+          mentions: ["coordinator"],
+          text: "@coordinator [done] Shipped panel chrome.",
+        }),
+      ),
+    ).toEqual({ tag: "done", body: "Shipped panel chrome." });
+    expect(parsePostTag(post(2, { from: "alpha", text: "[BLOCKED] Needs API key" }))).toEqual({
+      tag: "blocked",
+      body: "Needs API key",
+    });
+    expect(parsePostTag(post(3, { from: "alpha", text: "Plain update" }))).toEqual({
+      tag: null,
+      body: "Plain update",
+    });
+
+    expect(
+      memberContextPercent(
+        member("alpha", {
+          metrics: {
+            turns: 2,
+            inputTokens: 100,
+            outputTokens: 50,
+            cachedInputTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 150,
+            lastContextTokens: 80_000,
+            maxContextTokens: 200_000,
+          },
+        }),
+      ),
+    ).toBe(40);
+    expect(memberContextPercent(member("alpha"))).toBeNull();
+
+    expect(memberUnreadCount(member("alpha", { lastReadSeq: 3 }), 7)).toBe(4);
+    expect(memberUnreadCount(member("old", { state: "killed", lastReadSeq: 1 }), 7)).toBe(0);
+
+    expect(memberBriefPreview("\n## Goal: Build crisp overview\nMore details")).toBe(
+      "Build crisp overview",
+    );
+    expect(memberBriefPreview(null)).toBe("");
+
+    expect(formatElapsedShort("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:42.000Z")).toBe("42s");
+    expect(formatElapsedShort("2026-01-01T00:00:00.000Z", "2026-01-01T00:06:14.000Z")).toBe(
+      "6m 14s",
+    );
+    expect(formatElapsedShort("2026-01-01T00:00:00.000Z", "2026-01-01T01:12:00.000Z")).toBe(
+      "1h 12m",
+    );
+    expect(formatElapsedShort("not-a-date", "2026-01-01T00:00:00.000Z")).toBe("");
+
+    const swarmForTs = {
+      ...snapshot(team, [post(1, { createdAt: "2026-01-01T00:05:00.000Z" })]),
+      createdAt: "2026-01-01T00:00:00.000Z",
+      doneAt: null,
+    } as unknown as AgySwarmSnapshot;
+    expect(latestSwarmTimestamp(swarmForTs)).toBe("2026-01-01T00:05:00.000Z");
+
+    const rosterWithRetired = [...team, member("old", { state: "killed" })];
+    expect(
+      draftWakeTargets("ping @fix and email foo@docs.com", rosterWithRetired).map((m) => m.name),
+    ).toEqual(["fix-1", "fix-2"]);
+    expect(draftWakeTargets("@all heads up", rosterWithRetired).map((m) => m.name)).toEqual([
+      "coordinator",
+      "fix-1",
+      "fix-2",
+      "docs",
+    ]);
+
+    expect(
+      runningMembers([
+        member("coordinator", { state: "working", activity: null }),
+        member("beta", { state: "working" }),
+        member("alpha", { state: "needs-input" }),
+      ]).map((m) => m.name),
+    ).toEqual(["alpha", "beta"]);
+    expect(
+      runningMembers([
+        member("coordinator", { state: "working", activity: "Synthesizing results" }),
+        member("beta", { state: "waiting" }),
+      ]).map((m) => m.name),
+    ).toEqual(["coordinator"]);
   });
 });

@@ -13,6 +13,8 @@ export interface BeeColors {
   readonly tile: string;
   readonly border: string;
   readonly dot: string;
+  readonly bgDot: string;
+  readonly stroke: string;
   readonly head: string;
   readonly body: string;
   readonly outline: string;
@@ -22,6 +24,8 @@ const worker = (
   tile: string,
   border: string,
   dot: string,
+  bgDot: string,
+  stroke: string,
   head: string,
   body: string,
   outline: string,
@@ -30,6 +34,8 @@ const worker = (
   tile,
   border,
   dot,
+  bgDot,
+  stroke,
   head,
   body,
   outline,
@@ -41,6 +47,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-sky-500/15",
     "border-sky-500/25",
     "fill-sky-400",
+    "bg-sky-400",
+    "stroke-sky-400",
     "fill-sky-300",
     "fill-sky-400",
     "fill-sky-900",
@@ -49,6 +57,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-violet-500/15",
     "border-violet-500/25",
     "fill-violet-400",
+    "bg-violet-400",
+    "stroke-violet-400",
     "fill-violet-300",
     "fill-violet-400",
     "fill-violet-900",
@@ -57,6 +67,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-emerald-500/15",
     "border-emerald-500/25",
     "fill-emerald-400",
+    "bg-emerald-400",
+    "stroke-emerald-400",
     "fill-emerald-300",
     "fill-emerald-400",
     "fill-emerald-900",
@@ -65,6 +77,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-rose-500/15",
     "border-rose-500/25",
     "fill-rose-400",
+    "bg-rose-400",
+    "stroke-rose-400",
     "fill-rose-300",
     "fill-rose-400",
     "fill-rose-900",
@@ -73,6 +87,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-teal-500/15",
     "border-teal-500/25",
     "fill-teal-400",
+    "bg-teal-400",
+    "stroke-teal-400",
     "fill-teal-300",
     "fill-teal-400",
     "fill-teal-900",
@@ -81,6 +97,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-fuchsia-500/15",
     "border-fuchsia-500/25",
     "fill-fuchsia-400",
+    "bg-fuchsia-400",
+    "stroke-fuchsia-400",
     "fill-fuchsia-300",
     "fill-fuchsia-400",
     "fill-fuchsia-900",
@@ -89,6 +107,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-lime-500/15",
     "border-lime-500/25",
     "fill-lime-400",
+    "bg-lime-400",
+    "stroke-lime-400",
     "fill-lime-300",
     "fill-lime-400",
     "fill-lime-900",
@@ -97,6 +117,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-indigo-500/15",
     "border-indigo-500/25",
     "fill-indigo-400",
+    "bg-indigo-400",
+    "stroke-indigo-400",
     "fill-indigo-300",
     "fill-indigo-400",
     "fill-indigo-900",
@@ -105,6 +127,8 @@ export const WORKER_BEES: ReadonlyArray<BeeColors> = [
     "bg-orange-500/15",
     "border-orange-500/25",
     "fill-orange-400",
+    "bg-orange-400",
+    "stroke-orange-400",
     "fill-orange-300",
     "fill-orange-400",
     "fill-orange-900",
@@ -116,6 +140,8 @@ export const QUEEN_BEE: BeeColors = {
   tile: "bg-amber-500/20",
   border: "border-amber-500/25",
   dot: "fill-amber-400",
+  bgDot: "bg-amber-400",
+  stroke: "stroke-amber-400",
   head: "fill-amber-300",
   body: "fill-amber-400",
   outline: "fill-amber-900",
@@ -574,4 +600,292 @@ export function previewWorkerBees(
     );
   }
   return bees;
+}
+
+export type MemberTaskStatus = "running" | "needs-input" | "done" | "stopped" | "queued";
+
+/** Derived execution state for a worker's task using live state plus its latest `[done]` report. */
+export function memberTaskStatus(
+  member: AgySwarmMember | undefined,
+  posts: ReadonlyArray<AgySwarmPost>,
+): MemberTaskStatus {
+  if (member === undefined) return "queued";
+  if (member.state === "needs-input") return "needs-input";
+  if (member.state === "working") return "running";
+  if (member.state === "killed") return "done";
+  if (member.state === "stopped") return "stopped";
+  const lastPost =
+    member.lastPostSeq !== null
+      ? posts.findLast((post) => post.seq === member.lastPostSeq)
+      : posts.findLast((post) => post.from === member.name && post.kind === "post");
+  if (lastPost !== undefined && isDone(lastPost)) return "done";
+  return "queued";
+}
+
+export type ThreadProgressStatus = "needs-input" | "moving" | "done" | "queued";
+
+export interface ThreadProgress {
+  readonly total: number;
+  readonly done: number;
+  readonly running: number;
+  readonly needsInput: number;
+  readonly stopped: number;
+  readonly queued: number;
+  readonly status: ThreadProgressStatus;
+  readonly activeMember: AgySwarmMember | null;
+  readonly activeCue: string;
+}
+
+/** Rollup progress, semantic status, and live cue for one planned thread of work. */
+export function threadProgress(
+  thread: AgySwarmPlan["threads"][number],
+  members: ReadonlyArray<AgySwarmMember>,
+  posts: ReadonlyArray<AgySwarmPost>,
+): ThreadProgress {
+  const byName = new Map(members.map((entry) => [entry.name, entry]));
+  let done = 0;
+  let running = 0;
+  let needsInput = 0;
+  let stopped = 0;
+  let queued = 0;
+  let firstNeedsInput: AgySwarmMember | null = null;
+  let firstRunning: AgySwarmMember | null = null;
+
+  for (const workerName of thread.tasks) {
+    const entry = byName.get(workerName);
+    const status = memberTaskStatus(entry, posts);
+    if (status === "done") done += 1;
+    else if (status === "running") {
+      running += 1;
+      if (firstRunning === null && entry !== undefined) firstRunning = entry;
+    } else if (status === "needs-input") {
+      needsInput += 1;
+      if (firstNeedsInput === null && entry !== undefined) firstNeedsInput = entry;
+    } else if (status === "stopped") stopped += 1;
+    else queued += 1;
+  }
+
+  const total = thread.tasks.length;
+  const status: ThreadProgressStatus =
+    needsInput > 0
+      ? "needs-input"
+      : running > 0
+        ? "moving"
+        : total > 0 && done === total
+          ? "done"
+          : "queued";
+  const activeMember = firstNeedsInput ?? firstRunning;
+  const activeCue = activeMember ? memberSnippet(activeMember, posts) : "";
+
+  return {
+    total,
+    done,
+    running,
+    needsInput,
+    stopped,
+    queued,
+    status,
+    activeMember,
+    activeCue,
+  };
+}
+
+export interface SwarmTaskSummary {
+  readonly total: number;
+  readonly done: number;
+  readonly running: number;
+  readonly needsInput: number;
+  readonly stopped: number;
+  readonly queued: number;
+  readonly openThreads: number;
+  readonly doneThreads: number;
+  readonly totalThreads: number;
+}
+
+/** Unified task and thread counts across the swarm for Overview's progress summary strip. */
+export function swarmTaskSummary(swarm: AgySwarmSnapshot): SwarmTaskSummary {
+  const byName = new Map(swarm.members.map((entry) => [entry.name, entry]));
+  const taskNames = new Set<string>();
+  if (swarm.plan) {
+    for (const workerName of Object.keys(swarm.plan.tasks)) taskNames.add(workerName);
+    for (const thread of swarm.plan.threads) {
+      for (const workerName of thread.tasks) taskNames.add(workerName);
+    }
+  }
+  if (taskNames.size === 0) {
+    for (const workerMember of overviewWorkers(swarm.members)) taskNames.add(workerMember.name);
+  }
+
+  let done = 0;
+  let running = 0;
+  let needsInput = 0;
+  let stopped = 0;
+  let queued = 0;
+  for (const name of taskNames) {
+    const status = memberTaskStatus(byName.get(name), swarm.posts);
+    if (status === "done") done += 1;
+    else if (status === "running") running += 1;
+    else if (status === "needs-input") needsInput += 1;
+    else if (status === "stopped") stopped += 1;
+    else queued += 1;
+  }
+
+  const threads = swarm.plan?.threads ?? [];
+  let doneThreads = 0;
+  for (const thread of threads) {
+    if (threadProgress(thread, swarm.members, swarm.posts).status === "done") doneThreads += 1;
+  }
+
+  return {
+    total: taskNames.size,
+    done,
+    running,
+    needsInput,
+    stopped,
+    queued,
+    openThreads: threads.length - doneThreads,
+    doneThreads,
+    totalThreads: threads.length,
+  };
+}
+
+export type PostStatusTag = "done" | "blocked" | "wip" | "review" | "decision";
+
+export interface ParsedPostTag {
+  readonly tag: PostStatusTag | null;
+  readonly body: string;
+}
+
+const LEADING_STATUS_TAG = /^\[(done|blocked|wip|review|decision)\]\s*/iu;
+
+/** Extracts a leading `[done]` / `[blocked]` / `[wip]` / `[review]` / `[decision]` tag from a post body. */
+export function parsePostTag(post: AgySwarmPost): ParsedPostTag {
+  const body = postBody(post);
+  const match = LEADING_STATUS_TAG.exec(body);
+  if (match === null) return { tag: null, body };
+  return {
+    tag: match[1]!.toLowerCase() as PostStatusTag,
+    body: body.slice(match[0].length).trimStart(),
+  };
+}
+
+/** Context-window usage percentage (0..100), or null when not reported by the provider. */
+export function memberContextPercent(member: AgySwarmMember): number | null {
+  const used = member.metrics?.lastContextTokens;
+  const max = member.metrics?.maxContextTokens;
+  if (used === undefined || max === undefined || max === null || max <= 0) return null;
+  return Math.min(100, Math.max(0, Math.round((used / max) * 100)));
+}
+
+/** Number of board posts a live member has not read yet. */
+export function memberUnreadCount(member: AgySwarmMember, head: number): number {
+  if (member.state === "killed") return 0;
+  return Math.max(0, head - member.lastReadSeq);
+}
+
+/** First clean line of a member's brief, stripping markdown heading and `Goal:` prefixes. */
+export function memberBriefPreview(brief: string | null | undefined): string {
+  if (!brief) return "";
+  for (const rawLine of brief.split(/\r?\n/u)) {
+    const cleaned = rawLine
+      .trim()
+      .replace(/^#+\s+/u, "")
+      .replace(/^(?:goal|task)\s*:\s*/iu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    if (cleaned.length > 0) return cleaned;
+  }
+  return "";
+}
+
+/** Latest ISO timestamp recorded on a snapshot so render stays pure without calling `Date.now()`. */
+export function latestSwarmTimestamp(swarm: AgySwarmSnapshot): string {
+  if (swarm.doneAt) return swarm.doneAt;
+  let latestMs = Date.parse(swarm.createdAt);
+  let latestIso = swarm.createdAt;
+  const consider = (iso: string | null | undefined) => {
+    if (!iso) return;
+    const ms = Date.parse(iso);
+    if (!Number.isNaN(ms) && (Number.isNaN(latestMs) || ms > latestMs)) {
+      latestMs = ms;
+      latestIso = iso;
+    }
+  };
+  consider(swarm.posts.at(-1)?.createdAt);
+  for (const entry of swarm.members) {
+    consider(entry.createdAt);
+    consider(entry.killedAt);
+  }
+  return latestIso;
+}
+
+/** Compact elapsed duration (e.g. `42s`, `6m 14s`, `1h 12m`), or empty string when invalid. */
+export function formatElapsedShort(
+  startIso: string,
+  endIso?: string | null,
+  nowMs?: number,
+): string {
+  const startMs = Date.parse(startIso);
+  if (Number.isNaN(startMs)) return "";
+  const endMs = endIso ? Date.parse(endIso) : (nowMs ?? Date.now());
+  if (Number.isNaN(endMs)) return "";
+  const totalSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (totalMinutes < 60) {
+    return seconds > 0 ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+}
+
+const DRAFT_MENTION_TOKEN = /(?:^|[\s([{"'])@(#?[a-z][a-z0-9_-]*)/gu;
+
+/** Live members that a draft board message's `@mentions` would wake. */
+export function draftWakeTargets(
+  text: string,
+  members: ReadonlyArray<AgySwarmMember>,
+): ReadonlyArray<AgySwarmMember> {
+  if (!text.includes("@")) return [];
+  const live = members.filter((entry) => entry.state !== "killed");
+  const targetNames = new Set<string>();
+  for (const match of text.matchAll(DRAFT_MENTION_TOKEN)) {
+    const token = match[1];
+    if (!token) continue;
+    for (const target of mentionTargets(live, token)) targetNames.add(target.name);
+  }
+  if (targetNames.size === 0) return [];
+  return live.filter((entry) => targetNames.has(entry.name));
+}
+
+/** Active members for Overview's `Running` list: needs-input first, then working workers, then active coordinator. */
+export function runningMembers(
+  members: ReadonlyArray<AgySwarmMember>,
+): ReadonlyArray<AgySwarmMember> {
+  const needsInput: AgySwarmMember[] = [];
+  const workingWorkers: AgySwarmMember[] = [];
+  let workingCoordinator: AgySwarmMember | null = null;
+  for (const entry of members) {
+    if (entry.state === "needs-input") {
+      needsInput.push(entry);
+    } else if (entry.state === "working") {
+      if (entry.role === "coordinator") workingCoordinator = entry;
+      else workingWorkers.push(entry);
+    }
+  }
+  needsInput.sort((left, right) => {
+    if (left.role !== right.role) return left.role === "coordinator" ? 1 : -1;
+    return left.name.localeCompare(right.name);
+  });
+  workingWorkers.sort((left, right) => left.name.localeCompare(right.name));
+  if (
+    workingCoordinator !== null &&
+    (Boolean(workingCoordinator.activity?.trim()) ||
+      (needsInput.length === 0 && workingWorkers.length === 0))
+  ) {
+    return [...needsInput, ...workingWorkers, workingCoordinator];
+  }
+  return [...needsInput, ...workingWorkers];
 }

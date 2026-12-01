@@ -13,17 +13,21 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  CircleAlert,
   Copy,
+  Cpu,
+  FolderGit2,
   Github,
   Mail,
   MessagesSquare,
   Notebook,
+  Pencil,
   Plug,
   Plus,
   Settings2,
+  ShieldCheck,
   SquareKanban,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 
@@ -39,6 +43,7 @@ import { toastManager } from "~/components/ui/toast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 
+import { BOT_RUNTIME_MODE_LABELS } from "./botRuntimeModes";
 import type {
   BotConnectedAppItem,
   BotWorkspaceActionResult,
@@ -64,6 +69,7 @@ export interface BotEcosystemTabProps {
     | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
     | undefined;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
+  readonly onEditBot?: (() => void) | undefined;
 }
 
 const APP_STATUS_LABELS: Record<BotConnectedAppStatusContract, string> = {
@@ -77,21 +83,29 @@ const APP_SCOPE_LABELS: Record<BotConnectedAppScopeContract, string> = {
   write: msg("Read and write", { $context: "connected app scope" }),
 };
 
-const APP_ICONS: Record<string, LucideIcon> = {
-  blocks: Blocks,
-  "calendar-days": CalendarDays,
-  github: Github,
-  mail: Mail,
-  "messages-square": MessagesSquare,
-  notebook: Notebook,
-  playbooks: BookOpen,
-  plug: Plug,
-  settings: Settings2,
-  "square-kanban": SquareKanban,
-};
-
-function appIcon(app: BotConnectedAppItem): LucideIcon {
-  return (app.icon ? APP_ICONS[app.icon] : undefined) ?? Plug;
+function ConnectedAppIcon({ icon }: { readonly icon: string | null | undefined }) {
+  switch (icon) {
+    case "blocks":
+      return <Blocks aria-hidden className="size-4" />;
+    case "calendar-days":
+      return <CalendarDays aria-hidden className="size-4" />;
+    case "github":
+      return <Github aria-hidden className="size-4" />;
+    case "mail":
+      return <Mail aria-hidden className="size-4" />;
+    case "messages-square":
+      return <MessagesSquare aria-hidden className="size-4" />;
+    case "notebook":
+      return <Notebook aria-hidden className="size-4" />;
+    case "playbooks":
+      return <BookOpen aria-hidden className="size-4" />;
+    case "settings":
+      return <Settings2 aria-hidden className="size-4" />;
+    case "square-kanban":
+      return <SquareKanban aria-hidden className="size-4" />;
+    default:
+      return <Plug aria-hidden className="size-4" />;
+  }
 }
 
 function statusVariant(status: BotConnectedAppStatusContract) {
@@ -378,10 +392,183 @@ function EcosystemSkeleton() {
   );
 }
 
+function connectedAppSortRank(status: BotConnectedAppStatusContract): number {
+  if (status === "needs_config") return 0;
+  if (status === "connected") return 1;
+  return 2;
+}
+
+function ConnectedAppCard({
+  app,
+  granted,
+  setupOpen,
+  onToggleSetup,
+  onSetConnectedAppGranted,
+  onConfigureApp,
+  onOpenIntegrationsSettings,
+}: {
+  readonly app: BotConnectedAppItem;
+  readonly granted: boolean;
+  readonly setupOpen: boolean;
+  readonly onToggleSetup: () => void;
+  readonly onSetConnectedAppGranted?:
+    | ((appId: string, granted: boolean) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onConfigureApp?:
+    | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onOpenIntegrationsSettings?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+
+  return (
+    <article className="rounded-lg border border-border bg-card p-3">
+      <div className="flex items-start gap-3">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
+          <ConnectedAppIcon icon={app.icon} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{app.name}</h4>
+            <Badge size="sm" variant={statusVariant(app.status)}>
+              {messages(APP_STATUS_LABELS[app.status])}
+            </Badge>
+            <Badge size="sm" variant={scopeVariant(app.defaultScope)}>
+              {messages(APP_SCOPE_LABELS[app.defaultScope])}
+            </Badge>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">{app.description}</p>
+        </div>
+        <Switch
+          aria-label={gt("Grant {name} to this bot", { name: app.name })}
+          checked={granted}
+          disabled={!onSetConnectedAppGranted}
+          onCheckedChange={(checked) => void onSetConnectedAppGranted?.(app.id, Boolean(checked))}
+        />
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="text-xs text-muted-foreground">
+          {granted ? (
+            app.status === "needs_config" ? (
+              <span className="inline-flex items-center gap-1 text-warning-foreground">
+                <CircleAlert aria-hidden className="size-3.5 text-warning" />
+                <T>Granted to this bot, but host setup is still needed</T>
+              </span>
+            ) : (
+              <T>Granted to this bot</T>
+            )
+          ) : (
+            <T>Not granted</T>
+          )}
+        </div>
+        {app.setup ? (
+          <Button aria-expanded={setupOpen} onClick={onToggleSetup} size="xs" variant="outline">
+            <ChevronDown className={cn(setupOpen && "rotate-180")} />
+            <T>Setup</T>
+          </Button>
+        ) : null}
+      </div>
+      {app.setup && setupOpen ? (
+        <div className="mt-3 rounded-lg border border-border bg-background p-3">
+          <p className="text-sm font-medium text-foreground">{app.setup.summary}</p>
+          <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-muted-foreground">
+            {app.setup.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          {app.setup.envVars.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              <p className="text-xs font-medium text-foreground">
+                <T>Required environment</T>
+              </p>
+              {app.setup.envVars.map((envVar) => (
+                <div className="rounded-md border border-border px-2.5 py-2" key={envVar.name}>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <code className="text-xs text-foreground">{envVar.name}</code>
+                    {envVar.required ? (
+                      <Badge size="sm" variant="warning">
+                        <T>required</T>
+                      </Badge>
+                    ) : (
+                      <Badge size="sm" variant="outline">
+                        <T>optional</T>
+                      </Badge>
+                    )}
+                    {envVar.secret ? (
+                      <Badge size="sm" variant="info">
+                        <T>secret</T>
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">{envVar.description}</p>
+                </div>
+              ))}
+              <p className="text-xs text-muted-foreground">
+                <T>Secret values stay in the host environment and are never shown here.</T>
+              </p>
+            </div>
+          ) : null}
+          {app.setup.settingsPath ? (
+            <p className="mt-3 text-xs text-muted-foreground">
+              <T>Settings path</T> <code>{app.setup.settingsPath}</code>
+            </p>
+          ) : null}
+          {app.setup.mcpServer ? (
+            <div className="mt-3 rounded-md border border-border px-2.5 py-2">
+              <p className="text-xs font-medium text-foreground">
+                <T>MCP server recipe</T>
+              </p>
+              <div className="mt-1 space-y-1 text-xs text-muted-foreground">
+                <p>
+                  <T>Name</T> <code>{app.setup.mcpServer.name}</code>
+                </p>
+                <p>
+                  <T>Transport</T> <code>{app.setup.mcpServer.transport}</code>
+                </p>
+                <p className="break-all">
+                  <T>URL</T> <code>{app.setup.mcpServer.url}</code>
+                </p>
+                {app.setup.mcpServer.headers.map((header) => (
+                  <p key={header.name}>
+                    <T>Header</T> <code>{header.name}</code> <T>from</T>{" "}
+                    <code>{header.valueFromEnvVar}</code>
+                  </p>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <BotConnectedAppQuickConnectForm
+            app={app}
+            key={`${app.id}-quick-connect`}
+            onConfigureApp={onConfigureApp}
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <BotConnectedAppSetupActions
+              onOpenIntegrationsSettings={onOpenIntegrationsSettings}
+              setup={app.setup}
+            />
+            {app.setup.docsUrl ? (
+              <Button
+                render={<a href={app.setup.docsUrl} rel="noreferrer noopener" target="_blank" />}
+                size="xs"
+                variant="outline"
+              >
+                <T>Open setup docs</T>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
 export function BotEcosystemTab(props: BotEcosystemTabProps) {
   const gt = useGT();
   const messages = useMessages();
   const [skillName, setSkillName] = useState("");
+  const [skillsExpanded, setSkillsExpanded] = useState(props.bot.skillNames.length > 0);
   const [openSetupAppId, setOpenSetupAppId] = useState<string | null>(null);
 
   const addSkill = (event: FormEvent<HTMLFormElement>) => {
@@ -394,20 +581,111 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
 
   if (props.loading) return <EcosystemSkeleton />;
 
+  const grantedAppIds = new Set(props.bot.connectedAppIds);
+  const grantedApps = props.connectedApps
+    .filter((app) => grantedAppIds.has(app.id))
+    .toSorted(
+      (left, right) =>
+        connectedAppSortRank(left.status) - connectedAppSortRank(right.status) ||
+        left.name.localeCompare(right.name),
+    );
+  const readyToGrantApps = props.connectedApps.filter(
+    (app) => !grantedAppIds.has(app.id) && app.status !== "needs_config",
+  );
+  const needsSetupApps = props.connectedApps.filter(
+    (app) => !grantedAppIds.has(app.id) && app.status === "needs_config",
+  );
+  const grantedNeedsSetupCount = grantedApps.filter((app) => app.status === "needs_config").length;
+  const grantedReadyCount = grantedApps.length - grantedNeedsSetupCount;
+  const runtimeModeLabel =
+    props.bot.defaultRuntimeMode !== null
+      ? messages(BOT_RUNTIME_MODE_LABELS[props.bot.defaultRuntimeMode])
+      : gt("Workspace default");
+
+  const renderAppGroup = (heading: string, apps: readonly BotConnectedAppItem[]) => {
+    if (apps.length === 0) return null;
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-xs font-medium text-muted-foreground">{heading}</h4>
+          <Badge size="sm" variant="outline">
+            {apps.length}
+          </Badge>
+        </div>
+        <div className="space-y-2">
+          {apps.map((app) => (
+            <ConnectedAppCard
+              app={app}
+              granted={grantedAppIds.has(app.id)}
+              key={app.id}
+              onConfigureApp={props.onConfigureApp}
+              onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
+              onSetConnectedAppGranted={props.onSetConnectedAppGranted}
+              onToggleSetup={() => setOpenSetupAppId(openSetupAppId === app.id ? null : app.id)}
+              setupOpen={openSetupAppId === app.id}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="space-y-4">
-      <section className="rounded-lg border border-border bg-card p-3">
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <FolderGit2 aria-hidden className="size-3.5" />
+            <T>Project scope</T>
+          </p>
+          <p className="mt-1 text-sm font-medium text-foreground">
+            {props.bot.assignedProjectIds.length === 0
+              ? gt("All projects")
+              : gt("{count, plural, one {{count} project} other {{count} projects}}", {
+                  count: props.bot.assignedProjectIds.length,
+                })}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <ShieldCheck aria-hidden className="size-3.5" />
+            <T>Runtime mode</T>
+          </p>
+          <p className="mt-1 truncate text-sm font-medium text-foreground">{runtimeModeLabel}</p>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Plug aria-hidden className="size-3.5" />
+            <T>Connected apps</T>
+          </p>
+          <div className="mt-1 flex items-center gap-1.5">
+            <span className="text-sm font-medium text-foreground">
+              {gt("{count} granted", { count: grantedApps.length })}
+            </span>
+            {grantedNeedsSetupCount > 0 ? (
+              <Badge size="sm" variant="warning">
+                {gt("{count} need setup", { count: grantedNeedsSetupCount })}
+              </Badge>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <section className="rounded-lg border border-border bg-card p-3.5">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-foreground">
-              <T>Projects</T>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <FolderGit2 aria-hidden className="size-4 text-muted-foreground" />
+              <T>Access &amp; Projects</T>
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
               <T>Where this bot can work. With none chosen, it can work in any project.</T>
             </p>
           </div>
           <Badge size="sm" variant="outline">
-            {props.bot.assignedProjectIds.length}
+            {props.bot.assignedProjectIds.length === 0
+              ? gt("All")
+              : props.bot.assignedProjectIds.length}
           </Badge>
         </div>
         <div className="mt-3 space-y-1.5">
@@ -459,13 +737,24 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
         </div>
       </section>
 
-      <section className="rounded-lg border border-border bg-card p-3">
-        <h3 className="text-sm font-semibold text-foreground">
-          <T>Model</T>
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          <T>Used for the work this bot starts.</T>
-        </p>
+      <section className="rounded-lg border border-border bg-card p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <Cpu aria-hidden className="size-4 text-muted-foreground" />
+              <T>Model &amp; Runtime</T>
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>Used for the work, playbooks, and schedules this bot starts.</T>
+            </p>
+          </div>
+          {props.onEditBot ? (
+            <Button onClick={props.onEditBot} size="xs" variant="outline">
+              <Pencil aria-hidden />
+              <T>Edit bot</T>
+            </Button>
+          ) : null}
+        </div>
         <div className="mt-3 space-y-3">
           <div className="space-y-1.5">
             <Label>
@@ -473,82 +762,68 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
             </Label>
             {props.preferredModelPicker}
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+            <div>
+              <p className="text-xs font-medium text-foreground">
+                <T>Default runtime mode</T>
+              </p>
+              <p className="text-xs text-muted-foreground">
+                <T>Applied when this bot launches new threads or scheduled runs.</T>
+              </p>
+            </div>
+            <Badge size="sm" variant="secondary">
+              {runtimeModeLabel}
+            </Badge>
+          </div>
         </div>
       </section>
 
-      <section className="rounded-lg border border-border bg-card p-3">
-        <div className="flex items-start justify-between gap-2">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-foreground">
-              <T>Skills</T>
-            </h3>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                <Plug aria-hidden className="size-4 text-muted-foreground" />
+                <T>Connected apps</T>
+              </h3>
+              {grantedReadyCount > 0 ? (
+                <Badge size="sm" variant="success">
+                  {gt("{count} active", { count: grantedReadyCount })}
+                </Badge>
+              ) : null}
+              {grantedNeedsSetupCount > 0 ? (
+                <Badge size="sm" variant="warning">
+                  {gt("{count} need setup", { count: grantedNeedsSetupCount })}
+                </Badge>
+              ) : null}
+            </div>
             <p className="mt-1 text-xs text-muted-foreground">
               <T>
-                Names for reference only. R3 Code does not load these skills for the bot; put
-                anything it must follow in its role or a playbook.
+                Access is off by default. Grant only the apps this bot needs, with the narrowest
+                useful scope.
               </T>
             </p>
           </div>
-          <Badge size="sm" variant="outline">
-            {props.bot.skillNames.length}
-          </Badge>
+          {props.onOpenIntegrationsSettings ? (
+            <Button onClick={props.onOpenIntegrationsSettings} size="xs" variant="outline">
+              <Settings2 aria-hidden />
+              <T>Integrations settings</T>
+            </Button>
+          ) : null}
         </div>
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {props.bot.skillNames.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              <T>No skills assigned.</T>
-            </p>
-          ) : (
-            props.bot.skillNames.map((skill) => (
-              <span
-                className="inline-flex items-center gap-1 rounded-full border border-border bg-background py-1 pl-2.5 pr-1 text-sm text-foreground"
-                key={skill}
-              >
-                {skill}
-                <Button
-                  aria-label={gt("Remove skill {name}", { name: skill })}
-                  disabled={!props.onRemoveSkill}
-                  onClick={() => void props.onRemoveSkill?.(skill)}
-                  size="icon-micro"
-                  variant="ghost-muted"
-                >
-                  <X />
-                </Button>
-              </span>
-            ))
-          )}
-        </div>
-        <form className="mt-3 flex gap-2" onSubmit={addSkill}>
-          <Input
-            aria-label={gt("Skill name")}
-            onChange={(event) => setSkillName(event.target.value)}
-            placeholder={gt("code-review")}
-            value={skillName}
-          />
-          <Button
-            disabled={skillName.trim().length === 0 || !props.onAddSkill}
-            size="sm"
-            type="submit"
-            variant="outline"
-          >
-            <Plus />
-            <T>Add skill</T>
-          </Button>
-        </form>
-      </section>
 
-      <section className="space-y-2">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">
-            <T>Connected apps</T>
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            <T>
-              Access is off by default. Grant only the apps this bot needs, with the narrowest
-              useful scope.
-            </T>
-          </p>
-        </div>
+        {grantedNeedsSetupCount > 0 ? (
+          <Alert variant="warning">
+            <CircleAlert aria-hidden />
+            <AlertDescription>
+              <T>
+                One or more granted apps still need host credentials. Open Setup on each app below
+                to connect it.
+              </T>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
         {props.connectedApps.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border px-3 py-5 text-center">
             <Plug className="mx-auto size-5 text-muted-foreground" />
@@ -560,159 +835,88 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
             </p>
           </div>
         ) : (
-          props.connectedApps.map((app) => {
-            const Icon = appIcon(app);
-            const granted = props.bot.connectedAppIds.includes(app.id);
-            const setupOpen = openSetupAppId === app.id;
-            return (
-              <article className="rounded-lg border border-border bg-card p-3" key={app.id}>
-                <div className="flex items-start gap-3">
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
-                    <Icon className="size-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <h4 className="min-w-0 truncate text-sm font-medium text-foreground">
-                        {app.name}
-                      </h4>
-                      <Badge size="sm" variant={statusVariant(app.status)}>
-                        {messages(APP_STATUS_LABELS[app.status])}
-                      </Badge>
-                      <Badge size="sm" variant={scopeVariant(app.defaultScope)}>
-                        {messages(APP_SCOPE_LABELS[app.defaultScope])}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">{app.description}</p>
-                  </div>
-                  <Switch
-                    aria-label={gt("Grant {name} to this bot", { name: app.name })}
-                    checked={granted}
-                    disabled={!props.onSetConnectedAppGranted}
-                    onCheckedChange={(checked) =>
-                      void props.onSetConnectedAppGranted?.(app.id, Boolean(checked))
-                    }
-                  />
-                </div>
-                <div className="mt-3 flex items-center justify-between gap-2">
-                  <div className="text-xs text-muted-foreground">
-                    {granted ? <T>Granted to this bot</T> : <T>Not granted</T>}
-                  </div>
-                  {app.setup ? (
-                    <Button
-                      aria-expanded={setupOpen}
-                      onClick={() => setOpenSetupAppId(setupOpen ? null : app.id)}
-                      size="xs"
-                      variant="outline"
-                    >
-                      <ChevronDown className={cn(setupOpen && "rotate-180")} />
-                      <T>Setup</T>
-                    </Button>
-                  ) : null}
-                </div>
-                {app.setup && setupOpen ? (
-                  <div className="mt-3 rounded-lg border border-border bg-background p-3">
-                    <p className="text-sm font-medium text-foreground">{app.setup.summary}</p>
-                    <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-muted-foreground">
-                      {app.setup.steps.map((step) => (
-                        <li key={step}>{step}</li>
-                      ))}
-                    </ol>
-                    {app.setup.envVars.length > 0 ? (
-                      <div className="mt-3 space-y-2">
-                        <p className="text-xs font-medium text-foreground">
-                          <T>Required environment</T>
-                        </p>
-                        {app.setup.envVars.map((envVar) => (
-                          <div
-                            className="rounded-md border border-border px-2.5 py-2"
-                            key={envVar.name}
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <code className="text-xs text-foreground">{envVar.name}</code>
-                              {envVar.required ? (
-                                <Badge size="sm" variant="warning">
-                                  <T>required</T>
-                                </Badge>
-                              ) : (
-                                <Badge size="sm" variant="outline">
-                                  <T>optional</T>
-                                </Badge>
-                              )}
-                              {envVar.secret ? (
-                                <Badge size="sm" variant="info">
-                                  <T>secret</T>
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {envVar.description}
-                            </p>
-                          </div>
-                        ))}
-                        <p className="text-xs text-muted-foreground">
-                          <T>
-                            Secret values stay in the host environment and are never shown here.
-                          </T>
-                        </p>
-                      </div>
-                    ) : null}
-                    {app.setup.settingsPath ? (
-                      <p className="mt-3 text-xs text-muted-foreground">
-                        <T>Settings path</T> <code>{app.setup.settingsPath}</code>
-                      </p>
-                    ) : null}
-                    {app.setup.mcpServer ? (
-                      <div className="mt-3 rounded-md border border-border px-2.5 py-2">
-                        <p className="text-xs font-medium text-foreground">
-                          <T>MCP server recipe</T>
-                        </p>
-                        <div className="mt-1 space-y-1 text-xs text-muted-foreground">
-                          <p>
-                            <T>Name</T> <code>{app.setup.mcpServer.name}</code>
-                          </p>
-                          <p>
-                            <T>Transport</T> <code>{app.setup.mcpServer.transport}</code>
-                          </p>
-                          <p className="break-all">
-                            <T>URL</T> <code>{app.setup.mcpServer.url}</code>
-                          </p>
-                          {app.setup.mcpServer.headers.map((header) => (
-                            <p key={header.name}>
-                              <T>Header</T> <code>{header.name}</code> <T>from</T>{" "}
-                              <code>{header.valueFromEnvVar}</code>
-                            </p>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                    <BotConnectedAppQuickConnectForm
-                      app={app}
-                      key={`${app.id}-quick-connect`}
-                      onConfigureApp={props.onConfigureApp}
-                    />
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <BotConnectedAppSetupActions
-                        onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
-                        setup={app.setup}
-                      />
-                      {app.setup.docsUrl ? (
-                        <Button
-                          render={
-                            <a href={app.setup.docsUrl} rel="noreferrer noopener" target="_blank" />
-                          }
-                          size="xs"
-                          variant="outline"
-                        >
-                          <T>Open setup docs</T>
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
-              </article>
-            );
-          })
+          <div className="space-y-4">
+            {renderAppGroup(gt("Granted to this bot"), grantedApps)}
+            {renderAppGroup(gt("Ready to grant"), readyToGrantApps)}
+            {renderAppGroup(gt("Needs host setup"), needsSetupApps)}
+          </div>
         )}
+      </section>
+
+      <section className="rounded-lg border border-border bg-card p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-foreground">
+                <T>Skills &amp; references</T>
+              </h3>
+              <Badge size="sm" variant="outline">
+                {props.bot.skillNames.length}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>
+                Names for reference only. Swarmcode does not load these skills for the bot; put
+                anything it must follow in its role or a playbook.
+              </T>
+            </p>
+          </div>
+          <Button
+            aria-expanded={skillsExpanded}
+            onClick={() => setSkillsExpanded((current) => !current)}
+            size="xs"
+            variant="ghost"
+          >
+            <ChevronDown className={cn(skillsExpanded && "rotate-180")} />
+            {skillsExpanded ? <T>Hide</T> : <T>Show</T>}
+          </Button>
+        </div>
+        {skillsExpanded ? (
+          <div className="mt-3 space-y-3 border-t border-border pt-3">
+            <div className="flex flex-wrap gap-1.5">
+              {props.bot.skillNames.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  <T>No skills assigned.</T>
+                </p>
+              ) : (
+                props.bot.skillNames.map((skill) => (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-background py-1 pl-2.5 pr-1 text-sm text-foreground"
+                    key={skill}
+                  >
+                    {skill}
+                    <Button
+                      aria-label={gt("Remove skill {name}", { name: skill })}
+                      disabled={!props.onRemoveSkill}
+                      onClick={() => void props.onRemoveSkill?.(skill)}
+                      size="icon-micro"
+                      variant="ghost-muted"
+                    >
+                      <X />
+                    </Button>
+                  </span>
+                ))
+              )}
+            </div>
+            <form className="flex gap-2" onSubmit={addSkill}>
+              <Input
+                aria-label={gt("Skill name")}
+                onChange={(event) => setSkillName(event.target.value)}
+                placeholder={gt("code-review")}
+                value={skillName}
+              />
+              <Button
+                disabled={skillName.trim().length === 0 || !props.onAddSkill}
+                size="sm"
+                type="submit"
+                variant="outline"
+              >
+                <Plus />
+                <T>Add skill</T>
+              </Button>
+            </form>
+          </div>
+        ) : null}
       </section>
     </div>
   );

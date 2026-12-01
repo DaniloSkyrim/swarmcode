@@ -83,6 +83,7 @@ export function WaitingForYou(props: {
             >
               <BotCell
                 avatar={request.bot.avatar}
+                bot={request.bot}
                 size={STACK_CELL}
                 ringed
                 surface={palette.cell}
@@ -152,7 +153,7 @@ function WaitingRow(props: { readonly request: WaitingRequest; readonly onOpen: 
         backgroundColor: pressed ? palette.cellPressed : "transparent",
       })}
     >
-      <BotCell avatar={bot.avatar} size={30} surface={palette.cell} />
+      <BotCell avatar={bot.avatar} bot={bot} size={30} surface={palette.cell} />
       <View className="min-w-0 flex-1">
         <Text className="font-t3-medium text-sm" style={{ color: palette.ink }} numberOfLines={2}>
           {item.title}

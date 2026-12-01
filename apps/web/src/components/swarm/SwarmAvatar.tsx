@@ -282,12 +282,13 @@ function SleepingZGlyph(props: { className?: string | undefined }) {
   );
 }
 
-export type SwarmAvatarSize = "sm" | "md" | "lg" | "tile" | "spotlight";
+export type SwarmAvatarSize = "xs" | "sm" | "md" | "lg" | "tile" | "spotlight";
 
 const AVATAR_SIZE_STYLES: Record<
   SwarmAvatarSize,
   { readonly box: string; readonly beeWidth: number; readonly zOffset: string }
 > = {
+  xs: { box: "size-4 rounded-[4px]", beeWidth: 14, zOffset: "top-0.5 left-0.5 size-1.5" },
   sm: { box: "size-5 rounded-md", beeWidth: 18, zOffset: "top-0.5 left-0.5 size-1.5" },
   md: { box: "size-7 rounded-md", beeWidth: 24, zOffset: "top-0.5 left-0.5 size-2" },
   lg: { box: "size-9 rounded-lg", beeWidth: 26, zOffset: "top-1 left-1 size-2" },
@@ -334,41 +335,6 @@ export function SwarmAvatar(props: {
         width={spec.beeWidth}
         className="relative"
       />
-    </span>
-  );
-}
-
-/** Three-bee cluster tile representing all workers in Overview's team selector. */
-export function SwarmAllTile(props: {
-  bees: ReadonlyArray<BeeColors>;
-  className?: string | undefined;
-}) {
-  const first = props.bees[0];
-  const second = props.bees[1] ?? first;
-  const third = props.bees[2] ?? second;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "relative grid size-13 shrink-0 place-items-center overflow-hidden rounded-xl border border-border/70 bg-muted/60 dark:bg-card",
-        props.className,
-      )}
-    >
-      {first ? (
-        <span className="relative h-8 w-10">
-          <BeeSprite bee={first} width={17} className="absolute top-0 left-0.5" />
-          {second ? (
-            <BeeSprite bee={second} width={17} className="absolute top-0 right-0.5" />
-          ) : null}
-          {third ? (
-            <BeeSprite
-              bee={third}
-              width={17}
-              className="absolute bottom-0 left-1/2 -translate-x-1/2"
-            />
-          ) : null}
-        </span>
-      ) : null}
     </span>
   );
 }

@@ -1070,3 +1070,32 @@ it.effect(
       }).pipe(Effect.provide(productionLayer));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
+
+it.effect("persists, preserves, updates, and clears optional bee personality metadata", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const created = yield* bots.create({
+        name: "Radar",
+        bee: { archetype: "scout", wingTint: "violet" },
+      });
+      assert.deepStrictEqual(created.bee, { archetype: "scout", wingTint: "violet" });
+
+      const fetched = yield* bots.get({ id: created.id });
+      assert.deepStrictEqual(fetched?.bee, { archetype: "scout", wingTint: "violet" });
+
+      const renamed = yield* bots.update({ id: created.id, name: "Radar Prime" });
+      assert.deepStrictEqual(renamed.bee, { archetype: "scout", wingTint: "violet" });
+
+      const updated = yield* bots.update({
+        id: created.id,
+        bee: { archetype: "queen", wingTint: "honey" },
+      });
+      assert.deepStrictEqual(updated.bee, { archetype: "queen", wingTint: "honey" });
+
+      const cleared = yield* bots.update({ id: created.id, bee: null });
+      assert.strictEqual(cleared.bee, undefined);
+      assert.strictEqual((yield* bots.get({ id: created.id }))?.bee, undefined);
+    }),
+  ),
+);

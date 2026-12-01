@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { BotBeePersonality } from "./agy.ts";
 import {
   BotHandoffId,
   BotId,
@@ -84,6 +85,7 @@ export const BotRecord = Schema.Struct({
   rolePrompt: Schema.String,
   identityHash: Sha256Hex,
   avatar: BotAvatar,
+  bee: Schema.optional(BotBeePersonality),
   preferredModelSelection: Schema.NullOr(ModelSelection),
   defaultRuntimeMode: Schema.NullOr(RuntimeMode),
   assignedProjectIds: Schema.Array(ProjectId),
@@ -212,6 +214,7 @@ export const BotCreateInput = Schema.Struct({
   description: Schema.optional(Schema.NullOr(Schema.String)),
   rolePrompt: Schema.optional(Schema.String),
   avatar: Schema.optional(BotAvatar),
+  bee: Schema.optional(BotBeePersonality),
   preferredModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optional(Schema.NullOr(RuntimeMode)),
   assignedProjectIds: Schema.optional(Schema.Array(ProjectId)),
@@ -230,6 +233,7 @@ export const BotUpdateInput = Schema.Struct({
   description: Schema.optional(Schema.NullOr(Schema.String)),
   rolePrompt: Schema.optional(Schema.String),
   avatar: Schema.optional(BotAvatar),
+  bee: Schema.optional(Schema.NullOr(BotBeePersonality)),
   preferredModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optional(Schema.NullOr(RuntimeMode)),
   assignedProjectIds: Schema.optional(Schema.Array(ProjectId)),

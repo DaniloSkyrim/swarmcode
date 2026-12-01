@@ -11,6 +11,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RunStatus,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
@@ -168,6 +169,12 @@ const withSwarmHarness = <A, E>(
       threadId: ThreadId,
       type: "thread.model-selection-updated" | "thread.provider-switched",
     ) => Effect.Effect<void>;
+    readonly emitTurnItem: (
+      threadId: ThreadId,
+      item: Record<string, unknown> & { readonly type: OrchestrationV2TurnItem["type"] },
+    ) => Effect.Effect<void>;
+    readonly emitDomainEvent: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+    readonly getThreadShellCalls: () => number;
     readonly awaitDomainSubscription: () => Effect.Effect<void>;
     readonly nextWake: () => Effect.Effect<void>;
     readonly nextLaunch: () => Effect.Effect<void>;
@@ -196,12 +203,15 @@ const withSwarmHarness = <A, E>(
       const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
       const eventsSubscribed = yield* Deferred.make<void>();
       let nextDomainSub = yield* Deferred.make<void>();
+      let threadShellCalls = 0;
 
       const threads = {
-        getThreadShell: (threadId: ThreadId) =>
-          deletedThreads.has(threadId)
+        getThreadShell: (threadId: ThreadId) => {
+          threadShellCalls += 1;
+          return deletedThreads.has(threadId)
             ? Effect.fail(new AgySwarm.AgySwarmError({ reason: `Thread ${threadId} not found` }))
-            : Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+            : Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed"));
+        },
         sendToThread: (input: { readonly threadId: ThreadId; readonly text: string }) =>
           Effect.gen(function* () {
             sent.push({ threadId: input.threadId, text: input.text });
@@ -414,6 +424,33 @@ const withSwarmHarness = <A, E>(
           } as unknown as OrchestrationV2DomainEvent).pipe(Effect.asVoid),
         emitThreadEvent: (threadId, type) =>
           PubSub.publish(events, makeThreadEvent(threadId, type)).pipe(Effect.asVoid),
+        emitTurnItem: (threadId, item) =>
+          PubSub.publish(events, {
+            id: EventId.make(`event:${threadId}:turn-item:${++nextEventSeq}`),
+            type: "turn-item.updated",
+            threadId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: `item:${nextEventSeq}`,
+              threadId,
+              runId: RunId.make(`run:${threadId}`),
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: nextEventSeq,
+              status: "running",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              ...item,
+            },
+          } as unknown as OrchestrationV2DomainEvent).pipe(Effect.asVoid),
+        emitDomainEvent: (event) => PubSub.publish(events, event).pipe(Effect.asVoid),
+        getThreadShellCalls: () => threadShellCalls,
         awaitDomainSubscription: () => Deferred.await(nextDomainSub),
         nextWake: () => Deferred.await(wakeSignal),
         nextLaunch: () => Deferred.await(launchSignal),
@@ -2184,4 +2221,344 @@ it.effect(
         assert.include(joinKilled.message, "removed");
       }),
     ),
+);
+
+it.effect(
+  "populates concise live member.activity from discrete tool turn-item events and dedupes identical labels",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId, emitTurnItem, awaitDomainSubscription }) =>
+      Effect.gen(function* () {
+        const snapshots = yield* Queue.unbounded<AgySwarmSnapshot | null>();
+        const subscribed = awaitDomainSubscription();
+        const watcher = yield* Effect.forkChild(
+          Stream.runForEach(swarm.changes(coordinatorId), (snap) =>
+            Queue.offer(snapshots, snap).pipe(Effect.asVoid),
+          ),
+        );
+        const initial = yield* Queue.take(snapshots);
+        assert.isNull(initial?.members.find((member) => member.name === "worker")?.activity);
+        yield* subscribed;
+
+        const cases: ReadonlyArray<{
+          readonly item: Record<string, unknown> & {
+            readonly type: OrchestrationV2TurnItem["type"];
+          };
+          readonly expected: string;
+        }> = [
+          {
+            item: {
+              type: "file_change",
+              fileName: "apps/web/src/components/swarm/SwarmPanel.tsx",
+            },
+            expected: "Edit SwarmPanel.tsx",
+          },
+          {
+            item: {
+              type: "file_change",
+              fileName: "apps/server/src/agy/swarm/NewFile.ts",
+              changes: [
+                { operation: "create", path: "apps/server/src/agy/swarm/NewFile.ts" },
+                { operation: "update", path: "apps/server/src/agy/swarm/AgySwarm.ts" },
+              ],
+            },
+            expected: "Write NewFile.ts (+1)",
+          },
+          {
+            item: {
+              type: "command_execution",
+              input: "vp test run apps/server/src/agy/swarm/AgySwarm.test.ts\necho done",
+            },
+            expected: "Run vp test run apps/server/src/agy/swarm/AgySwarm.test.ts",
+          },
+          {
+            item: {
+              type: "file_search",
+              pattern: "swarm",
+            },
+            expected: "Search swarm",
+          },
+          {
+            item: {
+              type: "web_search",
+              patterns: ["effect stream debounce"],
+            },
+            expected: "Web search effect stream debounce",
+          },
+          {
+            item: {
+              type: "dynamic_tool",
+              toolName: "read_file",
+              input: { Path: "C:\\repo\\apps\\server\\src\\agy\\swarm\\AgySwarm.ts" },
+            },
+            expected: "Read AgySwarm.ts",
+          },
+          {
+            item: {
+              type: "dynamic_tool",
+              toolName: "Grep",
+              input: { pattern: "liveState", path: "apps/server/src/agy/swarm" },
+            },
+            expected: "Search liveState in swarm",
+          },
+          {
+            item: {
+              type: "dynamic_tool",
+              toolName: "t3_swarm",
+              input: { action: "status" },
+            },
+            expected: "t3_swarm",
+          },
+          {
+            item: {
+              type: "subagent",
+              title: "Audit swarm panel",
+              prompt: "Inspect swarm UI",
+            },
+            expected: "Subagent: Audit swarm panel",
+          },
+          {
+            item: {
+              type: "todo_list",
+              planId: "plan:1",
+              steps: [
+                { id: "1", text: "Read blueprint", status: "completed" },
+                { id: "2", text: "Track live tool activity", status: "running" },
+              ],
+            },
+            expected: "Track live tool activity",
+          },
+          {
+            item: {
+              type: "todo_list",
+              planId: "plan:1",
+              steps: [
+                { id: "1", text: "Read blueprint", status: "completed" },
+                { id: "2", text: "Track live tool activity", status: "completed" },
+              ],
+            },
+            expected: "Tasks 2/2",
+          },
+        ];
+
+        for (const testCase of cases) {
+          yield* emitTurnItem(workerId, testCase.item);
+          yield* TestClock.adjust("300 millis");
+          const next = yield* Queue.take(snapshots);
+          const worker = next?.members.find((member) => member.name === "worker");
+          assert.strictEqual(worker?.state, "working");
+          assert.strictEqual(worker?.activity, testCase.expected);
+        }
+
+        // Repeated updates producing the same label must not broadcast a duplicate snapshot.
+        yield* emitTurnItem(workerId, {
+          type: "todo_list",
+          status: "completed",
+          planId: "plan:1",
+          steps: [
+            { id: "1", text: "Read blueprint", status: "completed" },
+            { id: "2", text: "Track live tool activity", status: "completed" },
+          ],
+        });
+        yield* TestClock.adjust("500 millis");
+        assert.strictEqual(yield* Queue.size(snapshots), 0);
+
+        // Very long command inputs are truncated cleanly so snapshots stay bounded.
+        const longCommand = `vp test run ${"very-long-segment/".repeat(12)}AgySwarm.test.ts`;
+        yield* emitTurnItem(workerId, { type: "command_execution", input: longCommand });
+        yield* TestClock.adjust("300 millis");
+        const truncatedSnap = yield* Queue.take(snapshots);
+        const truncatedActivity = truncatedSnap?.members.find(
+          (member) => member.name === "worker",
+        )?.activity;
+        assert.isNotNull(truncatedActivity);
+        assert.isAtMost(truncatedActivity!.length, 96);
+        assert.isTrue(truncatedActivity!.endsWith("…"));
+
+        // Status text also surfaces the live activity label.
+        const statusText = yield* swarm.status(coordinatorId);
+        assert.include(statusText, truncatedActivity!);
+
+        yield* Fiber.interrupt(watcher);
+      }),
+    ),
+);
+
+it.effect(
+  "ignores streaming assistant and reasoning deltas without triggering spurious snapshot broadcasts",
+  () =>
+    withSwarmHarness(
+      ({
+        swarm,
+        coordinatorId,
+        workerId,
+        emitTurnItem,
+        emitDomainEvent,
+        getThreadShellCalls,
+        awaitDomainSubscription,
+      }) =>
+        Effect.gen(function* () {
+          const snapshots = yield* Queue.unbounded<AgySwarmSnapshot | null>();
+          const subscribed = awaitDomainSubscription();
+          const watcher = yield* Effect.forkChild(
+            Stream.runForEach(swarm.changes(coordinatorId), (snap) =>
+              Queue.offer(snapshots, snap).pipe(Effect.asVoid),
+            ),
+          );
+          yield* Queue.take(snapshots);
+          yield* subscribed;
+
+          yield* emitTurnItem(workerId, {
+            type: "file_change",
+            fileName: "apps/web/src/components/swarm/SwarmPanel.tsx",
+          });
+          yield* TestClock.adjust("300 millis");
+          const afterTool = yield* Queue.take(snapshots);
+          assert.strictEqual(
+            afterTool?.members.find((member) => member.name === "worker")?.activity,
+            "Edit SwarmPanel.tsx",
+          );
+
+          const shellCallsBefore = getThreadShellCalls();
+          for (let i = 0; i < 25; i += 1) {
+            yield* emitTurnItem(workerId, {
+              type: "assistant_message",
+              streaming: true,
+              text: `token chunk ${i}`,
+            });
+            yield* emitTurnItem(workerId, {
+              type: "reasoning",
+              streaming: true,
+              text: `thinking chunk ${i}`,
+            });
+            yield* emitDomainEvent({
+              id: EventId.make(`event:msg:${i}`),
+              type: "message.updated",
+              threadId: workerId,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: { id: `msg:${i}`, role: "assistant", text: `delta ${i}` },
+            } as unknown as OrchestrationV2DomainEvent);
+          }
+
+          yield* TestClock.adjust("1 second");
+          assert.strictEqual(yield* Queue.size(snapshots), 0);
+          assert.strictEqual(getThreadShellCalls(), shellCallsBefore);
+
+          const currentSnap = yield* swarm.snapshot(coordinatorId);
+          assert.strictEqual(
+            currentSnap?.members.find((member) => member.name === "worker")?.activity,
+            "Edit SwarmPanel.tsx",
+          );
+
+          yield* Fiber.interrupt(watcher);
+        }),
+    ),
+);
+
+it.live("clears member.activity when a turn ends, fails, or the member is killed", () =>
+  withSwarmHarness(
+    ({
+      swarm,
+      coordinatorId,
+      workerId,
+      setStatus,
+      emitRunStatus,
+      emitTurnItem,
+      nextWake,
+      awaitDomainSubscription,
+    }) =>
+      Effect.gen(function* () {
+        const snapshots = yield* Queue.unbounded<AgySwarmSnapshot | null>();
+        const subscribed = awaitDomainSubscription();
+        const watcher = yield* Effect.forkChild(
+          Stream.runForEach(swarm.changes(coordinatorId), (snap) =>
+            Queue.offer(snapshots, snap).pipe(Effect.asVoid),
+          ),
+        );
+        const takeMatching = (
+          predicate: (snap: AgySwarmSnapshot) => boolean,
+        ): Effect.Effect<AgySwarmSnapshot> =>
+          Effect.gen(function* () {
+            while (true) {
+              const next = yield* Queue.take(snapshots);
+              if (next !== null && predicate(next)) return next;
+            }
+          });
+
+        yield* Queue.take(snapshots);
+        yield* subscribed;
+
+        // 1. Live activity populates while working, then clears on run completion.
+        yield* emitTurnItem(workerId, { type: "command_execution", input: "vp test" });
+        const workingSnap = yield* takeMatching(
+          (snap) =>
+            snap.members.find((member) => member.name === "worker")?.activity === "Run vp test",
+        );
+        assert.strictEqual(
+          workingSnap.members.find((member) => member.name === "worker")?.state,
+          "working",
+        );
+
+        setStatus(workerId, "completed");
+        yield* emitRunStatus(workerId, "completed");
+        const completedSnap = yield* takeMatching((snap) => {
+          const worker = snap.members.find((member) => member.name === "worker");
+          return (
+            worker?.state === "waiting" && worker.activity === null && worker.metrics?.turns === 1
+          );
+        });
+        assert.isNull(completedSnap.members.find((member) => member.name === "worker")?.activity);
+
+        // Starting a fresh working turn must not resurrect the completed turn's tool label.
+        setStatus(workerId, "running");
+        const freshTurnSnap = yield* swarm.snapshot(coordinatorId);
+        const freshWorker = freshTurnSnap?.members.find((member) => member.name === "worker");
+        assert.strictEqual(freshWorker?.state, "working");
+        assert.isNull(freshWorker?.activity);
+
+        // 2. Failing a run also clears stored live activity.
+        yield* emitTurnItem(workerId, {
+          type: "file_change",
+          fileName: "apps/server/src/agy/swarm/AgySwarm.ts",
+        });
+        yield* takeMatching(
+          (snap) =>
+            snap.members.find((member) => member.name === "worker")?.activity ===
+            "Edit AgySwarm.ts",
+        );
+
+        const failWake = nextWake();
+        setStatus(workerId, "failed");
+        yield* emitRunStatus(workerId, "failed");
+        yield* failWake;
+        const failedSnap = yield* takeMatching((snap) => {
+          const worker = snap.members.find((member) => member.name === "worker");
+          return worker?.state === "stopped" && worker.activity === null;
+        });
+        assert.isNull(failedSnap.members.find((member) => member.name === "worker")?.activity);
+
+        // 3. Killing a member clears live activity and ignores any late turn-item events.
+        setStatus(workerId, "running");
+        yield* emitTurnItem(workerId, { type: "file_search", pattern: "AgySwarm" });
+        yield* takeMatching(
+          (snap) =>
+            snap.members.find((member) => member.name === "worker")?.activity === "Search AgySwarm",
+        );
+
+        yield* swarm.kill(coordinatorId, "worker");
+        const killedSnap = yield* takeMatching((snap) => {
+          const worker = snap.members.find((member) => member.name === "worker");
+          return worker?.state === "killed" && worker.activity === null;
+        });
+        assert.isNull(killedSnap.members.find((member) => member.name === "worker")?.activity);
+
+        yield* emitTurnItem(workerId, { type: "command_execution", input: "late command" });
+        const afterLateSnap = yield* swarm.snapshot(coordinatorId);
+        const afterLateWorker = afterLateSnap?.members.find((member) => member.name === "worker");
+        assert.strictEqual(afterLateWorker?.state, "killed");
+        assert.isNull(afterLateWorker?.activity);
+
+        yield* Fiber.interrupt(watcher);
+      }),
+  ),
 );

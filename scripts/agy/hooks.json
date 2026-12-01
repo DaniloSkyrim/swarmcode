@@ -2,6 +2,7 @@
   "forkFiles": [
     ".github/README.md",
     "apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/t3_bots.xml",
+    "apps/mobile/src/features/swarm-bot/BotCell.test.tsx",
     "apps/mobile/src/features/swarm-bot/BotCell.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotButton.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotEditorRouteScreen.tsx",
@@ -48,12 +49,32 @@
     "apps/web/src/agy/agyOrchestratorEffort.tsx",
     "apps/web/src/agy/useAgyOrchestratorPicker.tsx",
     "apps/web/src/agy/useAgyUiCommands.ts",
+    "apps/web/src/components/CommandPaletteBotItems.test.tsx",
+    "apps/web/src/components/CommandPaletteBotItems.tsx",
+    "apps/web/src/components/bots/BotEditorDialog.test.tsx",
+    "apps/web/src/components/bots/BotEditorSections.tsx",
+    "apps/web/src/components/bots/BotEmptyChatHero.tsx",
+    "apps/web/src/components/bots/BotHiveCard.tsx",
+    "apps/web/src/components/bots/BotHiveHub.test.tsx",
+    "apps/web/src/components/bots/BotHiveHubView.tsx",
+    "apps/web/src/components/bots/BotStarterGallery.tsx",
+    "apps/web/src/components/bots/BotWaitingDeck.tsx",
+    "apps/web/src/components/bots/BotWorkspaceHeader.tsx",
+    "apps/web/src/components/bots/bee/BotBeeArt.tsx",
+    "apps/web/src/components/bots/bee/BotBeeAvatar.test.tsx",
+    "apps/web/src/components/bots/bee/BotBeeAvatar.tsx",
+    "apps/web/src/components/bots/bee/BotBeeComposition.tsx",
+    "apps/web/src/components/bots/bee/BotBeePlayer.tsx",
+    "apps/web/src/components/bots/bee/BotBeeStudioSection.tsx",
+    "apps/web/src/components/bots/bee/prefersReducedMotion.ts",
+    "apps/web/src/components/bots/botHive.logic.ts",
     "apps/web/src/components/swarm/SwarmAddWorkerDialog.tsx",
     "apps/web/src/components/swarm/SwarmEntranceAnimation.browser.test.tsx",
     "apps/web/src/components/swarm/SwarmEntranceAnimation.tsx",
     "apps/web/src/components/swarm/SwarmMemberModelControls.tsx",
     "apps/web/src/components/swarm/SwarmOverview.browser.test.tsx",
     "apps/web/src/components/swarm/SwarmPanel.tsx",
+    "apps/web/src/components/swarm/SwarmTabs.browser.test.tsx",
     "apps/web/src/components/swarm/SwarmcodeBrandMark.browser.test.tsx",
     "apps/web/src/components/swarm/SwarmcodeBrandMark.tsx",
     "apps/web/src/components/swarm/SwarmcodeMascotBee.tsx",
@@ -62,12 +83,17 @@
     "apps/web/src/components/swarm/swarmCommandHighlight.test.ts",
     "apps/web/src/components/swarm/swarmCommandHighlight.ts",
     "apps/web/src/components/swarm/swarmEntranceStore.ts",
+    "apps/web/src/components/swarm/swarmTabs.logic.test.ts",
+    "apps/web/src/components/swarm/swarmTabs.logic.ts",
     "apps/web/src/components/swarm/useSwarmSurface.browser.test.tsx",
     "apps/web/src/components/swarm/useSwarmSurface.ts",
+    "apps/web/src/routes/_chat.bots.index.tsx",
     "apps/web/src/state/agySwarm.ts",
     "packages/client-runtime/src/agyComposerCommands.ts",
     "packages/client-runtime/src/state/agySwarm.ts",
     "packages/contracts/src/agy.ts",
+    "packages/shared/src/beePersonality.test.ts",
+    "packages/shared/src/beePersonality.ts",
     "scripts/agy/apply-brand.ts",
     "scripts/agy/brand/swarmcode-windows.ico",
     "scripts/agy/sync-repair.md",
@@ -300,7 +326,9 @@
       "snippets": [
         "openSwarmSurface(threadRef)",
         "jumpToNextNeedsInputMember(threadRef,",
-        "SwarmcodeBeeIcon"
+        "SwarmcodeBeeIcon",
+        "useCommandPaletteBotItems",
+        "<BotCreateDialogHost />"
       ]
     },
     {
@@ -669,6 +697,33 @@
     {
       "file": "apps/mobile/src/components/ui/ScreenContent.tsx",
       "snippets": ["readonly backgroundColor?: string;"]
+    },
+    {
+      "file": "packages/shared/package.json",
+      "snippets": ["\"./beePersonality\""]
+    },
+    {
+      "file": "packages/contracts/src/bots.ts",
+      "snippets": [
+        "import { BotBeePersonality } from \"./agy.ts\";",
+        "bee: Schema.optional(BotBeePersonality),"
+      ]
+    },
+    {
+      "file": "apps/server/src/bots/BotService.ts",
+      "snippets": ["...(input.bee === undefined ? {} : { bee: input.bee }),"]
+    },
+    {
+      "file": "apps/web/package.json",
+      "snippets": ["\"@remotion/player\":", "\"remotion\":"]
+    },
+    {
+      "file": "apps/web/vite.config.ts",
+      "snippets": ["\"@remotion/player\"", "\"remotion\""]
+    },
+    {
+      "file": "apps/web/src/state/bots.ts",
+      "snippets": ["export const archivedBotsListAtom =", "export function openCreateBotDialog()"]
     }
   ]
 }

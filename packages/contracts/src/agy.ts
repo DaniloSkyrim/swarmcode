@@ -497,3 +497,24 @@ export function parseAgyPromptCommands(
   }
   return commands.length === 0 ? null : { commands, task: rest.trim() };
 }
+
+export const BOT_BEE_ARCHETYPES = [
+  "worker",
+  "scout",
+  "queen",
+  "guard",
+  "alchemist",
+  "pollinator",
+] as const;
+export const BotBeeArchetype = Schema.Literals(BOT_BEE_ARCHETYPES);
+export type BotBeeArchetype = typeof BotBeeArchetype.Type;
+
+export const BOT_BEE_WING_TINTS = ["ice", "honey", "violet", "mint", "rose"] as const;
+export const BotBeeWingTint = Schema.Literals(BOT_BEE_WING_TINTS);
+export type BotBeeWingTint = typeof BotBeeWingTint.Type;
+
+export const BotBeePersonality = Schema.Struct({
+  archetype: BotBeeArchetype,
+  wingTint: Schema.optional(BotBeeWingTint),
+});
+export type BotBeePersonality = typeof BotBeePersonality.Type;

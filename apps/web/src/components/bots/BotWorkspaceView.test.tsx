@@ -32,8 +32,10 @@ import {
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
+  isBotMainThreadEmpty,
   respondToBotInboxItem,
   runBotPlaybookNow,
+  sendBotPromptNow,
 } from "./BotWorkspaceView.logic";
 
 vi.mock(import("gt-react"), async (importOriginal) => {
@@ -350,22 +352,57 @@ const playbook: BotPlaybook = {
 };
 
 describe("BotWorkspaceView chrome", () => {
-  it("renders a minimal header with the manage drawer closed by default", () => {
+  it("renders a rich presence header with the manage drawer closed by default", () => {
     workspaceViewFixture.queriedKinds.length = 0;
     const html = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
 
     expect(html).toContain("Ada");
     expect(html).toContain("@ada");
+    expect(html).toContain('data-bee-art="true"');
+    expect(html).toContain("Scout");
+    expect(html).toContain("sonnet");
+    expect(html).toContain("Full access");
+    expect(html).toContain("Playbooks");
     expect(html).toContain("Manage");
     expect(html).toContain("Bot actions");
     expect(html).toContain('data-chat-embedded="false"');
     expect(html).toContain("chat-view");
-    expect(html.match(/<button/g)).toHaveLength(2);
     expect(html).not.toContain("manage-panel");
     expect(html).not.toContain("Handoff to another bot");
     expect(html).not.toContain("Edit bot details");
     expect(html).not.toContain("Recent updates");
     expect(workspaceViewFixture.queriedKinds).toEqual(["inbox"]);
+  });
+
+  it("shows a role drifted action in the header when IDENTITY.md has drifted", () => {
+    const previousDrift = workspaceViewFixture.bot.identityDrift;
+    workspaceViewFixture.bot.identityDrift = true;
+    try {
+      const html = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+      expect(html).toContain("Role drifted");
+    } finally {
+      workspaceViewFixture.bot.identityDrift = previousDrift;
+    }
+  });
+
+  it("renders the welcome hero with bee presence, capability pills, and starter prompts on an empty main thread", () => {
+    const previousShell = workspaceViewFixture.threadShell;
+    workspaceViewFixture.threadShell = {
+      ...previousShell,
+      itemCount: 0,
+      visibleItemCount: 0,
+      latestRun: null,
+      latestUserMessageAt: null,
+    } as typeof previousShell;
+    try {
+      const html = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+      expect(html).toContain("Welcome to Ada");
+      expect(html).toContain("Try asking");
+      expect(html).toContain("t3code");
+      expect(html).toContain("Explore a codebase area");
+    } finally {
+      workspaceViewFixture.threadShell = previousShell;
+    }
   });
 
   it("leaves the main thread's requests to its composer and lists the other threads' requests", () => {
@@ -742,5 +779,68 @@ describe("BotWorkspaceView playbook run logic", () => {
     ).rejects.toThrow("main thread");
 
     expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("dispatches starter prompts into the bot main thread", async () => {
+    const startTurn = vi.fn(async () => AsyncResult.success({ sequence: 2 }));
+    const messageId = MessageId.make("message:c");
+
+    await sendBotPromptNow({
+      environmentId: EnvironmentId.make("environment:a"),
+      bot,
+      text: "Inspect recent changes",
+      messageId,
+      startTurn,
+      modelSelection: bot.preferredModelSelection,
+    });
+
+    expect(startTurn).toHaveBeenCalledWith({
+      environmentId: EnvironmentId.make("environment:a"),
+      input: {
+        threadId,
+        message: {
+          messageId,
+          role: "user",
+          text: "Inspect recent changes",
+          attachments: [],
+        },
+        modelSelection: bot.preferredModelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        dispatchMode: "queue",
+      },
+    });
+  });
+
+  it("detects empty main threads cleanly from shell counts or loaded detail", () => {
+    expect(
+      isBotMainThreadEmpty({
+        itemCount: 0,
+        visibleItemCount: 0,
+        latestRun: null,
+        latestUserMessageAt: null,
+        runtime: { status: "idle" } as never,
+      }),
+    ).toBe(true);
+    expect(
+      isBotMainThreadEmpty({
+        itemCount: 1,
+        visibleItemCount: 1,
+        latestRun: null,
+        latestUserMessageAt: at,
+        runtime: { status: "idle" } as never,
+      }),
+    ).toBe(false);
+    expect(
+      isBotMainThreadEmpty({
+        itemCount: 0,
+        visibleItemCount: 0,
+        latestRun: null,
+        latestUserMessageAt: null,
+        runtime: { status: "running" } as never,
+      }),
+    ).toBe(false);
+    expect(isBotMainThreadEmpty(null, { messages: [], runs: [] })).toBe(true);
+    expect(isBotMainThreadEmpty(null, { messages: [{}], runs: [] })).toBe(false);
   });
 });

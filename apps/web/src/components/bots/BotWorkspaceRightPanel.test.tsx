@@ -342,12 +342,22 @@ describe("BotWorkspaceRightPanel", () => {
 
   it("renders identity drift and memory editing state", () => {
     const html = panelMarkup("memory");
-    expect(html).toContain("IDENTITY.md was changed outside R3 Code");
+    expect(html).toContain("IDENTITY.md was changed outside Swarmcode");
+    expect(html).not.toContain("R3 Code");
     expect(html).toContain("Use file");
     expect(html).toContain("Restore");
     expect(html).toContain('role="alert"');
     expect(html).toContain("IDENTITY.md");
     expect(html).toContain("Version");
+  });
+
+  it("renders focal Bee avatar, archetype badge, and live status in the manage header", () => {
+    const html = panelMarkup();
+    expect(html).toContain('data-bee-art="true"');
+    expect(html).toContain('data-bee-archetype="scout"');
+    expect(html).toContain("Scout");
+    expect(html).toContain("@ada");
+    expect(html).toContain("Idle");
   });
 
   it("renders browser profile actions and Show Me review steps", () => {
@@ -406,13 +416,51 @@ describe("BotWorkspaceRightPanel", () => {
     expect(html).not.toContain("bot-runtime-mode");
   });
 
-  it("renders connected app grants as off by default", () => {
+  it("renders connected app grants as off by default and organizes ecosystem sections cleanly", () => {
     const html = panelMarkup("ecosystem");
+    expect(html).toContain("Access &amp; Projects");
+    expect(html).toContain("Model &amp; Runtime");
     expect(html).toContain("Connected apps");
+    expect(html).toContain("Ready to grant");
     expect(html).toContain("GitHub");
     expect(html).toContain("Not granted");
     expect(html).toContain("Read-only");
     expect(html).toContain("Setup");
+    expect(html).toContain("Swarmcode does not load these skills");
+    expect(html).not.toContain("R3 Code");
+  });
+
+  it("groups granted apps and surfaces a health warning when a granted app needs setup", () => {
+    const html = renderToStaticMarkup(
+      <BotWorkspaceRightPanel
+        activeTab="ecosystem"
+        bot={{ ...bot, connectedAppIds: ["slack"] }}
+        browserProfiles={[{ id: "default", name: "Default", kind: "persistent" }]}
+        connectedApps={[
+          {
+            ...connectedApp({ id: "slack", name: "Slack", description: "Post updates." }),
+            status: "needs_config",
+          },
+          connectedApp({ id: "github", name: "GitHub", description: "Read repositories." }),
+        ]}
+        environmentId={EnvironmentId.make("environment:a")}
+        handoffs={[]}
+        managedThreads={[]}
+        memoryFiles={[]}
+        onConfigureApp={vi.fn()}
+        onLaunchThread={vi.fn()}
+        onOpenThread={vi.fn()}
+        playbooks={[]}
+        projects={[{ id: projectId, title: "t3code" }]}
+        recording={{ status: "idle" }}
+        schedules={[]}
+      />,
+    );
+
+    expect(html).toContain("Granted to this bot");
+    expect(html).toContain("Ready to grant");
+    expect(html).toContain("1 need setup");
+    expect(html).toContain("One or more granted apps still need host credentials");
   });
 
   it("renders Quick Connect for a connected app and submits clean payloads", async () => {

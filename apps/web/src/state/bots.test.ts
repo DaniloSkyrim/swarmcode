@@ -19,8 +19,8 @@ function config(bots: boolean) {
   return { environment: { capabilities: { bots } } } as unknown as ServerConfig;
 }
 
-function bot(id: string) {
-  return { id: BotId.make(id), name: id } as unknown as BotWithLiveState;
+function bot(id: string, archivedAt: string | null = null) {
+  return { id: BotId.make(id), name: id, archivedAt } as unknown as BotWithLiveState;
 }
 
 type LiveResult = AsyncResult.AsyncResult<BotListResult, unknown>;
@@ -98,5 +98,34 @@ describe("createBotListAtoms", () => {
 
     expect(registry.get(atoms.listAtom).map((entry) => entry.id)).toEqual(["r3-manager"]);
     expect(registry.get(atoms.statusAtom)).toBe("ready");
+  });
+
+  it("retains archived bots alongside active bots when subscribed with includeArchived", () => {
+    const { atoms, registry } = makeHarness({
+      configs: [
+        [MAC, config(true)],
+        [ROG, config(true)],
+      ],
+      live: [
+        [
+          MAC,
+          AsyncResult.success({
+            bots: [bot("hatch"), bot("retired-mac", "2026-04-20T00:00:00.000Z")],
+          }),
+        ],
+        [
+          ROG,
+          AsyncResult.success({
+            bots: [bot("retired-rog", "2026-04-21T00:00:00.000Z")],
+          }),
+        ],
+      ],
+    });
+
+    const archived = registry.get(atoms.listAtom).filter((entry) => entry.archivedAt !== null);
+    expect(archived.map((entry) => [entry.id, entry.environmentId])).toEqual([
+      ["retired-mac", MAC],
+      ["retired-rog", ROG],
+    ]);
   });
 });

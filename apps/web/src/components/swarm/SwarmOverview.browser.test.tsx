@@ -25,8 +25,12 @@ function makeMember(name: string, overrides: Partial<AgySwarmMember> = {}): AgyS
     name,
     threadId: ThreadId.make(`thread-${name}`),
     role: name === "coordinator" ? "coordinator" : "worker",
+    addedBy: "coordinator",
+    instanceId: null,
     workspace: "inherit",
     channels: ["main"],
+    brief: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
     state: "working",
     lastReadSeq: 0,
     lastPostSeq: null,
@@ -80,9 +84,10 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
     kind: "swarm",
     title: "Overview Redesign",
     coordinatorThreadId: ThreadId.make("thread-coordinator"),
+    createdAt: "2026-01-01T00:00:00.000Z",
     head: posts.length,
     doneAt: null,
-    channels: [{ name: "main", archived: false }],
+    channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
     members,
     posts,
     plan: null,
@@ -91,9 +96,35 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
 }
 
 describe("SwarmOverview", () => {
-  it("renders the Antigravity-inspired starting state and interactive team selector before a plan exists", async () => {
+  it("renders the starting hero when no plan and no workers exist yet", async () => {
+    const swarm = makeSnapshot({
+      members: [makeMember("coordinator", { state: "working", lastPostSeq: 1 })],
+      plan: null,
+    });
+
+    await using screen = await render(
+      <div className="flex h-[760px] w-[460px] flex-col bg-background text-foreground">
+        <SwarmOverview
+          swarm={swarm}
+          threadRef={threadRef}
+          onOpenMember={vi.fn()}
+          onFilterBoardByMember={vi.fn()}
+        />
+      </div>,
+    );
+
+    await expect.element(screen.getByTestId("swarm-overview-starting-hero")).toBeVisible();
+    await expect.element(screen.getByText("Your swarm is starting")).toBeVisible();
+    await expect.element(screen.getByText("One goal")).toBeVisible();
+    await expect.element(screen.getByText("Many workers")).toBeVisible();
+    await expect.element(screen.getByText("One board")).toBeVisible();
+    await expect.element(screen.getByText("Waiting for the first update")).toBeVisible();
+  });
+
+  it("surfaces live running tasks, progress summary, and interactive team pills when workers exist before a plan", async () => {
     const onOpenMember = vi.fn();
     const onFilterBoardByMember = vi.fn();
+    const onNavigateToMember = vi.fn();
     const swarm = makeSnapshot();
 
     await using screen = await render(
@@ -103,15 +134,24 @@ describe("SwarmOverview", () => {
           threadRef={threadRef}
           onOpenMember={onOpenMember}
           onFilterBoardByMember={onFilterBoardByMember}
+          onNavigateToMember={onNavigateToMember}
         />
       </div>,
     );
 
-    await expect.element(screen.getByText("Your swarm is starting")).toBeVisible();
-    await expect.element(screen.getByText("One goal")).toBeVisible();
-    await expect.element(screen.getByText("Many workers")).toBeVisible();
-    await expect.element(screen.getByText("One board")).toBeVisible();
-    await expect.element(screen.getByText("Waiting for the first update")).toBeVisible();
+    await expect
+      .element(screen.getByTestId("swarm-overview-starting-hero"))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("swarm-overview-goal")).toBeVisible();
+    await expect.element(screen.getByText("Overview Redesign")).toBeVisible();
+
+    const runningSection = screen.getByTestId("swarm-overview-running");
+    await expect.element(runningSection).toBeVisible();
+    await expect.element(runningSection.getByText("Auditing layout tokens")).toBeVisible();
+    await expect.element(runningSection.getByText("Waiting for confirmation")).toBeVisible();
+
+    const progressSection = screen.getByTestId("swarm-overview-progress");
+    await expect.element(progressSection.getByText("1 of 7 tasks done")).toBeVisible();
 
     const coordinatorCard = screen.getByTestId("swarm-overview-coordinator");
     await expect.element(coordinatorCard).toBeVisible();
@@ -131,16 +171,11 @@ describe("SwarmOverview", () => {
     expect(moreTile).not.toBeNull();
     expect(moreTile?.textContent).toContain("+2");
 
-    // Clicking a worker tile selects it, keeps the Coordinator card unchanged, and reveals actions.
+    // Clicking a worker pill selects it and reveals its detail card.
     const alphaTile = strip.element().querySelector<HTMLButtonElement>('[data-team-tile="alpha"]')!;
     await userEvent.click(alphaTile);
     expect(alphaTile.getAttribute("aria-pressed")).toBe("true");
     expect(allTile?.getAttribute("aria-pressed")).toBe("false");
-    await expect
-      .element(
-        coordinatorCard.getByText("Spinning up specialists to map every surface before building."),
-      )
-      .toBeVisible();
 
     const detail = screen.getByTestId("swarm-overview-worker-detail");
     await expect.element(detail).toBeVisible();
@@ -152,6 +187,9 @@ describe("SwarmOverview", () => {
 
     await userEvent.click(detail.getByRole("button", { name: "View on board" }));
     expect(onFilterBoardByMember).toHaveBeenCalledWith("alpha");
+
+    await userEvent.click(detail.getByRole("button", { name: "Inspect" }));
+    expect(onNavigateToMember).toHaveBeenCalledWith("alpha");
 
     // Expand +2 to see gamma and zeta, then collapse back with Less.
     await userEvent.click(moreTile!);
@@ -167,11 +205,11 @@ describe("SwarmOverview", () => {
       .not.toBeInTheDocument();
   });
 
-  it("renders plan progress, milestones, and filters threads and rounds by selected worker", async () => {
+  it("renders collapsible threads with live Now footers, 3-gate milestones, rounds, and worker filtering", async () => {
     const plan: AgySwarmPlan = {
       goal: {
         title: "Ship Swarm Overview",
-        line: "Unify starting hero, team roster, and execution plan.",
+        line: "Unify live tasks, threads, and review gates.",
       },
       mode: "teamwork",
       integrityMode: "development",
@@ -199,10 +237,12 @@ describe("SwarmOverview", () => {
       threads: [
         { id: "t-ui", title: "UI Polish", goal: "Match Antigravity layout", tasks: ["alpha"] },
         { id: "t-qa", title: "Verification", goal: "Cover regressions", tasks: ["beta"] },
+        { id: "t-done", title: "Contracts", goal: "Verify wire schemas", tasks: ["gamma"] },
       ],
       tasks: {
         alpha: "Build starting hero and team strip",
         beta: "Write Chromium component tests",
+        gamma: "Audit schema types",
       },
     };
     const swarm = makeSnapshot({ plan });
@@ -218,16 +258,30 @@ describe("SwarmOverview", () => {
       </div>,
     );
 
-    await expect
-      .element(screen.getByTestId("swarm-overview-starting-hero"))
-      .not.toBeInTheDocument();
     await expect.element(screen.getByText("Ship Swarm Overview")).toBeVisible();
     await expect.element(screen.getByText("Design tokens & sprites")).toBeVisible();
     await expect.element(screen.getByText("UI Polish")).toBeVisible();
     await expect.element(screen.getByText("Verification")).toBeVisible();
+    await expect.element(screen.getByText("Contracts")).toBeVisible();
     await expect.element(screen.getByText("Tightened tile alignment.")).toBeVisible();
     await expect.element(screen.getByText("Browser assertions green.")).toBeVisible();
 
+    // With 3 threads, cards start collapsed and surface live "Now" activity footers.
+    const uiCard = screen
+      .getByTestId("swarm-overview-threads")
+      .element()
+      .querySelector('[data-thread-card="t-ui"]')!;
+    expect(uiCard.textContent).toContain("Now");
+    expect(uiCard.textContent).toContain("Auditing layout tokens");
+    expect(uiCard.textContent).not.toContain("Build starting hero and team strip");
+
+    // Clicking the thread header expands its tasks.
+    const uiHeader = uiCard.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    await userEvent.click(uiHeader);
+    expect(uiHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(uiCard.textContent).toContain("Build starting hero and team strip");
+
+    // Filtering by alpha narrows threads and rounds.
     const strip = screen.getByTestId("swarm-overview-team-strip");
     await userEvent.click(
       strip.element().querySelector<HTMLButtonElement>('[data-team-tile="alpha"]')!,

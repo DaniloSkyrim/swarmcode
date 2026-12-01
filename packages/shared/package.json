@@ -714,6 +714,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./beePersonality": {
+      "types": "./src/beePersonality.ts",
+      "import": "./src/beePersonality.ts"
     }
   },
   "scripts": {

@@ -8,20 +8,25 @@ import type { AgySwarmPost, AgySwarmSnapshot, ScopedThreadRef } from "@t3tools/c
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
+  ArrowDownIcon,
   ArrowDownToLineIcon,
   ArrowRightIcon,
   ChevronUpIcon,
+  CopyIcon,
+  CornerUpRightIcon,
   HashIcon,
   InfoIcon,
   ListFilterIcon,
+  QuoteIcon,
+  ReplyIcon,
   SearchIcon,
   SendHorizontalIcon,
   TriangleAlertIcon,
   UserIcon,
   XIcon,
 } from "lucide-react";
-import { T, useGT, useMessages, Var } from "gt-react";
-import { type KeyboardEvent, memo, useRef, useState } from "react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { type KeyboardEvent, memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
@@ -56,13 +61,23 @@ import {
   memberBee,
   mergePosts,
   NO_POST_FILTER,
-  postBody,
   postCue,
+  QUEEN_BEE,
   visibleChannels,
   type BeeColors,
   type BeeCue,
   type PostFilter,
 } from "./swarmBoard.logic";
+import {
+  channelSummaries,
+  composerWakeTargets,
+  extractSeqRefs,
+  matchesBoardQuickFilter,
+  parsePostSignal,
+  sortedQuickMentionMembers,
+  type BoardQuickFilter,
+  type PostSignalTag,
+} from "./swarmTabs.logic";
 
 const CLAMP_CHARS = 360;
 const CLAMP_LINES = 6;
@@ -70,38 +85,268 @@ const MAINTAIN_SCROLL_AT_END = { animated: false, on: { dataChange: true } } as 
 // Menu radio values cannot be null.
 const ANY = "";
 
+const SIGNAL_BADGE: Record<
+  PostSignalTag,
+  {
+    readonly variant: "success" | "error" | "info" | "warning" | "secondary";
+    readonly label: string;
+  }
+> = {
+  done: { variant: "success", label: msg("Done", { $context: "swarm post status badge" }) },
+  blocked: { variant: "error", label: msg("Blocked", { $context: "swarm post status badge" }) },
+  error: { variant: "error", label: msg("Error", { $context: "swarm post status badge" }) },
+  wip: { variant: "info", label: msg("WIP", { $context: "swarm post status badge" }) },
+  review: { variant: "warning", label: msg("Review", { $context: "swarm post status badge" }) },
+  decision: {
+    variant: "secondary",
+    label: msg("Decision", { $context: "swarm post status badge" }),
+  },
+  stall: { variant: "warning", label: msg("Stall", { $context: "swarm post status badge" }) },
+};
+
+const QUICK_FILTER_LABELS: Record<BoardQuickFilter, string> = {
+  all: msg("All", { $context: "swarm board quick filter" }),
+  signals: msg("Signals", { $context: "swarm board quick filter for tagged status updates" }),
+  mentions: msg("Mentions", { $context: "swarm board quick filter for posts with mentions" }),
+};
+
 function PostMeta(props: { post: AgySwarmPost; timestampFormat: TimestampFormat }) {
   return (
-    <span className="ms-auto shrink-0 ps-2 font-mono text-xs tabular-nums text-muted-foreground/80">
+    <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/80">
       #{props.post.seq} · {formatShortTimestamp(props.post.createdAt, props.timestampFormat)}
     </span>
   );
 }
 
-function PostNotice(props: { post: AgySwarmPost; timestampFormat: TimestampFormat }) {
+function MentionPills(props: {
+  mentions: ReadonlyArray<string>;
+  onMentionMember: (name: string) => void;
+  onMentionChannel: (channel: string) => void;
+  canNavigateMember: boolean;
+}) {
   const gt = useGT();
+  if (props.mentions.length === 0) return null;
+  return (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-1">
+      {props.mentions.map((token) => {
+        if (token === "all") {
+          return (
+            <span
+              key={token}
+              className="rounded-sm bg-muted/70 px-1 py-0.5 font-mono text-2xs text-muted-foreground"
+            >
+              @all
+            </span>
+          );
+        }
+        if (token.startsWith("#")) {
+          const channelName = token.slice(1);
+          return (
+            <Tooltip key={token}>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={() => props.onMentionChannel(channelName)}
+                    className="cursor-pointer rounded-sm bg-muted/70 px-1 py-0.5 font-mono text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
+              >
+                @{token}
+              </TooltipTrigger>
+              <TooltipPopup>{gt("Filter to #{channel}", { channel: channelName })}</TooltipPopup>
+            </Tooltip>
+          );
+        }
+        return (
+          <Tooltip key={token}>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => props.onMentionMember(token)}
+                  className="cursor-pointer rounded-sm bg-muted/70 px-1 py-0.5 font-mono text-2xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                />
+              }
+            >
+              @{token}
+            </TooltipTrigger>
+            <TooltipPopup>
+              {props.canNavigateMember
+                ? gt("Inspect @{member}", { member: token })
+                : gt("Filter by @{member}", { member: token })}
+            </TooltipPopup>
+          </Tooltip>
+        );
+      })}
+    </span>
+  );
+}
+
+function SeqCitationStrip(props: {
+  refs: ReadonlyArray<number>;
+  onJumpToSeq: (seq: number) => void;
+}) {
+  const gt = useGT();
+  if (props.refs.length === 0) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      {props.refs.map((seq) => (
+        <Tooltip key={seq}>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={() => props.onJumpToSeq(seq)}
+                className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm border border-border/70 bg-muted/40 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+          >
+            <CornerUpRightIcon aria-hidden className="size-2.5" />
+            <span>#{seq}</span>
+          </TooltipTrigger>
+          <TooltipPopup>{gt("Jump to post #{seq}", { seq })}</TooltipPopup>
+        </Tooltip>
+      ))}
+    </div>
+  );
+}
+
+function PostHoverActions(props: {
+  post: AgySwarmPost;
+  canPost: boolean;
+  onReply: (post: AgySwarmPost) => void;
+  onCite: (seq: number) => void;
+  onCopy: (post: AgySwarmPost) => void;
+}) {
+  const gt = useGT();
+  const canReply =
+    props.canPost &&
+    props.post.from !== "user" &&
+    props.post.kind !== "system" &&
+    props.post.kind !== "stall";
+  return (
+    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+      {canReply ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost-muted"
+                size="icon-micro"
+                aria-label={gt("Reply to @{member}", { member: props.post.from })}
+                onClick={() => props.onReply(props.post)}
+              />
+            }
+          >
+            <ReplyIcon />
+          </TooltipTrigger>
+          <TooltipPopup>{gt("Reply to @{member}", { member: props.post.from })}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+      {props.canPost ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost-muted"
+                size="icon-micro"
+                aria-label={gt("Cite #{seq}", { seq: props.post.seq })}
+                onClick={() => props.onCite(props.post.seq)}
+              />
+            }
+          >
+            <QuoteIcon />
+          </TooltipTrigger>
+          <TooltipPopup>{gt("Cite #{seq}", { seq: props.post.seq })}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost-muted"
+              size="icon-micro"
+              aria-label={gt("Copy post #{seq}", { seq: props.post.seq })}
+              onClick={() => props.onCopy(props.post)}
+            />
+          }
+        >
+          <CopyIcon />
+        </TooltipTrigger>
+        <TooltipPopup>{gt("Copy message")}</TooltipPopup>
+      </Tooltip>
+    </div>
+  );
+}
+
+function PostNotice(props: {
+  post: AgySwarmPost;
+  highlighted: boolean;
+  canPost: boolean;
+  maxSeq: number;
+  timestampFormat: TimestampFormat;
+  canNavigateMember: boolean;
+  onMentionMember: (name: string) => void;
+  onMentionChannel: (channel: string) => void;
+  onJumpToSeq: (seq: number) => void;
+  onCite: (seq: number) => void;
+  onCopy: (post: AgySwarmPost) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
   const stall = props.post.kind === "stall";
   const Icon = stall ? TriangleAlertIcon : InfoIcon;
+  const parsed = parsePostSignal(props.post);
+  const refs = extractSeqRefs(props.post.text, {
+    excludeSeq: props.post.seq,
+    maxSeq: props.maxSeq,
+  });
+
   return (
-    <div className="flex items-start gap-3 px-4 py-2 text-xs text-muted-foreground">
-      <span className="flex size-6 shrink-0 items-center justify-center">
+    <div
+      className={cn(
+        "group flex items-start gap-2.5 px-4 py-2 text-xs text-muted-foreground transition-colors",
+        stall && "border-y border-warning/20 bg-warning/8",
+        props.highlighted && "bg-info/10 ring-1 ring-inset ring-info/35",
+      )}
+    >
+      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center">
         <Icon
           role="img"
           aria-label={stall ? gt("Stall alert") : gt("Notice")}
           className={cn("size-3.5", stall && "text-warning-foreground")}
         />
       </span>
-      <p className="min-w-0 flex-1 self-center whitespace-pre-wrap wrap-anywhere leading-5">
-        {props.post.mentions.length > 0 ? (
-          <span className="text-muted-foreground/80">
-            {props.post.mentions.map((token) => `@${token}`).join(" ")}{" "}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 leading-5">
+          {stall ? (
+            <Badge variant="warning" size="sm">
+              {resolve(SIGNAL_BADGE.stall.label)}
+            </Badge>
+          ) : null}
+          <MentionPills
+            mentions={props.post.mentions}
+            onMentionMember={props.onMentionMember}
+            onMentionChannel={props.onMentionChannel}
+            canNavigateMember={props.canNavigateMember}
+          />
+          <span className="min-w-0 whitespace-pre-wrap wrap-anywhere text-foreground/85">
+            {parsed.body}
           </span>
-        ) : null}
-        <span className="text-foreground/80">{postBody(props.post)}</span>
-      </p>
-      <span className="self-center">
+        </div>
+        <SeqCitationStrip refs={refs} onJumpToSeq={props.onJumpToSeq} />
+      </div>
+      <div className="flex shrink-0 items-center gap-1 self-start pt-0.5">
+        <PostHoverActions
+          post={props.post}
+          canPost={props.canPost}
+          onReply={() => {}}
+          onCite={props.onCite}
+          onCopy={props.onCopy}
+        />
         <PostMeta post={props.post} timestampFormat={props.timestampFormat} />
-      </span>
+      </div>
     </div>
   );
 }
@@ -112,16 +357,34 @@ function PostRowView(props: {
   cue: BeeCue | undefined;
   unreadDivider: boolean;
   expanded: boolean;
+  highlighted: boolean;
+  canPost: boolean;
+  maxSeq: number;
+  canNavigateMember: boolean;
   onToggleExpanded: (seq: number) => void;
+  onFilterMember: (name: string) => void;
+  onMentionMember: (name: string) => void;
+  onMentionChannel: (channel: string) => void;
+  onJumpToSeq: (seq: number) => void;
+  onReply: (post: AgySwarmPost) => void;
+  onCite: (seq: number) => void;
+  onCopy: (post: AgySwarmPost) => void;
   timestampFormat: TimestampFormat;
   threadRef: ScopedThreadRef;
 }) {
+  const gt = useGT();
+  const resolve = useMessages();
   const { post } = props;
-  const body = postBody(post);
+  const parsed = parsePostSignal(post);
+  const body = parsed.body;
+  const signalMeta = parsed.tag ? SIGNAL_BADGE[parsed.tag] : null;
+  const refs = extractSeqRefs(post.text, { excludeSeq: post.seq, maxSeq: props.maxSeq });
   const long = body.length > CLAMP_CHARS || body.split("\n").length > CLAMP_LINES;
   const clamped = long && !props.expanded;
+  const isUser = post.from === "user";
+
   return (
-    <div data-seq={post.seq}>
+    <div data-seq={post.seq} data-highlighted={props.highlighted ? "true" : undefined}>
       {props.unreadDivider ? (
         <div className="flex items-center gap-2 px-4 pt-2 text-xs font-medium text-info-foreground">
           <T>New</T>
@@ -129,45 +392,107 @@ function PostRowView(props: {
         </div>
       ) : null}
       {post.kind === "system" || post.kind === "stall" ? (
-        <PostNotice post={post} timestampFormat={props.timestampFormat} />
+        <PostNotice
+          post={post}
+          highlighted={props.highlighted}
+          canPost={props.canPost}
+          maxSeq={props.maxSeq}
+          timestampFormat={props.timestampFormat}
+          canNavigateMember={props.canNavigateMember}
+          onMentionMember={props.onMentionMember}
+          onMentionChannel={props.onMentionChannel}
+          onJumpToSeq={props.onJumpToSeq}
+          onCite={props.onCite}
+          onCopy={props.onCopy}
+        />
       ) : (
-        <div className="flex gap-3 px-4 py-2.5">
-          {post.from === "user" ? (
+        <div
+          className={cn(
+            "group flex gap-2.5 border-b border-border/35 px-4 py-2.5 transition-colors hover:bg-muted/25",
+            isUser && "border-s-2 border-s-primary/50 bg-primary/[0.03]",
+            props.highlighted && "bg-info/10 ring-1 ring-inset ring-info/35",
+          )}
+        >
+          {isUser ? (
             <span
               aria-hidden
-              className="-mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-secondary-foreground"
+              className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-secondary-foreground"
             >
               <UserIcon className="size-3.5" />
             </span>
           ) : (
-            <SwarmAvatar bee={props.bee} cue={props.cue} className="-mt-0.5" />
+            <SwarmAvatar bee={props.bee} cue={props.cue} className="mt-0.5" />
           )}
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex min-h-6 min-w-0 items-center gap-1.5 text-sm">
-              <span className="shrink-0 font-semibold text-foreground">
-                {post.from === "user" ? <T>You</T> : `@${post.from}`}
-              </span>
-              {post.kind === "brief" ? (
-                <Badge variant="outline" size="sm" className="shrink-0">
-                  <T>Brief</T>
-                </Badge>
-              ) : null}
-              {post.mentions.length > 0 ? (
-                <>
-                  <ArrowRightIcon
-                    aria-hidden
-                    className="size-3 shrink-0 text-muted-foreground/70"
-                  />
-                  <span className="min-w-0 truncate text-muted-foreground">
-                    {post.mentions.map((token) => `@${token}`).join(" ")}
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-h-5 min-w-0 items-center gap-1.5 text-sm">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                {isUser ? (
+                  <span className="shrink-0 font-semibold text-foreground">
+                    <T>You</T>
                   </span>
-                </>
-              ) : null}
-              {post.channel === MAIN_CHANNEL ||
-              post.mentions.includes(`#${post.channel}`) ? null : (
-                <span className="shrink-0 text-xs text-muted-foreground">#{post.channel}</span>
-              )}
-              <PostMeta post={post} timestampFormat={props.timestampFormat} />
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          onClick={() => props.onFilterMember(post.from)}
+                          className="shrink-0 cursor-pointer rounded-xs font-semibold text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                    >
+                      @{post.from}
+                    </TooltipTrigger>
+                    <TooltipPopup>
+                      {gt("Filter board by @{member}", { member: post.from })}
+                    </TooltipPopup>
+                  </Tooltip>
+                )}
+                {post.kind === "brief" ? (
+                  <Badge variant="outline" size="sm">
+                    <T>Brief</T>
+                  </Badge>
+                ) : null}
+                {signalMeta ? (
+                  <Badge variant={signalMeta.variant} size="sm">
+                    {resolve(signalMeta.label)}
+                  </Badge>
+                ) : null}
+                {post.mentions.length > 0 ? (
+                  <>
+                    <ArrowRightIcon
+                      aria-hidden
+                      className="size-3 shrink-0 text-muted-foreground/65"
+                    />
+                    <MentionPills
+                      mentions={post.mentions}
+                      onMentionMember={props.onMentionMember}
+                      onMentionChannel={props.onMentionChannel}
+                      canNavigateMember={props.canNavigateMember}
+                    />
+                  </>
+                ) : null}
+                {post.channel === MAIN_CHANNEL ||
+                post.mentions.includes(`#${post.channel}`) ? null : (
+                  <button
+                    type="button"
+                    onClick={() => props.onMentionChannel(post.channel)}
+                    className="shrink-0 cursor-pointer rounded-xs font-mono text-2xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    #{post.channel}
+                  </button>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <PostHoverActions
+                  post={post}
+                  canPost={props.canPost}
+                  onReply={props.onReply}
+                  onCite={props.onCite}
+                  onCopy={props.onCopy}
+                />
+                <PostMeta post={post} timestampFormat={props.timestampFormat} />
+              </div>
             </div>
             {body ? (
               <div className={cn(clamped && "max-h-32 overflow-hidden mask-b-from-70%")}>
@@ -181,6 +506,7 @@ function PostRowView(props: {
                 />
               </div>
             ) : null}
+            <SeqCitationStrip refs={refs} onJumpToSeq={props.onJumpToSeq} />
             {long ? (
               <Button
                 variant="ghost-muted"
@@ -209,6 +535,10 @@ const PostRow = memo(
     previous.cue?.key === next.cue?.key &&
     previous.unreadDivider === next.unreadDivider &&
     previous.expanded === next.expanded &&
+    previous.highlighted === next.highlighted &&
+    previous.canPost === next.canPost &&
+    previous.maxSeq === next.maxSeq &&
+    previous.canNavigateMember === next.canNavigateMember &&
     previous.timestampFormat === next.timestampFormat &&
     previous.threadRef === next.threadRef,
 );
@@ -316,17 +646,24 @@ function BoardComposer(props: {
   swarm: AgySwarmSnapshot;
   threadRef: ScopedThreadRef;
   defaultChannel: string;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  channelOverride: { readonly swarmId: string; readonly channel: string } | null;
+  onChannelOverrideChange: (
+    next: { readonly swarmId: string; readonly channel: string } | null,
+  ) => void;
+  focusSignal: number;
   onPosted: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [draft, setDraft] = useState("");
-  const [channelOverride, setChannelOverride] = useState<{
-    swarmId: string;
-    channel: string;
-  } | null>(null);
   const [sending, setSending] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer textarea when a post row Reply or Cite action runs
+  useEffect(() => {
+    if (props.focusSignal > 0) textareaRef.current?.focus();
+  }, [props.focusSignal]);
 
   const postToBoard = useOrchestrationCommand(agySwarmEnvironment.post, {
     label: "post to swarm board",
@@ -334,24 +671,24 @@ function BoardComposer(props: {
 
   const channels = visibleChannels(props.swarm);
   const activeChannel =
-    channelOverride?.swarmId === props.swarm.id && channels.includes(channelOverride.channel)
-      ? channelOverride.channel
+    props.channelOverride?.swarmId === props.swarm.id &&
+    channels.includes(props.channelOverride.channel)
+      ? props.channelOverride.channel
       : channels.includes(props.defaultChannel)
         ? props.defaultChannel
         : MAIN_CHANNEL;
 
   const insertMention = (token: string) => {
     const prefix = `@${token} `;
-    setDraft((current) => {
-      if (current.includes(`@${token}`)) return current;
-      const trimmed = current.trimStart();
-      return trimmed.length === 0 ? prefix : `${prefix}${trimmed}`;
-    });
+    if (!props.draft.includes(`@${token}`)) {
+      const trimmed = props.draft.trimStart();
+      props.onDraftChange(trimmed.length === 0 ? prefix : `${prefix}${trimmed}`);
+    }
     textareaRef.current?.focus();
   };
 
   const handleSubmit = async () => {
-    const trimmed = draft.trim();
+    const trimmed = props.draft.trim();
     if (!trimmed || sending) return;
     setSending(true);
     const result = await postToBoard({
@@ -372,7 +709,7 @@ function BoardComposer(props: {
       });
       return;
     }
-    setDraft("");
+    props.onDraftChange("");
     props.onPosted();
     if (result.value.note) {
       toastManager.add({
@@ -389,11 +726,20 @@ function BoardComposer(props: {
     void handleSubmit();
   };
 
-  const quickMentions = ["coordinator", "all"];
+  const quickWorkers = sortedQuickMentionMembers(props.swarm.members).slice(0, 6);
+  const wakePreview =
+    props.draft.trim().length > 0 ? composerWakeTargets(props.swarm.members, props.draft) : null;
+  const previewNames = wakePreview
+    ? wakePreview.targets
+        .slice(0, 4)
+        .map((member) => `@${member.name}`)
+        .join(", ")
+    : "";
+  const extraWakeCount = wakePreview ? Math.max(0, wakePreview.targets.length - 4) : 0;
 
   return (
-    <div className="shrink-0 border-t border-border/60 px-3 pt-2.5 pb-3.5">
-      <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">
+    <div className="shrink-0 border-t border-border/60 bg-background px-3 pt-2 pb-3">
+      <div className="mb-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
         {channels.length > 1 ? (
           <Menu>
             <MenuTrigger
@@ -406,7 +752,10 @@ function BoardComposer(props: {
               <MenuRadioGroup
                 value={activeChannel}
                 onValueChange={(next) =>
-                  setChannelOverride({ swarmId: props.swarm.id, channel: String(next) })
+                  props.onChannelOverrideChange({
+                    swarmId: props.swarm.id,
+                    channel: String(next),
+                  })
                 }
               >
                 <MenuGroupLabel>
@@ -424,18 +773,38 @@ function BoardComposer(props: {
             </MenuPopup>
           </Menu>
         ) : null}
-        {quickMentions.map((token) => (
-          <Button
-            key={token}
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={sending}
-            onClick={() => insertMention(token)}
-          >
-            @{token}
-          </Button>
-        ))}
+        <button
+          type="button"
+          disabled={sending}
+          onClick={() => insertMention("coordinator")}
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-card/60 px-2 text-xs text-foreground/90 transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span aria-hidden className={cn("size-1.5 rounded-full", QUEEN_BEE.bgDot)} />
+          <span>@coordinator</span>
+        </button>
+        <button
+          type="button"
+          disabled={sending}
+          onClick={() => insertMention("all")}
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md border border-border/70 bg-card/60 px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          @all
+        </button>
+        {quickWorkers.map((worker) => {
+          const bee = memberBee(props.swarm.members, worker.name);
+          return (
+            <button
+              key={worker.name}
+              type="button"
+              disabled={sending}
+              onClick={() => insertMention(worker.name)}
+              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/60 bg-card/40 px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <span aria-hidden className={cn("size-1.5 rounded-full", bee.bgDot)} />
+              <span>@{worker.name}</span>
+            </button>
+          );
+        })}
       </div>
       <div className="flex items-end gap-1.5">
         <div className="min-w-0 flex-1">
@@ -443,11 +812,11 @@ function BoardComposer(props: {
             ref={textareaRef}
             size="sm"
             rows={1}
-            value={draft}
+            value={props.draft}
             disabled={sending}
             placeholder={gt("Message the board… (@coordinator, @all)")}
             aria-label={gt("Message the board")}
-            onChange={(event) => setDraft(event.currentTarget.value)}
+            onChange={(event) => props.onDraftChange(event.currentTarget.value)}
             onKeyDown={onKeyDown}
           />
         </div>
@@ -459,7 +828,7 @@ function BoardComposer(props: {
                 variant="default"
                 size="icon-sm"
                 aria-label={gt("Send board message")}
-                disabled={sending || draft.trim().length === 0}
+                disabled={sending || props.draft.trim().length === 0}
                 onClick={() => void handleSubmit()}
               />
             }
@@ -469,6 +838,32 @@ function BoardComposer(props: {
           <TooltipPopup>{gt("Send (Enter)")}</TooltipPopup>
         </Tooltip>
       </div>
+      {wakePreview !== null ? (
+        <div
+          className="mt-1.5 flex items-center gap-1.5 px-0.5 text-2xs text-muted-foreground"
+          data-testid="swarm-board-wake-preview"
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              wakePreview.targets.length > 0 ? "bg-success" : "bg-muted-foreground/45",
+            )}
+          />
+          <span className="min-w-0 truncate">
+            {wakePreview.wakesAll
+              ? gt(
+                  "Wakes: all {count, plural, one {{count} live member} other {{count} live members}}",
+                  { count: wakePreview.targets.length },
+                )
+              : wakePreview.targets.length > 0
+                ? extraWakeCount > 0
+                  ? gt("Wakes: {names} +{extra}", { names: previewNames, extra: extraWakeCount })
+                  : gt("Wakes: {names}", { names: previewNames })
+                : gt("Silent note (add @name to wake a member)")}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -480,12 +875,25 @@ export function SwarmBoard(props: {
   onFilterChange: (filter: PostFilter) => void;
   follow: boolean;
   onFollowChange: (follow: boolean) => void;
+  focusedSeq?: number | null;
+  focusedChannel?: string | null;
+  onNavigateToMember?: (name: string) => void;
+  onClearFocus?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const listRef = useRef<LegendListRef | null>(null);
+  const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  const [quickFilter, setQuickFilter] = useState<BoardQuickFilter>("all");
+  const [localHighlightSeq, setLocalHighlightSeq] = useState<number | null>(null);
+  const [unfollowHead, setUnfollowHead] = useState<number | null>(null);
+  const [composerDraft, setComposerDraft] = useState("");
+  const [composerChannelOverride, setComposerChannelOverride] = useState<{
+    readonly swarmId: string;
+    readonly channel: string;
+  } | null>(null);
   // Only posts that land while the board is open animate their sender's bee.
   const [openedSeq] = useState(props.swarm.head);
   const [history, setHistory] = useState<{
@@ -503,6 +911,10 @@ export function SwarmBoard(props: {
   });
 
   const { filter, onFilterChange } = props;
+  const effectiveChannel = filter.channel ?? props.focusedChannel ?? null;
+  const effectiveFilter: PostFilter =
+    effectiveChannel === filter.channel ? filter : { ...filter, channel: effectiveChannel };
+
   const olderPosts = history.swarmId === props.swarm.id ? history.posts : [];
   const historyHasMore = history.swarmId === props.swarm.id ? history.hasMore : true;
   const loadingOlder = history.swarmId === props.swarm.id && history.loading;
@@ -512,18 +924,154 @@ export function SwarmBoard(props: {
   const remainingCount = Math.max(0, totalPostCount - allPosts.length);
   const canLoadEarlier = historyHasMore && earliestSeq > 1 && remainingCount > 0;
 
-  const posts = filterPosts(props.swarm, filter, allPosts);
+  const baseFilteredPosts = filterPosts(props.swarm, effectiveFilter, allPosts);
+  const signalCount = baseFilteredPosts.filter((post) =>
+    matchesBoardQuickFilter(post, "signals"),
+  ).length;
+  const mentionCount = baseFilteredPosts.filter((post) =>
+    matchesBoardQuickFilter(post, "mentions"),
+  ).length;
+  const posts =
+    quickFilter === "all"
+      ? baseFilteredPosts
+      : baseFilteredPosts.filter((post) => matchesBoardQuickFilter(post, quickFilter));
+
+  const channels = channelSummaries(props.swarm, props.threadRef.threadId, allPosts);
+  const showChannelRibbon = channels.length > 1 || (channels[0]?.topic.length ?? 0) > 0;
+  const activeChannelSummary =
+    effectiveChannel !== null
+      ? (channels.find((entry) => entry.name === effectiveChannel) ?? null)
+      : channels.length === 1
+        ? (channels[0] ?? null)
+        : null;
+
   const unreadSeq = firstUnreadSeq(props.swarm, props.threadRef.threadId, posts);
-  const scoped = filter.member !== null || filter.channel !== null;
+  const highlightedSeq = localHighlightSeq ?? props.focusedSeq ?? null;
+  const focusedPostIndex =
+    highlightedSeq === null ? -1 : posts.findIndex((post) => post.seq === highlightedSeq);
+  const focusedHiddenByFilter =
+    highlightedSeq !== null &&
+    focusedPostIndex === -1 &&
+    allPosts.some((post) => post.seq === highlightedSeq);
+
+  const scrollToFocused = useEffectEvent((index: number) => {
+    const list = listRef.current;
+    if (!list) return;
+    void list.scrollToIndex({
+      index,
+      animated: true,
+      viewPosition: 0.35,
+    });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized LegendList to the externally focused post sequence
+  useEffect(() => {
+    if (highlightedSeq === null || focusedPostIndex < 0) return;
+    scrollToFocused(focusedPostIndex);
+  }, [highlightedSeq, focusedPostIndex]);
+
   const toggleExpanded = (seq: number) =>
     setExpanded((current) => {
       const next = new Set(current);
       if (!next.delete(seq)) next.add(seq);
       return next;
     });
+
   const setFollow = (follow: boolean) => {
     props.onFollowChange(follow);
-    if (follow) void listRef.current?.scrollToEnd({ animated: false });
+    if (follow) {
+      setUnfollowHead(null);
+      void listRef.current?.scrollToEnd({ animated: false });
+    } else {
+      setUnfollowHead(props.swarm.head);
+    }
+  };
+
+  const handleClearHighlight = () => {
+    setLocalHighlightSeq(null);
+    props.onClearFocus?.();
+  };
+
+  const handleJumpToSeq = (seq: number) => {
+    props.onFollowChange(false);
+    setUnfollowHead(props.swarm.head);
+    setLocalHighlightSeq(seq);
+    const indexInCurrent = posts.findIndex((post) => post.seq === seq);
+    if (indexInCurrent >= 0) {
+      listRef.current?.scrollToIndex({
+        index: indexInCurrent,
+        animated: true,
+        viewPosition: 0.35,
+      });
+      return;
+    }
+    const targetPost = allPosts.find((post) => post.seq === seq);
+    if (targetPost) {
+      setQuickFilter("all");
+      onFilterChange({ ...NO_POST_FILTER, channel: null, query: "" });
+      props.onClearFocus?.();
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: gt("Post #{seq} is earlier in history", { seq }),
+      description: gt("Load earlier posts to jump to it."),
+    });
+  };
+
+  const handleFilterMember = (memberName: string) => {
+    const nextMember = filter.member === memberName ? null : memberName;
+    onFilterChange({ ...filter, member: nextMember });
+  };
+
+  const handleMentionMember = (memberName: string) => {
+    if (props.onNavigateToMember) {
+      props.onNavigateToMember(memberName);
+      return;
+    }
+    handleFilterMember(memberName);
+  };
+
+  const handleSelectChannel = (channelName: string | null) => {
+    if (props.focusedChannel) props.onClearFocus?.();
+    onFilterChange({ ...filter, channel: channelName });
+  };
+
+  const handleReply = (post: AgySwarmPost) => {
+    const prefix = `@${post.from} `;
+    if (!composerDraft.includes(`@${post.from}`)) {
+      const trimmed = composerDraft.trimStart();
+      setComposerDraft(trimmed.length === 0 ? prefix : `${prefix}${trimmed}`);
+    }
+    setComposerChannelOverride({ swarmId: props.swarm.id, channel: post.channel });
+    setComposerFocusSignal((count) => count + 1);
+  };
+
+  const handleCite = (seq: number) => {
+    const token = `#${seq}`;
+    if (!composerDraft.includes(token)) {
+      const suffix = composerDraft.length === 0 || composerDraft.endsWith(" ") ? "" : " ";
+      setComposerDraft(`${composerDraft}${suffix}${token} `);
+    }
+    setComposerFocusSignal((count) => count + 1);
+  };
+
+  const handleCopy = (post: AgySwarmPost) => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(post.text).then(
+      () => {
+        toastManager.add({
+          type: "success",
+          title: gt("Copied post #{seq}", { seq: post.seq }),
+        });
+      },
+      () => {
+        toastManager.add({
+          type: "error",
+          title: gt("Couldn't copy post"),
+        });
+      },
+    );
   };
 
   const handleLoadEarlier = async () => {
@@ -567,69 +1115,211 @@ export function SwarmBoard(props: {
     );
   };
 
+  const newPostsSinceUnfollow =
+    !props.follow && unfollowHead !== null ? Math.max(0, props.swarm.head - unfollowHead) : 0;
+  const hasScopeChips =
+    filter.member !== null ||
+    effectiveChannel !== null ||
+    highlightedSeq !== null ||
+    quickFilter !== "all";
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 px-4 pt-3 pb-2">
-        <InputGroup className="min-w-0 flex-1">
-          <InputGroupAddon>
-            <SearchIcon aria-hidden />
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            value={filter.query}
-            placeholder={gt("Search")}
-            aria-label={gt("Search posts")}
-            onChange={(event) => onFilterChange({ ...filter, query: event.currentTarget.value })}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || !event.currentTarget.value) return;
-              event.stopPropagation();
-              onFilterChange({ ...filter, query: "" });
-            }}
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-4 pt-3 pb-2">
+        <div className="flex items-center gap-1">
+          <InputGroup className="min-w-0 flex-1">
+            <InputGroupAddon>
+              <SearchIcon aria-hidden />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              value={filter.query}
+              placeholder={gt("Search board")}
+              aria-label={gt("Search posts")}
+              onChange={(event) => onFilterChange({ ...filter, query: event.currentTarget.value })}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !event.currentTarget.value) return;
+                event.stopPropagation();
+                onFilterChange({ ...filter, query: "" });
+              }}
+            />
+          </InputGroup>
+          <BoardFilterMenu
+            swarm={props.swarm}
+            filter={effectiveFilter}
+            onFilterChange={onFilterChange}
           />
-        </InputGroup>
-        <BoardFilterMenu swarm={props.swarm} filter={filter} onFilterChange={onFilterChange} />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Toggle
-                size="sm"
-                pressed={props.follow}
-                onPressedChange={setFollow}
-                aria-label={gt("Follow new posts")}
-              />
-            }
-          >
-            <ArrowDownToLineIcon />
-          </TooltipTrigger>
-          <TooltipPopup>
-            {props.follow ? gt("Following new posts") : gt("Follow new posts")}
-          </TooltipPopup>
-        </Tooltip>
-      </div>
-      {scoped ? (
-        <div className="flex shrink-0 items-center gap-1.5 px-4 pb-2 text-xs text-muted-foreground">
-          <span className="min-w-0 truncate">
-            {filter.member !== null && filter.channel !== null
-              ? gt("From or to @{member} in #{channel}", {
-                  member: filter.member,
-                  channel: filter.channel,
-                })
-              : filter.member !== null
-                ? gt("From or to @{member}", { member: filter.member })
-                : gt("In #{channel}", { channel: filter.channel })}
-          </span>
-          <Button
-            variant="ghost-muted"
-            size="icon-xs"
-            aria-label={gt("Clear filters")}
-            onClick={() => onFilterChange({ ...NO_POST_FILTER, query: filter.query })}
-          >
-            <XIcon />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Toggle
+                  size="sm"
+                  pressed={props.follow}
+                  onPressedChange={setFollow}
+                  aria-label={gt("Follow new posts")}
+                />
+              }
+            >
+              <ArrowDownToLineIcon />
+            </TooltipTrigger>
+            <TooltipPopup>
+              {props.follow ? gt("Following new posts") : gt("Follow new posts")}
+            </TooltipPopup>
+          </Tooltip>
         </div>
-      ) : null}
+
+        {showChannelRibbon ? (
+          <div className="flex flex-col gap-1">
+            {channels.length > 1 ? (
+              <div
+                className="flex items-center gap-1 overflow-x-auto pb-0.5"
+                data-testid="swarm-board-channels"
+              >
+                <button
+                  type="button"
+                  aria-pressed={effectiveChannel === null}
+                  onClick={() => handleSelectChannel(null)}
+                  className={cn(
+                    "inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    effectiveChannel === null
+                      ? "bg-accent text-foreground"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  )}
+                >
+                  <T>All</T>
+                </button>
+                {channels.map((channel) => {
+                  const active = effectiveChannel === channel.name;
+                  const pill = (
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleSelectChannel(active ? null : channel.name)}
+                      className={cn(
+                        "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        active
+                          ? "bg-accent font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      )}
+                    >
+                      <span>#{channel.name}</span>
+                      {channel.unreadCount > 0 ? (
+                        <span className="rounded-full bg-info/15 px-1 text-2xs tabular-nums text-info-foreground">
+                          {channel.unreadCount}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                  if (!channel.topic) {
+                    return <span key={channel.name}>{pill}</span>;
+                  }
+                  return (
+                    <Tooltip key={channel.name}>
+                      <TooltipTrigger render={pill} />
+                      <TooltipPopup>{channel.topic}</TooltipPopup>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            ) : null}
+            {activeChannelSummary?.topic ? (
+              <p className="truncate text-2xs text-muted-foreground/85">
+                <span className="font-mono text-foreground/75">#{activeChannelSummary.name}</span>
+                {" · "}
+                {activeChannelSummary.topic}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-1">
+          {(["all", "signals", "mentions"] as const).map((kind) => {
+            const active = quickFilter === kind;
+            const count = kind === "signals" ? signalCount : kind === "mentions" ? mentionCount : 0;
+            return (
+              <button
+                key={kind}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setQuickFilter(kind)}
+                className={cn(
+                  "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  active
+                    ? "border-border bg-accent font-medium text-foreground"
+                    : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                )}
+              >
+                <span>{m(QUICK_FILTER_LABELS[kind])}</span>
+                {count > 0 ? (
+                  <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                    {count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+          {filter.member !== null ? (
+            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-border/70 bg-muted/40 ps-2 pe-1 text-xs text-foreground">
+              <span className="truncate font-mono">@{filter.member}</span>
+              <button
+                type="button"
+                aria-label={gt("Clear member filter")}
+                onClick={() => onFilterChange({ ...filter, member: null })}
+                className="grid size-4 cursor-pointer place-items-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <XIcon className="size-3" />
+              </button>
+            </span>
+          ) : null}
+          {highlightedSeq !== null ? (
+            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-info/35 bg-info/10 ps-2 pe-1 font-mono text-xs text-info-foreground">
+              <span>#{highlightedSeq}</span>
+              <button
+                type="button"
+                aria-label={gt("Clear focused post")}
+                onClick={handleClearHighlight}
+                className="grid size-4 cursor-pointer place-items-center rounded-xs hover:bg-info/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <XIcon className="size-3" />
+              </button>
+            </span>
+          ) : null}
+          {hasScopeChips && (filter.member !== null || effectiveChannel !== null) ? (
+            <Button
+              variant="ghost-muted"
+              size="micro"
+              className="ms-auto"
+              onClick={() => {
+                setQuickFilter("all");
+                handleClearHighlight();
+                onFilterChange({ ...NO_POST_FILTER, query: filter.query });
+              }}
+            >
+              <T>Reset</T>
+            </Button>
+          ) : null}
+        </div>
+        {focusedHiddenByFilter && highlightedSeq !== null ? (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-info/30 bg-info/8 px-2.5 py-1 text-xs text-info-foreground">
+            <span className="min-w-0 truncate">
+              {gt("Post #{seq} is hidden by current filters.", { seq: highlightedSeq })}
+            </span>
+            <Button
+              variant="ghost"
+              size="micro"
+              onClick={() => {
+                setQuickFilter("all");
+                onFilterChange(NO_POST_FILTER);
+              }}
+            >
+              <T>Show</T>
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
       {canLoadEarlier ? (
-        <div className="flex shrink-0 justify-center px-4 pb-1">
+        <div className="flex shrink-0 justify-center px-4 pt-1.5 pb-1">
           <Button
             type="button"
             variant="ghost-muted"
@@ -648,6 +1338,7 @@ export function SwarmBoard(props: {
           </Button>
         </div>
       ) : null}
+
       {posts.length === 0 ? (
         <Empty size="compact">
           <EmptyHeader>
@@ -665,10 +1356,10 @@ export function SwarmBoard(props: {
         </Empty>
       ) : (
         <LegendList<AgySwarmPost>
-          key={`${filter.member ?? ""}|${filter.channel ?? ""}`}
+          key={`${filter.member ?? ""}|${effectiveChannel ?? ""}|${quickFilter}`}
           ref={listRef}
           data={posts}
-          extraData={{ unreadSeq, expanded, timestampFormat }}
+          extraData={{ unreadSeq, expanded, highlightedSeq, timestampFormat, canPost }}
           keyExtractor={(post) => String(post.seq)}
           renderItem={({ item }) => (
             <PostRow
@@ -677,24 +1368,60 @@ export function SwarmBoard(props: {
               cue={postCue(item, openedSeq)}
               unreadDivider={item.seq === unreadSeq}
               expanded={expanded.has(item.seq)}
+              highlighted={item.seq === highlightedSeq}
+              canPost={canPost}
+              maxSeq={props.swarm.head}
+              canNavigateMember={props.onNavigateToMember !== undefined}
               onToggleExpanded={toggleExpanded}
+              onFilterMember={handleFilterMember}
+              onMentionMember={handleMentionMember}
+              onMentionChannel={(channelName) => handleSelectChannel(channelName)}
+              onJumpToSeq={handleJumpToSeq}
+              onReply={handleReply}
+              onCite={handleCite}
+              onCopy={handleCopy}
               timestampFormat={timestampFormat}
               threadRef={props.threadRef}
             />
           )}
-          estimatedItemSize={72}
+          estimatedItemSize={76}
           drawDistance={480}
-          initialScrollAtEnd
-          maintainScrollAtEnd={props.follow ? MAINTAIN_SCROLL_AT_END : false}
+          initialScrollAtEnd={highlightedSeq === null}
+          maintainScrollAtEnd={
+            props.follow && highlightedSeq === null ? MAINTAIN_SCROLL_AT_END : false
+          }
           maintainScrollAtEndThreshold={0.1}
           className="min-h-0 flex-1 overscroll-contain pb-2"
         />
       )}
+
+      {newPostsSinceUnfollow > 0 ? (
+        <div className="pointer-events-none flex shrink-0 justify-center px-4 pb-2">
+          <button
+            type="button"
+            onClick={() => setFollow(true)}
+            className="pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-info/35 bg-popover px-3 text-xs font-medium text-info-foreground shadow-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <ArrowDownIcon aria-hidden className="size-3" />
+            <span>
+              {gt("{count, plural, one {{count} new post} other {{count} new posts}}", {
+                count: newPostsSinceUnfollow,
+              })}
+            </span>
+          </button>
+        </div>
+      ) : null}
+
       {canPost ? (
         <BoardComposer
           swarm={props.swarm}
           threadRef={props.threadRef}
-          defaultChannel={filter.channel ?? MAIN_CHANNEL}
+          defaultChannel={effectiveChannel ?? MAIN_CHANNEL}
+          draft={composerDraft}
+          onDraftChange={setComposerDraft}
+          channelOverride={composerChannelOverride}
+          onChannelOverrideChange={setComposerChannelOverride}
+          focusSignal={composerFocusSignal}
           onPosted={() => setFollow(true)}
         />
       ) : null}

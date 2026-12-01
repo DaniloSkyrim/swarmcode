@@ -22,6 +22,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -113,10 +117,10 @@ type PlaybookStartTurn = (value: {
   };
 }) => Promise<AtomCommandResult<unknown, unknown>>;
 
-export async function runBotPlaybookNow(input: {
+export async function sendBotPromptNow(input: {
   readonly environmentId: EnvironmentId;
   readonly bot: BotSummary;
-  readonly playbook: BotPlaybook;
+  readonly text: string;
   readonly messageId: MessageId;
   readonly startTurn: PlaybookStartTurn;
   readonly threadRuntimeMode?: RuntimeMode | null | undefined;
@@ -136,7 +140,7 @@ export async function runBotPlaybookNow(input: {
         message: {
           messageId: input.messageId,
           role: "user",
-          text: input.playbook.content,
+          text: input.text,
           attachments: [],
         },
         ...(modelSelection === undefined ? {} : { modelSelection }),
@@ -148,6 +152,55 @@ export async function runBotPlaybookNow(input: {
       },
     }),
   );
+}
+
+export async function runBotPlaybookNow(input: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: BotSummary;
+  readonly playbook: BotPlaybook;
+  readonly messageId: MessageId;
+  readonly startTurn: PlaybookStartTurn;
+  readonly threadRuntimeMode?: RuntimeMode | null | undefined;
+  readonly threadInteractionMode?: ProviderInteractionMode | null | undefined;
+  /** The bot's own model, else the default model for bots, else the thread's current one. */
+  readonly modelSelection: ModelSelection | null;
+}): Promise<void> {
+  await sendBotPromptNow({
+    environmentId: input.environmentId,
+    bot: input.bot,
+    text: input.playbook.content,
+    messageId: input.messageId,
+    startTurn: input.startTurn,
+    threadRuntimeMode: input.threadRuntimeMode,
+    threadInteractionMode: input.threadInteractionMode,
+    modelSelection: input.modelSelection,
+  });
+}
+
+export function isBotMainThreadEmpty(
+  shell: Pick<
+    EnvironmentThreadShell,
+    "itemCount" | "visibleItemCount" | "latestRun" | "latestUserMessageAt" | "runtime"
+  > | null,
+  detail?: {
+    readonly messages: readonly unknown[];
+    readonly runs: readonly unknown[];
+  } | null,
+): boolean {
+  if (shell !== null) {
+    if (typeof shell.itemCount !== "number") return false;
+    return (
+      shell.itemCount === 0 &&
+      (shell.visibleItemCount ?? 0) === 0 &&
+      shell.latestRun === null &&
+      shell.latestUserMessageAt === null &&
+      !threadRuntimeIsActive(shell.runtime)
+    );
+  }
+  if (detail !== null && detail !== undefined) {
+    return detail.messages.length === 0 && detail.runs.length === 0;
+  }
+  return false;
 }
 
 export function botScheduleUpsertInput(input: {

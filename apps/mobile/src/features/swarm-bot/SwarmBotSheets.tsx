@@ -232,7 +232,7 @@ export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBot
                 label={`@${other.handle}`}
                 selected={other.id === toBotId}
                 onPress={() => setToBotId(other.id)}
-                leading={<BotCell avatar={other.avatar} size={18} />}
+                leading={<BotCell avatar={other.avatar} bot={other} size={18} />}
               />
             ))}
           </View>

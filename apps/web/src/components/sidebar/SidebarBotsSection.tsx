@@ -2,30 +2,51 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { BotWithLiveState } from "@t3tools/contracts";
+import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon, PlusIcon } from "lucide-react";
+import { HexagonIcon, ListTreeIcon, MessageSquareIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { usePrimarySettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
+import { providerInstanceEntriesFor } from "~/providerInstances";
 import {
+  botsDefaultModelSelectionAtom,
   botsListAtom,
   type EnvironmentBot,
   useBotsSupported,
   usePrimaryBotsSupported,
 } from "~/state/bots";
-import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironment,
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
+import { BotBeeAvatar } from "../bots/bee/BotBeeAvatar";
+import {
+  describeBotModelSelection,
+  resolveBotInheritedModelSelection,
+} from "../bots/BotModelPicker.logic";
 import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
 import { withEffectiveBotActivity } from "../bots/botActivity";
+import {
+  botHiveArchetypeLabel,
+  botHiveStatusBadgeVariant,
+  botHiveStatusLine,
+} from "../bots/botHive.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarGroup } from "../ui/sidebar";
+import { SidebarGroup, useSidebar } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SidebarBotEditor } from "./SidebarBotEditor";
 import {
@@ -103,11 +124,11 @@ export function sidebarBotDetailKind(
 function BotAvatarWithStatus({ bot, size }: { bot: BotWithLiveState; size: "sm" | "md" }) {
   return (
     <span className="relative inline-flex shrink-0">
-      <BotAvatarBadge avatar={bot.avatar} size={size} />
+      <BotAvatarBadge avatar={bot.avatar} bot={bot} activity={bot.activity} size={size} />
       <BotStatusDot
         status={bot.activity}
         decorative
-        className="absolute -right-0.5 -bottom-0.5 size-2.5 ring-2 ring-sidebar"
+        className="absolute -right-0.5 -bottom-0.5 size-2.5 ring-2 ring-inset ring-sidebar"
       />
     </span>
   );
@@ -120,6 +141,84 @@ function useBotMachineLabel(bot: EnvironmentBot): string | null {
   return bot.environmentId === primary ? null : (environment?.label ?? null);
 }
 
+function SidebarBotPreviewBody({
+  bot,
+  machine,
+  onOpen,
+}: {
+  readonly bot: EnvironmentBot;
+  readonly machine: string | null;
+  readonly onOpen: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const providersByEnvironment = useEnvironmentProviders();
+  const { environments } = useEnvironments();
+  const primarySettings = usePrimarySettings();
+  const botsDefault = useAtomValue(botsDefaultModelSelectionAtom(bot.environmentId));
+  const providers = providersByEnvironment.get(bot.environmentId) ?? [];
+  const environmentDefault =
+    environments.find((candidate) => candidate.environmentId === bot.environmentId)?.serverConfig
+      ?.settings.defaultModelSelection ?? null;
+  const effectiveSelection =
+    bot.preferredModelSelection ??
+    resolveBotInheritedModelSelection({ botsDefault, environmentDefault, providers });
+  const modelLabel =
+    effectiveSelection === null
+      ? null
+      : describeBotModelSelection(
+          effectiveSelection,
+          providerInstanceEntriesFor(providers, primarySettings, null),
+        );
+  const personality = resolveBotBeePersonality(bot);
+  const archetypeLabel = botHiveArchetypeLabel(personality.archetype, m);
+  const statusLine = botHiveStatusLine(bot, m);
+  const statusVariant = botHiveStatusBadgeVariant(bot);
+
+  return (
+    <div className="space-y-2.5 p-3" data-testid="sidebar-bot-preview-card">
+      <div className="flex items-start gap-2.5">
+        <BotBeeAvatar bot={bot} activity={bot.activity} tier="card" size={44} playOnMount />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-sm font-semibold text-foreground">{bot.name}</span>
+            <Badge size="sm" variant={statusVariant}>
+              {m(botActivityLabel(bot.activity))}
+            </Badge>
+          </div>
+          <p className="truncate font-mono text-xs text-muted-foreground">@{bot.handle}</p>
+          {bot.title ? (
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">{bot.title}</p>
+          ) : null}
+        </div>
+      </div>
+
+      <p className="text-xs text-foreground/85">{statusLine}</p>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge size="sm" variant="outline">
+          {archetypeLabel}
+        </Badge>
+        <Badge size="sm" variant="secondary">
+          {modelLabel ?? gt("Default model")}
+        </Badge>
+        {machine !== null ? (
+          <Badge size="sm" variant="outline">
+            {machine}
+          </Badge>
+        ) : null}
+      </div>
+
+      <div className="flex items-center justify-end border-t border-border/70 pt-2">
+        <Button size="xs" variant="outline" onClick={onOpen}>
+          <MessageSquareIcon aria-hidden />
+          <T>Open chat</T>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function SidebarBotRow({
   bot,
   selected,
@@ -130,6 +229,7 @@ function SidebarBotRow({
   readonly onSelect: () => void;
 }) {
   const m = useMessages();
+  const [previewOpen, setPreviewOpen] = useState(false);
   const machine = useBotMachineLabel(bot);
   const detailKind = sidebarBotDetailKind(bot);
   const role =
@@ -141,29 +241,52 @@ function SidebarBotRow({
   const detail = machine === null ? role : `${role} · ${machine}`;
   const pendingCount = pendingBotRequestCount(bot);
   return (
-    <button
-      type="button"
-      aria-current={selected ? "page" : undefined}
-      data-testid="sidebar-bot-row"
-      onClick={onSelect}
-      className={cn(
-        "flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) py-1.5 text-left text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
-      )}
-    >
-      <BotAvatarWithStatus bot={bot} size="sm" />
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
-          {pendingCount > 0 ? (
-            <Badge size="sm" variant={bot.pendingApprovalsCount > 0 ? "warning" : "info"}>
-              {pendingCount}
-            </Badge>
-          ) : null}
+    <PreviewCard open={previewOpen} onOpenChange={setPreviewOpen}>
+      <PreviewCardTrigger
+        delay={400}
+        closeDelay={120}
+        render={
+          <button
+            type="button"
+            aria-current={selected ? "page" : undefined}
+            data-testid="sidebar-bot-row"
+            onClick={() => {
+              setPreviewOpen(false);
+              onSelect();
+            }}
+            className={cn(
+              "flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) py-1.5 text-left text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              selected ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
+            )}
+          />
+        }
+      >
+        <BotAvatarWithStatus bot={bot} size="sm" />
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
+            {pendingCount > 0 ? (
+              <Badge size="sm" variant={bot.pendingApprovalsCount > 0 ? "warning" : "info"}>
+                {pendingCount}
+              </Badge>
+            ) : null}
+          </span>
+          <span className="block truncate text-xs text-sidebar-muted-foreground">{detail}</span>
         </span>
-        <span className="block truncate text-xs text-sidebar-muted-foreground">{detail}</span>
-      </span>
-    </button>
+      </PreviewCardTrigger>
+      {previewOpen ? (
+        <PreviewCardPopup side="right" align="start" className="w-72 max-w-[calc(100vw-2rem)]">
+          <SidebarBotPreviewBody
+            bot={bot}
+            machine={machine}
+            onOpen={() => {
+              setPreviewOpen(false);
+              onSelect();
+            }}
+          />
+        </PreviewCardPopup>
+      ) : null}
+    </PreviewCard>
   );
 }
 
@@ -178,6 +301,7 @@ function SidebarBotAvatarButton({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [previewOpen, setPreviewOpen] = useState(false);
   const machine = useBotMachineLabel(bot);
   const status = gt("{name} · {status}", {
     name: bot.name,
@@ -185,27 +309,44 @@ function SidebarBotAvatarButton({
   });
   const label = machine === null ? status : `${status} · ${machine}`;
   return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          aria-current={selected ? "page" : undefined}
-          aria-label={label}
-          data-testid="sidebar-bot-avatar"
-          onClick={onSelect}
-          className={cn(
-            "relative inline-flex size-7 shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-            selected
-              ? "ring-2 ring-primary ring-inset"
-              : "hover:ring-2 hover:ring-sidebar-foreground/25 hover:ring-inset",
-          )}
-        />
-      }
-      label={label}
-      side="bottom"
-    >
-      <BotAvatarWithStatus bot={bot} size="md" />
-    </SharedTooltipTrigger>
+    <PreviewCard open={previewOpen} onOpenChange={setPreviewOpen}>
+      <PreviewCardTrigger
+        delay={350}
+        closeDelay={120}
+        render={
+          <button
+            type="button"
+            aria-current={selected ? "page" : undefined}
+            aria-label={label}
+            data-testid="sidebar-bot-avatar"
+            onClick={() => {
+              setPreviewOpen(false);
+              onSelect();
+            }}
+            className={cn(
+              "relative inline-flex size-7 shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              selected
+                ? "ring-2 ring-primary ring-inset"
+                : "hover:ring-2 hover:ring-sidebar-foreground/25 hover:ring-inset",
+            )}
+          />
+        }
+      >
+        <BotAvatarWithStatus bot={bot} size="md" />
+      </PreviewCardTrigger>
+      {previewOpen ? (
+        <PreviewCardPopup side="right" align="start" className="w-72 max-w-[calc(100vw-2rem)]">
+          <SidebarBotPreviewBody
+            bot={bot}
+            machine={machine}
+            onOpen={() => {
+              setPreviewOpen(false);
+              onSelect();
+            }}
+          />
+        </PreviewCardPopup>
+      ) : null}
+    </PreviewCard>
   );
 }
 
@@ -239,6 +380,14 @@ function SidebarBotsSectionBody({
   readonly onToggleBotMode: () => void;
 }) {
   const gt = useGT();
+  const router = useRouter();
+  const { setOpenMobile } = useSidebar();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const isHiveSelected = pathname === "/bots" || pathname === "/bots/";
+  const openHive = useStableCallback(() => {
+    setOpenMobile(false);
+    void router.navigate({ to: "/bots" });
+  });
   const [expanded, setExpanded] = useLocalStorage(
     "r3code:sidebar-bots-expanded",
     false,
@@ -261,7 +410,12 @@ function SidebarBotsSectionBody({
           data-testid="sidebar-bots-toggle"
           accessory={
             visibleBots.length > 0 ? (
-              <span className="font-normal tabular-nums group-hover/bots-header:invisible group-has-[:focus-visible]/bots-header:invisible pointer-coarse:invisible">
+              <span
+                className={cn(
+                  "font-normal tabular-nums group-hover/bots-header:invisible group-has-[:focus-visible]/bots-header:invisible pointer-coarse:invisible",
+                  isHiveSelected && "invisible",
+                )}
+              >
                 {visibleBots.length}
               </span>
             ) : undefined
@@ -277,7 +431,28 @@ function SidebarBotsSectionBody({
           ) : null}
         </CollapsibleSectionHeader>
         {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-        <span className="absolute inset-y-0 right-6 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/bots-header:opacity-100 pointer-coarse:opacity-100">
+        <span
+          className={cn(
+            "absolute inset-y-0 right-6 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/bots-header:opacity-100 pointer-coarse:opacity-100",
+            isHiveSelected && "opacity-100",
+          )}
+        >
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant={isHiveSelected ? "secondary" : "ghost-muted"}
+                aria-label={gt("Open Bots Hive")}
+                aria-current={isHiveSelected ? "page" : undefined}
+                data-testid="sidebar-bots-hive-button"
+                onClick={openHive}
+              />
+            }
+            label={gt("Open Bots Hive")}
+            side="bottom"
+          >
+            <HexagonIcon aria-hidden />
+          </SharedTooltipTrigger>
           <SharedTooltipTrigger
             render={
               <Toggle
@@ -311,17 +486,55 @@ function SidebarBotsSectionBody({
           ) : null}
         </span>
       </div>
-      {treeShown ? null : visibleBots.length === 0 && canCreate ? (
-        <button
-          type="button"
-          onClick={() => setEditorOpen(true)}
-          className="mx-0.5 flex h-8 w-[calc(100%-0.25rem)] cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <PlusIcon aria-hidden className="size-3.5" />
-          <T>New bot</T>
-        </button>
+      {treeShown ? null : visibleBots.length === 0 ? (
+        <div className="mx-0.5 flex flex-col gap-0.5">
+          <button
+            type="button"
+            aria-current={isHiveSelected ? "page" : undefined}
+            data-testid="sidebar-bots-empty-hive-link"
+            onClick={openHive}
+            className={cn(
+              "flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isHiveSelected
+                ? "bg-sidebar-row-active text-sidebar-foreground"
+                : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+            )}
+          >
+            <HexagonIcon aria-hidden className="size-3.5" />
+            <T>Open Bots Hive</T>
+          </button>
+          {canCreate ? (
+            <button
+              type="button"
+              onClick={() => setEditorOpen(true)}
+              className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <PlusIcon aria-hidden className="size-3.5" />
+              <T>New bot</T>
+            </button>
+          ) : null}
+        </div>
       ) : expanded ? (
         <ul className="flex flex-col gap-px" data-testid="sidebar-bot-expanded-list">
+          <li>
+            <button
+              type="button"
+              aria-current={isHiveSelected ? "page" : undefined}
+              data-testid="sidebar-bots-hive-row"
+              onClick={openHive}
+              className={cn(
+                "flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                isHiveSelected
+                  ? "bg-sidebar-row-active text-sidebar-foreground"
+                  : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              )}
+            >
+              <HexagonIcon aria-hidden className="size-3.5 shrink-0" />
+              <span className="truncate font-medium">
+                <T>All bots</T>
+              </span>
+            </button>
+          </li>
           {visibleBots.map((bot) => (
             <li key={bot.id}>
               <SidebarBotRow

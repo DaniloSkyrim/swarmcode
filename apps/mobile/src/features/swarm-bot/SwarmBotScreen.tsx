@@ -135,9 +135,20 @@ function SwarmBotHive() {
       sections.every((section) => section.error === null) ? (
         <View style={{ gap: 16, paddingTop: 24, alignItems: "center" }}>
           <View style={{ flexDirection: "row" }}>
-            {(["accent", "warning", "info"] as const).map((color, index) => (
-              <View key={color} style={{ marginLeft: index === 0 ? 0 : -10 }}>
-                <BotCell avatar={{ kind: "icon", value: "bot", color }} size={44} ringed />
+            {(
+              [
+                { color: "success", archetype: "alchemist" },
+                { color: "warning", archetype: "worker" },
+                { color: "info", archetype: "scout" },
+              ] as const
+            ).map((entry, index) => (
+              <View key={entry.archetype} style={{ marginLeft: index === 0 ? 0 : -10 }}>
+                <BotCell
+                  avatar={{ kind: "icon", value: "bot", color: entry.color }}
+                  bee={{ archetype: entry.archetype }}
+                  size={44}
+                  ringed
+                />
               </View>
             ))}
           </View>
@@ -309,7 +320,14 @@ export function BotRow(props: {
         opacity: bot.archivedAt === null ? 1 : 0.6,
       })}
     >
-      <BotCell avatar={bot.avatar} size={40} activity={bot.activity} surface={palette.cell} />
+      <BotCell
+        avatar={bot.avatar}
+        bot={bot}
+        size={40}
+        activity={bot.activity}
+        archivedAt={bot.archivedAt}
+        surface={palette.cell}
+      />
       <View className="min-w-0 flex-1">
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
           <Text

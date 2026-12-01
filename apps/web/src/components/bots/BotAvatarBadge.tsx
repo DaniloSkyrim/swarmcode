@@ -1,10 +1,9 @@
-import type { BotAvatar } from "@t3tools/contracts";
+import type { BotActivityStatus, BotAvatar } from "@t3tools/contracts";
+import type { BotBeeIdentitySource } from "@t3tools/shared/beePersonality";
 import { msg } from "gt-react";
-import { BotIcon } from "lucide-react";
-import { createElement } from "react";
 
-import { lucideIconByName } from "~/lib/lucideIconByName";
 import { cn } from "~/lib/utils";
+import { BotBeeAvatar } from "./bee/BotBeeAvatar";
 
 export type BotAvatarSemanticColor =
   | "neutral"
@@ -90,64 +89,52 @@ const COLOR_ALIASES: Record<string, BotAvatarSemanticColor> = {
   zinc: "neutral",
 };
 
-const COLOR_CLASS_NAMES = Object.fromEntries(
-  BOT_AVATAR_COLORS.map((color) => [color.value, color.className]),
-) as Record<BotAvatarSemanticColor, string>;
-
 export function resolveBotAvatarColor(color: string): BotAvatarSemanticColor {
   return COLOR_ALIASES[color.trim().toLowerCase()] ?? "accent";
 }
 
-const SIZE_CLASS_NAMES = {
-  sm: "size-6 text-2xs",
-  md: "size-7 text-xs",
-  lg: "size-10 text-sm",
+const SIZE_PIXELS = {
+  sm: 24,
+  md: 28,
+  lg: 40,
 } as const;
 
-const ICON_SIZE_CLASS_NAMES = {
-  sm: "size-3",
-  md: "size-3.5",
-  lg: "size-5",
+const SIZE_CLASS_NAMES = {
+  sm: "size-6",
+  md: "size-7",
+  lg: "size-10",
 } as const;
 
 export function BotAvatarBadge({
   avatar,
+  bot,
+  activity,
+  archivedAt,
   size = "md",
   decorative = true,
   label,
   className,
 }: {
   readonly avatar: BotAvatar;
-  readonly size?: keyof typeof SIZE_CLASS_NAMES;
+  readonly bot?: BotBeeIdentitySource | null | undefined;
+  readonly activity?: BotActivityStatus | null | undefined;
+  readonly archivedAt?: string | null | undefined;
+  readonly size?: keyof typeof SIZE_PIXELS;
   readonly decorative?: boolean;
   readonly label?: string;
   readonly className?: string;
 }) {
-  const color = resolveBotAvatarColor(avatar.color);
-  const icon = avatar.kind === "icon" ? lucideIconByName(avatar.value) : undefined;
   return (
-    <span
-      role={decorative ? undefined : "img"}
-      aria-hidden={decorative || undefined}
-      aria-label={decorative ? undefined : (label ?? avatar.value)}
-      className={cn(
-        "inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full border font-semibold",
-        SIZE_CLASS_NAMES[size],
-        COLOR_CLASS_NAMES[color],
-        className,
-      )}
-    >
-      {avatar.kind === "emoji" ? (
-        <span aria-hidden>{avatar.value}</span>
-      ) : avatar.kind === "monogram" ? (
-        <span aria-hidden className="max-w-full truncate uppercase">
-          {avatar.value.slice(0, 2)}
-        </span>
-      ) : icon ? (
-        createElement(icon, { "aria-hidden": true, className: ICON_SIZE_CLASS_NAMES[size] })
-      ) : (
-        <BotIcon aria-hidden className={ICON_SIZE_CLASS_NAMES[size]} />
-      )}
-    </span>
+    <BotBeeAvatar
+      bot={bot ?? { avatar }}
+      color={avatar.color}
+      activity={activity}
+      archivedAt={archivedAt}
+      tier="micro"
+      size={SIZE_PIXELS[size]}
+      decorative={decorative}
+      label={decorative ? undefined : (label ?? avatar.value)}
+      className={cn(SIZE_CLASS_NAMES[size], className)}
+    />
   );
 }

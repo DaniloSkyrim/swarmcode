@@ -14,8 +14,9 @@ import type {
   ScheduledTaskUpsertSchedule,
   ThreadId,
 } from "@t3tools/contracts";
+import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { Blocks, BookOpen, Brain, Clock3, Globe2, MessagesSquare } from "lucide-react";
+import { Blocks, BookOpen, Brain, CircleAlert, Clock3, Globe2, MessagesSquare } from "lucide-react";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import {
@@ -30,7 +31,7 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { cn } from "~/lib/utils";
 import { useConfigureBotConnectedApp } from "~/state/bots";
 
-import { BotAvatarBadge } from "./BotAvatarBadge";
+import { BotBeeAvatar } from "./bee/BotBeeAvatar";
 import { BotBrowserTab } from "./BotBrowserTab";
 import { BotEcosystemTab, type BotEcosystemTabProps } from "./BotEcosystemTab";
 import { BotMemoryTab } from "./BotMemoryTab";
@@ -38,6 +39,7 @@ import { BotPlaybooksTab } from "./BotPlaybooksTab";
 import { BotSchedulesTab } from "./BotSchedulesTab";
 import { BotStatusDot, botActivityLabel } from "./BotStatusDot";
 import { BotThreadsTab, type BotActivityThreadContext } from "./BotThreadsTab";
+import { BOT_BEE_ARCHETYPE_LABELS, botActivityBadgeVariant } from "./BotWorkspaceHeader";
 import { rovingIndexForKey } from "./rovingIndex";
 
 export type BotWorkspaceTabId =
@@ -174,6 +176,7 @@ export interface BotWorkspaceRightPanelProps {
   readonly onRemoveSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onSetConnectedAppGranted?: (appId: string, granted: boolean) => BotWorkspaceActionResult;
   readonly onConfigureApp?: (input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult;
+  readonly onEditBot?: (() => void) | undefined;
 }
 
 const WORKSPACE_TABS = [
@@ -245,6 +248,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
     connectedApps: props.connectedApps,
     loading: loading.ecosystem,
     onAddSkill: props.onAddSkill,
+    onEditBot: props.onEditBot,
     onOpenIntegrationsSettings: props.onOpenIntegrationsSettings,
     onRemoveSkill: props.onRemoveSkill,
     onSetConnectedAppGranted: props.onSetConnectedAppGranted,
@@ -253,27 +257,45 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
     projects: props.projects,
   };
   const provenance = props.bot.provenance;
+  const personality = resolveBotBeePersonality(props.bot);
+  const archetypeLabel = messages(BOT_BEE_ARCHETYPE_LABELS[personality.archetype]);
+  const grantedNeedsSetupCount = props.connectedApps.filter(
+    (app) => props.bot.connectedAppIds.includes(app.id) && app.status === "needs_config",
+  ).length;
 
   return (
     <section
       aria-label={gt("Manage {name}", { name: props.bot.name })}
       className={cn("flex h-full min-h-0 flex-col bg-background", props.className)}
     >
-      <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 pe-12 sm:px-5 sm:pe-12">
-        <BotAvatarBadge avatar={props.bot.avatar} size="lg" />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
+      <header className="flex shrink-0 items-center gap-3.5 border-b border-border bg-card/40 px-4 py-3.5 pe-12 sm:px-5 sm:pe-12">
+        <BotBeeAvatar
+          activity={props.bot.activity}
+          archivedAt={props.bot.archivedAt}
+          bot={props.bot}
+          interactive
+          playOnMount
+          size={56}
+          thinking={props.recording.status === "recording"}
+          tier="hero"
+        />
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 className="min-w-0 truncate text-base font-semibold text-foreground">
               {props.bot.name}
             </h2>
-            <BotStatusDot decorative status={props.bot.activity} />
-            <span className="shrink-0 text-xs text-muted-foreground">
+            <span className="shrink-0 text-xs text-muted-foreground">@{props.bot.handle}</span>
+            <Badge size="sm" variant="secondary">
+              {archetypeLabel}
+            </Badge>
+            <Badge size="sm" variant={botActivityBadgeVariant(props.bot.activity)}>
+              <BotStatusDot decorative status={props.bot.activity} />
               {messages(botActivityLabel(props.bot.activity))}
-            </span>
+            </Badge>
           </div>
-          <p className="truncate text-sm text-muted-foreground">
-            {props.bot.title ?? `@${props.bot.handle}`}
-          </p>
+          {props.bot.title ? (
+            <p className="truncate text-sm text-muted-foreground">{props.bot.title}</p>
+          ) : null}
           {provenance !== undefined && provenance !== null && provenance.kind !== "user" ? (
             <p className="truncate text-xs text-muted-foreground">
               {gt("Created by {source}", {
@@ -295,8 +317,10 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const selected = tab.id === activeTab;
-            // Only updates that want a look get a count; the other tabs speak for themselves.
+            // Only updates or issues that want a look get a badge; the other tabs speak for themselves.
             const count = tab.id === "threads" ? activityItems.length : 0;
+            const showDriftWarning = tab.id === "memory" && props.bot.identityDrift;
+            const showEcosystemWarning = tab.id === "ecosystem" && grantedNeedsSetupCount > 0;
             return (
               <button
                 aria-controls={`bot-workspace-panel-${tab.id}`}
@@ -320,6 +344,17 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 {count > 0 ? (
                   <Badge size="sm" variant="info">
                     {count}
+                  </Badge>
+                ) : null}
+                {showDriftWarning ? (
+                  <CircleAlert
+                    aria-label={gt("IDENTITY.md drifted")}
+                    className="size-3.5 shrink-0 text-warning"
+                  />
+                ) : null}
+                {showEcosystemWarning ? (
+                  <Badge size="sm" variant="warning">
+                    {grantedNeedsSetupCount}
                   </Badge>
                 ) : null}
               </button>

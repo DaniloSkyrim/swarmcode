@@ -10,8 +10,11 @@ import {
   type BotPlaybook,
   type BotSummary,
   type EnvironmentId,
+  type ModelSelection,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -25,10 +28,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { NativeSwitch } from "../../components/ui/NativeSwitch";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
+import { buildModelOptions } from "../../lib/modelOptions";
 import { uuidv4 } from "../../lib/uuid";
-import { useThreadShells } from "../../state/entities";
+import { useEnvironmentServerConfig, useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
@@ -41,11 +44,24 @@ import {
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironments } from "../../state/environments";
+import {
+  RUNTIME_MODE_CHOICES,
+  withManagedRuntimeModeLimits,
+} from "../threads/thread-settings-options";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { BotCell } from "./BotCell";
-import { SwarmBotButton } from "./SwarmBotButton";
+import { SwarmBotButton, SwarmBotChip } from "./SwarmBotButton";
 import { settleSwarmBotCommand } from "./swarm-bot-commands";
-import { botStatusLine } from "./swarm-bot-logic";
+import {
+  BOT_BEE_ARCHETYPE_LABELS,
+  BOT_CONNECTED_APP_SCOPE_LABELS,
+  BOT_CONNECTED_APP_STATUS_LABELS,
+  botStatusLine,
+  formatBotRuntimeMode,
+  orderBotConnectedApps,
+  resolveBotModelSummary,
+  toggleBotConnectedAppId,
+} from "./swarm-bot-logic";
 import { swarmBotActivityColor, useSwarmBotPalette } from "./swarm-bot-palette";
 
 export type SwarmBotTarget = {
@@ -53,13 +69,17 @@ export type SwarmBotTarget = {
   readonly botId: BotId;
 };
 
-type Section = "activity" | "threads" | "memory" | "playbooks";
+type Section = "activity" | "threads" | "memory" | "playbooks" | "access";
 
 const SECTIONS = [
   { value: "activity", label: msg("Activity", { $context: "tab, a bot's requests and handoffs" }) },
   { value: "threads", label: msg("Threads", { $context: "tab, a bot's chat threads" }) },
   { value: "memory", label: msg("Memory", { $context: "tab, a bot's memory files" }) },
   { value: "playbooks", label: msg("Playbooks", { $context: "tab, a bot's saved routines" }) },
+  {
+    value: "access",
+    label: msg("Access", { $context: "tab, a bot's model, mode and connected apps" }),
+  },
 ] as const satisfies ReadonlyArray<{ readonly value: Section; readonly label: string }>;
 
 const INBOX_KIND_LABELS = {
@@ -89,6 +109,10 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
   const { bot, status } = useSwarmBot(environmentId, botId);
+  const serverConfig = useEnvironmentServerConfig(environmentId);
+  const botSettings = useEnvironmentQuery(
+    swarmBotEnvironment.settings({ environmentId, input: {} }),
+  );
   const [section, setSection] = useState<Section>("activity");
   const [opening, setOpening] = useState(false);
   const ensureMainThread = useAtomCommand(swarmBotEnvironment.ensureMainThread, {
@@ -190,6 +214,18 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
       : []),
   ];
 
+  const personality = resolveBotBeePersonality(bot);
+  const modelSummary = resolveBotModelSummary(
+    {
+      preferredModelSelection: bot.preferredModelSelection,
+      globalDefaultModelSelection: botSettings.data?.settings.defaultModelSelection ?? null,
+      serverConfig,
+    },
+    m,
+  );
+  const runtimeModeLabel = formatBotRuntimeMode(bot.defaultRuntimeMode, m);
+  const grantedAppsCount = bot.connectedAppIds.length;
+
   return (
     <View
       className="flex-1 android:bg-header"
@@ -225,7 +261,13 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
           }}
         >
           <View style={{ alignItems: "center", gap: 8, paddingTop: 18 }}>
-            <BotCell avatar={bot.avatar} size={76} activity={bot.activity} />
+            <BotCell
+              avatar={bot.avatar}
+              bot={bot}
+              size={76}
+              activity={bot.activity}
+              archivedAt={bot.archivedAt}
+            />
             {bot.title ? (
               <Text className="text-center font-t3-bold text-lg" style={{ color: palette.ink }}>
                 {bot.title}
@@ -245,6 +287,34 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
             >
               {botStatusLine(bot, m)}
             </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Inspect model, runtime mode and connected apps")}
+              onPress={() => setSection("access")}
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                gap: 6,
+                paddingTop: 4,
+              }}
+            >
+              <ContextPill
+                label={m(BOT_BEE_ARCHETYPE_LABELS[personality.archetype])}
+                dotColor={personality.wingPalette.swatch}
+              />
+              <ContextPill label={modelSummary.label} />
+              <ContextPill label={runtimeModeLabel} />
+              <ContextPill
+                label={
+                  grantedAppsCount === 0
+                    ? gt("No apps")
+                    : gt("{count, plural, one {{count} app} other {{count} apps}}", {
+                        count: grantedAppsCount,
+                      })
+                }
+              />
+            </Pressable>
           </View>
           {archived ? (
             canUpdate ? (
@@ -283,21 +353,32 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
               ) : null}
             </View>
           )}
-          <SegmentedControl
-            options={SECTIONS.map((option) => ({ ...option, label: m(option.label) }))}
-            selected={section}
-            onSelect={setSection}
-            role="tab"
-            size="compact"
-          />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {SECTIONS.map((option) => (
+              <SwarmBotChip
+                key={option.value}
+                role="tab"
+                label={m(option.label)}
+                selected={section === option.value}
+                onPress={() => setSection(option.value)}
+              />
+            ))}
+          </View>
           {section === "activity" ? (
             <BotActivity bot={bot} environmentId={environmentId} />
           ) : section === "threads" ? (
             <BotThreads bot={bot} environmentId={environmentId} />
           ) : section === "memory" ? (
             <BotMemory bot={bot} environmentId={environmentId} />
-          ) : (
+          ) : section === "playbooks" ? (
             <BotPlaybooks bot={bot} environmentId={environmentId} mainThread={mainThread} />
+          ) : (
+            <BotAccess
+              bot={bot}
+              environmentId={environmentId}
+              canUpdate={canUpdate && !archived}
+              globalDefaultModelSelection={botSettings.data?.settings.defaultModelSelection ?? null}
+            />
           )}
         </ScrollView>
       </ScreenContent>
@@ -373,6 +454,39 @@ function Heading(props: { readonly children: string }) {
     <Text className="pt-2 font-t3-bold text-base" style={{ color: palette.ink }}>
       {props.children}
     </Text>
+  );
+}
+
+function ContextPill(props: { readonly label: string; readonly dotColor?: string }) {
+  const palette = useSwarmBotPalette();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        paddingHorizontal: 9,
+        paddingVertical: 4,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: palette.wax,
+        backgroundColor: palette.cell,
+      }}
+    >
+      {props.dotColor ? (
+        <View
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: 3.5,
+            backgroundColor: props.dotColor,
+          }}
+        />
+      ) : null}
+      <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
+        {props.label}
+      </Text>
+    </View>
   );
 }
 
@@ -666,7 +780,7 @@ function BotPlaybooks(
     if (!canRunPlaybook || runningPlaybooksRef.current.has(id)) return;
     runningPlaybooksRef.current.add(id);
     setRunningPlaybookIds(new Set(runningPlaybooksRef.current));
-    try {
+    const runTask = async () => {
       const threadId = await props.mainThread();
       if (threadId === null) return;
       const shell = shells.find(
@@ -698,10 +812,11 @@ function BotPlaybooks(
           gt("{title} runs in the bot's main chat.", { title: playbook.title }),
         );
       }
-    } finally {
+    };
+    await runTask().finally(() => {
       runningPlaybooksRef.current.delete(id);
       setRunningPlaybookIds(new Set(runningPlaybooksRef.current));
-    }
+    });
   };
   const list = playbooks.data?.playbooks ?? [];
   return (
@@ -804,6 +919,251 @@ function BotPlaybooks(
           ) : null}
         </>
       )}
+    </View>
+  );
+}
+
+function BotAccess(
+  props: SectionProps & {
+    readonly canUpdate: boolean;
+    readonly globalDefaultModelSelection: ModelSelection | null;
+  },
+) {
+  const gt = useGT();
+  const m = useMessages();
+  const palette = useSwarmBotPalette();
+  const serverConfig = useEnvironmentServerConfig(props.environmentId);
+  const catalog = useEnvironmentQuery(
+    swarmBotEnvironment.connectedAppsCatalog({ environmentId: props.environmentId, input: {} }),
+  );
+  const updateBot = useAtomCommand(swarmBotEnvironment.update, { reportFailure: false });
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [savingModel, setSavingModel] = useState(false);
+  const [savingMode, setSavingMode] = useState(false);
+  const [savingAppIds, setSavingAppIds] = useState<ReadonlySet<string>>(() => new Set());
+  const savingAppsRef = useRef<Set<string>>(new Set());
+
+  const modelSummary = resolveBotModelSummary(
+    {
+      preferredModelSelection: props.bot.preferredModelSelection,
+      globalDefaultModelSelection: props.globalDefaultModelSelection,
+      serverConfig,
+    },
+    m,
+  );
+  const modelOptions = serverConfig
+    ? buildModelOptions(serverConfig, props.bot.preferredModelSelection, undefined, null).filter(
+        (option) => !option.isHidden && !option.isUnavailable,
+      )
+    : [];
+  const runtimeModeChoices = withManagedRuntimeModeLimits(
+    RUNTIME_MODE_CHOICES,
+    [serverConfig?.managedPolicy],
+    m,
+  );
+
+  const selectModel = async (next: ModelSelection | null) => {
+    if (!props.canUpdate || savingModel) return;
+    setSavingModel(true);
+    const saved = await settleSwarmBotCommand(
+      updateBot({
+        environmentId: props.environmentId,
+        input: { id: props.bot.id, preferredModelSelection: next },
+      }),
+      gt("Could not update the bot's model"),
+    );
+    setSavingModel(false);
+    if (saved !== null) setModelPickerOpen(false);
+  };
+
+  const selectRuntimeMode = async (next: RuntimeMode | null) => {
+    if (!props.canUpdate || savingMode || props.bot.defaultRuntimeMode === next) return;
+    setSavingMode(true);
+    await settleSwarmBotCommand(
+      updateBot({
+        environmentId: props.environmentId,
+        input: { id: props.bot.id, defaultRuntimeMode: next },
+      }),
+      gt("Could not update the bot's runtime mode"),
+    );
+    setSavingMode(false);
+  };
+
+  const toggleApp = async (appId: string, granted: boolean) => {
+    if (!props.canUpdate || savingAppsRef.current.has(appId)) return;
+    savingAppsRef.current.add(appId);
+    setSavingAppIds(new Set(savingAppsRef.current));
+    const nextIds = toggleBotConnectedAppId(props.bot.connectedAppIds, appId, granted);
+    await settleSwarmBotCommand(
+      updateBot({
+        environmentId: props.environmentId,
+        input: { id: props.bot.id, connectedAppIds: [...nextIds] },
+      }),
+      gt("Could not update connected apps"),
+    );
+    savingAppsRef.current.delete(appId);
+    setSavingAppIds(new Set(savingAppsRef.current));
+  };
+
+  const orderedApps = orderBotConnectedApps(catalog.data?.apps ?? [], props.bot.connectedAppIds);
+  const catalogIds = new Set((catalog.data?.apps ?? []).map((entry) => entry.id));
+  const unknownGrantedIds = props.bot.connectedAppIds.filter((id) => !catalogIds.has(id));
+
+  return (
+    <View style={{ gap: 10 }}>
+      <Heading>{gt("Model")}</Heading>
+      <Row
+        title={modelSummary.label}
+        detail={modelSummary.detail}
+        onPress={
+          props.canUpdate && modelOptions.length > 0
+            ? () => setModelPickerOpen((open) => !open)
+            : undefined
+        }
+        trailing={
+          props.canUpdate && modelOptions.length > 0 ? (
+            <Text className="font-t3-medium text-xs" style={{ color: palette.honeyInk }}>
+              {modelPickerOpen
+                ? gt("Close", { $context: "verb, closes inline model picker" })
+                : gt("Change", { $context: "verb, opens inline model picker" })}
+            </Text>
+          ) : undefined
+        }
+      />
+      {modelPickerOpen && props.canUpdate ? (
+        <View style={{ gap: 6, paddingLeft: 8 }}>
+          <Row
+            title={gt("Use default model")}
+            detail={gt("Inherits the hive or workspace default.")}
+            detailColor={props.bot.preferredModelSelection === null ? palette.honeyInk : undefined}
+            onPress={() => void selectModel(null)}
+            trailing={
+              props.bot.preferredModelSelection === null ? (
+                <Text className="font-t3-bold text-xs" style={{ color: palette.honeyInk }}>
+                  {gt("Selected")}
+                </Text>
+              ) : undefined
+            }
+          />
+          {modelOptions.map((option) => {
+            const selected =
+              props.bot.preferredModelSelection !== null &&
+              props.bot.preferredModelSelection.instanceId === option.selection.instanceId &&
+              props.bot.preferredModelSelection.model === option.selection.model;
+            return (
+              <Row
+                key={option.key}
+                title={option.label}
+                detail={option.providerLabel}
+                detailColor={selected ? palette.honeyInk : undefined}
+                onPress={() => void selectModel(option.selection)}
+                trailing={
+                  selected ? (
+                    <Text className="font-t3-bold text-xs" style={{ color: palette.honeyInk }}>
+                      {gt("Selected")}
+                    </Text>
+                  ) : undefined
+                }
+              />
+            );
+          })}
+        </View>
+      ) : null}
+
+      <Heading>{gt("Runtime mode")}</Heading>
+      <View
+        style={{
+          gap: 10,
+          paddingHorizontal: 14,
+          paddingVertical: 12,
+          borderRadius: 14,
+          backgroundColor: palette.cell,
+        }}
+      >
+        <Text className="text-xs" style={{ color: palette.inkMuted }}>
+          {props.bot.defaultRuntimeMode === null
+            ? gt("Uses the workspace default runtime mode.")
+            : m(
+                RUNTIME_MODE_CHOICES.find((choice) => choice.mode === props.bot.defaultRuntimeMode)
+                  ?.description ?? msg("Custom runtime mode."),
+              )}
+        </Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <SwarmBotChip
+            label={gt("Default", { $context: "bot runtime mode inherited from workspace" })}
+            selected={props.bot.defaultRuntimeMode === null}
+            disabled={!props.canUpdate || savingMode}
+            onPress={() => void selectRuntimeMode(null)}
+          />
+          {runtimeModeChoices.map((choice) => (
+            <SwarmBotChip
+              key={choice.mode}
+              label={m(choice.label)}
+              selected={props.bot.defaultRuntimeMode === choice.mode}
+              disabled={!props.canUpdate || savingMode || choice.disabledReason !== undefined}
+              onPress={() => void selectRuntimeMode(choice.mode)}
+            />
+          ))}
+        </View>
+      </View>
+
+      <Heading>{gt("Connected apps")}</Heading>
+      {catalog.error ? <Quiet>{catalog.error}</Quiet> : null}
+      {catalog.isSuccess && orderedApps.length === 0 && unknownGrantedIds.length === 0 ? (
+        <Quiet>{gt("No connected apps are configured on this environment.")}</Quiet>
+      ) : null}
+      {orderedApps.map(({ entry, granted }) => {
+        const statusLabel = m(BOT_CONNECTED_APP_STATUS_LABELS[entry.status]);
+        const scopeLabel = m(BOT_CONNECTED_APP_SCOPE_LABELS[entry.defaultScope]);
+        const detail =
+          entry.status === "needs_config" && entry.setupHint
+            ? `${statusLabel} · ${entry.setupHint}`
+            : `${statusLabel} · ${scopeLabel}`;
+        const detailColor =
+          entry.status === "connected"
+            ? palette.wing
+            : entry.status === "needs_config"
+              ? palette.honeyInk
+              : palette.inkMuted;
+        return (
+          <Row
+            key={entry.id}
+            title={entry.name}
+            detail={detail}
+            detailColor={detailColor}
+            trailing={
+              <NativeSwitch
+                accessibilityLabel={gt("Allow {app} for {bot}", {
+                  app: entry.name,
+                  bot: props.bot.name,
+                })}
+                disabled={!props.canUpdate || savingAppIds.has(entry.id)}
+                value={granted}
+                onValueChange={(next) => void toggleApp(entry.id, next)}
+              />
+            }
+          />
+        );
+      })}
+      {unknownGrantedIds.map((appId) => (
+        <Row
+          key={appId}
+          title={appId}
+          detail={gt("Granted · Not in host catalog")}
+          detailColor={palette.honeyInk}
+          trailing={
+            <NativeSwitch
+              accessibilityLabel={gt("Allow {app} for {bot}", {
+                app: appId,
+                bot: props.bot.name,
+              })}
+              disabled={!props.canUpdate || savingAppIds.has(appId)}
+              value
+              onValueChange={(next) => void toggleApp(appId, next)}
+            />
+          }
+        />
+      ))}
     </View>
   );
 }

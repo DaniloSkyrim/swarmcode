@@ -154,7 +154,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
         <Alert variant="warning">
           <CircleAlert aria-hidden />
           <AlertTitle>
-            <T>IDENTITY.md was changed outside R3 Code</T>
+            <T>IDENTITY.md was changed outside Swarmcode</T>
           </AlertTitle>
           <AlertDescription>
             <T>Use the file as this bot's role, or restore the role it had.</T>
@@ -270,7 +270,13 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="min-w-0 text-xs text-muted-foreground">
                 {editorFile
-                  ? gt("Version {hash}", { hash: editorFile.sha256.slice(0, 8) })
+                  ? gt(
+                      "Version {hash} · {lines, plural, one {{lines} line} other {{lines} lines}}",
+                      {
+                        hash: editorFile.sha256.slice(0, 8),
+                        lines: editorContent.length === 0 ? 0 : editorContent.split("\n").length,
+                      },
+                    )
                   : gt("Not saved yet")}
               </p>
               <Button

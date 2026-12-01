@@ -1,8 +1,23 @@
 // Fork: create or edit a bot: how it looks, what it is called, and the role it plays.
 import { useAtomValue } from "@effect/atom-react";
-import type { BotAvatar, BotId, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type {
+  BotAvatar,
+  BotBeeArchetype,
+  BotBeePersonality,
+  BotBeeWingTint,
+  BotId,
+  EnvironmentId,
+  ProjectId,
+} from "@t3tools/contracts";
+import {
+  BOT_BEE_ARCHETYPES,
+  BOT_BEE_ARCHETYPE_SPECS,
+  BOT_BEE_WING_PALETTES,
+  BOT_BEE_WING_TINTS,
+  resolveBotBeePersonality,
+} from "@t3tools/shared/beePersonality";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,7 +33,14 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { BotCell } from "./BotCell";
 import { SwarmBotButton, SwarmBotChip } from "./SwarmBotButton";
 import { settleSwarmBotCommand } from "./swarm-bot-commands";
-import { botMonogram, isValidBotHandle, slugifyBotHandle } from "./swarm-bot-logic";
+import {
+  BOT_BEE_ARCHETYPE_LABELS,
+  BOT_BEE_ARCHETYPE_ROLES,
+  BOT_BEE_WING_TINT_LABELS,
+  botMonogram,
+  isValidBotHandle,
+  slugifyBotHandle,
+} from "./swarm-bot-logic";
 import {
   SWARM_BOT_CELL_COLORS,
   swarmBotCellColorName,
@@ -46,6 +68,7 @@ interface Draft {
   readonly avatarKind: BotAvatar["kind"];
   readonly emoji: string;
   readonly color: SwarmBotCellColor;
+  readonly bee: BotBeePersonality | undefined;
   readonly projectIds: ReadonlyArray<ProjectId>;
 }
 
@@ -92,6 +115,7 @@ function BotEditor(props: {
   readonly initial: ReturnType<typeof useSwarmBot>["bot"];
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const palette = useSwarmBotPalette();
   const insets = useSafeAreaInsets();
@@ -105,6 +129,7 @@ function BotEditor(props: {
   );
   const { initial } = props;
   const [saving, setSaving] = useState(false);
+  const [previewPulse, setPreviewPulse] = useState(0);
   const [draft, setDraft] = useState<Draft>(() =>
     initial !== null
       ? {
@@ -117,6 +142,7 @@ function BotEditor(props: {
           avatarKind: initial.avatar.kind,
           emoji: initial.avatar.kind === "emoji" ? initial.avatar.value : EMOJIS[0],
           color: swarmBotCellColorName(initial.avatar.color),
+          bee: initial.bee,
           projectIds: initial.assignedProjectIds,
         }
       : {
@@ -131,10 +157,12 @@ function BotEditor(props: {
           avatarKind: props.hatch ? "icon" : "monogram",
           emoji: EMOJIS[0],
           color: props.hatch ? "success" : "warning",
+          bee: undefined,
           projectIds: [],
         },
   );
   const patch = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
+  const bumpPreview = () => setPreviewPulse((current) => current + 1);
   // The Hatch template sets its own name, handle and role on the server.
   const templated = props.hatch && initial === null;
   const avatar: BotAvatar = {
@@ -150,6 +178,37 @@ function BotEditor(props: {
               ? "flask-conical"
               : "bot",
     color: draft.color,
+  };
+  const previewIdentity = {
+    name: draft.name,
+    handle: draft.handle,
+    title: draft.title,
+    template: initial?.template ?? (props.hatch ? ("hatch" as const) : undefined),
+    avatar,
+    bee: draft.bee,
+  };
+  const resolvedBee = resolveBotBeePersonality(previewIdentity);
+  const selectArchetype = (archetype: BotBeeArchetype) => {
+    patch({
+      bee: {
+        archetype,
+        ...(draft.bee?.wingTint !== undefined ? { wingTint: draft.bee.wingTint } : {}),
+      },
+    });
+    bumpPreview();
+  };
+  const selectWingTint = (wingTint: BotBeeWingTint) => {
+    patch({
+      bee: {
+        archetype: draft.bee?.archetype ?? resolvedBee.archetype,
+        wingTint,
+      },
+    });
+    bumpPreview();
+  };
+  const resetBee = () => {
+    patch({ bee: undefined });
+    bumpPreview();
   };
   const name = draft.name.trim();
   const handle = draft.handle.trim();
@@ -173,8 +232,17 @@ function BotEditor(props: {
       assignedProjectIds: draft.projectIds,
     };
     if (initial !== null) {
+      const beePatch =
+        draft.bee !== undefined
+          ? { bee: draft.bee }
+          : initial.bee !== undefined
+            ? { bee: null }
+            : {};
       const saved = await settleSwarmBotCommand(
-        update({ environmentId: props.environmentId, input: { id: initial.id, ...fields } }),
+        update({
+          environmentId: props.environmentId,
+          input: { id: initial.id, ...fields, ...beePatch },
+        }),
         gt("Could not save the bot"),
       );
       setSaving(false);
@@ -184,7 +252,11 @@ function BotEditor(props: {
     const created = await settleSwarmBotCommand(
       create({
         environmentId: props.environmentId,
-        input: { ...fields, ...(props.hatch ? { template: "hatch" as const } : {}) },
+        input: {
+          ...fields,
+          ...(draft.bee !== undefined ? { bee: draft.bee } : {}),
+          ...(props.hatch ? { template: "hatch" as const } : {}),
+        },
       }),
       gt("Could not create the bot"),
     );
@@ -238,7 +310,13 @@ function BotEditor(props: {
           }}
         >
           <View style={{ alignItems: "center", gap: 14 }}>
-            <BotCell avatar={avatar} size={84} />
+            <BotCell
+              avatar={avatar}
+              bot={previewIdentity}
+              bee={draft.bee ?? null}
+              size={84}
+              pulseKey={previewPulse}
+            />
             <View style={{ flexDirection: "row", gap: 10 }}>
               {SWARM_BOT_CELL_COLORS.map((color) => (
                 <Pressable
@@ -247,7 +325,10 @@ function BotEditor(props: {
                   accessibilityState={{ selected: draft.color === color }}
                   accessibilityLabel={gt("Cell colour {color}", { color })}
                   hitSlop={4}
-                  onPress={() => patch({ color })}
+                  onPress={() => {
+                    patch({ color });
+                    bumpPreview();
+                  }}
                   style={{
                     padding: 2,
                     borderRadius: 999,
@@ -255,7 +336,11 @@ function BotEditor(props: {
                     borderColor: draft.color === color ? palette.ink : "transparent",
                   }}
                 >
-                  <BotCell avatar={{ kind: "icon", value: "bot", color }} size={26} />
+                  <BotCell
+                    avatar={{ kind: "icon", value: "bot", color }}
+                    size={26}
+                    showPersonality={false}
+                  />
                 </Pressable>
               ))}
             </View>
@@ -295,6 +380,132 @@ function BotEditor(props: {
                 ))}
               </View>
             ) : null}
+          </View>
+          <View
+            style={{
+              gap: 12,
+              padding: 14,
+              borderRadius: 16,
+              borderWidth: 1,
+              borderColor: palette.wax,
+              backgroundColor: palette.cell,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View className="min-w-0 flex-1" style={{ gap: 2 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text className="font-t3-medium text-sm" style={{ color: palette.ink }}>
+                    {gt("Bee personality")}
+                  </Text>
+                  <View
+                    style={{
+                      paddingHorizontal: 7,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: palette.wax,
+                    }}
+                  >
+                    <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                      {draft.bee !== undefined
+                        ? gt("Custom", { $context: "bee personality override state" })
+                        : gt("Auto", { $context: "bee personality auto-derived state" })}
+                    </Text>
+                  </View>
+                </View>
+                <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
+                  {m(BOT_BEE_ARCHETYPE_ROLES[resolvedBee.archetype])}
+                </Text>
+              </View>
+              {draft.bee !== undefined ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Reset to automatic bee")}
+                  hitSlop={8}
+                  onPress={resetBee}
+                >
+                  <Text className="font-t3-medium text-xs" style={{ color: palette.honeyInk }}>
+                    {gt("Reset", { $context: "verb, reset bee personality to automatic" })}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <View style={{ gap: 6 }}>
+              <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                {gt("Archetype")}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {BOT_BEE_ARCHETYPES.map((archetype) => {
+                  const selected = resolvedBee.archetype === archetype;
+                  const spec = BOT_BEE_ARCHETYPE_SPECS[archetype];
+                  return (
+                    <SwarmBotChip
+                      key={archetype}
+                      label={m(BOT_BEE_ARCHETYPE_LABELS[archetype])}
+                      selected={selected}
+                      onPress={() => selectArchetype(archetype)}
+                      leading={
+                        <View
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: 4,
+                            backgroundColor: selected ? palette.onHoney : spec.accentHex,
+                          }}
+                        />
+                      }
+                    />
+                  );
+                })}
+              </View>
+            </View>
+            <View style={{ gap: 6 }}>
+              <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                {gt("Wing tint")}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                {BOT_BEE_WING_TINTS.map((tint) => {
+                  const wing = BOT_BEE_WING_PALETTES[tint];
+                  const selected = resolvedBee.wingTint === tint;
+                  const label = m(BOT_BEE_WING_TINT_LABELS[tint]);
+                  return (
+                    <Pressable
+                      key={tint}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={gt("{tint} wings", { tint: label })}
+                      hitSlop={4}
+                      onPress={() => selectWingTint(tint)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: selected ? palette.ink : palette.wax,
+                        backgroundColor: selected ? palette.cellPressed : palette.ground,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 12,
+                          height: 12,
+                          borderRadius: 6,
+                          backgroundColor: wing.swatch,
+                          borderWidth: 1,
+                          borderColor: wing.shadow,
+                        }}
+                      />
+                      <Text className="text-xs" style={{ color: palette.ink }}>
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
           </View>
           {templated ? (
             <Text className="text-center text-sm" style={{ color: palette.inkMuted }}>

@@ -25,14 +25,6 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
-import {
-  Archive,
-  ArrowRightLeft,
-  CircleStop,
-  MoreHorizontal,
-  Pencil,
-  SlidersHorizontal,
-} from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import ChatView from "~/components/ChatView";
@@ -42,7 +34,6 @@ import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPrev
 import { openPreviewSession } from "~/components/preview/openPreviewSession";
 import { usePreviewSession } from "~/components/preview/usePreviewSession";
 import { resolveThreadStatusPill } from "~/components/Sidebar.logic";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -51,7 +42,6 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "~/components/ui/sheet";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -103,9 +93,8 @@ import {
 } from "~/state/bots";
 import { useEnvironmentQuery } from "~/state/query";
 
-import { BotAvatarBadge } from "./BotAvatarBadge";
-import { BotStatusDot } from "./BotStatusDot";
 import { withEffectiveBotActivity } from "./botActivity";
+import { BotEmptyChatHero } from "./BotEmptyChatHero";
 import { BotPreferredModelPicker } from "./BotModelPicker";
 import { BotEditorDialog } from "./BotEditorDialog";
 import {
@@ -115,6 +104,7 @@ import {
 } from "./BotHandoffDialog";
 import { BotInboxStrip } from "./BotInboxStrip";
 import { botProjectChoices } from "./botProjectChoices";
+import { BotWorkspaceHeaderActions, BotWorkspaceHeaderLeading } from "./BotWorkspaceHeader";
 import {
   BotWorkspaceRightPanel,
   type BotManagedThread,
@@ -129,8 +119,10 @@ import {
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
+  isBotMainThreadEmpty,
   respondToBotInboxItem,
   runBotPlaybookNow,
+  sendBotPromptNow,
   unwrapBotCommandResult,
 } from "./BotWorkspaceView.logic";
 
@@ -267,6 +259,7 @@ function BotWorkspace({
   const [handoffDialogVersion, setHandoffDialogVersion] = useState(0);
   const [manageOpen, setManageOpen] = useState(false);
   const [manageTab, setManageTab] = useState<BotWorkspaceTabId>("threads");
+  const [playbooksPopoverOpen, setPlaybooksPopoverOpen] = useState(false);
   const registry = useContext(RegistryContext);
   // A closed tab's lists skip live refreshes, so a copy cached seconds ago would still count as
   // fresh. Showing the tab again re-reads the lists the previous tab didn't already keep live.
@@ -292,6 +285,23 @@ function BotWorkspace({
     }
     setManageTab(tab);
   };
+  const openManageAtTab = (tab: BotWorkspaceTabId) => {
+    if (!manageOpen) {
+      refreshBotManageLists(registry, bot.id, manageTabLists(tab));
+      setManageTab(tab);
+      setManageOpen(true);
+      return;
+    }
+    changeManageTab(tab);
+  };
+  const changePlaybooksPopoverOpen = (open: boolean) => {
+    const playbooksAlreadyLive =
+      manageOpen && (manageTab === "playbooks" || manageTab === "browser");
+    if (open && !playbooksPopoverOpen && !playbooksAlreadyLive) {
+      refreshBotManageLists(registry, bot.id, ["playbooks"]);
+    }
+    setPlaybooksPopoverOpen(open);
+  };
   const [recording, setRecording] = useState<BotShowMeRecordingState>({ status: "idle" });
   const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(new Set());
   const [ensuredMainThreadId, setEnsuredMainThreadId] = useState<ThreadId | null>(null);
@@ -308,15 +318,25 @@ function BotWorkspace({
   );
   useOpenThreadFamily(mainThreadRef, mainThreadRef !== null && mainThreadShell === null);
   const mainThreadHydrated = mainThreadShell !== null || Option.isSome(mainThreadDetail.data);
+  const mainThreadEmpty = isBotMainThreadEmpty(
+    mainThreadShell,
+    Option.isSome(mainThreadDetail.data) ? mainThreadDetail.data.value : null,
+  );
   const previewState = useThreadPreviewState(mainThreadRef);
 
   const inboxQuery = useEnvironmentQuery(botInboxAtom(bot.id));
   const threadsTabActive = manageOpen && manageTab === "threads";
   // Playbooks tab reads memoryFiles for fileSha256ByPath; Browser tab reads playbooks for playbookSlugs.
   const memoryNeeded = manageOpen && (manageTab === "memory" || manageTab === "playbooks");
-  const playbooksNeeded = manageOpen && (manageTab === "playbooks" || manageTab === "browser");
+  const playbooksNeeded =
+    (manageOpen && (manageTab === "playbooks" || manageTab === "browser")) ||
+    playbooksPopoverOpen ||
+    mainThreadEmpty;
   const schedulesNeeded = manageOpen && manageTab === "schedules";
-  const connectedAppsNeeded = (manageOpen && manageTab === "ecosystem") || editorOpen;
+  const connectedAppsNeeded =
+    (manageOpen && manageTab === "ecosystem") ||
+    editorOpen ||
+    (mainThreadEmpty && bot.connectedAppIds.length > 0);
   const memoryQuery = useEnvironmentQuery(memoryNeeded ? botMemoryAtom(bot.id) : null);
   const playbooksQuery = useEnvironmentQuery(playbooksNeeded ? botPlaybooksAtom(bot.id) : null);
   const handoffsQuery = useEnvironmentQuery(threadsTabActive ? botHandoffsAtom(bot.id) : null);
@@ -579,6 +599,28 @@ function BotWorkspace({
       showActionError(gt("Could not run playbook"), error);
     });
   };
+  const sendStarterPrompt = (prompt: string) => {
+    if (mainThreadId === null) {
+      showActionError(gt("Could not send message"), gt("The bot's main thread is not ready."));
+      return;
+    }
+    if (waitingForDefaultModel()) {
+      showActionError(gt("Could not send message"), defaultModelLoading());
+      return;
+    }
+    void sendBotPromptNow({
+      environmentId,
+      bot: { ...bot, mainThreadId },
+      text: prompt,
+      messageId: newMessageId(),
+      startTurn: startThreadTurn,
+      threadRuntimeMode: mainThreadShell?.runtimeMode ?? null,
+      threadInteractionMode: mainThreadShell?.interactionMode ?? null,
+      modelSelection: modelSelectionForNewWork() ?? null,
+    }).catch((error: unknown) => {
+      showActionError(gt("Could not send message"), error);
+    });
+  };
   const createSchedule = (input: BotScheduleCreateInput) => {
     if (waitingForDefaultModel()) return Promise.reject(new Error(defaultModelLoading()));
     const modelSelection = modelSelectionForNewWork();
@@ -638,9 +680,22 @@ function BotWorkspace({
     openBrowserTab(INCOGNITO_BROWSER_PROFILE_ID),
   );
   const onOpenIntegrationsSettings = useStableCallback(() => {
-    void navigate({ to: "/settings/browser" });
+    void navigate({ to: "/settings/integrations" });
   });
   const onRunPlaybook = useStableCallback(runPlaybook);
+  const onSendStarterPrompt = useStableCallback(sendStarterPrompt);
+  const onOpenIdentityDrift = useStableCallback(() => openManageAtTab("memory"));
+  const onOpenPlaybooksTab = useStableCallback(() => openManageAtTab("playbooks"));
+  const onOpenAccessTab = useStableCallback(() => openManageAtTab("ecosystem"));
+  const onOpenBrowserManageTab = useStableCallback(() => openManageAtTab("browser"));
+  const onOpenManage = useStableCallback(() => changeManageOpen(true));
+  const onPlaybooksPopoverOpenChange = useStableCallback(changePlaybooksPopoverOpen);
+  const onOpenHandoff = useStableCallback(openHandoff);
+  const onOpenEditor = useStableCallback(() => setEditorOpen(true));
+  const onArchiveBot = useStableCallback(archiveBot);
+  const onStopRecordingClick = useStableCallback(() => {
+    void stopShowMeRecording();
+  });
   const onSaveMemoryFile = useStableCallback(saveMemoryFile);
   const onSyncIdentityFromDisk = useStableCallback(() =>
     identityFile === undefined ? undefined : updateBotFields({ rolePrompt: identityFile.content }),
@@ -691,64 +746,38 @@ function BotWorkspace({
   const onCreateEditorBrowserProfile = useStableCallback(createBrowserProfile);
 
   const pendingCount = actionableInboxItems.length + activityInboxItems.length;
+  const effectiveModelSelection = modelSelectionForNewWork();
+  const effectiveRuntimeMode = bot.defaultRuntimeMode ?? mainThreadShell?.runtimeMode ?? null;
   const botHeaderLeading = (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      <BotAvatarBadge avatar={bot.avatar} size="sm" />
-      <h1 className="truncate text-sm font-medium">{bot.name}</h1>
-      <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:inline">
-        @{bot.handle}
-      </span>
-      <BotStatusDot status={bot.activity} />
-    </div>
+    <BotWorkspaceHeaderLeading
+      bot={bot}
+      onOpenIdentityDrift={onOpenIdentityDrift}
+      recording={recording}
+    />
   );
   const botHeaderActions = (
-    <>
-      {recording.status === "recording" ? (
-        <Button onClick={() => void stopShowMeRecording()} size="xs" variant="destructive">
-          <CircleStop aria-hidden />
-          <T>Stop recording</T>
-        </Button>
-      ) : null}
-      <Button
-        aria-expanded={manageOpen}
-        aria-haspopup="dialog"
-        onClick={() => changeManageOpen(true)}
-        size="xs"
-        variant="outline"
-      >
-        <SlidersHorizontal aria-hidden />
-        <T>Manage</T>
-        {pendingCount > 0 ? (
-          <Badge size="sm" variant={actionableInboxItems.length > 0 ? "warning" : "info"}>
-            {pendingCount}
-          </Badge>
-        ) : null}
-      </Button>
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button aria-label={gt("Bot actions")} size="icon-xs" variant="ghost">
-              <MoreHorizontal aria-hidden />
-            </Button>
-          }
-        />
-        <MenuPopup align="end">
-          <MenuItem disabled={handoffTargets.length === 0} onClick={openHandoff}>
-            <ArrowRightLeft aria-hidden />
-            <T>Hand off to another bot…</T>
-          </MenuItem>
-          <MenuItem onClick={() => setEditorOpen(true)}>
-            <Pencil aria-hidden />
-            <T>Edit bot…</T>
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={archiveBot}>
-            <Archive aria-hidden />
-            <T>Archive bot</T>
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
-    </>
+    <BotWorkspaceHeaderActions
+      actionableCount={actionableInboxItems.length}
+      bot={bot}
+      canHandoff={handoffTargets.length > 0}
+      effectiveModelSelection={effectiveModelSelection}
+      effectiveRuntimeMode={effectiveRuntimeMode}
+      manageOpen={manageOpen}
+      onArchiveBot={onArchiveBot}
+      onOpenAccessTab={onOpenAccessTab}
+      onOpenEditor={onOpenEditor}
+      onOpenHandoff={onOpenHandoff}
+      onOpenManage={onOpenManage}
+      onOpenPlaybooksTab={onOpenPlaybooksTab}
+      onPlaybooksPopoverOpenChange={onPlaybooksPopoverOpenChange}
+      onRunPlaybook={onRunPlaybook}
+      onStopRecording={onStopRecordingClick}
+      pendingCount={pendingCount}
+      playbooks={playbooks}
+      playbooksLoading={firstLoad(playbooksQuery)}
+      playbooksPopoverOpen={playbooksPopoverOpen}
+      recording={recording}
+    />
   );
   const botInboxStrip =
     stripInboxItems.length > 0 ? (
@@ -762,6 +791,28 @@ function BotWorkspace({
       </div>
     ) : null;
   const chatReady = mainThreadError === null && mainThreadRef !== null && mainThreadHydrated;
+  const botEmptyHero =
+    chatReady && mainThreadEmpty ? (
+      <BotEmptyChatHero
+        bot={bot}
+        connectedApps={connectedApps}
+        effectiveModelSelection={effectiveModelSelection}
+        effectiveRuntimeMode={effectiveRuntimeMode}
+        onOpenAccessTab={onOpenAccessTab}
+        onOpenBrowserTab={onOpenBrowserManageTab}
+        onRunPlaybook={onRunPlaybook}
+        onSendPrompt={onSendStarterPrompt}
+        playbooks={playbooks}
+        projects={workspaceProjects}
+      />
+    ) : null;
+  const botHeaderBelow =
+    botInboxStrip !== null || botEmptyHero !== null ? (
+      <>
+        {botInboxStrip}
+        {botEmptyHero}
+      </>
+    ) : null;
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
@@ -772,7 +823,7 @@ function BotWorkspace({
             customHeader={{
               leading: botHeaderLeading,
               actions: botHeaderActions,
-              below: botInboxStrip,
+              below: botHeaderBelow,
             }}
             environmentId={mainThreadRef.environmentId}
             key={mainThreadRef.threadId}
@@ -844,6 +895,7 @@ function BotWorkspace({
             onCreateSchedule={onCreateSchedule}
             onDeleteSchedule={onDeleteSchedule}
             onDismissActivityItem={onDismissActivityItem}
+            onEditBot={onOpenEditor}
             onLaunchThread={onLaunchThread}
             onOpenBrowserTab={onOpenBrowserTab}
             onOpenEphemeralBrowserTab={onOpenEphemeralBrowserTab}

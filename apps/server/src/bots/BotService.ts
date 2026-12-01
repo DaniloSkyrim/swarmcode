@@ -358,6 +358,7 @@ const make = Effect.gen(function* () {
           value: monogramFor(input.name),
           color: "blue",
         },
+        ...(input.bee === undefined ? {} : { bee: input.bee }),
         preferredModelSelection: input.preferredModelSelection ?? null,
         defaultRuntimeMode: input.defaultRuntimeMode ?? null,
         assignedProjectIds: input.assignedProjectIds ?? [],
@@ -470,6 +471,7 @@ const make = Effect.gen(function* () {
       const title = input.title === undefined ? existing.title : (input.title ?? undefined);
       const description =
         input.description === undefined ? existing.description : (input.description ?? undefined);
+      const bee = input.bee === undefined ? existing.bee : (input.bee ?? undefined);
       const archivedAt =
         input.archived === undefined
           ? existing.archivedAt
@@ -484,7 +486,12 @@ const make = Effect.gen(function* () {
           return yield* new BotHandleTakenError({ handle });
         }
       }
-      const { title: _existingTitle, description: _existingDescription, ...base } = existing;
+      const {
+        title: _existingTitle,
+        description: _existingDescription,
+        bee: _existingBee,
+        ...base
+      } = existing;
       const bot: BotRecord = {
         ...base,
         name: input.name ?? existing.name,
@@ -495,6 +502,7 @@ const make = Effect.gen(function* () {
         identityHash:
           rolePrompt === existing.rolePrompt ? existing.identityHash : yield* sha256(rolePrompt),
         avatar: input.avatar ?? existing.avatar,
+        ...(bee === undefined ? {} : { bee }),
         preferredModelSelection:
           input.preferredModelSelection === undefined
             ? existing.preferredModelSelection

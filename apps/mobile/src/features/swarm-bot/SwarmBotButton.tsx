@@ -55,8 +55,9 @@ export function SwarmBotChip(props: {
   readonly label: string;
   readonly selected: boolean;
   readonly onPress: () => void;
-  readonly role?: "radio" | "checkbox";
+  readonly role?: "radio" | "checkbox" | "tab";
   readonly leading?: ReactNode;
+  readonly disabled?: boolean;
 }) {
   const palette = useSwarmBotPalette();
   const role = props.role ?? "radio";
@@ -64,9 +65,12 @@ export function SwarmBotChip(props: {
     <Pressable
       accessibilityRole={role}
       accessibilityState={
-        role === "radio" ? { selected: props.selected } : { checked: props.selected }
+        role === "checkbox"
+          ? { checked: props.selected, disabled: Boolean(props.disabled) }
+          : { selected: props.selected, disabled: Boolean(props.disabled) }
       }
       accessibilityLabel={props.label}
+      disabled={props.disabled}
       onPress={props.onPress}
       style={{
         flexDirection: "row",
@@ -78,6 +82,7 @@ export function SwarmBotChip(props: {
         borderWidth: 1,
         borderColor: props.selected ? palette.honey : palette.wax,
         backgroundColor: props.selected ? palette.honey : palette.cell,
+        opacity: props.disabled ? 0.45 : 1,
       }}
     >
       {props.leading}
