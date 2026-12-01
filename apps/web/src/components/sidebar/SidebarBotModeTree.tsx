@@ -1,4 +1,5 @@
 import type { BotId, BotWithLiveState, EnvironmentId } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -67,6 +68,36 @@ export function filterOutBotMainThreads<T extends BotOwnedThread>(
   bots: readonly SidebarBotOwnershipBot[],
 ): T[] {
   return threads.filter((thread) => !isBotMainThread(thread, bots));
+}
+
+/**
+ * The list shows subagents and delegated tasks under their parent's row, but a bot's main
+ * chat has no row in bot mode: the bot row stands for it. Its children list as the bot's own.
+ */
+export function botMainChatChildKeys(
+  threads: readonly Pick<
+    EnvironmentThreadShell,
+    "id" | "environmentId" | "lineage" | "delegatedFrom"
+  >[],
+  bots: readonly SidebarBotOwnershipBot[],
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const thread of threads) {
+    const parent = !isListedThreadLineage(thread.lineage)
+      ? { environmentId: thread.environmentId, id: thread.lineage.parentThreadId }
+      : { environmentId: thread.delegatedFrom?.environmentId, id: thread.delegatedFrom?.threadId };
+    if (
+      bots.some(
+        (bot) =>
+          bot.mainThreadId !== null &&
+          bot.mainThreadId === parent.id &&
+          bot.environmentId === parent.environmentId,
+      )
+    ) {
+      keys.add(threadKeyOf(thread));
+    }
+  }
+  return keys;
 }
 
 export function useOpenBotWorkspace() {

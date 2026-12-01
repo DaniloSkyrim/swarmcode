@@ -6,7 +6,7 @@ import type {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell, ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -16,7 +16,9 @@ import {
   withEffectiveBotActivity,
 } from "./botActivity";
 
+import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
 import {
+  botMainChatChildKeys,
   filterOutBotMainThreads,
   filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
@@ -281,6 +283,63 @@ describe("filterOutBotMainThreads", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["managed", "user"]);
+  });
+});
+
+describe("children of a bot's main chat in bot mode", () => {
+  // The list hides subagents and delegated tasks under their parent's row; in bot mode the
+  // bot row stands for its main chat, so without this they had no row anywhere.
+  const lead = bot({ environmentId: mac, mainThreadId: "lead-main" as ThreadId });
+  const listedLineage = (id: string) => ({
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: id as ThreadId,
+  });
+  const childOf = (parent: string, id: string) => ({
+    id: id as ThreadId,
+    environmentId: mac,
+    projectId: "project",
+    archivedAt: null,
+    delegatedFrom: null as EnvironmentThreadShell["delegatedFrom"],
+    lineage: {
+      parentThreadId: parent as ThreadId,
+      relationshipToParent: "subagent" as const,
+      rootThreadId: parent as ThreadId,
+    },
+  });
+  const threads = [
+    { ...childOf("lead-main", "lead-main"), lineage: listedLineage("lead-main") },
+    childOf("lead-main", "delegated-task"),
+    { ...childOf("user-thread", "user-thread"), lineage: listedLineage("user-thread") },
+    childOf("user-thread", "user-subagent"),
+    {
+      ...childOf("lead-main", "rog-task"),
+      environmentId: rog,
+      lineage: listedLineage("rog-task"),
+      delegatedFrom: { environmentId: mac, threadId: "lead-main" as ThreadId, title: "Lead" },
+    },
+  ];
+  const delegatedUnderParent = new Set(["environment-rog\u0000rog-task"]);
+
+  it("lists them, and still nests a regular thread's subagent under its row", () => {
+    const listed = filterSidebarV2VisibleThreads(
+      threads,
+      null,
+      delegatedUnderParent,
+      botMainChatChildKeys(threads, [lead]),
+    );
+    expect(listed.map((thread) => thread.id)).toEqual([
+      "lead-main",
+      "delegated-task",
+      "user-thread",
+      "rog-task",
+    ]);
+  });
+
+  it("leaves them under their parent outside bot mode", () => {
+    expect(
+      filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent).map((thread) => thread.id),
+    ).toEqual(["lead-main", "user-thread"]);
   });
 });
 
