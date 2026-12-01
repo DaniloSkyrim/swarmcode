@@ -26,6 +26,7 @@ import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import { makeBotThreadLauncher } from "../../../bots/BotThreadLauncher.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -287,15 +288,42 @@ const excerpt = (text: string, limit: number) => {
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1).trimEnd()}…`;
 };
 
+const formatModelSelection = (selection: ModelSelection) => {
+  const options = selection.options?.length
+    ? ` (${selection.options.map((option) => `${option.id}=${option.value}`).join(", ")})`
+    : "";
+  return `${selection.instanceId}/${selection.model}${options}`;
+};
+
+const optionsKey = (selection: ModelSelection) =>
+  JSON.stringify(
+    [...(selection.options ?? [])]
+      .map((option) => [option.id, option.value] as const)
+      .toSorted(([left], [right]) => left.localeCompare(right)),
+  );
+
+const sameModelSelection = (left: ModelSelection, right: ModelSelection) =>
+  left.instanceId === right.instanceId &&
+  left.model === right.model &&
+  optionsKey(left) === optionsKey(right);
+
 /** The question a person answers before a thread or bot creates a bot. */
 const createApprovalMessage = (
   input: Omit<BotFactoryCreateInput, "playbooks">,
   playbooks: ReadonlyArray<{ readonly slug: string }>,
+  defaultModelSelection: ModelSelection | null,
 ) => {
   const handle = input.handle ?? input.name;
+  const modelLine =
+    input.preferredModelSelection != null
+      ? `Model: ${formatModelSelection(input.preferredModelSelection)} (override)`
+      : defaultModelSelection !== null
+        ? `Model: ${formatModelSelection(defaultModelSelection)} (bots default)`
+        : "Model: bots default";
   const lines = [
     `Create the bot "${input.name}" (@${handle})?`,
     `Job: ${excerpt(input.rolePrompt, 280)}`,
+    modelLine,
     `Projects: ${input.assignedProjectIds?.length ?? 0} · Apps: ${
       input.connectedAppIds?.length ? input.connectedAppIds.join(", ") : "none"
     } · Runs in: ${input.defaultRuntimeMode ?? "the launch default"}`,
@@ -391,6 +419,14 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
     Effect.map((json) => `${json.length}:${Hash.string(json)}`),
     Effect.mapError(unavailable),
   );
+  const bots = yield* BotService.BotService;
+  const defaultModelSelection =
+    input.preferredModelSelection != null
+      ? null
+      : yield* bots.getSettings.pipe(
+          Effect.map((settings) => settings.defaultModelSelection),
+          Effect.orElseSucceed(() => null),
+        );
   const reply = yield* McpClientInput.answered(BOT_CREATE_APPROVAL);
   const answer =
     reply !== undefined && reply.state === state
@@ -398,11 +434,14 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       : yield* McpClientInput.askApproval({
           key: BOT_CREATE_APPROVAL,
           state,
-          message: createApprovalMessage({ ...input, routines, firstTask }, playbooks),
+          message: createApprovalMessage(
+            { ...input, routines, firstTask },
+            playbooks,
+            defaultModelSelection,
+          ),
         });
   if (answer !== "accepted") return yield* approvalDenied(answer);
 
-  const bots = yield* BotService.BotService;
   const bot = yield* bots
     .create(input, { caller, playbooks })
     .pipe(Effect.mapError(factoryFailure));
@@ -494,9 +533,41 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
 export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryUpdateInput) {
   const { caller } = yield* callerGrants(input.assignedProjectIds);
   const bots = yield* BotService.BotService;
-  return yield* bots
-    .update(input, caller)
-    .pipe(Effect.map(result), Effect.mapError(factoryFailure));
+  const updated = yield* bots.update(input, caller).pipe(Effect.mapError(factoryFailure));
+  if (
+    input.preferredModelSelection !== undefined &&
+    updated.archivedAt === null &&
+    updated.mainThreadId !== null
+  ) {
+    yield* Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const shell = yield* threads.getThreadShell(updated.mainThreadId!);
+      if (
+        shell === null ||
+        shell.deletedAt !== null ||
+        shell.archivedAt !== null ||
+        shell.activeRunId !== null
+      ) {
+        return;
+      }
+      const nextModel = yield* botModel(updated, shell.projectId);
+      if (nextModel === null || sameModelSelection(shell.modelSelection, nextModel)) return;
+      yield* threads.dispatch({
+        type: "thread.model-selection.set",
+        commandId: yield* newCommandId(),
+        threadId: shell.id,
+        modelSelection: nextModel,
+      });
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not apply the updated bot model to its main thread", {
+          botId: updated.id,
+          cause,
+        }),
+      ),
+    );
+  }
+  return result(updated);
 });
 
 export const setupHatch = Effect.fn("mcp.bots.setupHatch")(function* (input: {

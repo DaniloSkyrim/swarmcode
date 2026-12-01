@@ -193,7 +193,9 @@
         "const isAllowedRegularThread = (thread: OrchestrationV2ThreadShell) =>",
         "isAllowedRegularThread(thread)",
         "Use a regular thread or a bot with the Can create bots grant.",
-        "if (trigger.linkedSender !== undefined)"
+        "if (trigger.linkedSender !== undefined)",
+        "const formatModelSelection = (selection: ModelSelection) => {",
+        "Model: bots default"
       ]
     },
     {
@@ -228,7 +230,8 @@
       "file": "apps/server/src/bots/BotDesignGuide.ts",
       "snippets": [
         "use bot_open, bot_list_threads, and bot_spawn_thread to work with a bot's threads.",
-        "Only a regular live thread or an explicitly granted bot can use them."
+        "Only a regular live thread or an explicitly granted bot can use them.",
+        "Leave it unset unless the user explicitly asks for a specific model for this bot"
       ]
     },
     {
@@ -279,8 +282,18 @@
       "snippets": [
         "useSwarmSurface(",
         "onAddSwarm={swarmSurface.addSwarmSurface}",
-        "<SwarmEntranceOverlay />"
+        "<SwarmEntranceOverlay />",
+        "export interface ChatViewCustomHeader {",
+        "inlineLayoutControls: customHeaderPanelControls"
       ]
+    },
+    {
+      "file": "apps/web/src/components/chat/ChatRightPanel.tsx",
+      "snippets": ["readonly inlineLayoutControls?: RightPanelTabsProps[\"layoutControls\"];"]
+    },
+    {
+      "file": "apps/web/src/components/bots/BotWorkspaceView.tsx",
+      "snippets": ["customHeader={{", "dockFloatingPreviewInPanel(mainThreadRef);"]
     },
     {
       "file": "apps/web/src/components/CommandPalette.tsx",

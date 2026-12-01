@@ -25,14 +25,20 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
-import { Archive, ArrowRightLeft, MoreHorizontal, Pencil, SlidersHorizontal } from "lucide-react";
+import {
+  Archive,
+  ArrowRightLeft,
+  CircleStop,
+  MoreHorizontal,
+  Pencil,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import ChatView from "~/components/ChatView";
-import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { useOpenThreadFamily } from "~/components/ThreadRouteView";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
-import { ComposerHandleContext } from "~/composerHandleContext";
+import { dockFloatingPreviewInPanel } from "~/components/preview/agentOpenedPreviews";
 import { openPreviewSession } from "~/components/preview/openPreviewSession";
 import { usePreviewSession } from "~/components/preview/usePreviewSession";
 import { resolveThreadStatusPill } from "~/components/Sidebar.logic";
@@ -54,7 +60,6 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { newMessageId } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -495,11 +500,16 @@ function BotWorkspace({
       });
   };
   const openBrowserTab = (profileId: BrowserProfile["id"]) => {
-    if (mainThreadRef === null) return;
+    if (mainThreadRef === null) {
+      showActionError(gt("Could not open the browser"), gt("The bot's main thread is not ready."));
+      return;
+    }
     void openPreviewSession({ openPreview, threadRef: mainThreadRef, profileId }).then((result) => {
       if (result._tag === "Success") {
         recordingTabIdRef.current = result.value.tabId;
         useRightPanelStore.getState().openBrowser(mainThreadRef, result.value.tabId);
+        dockFloatingPreviewInPanel(mainThreadRef);
+        setManageOpen(false);
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
@@ -512,7 +522,10 @@ function BotWorkspace({
     return tabId === undefined || tabId.trim().length === 0 ? {} : { tabId };
   };
   const startShowMeRecording = async () => {
-    if (mainThreadId === null) return;
+    if (mainThreadRef === null || mainThreadId === null) {
+      showActionError(gt("Could not start recording"), gt("The bot's main thread is not ready."));
+      return;
+    }
     setRecording({ status: "recording" });
     try {
       const result = await unwrapBotCommandResult(
@@ -520,6 +533,9 @@ function BotWorkspace({
       );
       recordingTabIdRef.current = result.tabId;
       setRecording(botWorkflowRecordingStarted(result));
+      useRightPanelStore.getState().openBrowser(mainThreadRef, result.tabId);
+      dockFloatingPreviewInPanel(mainThreadRef);
+      setManageOpen(false);
     } catch (error) {
       setRecording({ status: "idle" });
       showActionError(gt("Could not start recording"), error);
@@ -533,6 +549,8 @@ function BotWorkspace({
       );
       recordingTabIdRef.current = null;
       setRecording(botWorkflowRecordingStopped(result));
+      setManageTab("browser");
+      setManageOpen(true);
     } catch (error) {
       showActionError(gt("Could not stop recording"), error);
     }
@@ -598,15 +616,6 @@ function BotWorkspace({
   const identityFile = memoryFiles.find((file) => file.relativePath === "IDENTITY.md");
   const editBot = (input: BotCreateInput | BotUpdateInput) =>
     "id" in input ? commandPromise(updateBot(input)) : Promise.resolve();
-  // The diff panel and terminal drawer belong to the full thread view, so both lead there.
-  const sideChatPanel: SideChatParentPanel | null =
-    mainThreadRef === null
-      ? null
-      : {
-          hostRef: mainThreadRef,
-          openToolDiff: () => openThread(mainThreadRef.threadId),
-          runShellCommand: () => openThread(mainThreadRef.threadId),
-        };
 
   // Handlers that leave this long-lived component; see docs/internals/10_web-ui.md.
   const onOpenThread = useStableCallback(openThread);
@@ -682,106 +691,124 @@ function BotWorkspace({
   const onCreateEditorBrowserProfile = useStableCallback(createBrowserProfile);
 
   const pendingCount = actionableInboxItems.length + activityInboxItems.length;
+  const botHeaderLeading = (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      <BotAvatarBadge avatar={bot.avatar} size="sm" />
+      <h1 className="truncate text-sm font-medium">{bot.name}</h1>
+      <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:inline">
+        @{bot.handle}
+      </span>
+      <BotStatusDot status={bot.activity} />
+    </div>
+  );
+  const botHeaderActions = (
+    <>
+      {recording.status === "recording" ? (
+        <Button onClick={() => void stopShowMeRecording()} size="xs" variant="destructive">
+          <CircleStop aria-hidden />
+          <T>Stop recording</T>
+        </Button>
+      ) : null}
+      <Button
+        aria-expanded={manageOpen}
+        aria-haspopup="dialog"
+        onClick={() => changeManageOpen(true)}
+        size="xs"
+        variant="outline"
+      >
+        <SlidersHorizontal aria-hidden />
+        <T>Manage</T>
+        {pendingCount > 0 ? (
+          <Badge size="sm" variant={actionableInboxItems.length > 0 ? "warning" : "info"}>
+            {pendingCount}
+          </Badge>
+        ) : null}
+      </Button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button aria-label={gt("Bot actions")} size="icon-xs" variant="ghost">
+              <MoreHorizontal aria-hidden />
+            </Button>
+          }
+        />
+        <MenuPopup align="end">
+          <MenuItem disabled={handoffTargets.length === 0} onClick={openHandoff}>
+            <ArrowRightLeft aria-hidden />
+            <T>Hand off to another bot…</T>
+          </MenuItem>
+          <MenuItem onClick={() => setEditorOpen(true)}>
+            <Pencil aria-hidden />
+            <T>Edit bot…</T>
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem variant="destructive" onClick={archiveBot}>
+            <Archive aria-hidden />
+            <T>Archive bot</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </>
+  );
+  const botInboxStrip =
+    stripInboxItems.length > 0 ? (
+      <div className="shrink-0 border-b border-border bg-background px-4 py-3">
+        <BotInboxStrip
+          environmentId={environmentId}
+          items={stripInboxItems}
+          onOpenThread={onOpenInboxThread}
+          threadContextByThreadId={onInboxThreadContext}
+        />
+      </div>
+    ) : null;
+  const chatReady = mainThreadError === null && mainThreadRef !== null && mainThreadHydrated;
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
       {mainThreadRef === null ? null : <BotPreviewSessionSync threadRef={mainThreadRef} />}
       <div className="flex min-h-0 flex-1 flex-col">
-        <WorkspacePageHeader electron={isElectron}>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <BotAvatarBadge avatar={bot.avatar} size="sm" />
-            <h1 className="truncate text-sm font-medium">{bot.name}</h1>
-            <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:inline">
-              @{bot.handle}
-            </span>
-            <BotStatusDot status={bot.activity} />
-          </div>
-          <div
-            className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
-            data-workspace-titlebar-controls
-          >
-            <Button
-              aria-expanded={manageOpen}
-              aria-haspopup="dialog"
-              onClick={() => changeManageOpen(true)}
-              size="xs"
-              variant="outline"
-            >
-              <SlidersHorizontal aria-hidden />
-              <T>Manage</T>
-              {pendingCount > 0 ? (
-                <Badge size="sm" variant={actionableInboxItems.length > 0 ? "warning" : "info"}>
-                  {pendingCount}
-                </Badge>
-              ) : null}
-            </Button>
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button aria-label={gt("Bot actions")} size="icon-xs" variant="ghost">
-                    <MoreHorizontal aria-hidden />
-                  </Button>
-                }
-              />
-              <MenuPopup align="end">
-                <MenuItem disabled={handoffTargets.length === 0} onClick={openHandoff}>
-                  <ArrowRightLeft aria-hidden />
-                  <T>Hand off to another bot…</T>
-                </MenuItem>
-                <MenuItem onClick={() => setEditorOpen(true)}>
-                  <Pencil aria-hidden />
-                  <T>Edit bot…</T>
-                </MenuItem>
-                <MenuSeparator />
-                <MenuItem variant="destructive" onClick={archiveBot}>
-                  <Archive aria-hidden />
-                  <T>Archive bot</T>
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
-        </WorkspacePageHeader>
-
-        {stripInboxItems.length > 0 ? (
-          <div className="shrink-0 border-b border-border bg-background px-4 py-3">
-            <BotInboxStrip
-              environmentId={environmentId}
-              items={stripInboxItems}
-              onOpenThread={onOpenInboxThread}
-              threadContextByThreadId={onInboxThreadContext}
-            />
-          </div>
-        ) : null}
-        {mainThreadError !== null ? (
-          <Empty className="flex-1">
-            <EmptyHeader>
-              <EmptyTitle>
-                <T>Could not open this bot's chat</T>
-              </EmptyTitle>
-              <EmptyDescription>{mainThreadError}</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button onClick={() => setMainThreadError(null)} size="sm" variant="outline">
-                <T>Try again</T>
-              </Button>
-            </EmptyContent>
-          </Empty>
-        ) : mainThreadRef === null || sideChatPanel === null || !mainThreadHydrated ? (
-          <BotWorkspaceSkeleton label={<T>Opening this bot's chat…</T>} />
+        {chatReady ? (
+          <ChatView
+            customHeader={{
+              leading: botHeaderLeading,
+              actions: botHeaderActions,
+              below: botInboxStrip,
+            }}
+            environmentId={mainThreadRef.environmentId}
+            key={mainThreadRef.threadId}
+            routeKind="server"
+            threadId={mainThreadRef.threadId}
+          />
         ) : (
-          <div data-side-chat-pane className="flex min-h-0 flex-1 flex-col">
-            <BackgroundThreadContext value>
-              <ComposerHandleContext value={null}>
-                <ChatView
-                  embedded={sideChatPanel}
-                  environmentId={mainThreadRef.environmentId}
-                  key={mainThreadRef.threadId}
-                  routeKind="server"
-                  threadId={mainThreadRef.threadId}
-                />
-              </ComposerHandleContext>
-            </BackgroundThreadContext>
-          </div>
+          <>
+            <WorkspacePageHeader electron={isElectron}>
+              {botHeaderLeading}
+              <div
+                className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
+                data-workspace-titlebar-controls
+              >
+                {botHeaderActions}
+              </div>
+            </WorkspacePageHeader>
+            {botInboxStrip}
+            {mainThreadError !== null ? (
+              <Empty className="flex-1">
+                <EmptyHeader>
+                  <EmptyTitle>
+                    <T>Could not open this bot's chat</T>
+                  </EmptyTitle>
+                  <EmptyDescription>{mainThreadError}</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button onClick={() => setMainThreadError(null)} size="sm" variant="outline">
+                    <T>Try again</T>
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <BotWorkspaceSkeleton label={<T>Opening this bot's chat…</T>} />
+            )}
+          </>
         )}
       </div>
 

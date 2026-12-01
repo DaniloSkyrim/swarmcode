@@ -119,8 +119,25 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => workspaceViewFixture.navigate,
 }));
 
-vi.mock("~/components/ChatView", () => ({ default: () => "chat-view" }));
+vi.mock("~/components/ChatView", () => ({
+  default: (props: {
+    embedded?: unknown;
+    customHeader?: { leading?: ReactNode; actions?: ReactNode; below?: ReactNode };
+  }) => (
+    <div data-chat-embedded={props.embedded === undefined ? "false" : "true"}>
+      <header>
+        {props.customHeader?.leading}
+        {props.customHeader?.actions}
+      </header>
+      {props.customHeader?.below}
+      chat-view
+    </div>
+  ),
+}));
 vi.mock("~/components/ThreadRouteView", () => ({ useOpenThreadFamily: () => undefined }));
+vi.mock("~/components/preview/agentOpenedPreviews", () => ({
+  dockFloatingPreviewInPanel: vi.fn(),
+}));
 vi.mock("~/components/preview/openPreviewSession", () => ({
   openPreviewSession: vi.fn(async () => ({ _tag: "Success", value: { tabId: "tab:a" } })),
 }));
@@ -341,6 +358,7 @@ describe("BotWorkspaceView chrome", () => {
     expect(html).toContain("@ada");
     expect(html).toContain("Manage");
     expect(html).toContain("Bot actions");
+    expect(html).toContain('data-chat-embedded="false"');
     expect(html).toContain("chat-view");
     expect(html.match(/<button/g)).toHaveLength(2);
     expect(html).not.toContain("manage-panel");

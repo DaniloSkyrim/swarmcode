@@ -374,6 +374,10 @@ export type BotFactoryRoutine = typeof BotFactoryRoutine.Type;
 
 export const BotFactoryCreateInput = Schema.Struct({
   ...agentCreateFields,
+  preferredModelSelection: Schema.optional(Schema.NullOr(ModelSelection)).annotate({
+    description:
+      "Omit unless the user explicitly asked for a specific model; unset follows the Bots default.",
+  }),
   rolePrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(24_000)),
   playbooks: Schema.optional(Schema.Array(BotFactoryPlaybook).check(Schema.isMaxLength(8))),
   firstTask: Schema.optional(
@@ -390,6 +394,10 @@ export type BotFactoryCreateInput = typeof BotFactoryCreateInput.Type;
 
 export const BotFactoryUpdateInput = Schema.Struct({
   ...agentUpdateFields,
+  preferredModelSelection: Schema.optional(Schema.NullOr(ModelSelection)).annotate({
+    description:
+      "Omit to keep current model, or pass null to follow the Bots default. Set only when requested.",
+  }),
   rolePrompt: Schema.optional(Schema.String.check(Schema.isMaxLength(24_000))),
 });
 export type BotFactoryUpdateInput = typeof BotFactoryUpdateInput.Type;

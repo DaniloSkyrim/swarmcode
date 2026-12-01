@@ -123,7 +123,7 @@ const factoryResult = Schema.Struct({ id: BotId, handle: BotHandle, link: Schema
 const BotCreateTool = Tool.make("bot_create", {
   ...shared,
   description:
-    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. Optional firstTask starts its first job in a thread it manages. The factory cannot grant itself access or install templates.",
+    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. Optional firstTask starts its first job in a thread it manages. Omit preferredModelSelection unless the user explicitly asked for a specific model. The factory cannot grant itself access or install templates.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...BotFactoryCreateInput.fields,
@@ -156,7 +156,7 @@ const BotUpdateTool = Tool.make("bot_update", {
     ...BotFactoryUpdateInput.fields,
   }),
   success: factoryResult,
-  dependencies: [...factoryDependencies, ProjectService.ProjectService],
+  dependencies: [...factoryDependencies, ...modelDependencies],
 })
   .annotate(Tool.Title, "Update an R3 bot")
   .annotate(Tool.Strict, true)
@@ -201,7 +201,9 @@ const BotOpenTool = Tool.make("bot_open", {
     handle: Schema.optional(TrimmedNonEmptyString),
     message: Schema.optional(TrimmedNonEmptyString),
     projectId: Schema.optional(ProjectId),
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(ModelSelection).annotate({
+      description: "Omit unless the user asked for a specific model; follows the bot's model.",
+    }),
   }),
   success: Schema.Struct({
     botId: BotId,
@@ -238,7 +240,9 @@ const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
     projectId: Schema.optional(ProjectId),
     title: Schema.optional(TrimmedNonEmptyString),
     message: Schema.String,
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(ModelSelection).annotate({
+      description: "Omit unless the user asked for a specific model; follows the bot's model.",
+    }),
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   }),
   success: Schema.Struct({

@@ -128,6 +128,7 @@ const harness = (input?: {
   readonly scratchProjectId?: ProjectId;
   readonly extraShells?: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly dispatched?: Array<OrchestrationV2ServerCommand>;
+  readonly botDefaultModelSelection?: ModelSelection | null | undefined;
 }) => {
   const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
   const factoryThread = input?.factoryThread;
@@ -152,7 +153,9 @@ const harness = (input?: {
       capabilities: new Set(["orchestration" as const]),
     }),
     Layer.mock(BotService.BotService)({
-      getSettings: Effect.succeed({ defaultModelSelection: null }),
+      getSettings: Effect.succeed({
+        defaultModelSelection: input?.botDefaultModelSelection ?? null,
+      }),
       list: () => Effect.succeed(bots.filter((record) => record.archivedAt === null)),
       get: ({ id }) => Effect.succeed(bots.find((record) => record.id === id) ?? null),
       create: (create, factory) =>
@@ -163,6 +166,12 @@ const harness = (input?: {
           const created = {
             ...bot(BotId.make("bot:scout"), "scout"),
             name: create.name,
+            preferredModelSelection:
+              create.preferredModelSelection !== undefined
+                ? create.preferredModelSelection
+                : input?.botDefaultModelSelection !== undefined
+                  ? null
+                  : modelSelection,
             assignedProjectIds: create.assignedProjectIds ?? [],
             defaultRuntimeMode: create.defaultRuntimeMode ?? null,
           };
@@ -181,8 +190,14 @@ const harness = (input?: {
       update: (update, caller) =>
         Effect.sync(() => {
           assert.equal(caller?.threadId, factoryThread?.id);
-          assert.isTrue(update.archived);
-          return { ...bots.find((record) => record.id === update.id)!, archivedAt: at };
+          const existing = bots.find((record) => record.id === update.id)!;
+          return {
+            ...existing,
+            ...(update.archived === undefined ? {} : { archivedAt: update.archived ? at : null }),
+            ...(update.preferredModelSelection === undefined
+              ? {}
+              : { preferredModelSelection: update.preferredModelSelection }),
+          };
         }),
     }),
     Layer.mock(BotStore.BotStore)({
@@ -459,6 +474,100 @@ it.effect("bot_create persists and returns the main thread", () =>
     assert.equal(launched[0]?.managedByBotId, created.id);
     assert.isUndefined(launched[0]?.initialMessage);
   }),
+);
+
+it.effect(
+  "bot_create shows the configured bots default or explicit override in approval and launches with the bots default",
+  () =>
+    Effect.gen(function* () {
+      const botsDefault: ModelSelection = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-hydrogen",
+        options: [{ id: "thought_level", value: "medium" }],
+      };
+      const overrideModel: ModelSelection = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "high" }],
+      };
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const dependencies = harness({
+        factoryThread: { ...designerThread(), modelSelection: overrideModel },
+        launched,
+        botDefaultModelSelection: botsDefault,
+      });
+
+      const guide = yield* callTool<{ guide: string }>(dependencies, "bot_design_guide", {});
+      assert.include(
+        guide.guide,
+        "Leave it unset unless the user explicitly asks for a specific model",
+      );
+
+      const askedDefault: Array<string> = [];
+      yield* callTool<{ id: BotId; mainThreadId: ThreadId }>(
+        dependencies,
+        "bot_create",
+        scoutDesign,
+      ).pipe(approving("accept", askedDefault));
+      assert.include(
+        askedDefault[0]!,
+        "Model: antigravity/gemini-4-hydrogen (thought_level=medium) (bots default)",
+      );
+      assert.deepStrictEqual(launched[0]?.modelSelection, botsDefault);
+
+      const askedOverride: Array<string> = [];
+      yield* callTool<{ id: BotId; mainThreadId: ThreadId }>(dependencies, "bot_create", {
+        ...scoutDesign,
+        preferredModelSelection: overrideModel,
+      }).pipe(approving("accept", askedOverride));
+      assert.include(
+        askedOverride[0]!,
+        "Model: antigravity/gemini-4-neon (thought_level=high) (override)",
+      );
+      assert.deepStrictEqual(launched[1]?.modelSelection, overrideModel);
+    }),
+);
+
+it.effect(
+  "bot_update syncs an idle main thread when preferredModelSelection is cleared back to the bots default",
+  () =>
+    Effect.gen(function* () {
+      const botsDefault: ModelSelection = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-hydrogen",
+        options: [{ id: "thought_level", value: "medium" }],
+      };
+      const overrideModel: ModelSelection = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "high" }],
+      };
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const idleMain = {
+        ...shell(mainThreadId),
+        activeRunId: null,
+        modelSelection: overrideModel,
+      } as unknown as OrchestrationV2ThreadShell;
+      const dependencies = harness({
+        factoryThread: designerThread(),
+        bots: [{ ...bot(botId, "ada", mainThreadId), preferredModelSelection: overrideModel }],
+        extraShells: new Map([[mainThreadId, idleMain]]),
+        dispatched,
+        botDefaultModelSelection: botsDefault,
+      });
+
+      yield* callTool<{ id: BotId }>(dependencies, "bot_update", {
+        id: botId,
+        preferredModelSelection: null,
+      });
+
+      assert.lengthOf(dispatched, 1);
+      assert.equal(dispatched[0]?.type, "thread.model-selection.set");
+      if (dispatched[0]?.type === "thread.model-selection.set") {
+        assert.equal(dispatched[0].threadId, mainThreadId);
+        assert.deepStrictEqual(dispatched[0].modelSelection, botsDefault);
+      }
+    }),
 );
 
 it.effect("bot_create shows and launches the approved first task", () =>

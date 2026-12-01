@@ -1,4 +1,4 @@
-import { BotId } from "@t3tools/contracts";
+import { BotId, INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -22,7 +22,7 @@ const fixture = vi.hoisted(() => {
     assignedProjectIds: ["project:a"],
     skillNames: [],
     connectedAppIds: [],
-    browserProfileId: null,
+    browserProfileId: null as string | null,
     mainThreadId: "thread:a",
     memoryRoot: "/tmp/ada",
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -54,6 +54,28 @@ const fixture = vi.hoisted(() => {
     lastRenderKinds: new Set<string>(),
     lastRenderAtoms: new Set<string>(),
     refreshedKinds: [] as string[],
+    lastChatProps: null as null | { embedded?: unknown; hasCustomHeader: boolean },
+    openPreviewSession: vi.fn(async (_input?: unknown) => ({
+      _tag: "Success" as const,
+      value: { tabId: "tab:a" },
+    })),
+    openBrowser: vi.fn(),
+    dockFloatingPreviewInPanel: vi.fn(),
+    startWorkflow: vi.fn(async () => ({
+      _tag: "Success" as const,
+      value: { tabId: "tab:rec", startedAt: "2026-01-01T00:00:00.000Z" },
+    })),
+    stopWorkflow: vi.fn(async () => ({
+      _tag: "Success" as const,
+      value: {
+        tabId: "tab:rec",
+        startedAt: "2026-01-01T00:00:00.000Z",
+        stoppedAt: "2026-01-01T00:00:05.000Z",
+        startUrl: "https://example.com",
+        steps: [{ action: "navigate", url: "https://example.com" }],
+        markdown: "1. Go to https://example.com",
+      },
+    })),
   };
 });
 
@@ -72,10 +94,33 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => vi.fn(),
 }));
 
-vi.mock("~/components/ChatView", () => ({ default: () => <div>chat-view</div> }));
+vi.mock("~/components/ChatView", () => ({
+  default: (props: {
+    embedded?: unknown;
+    customHeader?: { leading?: ReactNode; actions?: ReactNode; below?: ReactNode };
+  }) => {
+    fixture.lastChatProps = {
+      embedded: props.embedded,
+      hasCustomHeader: props.customHeader !== undefined,
+    };
+    return (
+      <div>
+        <header>
+          {props.customHeader?.leading}
+          {props.customHeader?.actions}
+        </header>
+        {props.customHeader?.below}
+        <div>chat-view</div>
+      </div>
+    );
+  },
+}));
 vi.mock("~/components/ThreadRouteView", () => ({ useOpenThreadFamily: () => undefined }));
+vi.mock("~/components/preview/agentOpenedPreviews", () => ({
+  dockFloatingPreviewInPanel: (...args: unknown[]) => fixture.dockFloatingPreviewInPanel(...args),
+}));
 vi.mock("~/components/preview/openPreviewSession", () => ({
-  openPreviewSession: vi.fn(async () => ({ _tag: "Success", value: { tabId: "tab:a" } })),
+  openPreviewSession: (input: unknown) => fixture.openPreviewSession(input),
 }));
 vi.mock("~/components/preview/usePreviewSession", () => ({ usePreviewSession: () => undefined }));
 vi.mock("~/components/ui/sidebar", async (importOriginal) => ({
@@ -90,7 +135,7 @@ vi.mock("~/components/ui/toast", async (importOriginal) => ({
 }));
 vi.mock("~/previewStateStore", () => ({ useThreadPreviewState: () => ({ activeTabId: null }) }));
 vi.mock("~/rightPanelStore", () => ({
-  useRightPanelStore: { getState: () => ({ openBrowser: vi.fn() }) },
+  useRightPanelStore: { getState: () => ({ openBrowser: fixture.openBrowser }) },
 }));
 vi.mock("~/state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/entities")>()),
@@ -180,8 +225,8 @@ vi.mock("~/state/bots", () => {
     useRespondToBotInbox: command,
     useRunBotScheduledTaskNow: command,
     useSaveBotPlaybook: command,
-    useStartBotWorkflow: command,
-    useStopBotWorkflow: command,
+    useStartBotWorkflow: () => fixture.startWorkflow,
+    useStopBotWorkflow: () => fixture.stopWorkflow,
     useToggleBotScheduledTask: command,
     useUpdateBot: command,
     useUpsertBotScheduledTask: command,
@@ -299,4 +344,68 @@ it("re-reads a Manage tab's cached lists when the tab is shown again", async () 
   await userEvent.click(page.getByRole("button", { name: "Manage" }));
   await expect.element(page.getByRole("tab", { name: "Playbooks", selected: true })).toBeVisible();
   expect(fixture.refreshedKinds).toEqual(["memory", "playbooks"]);
+});
+
+it("opens normal and private browser tabs in the right panel, closes Manage, and wires Show me recording", async () => {
+  const previousProfileId = fixture.bot.browserProfileId;
+  fixture.bot.browserProfileId = "default";
+  fixture.lastChatProps = null;
+  fixture.openPreviewSession.mockClear();
+  fixture.openBrowser.mockClear();
+  fixture.dockFloatingPreviewInPanel.mockClear();
+  fixture.startWorkflow.mockClear();
+  fixture.stopWorkflow.mockClear();
+  try {
+    await using _screen = await render(<BotWorkspaceView botId={BotId.make("bot:a")} />);
+    await expect.element(page.getByText("chat-view")).toBeVisible();
+    expect(fixture.lastChatProps).toEqual({ embedded: undefined, hasCustomHeader: true });
+
+    await userEvent.click(page.getByRole("button", { name: "Manage" }));
+    await userEvent.click(page.getByRole("tab", { name: "Browser" }));
+    await userEvent.click(page.getByRole("button", { name: "Open browser tab" }));
+
+    await expect
+      .element(page.getByRole("button", { name: "Manage" }))
+      .toHaveAttribute("aria-expanded", "false");
+    expect(fixture.openPreviewSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: "default",
+        threadRef: { environmentId: "environment:a", threadId: "thread:a" },
+      }),
+    );
+    expect(fixture.openBrowser).toHaveBeenCalledWith(
+      { environmentId: "environment:a", threadId: "thread:a" },
+      "tab:a",
+    );
+    expect(fixture.dockFloatingPreviewInPanel).toHaveBeenCalledWith({
+      environmentId: "environment:a",
+      threadId: "thread:a",
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Manage" }));
+    await userEvent.click(page.getByRole("button", { name: "Open private tab" }));
+    await expect
+      .element(page.getByRole("button", { name: "Manage" }))
+      .toHaveAttribute("aria-expanded", "false");
+    expect(fixture.openPreviewSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profileId: INCOGNITO_BROWSER_PROFILE_ID }),
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Manage" }));
+    await userEvent.click(page.getByRole("button", { name: "Start recording" }));
+    await expect
+      .element(page.getByRole("button", { name: "Manage" }))
+      .toHaveAttribute("aria-expanded", "false");
+    expect(fixture.openBrowser).toHaveBeenLastCalledWith(
+      { environmentId: "environment:a", threadId: "thread:a" },
+      "tab:rec",
+    );
+    await expect.element(page.getByRole("button", { name: "Stop recording" })).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
+    await expect.element(page.getByRole("button", { name: "Save as playbook" })).toBeVisible();
+    expect(fixture.stopWorkflow).toHaveBeenCalledTimes(1);
+  } finally {
+    fixture.bot.browserProfileId = previousProfileId;
+  }
 });

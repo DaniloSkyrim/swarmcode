@@ -9,6 +9,8 @@ type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "ma
   readonly widthStorageKey: string;
   readonly sheetAnimationDurationMs: number;
   readonly onCloseSheet: () => void;
+  /** Optional controls rendered inside the inline tab bar (used when a view replaces the root floating controls). */
+  readonly inlineLayoutControls?: RightPanelTabsProps["layoutControls"];
 };
 
 /**
@@ -25,6 +27,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     onCloseSheet,
     maximized,
     layoutControls,
+    inlineLayoutControls,
     ...tabs
   } = props;
   const inlineSize = usePreviewPanelInlineSize({
@@ -32,7 +35,15 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     widthStorageKey,
   });
   if (!sheet) {
-    return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+    return (
+      <RightPanelTabs
+        {...tabs}
+        mode="inline"
+        maximized={maximized}
+        inlineSize={inlineSize}
+        {...(inlineLayoutControls !== undefined ? { layoutControls: inlineLayoutControls } : {})}
+      />
+    );
   }
   return (
     <RightPanelSheet
