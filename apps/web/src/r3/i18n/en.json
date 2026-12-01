@@ -316,7 +316,6 @@
   "15751a8b427533d2": "Runs in: {mode}",
   "ba74ff98a0c870fd": "New threads and routines this bot starts use this mode. Existing routines keep their own.",
   "dd8f2e8000738922": "Change access",
-  "d390f18edf064da1": "The thread could not be moved.",
   "63739f23d55fa6a9": "Moving…",
   "073d12445bafce07": "Move",
   "13cbedf16ef5992f": "Move to another machine",
