@@ -166,11 +166,7 @@ import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  SidebarBotModeGroups,
-  SidebarBotModeHeader,
-  useSidebarBotTree,
-} from "./sidebar/SidebarBotModeTree";
+import { SidebarBotModeGroups, useSidebarBotTree } from "./sidebar/SidebarBotModeTree";
 import { SidebarBotsSection, useSidebarBots } from "./sidebar/SidebarBotsSection";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -3445,7 +3441,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <SidebarBotsSection state={sidebarBots} />
+        <SidebarBotsSection state={sidebarBots} tree={botTree} />
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
@@ -3577,7 +3573,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          <SidebarBotModeHeader tree={botTree} onExitBotMode={sidebarBots.exitBotMode} />
           {!isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
