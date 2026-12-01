@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as McpThreadApprovals from "../agy/McpThreadApprovals.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -73,6 +74,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const threadApprovals = yield* Effect.serviceOption(McpThreadApprovals.McpThreadApprovals);
 
     return RuntimeRequestServiceV2.of({
       respond: Effect.fn("RuntimeRequestService.respond")(
@@ -105,6 +107,15 @@ export const layer: Layer.Layer<
               providerSessionId: input.providerSessionId,
               requestId: input.requestId,
             });
+          }
+          if (
+            Option.isSome(threadApprovals) &&
+            (yield* threadApprovals.value.respond({
+              requestId: input.requestId,
+              ...(input.decision === undefined ? {} : { decision: input.decision }),
+            }))
+          ) {
+            return;
           }
           const session = yield* sessions.get(input.providerSessionId);
           if (Option.isNone(session)) {

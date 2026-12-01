@@ -54,6 +54,7 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as McpThreadApprovals from "../agy/McpThreadApprovals.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1405,6 +1406,9 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
   const sessions = Option.getOrUndefined(
     yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions),
   );
+  const threadApprovals = Option.getOrUndefined(
+    yield* Effect.serviceOption(McpThreadApprovals.McpThreadApprovals),
+  );
   const askingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
@@ -1412,12 +1416,14 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
-          const exit = yield* options
-            .handle(payload)
-            .pipe(
-              Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
-              Effect.exit,
-            );
+          const exit = yield* options.handle(payload).pipe(
+            Effect.provideService(McpClientInput.McpClientInput, {
+              request,
+              sessions,
+              threadApprovals,
+            }),
+            Effect.exit,
+          );
           return (yield* Ref.get(request)) ?? (yield* exit);
         }),
       });
@@ -1748,18 +1754,20 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
         const client =
           Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
-          McpSchema.McpServerClient.of({
-            clientId: 0,
-            clientCapabilities: requestContext?.clientCapabilities ?? {},
-            clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
-            protocolVersion: enabledWhenFallbackClient.protocolVersion,
-            initializePayload: {
-              protocolVersion: enabledWhenFallbackClient.protocolVersion,
-              capabilities: requestContext?.clientCapabilities ?? {},
+          McpClientInput.markStatelessFallbackClient(
+            McpSchema.McpServerClient.of({
+              clientId: 0,
+              clientCapabilities: requestContext?.clientCapabilities ?? {},
               clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
-            },
-            getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
-          });
+              protocolVersion: enabledWhenFallbackClient.protocolVersion,
+              initializePayload: {
+                protocolVersion: enabledWhenFallbackClient.protocolVersion,
+                capabilities: requestContext?.clientCapabilities ?? {},
+                clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
+              },
+              getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
+            }),
+          );
         return server
           .callTool({
             name,

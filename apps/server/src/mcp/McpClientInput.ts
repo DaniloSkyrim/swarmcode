@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { McpSchema } from "effect/ai";
 
+import type * as McpThreadApprovals from "../agy/McpThreadApprovals.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 /**
@@ -20,6 +21,8 @@ export class McpClientInput extends Context.Service<
     readonly request: Ref.Ref<McpSchema.InputRequired | undefined>;
     /** Where a thread's adapter finds what T3 Code asks through the thread's own client. */
     readonly sessions?: McpProviderSessions.McpProviderSessions["Service"] | undefined;
+    /** Server-managed thread approval cards for providers without native MCP elicitation UI. */
+    readonly threadApprovals?: McpThreadApprovals.McpThreadApprovals["Service"] | undefined;
   }
 >()("t3/mcp/McpClientInput") {}
 
@@ -50,14 +53,32 @@ const takesForms = (context: McpSchema.McpRequestContext["Service"] | undefined)
   );
 };
 
+const statelessFallbackClients = new WeakSet<object>();
+
+export const markStatelessFallbackClient = <T extends object>(client: T): T => {
+  statelessFallbackClients.add(client);
+  return client;
+};
+
 /** Whether `askApproval` can reach the person behind this call, over its session or with its answer. */
 export const canAsk = Effect.gen(function* () {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
-  if (!takesForms(context)) return false;
-  return (
-    Option.isSome(yield* Effect.serviceOption(McpSchema.McpServerClient)) ||
-    Option.isSome(yield* Effect.serviceOption(McpClientInput))
-  );
+  const session = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpServerClient));
+  const hasRealSession = session !== undefined && !statelessFallbackClients.has(session);
+  const pending = Option.getOrUndefined(yield* Effect.serviceOption(McpClientInput));
+  const thread = Option.getOrUndefined(
+    yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+  )?.thread;
+  const threadApprovals = pending?.threadApprovals;
+  const nativeReady = takesForms(context) && (hasRealSession || pending !== undefined);
+  if (thread !== undefined && threadApprovals !== undefined) {
+    const nativeShown =
+      pending?.sessions !== undefined &&
+      (yield* pending.sessions.areApprovalRequestsShown(thread.providerInstanceId));
+    if (nativeShown && nativeReady) return true;
+    return yield* threadApprovals.canAsk(thread);
+  }
+  return nativeReady;
 });
 const decodeElicitRequest = Schema.decodeEffect(McpSchema.ElicitRequestFormParams);
 
@@ -130,9 +151,28 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   readonly pushHooks?: ProviderApprovalPushHooks;
 }): Effect.fn.Return<Approval> {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
+  const pending = Option.getOrUndefined(yield* Effect.serviceOption(McpClientInput));
+  const session = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpServerClient));
+  const hasRealSession = session !== undefined && !statelessFallbackClients.has(session);
+  const thread = Option.getOrUndefined(
+    yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+  )?.thread;
+  const threadApprovals = pending?.threadApprovals;
+  if (thread !== undefined && threadApprovals !== undefined) {
+    const nativeShown =
+      pending?.sessions !== undefined &&
+      (yield* pending.sessions.areApprovalRequestsShown(thread.providerInstanceId));
+    const nativeReady = takesForms(context) && (hasRealSession || pending !== undefined);
+    if (!(nativeShown && nativeReady)) {
+      return yield* threadApprovals.askApproval({
+        thread,
+        message: input.message,
+        ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+      });
+    }
+  }
   if (context === undefined || !takesForms(context)) return "unavailable";
   const params = { mode: "form", message: input.message, requestedSchema: consentForm } as const;
-  const pending = Option.getOrUndefined(yield* Effect.serviceOption(McpClientInput));
   const requests = yield* threadRequests;
   // A thread's client hands its adapter the message and a server name to show. The request is
   // left with the thread's MCP session too, so the adapter knows T3 Code asked it and what it
@@ -147,8 +187,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
         });
 
   // A session: the server asks over it and waits here for the answer.
-  const session = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpServerClient));
-  if (session !== undefined) {
+  if (hasRealSession) {
     const request = yield* decodeElicitRequest(params).pipe(Effect.orDie);
     const recorded = yield* record;
     return yield* session.getClient.pipe(

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { type BotRecord, BotId } from "@t3tools/contracts";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -86,7 +87,7 @@ it.effect("writes, reads, lists and deletes memory files with optimistic hash ch
   ),
 );
 
-it.effect("strictly rejects traversal, absolute paths, unsupported files and symlink escapes", () =>
+it.effect("strictly rejects traversal, absolute paths and unsupported files", () =>
   withMemory(
     Effect.gen(function* () {
       const memory = yield* BotMemoryService.BotMemoryService;
@@ -107,6 +108,19 @@ it.effect("strictly rejects traversal, absolute paths, unsupported files and sym
         );
         assert.equal(failure._tag, "BotMemoryPathError");
       }
+    }),
+  ),
+);
+
+it.effect.skipIf(!symlinksSupported)("strictly rejects symlink escapes", () =>
+  withMemory(
+    Effect.gen(function* () {
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-memory-symlinks-" });
+      const memoryRoot = path.join(directory, "bot");
+      const subject = bot(memoryRoot);
 
       yield* fs.makeDirectory(memoryRoot, { recursive: true });
       const outside = path.join(directory, "outside.md");

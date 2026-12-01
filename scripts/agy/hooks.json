@@ -26,6 +26,8 @@
     "apps/mobile/src/lib/agyModelOptions.ts",
     "apps/mobile/src/state/agySwarm.ts",
     "apps/mobile/src/state/swarmBot.ts",
+    "apps/server/src/agy/McpThreadApprovals.test.ts",
+    "apps/server/src/agy/McpThreadApprovals.ts",
     "apps/server/src/agy/agyPromptExpansion.test.ts",
     "apps/server/src/agy/agyPromptExpansion.ts",
     "apps/server/src/agy/agyPrompts.ts",
@@ -147,7 +149,98 @@
     },
     {
       "file": "apps/server/src/mcp/McpHttpServer.ts",
-      "snippets": ["layerMilestoneEvents, layerSwarmToolkit"]
+      "snippets": [
+        "layerMilestoneEvents, layerSwarmToolkit",
+        "Effect.serviceOption(McpThreadApprovals.McpThreadApprovals)",
+        "McpClientInput.markStatelessFallbackClient("
+      ]
+    },
+    {
+      "file": "apps/server/src/mcp/McpClientInput.ts",
+      "snippets": [
+        "export const markStatelessFallbackClient = ",
+        "readonly threadApprovals?: McpThreadApprovals.McpThreadApprovals[\"Service\"] | undefined;",
+        "threadApprovals.canAsk(thread)",
+        "threadApprovals.askApproval({"
+      ]
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/RuntimeRequestService.ts",
+      "snippets": [
+        "Effect.serviceOption(McpThreadApprovals.McpThreadApprovals)",
+        "threadApprovals.value.respond({"
+      ]
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/runtimeLayer.ts",
+      "snippets": [
+        "const layerMcpThreadApprovalsProvided = McpThreadApprovals.layer.pipe(",
+        "layerMcpThreadApprovalsProvided,",
+        "layerBotStoreProvided,",
+        "Layer.provideMerge(layerBotsCore),"
+      ]
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+      "snippets": [
+        "const botStore = yield* Effect.serviceOption(BotStore.BotStore);",
+        "bots.some((bot) => bot.mainThreadId === threadId)"
+      ]
+    },
+    {
+      "file": "apps/server/src/mcp/toolkits/bots/factory.ts",
+      "snippets": [
+        "const isAllowedRegularThread = (thread: OrchestrationV2ThreadShell) =>",
+        "isAllowedRegularThread(thread)",
+        "Use a regular thread or a bot with the Can create bots grant.",
+        "if (trigger.linkedSender !== undefined)"
+      ]
+    },
+    {
+      "file": "apps/server/src/mcp/toolkits/bots/tools.ts",
+      "snippets": [
+        "mainThreadId: Schema.NullOr(ThreadId),",
+        "const BotOpenTool = Tool.make(\"bot_open\", {",
+        "isMainThread: Schema.Boolean,",
+        "BotOpenTool,"
+      ]
+    },
+    {
+      "file": "apps/server/src/mcp/toolkits/bots/handlers.ts",
+      "snippets": ["bot_open: McpToolAccess.startsThreads("]
+    },
+    {
+      "file": "apps/server/src/mcp/toolkits/toolSearch/tools.ts",
+      "snippets": ["bots (bot_*),"]
+    },
+    {
+      "file": "apps/server/src/bots/BotConnectedAppsService.ts",
+      "snippets": [
+        "const connectedAppSecretName = (appId: string) => `bot-connected-app-${appId}-api-key`;",
+        "const legacyConnectedAppSecretName = (appId: string) => `bot-connected-app:${appId}:api-key`;"
+      ]
+    },
+    {
+      "file": "apps/server/src/bots/BotStore.ts",
+      "snippets": ["item.runtimeRequestId !== null"]
+    },
+    {
+      "file": "apps/server/src/bots/BotDesignGuide.ts",
+      "snippets": [
+        "use bot_open, bot_list_threads, and bot_spawn_thread to work with a bot's threads.",
+        "Only a regular live thread or an explicitly granted bot can use them."
+      ]
+    },
+    {
+      "file": "apps/server/src/bots/BotMentionContext.ts",
+      "snippets": ["call bot_open with handle="]
+    },
+    {
+      "file": "apps/server/src/bots/BotTurnContext.ts",
+      "snippets": [
+        "const fallbackIdentity = bot.rolePrompt.trim();",
+        "botId=${quoteJsonString(bot.id)}) in thread ${quoteJsonString(thread.id)}."
+      ]
     },
     {
       "file": "apps/server/src/mcp/McpToolExposure.ts",

@@ -8,6 +8,7 @@ import {
   type BotRecord,
   DEFAULT_SERVER_SETTINGS,
   MessageId,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -152,7 +153,7 @@ const serveBox = (created: Ref.Ref<ReadonlyArray<Created>>) => {
  * The laptop: the same bot tools, forwarding to linked environments, called by its own thread
  * `designer`. `person` answers what the thread's client is asked, or cannot be asked at all.
  */
-const makeLaptop = (createdBy: "user" | "agent", subagent = false) =>
+const makeLaptop = (createdBy: "user" | "agent", extra: Partial<OrchestrationV2ThreadShell> = {}) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     const here = yield* Layer.build(
@@ -165,23 +166,12 @@ const makeLaptop = (createdBy: "user" | "agent", subagent = false) =>
             getThreadShell: (id) =>
               Effect.succeed(
                 id === designer
-                  ? (() => {
-                      const shell = liveThreadShell(id, { activeRunId: runId });
-                      return {
-                        ...shell,
-                        title: "Design",
-                        createdBy,
-                        ...(subagent
-                          ? {
-                              lineage: {
-                                ...shell.lineage,
-                                parentThreadId: ThreadId.make("parent"),
-                                relationshipToParent: "subagent" as const,
-                              },
-                            }
-                          : {}),
-                      };
-                    })()
+                  ? {
+                      ...liveThreadShell(id, { activeRunId: runId }),
+                      title: "Design",
+                      createdBy,
+                      ...extra,
+                    }
                   : null,
               ),
           }),
@@ -323,8 +313,14 @@ it.effect("holds the calling thread to the factory rule before anything leaves",
     Effect.gen(function* () {
       const created = yield* Ref.make<ReadonlyArray<Created>>([]);
       const b = yield* serveBox(created);
-      // A subagent thread is no person's decision, wherever the bot would go.
-      const a = yield* makeLaptop("agent", true);
+      // Subagents, swarm members, workflows, and delegated threads are blocked before forwarding.
+      const a = yield* makeLaptop("agent", {
+        lineage: {
+          rootThreadId: ThreadId.make("thread:laptop-root"),
+          parentThreadId: ThreadId.make("thread:laptop-root"),
+          relationshipToParent: "subagent",
+        },
+      });
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(b.bearers, []);
 
@@ -337,4 +333,24 @@ it.effect("holds the calling thread to the factory rule before anything leaves",
       assert.deepStrictEqual(yield* Ref.get(created), []);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "allows a top-level MCP-launched thread to create a bot on a linked environment once approved",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const created = yield* Ref.make<ReadonlyArray<Created>>([]);
+        const b = yield* serveBox(created);
+        const a = yield* makeLaptop("agent");
+        yield* linkTo(a.links, b, "auto");
+
+        const asked: Array<string> = [];
+        const result = yield* a.call("bot_create", design, { answer: "accept", asked });
+        assert.equal(result.isError, false, JSON.stringify(result.content));
+        assert.lengthOf(asked, 1);
+        const [create] = yield* Ref.get(created);
+        assert.equal(create?.input.name, "Scout");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
