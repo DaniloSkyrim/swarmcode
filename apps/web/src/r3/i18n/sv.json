@@ -324,5 +324,6 @@
   "3e2048b5571ea514": "Den här datorn är inte länkad till någon annan dator.",
   "cc9df3894c9190e7": "Ta med ej committade ändringar",
   "cadf92bbb4538651": "De läggs i en WIP-commit som pushas till en transfer/-gren.",
-  "fb981eddd9b38f86": "Flytta till dator…"
+  "fb981eddd9b38f86": "Flytta till dator…",
+  "502a68c7e195a2e8": "Besvarad · frågade igen ({count})"
 }

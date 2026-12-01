@@ -4,6 +4,7 @@ import { ChevronRightIcon, MessageCircleQuestionIcon, ShieldAlertIcon } from "lu
 
 import { Badge } from "../ui/badge";
 import { BotInboxApprovalActions } from "./BotInboxApprovalActions";
+import { approvalRepeatCount } from "./botInboxRepeats";
 
 export interface BotInboxThreadContext {
   readonly title: string;
@@ -12,6 +13,8 @@ export interface BotInboxThreadContext {
 
 export interface BotInboxStripProps {
   readonly items: readonly BotInboxItem[];
+  /** Every inbox item, answered ones included, so an approval asked again can say so. */
+  readonly history?: readonly BotInboxItem[] | undefined;
   readonly threadContextByThreadId?: (threadId: ThreadId) => BotInboxThreadContext | undefined;
   /** Where the bot's threads live; approvals get inline controls only when it is known. */
   readonly environmentId?: EnvironmentId | null | undefined;
@@ -22,10 +25,12 @@ function RowText({
   item,
   context,
   approval,
+  repeats = 0,
 }: {
   readonly item: BotInboxItem;
   readonly context: BotInboxThreadContext | undefined;
   readonly approval: boolean;
+  readonly repeats?: number;
 }) {
   const gt = useGT();
   return (
@@ -35,6 +40,11 @@ function RowText({
           {approval ? gt("Approval needed") : gt("Input needed")}
         </span>
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{item.title}</span>
+        {repeats > 0 ? (
+          <Badge className="shrink-0 self-center" size="sm" variant="info">
+            {gt("Answered · asked again ({count})", { count: repeats })}
+          </Badge>
+        ) : null}
       </span>
       <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <span className="truncate">{context?.title ?? item.threadId}</span>
@@ -59,11 +69,13 @@ function OpenThreadLabel() {
 
 function ApprovalRow({
   item,
+  repeats,
   context,
   environmentId,
   onOpenThread,
 }: {
   readonly item: BotInboxItem;
+  readonly repeats: number;
   readonly context: BotInboxThreadContext | undefined;
   readonly environmentId: EnvironmentId | null;
   readonly onOpenThread: (item: BotInboxItem) => void;
@@ -72,7 +84,7 @@ function ApprovalRow({
     <div className="flex w-full items-start gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2">
       <ShieldAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
       <div className="min-w-0 flex-1">
-        <RowText approval context={context} item={item} />
+        <RowText approval context={context} item={item} repeats={repeats} />
         {environmentId === null ? null : (
           <BotInboxApprovalActions environmentId={environmentId} item={item} />
         )}
@@ -118,6 +130,7 @@ function QuestionRow({
  */
 export function BotInboxStrip({
   items,
+  history = items,
   threadContextByThreadId,
   environmentId = null,
   onOpenThread,
@@ -152,6 +165,7 @@ export function BotInboxStrip({
               context={threadContextByThreadId?.(item.threadId)}
               environmentId={environmentId}
               item={item}
+              repeats={approvalRepeatCount(item, history)}
               onOpenThread={onOpenThread}
             />
           ) : (

@@ -362,22 +362,21 @@ const layerBase: Layer.Layer<
         const staleRequests = new Set<RuntimeRequestId>();
         const staleNodes = new Set<NodeId>();
         for (const event of events) {
-          if (
-            event.type !== "runtime-request.updated" ||
-            event.payload.kind !== "user_input" ||
-            event.payload.status !== "cancelled"
-          )
+          if (event.type !== "runtime-request.updated" || event.payload.status !== "cancelled")
             continue;
           const current = yield* projectionStore.getRuntimeRequest(
             event.threadId,
             event.payload.id,
           );
-          if (
-            current?.status !== "pending" ||
-            current.kind !== "user_input" ||
-            current.providerTurnId !== event.payload.providerTurnId ||
-            current.responseCapability.type === "message"
-          ) {
+          const stale =
+            event.payload.kind === "user_input"
+              ? current?.status !== "pending" ||
+                current.kind !== "user_input" ||
+                current.providerTurnId !== event.payload.providerTurnId ||
+                current.responseCapability.type === "message"
+              : // An approval answered as its turn ended keeps the answer.
+                current !== undefined && current.status !== "pending";
+          if (stale) {
             staleRequests.add(event.payload.id);
             staleNodes.add(event.payload.nodeId);
           }
@@ -390,7 +389,8 @@ const layerBase: Layer.Layer<
               return event.payload.status !== "cancelled" || !staleNodes.has(event.payload.id);
             case "turn-item.updated":
               return (
-                event.payload.type !== "user_input_request" ||
+                (event.payload.type !== "user_input_request" &&
+                  event.payload.type !== "approval_request") ||
                 event.payload.status !== "cancelled" ||
                 !staleRequests.has(event.payload.requestId)
               );

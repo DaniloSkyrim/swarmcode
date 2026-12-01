@@ -511,6 +511,91 @@ it.effect("an archived bot's routine holds until the bot is unarchived", () =>
   }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
 );
 
+it.effect(
+  "a bot's routine runs on the bot's current model, not the one it was scheduled with",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scheduled-bot-model-" });
+      const botStoreLayer = BotStore.layerTest(path.join(directory, "bots.sqlite"));
+      const launchedModels = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            botStoreLayer,
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launch: (input) =>
+                Ref.update(launchedModels, (models) => [...models, input.modelSelection]).pipe(
+                  Effect.as({ threadId: ThreadId.make("thread:routine"), resumed: false } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const botStore = yield* BotStore.BotStore;
+        const at = "2026-01-01T00:00:00.000Z";
+        const current = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        };
+        const scheduledWith = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+        const bot = {
+          id: BotId.make("bot:model"),
+          name: "Model",
+          handle: "model",
+          rolePrompt: "You check things.",
+          identityHash: "b".repeat(64),
+          avatar: { kind: "monogram", value: "MO", color: "blue" },
+          preferredModelSelection: current,
+          defaultRuntimeMode: null,
+          assignedProjectIds: [],
+          skillNames: [],
+          connectedAppIds: [],
+          browserProfileId: null,
+          mainThreadId: null,
+          memoryRoot: "/tmp/model",
+          createdAt: at,
+          updatedAt: at,
+          archivedAt: null,
+        } as const;
+        yield* botStore.createBot(bot);
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:bot-model"),
+          title: "Bot routine",
+          prompt: "Run the routine",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: ProjectId.make("project:test"),
+          threadId: null,
+          threadMode: "new_thread",
+          managedByBotId: bot.id,
+          workspaceStrategy: { type: "root" },
+          modelSelection: scheduledWith,
+          runtimeMode: "auto",
+          interactionMode: "default",
+        });
+
+        yield* service.runNow({ id: task.id });
+        yield* botStore.updateBot({ ...bot, preferredModelSelection: null });
+        yield* service.runNow({ id: task.id });
+
+        assert.deepStrictEqual(yield* Ref.get(launchedModels), [current, scheduledWith]);
+      }).pipe(Effect.provide(Layer.mergeAll(layer, botStoreLayer)));
+    }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
+);
+
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();

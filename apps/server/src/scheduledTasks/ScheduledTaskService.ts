@@ -59,7 +59,12 @@ import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { archivedRoutineMessage, archivedRoutineOwner } from "../bots/BotRoutineHold.ts";
+import {
+  archivedRoutineMessage,
+  isRoutineOnHold,
+  routineModelSelection,
+  routineOwner,
+} from "../bots/BotRoutineHold.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -1070,9 +1075,9 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
-        const archivedOwner = yield* archivedRoutineOwner(botStore, active.managedByBotId);
-        if (archivedOwner !== null) {
-          const message = archivedRoutineMessage(archivedOwner);
+        const owner = yield* routineOwner(botStore, active.managedByBotId);
+        if (isRoutineOnHold(owner)) {
+          const message = archivedRoutineMessage(owner);
           if (webhook !== undefined) return yield* new WebhookDeliverySkipped({ reason: message });
           if (trigger !== "scheduled") return yield* taskError(message, { taskId: active.id });
           yield* rescheduleMissedRun(active, startedAt, "bot archived");
@@ -1188,7 +1193,7 @@ export const layer = Layer.effect(
                     projectId: active.projectId,
                     title: active.title,
                     titleRenamed: true,
-                    modelSelection: active.modelSelection,
+                    modelSelection: routineModelSelection(owner, active.modelSelection),
                     runtimeMode: active.runtimeMode,
                     interactionMode: active.interactionMode,
                     ...(active.managedByBotId === undefined

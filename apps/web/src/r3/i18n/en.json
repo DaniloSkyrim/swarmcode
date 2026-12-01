@@ -324,5 +324,6 @@
   "3e2048b5571ea514": "This machine does not link to another machine.",
   "cc9df3894c9190e7": "Include uncommitted changes",
   "cadf92bbb4538651": "They go into a WIP commit, pushed to a transfer/ branch.",
-  "fb981eddd9b38f86": "Move to machine…"
+  "fb981eddd9b38f86": "Move to machine…",
+  "502a68c7e195a2e8": "Answered · asked again ({count})"
 }
