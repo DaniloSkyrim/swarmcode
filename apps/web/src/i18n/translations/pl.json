@@ -13291,5 +13291,10 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
   "7bd5e60019b664e2": "R3 Code korzysta z własnych wydań Nightly.",
-  "fb3991d9b611327a": "Przywróć nazwę komputera"
+  "fb3991d9b611327a": "Przywróć nazwę komputera",
+  "a315f1af55e1949b": "Nie udało się wczytać komentarzy.",
+  "83913345842665dd": "Konto Grok Build",
+  "c28218a21b0c1bc4": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w T3 Code.",
+  "0ab16faca23d31b4": "Załącz do czatu",
+  "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie."
 }

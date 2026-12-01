@@ -13297,5 +13297,10 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {已尝试搜索 PR} other {已尝试搜索 PR {count} 次}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}",
   "7bd5e60019b664e2": "R3 Code 跟随自己的 Nightly 版本。",
-  "fb3991d9b611327a": "重置为机器名称"
+  "fb3991d9b611327a": "重置为机器名称",
+  "a315f1af55e1949b": "无法加载评论。",
+  "83913345842665dd": "Grok Build 账户",
+  "c28218a21b0c1bc4": "使用你提供给 T3 Code 的 API 密钥，向 Grok Build 查询你账户的用量。",
+  "0ab16faca23d31b4": "附加到聊天",
+  "5fa1bf9356566f49": "请打开此捕获所属的聊天，然后重试。"
 }

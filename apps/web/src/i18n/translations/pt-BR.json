@@ -13283,5 +13283,10 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
   "7bd5e60019b664e2": "O R3 Code segue suas próprias versões Nightly.",
-  "fb3991d9b611327a": "Redefinir para o nome da máquina"
+  "fb3991d9b611327a": "Redefinir para o nome da máquina",
+  "a315f1af55e1949b": "Não foi possível carregar os comentários.",
+  "83913345842665dd": "Conta do Grok Build",
+  "c28218a21b0c1bc4": "Consulta no Grok Build o uso da sua conta com a chave de API que você deu ao T3 Code.",
+  "0ab16faca23d31b4": "Anexar ao chat",
+  "5fa1bf9356566f49": "Abra o chat de onde veio esta captura e tente novamente."
 }

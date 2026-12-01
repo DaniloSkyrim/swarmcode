@@ -13291,5 +13291,10 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
   "7bd5e60019b664e2": "R3 Code follows its own Nightly releases.",
-  "fb3991d9b611327a": "Reset to the machine’s name"
+  "fb3991d9b611327a": "Reset to the machine’s name",
+  "a315f1af55e1949b": "Comments could not be loaded.",
+  "83913345842665dd": "Grok Build account",
+  "c28218a21b0c1bc4": "Asks Grok Build for your account's usage, using the API key you gave T3 Code.",
+  "0ab16faca23d31b4": "Attach to chat",
+  "5fa1bf9356566f49": "Open the chat this capture came from and try again."
 }

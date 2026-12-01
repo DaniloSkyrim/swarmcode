@@ -13283,5 +13283,10 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
   "7bd5e60019b664e2": "R3 Code folgt seinen eigenen Nightly-Releases.",
-  "fb3991d9b611327a": "Auf den Namen des Rechners zurücksetzen"
+  "fb3991d9b611327a": "Auf den Namen des Rechners zurücksetzen",
+  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
+  "83913345842665dd": "Grok Build-Konto",
+  "c28218a21b0c1bc4": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast.",
+  "0ab16faca23d31b4": "An Chat anhängen",
+  "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut."
 }
