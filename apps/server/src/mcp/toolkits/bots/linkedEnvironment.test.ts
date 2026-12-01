@@ -152,7 +152,7 @@ const serveBox = (created: Ref.Ref<ReadonlyArray<Created>>) => {
  * The laptop: the same bot tools, forwarding to linked environments, called by its own thread
  * `designer`. `person` answers what the thread's client is asked, or cannot be asked at all.
  */
-const makeLaptop = (createdBy: "user" | "agent") =>
+const makeLaptop = (createdBy: "user" | "agent", subagent = false) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     const here = yield* Layer.build(
@@ -165,7 +165,23 @@ const makeLaptop = (createdBy: "user" | "agent") =>
             getThreadShell: (id) =>
               Effect.succeed(
                 id === designer
-                  ? { ...liveThreadShell(id, { activeRunId: runId }), title: "Design", createdBy }
+                  ? (() => {
+                      const shell = liveThreadShell(id, { activeRunId: runId });
+                      return {
+                        ...shell,
+                        title: "Design",
+                        createdBy,
+                        ...(subagent
+                          ? {
+                              lineage: {
+                                ...shell.lineage,
+                                parentThreadId: ThreadId.make("parent"),
+                                relationshipToParent: "subagent" as const,
+                              },
+                            }
+                          : {}),
+                      };
+                    })()
                   : null,
               ),
           }),
@@ -307,15 +323,15 @@ it.effect("holds the calling thread to the factory rule before anything leaves",
     Effect.gen(function* () {
       const created = yield* Ref.make<ReadonlyArray<Created>>([]);
       const b = yield* serveBox(created);
-      // A thread an agent started is no person's decision, wherever the bot would go.
-      const a = yield* makeLaptop("agent");
+      // A subagent thread is no person's decision, wherever the bot would go.
+      const a = yield* makeLaptop("agent", true);
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(b.bearers, []);
 
       const asked: Array<string> = [];
       const refused = failureOf(yield* a.call("bot_create", design, { answer: "accept", asked }));
       assert.equal(refused?.code, "capability_denied");
-      assert.include(refused?.message ?? "", "user-created thread");
+      assert.include(refused?.message ?? "", "regular thread");
       assert.lengthOf(asked, 0);
       assert.deepStrictEqual(yield* Ref.get(b.bearers), []);
       assert.deepStrictEqual(yield* Ref.get(created), []);
