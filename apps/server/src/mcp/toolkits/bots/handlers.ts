@@ -266,6 +266,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             projectId: shell.projectId,
             title: shell.title,
             status: shell.status,
+            settled: shell.settledOverride === "settled",
             updatedAt: DateTime.formatIso(shell.updatedAt),
             pendingApprovalsCount: count.approvals,
             pendingQuestionsCount: count.questions,

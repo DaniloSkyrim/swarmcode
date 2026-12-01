@@ -166,7 +166,11 @@ import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { SidebarBotModeTree } from "./sidebar/SidebarBotModeTree";
+import {
+  SidebarBotModeGroups,
+  SidebarBotModeHeader,
+  useSidebarBotTree,
+} from "./sidebar/SidebarBotModeTree";
 import { SidebarBotsSection, useSidebarBots } from "./sidebar/SidebarBotsSection";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -456,6 +460,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  // R3: bot mode groups active threads by bot.
+  readonly botTreeShown: boolean;
 }) {
   const {
     projectScopeKey,
@@ -471,9 +477,11 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
-  // Folders already separate the work, so boring mode has no Working shelf.
+  // Folders and the bot tree already separate the work, so neither has a Working shelf.
   const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    folderGroups === null &&
+    !input.botTreeShown;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -1419,7 +1427,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    botTreeShown: sidebarBots.treeShown,
   });
+  const botTree = useSidebarBotTree({ sidebarBots, activeThreads, routeRowThreadKey });
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -1509,7 +1519,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = sidebarBots.treeRowKeys ?? [
+  const orderedRowKeys = botTree?.rowKeys(orderedThreadKeys, pinnedThreads.length) ?? [
     ...draftIdByRowKey.keys(),
     ...orderedThreadKeys,
   ];
@@ -1818,6 +1828,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Folder rows only drag out to the composer; folders own their order, so nothing drops in the list.
   const isContextDrag =
     projectFolders !== null ||
+    botTree !== null ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
@@ -2040,6 +2051,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
+      botTree === null &&
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -2190,7 +2202,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   })();
   const handleThreadDragEnd = (event: DragEndEvent) => {
-    if (projectFolders !== null) return;
+    if (projectFolders !== null || botTree !== null) return;
     const activeKey = String(event.active.id);
     const activeSection = sectionByThreadKey.get(activeKey);
     const target =
@@ -3052,7 +3064,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
-        const targetThread = (sidebarBots.treeThreadByKey ?? threadByKey).get(targetRowKey);
+        const targetThread = threadByKey.get(targetRowKey);
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
@@ -3086,7 +3098,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
-    sidebarBots.treeThreadByKey,
     threadByKey,
   ]);
 
@@ -3550,17 +3561,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          <SidebarBotModeTree
-            state={sidebarBots}
-            threads={listedThreads}
-            activeThreadKey={routeRowThreadKey}
-            projectByKey={projectByKey}
-            projectDisplayNameByKey={projectDisplayNameByKey}
-            onOpenThread={(thread) =>
-              navigateToThread(scopeThreadRef(thread.environmentId, thread.id))
-            }
-          />
-          {!isSearchingThreads && !sidebarBots.treeShown ? (
+          <SidebarBotModeHeader tree={botTree} onExitBotMode={sidebarBots.exitBotMode} />
+          {!isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -3714,8 +3716,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
+                        if (
+                          (projectFolders !== null || botTree !== null) &&
+                          item.section === "active"
+                        )
+                          continue;
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                        continue;
+                      }
+                      if (botTree !== null && item.marker === "active-placeholder") {
+                        items.push(
+                          <SidebarBotModeGroups
+                            key="bot-mode-groups"
+                            tree={botTree}
+                            revealRowClassName={REVEAL_ROW_CLASS_NAME}
+                            renderThreadRow={(thread, parentRowId) =>
+                              renderThreadRow(thread, "active", parentRowId)
+                            }
+                          />,
+                        );
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {

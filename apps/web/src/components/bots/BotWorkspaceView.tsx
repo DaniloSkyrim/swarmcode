@@ -124,6 +124,8 @@ import {
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
+  listedBotActivityItems,
+  listedBotManagedThreadIds,
   respondToBotInboxItem,
   runBotPlaybookNow,
   unwrapBotCommandResult,
@@ -341,18 +343,22 @@ function BotWorkspace({
   );
   // The main thread's composer, on this page, already holds its own approvals and questions.
   const stripInboxItems = actionableInboxItems.filter((item) => item.threadId !== mainThreadId);
-  const activityInboxItems = pendingInboxItems
-    .filter((item) => item.kind !== "permission_approval" && item.kind !== "user_question")
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const activityInboxItems = listedBotActivityItems(
+    pendingInboxItems.filter(
+      (item) => item.kind !== "permission_approval" && item.kind !== "user_question",
+    ),
+    threadShells,
+  ).toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   const memoryFiles = queryData(memoryQuery, { files: [] as readonly BotMemoryFile[] }).files;
   const playbooks = queryData(playbooksQuery, {
     playbooks: [] as readonly BotPlaybook[],
   }).playbooks;
   const handoffs = queryData(handoffsQuery, { handoffs: [] as readonly BotHandoff[] }).handoffs;
-  // The main thread is the page itself, so the list holds the other threads the bot runs.
-  const managedThreadIds = queryData(managedThreadsQuery, {
-    threadIds: [] as readonly ThreadId[],
-  }).threadIds.filter((threadId) => threadId !== mainThreadId);
+  const managedThreadIds = listedBotManagedThreadIds(
+    queryData(managedThreadsQuery, { threadIds: [] as readonly ThreadId[] }).threadIds,
+    mainThreadId,
+    threadShells,
+  );
   const connectedApps = queryData(connectedAppsQuery, {
     apps: [] as readonly BotConnectedAppCatalogEntryContract[],
   }).apps;

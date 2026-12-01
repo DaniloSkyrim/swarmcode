@@ -192,7 +192,7 @@ const BotHatchSetupTool = Tool.make("bot_hatch_setup", {
 const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
   ...shared,
   description:
-    "Start a thread managed by a bot in one of its assigned projects. `modelSelection` defaults to the bot's preferred model; omit `workspaceStrategy` for the project root.",
+    "Start a thread managed by a bot in one of its assigned projects. `modelSelection` defaults to the bot's preferred model; omit `workspaceStrategy` for the project root. Settle the thread with t3_thread_organize when its work is finished.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...BotThreadsLaunchInput.fields,
@@ -225,6 +225,7 @@ const botThread = Schema.Struct({
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   status: OrchestrationV2ShellThreadStatus,
+  settled: Schema.Boolean,
   updatedAt: IsoDateTime,
   pendingApprovalsCount: NonNegativeInt,
   pendingQuestionsCount: NonNegativeInt,
@@ -233,7 +234,7 @@ const botThread = Schema.Struct({
 const BotListThreadsTool = Tool.make("bot_list_threads", {
   ...shared,
   description:
-    "List threads managed by a bot, with thread status and pending approval/question counts from its inbox.",
+    "List threads managed by a bot, with thread status, whether each is settled, and pending approval/question counts from its inbox. Settle finished threads with t3_thread_organize.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...BotThreadsListInput.fields,
