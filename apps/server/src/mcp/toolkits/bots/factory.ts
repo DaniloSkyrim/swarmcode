@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { hatchRoutineId, hatchRoutines } from "../../../bots/BotHatch.ts";
+import { botRoutineTitlePrefix } from "../../../bots/BotIdentity.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "../../../bots/BotFactoryPolicy.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import { resolveBotDefaultModelSelection } from "../../../bots/BotModelSelection.ts";
@@ -40,7 +41,7 @@ const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
 const botForThread = Effect.fn("mcp.bots.factoryBotForThread")(function* (
-  thread: OrchestrationV2ThreadShell,
+  thread: Pick<OrchestrationV2ThreadShell, "id" | "managedByBotId">,
 ) {
   const bots = yield* BotService.BotService;
   if (thread.managedByBotId !== undefined) {
@@ -76,7 +77,7 @@ export const callingBot = Effect.fn("mcp.bots.callingBot")(function* () {
  * Otherwise, or when the lookup fails, the thread is a top-level thread, as before bots.
  */
 export const launchingBotId = Effect.fn("mcp.bots.launchingBotId")(function* (
-  caller: OrchestrationV2ThreadShell | undefined,
+  caller: Pick<OrchestrationV2ThreadShell, "id" | "managedByBotId"> | undefined,
   projectId: ProjectId,
 ) {
   const bots = yield* Effect.serviceOption(BotService.BotService);
@@ -101,7 +102,7 @@ const isAllowedCaller = (
     ? thread.createdBy === "user"
     : bot !== null && bot.archivedAt === null && bot.canCreateBots === true;
 
-const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
+const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateId?: BotId) {
   const context = yield* loadCaller();
   yield* assertNotLinked(context, "manage this environment's bots");
   const thread = context.caller;
@@ -109,7 +110,16 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
     return yield* denied("Bot factory tools need an active R3 thread run.");
   }
   const { botId, bot } = yield* botForThread(thread);
-  if (!isAllowedCaller(thread, botId, bot)) {
+  const selfUpdate = selfUpdateId !== undefined && selfUpdateId === botId;
+  if (
+    selfUpdate &&
+    (thread.managedByBotId !== selfUpdateId ||
+      bot?.archivedAt !== null ||
+      callerLinkOrigin(context) !== undefined)
+  ) {
+    return yield* denied("A bot can edit itself from an active thread it manages.");
+  }
+  if (!selfUpdate && !isAllowedCaller(thread, botId, bot)) {
     return yield* denied(
       botId === undefined
         ? "Use a user-created thread or a bot with the Can create bots grant."
@@ -132,6 +142,9 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
     return yield* denied(
       "This scheduled run can propose bot changes. Apply them from an interactive thread.",
     );
+  }
+  if (selfUpdate && trigger.linkedSender !== undefined) {
+    return yield* denied("A bot cannot edit itself on behalf of a linked environment.");
   }
   if (trigger.senderThreadId !== undefined && trigger.senderThreadId !== thread.id) {
     const sender = yield* context.threads
@@ -156,7 +169,7 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* () {
  * (`T3-Sender-Thread`). That environment held its thread to the factory rule before it called
  * (`checkFactoryCallerHere`), since only it knows that thread and its bot.
  */
-const factoryCaller = Effect.fn("mcp.bots.factoryCallerOrLink")(function* () {
+const factoryCaller = Effect.fn("mcp.bots.factoryCallerOrLink")(function* (selfUpdateId?: BotId) {
   const context = yield* loadCaller();
   const origin = callerLinkOrigin(context);
   if (
@@ -164,7 +177,7 @@ const factoryCaller = Effect.fn("mcp.bots.factoryCallerOrLink")(function* () {
     context.scope.client?.linked !== true ||
     origin === undefined
   ) {
-    const { thread, botId, bot } = yield* factoryThread();
+    const { thread, botId, bot } = yield* factoryThread(selfUpdateId);
     return {
       caller: {
         threadId: thread.id,
@@ -198,8 +211,9 @@ export const checkFactoryCallerHere = Effect.fn("mcp.bots.checkFactoryCallerHere
 
 const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
   requestedProjects: ReadonlyArray<ProjectId> | undefined,
+  selfUpdateId?: BotId,
 ) {
-  const { caller, creator, modelSelection } = yield* factoryCaller();
+  const { caller, creator, modelSelection } = yield* factoryCaller(selfUpdateId);
   const existingProjectIds = new Set<ProjectId>();
   if (requestedProjects?.length) {
     const projects = yield* ProjectService.ProjectService;
@@ -412,8 +426,9 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       code: "orchestration_error",
       message: `Created @${bot.handle} (${result(bot).link}), but could not ${operation}: ${error.message}`,
     });
+  const routineRuntimeMode = bot.defaultRuntimeMode ?? "approval-required";
   const mainThreadId = yield* launcher
-    .createMainThread(bot, callerModel)
+    .createMainThread(bot, callerModel, routines.length > 0 ? routineRuntimeMode : undefined)
     .pipe(Effect.mapError(createdBotFailure("create its main thread")));
   const created = { ...result(bot), mainThreadId };
   const startFirstTask = Effect.gen(function* () {
@@ -452,16 +467,15 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       return scheduler
         .upsert({
           id: factoryRoutineId(bot.id, playbook.slug),
-          title: `${bot.name} · ${playbook.title}`,
+          title: botRoutineTitlePrefix(bot.name) + playbook.title,
           prompt: playbook.content,
           schedule: routine.schedule,
           enabled: true,
           managedByBotId: bot.id,
           projectId,
-          threadMode: "new_thread",
           workspaceStrategy: { type: "root" },
           modelSelection,
-          runtimeMode: bot.defaultRuntimeMode ?? "approval-required",
+          runtimeMode: routineRuntimeMode,
           interactionMode: "default",
           createdBy: "agent",
           creationSource: "mcp",
@@ -482,7 +496,7 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
 });
 
 export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryUpdateInput) {
-  const { caller } = yield* callerGrants(input.assignedProjectIds);
+  const { caller } = yield* callerGrants(input.assignedProjectIds, input.id);
   const bots = yield* BotService.BotService;
   return yield* bots
     .update(input, caller)
@@ -543,13 +557,12 @@ export const setupHatch = Effect.fn("mcp.bots.setupHatch")(function* (input: {
       yield* scheduler
         .upsert({
           id,
-          title: `Hatch · ${playbook.title}`,
+          title: botRoutineTitlePrefix(bot.name) + playbook.title,
           prompt: playbook.content,
           schedule,
           enabled: true,
           managedByBotId: bot.id,
           projectId: thread.projectId,
-          threadMode: "new_thread",
           workspaceStrategy: { type: "root" },
           modelSelection,
           // Healthchecks only read, and factory writes are refused in scheduled runs, so they

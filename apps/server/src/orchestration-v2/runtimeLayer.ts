@@ -522,8 +522,8 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer),
-  // Wraps every layer that builds BotService.layer, so its one memoized instance sees ScheduledTaskService.
-  Layer.provideMerge(layerScheduledTaskProvided),
+  // All consumers share the bot service that can update routine and main-thread titles.
+  Layer.provideMerge(Layer.merge(layerScheduledTaskProvided, layerThreadManagementProvided)),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
