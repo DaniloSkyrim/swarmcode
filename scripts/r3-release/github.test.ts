@@ -55,6 +55,16 @@ const seals = new Map<R3Platform, Manifest>([
 ]);
 
 describe("platform-sealed R3 releases", () => {
+  it("seals a freshly built manifest and one read back from disk the same way", () => {
+    // A build lists each asset's size before its digest; decoding from disk follows the schema.
+    const decoded: Manifest = {
+      ...linux,
+      assets: linux.assets.map(({ name, size, digest }) => ({ name, digest, size })),
+    };
+    assert.strictEqual(platformSeal(linux).digest, platformSeal(decoded).digest);
+    assert.deepEqual(missingDraftAssets(draft(uploaded(linux)), decoded, plan), []);
+  });
+
   it("lets each platform complete its own set beside the other's", () => {
     const withMac = draft(uploaded(mac));
     assert.deepEqual(missingDraftAssets(withMac, linux, plan), linux.assets);
