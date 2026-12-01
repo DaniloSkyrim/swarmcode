@@ -121,3 +121,57 @@ it("keeps Open thread and offers no controls once the thread no longer holds the
     .element(screen.getByRole("button", { name: "Approve", exact: true }))
     .not.toBeInTheDocument();
 });
+
+it("marks an approval the run already answered as asked again", async () => {
+  resetState();
+  const runId = "run:1";
+  const pending = {
+    ...approvalItem,
+    runId,
+    title: 'Allow the t3-code MCP server to run tool "t3_thread_read"?',
+  };
+  const answered = (index: number): BotInboxItem => ({
+    ...pending,
+    id: BotInboxItemId.make(`bot-inbox:runtime:bot:answered-${index}`),
+    runtimeRequestId: `answered-${index}`,
+    status: "resolved",
+    resolvedAt: "2026-11-30T00:00:01.000Z",
+  });
+  await using screen = await render(
+    <BotInboxStrip
+      environmentId={environmentId}
+      history={[answered(1), answered(2), { ...answered(3), runId: "run:earlier" }, pending]}
+      items={[pending]}
+      onOpenThread={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByText("Answered · asked again (2)")).toBeInTheDocument();
+});
+
+it("offers the provider's session grant as a button, not only under More", async () => {
+  resetState();
+  state.requestsAtom = Atom.make<PendingThreadRequests | null>({
+    approvals: [
+      {
+        ...pendingRequests(requestId).approvals[0]!,
+        requestKind: "mcp-elicitation",
+        options: [
+          { decision: "cancel", label: "Cancel" },
+          { decision: "decline", label: "Decline" },
+          { decision: "acceptForSession", label: "Always allow this session" },
+          { decision: "acceptAlways", label: "Always allow" },
+          { decision: "accept", label: "Approve" },
+        ],
+      },
+    ],
+    userInputs: [],
+  });
+  await using screen = await render(strip());
+
+  await screen.getByRole("button", { name: "Always allow this session", exact: true }).click();
+  expect(state.respond).toHaveBeenCalledWith({
+    environmentId,
+    input: { threadId, requestId, decision: "acceptForSession" },
+  });
+});

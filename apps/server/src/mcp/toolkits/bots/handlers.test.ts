@@ -596,6 +596,54 @@ it.effect("Hatch installs both healthchecks once and scheduled runs cannot use t
   }),
 );
 
+it.effect("Hatch setup moves its own older approval-required healthchecks to auto, once", () =>
+  Effect.gen(function* () {
+    const hatch = { ...bot(botId, "hatch"), template: "hatch", canCreateBots: true } as const;
+    const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const dependencies = harness({
+      factoryThread: liveFactoryThread(hatch.id),
+      bots: [hatch],
+      routines,
+    });
+    const first = yield* callTool<{
+      routines: ReadonlyArray<{ id: ScheduledTaskId; created: boolean }>;
+    }>(dependencies, "bot_hatch_setup", {});
+    const [frictionId, wasteId] = first.routines.map(({ id }) => id);
+    const userId = ScheduledTaskId.make("task:user-made");
+    // As installed before healthchecks ran in auto, one since set by hand, and one the user made.
+    routines.set(frictionId!, { ...routines.get(frictionId!)!, runtimeMode: "approval-required" });
+    routines.set(wasteId!, { ...routines.get(wasteId!)!, runtimeMode: "full-access" });
+    routines.set(userId, {
+      ...routines.get(frictionId!)!,
+      id: userId,
+      managedByBotId: undefined,
+      runtimeMode: "approval-required",
+    });
+    const before = routines.get(frictionId!)!;
+
+    yield* callTool(dependencies, "bot_hatch_setup", {});
+    yield* callTool(dependencies, "bot_hatch_setup", {});
+
+    const after = routines.get(frictionId!)!;
+    assert.equal(after.runtimeMode, "auto");
+    for (const key of [
+      "title",
+      "prompt",
+      "enabled",
+      "schedule",
+      "projectId",
+      "managedByBotId",
+      "workspaceStrategy",
+      "modelSelection",
+      "interactionMode",
+    ] as const) {
+      assert.deepStrictEqual(after[key], before[key]);
+    }
+    assert.equal(routines.get(wasteId!)?.runtimeMode, "full-access");
+    assert.equal(routines.get(userId)?.runtimeMode, "approval-required");
+  }),
+);
+
 it.effect("bot_list returns non-archived bot routing and model metadata", () =>
   Effect.gen(function* () {
     const result = yield* callTool<{ bots: ReadonlyArray<Record<string, unknown>> }>(

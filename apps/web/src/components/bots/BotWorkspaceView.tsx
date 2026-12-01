@@ -772,6 +772,7 @@ function BotWorkspace({
           <div className="shrink-0 border-b border-border bg-background px-4 py-3">
             <BotInboxStrip
               environmentId={environmentId}
+              history={inboxItems}
               items={stripInboxItems}
               onOpenThread={onOpenInboxThread}
               threadContextByThreadId={onInboxThreadContext}
