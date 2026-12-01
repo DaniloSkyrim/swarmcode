@@ -1,4 +1,4 @@
-import { BOT_FLEET_LIMIT, FACTORY_THREAD_LIMIT } from "./BotStore.ts";
+import { BOT_FLEET_LIMIT, FACTORY_BURST_LIMIT, FACTORY_DAILY_LIMIT } from "./BotStore.ts";
 
 export const botDesignGuide = `# Designing R3 bots
 
@@ -35,7 +35,7 @@ A bot is a persistent teammate. It has a standing persona, a main thread, and it
 
 ## Factory limits
 
-bot_create always asks the user to approve the design, whatever the thread's runtime mode, and creates nothing when they decline. bot_update follows the provider and runtime mode. Only a user-created live thread or an explicitly granted bot can use them. R3 limits creation to ${FACTORY_THREAD_LIMIT} successful creations per thread and ${BOT_FLEET_LIMIT} stored bots per environment, including archived bots. You may assign only existing projects. A bot may pass along only its own explicit app and browser-profile grants. A regular thread has no bot-specific grants to transfer. The user can assign access through the Bots UI. Only the user can grant factory access, install a template, or delete a bot. Use bot_update with archived: true to archive. A bot can update only bots it created that do not have the factory grant.
+bot_create always asks the user to approve the design, whatever the thread's runtime mode, and creates nothing when they decline. bot_update follows the provider and runtime mode. Only a user-created live thread or an explicitly granted bot can use them. Each thread can create ${FACTORY_BURST_LIMIT} bots per hour. Past that, the approval prompt tells the user the thread is over its limit, and only the user's own thread or a factory bot's main thread can still ask, in a turn the user started. No thread creates more than ${FACTORY_DAILY_LIMIT} bots in 24 hours, and an environment holds at most ${BOT_FLEET_LIMIT} bots, including archived bots. You may assign only existing projects. A bot may pass along only its own explicit app and browser-profile grants. A regular thread has no bot-specific grants to transfer. The user can assign access through the Bots UI. Only the user can grant factory access, install a template, or delete a bot. Use bot_update with archived: true to archive. A bot can update only bots it created that do not have the factory grant.
 
 ## Worked examples
 

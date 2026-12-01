@@ -376,14 +376,16 @@ it.effect("checks projects, apps, profiles, and runtime modes on create and upda
   ),
 );
 
+const HOUR_MS = 60 * 60 * 1000;
+
 it.effect(
-  "enforces durable creation limits across concurrent requests, archive, and deletion",
+  "holds a thread to its burst limit across concurrent requests, archive, and deletion",
   () =>
     withService(
       Effect.gen(function* () {
         const bots = yield* BotService.BotService;
         const attempts = yield* Effect.all(
-          Array.from({ length: BotStore.FACTORY_THREAD_LIMIT + 1 }, (_, index) =>
+          Array.from({ length: BotStore.FACTORY_BURST_LIMIT + 1 }, (_, index) =>
             bots.create({ name: `Scout ${index}` }, { caller: factoryCaller }).pipe(Effect.result),
           ),
           { concurrency: "unbounded" },
@@ -392,30 +394,98 @@ it.effect(
           outcome._tag === "Failure" ? [outcome.failure] : [],
         );
         assert.lengthOf(failures, 1);
-        assert.include(failures[0]?.message, "limit of 3 bot creations");
+        assert.include(failures[0]?.message, "created 3 bots in the last hour");
         const [first] = yield* bots.list();
         assert.isDefined(first);
         yield* bots.archive(first.id);
         yield* bots.delete({ id: first.id });
         assert.include(
           (yield* Effect.flip(bots.create({ name: "Retry" }, { caller: factoryCaller }))).message,
-          "limit of 3 bot creations",
+          "created 3 bots in the last hour",
         );
-        const remaining = BotStore.BOT_FLEET_LIMIT - (BotStore.FACTORY_THREAD_LIMIT - 1);
-        yield* Effect.forEach(
-          Array.from({ length: remaining }, (_, index) => index),
-          (index) => bots.create({ name: `Bot ${index}` }),
-          { discard: true },
-        );
-        const [archiving] = yield* bots.list();
-        assert.isDefined(archiving);
-        yield* bots.archive(archiving.id);
-        assert.include(
-          (yield* Effect.flip(bots.create({ name: "One too many" }))).message,
-          "limit of 50 bots, including archived bots",
-        );
+        yield* TestClock.adjust(HOUR_MS);
+        yield* bots.create({ name: "Next hour" }, { caller: factoryCaller });
       }),
     ),
+);
+
+it.effect("an approved creation passes the burst limit of a thread with archived bots", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      for (let index = 0; index < BotStore.FACTORY_BURST_LIMIT; index += 1) {
+        yield* bots.create({ name: `Earlier ${index}` }, { caller: factoryCaller });
+      }
+      const [earlier] = yield* bots.list();
+      assert.isDefined(earlier);
+      yield* bots.archive(earlier.id);
+      assert.include(
+        (yield* Effect.flip(bots.create({ name: "Bounty Hunter" }, { caller: factoryCaller })))
+          .message,
+        "created 3 bots in the last hour",
+      );
+      const approved = yield* bots.create(
+        { name: "Bounty Hunter" },
+        { caller: factoryCaller, pastBurst: true },
+      );
+      assert.equal(approved.handle, "bounty-hunter");
+      const linked = {
+        ...factoryCaller,
+        threadId: threadId("linked"),
+        linkOrigin: { sessionId: "session:mac", label: "Mac", access: "full-access" as const },
+      };
+      assert.include(
+        (yield* Effect.flip(
+          bots.create({ name: "Over the link" }, { caller: linked, pastBurst: true }),
+        )).message,
+        "created 3 bots in the last hour",
+      );
+    }),
+  ),
+);
+
+it.effect("holds a thread to its daily limit even with approval", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      for (let index = 0; index < BotStore.FACTORY_DAILY_LIMIT; index += 1) {
+        yield* bots.create({ name: `Daily ${index}` }, { caller: factoryCaller, pastBurst: true });
+        yield* TestClock.adjust(HOUR_MS);
+      }
+      const refused = yield* Effect.flip(
+        bots.create({ name: "Eleventh" }, { caller: factoryCaller, pastBurst: true }),
+      );
+      assert.include(refused.message, "created 10 bots in the last 24 hours");
+      yield* TestClock.adjust(15 * HOUR_MS);
+      yield* bots.create({ name: "Next day" }, { caller: factoryCaller, pastBurst: true });
+    }),
+  ),
+);
+
+it.effect("holds the environment to its fleet limit even with approval", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      yield* Effect.forEach(
+        Array.from({ length: BotStore.BOT_FLEET_LIMIT }, (_, index) => index),
+        (index) => bots.create({ name: `Bot ${index}` }),
+        { discard: true },
+      );
+      const [archiving] = yield* bots.list();
+      assert.isDefined(archiving);
+      yield* bots.archive(archiving.id);
+      assert.include(
+        (yield* Effect.flip(bots.create({ name: "One too many" }))).message,
+        "limit of 50 bots, including archived bots",
+      );
+      assert.include(
+        (yield* Effect.flip(
+          bots.create({ name: "Approved" }, { caller: factoryCaller, pastBurst: true }),
+        )).message,
+        "limit of 50 bots, including archived bots",
+      );
+    }),
+  ),
 );
 
 it.effect("rolls back failed playbook seeding and reserves no quota", () =>
@@ -443,7 +513,7 @@ it.effect("rolls back failed playbook seeding and reserves no quota", () =>
         playbooks: [{ slug: "triage", title: "Triage", content: "Read mentions." }],
       });
       assert.equal((yield* memory.listPlaybooks(created))[0]?.content, "Read mentions.");
-      for (let index = 1; index < BotStore.FACTORY_THREAD_LIMIT; index += 1) {
+      for (let index = 1; index < BotStore.FACTORY_BURST_LIMIT; index += 1) {
         yield* bots.create({ name: `Next ${index}` }, { caller: factoryCaller });
       }
     }),

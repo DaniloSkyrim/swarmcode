@@ -51,9 +51,21 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
   yield* sql`
       CREATE TABLE IF NOT EXISTS bot_factory_creations (
         bot_id TEXT PRIMARY KEY,
-        thread_id TEXT NOT NULL
+        thread_id TEXT NOT NULL,
+        created_at TEXT
       )
     `;
+  const creationColumns = yield* sql<{
+    readonly name: string;
+  }>`PRAGMA table_info(bot_factory_creations)`;
+  if (!creationColumns.some(({ name }) => name === "created_at")) {
+    yield* sql`ALTER TABLE bot_factory_creations ADD COLUMN created_at TEXT`;
+    // A deleted bot's row has no time left to recover, so it counts toward no window.
+    yield* sql`
+      UPDATE bot_factory_creations
+      SET created_at = (SELECT created_at FROM bots WHERE bots.id = bot_factory_creations.bot_id)
+    `;
+  }
   yield* sql`CREATE INDEX IF NOT EXISTS bot_factory_creations_thread ON bot_factory_creations (thread_id)`;
   yield* sql`
       CREATE TABLE IF NOT EXISTS bot_inbox_items (

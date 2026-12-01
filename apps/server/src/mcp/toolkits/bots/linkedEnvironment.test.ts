@@ -92,7 +92,10 @@ interface Created {
 /** What both machines' bot tools need, beyond the bots each one holds. */
 const quietServices = (prefix: string) =>
   Layer.mergeAll(
-    Layer.mock(BotStore.BotStore)({ listInboxItems: () => Effect.succeed([]) }),
+    Layer.mock(BotStore.BotStore)({
+      listInboxItems: () => Effect.succeed([]),
+      countFactoryCreations: () => Effect.succeed({ fleet: 0, burst: 0, daily: 0 }),
+    }),
     Layer.mock(BotMemoryService.BotMemoryService)({}),
     Layer.mock(BotHandoffService.BotHandoffService)({}),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),

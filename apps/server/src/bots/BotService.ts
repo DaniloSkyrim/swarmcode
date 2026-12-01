@@ -92,6 +92,8 @@ type BotServiceFailure =
 interface FactoryCreation {
   readonly caller: BotFactoryCaller;
   readonly playbooks?: ReadonlyArray<BotFactoryPlaybook> | undefined;
+  /** The user approved this design knowing the calling thread is past its burst limit. */
+  readonly pastBurst?: boolean | undefined;
 }
 
 /** Slug-normalizes a display name or handle without making it unique. */
@@ -308,6 +310,11 @@ const make = Effect.gen(function* () {
           });
         }
         yield* validateFactoryGrants(caller, creator, request);
+        if (factory?.pastBurst === true && caller.linkOrigin !== undefined) {
+          return yield* new BotOperationError({
+            message: new BotStore.BotCreationLimitError({ limit: "burst" }).message,
+          });
+        }
         if (new Set(playbooks.map(({ slug }) => slug)).size !== playbooks.length) {
           return yield* new BotOperationError({ message: "Playbook slugs must be unique." });
         }
@@ -386,7 +393,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(memoryFailure("bots.seedPlaybook")));
         }
       });
-      yield* store.createBot(bot, initialize).pipe(
+      yield* store.createBot(bot, initialize, { pastBurst: factory?.pastBurst }).pipe(
         Effect.onError(() =>
           initialized
             ? fs.remove(bot.memoryRoot, { recursive: true, force: true }).pipe(Effect.ignore)
