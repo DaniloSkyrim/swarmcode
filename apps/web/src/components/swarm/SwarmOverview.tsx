@@ -1201,568 +1201,570 @@ export function SwarmOverview(props: {
   const showStartingHero = plan === null && workers.length === 0;
   const coordinatorFallbackSubtitle = coordinator ? memberSnippet(coordinator, swarm.posts) : "";
   const donePct = summary.total > 0 ? Math.round((summary.done / summary.total) * 100) : 0;
-  const runningPct = summary.total > 0 ? Math.round((summary.running / summary.total) * 100) : 0;
-  const needsInputPct =
-    summary.total > 0 ? Math.round((summary.needsInput / summary.total) * 100) : 0;
   const runningNeedsInputCount = visibleRunning.filter(
     (entry) => entry.state === "needs-input",
   ).length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 py-3">
-      {showStartingHero ? (
-        <SwarmStartingHero
-          coordinator={coordinator}
-          workers={workers}
-          previewBees={previewBees}
-          done={swarm.doneAt !== null}
-        />
-      ) : (
-        <GoalCard
-          title={plan?.goal.title || swarm.title}
-          subtitle={plan?.goal.line || coordinatorFallbackSubtitle}
-          plan={plan}
-          done={swarm.doneAt !== null}
-        />
-      )}
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="flex flex-col gap-4 px-4 py-3">
+        {showStartingHero ? (
+          <SwarmStartingHero
+            coordinator={coordinator}
+            workers={workers}
+            previewBees={previewBees}
+            done={swarm.doneAt !== null}
+          />
+        ) : (
+          <GoalCard
+            title={plan?.goal.title || swarm.title}
+            subtitle={plan?.goal.line || coordinatorFallbackSubtitle}
+            plan={plan}
+            done={swarm.doneAt !== null}
+          />
+        )}
 
-      {visibleRunning.length > 0 ? (
-        <section className="flex flex-col gap-2" data-testid="swarm-overview-running">
-          <SectionTitle
-            count={visibleRunning.length}
-            meta={
-              runningNeedsInputCount > 0 ? (
-                <span className="text-warning-foreground">
-                  {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-                    count: runningNeedsInputCount,
-                  })}
-                </span>
-              ) : undefined
-            }
-          >
-            <T>Running</T>
-          </SectionTitle>
-          <ul className="flex flex-col gap-1.5">
-            {visibleRunning.map((member) => (
-              <RunningTaskRow
-                key={member.name}
-                swarm={swarm}
-                member={member}
-                provider={resolveMemberProvider(providers, member)}
-                threadRef={props.threadRef}
-                onOpenMember={props.onOpenMember}
-                onSelectOrInspectWorker={(name) => {
-                  if (props.onNavigateToMember) props.onNavigateToMember(name);
-                  else setSelectedWorker(selectedWorker?.name === name ? null : name);
-                }}
-                onFilterBoardByMember={props.onFilterBoardByMember}
-                inspectTarget={props.onNavigateToMember ? "members" : "overview"}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {!showStartingHero && summary.total > 0 ? (
-        <section className="flex flex-col gap-2" data-testid="swarm-overview-progress">
-          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            {donePct > 0 ? (
-              <div
-                className="h-full bg-success transition-[width]"
-                style={{ width: `${donePct}%` }}
-              />
-            ) : null}
-            {runningPct > 0 ? (
-              <div
-                className="h-full bg-info transition-[width]"
-                style={{ width: `${runningPct}%` }}
-              />
-            ) : null}
-            {needsInputPct > 0 ? (
-              <div
-                className="h-full bg-warning transition-[width]"
-                style={{ width: `${needsInputPct}%` }}
-              />
-            ) : null}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-              <span>
-                {gt("{done} of {total} tasks done", {
-                  done: summary.done,
-                  total: summary.total,
-                })}
-              </span>
-              {summary.needsInput > 0 ? (
-                <>
-                  <span aria-hidden>·</span>
+        {visibleRunning.length > 0 ? (
+          <section className="flex flex-col gap-2" data-testid="swarm-overview-running">
+            <SectionTitle
+              count={visibleRunning.length}
+              meta={
+                runningNeedsInputCount > 0 ? (
                   <span className="text-warning-foreground">
                     {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-                      count: summary.needsInput,
+                      count: runningNeedsInputCount,
                     })}
                   </span>
-                </>
-              ) : null}
-              {summary.totalThreads > 0 ? (
-                <>
-                  <span aria-hidden>·</span>
-                  <span>
-                    {summary.openThreads > 0
-                      ? gt(
-                          "{count, plural, one {{count} thread open} other {{count} threads open}}",
-                          { count: summary.openThreads },
-                        )
-                      : gt("All threads done")}
-                  </span>
-                </>
+                ) : undefined
+              }
+            >
+              <T>Running</T>
+            </SectionTitle>
+            <ul className="flex flex-col gap-1.5">
+              {visibleRunning.map((member) => (
+                <RunningTaskRow
+                  key={member.name}
+                  swarm={swarm}
+                  member={member}
+                  provider={resolveMemberProvider(providers, member)}
+                  threadRef={props.threadRef}
+                  onOpenMember={props.onOpenMember}
+                  onSelectOrInspectWorker={(name) => {
+                    if (props.onNavigateToMember) props.onNavigateToMember(name);
+                    else setSelectedWorker(selectedWorker?.name === name ? null : name);
+                  }}
+                  onFilterBoardByMember={props.onFilterBoardByMember}
+                  inspectTarget={props.onNavigateToMember ? "members" : "overview"}
+                />
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {!showStartingHero && summary.total > 0 ? (
+          <section className="flex flex-col gap-2" data-testid="swarm-overview-progress">
+            <div
+              role="progressbar"
+              aria-label={gt("Task completion")}
+              aria-valuemin={0}
+              aria-valuemax={summary.total}
+              aria-valuenow={summary.done}
+              className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+            >
+              {donePct > 0 ? (
+                <div
+                  className="h-full bg-success transition-[width]"
+                  style={{ width: `${donePct}%` }}
+                />
               ) : null}
             </div>
-            {props.onNavigateToGraph && swarm.members.length > 1 ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="micro"
-                      onClick={() => props.onNavigateToGraph?.(selectedWorker?.name)}
-                    />
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                <span>
+                  {gt("{done} of {total} tasks done", {
+                    done: summary.done,
+                    total: summary.total,
+                  })}
+                </span>
+                {summary.running > 0 ? (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span className="text-info-foreground">
+                      {gt("{count} running", { count: summary.running })}
+                    </span>
+                  </>
+                ) : null}
+                {summary.needsInput > 0 ? (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span className="text-warning-foreground">
+                      {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
+                        count: summary.needsInput,
+                      })}
+                    </span>
+                  </>
+                ) : null}
+                {summary.totalThreads > 0 ? (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span>
+                      {summary.openThreads > 0
+                        ? gt(
+                            "{count, plural, one {{count} thread open} other {{count} threads open}}",
+                            { count: summary.openThreads },
+                          )
+                        : gt("All threads done")}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+              {props.onNavigateToGraph && swarm.members.length > 1 ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="micro"
+                        onClick={() => props.onNavigateToGraph?.(selectedWorker?.name)}
+                      />
+                    }
+                  >
+                    <NetworkIcon />
+                    <T>Graph</T>
+                  </TooltipTrigger>
+                  <TooltipPopup>{gt("Open mention graph")}</TooltipPopup>
+                </Tooltip>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
+        <SwarmTeamSection
+          swarm={swarm}
+          providers={providers}
+          coordinator={coordinator}
+          workers={workers}
+          selectedWorker={selectedWorker}
+          expanded={expanded}
+          onSelectWorker={setSelectedWorker}
+          onToggleExpanded={setExpanded}
+          threadRef={props.threadRef}
+          onOpenMember={props.onOpenMember}
+          onFilterBoardByMember={props.onFilterBoardByMember}
+          onNavigateToMember={props.onNavigateToMember}
+        />
+
+        {plan !== null ? (
+          <>
+            {selectedWorker && hasFilterablePlanItems ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+                <span className="truncate">
+                  <T>
+                    Showing work for <Var>{selectedWorker.name}</Var>
+                  </T>
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setSelectedWorker(null)}
+                >
+                  <T>Show all</T>
+                </Button>
+              </div>
+            ) : null}
+
+            {visibleThreads.length > 0 ? (
+              <section className="flex flex-col gap-2" data-testid="swarm-overview-threads">
+                <SectionTitle
+                  meta={
+                    summary.openThreads > 0 && summary.doneThreads > 0
+                      ? gt("{open} open · {done} done", {
+                          open: summary.openThreads,
+                          done: summary.doneThreads,
+                        })
+                      : summary.openThreads > 0
+                        ? gt("{count} open", { count: summary.openThreads })
+                        : gt("{count} done", { count: summary.doneThreads })
                   }
                 >
-                  <NetworkIcon />
-                  <T>Graph</T>
-                </TooltipTrigger>
-                <TooltipPopup>{gt("Open mention graph")}</TooltipPopup>
-              </Tooltip>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
+                  <T>Threads</T>
+                </SectionTitle>
+                <div className="flex flex-col gap-2">
+                  {visibleThreads.map((thread) => {
+                    const prog = threadProgress(thread, swarm.members, swarm.posts);
+                    const tasks = selectedWorker
+                      ? thread.tasks.filter((worker) => worker === selectedWorker.name)
+                      : thread.tasks;
+                    const defaultOpen = selectedWorker !== null || visibleThreads.length <= 2;
+                    const isOpen = threadOverrides[thread.id] ?? defaultOpen;
+                    const threadDonePct =
+                      prog.total > 0 ? Math.round((prog.done / prog.total) * 100) : 0;
+                    const activeMember = prog.activeMember;
+                    const canOpenActive =
+                      activeMember !== null && activeMember.threadId !== props.threadRef.threadId;
 
-      <SwarmTeamSection
-        swarm={swarm}
-        providers={providers}
-        coordinator={coordinator}
-        workers={workers}
-        selectedWorker={selectedWorker}
-        expanded={expanded}
-        onSelectWorker={setSelectedWorker}
-        onToggleExpanded={setExpanded}
-        threadRef={props.threadRef}
-        onOpenMember={props.onOpenMember}
-        onFilterBoardByMember={props.onFilterBoardByMember}
-        onNavigateToMember={props.onNavigateToMember}
-      />
-
-      {plan !== null ? (
-        <>
-          {selectedWorker && hasFilterablePlanItems ? (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-              <span className="truncate">
-                <T>
-                  Showing work for <Var>{selectedWorker.name}</Var>
-                </T>
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => setSelectedWorker(null)}
-              >
-                <T>Show all</T>
-              </Button>
-            </div>
-          ) : null}
-
-          {visibleThreads.length > 0 ? (
-            <section className="flex flex-col gap-2" data-testid="swarm-overview-threads">
-              <SectionTitle
-                meta={
-                  summary.openThreads > 0 && summary.doneThreads > 0
-                    ? gt("{open} open · {done} done", {
-                        open: summary.openThreads,
-                        done: summary.doneThreads,
-                      })
-                    : summary.openThreads > 0
-                      ? gt("{count} open", { count: summary.openThreads })
-                      : gt("{count} done", { count: summary.doneThreads })
-                }
-              >
-                <T>Threads</T>
-              </SectionTitle>
-              <div className="flex flex-col gap-2">
-                {visibleThreads.map((thread) => {
-                  const prog = threadProgress(thread, swarm.members, swarm.posts);
-                  const tasks = selectedWorker
-                    ? thread.tasks.filter((worker) => worker === selectedWorker.name)
-                    : thread.tasks;
-                  const defaultOpen = selectedWorker !== null || visibleThreads.length <= 2;
-                  const isOpen = threadOverrides[thread.id] ?? defaultOpen;
-                  const threadDonePct =
-                    prog.total > 0 ? Math.round((prog.done / prog.total) * 100) : 0;
-                  const threadRunPct =
-                    prog.total > 0 ? Math.round((prog.running / prog.total) * 100) : 0;
-                  const threadWarnPct =
-                    prog.total > 0 ? Math.round((prog.needsInput / prog.total) * 100) : 0;
-                  const activeMember = prog.activeMember;
-                  const canOpenActive =
-                    activeMember !== null && activeMember.threadId !== props.threadRef.threadId;
-
-                  return (
-                    <div
-                      key={thread.id}
-                      data-thread-card={thread.id}
-                      className="overflow-hidden rounded-xl border border-border/65 bg-card/50"
-                    >
-                      <button
-                        type="button"
-                        aria-expanded={isOpen}
-                        onClick={() => toggleThread(thread.id, isOpen)}
-                        className="flex w-full cursor-pointer flex-col gap-1 px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    return (
+                      <div
+                        key={thread.id}
+                        data-thread-card={thread.id}
+                        className="overflow-hidden rounded-xl border border-border/65 bg-card/50"
                       >
-                        <div className="flex w-full items-center gap-2">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              THREAD_STATUS_DOT[prog.status],
-                            )}
-                          />
-                          <span className="min-w-0 truncate text-xs font-semibold text-foreground">
-                            {thread.title}
-                          </span>
-                          <span
-                            className={cn(
-                              "shrink-0 text-2xs font-medium",
-                              THREAD_STATUS_TEXT[prog.status],
-                            )}
-                          >
-                            {resolve(THREAD_STATUS_LABELS[prog.status])}
-                          </span>
-                          <span className="ms-auto flex shrink-0 items-center gap-2">
-                            {prog.total > 0 ? (
-                              <>
-                                <span
-                                  aria-hidden
-                                  className="flex h-1 w-9 overflow-hidden rounded-full bg-muted"
-                                >
-                                  {threadDonePct > 0 ? (
-                                    <span
-                                      className="h-full bg-success"
-                                      style={{ width: `${threadDonePct}%` }}
-                                    />
-                                  ) : null}
-                                  {threadRunPct > 0 ? (
-                                    <span
-                                      className="h-full bg-info"
-                                      style={{ width: `${threadRunPct}%` }}
-                                    />
-                                  ) : null}
-                                  {threadWarnPct > 0 ? (
-                                    <span
-                                      className="h-full bg-warning"
-                                      style={{ width: `${threadWarnPct}%` }}
-                                    />
-                                  ) : null}
-                                </span>
-                                <span className="font-mono text-2xs tabular-nums text-muted-foreground">
-                                  {prog.done}/{prog.total}
-                                </span>
-                              </>
-                            ) : null}
-                            <ChevronRightIcon
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() => toggleThread(thread.id, isOpen)}
+                          className="flex w-full cursor-pointer flex-col gap-1 px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          <div className="flex w-full items-center gap-2">
+                            <span
                               aria-hidden
                               className={cn(
-                                "size-3.5 text-muted-foreground transition-transform",
-                                isOpen && "rotate-90",
+                                "size-2 shrink-0 rounded-full",
+                                THREAD_STATUS_DOT[prog.status],
                               )}
                             />
-                          </span>
-                        </div>
-                        {thread.goal ? (
-                          <p className="line-clamp-2 pl-4 whitespace-pre-wrap wrap-anywhere text-xs leading-4.5 text-muted-foreground">
-                            {thread.goal}
-                          </p>
-                        ) : null}
-                      </button>
-
-                      {!isOpen && activeMember !== null ? (
-                        canOpenActive ? (
-                          <button
-                            type="button"
-                            onClick={(event) =>
-                              props.onOpenMember(
-                                activeMember,
-                                sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
-                              )
-                            }
-                            onAuxClick={(event) => {
-                              if (event.button === 1) props.onOpenMember(activeMember, "alternate");
-                            }}
-                            className="flex w-full cursor-pointer items-center gap-2 border-t border-border/50 bg-muted/20 px-3 py-1.5 text-left text-xs outline-none transition-colors hover:bg-accent/35 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                          >
-                            <span className="shrink-0 text-3xs font-semibold tracking-wider uppercase text-muted-foreground/80">
-                              <T>Now</T>
+                            <span className="min-w-0 truncate text-xs font-semibold text-foreground">
+                              {thread.title}
                             </span>
-                            <SwarmAvatar
-                              bee={memberBee(swarm.members, activeMember.name)}
-                              size="xs"
-                              working={activeMember.state === "working"}
-                            />
-                            <span className="shrink-0 font-medium text-foreground">
-                              {activeMember.name}
+                            <span
+                              className={cn(
+                                "shrink-0 text-2xs font-medium",
+                                THREAD_STATUS_TEXT[prog.status],
+                              )}
+                            >
+                              {resolve(THREAD_STATUS_LABELS[prog.status])}
                             </span>
-                            {prog.activeCue ? (
-                              <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
-                                {prog.activeCue}
-                              </span>
-                            ) : null}
-                          </button>
-                        ) : (
-                          <div className="flex items-center gap-2 border-t border-border/50 bg-muted/20 px-3 py-1.5 text-xs">
-                            <span className="shrink-0 text-3xs font-semibold tracking-wider uppercase text-muted-foreground/80">
-                              <T>Now</T>
+                            <span className="ms-auto flex shrink-0 items-center gap-2">
+                              {prog.total > 0 ? (
+                                <>
+                                  <span
+                                    aria-hidden
+                                    className="flex h-1 w-9 overflow-hidden rounded-full bg-muted"
+                                  >
+                                    {threadDonePct > 0 ? (
+                                      <span
+                                        className="h-full bg-success"
+                                        style={{ width: `${threadDonePct}%` }}
+                                      />
+                                    ) : null}
+                                  </span>
+                                  <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                                    {prog.done}/{prog.total}
+                                  </span>
+                                </>
+                              ) : null}
+                              <ChevronRightIcon
+                                aria-hidden
+                                className={cn(
+                                  "size-3.5 text-muted-foreground transition-transform",
+                                  isOpen && "rotate-90",
+                                )}
+                              />
                             </span>
-                            <SwarmAvatar
-                              bee={memberBee(swarm.members, activeMember.name)}
-                              size="xs"
-                              working={activeMember.state === "working"}
-                            />
-                            <span className="shrink-0 font-medium text-foreground">
-                              {activeMember.name}
-                            </span>
-                            {prog.activeCue ? (
-                              <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
-                                {prog.activeCue}
-                              </span>
-                            ) : null}
                           </div>
-                        )
-                      ) : null}
+                          {thread.goal ? (
+                            <p className="line-clamp-2 pl-4 whitespace-pre-wrap wrap-anywhere text-xs leading-4.5 text-muted-foreground">
+                              {thread.goal}
+                            </p>
+                          ) : null}
+                        </button>
 
-                      {isOpen && tasks.length > 0 ? (
-                        <ul className="flex flex-col gap-1 border-t border-border/50 px-3 py-2">
-                          {tasks.map((worker) => (
-                            <WorkerTaskRow
-                              key={worker}
-                              swarm={swarm}
-                              worker={worker}
-                              task={plan.tasks[worker]}
-                              threadRef={props.threadRef}
-                              onOpenMember={props.onOpenMember}
-                              onFilterBoardByMember={props.onFilterBoardByMember}
-                            />
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
-
-          {visibleUnthreaded.length > 0 ? (
-            <section className="flex flex-col gap-2">
-              <SectionTitle count={visibleUnthreaded.length}>
-                <T>Tasks</T>
-              </SectionTitle>
-              <ul className="flex flex-col gap-1 rounded-xl border border-border/65 bg-card/50 px-3 py-2">
-                {visibleUnthreaded.map(([worker, task]) => (
-                  <WorkerTaskRow
-                    key={worker}
-                    swarm={swarm}
-                    worker={worker}
-                    task={task}
-                    threadRef={props.threadRef}
-                    onOpenMember={props.onOpenMember}
-                    onFilterBoardByMember={props.onFilterBoardByMember}
-                  />
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          {milestones.length > 0 ? (
-            <section className="flex flex-col gap-2" data-testid="swarm-overview-milestones">
-              <SectionTitle meta={progress ? `${progress.passed}/${progress.total}` : undefined}>
-                <T>Milestones</T>
-              </SectionTitle>
-              {milestones.map((milestone) => (
-                <div
-                  key={milestone.id}
-                  className="flex flex-col gap-2 rounded-xl border border-border/65 bg-card/50 px-3 py-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1 text-xs font-semibold text-foreground">
-                      {milestone.title}
-                    </div>
-                    <Badge variant={MILESTONE_VARIANT[milestone.status]} size="sm">
-                      {resolve(MILESTONE_LABELS[milestone.status])}
-                    </Badge>
-                  </div>
-                  {milestone.summary ? (
-                    <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">
-                      {milestone.summary}
-                    </p>
-                  ) : null}
-                  {milestone.gates ? <MilestoneGatePipeline gates={milestone.gates} /> : null}
-                </div>
-              ))}
-            </section>
-          ) : null}
-
-          {visibleRounds.length > 0 ? (
-            <section className="flex flex-col gap-2" data-testid="swarm-overview-rounds">
-              <SectionTitle count={visibleRounds.length}>
-                <T>Boost rounds</T>
-              </SectionTitle>
-              <div className="relative flex flex-col gap-2 pl-4">
-                {visibleRounds.length > 1 ? (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute top-3 bottom-3 left-1.5 w-px bg-border/70"
-                  />
-                ) : null}
-                {visibleRounds.map((entry) => {
-                  const roundMember = entry.worker
-                    ? swarm.members.find((m) => m.name === entry.worker)
-                    : undefined;
-                  return (
-                    <div
-                      key={entry.round}
-                      className="relative flex flex-col gap-1.5 rounded-lg border border-border/65 bg-card/50 px-3 py-2"
-                    >
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "absolute top-3 -left-3.5 size-2 rounded-full border border-background",
-                          entry.status === "clean"
-                            ? "bg-success"
-                            : entry.status === "fixed"
-                              ? "bg-info"
-                              : entry.status === "running"
-                                ? "bg-warning"
-                                : "bg-destructive",
-                        )}
-                      />
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
-                          R{entry.round}
-                        </span>
-                        {entry.worker ? (
-                          roundMember && roundMember.threadId !== props.threadRef.threadId ? (
+                        {!isOpen && activeMember !== null ? (
+                          canOpenActive ? (
                             <button
                               type="button"
                               onClick={(event) =>
                                 props.onOpenMember(
-                                  roundMember,
+                                  activeMember,
                                   sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
                                 )
                               }
-                              className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              onAuxClick={(event) => {
+                                if (event.button === 1)
+                                  props.onOpenMember(activeMember, "alternate");
+                              }}
+                              className="flex w-full cursor-pointer items-center gap-2 border-t border-border/50 bg-muted/20 px-3 py-1.5 text-left text-xs outline-none transition-colors hover:bg-accent/35 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                             >
-                              <SwarmAvatar bee={memberBee(swarm.members, entry.worker)} size="xs" />
-                              <span className="truncate font-medium text-foreground">
-                                {entry.worker}
+                              <span className="shrink-0 text-3xs font-semibold tracking-wider uppercase text-muted-foreground/80">
+                                <T>Now</T>
                               </span>
+                              <SwarmAvatar
+                                bee={memberBee(swarm.members, activeMember.name)}
+                                size="xs"
+                                working={activeMember.state === "working"}
+                              />
+                              <span className="shrink-0 font-medium text-foreground">
+                                {activeMember.name}
+                              </span>
+                              {prog.activeCue ? (
+                                <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
+                                  {prog.activeCue}
+                                </span>
+                              ) : null}
                             </button>
                           ) : (
-                            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                              <SwarmAvatar bee={memberBee(swarm.members, entry.worker)} size="xs" />
-                              <span className="truncate font-medium text-foreground">
-                                {entry.worker}
+                            <div className="flex items-center gap-2 border-t border-border/50 bg-muted/20 px-3 py-1.5 text-xs">
+                              <span className="shrink-0 text-3xs font-semibold tracking-wider uppercase text-muted-foreground/80">
+                                <T>Now</T>
                               </span>
-                            </span>
+                              <SwarmAvatar
+                                bee={memberBee(swarm.members, activeMember.name)}
+                                size="xs"
+                                working={activeMember.state === "working"}
+                              />
+                              <span className="shrink-0 font-medium text-foreground">
+                                {activeMember.name}
+                              </span>
+                              {prog.activeCue ? (
+                                <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
+                                  {prog.activeCue}
+                                </span>
+                              ) : null}
+                            </div>
                           )
                         ) : null}
-                        <span className="ms-auto">
-                          <Badge variant={ROUND_VARIANT[entry.status]} size="sm">
-                            {resolve(ROUND_LABELS[entry.status])}
-                          </Badge>
-                        </span>
-                      </div>
-                      {entry.summary ? (
-                        <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">
-                          {entry.summary}
-                        </p>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
 
-          {plan.finalAudit ? (
-            <section className="flex flex-col gap-2" data-testid="swarm-overview-final-audit">
-              <SectionTitle>
-                <T>Final audit</T>
-              </SectionTitle>
-              <div className="flex flex-col gap-1.5 rounded-xl border border-border/65 bg-card/50 px-3 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                    {plan.finalAudit.status === "passed" ? (
-                      <CheckCircle2Icon aria-hidden className="size-3.5 text-success-foreground" />
-                    ) : plan.finalAudit.status === "running" ? (
-                      <Spinner size="xs" tone="muted" />
-                    ) : plan.finalAudit.status === "failed" ? (
-                      <XCircleIcon aria-hidden className="size-3.5 text-destructive-foreground" />
-                    ) : (
-                      <ClockIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                    )}
-                    <T>Success Auditor</T>
-                  </span>
-                  <Badge variant={GATE_VARIANT[plan.finalAudit.status]} size="sm">
-                    {resolve(GATE_LABELS[plan.finalAudit.status])}
-                  </Badge>
+                        {isOpen && tasks.length > 0 ? (
+                          <ul className="flex flex-col gap-1 border-t border-border/50 px-3 py-2">
+                            {tasks.map((worker) => (
+                              <WorkerTaskRow
+                                key={worker}
+                                swarm={swarm}
+                                worker={worker}
+                                task={plan.tasks[worker]}
+                                threadRef={props.threadRef}
+                                onOpenMember={props.onOpenMember}
+                                onFilterBoardByMember={props.onFilterBoardByMember}
+                              />
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
-                {plan.finalAudit.summary ? (
-                  <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">
-                    {plan.finalAudit.summary}
-                  </p>
-                ) : null}
-              </div>
-            </section>
-          ) : null}
+              </section>
+            ) : null}
 
-          {artifacts.length > 0 ? (
-            <section className="flex flex-col gap-2" data-testid="swarm-overview-artifacts">
-              <SectionTitle count={artifacts.length}>
-                <T>Artifacts</T>
-              </SectionTitle>
-              <ul className="flex flex-col gap-1.5">
-                {artifacts.map((artifact) => (
-                  <li
-                    key={`${artifact.label}:${artifact.path}`}
-                    className="flex items-center gap-2 rounded-lg border border-border/65 bg-card/50 px-3 py-1.5"
+            {visibleUnthreaded.length > 0 ? (
+              <section className="flex flex-col gap-2">
+                <SectionTitle count={visibleUnthreaded.length}>
+                  <T>Tasks</T>
+                </SectionTitle>
+                <ul className="flex flex-col gap-1 rounded-xl border border-border/65 bg-card/50 px-3 py-2">
+                  {visibleUnthreaded.map(([worker, task]) => (
+                    <WorkerTaskRow
+                      key={worker}
+                      swarm={swarm}
+                      worker={worker}
+                      task={task}
+                      threadRef={props.threadRef}
+                      onOpenMember={props.onOpenMember}
+                      onFilterBoardByMember={props.onFilterBoardByMember}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            {milestones.length > 0 ? (
+              <section className="flex flex-col gap-2" data-testid="swarm-overview-milestones">
+                <SectionTitle meta={progress ? `${progress.passed}/${progress.total}` : undefined}>
+                  <T>Milestones</T>
+                </SectionTitle>
+                {milestones.map((milestone) => (
+                  <div
+                    key={milestone.id}
+                    className="flex flex-col gap-2 rounded-xl border border-border/65 bg-card/50 px-3 py-2.5"
                   >
-                    <FileTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-foreground">
-                        {artifact.label}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 text-xs font-semibold text-foreground">
+                        {milestone.title}
                       </div>
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <div className="min-w-0 font-mono text-2xs text-muted-foreground" />
-                          }
-                        >
-                          <MiddleTruncate value={artifact.path} showTitle={false} />
-                        </TooltipTrigger>
-                        <TooltipPopup>
-                          <span className="font-mono text-2xs">{artifact.path}</span>
-                        </TooltipPopup>
-                      </Tooltip>
+                      <Badge variant={MILESTONE_VARIANT[milestone.status]} size="sm">
+                        {resolve(MILESTONE_LABELS[milestone.status])}
+                      </Badge>
                     </div>
-                    <CopyPathButton path={artifact.path} />
-                  </li>
+                    {milestone.summary ? (
+                      <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">
+                        {milestone.summary}
+                      </p>
+                    ) : null}
+                    {milestone.gates ? <MilestoneGatePipeline gates={milestone.gates} /> : null}
+                  </div>
                 ))}
-              </ul>
-            </section>
-          ) : null}
-        </>
-      ) : null}
+              </section>
+            ) : null}
+
+            {visibleRounds.length > 0 ? (
+              <section className="flex flex-col gap-2" data-testid="swarm-overview-rounds">
+                <SectionTitle count={visibleRounds.length}>
+                  <T>Boost rounds</T>
+                </SectionTitle>
+                <div className="relative flex flex-col gap-2 pl-4">
+                  {visibleRounds.length > 1 ? (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute top-3 bottom-3 left-1.5 w-px bg-border/70"
+                    />
+                  ) : null}
+                  {visibleRounds.map((entry) => {
+                    const roundMember = entry.worker
+                      ? swarm.members.find((m) => m.name === entry.worker)
+                      : undefined;
+                    return (
+                      <div
+                        key={entry.round}
+                        className="relative flex flex-col gap-1.5 rounded-lg border border-border/65 bg-card/50 px-3 py-2"
+                      >
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "absolute top-3 -left-3.5 size-2 rounded-full border border-background",
+                            entry.status === "clean"
+                              ? "bg-success"
+                              : entry.status === "fixed"
+                                ? "bg-info"
+                                : entry.status === "running"
+                                  ? "bg-warning"
+                                  : "bg-destructive",
+                          )}
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                            R{entry.round}
+                          </span>
+                          {entry.worker ? (
+                            roundMember && roundMember.threadId !== props.threadRef.threadId ? (
+                              <button
+                                type="button"
+                                onClick={(event) =>
+                                  props.onOpenMember(
+                                    roundMember,
+                                    sideThreadOpenIntentOf(
+                                      event,
+                                      isMacPlatform(navigator.platform),
+                                    ),
+                                  )
+                                }
+                                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                <SwarmAvatar
+                                  bee={memberBee(swarm.members, entry.worker)}
+                                  size="xs"
+                                />
+                                <span className="truncate font-medium text-foreground">
+                                  {entry.worker}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                                <SwarmAvatar
+                                  bee={memberBee(swarm.members, entry.worker)}
+                                  size="xs"
+                                />
+                                <span className="truncate font-medium text-foreground">
+                                  {entry.worker}
+                                </span>
+                              </span>
+                            )
+                          ) : null}
+                          <span className="ms-auto">
+                            <Badge variant={ROUND_VARIANT[entry.status]} size="sm">
+                              {resolve(ROUND_LABELS[entry.status])}
+                            </Badge>
+                          </span>
+                        </div>
+                        {entry.summary ? (
+                          <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">
+                            {entry.summary}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+
+            {plan.finalAudit ? (
+              <section className="flex flex-col gap-2" data-testid="swarm-overview-final-audit">
+                <SectionTitle>
+                  <T>Final audit</T>
+                </SectionTitle>
+                <div className="flex flex-col gap-1.5 rounded-xl border border-border/65 bg-card/50 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      {plan.finalAudit.status === "passed" ? (
+                        <CheckCircle2Icon
+                          aria-hidden
+                          className="size-3.5 text-success-foreground"
+                        />
+                      ) : plan.finalAudit.status === "running" ? (
+                        <Spinner size="xs" tone="muted" />
+                      ) : plan.finalAudit.status === "failed" ? (
+                        <XCircleIcon aria-hidden className="size-3.5 text-destructive-foreground" />
+                      ) : (
+                        <ClockIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                      )}
+                      <T>Success Auditor</T>
+                    </span>
+                    <Badge variant={GATE_VARIANT[plan.finalAudit.status]} size="sm">
+                      {resolve(GATE_LABELS[plan.finalAudit.status])}
+                    </Badge>
+                  </div>
+                  {plan.finalAudit.summary ? (
+                    <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">
+                      {plan.finalAudit.summary}
+                    </p>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
+
+            {artifacts.length > 0 ? (
+              <section className="flex flex-col gap-2" data-testid="swarm-overview-artifacts">
+                <SectionTitle count={artifacts.length}>
+                  <T>Artifacts</T>
+                </SectionTitle>
+                <ul className="flex flex-col gap-1.5">
+                  {artifacts.map((artifact) => (
+                    <li
+                      key={`${artifact.label}:${artifact.path}`}
+                      className="flex items-center gap-2 rounded-lg border border-border/65 bg-card/50 px-3 py-1.5"
+                    >
+                      <FileTextIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-foreground">
+                          {artifact.label}
+                        </div>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <div className="min-w-0 font-mono text-2xs text-muted-foreground" />
+                            }
+                          >
+                            <MiddleTruncate value={artifact.path} showTitle={false} />
+                          </TooltipTrigger>
+                          <TooltipPopup>
+                            <span className="font-mono text-2xs">{artifact.path}</span>
+                          </TooltipPopup>
+                        </Tooltip>
+                      </div>
+                      <CopyPathButton path={artifact.path} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

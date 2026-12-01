@@ -54,7 +54,7 @@ export function SwarmMemberModelControls(props: {
   });
   if (shell === null) {
     return props.fallbackModel ? (
-      <span className="block truncate font-mono text-xs text-muted-foreground">
+      <span className="block max-w-[9.5rem] truncate font-mono text-2xs text-muted-foreground">
         {props.fallbackModel}
       </span>
     ) : null;
@@ -97,7 +97,7 @@ export function SwarmMemberModelControls(props: {
   };
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-0.5">
       <ProviderModelPicker
         environmentId={props.threadRef.environmentId}
         activeInstanceId={selection.instanceId}
@@ -109,7 +109,7 @@ export function SwarmMemberModelControls(props: {
         size="xs"
         compact
         disabled={!canOperate}
-        triggerClassName="max-w-[min(10.5rem,100%)] shrink"
+        triggerClassName="max-w-[min(9rem,100%)] shrink"
         triggerAriaLabel={gt("Model for {member}", { member: props.memberName })}
         onInstanceModelChange={(instanceId, model, nextModelOptions) =>
           void apply(

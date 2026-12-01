@@ -505,7 +505,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
               );
             })}
           </div>
-          <div className="hidden shrink-0 items-center pb-1 @[420px]/swarm-panel:flex">
+          <div className="hidden shrink-0 items-center pb-1 @[480px]/swarm-panel:flex">
             <SwarmMetricsSummary metrics={swarm.metrics} elapsed={elapsed} />
           </div>
         </div>

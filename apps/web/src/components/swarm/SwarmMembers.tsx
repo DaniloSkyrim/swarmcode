@@ -27,7 +27,6 @@ import {
   PlayIcon,
   RotateCwIcon,
   SearchIcon,
-  SlidersHorizontalIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -193,9 +192,6 @@ function MemberInspector(props: {
   member: AgySwarmMember;
   head: number;
   current: boolean;
-  threadRef: ScopedThreadRef;
-  modelControlsOpen: boolean;
-  onToggleModelControls: () => void;
   canRetry: boolean;
   canKill: boolean;
   retrying: boolean;
@@ -254,17 +250,6 @@ function MemberInspector(props: {
           >
             <NetworkIcon />
             <T>Graph</T>
-          </Button>
-        ) : null}
-        {live ? (
-          <Button
-            variant={props.modelControlsOpen ? "secondary" : "ghost-muted"}
-            size="micro"
-            aria-expanded={props.modelControlsOpen}
-            onClick={props.onToggleModelControls}
-          >
-            <SlidersHorizontalIcon />
-            <T>Model</T>
           </Button>
         ) : null}
         {showRetry ? (
@@ -511,13 +496,11 @@ function MemberCard(props: {
   current: boolean;
   focused: boolean;
   expanded: boolean;
-  modelControlsOpen: boolean;
   threadRef: ScopedThreadRef;
   canRetry: boolean;
   canKill: boolean;
   retrying: boolean;
   onToggleExpanded: () => void;
-  onToggleModelControls: () => void;
   onRetry: (member: AgySwarmMember) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
@@ -668,8 +651,8 @@ function MemberCard(props: {
               </div>
             </div>
 
-            <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <div className="flex min-w-[7rem] flex-1 items-center gap-1.5">
                 {showLiveActivitySpinner ? <Spinner size="xs" tone="muted" /> : null}
                 <span className="min-w-0 truncate">
                   {props.snippet ||
@@ -678,52 +661,26 @@ function MemberCard(props: {
                       : gt("Standing by"))}
                 </span>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {modelLabel ? (
-                  live ? (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-expanded={props.modelControlsOpen}
-                            onClick={props.onToggleModelControls}
-                            className={cn(
-                              "inline-flex max-w-[9.5rem] cursor-pointer items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                              props.modelControlsOpen
-                                ? "border-border bg-accent text-foreground"
-                                : "border-border/60 bg-background/60 text-muted-foreground hover:border-border hover:text-foreground",
-                            )}
-                          />
-                        }
-                      >
-                        {provider ? (
-                          <ProviderInstanceIcon
-                            driverKind={provider.driver}
-                            displayName={resolveProviderInstanceDisplayName(provider)}
-                            acpRegistryIconUrl={provider.iconUrl}
-                            size="compact"
-                            iconClassName="size-3 shrink-0"
-                          />
-                        ) : null}
-                        <span className="truncate">{modelLabel}</span>
-                      </TooltipTrigger>
-                      <TooltipPopup>{gt("Change model or effort")}</TooltipPopup>
-                    </Tooltip>
-                  ) : (
-                    <span className="inline-flex max-w-[9.5rem] items-center gap-1 font-mono text-2xs text-muted-foreground/80">
-                      {provider ? (
-                        <ProviderInstanceIcon
-                          driverKind={provider.driver}
-                          displayName={resolveProviderInstanceDisplayName(provider)}
-                          acpRegistryIconUrl={provider.iconUrl}
-                          size="compact"
-                          iconClassName="size-3 shrink-0 opacity-70"
-                        />
-                      ) : null}
-                      <span className="truncate">{modelLabel}</span>
-                    </span>
-                  )
+              <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
+                {live ? (
+                  <SwarmMemberModelControls
+                    threadRef={props.threadRef}
+                    memberName={member.name}
+                    fallbackModel={modelLabel}
+                  />
+                ) : modelLabel ? (
+                  <span className="inline-flex max-w-[9.5rem] items-center gap-1 font-mono text-2xs text-muted-foreground/80">
+                    {provider ? (
+                      <ProviderInstanceIcon
+                        driverKind={provider.driver}
+                        displayName={resolveProviderInstanceDisplayName(provider)}
+                        acpRegistryIconUrl={provider.iconUrl}
+                        size="compact"
+                        iconClassName="size-3 shrink-0 opacity-70"
+                      />
+                    ) : null}
+                    <span className="truncate">{modelLabel}</span>
+                  </span>
                 ) : null}
                 <ContextHairlineGauge member={member} />
               </div>
@@ -731,24 +688,11 @@ function MemberCard(props: {
           </div>
         </div>
 
-        {live && props.modelControlsOpen ? (
-          <div className="border-t border-border/45 bg-muted/15 px-3 py-2">
-            <SwarmMemberModelControls
-              threadRef={props.threadRef}
-              memberName={member.name}
-              fallbackModel={member.model}
-            />
-          </div>
-        ) : null}
-
         {props.expanded ? (
           <MemberInspector
             member={member}
             head={props.head}
             current={props.current}
-            threadRef={props.threadRef}
-            modelControlsOpen={props.modelControlsOpen}
-            onToggleModelControls={props.onToggleModelControls}
             canRetry={props.canRetry}
             canKill={props.canKill}
             retrying={props.retrying}
@@ -809,9 +753,6 @@ export function SwarmMembers(props: {
   const [retiredOpen, setRetiredOpen] = useState(false);
   const [expandedNames, setExpandedNames] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissedFocusNames, setDismissedFocusNames] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const [modelControlsNames, setModelControlsNames] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const [retryingNames, setRetryingNames] = useState<ReadonlySet<string>>(() => new Set());
@@ -886,14 +827,6 @@ export function SwarmMembers(props: {
       if (!current.has(name)) return current;
       const next = new Set(current);
       next.delete(name);
-      return next;
-    });
-  };
-
-  const toggleModelControls = (name: string) => {
-    setModelControlsNames((current) => {
-      const next = new Set(current);
-      if (!next.delete(name)) next.add(name);
       return next;
     });
   };
@@ -983,13 +916,11 @@ export function SwarmMembers(props: {
         current={member.threadId === props.threadRef.threadId}
         focused={focused}
         expanded={isExpanded(member.name)}
-        modelControlsOpen={modelControlsNames.has(member.name)}
         threadRef={scopeThreadRef(props.threadRef.environmentId, member.threadId)}
         canRetry={canRetry}
         canKill={canKill}
         retrying={retryingNames.has(member.name)}
         onToggleExpanded={() => toggleExpanded(member.name)}
-        onToggleModelControls={() => toggleModelControls(member.name)}
         onRetry={(target) => void handleRetry(target)}
         onRequestKill={(target) =>
           setKillPrompt({ member: target, dirtyReason: null, pending: false })
