@@ -28,11 +28,14 @@ import { SidebarGroup } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SidebarBotEditor } from "./SidebarBotEditor";
 import {
+  botMainChatChildKeys,
   filterOutBotMainThreads,
   filterOutBotOwnedSidebarThreads,
   useOpenBotWorkspace,
   useSelectedSidebarBotId,
 } from "./SidebarBotModeTree";
+
+const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
 
 /** Everything the upstream sidebar needs from the bots layer, in one call. */
 export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
@@ -63,6 +66,8 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
     userThreads: treeShown
       ? filterOutBotMainThreads(input.listedThreads, bots)
       : filterOutBotOwnedSidebarThreads(input.listedThreads, bots),
+    /** Threads the list would hide under a bot's main chat, which only bot mode lists. */
+    listedChildKeys: treeShown ? botMainChatChildKeys(input.threads, bots) : NO_THREAD_KEYS,
   };
 }
 

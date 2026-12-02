@@ -103,13 +103,13 @@ const threads = [
 
 const contextMenu = vi.fn();
 
-function seedSidebar() {
+function seedSidebar(shells: readonly EnvironmentThreadShell[]) {
   localStorage.setItem(BOT_MODE_KEY, "true");
   localStorage.removeItem(COLLAPSED_KEY);
   contextMenu.mockReset().mockResolvedValue(null);
   vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show: contextMenu } } as never);
   vi.mocked(useProjects).mockReturnValue([project]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useQuietThreadShells).mockReturnValue(shells);
   vi.mocked(useServerConfigs).mockReturnValue(
     new Map([
       [
@@ -134,8 +134,8 @@ function seedSidebar() {
   });
 }
 
-async function renderSidebar() {
-  seedSidebar();
+async function renderSidebar(shells: readonly EnvironmentThreadShell[] = threads) {
+  seedSidebar(shells);
   return render(
     <SidebarProvider>
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -187,4 +187,29 @@ it("gives bot rows the list's own thread menu, with Settle and Un-settle", async
   await userEvent.click(screen.getByText("bot-settled"), { button: "right" });
   await vi.waitFor(() => expect(contextMenu).toHaveBeenCalledTimes(2));
   expect(ids(contextMenu.mock.lastCall)).toContain("unsettle");
+});
+
+it("lists the subagents of a bot's main chat under the bot, which stands for that chat", async () => {
+  const subagentOf = (parent: string) => ({
+    parentThreadId: ThreadId.make(parent),
+    relationshipToParent: "subagent" as const,
+    rootThreadId: ThreadId.make(parent),
+  });
+  await using screen = await renderSidebar([
+    shell("thread-bot-main", 21),
+    shell("delegated-from-bot-chat", 30, {
+      managedByBotId: BOT_ID,
+      lineage: subagentOf("thread-bot-main"),
+    }),
+    shell("user-thread", 22),
+    shell("user-thread-subagent", 31, { lineage: subagentOf("user-thread") }),
+  ]);
+
+  await vi.waitFor(() =>
+    expect(botRowTitles(screen.container)).toEqual([
+      expect.stringContaining("delegated-from-bot-chat"),
+    ]),
+  );
+  await expect.element(screen.getByText("user-thread", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("user-thread-subagent").query()).toBeNull();
 });
