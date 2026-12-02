@@ -32,7 +32,7 @@ T3CODE_APP_FLAVOR=r3 pnpm dev:desktop   # the R3 desktop app, built from source
 
 Release builds take T3 Connect's public settings from upstream's `.env.example`, so R3 Code signs in to T3 Connect like official T3 Code.
 
-Without `T3CODE_APP_FLAVOR=r3`, the dev scripts run stock T3 Code. The installed R3 Code keeps its data in `~/.r3-code` and serves on port 3774, so it runs next to an installed T3 Code, which uses `~/.t3` and port 3773. Never point R3 at T3 Code's data. If your shell exports `T3CODE_HOME=~/.t3`, as T3 Code's own terminals do, unset it first.
+Without `T3CODE_APP_FLAVOR=r3`, the dev scripts run stock T3 Code. The installed R3 Code runs on T3 Code's own data in `~/.t3`, so a machine is one environment with one pairing, and it replaces T3 Code there rather than running beside it. Only one server runs on that data at a time, and R3 refuses to start on data a newer T3 Code or R3 Code wrote. `~/.r3-code` keeps only the source updater's config, backups and log. Never run a development server on `~/.t3`; dev builds use their own `dev` state folder.
 
 ## Keep upstream merges clean
 

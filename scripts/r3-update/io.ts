@@ -2,6 +2,7 @@
 import * as NodeSqlite from "node:sqlite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { R3_HOME_NAME } from "@t3tools/shared/r3StateHome";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -100,11 +101,14 @@ export const readJson = <S extends Schema.Constraint>(schema: S, filePath: strin
 export const updatePaths = Effect.gen(function* () {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
-  const base = path.join(home, ".r3-code");
-  const state = path.join(base, "userdata");
+  const base = path.join(home, R3_HOME_NAME);
+  // R3 runs on T3 Code's home; R3's own folder keeps only the updater's files.
+  const t3Home = path.join(home, ".t3");
+  const state = path.join(t3Home, "userdata");
   return {
     home,
     base,
+    t3Home,
     state,
     status: path.join(state, "update-status.json"),
     release: path.join(state, "update-available.json"),

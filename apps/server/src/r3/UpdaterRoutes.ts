@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isR3UpdatePlatform } from "@t3tools/shared/r3ReleaseFeed";
+import { R3_HOME_NAME } from "@t3tools/shared/r3StateHome";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,14 +36,15 @@ const isR3Desktop = (flavor: string | undefined) => flavor === "r3";
 const getContext = Effect.gen(function* () {
   const state = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
-  const root = path.join(yield* HostProcess.HomeDirectory, ".r3-code");
+  const home = yield* HostProcess.HomeDirectory;
+  const root = path.join(home, R3_HOME_NAME);
   const env = yield* HostProcess.Environment;
   const request = yield* HttpServerRequest.HttpServerRequest;
   const ip = deriveAuthClientMetadata({ request }).ipAddress;
   const enabled =
     isR3UpdatePlatform(yield* HostProcess.Platform) &&
     isR3Desktop(env.T3CODE_APP_FLAVOR) &&
-    state.stateDir === path.join(root, "userdata") &&
+    state.stateDir === path.join(home, ".t3", "userdata") &&
     (ip === "127.0.0.1" || ip === "::1");
   return {
     enabled,

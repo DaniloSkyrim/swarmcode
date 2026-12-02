@@ -91,7 +91,7 @@ const cli = Command.make(
           }),
         );
         yield* ensureLauncher(paths);
-        if (options.open) yield* openApp(paths.app, (yield* updatePaths).base);
+        if (options.open) yield* openApp(paths.app, (yield* updatePaths).t3Home);
         yield* Console.log(
           formatJson({
             installed: paths.app,

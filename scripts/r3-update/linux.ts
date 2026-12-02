@@ -253,11 +253,11 @@ export const quitApp = Effect.fn("r3Update.linuxQuitApp")(function* (
 /** Starts the installed AppImage as its own user unit, outliving the updater that launched it. */
 export const openApp = Effect.fn("r3Update.linuxOpenApp")(function* (
   appImage: string,
-  base: string,
+  t3Home: string,
 ) {
   const env = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
-  const values = [appImage, base, home];
+  const values = [appImage, t3Home, home];
   if (!isSystemdSafe(values)) return yield* failure("launch R3", "unsupported path characters");
   yield* command("systemd-run", [
     "--user",
@@ -266,7 +266,7 @@ export const openApp = Effect.fn("r3Update.linuxOpenApp")(function* (
     `--unit=app-r3code-${yield* Clock.currentTimeMillis}-${process.pid}`,
     `--working-directory=${home}`,
     `--setenv=HOME=${home}`,
-    `--setenv=T3CODE_HOME=${base}`,
+    `--setenv=T3CODE_HOME=${t3Home}`,
     "--setenv=T3CODE_APP_FLAVOR=r3",
     "--setenv=R3_UPDATE_SMOKE=",
     "--setenv=R3_BACKGROUND_LAUNCH=1",
@@ -449,7 +449,6 @@ export const smokeTest = Effect.fn("r3Update.linuxSmokeTest")(function* (
   bundle: Bundle,
   realHome: string,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* makeSmokeTempDir();
   const realT3 = path.join(realHome, ".t3");
@@ -478,7 +477,7 @@ export const smokeTest = Effect.fn("r3Update.linuxSmokeTest")(function* (
       yield* Effect.addFinalizer(() => stopProcessTree(child.pid));
       const health = yield* Effect.raceFirst(
         waitFor(
-          backendHealth(path.join(home, ".r3-code", "userdata"), bundle),
+          backendHealth(path.join(home, ".t3", "userdata"), bundle),
           "120 seconds",
           "R3 smoke health check",
         ),
@@ -495,8 +494,5 @@ export const smokeTest = Effect.fn("r3Update.linuxSmokeTest")(function* (
       return health;
     }),
   ).pipe(Effect.exit);
-  if (yield* fs.exists(path.join(home, ".t3"))) {
-    return yield* failure("R3 smoke isolation", "R3 created a .t3 directory in its home.");
-  }
   return yield* result;
 });
