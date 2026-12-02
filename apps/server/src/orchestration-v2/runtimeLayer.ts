@@ -475,7 +475,10 @@ export const layer = Layer.mergeAll(
 );
 
 const layerBotEventRouterStarted = Layer.effectDiscard(
-  BotEventRouter.BotEventRouter.pipe(Effect.flatMap((router) => router.start())),
+  Effect.gen(function* () {
+    yield* (yield* BotEventRouter.BotEventRouter).start();
+    yield* Effect.forkScoped((yield* BotService.BotService).pinMainThreadsOnce);
+  }),
 ).pipe(
   Layer.provideMerge(BotEventRouter.layer),
   Layer.provideMerge(layerBotsCore),

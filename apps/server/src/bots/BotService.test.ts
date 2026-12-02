@@ -36,6 +36,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -86,6 +87,7 @@ const withService = <A, E, R>(
     | ServerConfig.ServerConfig
     | R
   >,
+  threads: Layer.Layer<never> = Layer.empty,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -103,6 +105,7 @@ const withService = <A, E, R>(
     );
     const serviceLayer = BotService.layer.pipe(
       Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
+      Layer.provide(threads),
     );
     return yield* Effect.provide(use, serviceLayer);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
@@ -149,6 +152,86 @@ it.effect("creates bots with normalized unique handles and synced identity memor
     }),
   ),
 );
+
+/** Thread management over a map of shells, recording the commands bots dispatch. */
+const fakeThreads = (titles: Record<string, string>) => {
+  const shells = new Map(
+    Object.entries(titles).map(([id, title]) => [
+      threadId(id),
+      {
+        id: threadId(id),
+        title,
+        pinnedAt: null as string | null,
+        deletedAt: null,
+        archivedAt: null,
+      },
+    ]),
+  );
+  const commands: Array<{ readonly type: string; readonly threadId: ThreadId; title?: string }> =
+    [];
+  const layer = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (id) => Effect.succeed((shells.get(id) ?? null) as never),
+    dispatch: ((command: { type: string; threadId: ThreadId; title?: string }) => {
+      commands.push(command);
+      const shell = shells.get(command.threadId);
+      if (shell !== undefined && command.type === "thread.pin") shell.pinnedAt = at;
+      if (shell !== undefined && command.title !== undefined) shell.title = command.title;
+      return Effect.succeed({ sequence: commands.length } as never);
+    }) as never,
+  });
+  return { shells, commands, layer };
+};
+
+it.effect("pins a bot's main chat when it is set, and never re-pins one the user unpinned", () => {
+  const threads = fakeThreads({ main: "Pinner" });
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const bot = yield* service.create({ name: "Pinner" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      assert.deepEqual(
+        threads.commands.map(({ type }) => type),
+        ["thread.pin"],
+      );
+      threads.shells.get(threadId("main"))!.pinnedAt = null;
+      yield* service.update({ id: bot.id, title: "Still a bot" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      assert.equal(threads.commands.length, 1);
+    }),
+    threads.layer,
+  );
+});
+
+it.effect("pins and retitles existing bots' main chats once", () => {
+  const threads = fakeThreads({});
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const bot = yield* service.create({ name: "Scout" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("legacy") });
+      assert.deepEqual(threads.commands, []);
+      threads.shells.set(threadId("legacy"), {
+        id: threadId("legacy"),
+        title: "Scout main",
+        pinnedAt: null,
+        deletedAt: null,
+        archivedAt: null,
+      });
+
+      yield* service.pinMainThreadsOnce;
+      assert.deepEqual(
+        threads.commands.map(({ type }) => type),
+        ["thread.pin", "thread.metadata.update"],
+      );
+      assert.equal(threads.shells.get(threadId("legacy"))?.title, "Scout");
+
+      threads.shells.get(threadId("legacy"))!.pinnedAt = null;
+      yield* service.pinMainThreadsOnce;
+      assert.equal(threads.commands.length, 2);
+    }),
+    threads.layer,
+  );
+});
 
 it.effect(
   "preserves externally edited or deleted IDENTITY.md on unrelated updates while still syncing when rolePrompt is provided",

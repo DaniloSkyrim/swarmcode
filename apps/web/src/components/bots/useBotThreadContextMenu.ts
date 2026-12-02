@@ -10,7 +10,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 
 import { botsListAtom } from "~/state/bots";
-import { readEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope, readEnvironmentScopeDenied } from "~/state/session";
+
+import { type ThreadActionMenuId, threadActionRequiresOperate } from "../threadActionMenu.logic";
 
 import { botThreadMoveTargets, useBotTargetLabel, useMoveThreadToBot } from "./BotThreadMoveMenu";
 import { type BotOwnedThread, threadBotOwner } from "./botActivity";
@@ -51,6 +53,21 @@ export function useBotThreadContextMenu() {
     ];
   };
 
+  // A read-only connection's menu says why its actions are off instead of only greying them out.
+  const withReadOnlyReason = <T extends string>(
+    items: readonly ContextMenuItem<T>[],
+    thread: MenuThread,
+  ): readonly ContextMenuItem<T>[] => {
+    if (!readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope))
+      return items;
+    const reason = gt("Read-only");
+    return items.map((item) =>
+      item.disabled === true && threadActionRequiresOperate(item.id as ThreadActionMenuId)
+        ? { ...item, detail: reason }
+        : item,
+    );
+  };
+
   return (contextMenu: LocalApi["contextMenu"], thread: MenuThread) =>
     async <T extends string>(
       items: readonly ContextMenuItem<T>[],
@@ -58,7 +75,7 @@ export function useBotThreadContextMenu() {
       source?: ContextMenuSource,
     ): Promise<T | null> => {
       const clicked = await contextMenu.show<string>(
-        [...items, ...botItems(thread)],
+        [...withReadOnlyReason(items, thread), ...botItems(thread)],
         position,
         source,
       );

@@ -47,20 +47,27 @@ function isBotMainThread(thread: BotOwnedThread, bots: readonly SidebarBotOwners
   );
 }
 
-/** The regular list leaves out threads a bot shown here owns; the bot rows stand for them. */
-export function filterOutBotOwnedSidebarThreads<T extends BotOwnedThread>(
+type PinnableThread = BotOwnedThread & { readonly pinnedAt?: string | null | undefined };
+
+/**
+ * The regular list leaves out threads a bot shown here owns; the bot rows stand for them.
+ * A pinned thread stays in Pinned: a bot's main chat is pinned, as stock clients show it.
+ */
+export function filterOutBotOwnedSidebarThreads<T extends PinnableThread>(
   threads: readonly T[],
   bots: readonly SidebarBotOwnershipBot[],
 ): T[] {
-  return threads.filter((thread) => sidebarThreadOwningBot(thread, bots) === null);
+  return threads.filter(
+    (thread) => thread.pinnedAt != null || sidebarThreadOwningBot(thread, bots) === null,
+  );
 }
 
-/** Bot mode lists every thread but the bots' main chats, which the bot rows stand for. */
-export function filterOutBotMainThreads<T extends BotOwnedThread>(
+/** Bot mode lists every thread but the bots' unpinned main chats, which the bot rows stand for. */
+export function filterOutBotMainThreads<T extends PinnableThread>(
   threads: readonly T[],
   bots: readonly SidebarBotOwnershipBot[],
 ): T[] {
-  return threads.filter((thread) => !isBotMainThread(thread, bots));
+  return threads.filter((thread) => thread.pinnedAt != null || !isBotMainThread(thread, bots));
 }
 
 /**

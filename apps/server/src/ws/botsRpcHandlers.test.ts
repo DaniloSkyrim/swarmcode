@@ -348,7 +348,7 @@ it.effect(
         });
         assert.equal(renamed.bot.name, "Renamed Default Bot");
         assert.deepInclude(threads.get(defaultBotShellKey) as object, {
-          title: "Renamed Default Bot main",
+          title: "Renamed Default Bot",
           modelSelection: pickedModel,
         });
         assert.isFalse(
