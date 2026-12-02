@@ -193,6 +193,7 @@ const waitingForPerson = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "Waiting for the user's answer.",
 });
+
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
 const responseJson = (contentType: string | undefined, text: string) =>
   contentType?.includes("text/event-stream") === true

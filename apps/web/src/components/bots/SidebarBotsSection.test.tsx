@@ -1,5 +1,12 @@
-import type { BotId, BotWithLiveState, RunId, ThreadId } from "@t3tools/contracts";
-import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
+import type {
+  BotId,
+  BotWithLiveState,
+  EnvironmentId,
+  OrchestrationV2LinkedBot,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { EnvironmentThreadShell, ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -9,11 +16,15 @@ import {
   withEffectiveBotActivity,
 } from "./botActivity";
 
+import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
 import {
+  botMainChatChildKeys,
+  filterOutBotMainThreads,
   filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
+  previewSidebarBotGroup,
   sidebarBotModeOtherThreads,
-  sidebarThreadManagingBotId,
+  sidebarThreadOwningBot,
 } from "../sidebar/SidebarBotModeTree";
 import {
   pendingBotRequestCount,
@@ -39,8 +50,15 @@ vi.mock(import("gt-react"), async (importOriginal) => {
   };
 });
 
-function bot(overrides: Partial<BotWithLiveState>): BotWithLiveState {
+// Two linked servers, as the ROG and a MacBook: bots and threads live on one of them.
+const rog = "environment-rog" as EnvironmentId;
+const mac = "environment-mac" as EnvironmentId;
+
+type TestBot = BotWithLiveState & { readonly environmentId: EnvironmentId };
+
+function bot(overrides: Partial<TestBot>): TestBot {
   return {
+    environmentId: rog,
     id: "bot-1" as BotId,
     name: "Repo Engineer",
     handle: "repo-engineer",
@@ -71,8 +89,12 @@ function bot(overrides: Partial<BotWithLiveState>): BotWithLiveState {
 
 type SidebarThreadFixture = {
   readonly id: ThreadId;
+  readonly environmentId: EnvironmentId;
   readonly managedByBotId?: BotId | null | undefined;
-  readonly source?: { readonly managedByBotId?: BotId };
+  readonly source?: {
+    readonly managedByBotId?: BotId;
+    readonly managedByLinkedBot?: OrchestrationV2LinkedBot;
+  };
   readonly archivedAt: string | null;
   readonly latestUserMessageAt: string | null;
   readonly latestRun: ThreadRunSummary | null;
@@ -94,6 +116,7 @@ function runSummary(overrides: Partial<ThreadRunSummary> = {}): ThreadRunSummary
 function thread(overrides: Partial<SidebarThreadFixture> = {}): SidebarThreadFixture {
   return {
     id: "thread-1" as ThreadId,
+    environmentId: rog,
     managedByBotId: null,
     archivedAt: null,
     latestUserMessageAt: null,
@@ -138,15 +161,83 @@ describe("sidebarBotDetailKind", () => {
   });
 });
 
-describe("sidebarThreadManagingBotId", () => {
+describe("sidebarThreadOwningBot", () => {
   it("prefers the presented owner and falls back to the source shell", () => {
-    const botId = "bot-owner" as BotId;
-    expect(sidebarThreadManagingBotId(thread({ managedByBotId: botId }))).toBe(botId);
+    const owner = bot({ id: "bot-owner" as BotId });
+    expect(sidebarThreadOwningBot(thread({ managedByBotId: owner.id }), [owner])).toBe(owner);
     expect(
-      sidebarThreadManagingBotId(
-        thread({ managedByBotId: undefined, source: { managedByBotId: botId } }),
+      sidebarThreadOwningBot(
+        thread({ managedByBotId: undefined, source: { managedByBotId: owner.id } }),
+        [owner],
       ),
-    ).toBe(botId);
+    ).toBe(owner);
+  });
+
+  it("matches a bot by its server too, not by its id alone", () => {
+    const onRog = bot({ id: "bot-same-id" as BotId, environmentId: rog });
+    const macThread = thread({ environmentId: mac, managedByBotId: onRog.id });
+    // A thread on the Mac managed by a Mac bot is not the ROG bot's, whatever the ids say.
+    expect(sidebarThreadOwningBot(macThread, [onRog])).toBeNull();
+  });
+});
+
+describe("a bot's thread on another machine", () => {
+  // The ROG's R3 Code Manager launched a sync on the MacBook: the thread runs there.
+  const manager = bot({
+    id: "bot-r3-manager" as BotId,
+    environmentId: rog,
+    mainThreadId: "thread-manager-main" as ThreadId,
+  });
+  const hatch = bot({ id: "bot-hatch" as BotId, environmentId: mac });
+  const sync = thread({
+    id: "thread-sync" as ThreadId,
+    environmentId: mac,
+    source: { managedByLinkedBot: { botId: manager.id, environmentId: rog } },
+  });
+  const macUserThread = thread({ id: "thread-mac-user" as ThreadId, environmentId: mac });
+
+  it("nests under that bot, not under Other threads", () => {
+    const groups = groupSidebarBotThreads([manager, hatch], [sync, macUserThread]);
+    expect(groups.map((group) => [group.bot.id, group.threads.map((entry) => entry.id)])).toEqual([
+      ["bot-r3-manager", ["thread-sync"]],
+      ["bot-hatch", []],
+    ]);
+    expect(sidebarBotModeOtherThreads([manager, hatch], [sync, macUserThread])).toEqual([
+      macUserThread,
+    ]);
+    expect(threadsOwnedByBot(manager, [sync, macUserThread])).toEqual([sync]);
+  });
+
+  it("stays a plain thread while its bot's machine is not connected", () => {
+    expect(sidebarBotModeOtherThreads([hatch], [sync])).toEqual([sync]);
+    expect(filterOutBotOwnedSidebarThreads([sync], [hatch])).toEqual([sync]);
+    expect(filterOutBotOwnedSidebarThreads([sync], [manager, hatch])).toEqual([]);
+  });
+
+  it("brings its approvals and questions to the bot", () => {
+    const waiting = (id: string, request: "approval" | "input") =>
+      ({
+        ...activityThread(id),
+        environmentId: mac,
+        hasPendingApprovals: request === "approval",
+        hasPendingUserInput: request === "input",
+        source: { managedByLinkedBot: { botId: manager.id, environmentId: rog } },
+      }) as ActivityThreadFixture;
+    const [withApproval] = withEffectiveBotActivity(
+      [manager],
+      [waiting("thread-sync", "approval"), waiting("thread-sync-2", "input")],
+    );
+    expect(withApproval?.activity).toBe("needs_approval");
+    expect(withApproval?.pendingApprovalsCount).toBe(1);
+    expect(withApproval?.pendingQuestionsCount).toBe(1);
+    const [withQuestion] = withEffectiveBotActivity([manager], [waiting("thread-sync-2", "input")]);
+    expect(withQuestion?.activity).toBe("needs_input");
+    // Requests in its threads on its own server reach it through that server's inbox instead.
+    const [local] = withEffectiveBotActivity(
+      [manager],
+      [{ ...waiting("thread-local", "approval"), environmentId: rog }],
+    );
+    expect(local).toBe(manager);
   });
 });
 
@@ -177,6 +268,113 @@ describe("filterOutBotOwnedSidebarThreads", () => {
         [owner],
       ).map((entry) => entry.id),
     ).toEqual(["thread-user"]);
+  });
+});
+
+describe("filterOutBotMainThreads", () => {
+  it("keeps bot-managed threads and drops only the bots' main chats", () => {
+    const threads = [
+      { id: "main" as ThreadId, environmentId: rog, managedByBotId: null },
+      { id: "managed" as ThreadId, environmentId: rog, managedByBotId: "bot-1" as BotId },
+      { id: "user" as ThreadId, environmentId: rog, managedByBotId: null },
+    ];
+    expect(
+      filterOutBotMainThreads(threads, [bot({ mainThreadId: "main" as ThreadId })]).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["managed", "user"]);
+  });
+});
+
+describe("children of a bot's main chat in bot mode", () => {
+  // The list hides subagents and delegated tasks under their parent's row; in bot mode the
+  // bot row stands for its main chat, so without this they had no row anywhere.
+  const lead = bot({ environmentId: mac, mainThreadId: "lead-main" as ThreadId });
+  const listedLineage = (id: string) => ({
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: id as ThreadId,
+  });
+  const childOf = (parent: string, id: string) => ({
+    id: id as ThreadId,
+    environmentId: mac,
+    projectId: "project",
+    archivedAt: null,
+    delegatedFrom: null as EnvironmentThreadShell["delegatedFrom"],
+    lineage: {
+      parentThreadId: parent as ThreadId,
+      relationshipToParent: "subagent" as const,
+      rootThreadId: parent as ThreadId,
+    },
+  });
+  const threads = [
+    { ...childOf("lead-main", "lead-main"), lineage: listedLineage("lead-main") },
+    childOf("lead-main", "delegated-task"),
+    { ...childOf("user-thread", "user-thread"), lineage: listedLineage("user-thread") },
+    childOf("user-thread", "user-subagent"),
+    {
+      ...childOf("lead-main", "rog-task"),
+      environmentId: rog,
+      lineage: listedLineage("rog-task"),
+      delegatedFrom: { environmentId: mac, threadId: "lead-main" as ThreadId, title: "Lead" },
+    },
+  ];
+  const delegatedUnderParent = new Set(["environment-rog\u0000rog-task"]);
+
+  it("lists them, and still nests a regular thread's subagent under its row", () => {
+    const listed = filterSidebarV2VisibleThreads(
+      threads,
+      null,
+      delegatedUnderParent,
+      botMainChatChildKeys(threads, [lead]),
+    );
+    expect(listed.map((thread) => thread.id)).toEqual([
+      "lead-main",
+      "delegated-task",
+      "user-thread",
+      "rog-task",
+    ]);
+  });
+
+  it("leaves them under their parent outside bot mode", () => {
+    expect(
+      filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent).map((thread) => thread.id),
+    ).toEqual(["lead-main", "user-thread"]);
+  });
+});
+
+describe("previewSidebarBotGroup", () => {
+  const threads = Array.from({ length: 9 }, (_, index) => `t${index}`);
+  const never = () => false;
+  const base = { isOpen: never, isLive: never };
+
+  it("previews six threads and hides the rest until shown", () => {
+    const preview = previewSidebarBotGroup({ ...base, threads, collapsed: false, showAll: false });
+    expect(preview.threads).toEqual(threads.slice(0, 6));
+    expect(preview.hiddenThreads).toEqual(["t6", "t7", "t8"]);
+    expect(previewSidebarBotGroup({ ...base, threads, collapsed: false, showAll: true })).toEqual({
+      threads,
+      hiddenThreads: [],
+      canShowLess: true,
+    });
+  });
+
+  it("keeps live and open threads past the preview; a closed group keeps only the open one", () => {
+    const isOpen = (thread: string) => thread === "t8";
+    const isLive = (thread: string) => thread === "t7";
+    expect(
+      previewSidebarBotGroup({ threads, collapsed: false, showAll: false, isOpen, isLive }).threads,
+    ).toEqual([...threads.slice(0, 6), "t7", "t8"]);
+    const collapsed = previewSidebarBotGroup({
+      threads,
+      collapsed: true,
+      showAll: true,
+      isOpen,
+      isLive,
+    });
+    expect(collapsed.threads).toEqual(["t8"]);
+    expect(collapsed.hiddenThreads).toHaveLength(8);
+    expect(collapsed.canShowLess).toBe(false);
   });
 });
 
@@ -313,6 +511,7 @@ function activityThread(
 ): ActivityThreadFixture {
   return {
     id: id as ThreadId,
+    environmentId: rog,
     managedByBotId: options.managedByBotId ?? null,
     hasPendingApprovals: false,
     hasPendingUserInput: false,

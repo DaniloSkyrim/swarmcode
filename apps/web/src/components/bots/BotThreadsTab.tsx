@@ -44,7 +44,7 @@ export interface BotThreadsTabProps {
     | undefined;
   readonly activityRespondingItemIds?: ReadonlySet<string> | undefined;
   readonly loading?: boolean | undefined;
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onLaunchThread: (projectId: ProjectId, message: string) => BotWorkspaceActionResult;
   readonly onDismissActivityItem?: ((item: BotInboxItem) => void) | undefined;
 }
@@ -98,7 +98,7 @@ function ActivityRow(props: {
   readonly context: BotActivityThreadContext | undefined;
   readonly disabled: boolean;
   readonly locale: string | undefined;
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onDismiss?: ((item: BotInboxItem) => void) | undefined;
 }) {
   const item = props.item;
@@ -147,7 +147,7 @@ function ManagedThreadRow(props: {
   readonly environmentId: EnvironmentId;
   readonly thread: BotManagedThread;
   readonly locale: string | undefined;
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
 }) {
   const m = useMessages();
   const thread = props.thread;
@@ -155,7 +155,7 @@ function ManagedThreadRow(props: {
     <div className="flex items-center gap-1 rounded-lg border border-border bg-card pr-2 transition-colors hover:bg-accent/50">
       <button
         className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        onClick={() => props.onOpenThread(thread.threadId)}
+        onClick={() => props.onOpenThread(thread.threadId, thread.linked?.environmentId)}
         type="button"
       >
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{thread.title}</span>
@@ -176,12 +176,15 @@ function ManagedThreadRow(props: {
             </span>
           ) : null}
           {thread.projectTitle ? <span className="truncate">{thread.projectTitle}</span> : null}
+          {thread.linked?.machine ? (
+            <span className="shrink-0">{thread.linked.machine}</span>
+          ) : null}
           <span className="shrink-0">{formatBotThreadTime(thread.updatedAt, props.locale)}</span>
         </span>
       </button>
       <BotThreadMoveMenu
-        environmentId={props.environmentId}
-        ownerBotId={props.botId}
+        environmentId={thread.linked?.environmentId ?? props.environmentId}
+        owner={{ botId: props.botId, environmentId: props.environmentId }}
         threadId={thread.threadId}
       />
     </div>
@@ -191,7 +194,7 @@ function ManagedThreadRow(props: {
 function HandoffRow(props: {
   readonly handoff: BotHandoff;
   readonly locale: string | undefined;
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
 }) {
   const m = useMessages();
   const handoff = props.handoff;

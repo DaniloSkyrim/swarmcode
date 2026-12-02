@@ -33,6 +33,9 @@ import {
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
   isBotMainThreadEmpty,
+  listedBotActivityItems,
+  linkedBotThreads,
+  listedBotManagedThreadIds,
   respondToBotInboxItem,
   runBotPlaybookNow,
   sendBotPromptNow,
@@ -87,6 +90,8 @@ const workspaceViewFixture = vi.hoisted(() => {
   };
   const threadShell = {
     id: "thread:a",
+    environmentId: "environment:a",
+    archivedAt: null,
     title: "Ada main thread",
     projectId: "project:a",
     runtime: { status: "idle" },
@@ -648,6 +653,72 @@ describe("BotWorkspaceView live schedule logic", () => {
       createdBy: "user",
       creationSource: "web",
     });
+  });
+});
+
+describe("BotWorkspaceView Threads tab", () => {
+  it("leaves out the main thread and threads upstream settled, including auto-settled ones", () => {
+    const main = ThreadId.make("thread:main");
+    const live = ThreadId.make("thread:live");
+    const autoSettled = ThreadId.make("thread:auto-settled");
+    const unsettled = ThreadId.make("thread:unsettled");
+    const unloaded = ThreadId.make("thread:unloaded");
+
+    expect(
+      listedBotManagedThreadIds([main, live, autoSettled, unsettled, unloaded], main, [
+        { id: live, settledOverride: null },
+        // thread.auto-settle dispatches thread.settle, so the shell carries the same flag.
+        { id: autoSettled, settledOverride: "settled" },
+        { id: unsettled, settledOverride: "active" },
+      ]),
+    ).toEqual([live, unsettled, unloaded]);
+  });
+
+  it("drops run updates for threads upstream settled, including auto-settled ones", () => {
+    const live = ThreadId.make("thread:live");
+    const autoSettled = ThreadId.make("thread:auto-settled");
+    const items = [
+      { id: "update:live", threadId: live },
+      { id: "update:auto-settled", threadId: autoSettled },
+    ];
+
+    expect(
+      listedBotActivityItems(items, [
+        { id: live, settledOverride: null },
+        { id: autoSettled, settledOverride: "settled" },
+      ]).map((item) => item.id),
+    ).toEqual(["update:live"]);
+  });
+
+  it("adds the bot's live threads on linked machines, leaving settled ones out", () => {
+    const rog = EnvironmentId.make("environment:rog");
+    const mac = EnvironmentId.make("environment:mac");
+    const manager = { id: BotId.make("bot:manager"), environmentId: rog, mainThreadId: null };
+    const owned = { managedByLinkedBot: { botId: manager.id, environmentId: rog } };
+    const macThread = (id: string, extra: object = {}) => ({
+      id: ThreadId.make(id),
+      environmentId: mac,
+      archivedAt: null,
+      settledOverride: null,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      source: owned,
+      ...extra,
+    });
+
+    expect(
+      linkedBotThreads(manager, [
+        macThread("thread:sync", { updatedAt: "2026-12-01T11:00:00.000Z" }),
+        macThread("thread:older"),
+        macThread("thread:settled", { settledOverride: "settled" }),
+        macThread("thread:archived", { archivedAt: "2026-12-01T12:00:00.000Z" }),
+        macThread("thread:mac-user", { source: {} }),
+        // Its threads on its own server come from that server's list instead.
+        {
+          ...macThread("thread:rog-own", { source: { managedByBotId: manager.id } }),
+          environmentId: rog,
+        },
+      ]).map((thread) => thread.id),
+    ).toEqual(["thread:sync", "thread:older"]);
   });
 });
 

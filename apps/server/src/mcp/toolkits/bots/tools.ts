@@ -10,6 +10,7 @@ import {
   BotMemoryReadInput,
   BotMemoryWriteInput,
   BotPlaybook,
+  EnvironmentId,
   BotPlaybookSaveInput,
   BotThreadsMoveInput,
   BotThreadsMoveResult,
@@ -232,7 +233,7 @@ const BotOpenTool = Tool.make("bot_open", {
 const BotSpawnThreadTool = Tool.make("bot_spawn_thread", {
   ...shared,
   description:
-    "Start a new thread managed by a bot (`botId` or `handle`). Defaults project and model from the bot; omit `workspaceStrategy` for the project root.",
+    "Start a thread managed by a bot (`botId` or `handle`) in one of its assigned projects. `modelSelection` defaults to the bot's preferred model; omit `workspaceStrategy` for the project root. Settle the thread with t3_thread_organize when its work is finished.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     botId: Schema.optional(BotId),
@@ -272,23 +273,30 @@ const botThread = Schema.Struct({
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   status: OrchestrationV2ShellThreadStatus,
+  settled: Schema.Boolean,
   updatedAt: IsoDateTime,
   isMainThread: Schema.Boolean,
   pendingApprovalsCount: NonNegativeInt,
   pendingQuestionsCount: NonNegativeInt,
   link: Schema.optional(Schema.String),
+  /** Set for a thread on a linked environment. */
+  environmentId: Schema.optional(EnvironmentId),
 });
 const BotListThreadsTool = Tool.make("bot_list_threads", {
   ...shared,
   description:
-    "List threads managed by a bot (`botId` or `handle`), with status and pending inbox counts.",
+    "List threads managed by a bot (`botId` or `handle`), including its threads on linked environments (those carry `environmentId`), with thread status, whether each is settled, and pending approval/question counts. Settle finished threads with t3_thread_organize.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     botId: Schema.optional(BotId),
     handle: Schema.optional(TrimmedNonEmptyString),
     includeArchived: Schema.optional(Schema.Boolean),
   }),
-  success: Schema.Struct({ threads: Schema.Array(botThread) }),
+  success: Schema.Struct({
+    threads: Schema.Array(botThread),
+    /** Linked environments that did not answer, so their threads are missing. */
+    unreachableEnvironments: Schema.optional(Schema.Array(Schema.String)),
+  }),
   dependencies: [...shared.dependencies, ProjectionStore.ProjectionStoreV2],
 })
   .annotate(Tool.Title, "List bot threads")
@@ -339,7 +347,8 @@ const BotTransferThreadTool = Tool.make("bot_transfer_thread", {
     "Hand an existing thread to a bot: move it from the bot that manages it, or assign a thread no bot manages. It then shows under that bot, and that bot's inbox gets its approvals and questions. A running turn keeps running; only the managing bot changes. A bot's thread can move only threads its bot manages, or adopt an unmanaged thread for itself. A bot's main thread stays with it. To give another bot a new task instead, use bot_handoff.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    ...BotThreadsMoveInput.fields,
+    threadId: BotThreadsMoveInput.fields.threadId,
+    toBotId: BotThreadsMoveInput.fields.toBotId,
   }),
   success: BotThreadsMoveResult,
   dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],

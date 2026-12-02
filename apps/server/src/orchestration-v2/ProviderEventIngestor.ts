@@ -302,11 +302,18 @@ export const layer: Layer.Layer<
         providerTurnId: ProviderTurnId,
         threadId = input.threadId,
         retained: ReadonlyArray<RuntimeRequestId> = [],
+        status: string,
       ) {
         const pending = yield* projections.getPendingNativeUserInputs(threadId, providerTurnId);
         const now = yield* DateTime.now;
         const events: Array<OrchestrationV2DomainEvent> = [];
         const kept = new Set(retained);
+        // Work after a completed turn can still ask for approval; a stopped turn cannot.
+        if (status === "completed") {
+          for (const request of pending.runtimeRequests) {
+            if (request.kind !== "user_input") kept.add(request.id);
+          }
+        }
         for (const request of pending.runtimeRequests) {
           if (kept.has(request.id)) continue;
           events.push(
@@ -331,7 +338,11 @@ export const layer: Layer.Layer<
           );
         }
         for (const item of pending.turnItems) {
-          if (item.type === "user_input_request" && kept.has(item.requestId)) continue;
+          if (
+            (item.type === "user_input_request" || item.type === "approval_request") &&
+            kept.has(item.requestId)
+          )
+            continue;
           events.push(
             yield* makeDomainEvent(input, {
               type: "turn-item.updated",
@@ -563,6 +574,7 @@ export const layer: Layer.Layer<
                       input.event.providerTurn.id,
                       input.event.threadId,
                       input.event.retainedRuntimeRequestIds,
+                      input.event.providerTurn.status,
                     )
                   : []),
                 yield* makeDomainEvent(input, {
@@ -695,6 +707,7 @@ export const layer: Layer.Layer<
                 input.event.providerTurnId,
                 undefined,
                 input.event.retainedRuntimeRequestIds,
+                input.event.status,
               );
               if (input.event.status !== "failed") {
                 return dismissed;

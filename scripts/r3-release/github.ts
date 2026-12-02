@@ -69,9 +69,9 @@ const gh = (env: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) =>
   command("gh", args, { env, isolated: true });
 
 /**
- * The asset a platform's draft step uploads after every asset it names. A platform set without
- * its seal was interrupted, and publishing refuses it. The bytes depend only on the verified
- * manifest, so rerunning the draft from the same output finds the seal it already uploaded.
+ * The asset a platform's draft step uploads after every asset it names; publishing refuses a set
+ * without it. Assets are written in schema key order, so a freshly built manifest and one decoded
+ * from disk give the same bytes, and a rerun or publish finds the seal the draft uploaded.
  */
 export function platformSeal(manifest: Manifest) {
   const platform = manifestPlatform(manifest);
@@ -79,7 +79,7 @@ export function platformSeal(manifest: Manifest) {
     tag: manifest.tag,
     sourceCommit: manifest.sourceCommit,
     platform,
-    assets: manifest.assets,
+    assets: manifest.assets.map(({ name, digest, size }) => ({ name, digest, size })),
   })}\n`;
   return {
     name: sealAssetName(platform),

@@ -41,6 +41,13 @@ const DEFAULT_APPROVAL_OPTIONS = [
   },
 ] satisfies ReadonlyArray<Unresolved<ProviderApprovalOption>>;
 
+// Providers that ask once per tool call need the session grant one click away.
+const PRIMARY_DECISIONS: ReadonlyArray<ProviderApprovalDecision> = [
+  "decline",
+  "acceptForSession",
+  "accept",
+];
+
 export const ComposerPendingApprovalActions = memo(function ComposerPendingApprovalActions({
   presentation = "composer",
   requestId,
@@ -56,12 +63,8 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const options: ReadonlyArray<ProviderApprovalOption> =
     providerOptions ??
     DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
-  const primaryOptions = options.filter(
-    (option) => option.decision === "decline" || option.decision === "accept",
-  );
-  const moreOptions = options.filter(
-    (option) => option.decision !== "decline" && option.decision !== "accept",
-  );
+  const primaryOptions = options.filter((option) => PRIMARY_DECISIONS.includes(option.decision));
+  const moreOptions = options.filter((option) => !PRIMARY_DECISIONS.includes(option.decision));
 
   return (
     <>

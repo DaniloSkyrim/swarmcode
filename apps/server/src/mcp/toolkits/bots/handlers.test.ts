@@ -17,10 +17,12 @@ import {
   type OrchestrationV2ThreadShell,
   DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { McpSchema } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import type { PlatformError } from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -40,6 +42,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
 import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as BotsHandlers from "./handlers.ts";
@@ -129,6 +132,8 @@ const harness = (input?: {
   readonly extraShells?: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly dispatched?: Array<OrchestrationV2ServerCommand>;
   readonly botDefaultModelSelection?: ModelSelection | null | undefined;
+  readonly creationCounts?: BotStore.FactoryCreationCounts;
+  readonly creations?: Array<{ readonly name: string; readonly pastBurst: boolean }>;
 }) => {
   const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
   const factoryThread = input?.factoryThread;
@@ -163,6 +168,7 @@ const harness = (input?: {
           assert.equal(factory?.caller.threadId, factoryThread?.id);
           assert.deepStrictEqual([...factory!.caller.existingProjectIds], [projectId]);
           assert.equal(factory?.playbooks?.[0]?.slug, "inspect");
+          input?.creations?.push({ name: create.name, pastBurst: factory?.pastBurst === true });
           const created = {
             ...bot(BotId.make("bot:scout"), "scout"),
             name: create.name,
@@ -190,9 +196,11 @@ const harness = (input?: {
       update: (update, caller) =>
         Effect.sync(() => {
           assert.equal(caller?.threadId, factoryThread?.id);
-          const existing = bots.find((record) => record.id === update.id)!;
+          const current = bots.find((record) => record.id === update.id)!;
           return {
-            ...existing,
+            ...current,
+            name: update.name ?? current.name,
+            handle: update.handle ?? current.handle,
             ...(update.archived === undefined ? {} : { archivedAt: update.archived ? at : null }),
             ...(update.preferredModelSelection === undefined
               ? {}
@@ -204,6 +212,8 @@ const harness = (input?: {
       getBot: (id) => Effect.succeed(bots.find((record) => record.id === id) ?? null),
       listBots: () => Effect.succeed(bots),
       listInboxItems: () => Effect.succeed((input?.inbox ?? []) as never),
+      countFactoryCreations: () =>
+        Effect.succeed(input?.creationCounts ?? { fleet: 0, burst: 0, daily: 0 }),
       claimHatchCheckupOffer: () =>
         Effect.sync(() => {
           const first = !checkupOffered;
@@ -292,11 +302,12 @@ const harness = (input?: {
           input?.extraShells?.get(id) ??
             (id === factoryThread?.id
               ? factoryThread
-              : id === sourceThreadId || id === mainThreadId
-                ? shell(id)
-                : id === unownedThreadId
-                  ? { ...shell(id), managedByBotId: undefined }
-                  : null),
+              : (input?.shells?.find((thread) => thread.id === id) ??
+                (id === sourceThreadId || id === mainThreadId
+                  ? shell(id)
+                  : id === unownedThreadId
+                    ? { ...shell(id), managedByBotId: undefined }
+                    : null))),
         ),
       sendToThread: (send) => {
         input?.sent?.push(send);
@@ -396,6 +407,43 @@ const liveFactoryThread = (managedByBotId?: BotId): OrchestrationV2ThreadShell =
 });
 
 const designerThread = () => ({ ...liveFactoryThread(), id: ThreadId.make("thread:designer") });
+
+it.effect(
+  "a local bot without the factory grant can update itself only from its interactive run",
+  () =>
+    Effect.gen(function* () {
+      const factoryThread = liveFactoryThread(botId);
+      const patch = { id: botId, name: "Research Scout", handle: "research-scout" };
+      const edited = yield* callTool<{ handle: string }>(
+        harness({ factoryThread }),
+        "bot_update",
+        patch,
+      );
+      assert.equal(edited.handle, patch.handle);
+
+      const unrelated = yield* callTool<{ code: string }>(
+        harness({ factoryThread }),
+        "bot_update",
+        {
+          ...patch,
+          id: targetBotId,
+        },
+      );
+      assert.equal(unrelated.code, "capability_denied");
+
+      for (const factoryTrigger of [
+        { scheduledTaskId: ScheduledTaskId.make("scheduled:self-edit") },
+        { senderThreadId: sourceThreadId },
+      ]) {
+        const refused = yield* callTool<{ code: string }>(
+          harness({ factoryThread, factoryTrigger }),
+          "bot_update",
+          patch,
+        );
+        assert.equal(refused.code, "capability_denied");
+      }
+    }),
+);
 
 /** A client with an MCP session that answers every approval request with `action`. */
 const approving =
@@ -622,9 +670,11 @@ it.effect("bot_create creates nothing until the user approves it", () =>
 it.effect("bot_create schedules approved routines for the new bot", () =>
   Effect.gen(function* () {
     const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const dependencies = harness({
       factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
       routines,
+      launched,
     });
     const asked: Array<string> = [];
     const created = yield* callTool<{ id: BotId }>(dependencies, "bot_create", {
@@ -643,6 +693,7 @@ it.effect("bot_create schedules approved routines for the new bot", () =>
     assert.equal(routine?.projectId, projectId);
     assert.equal(routine?.prompt, "Read mentions.");
     assert.equal(routine?.runtimeMode, "approval-required");
+    assert.equal(launched[0]?.runtimeMode, routine?.runtimeMode);
     assert.deepStrictEqual(routine?.modelSelection, modelSelection);
 
     const unknown = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {
@@ -846,6 +897,54 @@ it.effect("Hatch installs both healthchecks once and scheduled runs cannot use t
   }),
 );
 
+it.effect("Hatch setup moves its own older approval-required healthchecks to auto, once", () =>
+  Effect.gen(function* () {
+    const hatch = { ...bot(botId, "hatch"), template: "hatch", canCreateBots: true } as const;
+    const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const dependencies = harness({
+      factoryThread: liveFactoryThread(hatch.id),
+      bots: [hatch],
+      routines,
+    });
+    const first = yield* callTool<{
+      routines: ReadonlyArray<{ id: ScheduledTaskId; created: boolean }>;
+    }>(dependencies, "bot_hatch_setup", {});
+    const [frictionId, wasteId] = first.routines.map(({ id }) => id);
+    const userId = ScheduledTaskId.make("task:user-made");
+    // As installed before healthchecks ran in auto, one since set by hand, and one the user made.
+    routines.set(frictionId!, { ...routines.get(frictionId!)!, runtimeMode: "approval-required" });
+    routines.set(wasteId!, { ...routines.get(wasteId!)!, runtimeMode: "full-access" });
+    routines.set(userId, {
+      ...routines.get(frictionId!)!,
+      id: userId,
+      managedByBotId: undefined,
+      runtimeMode: "approval-required",
+    });
+    const before = routines.get(frictionId!)!;
+
+    yield* callTool(dependencies, "bot_hatch_setup", {});
+    yield* callTool(dependencies, "bot_hatch_setup", {});
+
+    const after = routines.get(frictionId!)!;
+    assert.equal(after.runtimeMode, "auto");
+    for (const key of [
+      "title",
+      "prompt",
+      "enabled",
+      "schedule",
+      "projectId",
+      "managedByBotId",
+      "workspaceStrategy",
+      "modelSelection",
+      "interactionMode",
+    ] as const) {
+      assert.deepStrictEqual(after[key], before[key]);
+    }
+    assert.equal(routines.get(wasteId!)?.runtimeMode, "full-access");
+    assert.equal(routines.get(userId)?.runtimeMode, "approval-required");
+  }),
+);
+
 it.effect("bot_list returns non-archived bot routing and model metadata", () =>
   Effect.gen(function* () {
     const result = yield* callTool<{ bots: ReadonlyArray<Record<string, unknown>> }>(
@@ -951,9 +1050,10 @@ it.effect("a bot reaches only its granted apps, within their scope", () =>
   }),
 );
 
-it.effect("bot_list_threads reports managed threads with pending inbox counts", () =>
+it.effect("bot_list_threads reports managed threads with settlement and pending inbox counts", () =>
   Effect.gen(function* () {
     const managedThreadId = ThreadId.make("thread:managed");
+    const settledThreadId = ThreadId.make("thread:settled");
     const archived = {
       ...shell(ThreadId.make("thread:archived")),
       archivedAt: {},
@@ -961,6 +1061,7 @@ it.effect("bot_list_threads reports managed threads with pending inbox counts", 
     const result = yield* callTool<{
       threads: ReadonlyArray<{
         threadId: ThreadId;
+        settled: boolean;
         pendingApprovalsCount: number;
         pendingQuestionsCount: number;
       }>;
@@ -968,6 +1069,7 @@ it.effect("bot_list_threads reports managed threads with pending inbox counts", 
       harness({
         shells: [
           shell(managedThreadId),
+          { ...shell(settledThreadId), settledOverride: "settled" },
           { ...shell(ThreadId.make("thread:other")), managedByBotId: undefined },
         ],
         archivedShells: [archived],
@@ -979,10 +1081,12 @@ it.effect("bot_list_threads reports managed threads with pending inbox counts", 
       "bot_list_threads",
       { botId },
     );
-    assert.equal(result.threads.length, 1);
-    assert.equal(result.threads[0]?.threadId, managedThreadId);
-    assert.equal(result.threads[0]?.pendingApprovalsCount, 1);
-    assert.equal(result.threads[0]?.pendingQuestionsCount, 1);
+    const byId = new Map(result.threads.map((thread) => [thread.threadId, thread]));
+    assert.deepStrictEqual([...byId.keys()].toSorted(), [managedThreadId, settledThreadId]);
+    assert.equal(byId.get(managedThreadId)?.settled, false);
+    assert.equal(byId.get(settledThreadId)?.settled, true);
+    assert.equal(byId.get(managedThreadId)?.pendingApprovalsCount, 1);
+    assert.equal(byId.get(managedThreadId)?.pendingQuestionsCount, 1);
   }),
 );
 
@@ -1054,6 +1158,167 @@ it.effect("bot_create checks grants before asking the user", () =>
     assert.include(failure.message, "gmail");
     assert.lengthOf(asked, 0);
   }),
+);
+
+const pastBurst = { fleet: 4, burst: BotStore.FACTORY_BURST_LIMIT, daily: 4 };
+const factoryBot = { ...bot(targetBotId, "worker", mainThreadId), canCreateBots: true };
+
+it.effect("a thread past its burst limit asks with an over-limit notice and then creates", () =>
+  Effect.gen(function* () {
+    for (const factoryThread of [liveFactoryThread(factoryBot.id), designerThread()]) {
+      const asked: Array<string> = [];
+      const creations: Array<{ name: string; pastBurst: boolean }> = [];
+      const dependencies = harness({
+        factoryThread,
+        bots: [factoryBot],
+        creationCounts: pastBurst,
+        creations,
+      });
+      yield* callTool(dependencies, "bot_create", scoutDesign).pipe(approving("accept", asked));
+      assert.lengthOf(asked, 1);
+      assert.include(asked[0]!, "Over limit: this thread already created 3 bots in the last hour");
+      assert.deepStrictEqual(creations, [{ name: "Scout", pastBurst: true }]);
+    }
+    const asked: Array<string> = [];
+    yield* callTool(harness({ factoryThread: designerThread() }), "bot_create", scoutDesign).pipe(
+      approving("accept", asked),
+    );
+    assert.notInclude(asked[0]!, "Over limit");
+  }),
+);
+
+it.effect("past the burst limit, a caller the user is not behind is refused without asking", () =>
+  Effect.gen(function* () {
+    const helper = { ...liveFactoryThread(), id: ThreadId.make("thread:helper") };
+    const callers = [
+      // A factory bot's work thread rather than its main thread.
+      { factoryThread: { ...designerThread(), managedByBotId: factoryBot.id } },
+      // A turn another thread started.
+      { factoryThread: designerThread(), factoryTrigger: { senderThreadId: helper.id } },
+    ];
+    for (const caller of callers) {
+      const asked: Array<string> = [];
+      const creations: Array<{ name: string; pastBurst: boolean }> = [];
+      const failure = yield* callTool<{ code: string; message: string }>(
+        harness({
+          ...caller,
+          bots: [factoryBot],
+          shells: [helper],
+          creationCounts: pastBurst,
+          creations,
+        }),
+        "bot_create",
+        scoutDesign,
+      ).pipe(approving("accept", asked));
+      assert.equal(failure.code, "invalid_request");
+      assert.include(failure.message, "created 3 bots in the last hour");
+      assert.lengthOf(asked, 0);
+      assert.lengthOf(creations, 0);
+    }
+    const scheduled = yield* callTool<{ code: string; message: string }>(
+      harness({
+        factoryThread: liveFactoryThread(factoryBot.id),
+        bots: [factoryBot],
+        creationCounts: pastBurst,
+        factoryTrigger: { scheduledTaskId: ScheduledTaskId.make("task:nightly") },
+      }),
+      "bot_create",
+      scoutDesign,
+    ).pipe(approving("accept"));
+    assert.equal(scheduled.code, "capability_denied");
+  }),
+);
+
+it.effect("the daily and fleet limits refuse even the user's own thread without asking", () =>
+  Effect.gen(function* () {
+    const limits = [
+      [
+        { ...pastBurst, daily: BotStore.FACTORY_DAILY_LIMIT },
+        "created 10 bots in the last 24 hours",
+      ],
+      [{ fleet: BotStore.BOT_FLEET_LIMIT, burst: 0, daily: 0 }, "limit of 50 bots"],
+    ] as const;
+    for (const [creationCounts, message] of limits) {
+      const asked: Array<string> = [];
+      const failure = yield* callTool<{ code: string; message: string }>(
+        harness({
+          factoryThread: liveFactoryThread(factoryBot.id),
+          bots: [factoryBot],
+          creationCounts,
+        }),
+        "bot_create",
+        scoutDesign,
+      ).pipe(approving("accept", asked));
+      assert.equal(failure.code, "invalid_request");
+      assert.include(failure.message, message);
+      assert.lengthOf(asked, 0);
+    }
+  }),
+);
+
+it.effect("one over-limit approval creates one bot, and sending it again creates nothing", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    yield* sessions.showsApprovalRequests(modelSelection.instanceId);
+    const factoryThread = liveFactoryThread(factoryBot.id);
+    const creations: Array<{ name: string; pastBurst: boolean }> = [];
+    const dependencies = harness({
+      factoryThread,
+      bots: [factoryBot],
+      creationCounts: pastBurst,
+      creations,
+    });
+    const asClient = (reply?: { readonly state: string }) => {
+      const request = Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined);
+      const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
+          Effect.provideService(
+            McpSchema.McpRequestContext,
+            McpSchema.McpRequestContext.of({
+              clientId: 1,
+              protocolVersion: "2025-06-18",
+              clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+              ...(reply === undefined
+                ? {}
+                : {
+                    inputResponses: { "bot-create": { action: "accept" } },
+                    requestState: reply.state,
+                  }),
+            }),
+          ),
+        );
+      return { request, provide };
+    };
+
+    const asking = asClient();
+    const waiting = yield* callTool<{ message: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    ).pipe(asking.provide);
+    assert.include(waiting.message, "Waiting for the user's approval");
+    const question = Ref.getUnsafe(asking.request)!;
+    const elicitation = question.inputRequests?.["bot-create"];
+    assert.isDefined(elicitation);
+    const { message } = elicitation.params as { readonly message: string };
+    assert.include(message, "Over limit");
+    yield* sessions.answerApprovalRequests(factoryThread.id, message, true);
+
+    const answered = asClient({ state: question.requestState! });
+    const created = yield* callTool<{ id: BotId }>(dependencies, "bot_create", scoutDesign).pipe(
+      answered.provide,
+    );
+    assert.equal(created.id, "bot:scout");
+    const again = yield* callTool<{ code: string; message: string }>(
+      dependencies,
+      "bot_create",
+      scoutDesign,
+    ).pipe(asClient({ state: question.requestState! }).provide);
+    assert.equal(again.code, "capability_denied");
+    assert.include(again.message, "could not be confirmed");
+    assert.deepStrictEqual(creations, [{ name: "Scout", pastBurst: true }]);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 
 it.effect("bot_handoff sends to the target bot main thread and starts the handoff", () =>

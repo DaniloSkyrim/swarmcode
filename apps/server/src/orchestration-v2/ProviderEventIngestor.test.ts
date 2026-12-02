@@ -1212,7 +1212,7 @@ layer("ProviderEventIngestorV2", (it) => {
   );
 
   it.effect.each(["interrupted", "control"] as const)(
-    "dismisses only native questions when a provider turn ends with %s",
+    "dismisses native questions, and a stopped turn's approvals, when a provider turn ends with %s",
     (terminal) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -1362,7 +1362,10 @@ layer("ProviderEventIngestorV2", (it) => {
         const stored = yield* ingestor.ingestNormalized(input);
         const projection = yield* projectionStore.getThreadProjection(threadId);
         for (const fixture of fixtures) {
-          const closed = fixture.key === "native" || fixture.key === "unavailable";
+          const closed =
+            fixture.key === "native" ||
+            fixture.key === "unavailable" ||
+            (fixture.key === "approval" && terminal === "interrupted");
           const request = projection.runtimeRequests.find(
             (item) => item.id === fixture.request.id,
           )!;
@@ -1381,16 +1384,19 @@ layer("ProviderEventIngestorV2", (it) => {
             assert.equal(item.status, fixture.item.status);
           }
         }
+        const cancelledCount = terminal === "interrupted" ? 3 : 2;
         assert.equal(
           stored.filter((entry) => entry.event.type === "runtime-request.updated").length,
-          2,
+          cancelledCount,
         );
-        assert.deepEqual(
+        assert.sameMembers(
           (yield* projectionStore.getPendingNativeUserInputs(
             threadId,
             providerTurnId,
           )).runtimeRequests.map((request) => request.id),
-          retainedRuntimeRequestIds,
+          terminal === "interrupted"
+            ? retainedRuntimeRequestIds
+            : [...retainedRuntimeRequestIds, RuntimeRequestId.make(`${threadId}:approval`)],
         );
         const replayed = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
         assert.equal(
@@ -1399,7 +1405,7 @@ layer("ProviderEventIngestorV2", (it) => {
               entry.event.type === "runtime-request.updated" &&
               entry.event.payload.status === "cancelled",
           ).length,
-          2,
+          cancelledCount,
         );
         const repeated = yield* ingestor.ingestNormalized(input);
         assert.isFalse(repeated.some((entry) => entry.event.type === "runtime-request.updated"));

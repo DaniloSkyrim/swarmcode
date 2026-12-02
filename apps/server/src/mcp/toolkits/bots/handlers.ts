@@ -2,12 +2,14 @@ import {
   type BotRecord,
   MessageId,
   OrchestratorMcpFailure,
+  type PeerLinkName,
   type ProjectId,
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
 import { botDesignGuide } from "../../../bots/BotDesignGuide.ts";
@@ -20,6 +22,8 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import { runtimeModeRank } from "../../delegatedTaskModes.ts";
 import { assertNotLinked, assertSameLink, fencingLinkOrigin } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -196,6 +200,82 @@ const handoffPrompt = (fromBot: BotRecord, prompt: string, summary: string | nul
   ]
     .filter((part) => part !== null)
     .join("\n\n");
+
+/** Threads here that a linked environment's bot owns, for that environment's `bot_list_threads`. */
+const linkedBotThreadsHere = Effect.fn("mcp.bots.linkedBotThreadsHere")(function* (
+  scope: McpInvocationContext.McpInvocationContext["Service"],
+  input: { readonly botId: BotRecord["id"]; readonly includeArchived?: boolean | undefined },
+) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const decodeShells = yield* projections.readShellSnapshot().pipe(Effect.mapError(unavailable));
+  const shells = yield* decodeShells.pipe(Effect.mapError(unavailable));
+  return [...shells.threads, ...shells.archivedThreads]
+    .filter(
+      (shell) =>
+        shell.managedByLinkedBot?.botId === input.botId &&
+        (input.includeArchived === true || shell.archivedAt === null),
+    )
+    .map((shell) => {
+      // No inbox here holds a linked bot's requests, so the thread's own waiting one counts.
+      const kind = shell.pendingRuntimeRequest?.kind;
+      return {
+        threadId: shell.id,
+        projectId: shell.projectId,
+        title: shell.title,
+        status: shell.status,
+        settled: shell.settledOverride === "settled",
+        updatedAt: DateTime.formatIso(shell.updatedAt),
+        isMainThread: false,
+        pendingApprovalsCount: kind === undefined || kind === "user_input" ? 0 : 1,
+        pendingQuestionsCount: kind === "user_input" ? 1 : 0,
+        link: McpInvocationContext.threadLinkFor(scope, shell.id, shell.title),
+      };
+    });
+});
+
+/** The bot's threads on every linked environment, asked only when links exist. */
+const botThreadsOnLinkedEnvironments = Effect.fn("mcp.bots.botThreadsOnLinkedEnvironments")(
+  function* (
+    scope: McpInvocationContext.McpInvocationContext["Service"],
+    input: { readonly botId: BotRecord["id"]; readonly includeArchived?: boolean | undefined },
+  ) {
+    const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+    const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+    if (Option.isNone(links) || Option.isNone(forwarding) || scope.linkedEnvironments === false) {
+      return { threads: [], unreachable: [] };
+    }
+    const names = yield* links.value.names.pipe(
+      Effect.orElseSucceed((): ReadonlyArray<PeerLinkName> => []),
+    );
+    const results = yield* Effect.forEach(
+      names,
+      (link) =>
+        forwarding.value
+          .call(scope, BotsToolkit.tools.bot_list_threads, link.environmentId, {
+            environmentId: link.environmentId,
+            botId: input.botId,
+            ...(input.includeArchived === undefined
+              ? {}
+              : { includeArchived: input.includeArchived }),
+          })
+          .pipe(
+            Effect.map((result) => ({
+              threads: result.threads.map((thread) => ({
+                ...thread,
+                environmentId: link.environmentId,
+              })),
+              unreachable: [],
+            })),
+            Effect.orElseSucceed(() => ({ threads: [], unreachable: [link.label] })),
+          ),
+      { concurrency: "unbounded" },
+    );
+    return {
+      threads: results.flatMap((result) => result.threads),
+      unreachable: results.flatMap((result) => result.unreachable),
+    };
+  },
+);
 
 export const layer = McpToolAccess.toLayer(BotsToolkit, {
   bot_design_guide: McpToolAccess.reads(() => Effect.succeed({ guide: botDesignGuide })),
@@ -417,6 +497,22 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   bot_list_threads: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      const linkedCaller = scope.client?.linked === true;
+      if (linkedCaller && input.botId !== undefined && input.handle === undefined) {
+        const found = yield* BotService.BotService.pipe(
+          Effect.flatMap((bots) => bots.get({ id: input.botId! })),
+          Effect.mapError(botServiceFailure),
+        );
+        // A linked environment asks for its own bot's threads here.
+        if (found === null) {
+          return {
+            threads: yield* linkedBotThreadsHere(scope, {
+              botId: input.botId,
+              includeArchived: input.includeArchived,
+            }),
+          };
+        }
+      }
       const bot = yield* resolveBotByTarget(input);
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const store = yield* BotStore.BotStore;
@@ -452,6 +548,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             projectId: shell.projectId,
             title: shell.title,
             status: shell.status,
+            settled: shell.settledOverride === "settled",
             updatedAt: DateTime.formatIso(shell.updatedAt),
             isMainThread: shell.id === bot.mainThreadId,
             pendingApprovalsCount: count.approvals,
@@ -459,7 +556,19 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             link: McpInvocationContext.threadLinkFor(scope, shell.id, shell.title),
           };
         });
-      return { threads };
+      if (linkedCaller) return { threads };
+      const elsewhere = yield* botThreadsOnLinkedEnvironments(scope, {
+        botId: bot.id,
+        includeArchived: input.includeArchived,
+      });
+      return {
+        threads: [...threads, ...elsewhere.threads].toSorted((left, right) =>
+          right.updatedAt.localeCompare(left.updatedAt),
+        ),
+        ...(elsewhere.unreachable.length === 0
+          ? {}
+          : { unreachableEnvironments: elsewhere.unreachable }),
+      };
     }),
   ),
 
@@ -595,10 +704,12 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
       // A bot moves only threads it manages, and adopts an unowned thread only for itself.
       const caller = yield* BotFactory.callingBot();
       const owner = shell?.managedByBotId;
+      // A linked environment's bot owns its thread here too, so no bot here adopts it.
+      const unowned = owner === undefined && shell?.managedByLinkedBot === undefined;
       if (
         caller !== undefined &&
         caller.botId !== owner &&
-        !(owner === undefined && caller.botId === input.toBotId)
+        !(unowned && caller.botId === input.toBotId)
       ) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",

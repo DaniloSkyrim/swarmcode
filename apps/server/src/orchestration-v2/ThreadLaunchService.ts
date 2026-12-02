@@ -11,6 +11,7 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2LinkedBot,
   type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThreadNativeMetadata,
@@ -115,8 +116,9 @@ export interface ThreadLaunchInput {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-  readonly managedByBotId?: BotId;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly managedByBotId?: BotId;
+  readonly managedByLinkedBot?: OrchestrationV2LinkedBot;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1606,6 +1608,9 @@ const make = Effect.gen(function* () {
                 ...(input.managedByBotId === undefined
                   ? {}
                   : { managedByBotId: input.managedByBotId }),
+                ...(input.managedByLinkedBot === undefined
+                  ? {}
+                  : { managedByLinkedBot: input.managedByLinkedBot }),
                 branch: initialBranch,
                 worktreePath: initialWorktreePath,
                 ...(input.toolOverrides === undefined

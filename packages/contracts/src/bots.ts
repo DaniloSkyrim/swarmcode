@@ -6,6 +6,7 @@ import {
   BotId,
   BotInboxItemId,
   BotPlaybookId,
+  EnvironmentId,
   ForwardCompatibleArray,
   IsoDateTime,
   MessageId,
@@ -517,6 +518,8 @@ export type BotThreadsLaunchResult = typeof BotThreadsLaunchResult.Type;
 export const BotThreadsMoveInput = Schema.Struct({
   threadId: ThreadId,
   toBotId: BotId,
+  /** The bot's server, when it is a linked one rather than the thread's own. */
+  toBotEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type BotThreadsMoveInput = typeof BotThreadsMoveInput.Type;
 

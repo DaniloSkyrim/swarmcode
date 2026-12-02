@@ -31,6 +31,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import type { BotShowMeRecordingState } from "./BotWorkspaceRightPanel";
+import { type BotOwnedThread, type BotOwner, isThreadOwnedByBot } from "./botActivity";
 
 export async function unwrapBotCommandResult<A, E>(
   command: Promise<AtomCommandResult<A, E>>,
@@ -45,6 +46,56 @@ export function botSchedulesForBot(
   botId: BotSummary["id"],
 ): readonly ScheduledTask[] {
   return tasks.filter((task) => task.managedByBotId === botId);
+}
+
+type SettleableThread = {
+  readonly id: ThreadId;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
+};
+
+// Upstream auto-settle dispatches thread.settle, so this one flag covers both ways in.
+function settledThreadIds(threads: readonly SettleableThread[]): ReadonlySet<ThreadId> {
+  return new Set(
+    threads.flatMap((thread) => (thread.settledOverride === "settled" ? [thread.id] : [])),
+  );
+}
+
+/** The Threads tab lists the bot's other threads, leaving settled ones to the Settled shelf. */
+export function listedBotManagedThreadIds(
+  threadIds: readonly ThreadId[],
+  mainThreadId: ThreadId | null,
+  threads: readonly SettleableThread[],
+): ThreadId[] {
+  const settled = settledThreadIds(threads);
+  return threadIds.filter((threadId) => threadId !== mainThreadId && !settled.has(threadId));
+}
+
+/** The bot's live threads on linked machines, newest first, leaving settled ones out. */
+export function linkedBotThreads<
+  T extends BotOwnedThread &
+    SettleableThread & {
+      readonly archivedAt: string | null;
+      readonly updatedAt: string;
+    },
+>(bot: BotOwner, threads: readonly T[]): T[] {
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId !== bot.environmentId &&
+        thread.archivedAt === null &&
+        thread.settledOverride !== "settled" &&
+        isThreadOwnedByBot(thread, bot),
+    )
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+}
+
+/** Run updates leave with their settled thread, as upstream's inbox drops settled threads. */
+export function listedBotActivityItems<T extends { readonly threadId: ThreadId }>(
+  items: readonly T[],
+  threads: readonly SettleableThread[],
+): T[] {
+  const settled = settledThreadIds(threads);
+  return items.filter((item) => !settled.has(item.threadId));
 }
 
 export function botWorkflowRecordingStarted(

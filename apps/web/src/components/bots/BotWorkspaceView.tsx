@@ -54,6 +54,7 @@ import { newMessageId } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjects, useQuietThreadShell, useQuietThreadShells } from "~/state/entities";
+import { readEnvironment } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment, useEnvironmentThread } from "~/state/threads";
@@ -120,6 +121,9 @@ import {
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
   isBotMainThreadEmpty,
+  listedBotActivityItems,
+  linkedBotThreads,
+  listedBotManagedThreadIds,
   respondToBotInboxItem,
   runBotPlaybookNow,
   sendBotPromptNow,
@@ -366,18 +370,22 @@ function BotWorkspace({
   );
   // The main thread's composer, on this page, already holds its own approvals and questions.
   const stripInboxItems = actionableInboxItems.filter((item) => item.threadId !== mainThreadId);
-  const activityInboxItems = pendingInboxItems
-    .filter((item) => item.kind !== "permission_approval" && item.kind !== "user_question")
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const activityInboxItems = listedBotActivityItems(
+    pendingInboxItems.filter(
+      (item) => item.kind !== "permission_approval" && item.kind !== "user_question",
+    ),
+    threadShells,
+  ).toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   const memoryFiles = queryData(memoryQuery, { files: [] as readonly BotMemoryFile[] }).files;
   const playbooks = queryData(playbooksQuery, {
     playbooks: [] as readonly BotPlaybook[],
   }).playbooks;
   const handoffs = queryData(handoffsQuery, { handoffs: [] as readonly BotHandoff[] }).handoffs;
-  // The main thread is the page itself, so the list holds the other threads the bot runs.
-  const managedThreadIds = queryData(managedThreadsQuery, {
-    threadIds: [] as readonly ThreadId[],
-  }).threadIds.filter((threadId) => threadId !== mainThreadId);
+  const managedThreadIds = listedBotManagedThreadIds(
+    queryData(managedThreadsQuery, { threadIds: [] as readonly ThreadId[] }).threadIds,
+    mainThreadId,
+    threadShells,
+  );
   const connectedApps = queryData(connectedAppsQuery, {
     apps: [] as readonly BotConnectedAppCatalogEntryContract[],
   }).apps;
@@ -411,16 +419,31 @@ function BotWorkspace({
     bot.assignedProjectIds.length === 0
       ? workspaceProjects
       : workspaceProjects.filter((project) => bot.assignedProjectIds.includes(project.id));
-  const managedThreads: BotManagedThread[] = managedThreadIds.map((threadId) => {
-    const shell = threadShells.find((thread) => thread.id === threadId);
-    return {
-      threadId,
-      title: shell?.title ?? gt("Untitled thread"),
-      projectTitle: projectTitle(shell?.projectId),
-      status: shell === undefined ? null : resolveThreadStatusPill({ thread: shell }),
-      updatedAt: shell?.updatedAt ?? bot.updatedAt,
-    };
-  });
+  const managedThreads: BotManagedThread[] = [
+    ...managedThreadIds.map((threadId) => {
+      const shell = threadShells.find(
+        (thread) => thread.id === threadId && thread.environmentId === environmentId,
+      );
+      return {
+        threadId,
+        title: shell?.title ?? gt("Untitled thread"),
+        projectTitle: projectTitle(shell?.projectId),
+        status: shell === undefined ? null : resolveThreadStatusPill({ thread: shell }),
+        updatedAt: shell?.updatedAt ?? bot.updatedAt,
+      };
+    }),
+    // Its server lists only its own threads; the client sees the bot's threads elsewhere.
+    ...linkedBotThreads(bot, threadShells).map((shell) => ({
+      threadId: shell.id,
+      title: shell.title,
+      status: resolveThreadStatusPill({ thread: shell }),
+      updatedAt: shell.updatedAt,
+      linked: {
+        environmentId: shell.environmentId,
+        machine: readEnvironment(shell.environmentId)?.label ?? null,
+      },
+    })),
+  ];
   // A handoff is delivered by the bot's own server, which only knows its own bots.
   const handoffTargets = botHandoffTargetBots(
     bots.filter((candidate) => candidate.environmentId === environmentId),
@@ -446,8 +469,11 @@ function BotWorkspace({
       showActionError(gt("Could not update bot"), error);
     });
 
-  const openThread = (threadId: ThreadId) => {
-    void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+  const openThread = (threadId: ThreadId, threadEnvironmentId = environmentId) => {
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: threadEnvironmentId, threadId },
+    });
   };
   const inboxThreadContext = (threadId: ThreadId) => {
     const shell = threadShells.find((thread) => thread.id === threadId);

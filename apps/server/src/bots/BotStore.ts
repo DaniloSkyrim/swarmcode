@@ -38,17 +38,33 @@ export class BotStoreError extends Schema.TaggedError<
   }
 }
 
-export const FACTORY_THREAD_LIMIT = 3;
+/** Bot creations one thread may make in an hour before each further one needs an over-limit approval. */
+export const FACTORY_BURST_LIMIT = 3;
+/** Bot creations one thread may make in 24 hours, approved or not. */
+export const FACTORY_DAILY_LIMIT = 10;
 export const BOT_FLEET_LIMIT = 50;
+
+export interface FactoryCreationCounts {
+  readonly fleet: number;
+  /** This thread's creations in the last hour. */
+  readonly burst: number;
+  /** This thread's creations in the last 24 hours. */
+  readonly daily: number;
+}
 
 export class BotCreationLimitError extends Schema.TaggedError<
   BotCreationLimitError,
   { readonly brand: unique symbol }
->()("BotCreationLimitError", { limit: Schema.Literals(["thread", "fleet"]) }) {
+>()("BotCreationLimitError", { limit: Schema.Literals(["burst", "daily", "fleet"]) }) {
   override get message(): string {
-    return this.limit === "thread"
-      ? `This thread has reached its limit of ${FACTORY_THREAD_LIMIT} bot creations.`
-      : `This environment has reached its limit of ${BOT_FLEET_LIMIT} bots, including archived bots.`;
+    switch (this.limit) {
+      case "burst":
+        return `This thread created ${FACTORY_BURST_LIMIT} bots in the last hour. Past that, a bot is created only with the user's approval, asked in an interactive turn of their own thread or a factory bot's main thread.`;
+      case "daily":
+        return `This thread created ${FACTORY_DAILY_LIMIT} bots in the last 24 hours. Try again later, or create the bot from the Bots screen.`;
+      case "fleet":
+        return `This environment has reached its limit of ${BOT_FLEET_LIMIT} bots, including archived bots.`;
+    }
   }
 }
 
@@ -127,10 +143,19 @@ export const EMPTY_BOT_SUMMARY_STATS: BotSummaryStats = {
 export class BotStore extends Context.Service<
   BotStore,
   {
+    /**
+     * Inserts the bot unless that breaks a limit. `pastBurst`: the user approved this creation
+     * knowing its thread is past the burst limit, so only the daily and fleet limits apply.
+     */
     readonly createBot: (
       bot: BotRecord,
       initialize?: Effect.Effect<void, BotStoreError>,
+      options?: { readonly pastBurst?: boolean | undefined },
     ) => Effect.Effect<void, BotStoreError | BotCreationLimitError>;
+    readonly countFactoryCreations: (
+      threadId: ThreadId,
+      at: string,
+    ) => Effect.Effect<FactoryCreationCounts, BotStoreError>;
     readonly getBot: (id: BotId) => Effect.Effect<BotRecord | null, BotStoreError>;
     readonly getBotByHandle: (handle: string) => Effect.Effect<BotRecord | null, BotStoreError>;
     readonly listBots: (input?: {
@@ -454,11 +479,28 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       .pipe(Effect.mapError(storeError("bot_inbox_items.reassignThread")));
   });
 
+  const creationCounts = Effect.fnUntraced(function* (threadId: ThreadId | null, at: string) {
+    const now = DateTime.makeUnsafe(at);
+    const hourAgo = DateTime.formatIso(DateTime.subtract(now, { hours: 1 }));
+    const dayAgo = DateTime.formatIso(DateTime.subtract(now, { hours: 24 }));
+    const [counts] = yield* sql<FactoryCreationCounts>`
+      SELECT (SELECT COUNT(*) FROM bots) AS fleet,
+        (SELECT COUNT(*) FROM bot_factory_creations
+          WHERE thread_id = ${threadId} AND created_at > ${hourAgo}) AS burst,
+        (SELECT COUNT(*) FROM bot_factory_creations
+          WHERE thread_id = ${threadId} AND created_at > ${dayAgo}) AS daily
+    `.pipe(Effect.mapError(storeError("bots.count")));
+    return {
+      fleet: Number(counts?.fleet ?? 0),
+      burst: Number(counts?.burst ?? 0),
+      daily: Number(counts?.daily ?? 0),
+    };
+  });
+
   return BotStore.of({
-    createBot: Effect.fn("BotStore.createBot")(function* (
-      bot: BotRecord,
-      initialize?: Effect.Effect<void, BotStoreError>,
-    ) {
+    countFactoryCreations: Effect.fn("BotStore.countFactoryCreations")(creationCounts),
+
+    createBot: Effect.fn("BotStore.createBot")(function* (bot, initialize, options) {
       const payloadJson = yield* encodeBot(bot).pipe(Effect.mapError(storeError("bots.encode")));
       const threadId =
         bot.provenance?.kind === "thread" || bot.provenance?.kind === "bot"
@@ -467,15 +509,15 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const [counts] = yield* sql<{ readonly fleet: number; readonly thread: number }>`
-          SELECT (SELECT COUNT(*) FROM bots) AS fleet,
-            (SELECT COUNT(*) FROM bot_factory_creations WHERE thread_id = ${threadId}) AS thread
-        `.pipe(Effect.mapError(storeError("bots.count")));
-            if ((counts?.fleet ?? 0) >= BOT_FLEET_LIMIT) {
+            const counts = yield* creationCounts(threadId, bot.createdAt);
+            if (counts.fleet >= BOT_FLEET_LIMIT) {
               return yield* new BotCreationLimitError({ limit: "fleet" });
             }
-            if ((counts?.thread ?? 0) >= FACTORY_THREAD_LIMIT) {
-              return yield* new BotCreationLimitError({ limit: "thread" });
+            if (counts.daily >= FACTORY_DAILY_LIMIT) {
+              return yield* new BotCreationLimitError({ limit: "daily" });
+            }
+            if (counts.burst >= FACTORY_BURST_LIMIT && options?.pastBurst !== true) {
+              return yield* new BotCreationLimitError({ limit: "burst" });
             }
             yield* sql`
           INSERT INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
@@ -485,7 +527,8 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
         `.pipe(Effect.mapError(storeError("bots.insert")));
             if (threadId !== null) {
               yield* sql`
-            INSERT INTO bot_factory_creations (bot_id, thread_id) VALUES (${bot.id}, ${threadId})
+            INSERT INTO bot_factory_creations (bot_id, thread_id, created_at)
+            VALUES (${bot.id}, ${threadId}, ${bot.createdAt})
           `.pipe(Effect.mapError(storeError("bots.recordCreation")));
             }
             if (initialize !== undefined) yield* initialize;

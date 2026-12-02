@@ -15,6 +15,7 @@ import {
   type BotSummary,
   type BotUpdateInput,
   BotId as BotIdSchema,
+  CommandId,
   linkOriginIsFenced,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -34,10 +35,16 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { botMainThreadTitle, renameBotIdentityHeading } from "./BotIdentity.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
-import { type BotFactoryCaller, validateFactoryGrants } from "./BotFactoryPolicy.ts";
+import {
+  type BotFactoryCaller,
+  validateFactoryGrants,
+  validateSelfEdit,
+} from "./BotFactoryPolicy.ts";
 import { createdOverLink } from "./BotLinkAccess.ts";
 import { hatchRetiredPromptHashes, hatchRoutines, hatchTemplate } from "./BotHatch.ts";
 
@@ -92,6 +99,8 @@ type BotServiceFailure =
 interface FactoryCreation {
   readonly caller: BotFactoryCaller;
   readonly playbooks?: ReadonlyArray<BotFactoryPlaybook> | undefined;
+  /** The user approved this design knowing the calling thread is past its burst limit. */
+  readonly pastBurst?: boolean | undefined;
 }
 
 /** Slug-normalizes a display name or handle without making it unique. */
@@ -178,6 +187,7 @@ const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const memory = yield* BotMemoryService.BotMemoryService;
   const scheduledTasks = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
+  const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -274,6 +284,53 @@ const make = Effect.gen(function* () {
   const syncIdentity = (bot: BotRecord) =>
     memory.syncIdentity(bot).pipe(Effect.mapError(memoryFailure("bots.syncIdentity")));
 
+  const renameMainThread = Effect.fn("BotService.renameMainThread")(function* (
+    previous: BotRecord,
+    bot: BotRecord,
+  ) {
+    if (
+      Option.isNone(threads) ||
+      bot.mainThreadId === null ||
+      bot.mainThreadId !== previous.mainThreadId
+    )
+      return;
+    const thread = yield* threads.value.getThreadShell(bot.mainThreadId);
+    if (
+      thread === null ||
+      thread.deletedAt !== null ||
+      (thread.managedByBotId !== undefined && thread.managedByBotId !== bot.id) ||
+      thread.title !== botMainThreadTitle(previous.name)
+    ) {
+      return;
+    }
+    yield* threads.value.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`bot-main-title:${yield* random.uuidV4()}`),
+      threadId: thread.id,
+      title: botMainThreadTitle(bot.name),
+    });
+  });
+
+  const syncRenamedTitles = Effect.fn("BotService.syncRenamedTitles")(function* (
+    previous: BotRecord,
+    bot: BotRecord,
+  ) {
+    yield* renameMainThread(previous, bot).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not rename the bot's main thread", { botId: bot.id, cause }),
+      ),
+    );
+    if (Option.isSome(scheduledTasks)) {
+      yield* scheduledTasks.value
+        .renameBotRoutines(bot.id, previous.name, bot.name)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not rename the bot's routines", { botId: bot.id, cause }),
+          ),
+        );
+    }
+  });
+
   // A Hatch still on a prompt R3 shipped earlier follows the template; an edited one is the user's.
   yield* Effect.gen(function* () {
     const current = yield* sha256(hatchTemplate.rolePrompt);
@@ -308,6 +365,11 @@ const make = Effect.gen(function* () {
           });
         }
         yield* validateFactoryGrants(caller, creator, request);
+        if (factory?.pastBurst === true && caller.linkOrigin !== undefined) {
+          return yield* new BotOperationError({
+            message: new BotStore.BotCreationLimitError({ limit: "burst" }).message,
+          });
+        }
         if (new Set(playbooks.map(({ slug }) => slug)).size !== playbooks.length) {
           return yield* new BotOperationError({ message: "Playbook slugs must be unique." });
         }
@@ -387,7 +449,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(memoryFailure("bots.seedPlaybook")));
         }
       });
-      yield* store.createBot(bot, initialize).pipe(
+      yield* store.createBot(bot, initialize, { pastBurst: factory?.pastBurst }).pipe(
         Effect.onError(() =>
           initialized
             ? fs.remove(bot.memoryRoot, { recursive: true, force: true }).pipe(Effect.ignore)
@@ -408,7 +470,9 @@ const make = Effect.gen(function* () {
         .getBot(input.id)
         .pipe(Effect.mapError(serviceError("bots.get")));
       if (existing === null) return yield* new BotNotFoundError({ botId: input.id });
-      if (caller !== undefined) {
+      if (caller?.botId === existing.id && caller.linkOrigin === undefined) {
+        yield* validateSelfEdit(existing, input);
+      } else if (caller !== undefined) {
         const creator = yield* requireFactoryCreator(caller);
         if (
           caller.linkOrigin !== undefined &&
@@ -467,7 +531,12 @@ const make = Effect.gen(function* () {
                 excludingId: input.id,
               },
             );
-      const rolePrompt = input.rolePrompt ?? existing.rolePrompt;
+      const name = input.name ?? existing.name;
+      const renamed = name !== existing.name || handle !== existing.handle;
+      const prompt = input.rolePrompt ?? existing.rolePrompt;
+      const rolePrompt = renamed
+        ? renameBotIdentityHeading(prompt, existing, { name, handle })
+        : prompt;
       const title = input.title === undefined ? existing.title : (input.title ?? undefined);
       const description =
         input.description === undefined ? existing.description : (input.description ?? undefined);
@@ -494,7 +563,7 @@ const make = Effect.gen(function* () {
       } = existing;
       const bot: BotRecord = {
         ...base,
-        name: input.name ?? existing.name,
+        name,
         handle,
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
@@ -521,10 +590,20 @@ const make = Effect.gen(function* () {
         archivedAt,
         canCreateBots: input.canCreateBots ?? existing.canCreateBots ?? false,
       };
+      const identityUpdate =
+        input.rolePrompt !== undefined
+          ? syncIdentity(bot)
+          : rolePrompt !== existing.rolePrompt
+            ? memory.identityDrift(existing).pipe(
+                Effect.mapError(memoryFailure("bots.identityDrift")),
+                Effect.flatMap((drift) => (drift ? Effect.void : Effect.asVoid(syncIdentity(bot)))),
+              )
+            : undefined;
       const updated = yield* store
-        .updateBot(bot, input.rolePrompt === undefined ? undefined : syncIdentity(bot))
+        .updateBot(bot, identityUpdate)
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
+      if (bot.name !== existing.name) yield* syncRenamedTitles(existing, bot);
       yield* publish;
       return bot;
     }, writes),
