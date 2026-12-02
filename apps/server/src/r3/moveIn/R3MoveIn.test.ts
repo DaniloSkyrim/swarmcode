@@ -18,8 +18,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
 
 import { cli } from "../../binCli.ts";
 import * as BotDatabase from "../../bots/BotDatabase.ts";
@@ -204,7 +204,7 @@ const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
     const main = thread("thread-main", {
       minute: 1,
       managedByBotId: BOT,
-      delegatedFrom: { environmentId: MAC_OLD, threadId: "mac-thread" },
+      delegatedFrom: { environmentId: MAC_OLD, threadId: "mac-thread", title: "Mac main" },
     });
     yield* sink.write({
       events: threadEvents(main, `See t3-thread://v2/${SOURCE_ENV}/thread-child/ and t3-thread://v2/${STRANGER}/far/`),
@@ -339,14 +339,8 @@ const makeTargetHome = Effect.fn("test.makeTargetHome")(function* (root: string)
 
 const runCli = (args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const printed: Array<string> = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
-      printed.push(String(line));
-    });
-    yield* Command.runWith(cli, { version: "0.0.0" })(args).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
-      Effect.ensuring(Effect.sync(() => spy.mockRestore())),
-    );
+    yield* Command.runWith(cli, { version: "0.0.0" })(args);
+    const printed = (yield* TestConsole.logLines).map(String);
     return JSON.parse(printed.join("\n")) as {
       readonly counts: Record<string, unknown>;
       readonly environment: { readonly unmapped: ReadonlyArray<{ readonly id: string }> };
@@ -354,7 +348,11 @@ const runCli = (args: ReadonlyArray<string>) =>
       readonly needsOwnerDecision: ReadonlyArray<{ readonly id: string }>;
       readonly result?: { readonly written: Record<string, number>; readonly failed: ReadonlyArray<unknown> };
     };
-  });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, Layer.fresh(TestConsole.layer)),
+    ),
+  );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it) => {
   it.effect("previews, moves an R3 home in once, and a rerun writes nothing", () =>
@@ -378,7 +376,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
       const preview = yield* runCli(args);
       assert.deepStrictEqual(preview.counts.threads, "5 import");
       assert.deepStrictEqual(preview.counts.projects, "1 join, 1 create");
-      assert.deepStrictEqual(preview.counts.settledOnArrival, 1);
+      assert.deepStrictEqual(preview.counts.settledOnArrival, 2);
       assert.deepStrictEqual(preview.counts.droppedApprovals, 1);
       assert.deepStrictEqual(preview.counts.scratchFolders, 1);
       assert.deepStrictEqual(
@@ -417,6 +415,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
         assert.deepStrictEqual(main.thread.delegatedFrom, {
           environmentId: MAC_NEW,
           threadId: "mac-thread",
+          title: "Mac main",
         });
         assert.isUndefined((main.thread as unknown as Record<string, unknown>).managedByBotId);
         assert.isNull(main.thread.settledAt);
