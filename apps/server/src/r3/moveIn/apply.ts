@@ -20,7 +20,9 @@ import { moveInThreadEvents } from "./threadEvents.ts";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export interface MoveInResult {
-  readonly written: Readonly<Record<LedgerKind | "botRows" | "memoryFiles" | "attachments", number>>;
+  readonly written: Readonly<
+    Record<LedgerKind | "botRows" | "memoryFiles" | "attachments", number>
+  >;
   readonly failed: ReadonlyArray<{ readonly item: string; readonly reason: string }>;
 }
 
@@ -68,7 +70,9 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
   const envMap = plan.envMap;
   const sourceEnv = plan.sourceEnvironmentId;
   const claim = (kind: LedgerKind, sourceKey: string, targetKey = sourceKey) =>
-    recordLedger(sourceEnv, { kind, sourceKey, targetKey }).pipe(Effect.provideService(BotDatabase, botSql));
+    recordLedger(sourceEnv, { kind, sourceKey, targetKey }).pipe(
+      Effect.provideService(BotDatabase, botSql),
+    );
   const written = {
     project: 0,
     thread: 0,
@@ -148,7 +152,9 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
           assignedProjectIds: assigned,
           ...(fullAccessBots.has(bot.id) ? { defaultRuntimeMode: MOVE_IN_RUNTIME_MODE } : {}),
         };
-        const json = yield* encodeJson(payload).pipe(Effect.mapError(moveInError("Could not encode it.")));
+        const json = yield* encodeJson(payload).pipe(
+          Effect.mapError(moveInError("Could not encode it.")),
+        );
         yield* claim("bot", bot.id);
         written.bot += yield* insertRows(botSql, "bots", [
           { ...bot.row, payload_json: remapText(json, envMap) },
@@ -165,7 +171,8 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
       `memory file ${file.relativePath}`,
       Effect.gen(function* () {
         yield* fs.makeDirectory(path.dirname(to), { recursive: true });
-        if (file.text === null) yield* fs.copyFile(path.join(source.botsDir, file.relativePath), to);
+        if (file.text === null)
+          yield* fs.copyFile(path.join(source.botsDir, file.relativePath), to);
         else yield* fs.writeFileString(to, remapText(file.text, envMap));
         written.memoryFiles += 1;
       }).pipe(Effect.mapError(moveInError("Could not copy it."))),
@@ -210,7 +217,9 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
           worktreePath = to;
         }
         const attachments: Array<{ readonly id: string; readonly bytes: Uint8Array }> = [];
-        for (const attachment of step.thread.records.messages.flatMap((message) => message.attachments)) {
+        for (const attachment of step.thread.records.messages.flatMap(
+          (message) => message.attachments,
+        )) {
           const file = resolveAttachmentPath({ attachmentsDir: source.attachmentsDir, attachment });
           if (file === null) continue;
           const bytes = yield* fs.readFile(file).pipe(Effect.option);
@@ -235,10 +244,12 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
             attachment,
           });
           if (file === null) continue;
-          yield* fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(
-            Effect.andThen(fs.writeFile(file, bytes)),
-            Effect.mapError(moveInError("Could not store an attachment.")),
-          );
+          yield* fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(
+              Effect.andThen(fs.writeFile(file, bytes)),
+              Effect.mapError(moveInError("Could not store an attachment.")),
+            );
           written.attachments += 1;
         }
         yield* claim("thread", record.id);
@@ -252,7 +263,9 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
   }
 
   const scheduleModes = new Map(
-    plan.modeChanges.filter((change) => change.kind === "schedule").map((change) => [change.id, change]),
+    plan.modeChanges
+      .filter((change) => change.kind === "schedule")
+      .map((change) => [change.id, change]),
   );
   const importedSchedules = new Set(
     plan.schedules.filter((step) => step.action === "import").map((step) => step.id),
@@ -292,7 +305,8 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
       case "bot_schedule_links":
         return rows.filter(
           (row) =>
-            landedBots.has(String(row.bot_id)) && landedSchedules.has(String(row.scheduled_task_id)),
+            landedBots.has(String(row.bot_id)) &&
+            landedSchedules.has(String(row.scheduled_task_id)),
         );
       case "bot_factory_creations":
         return rows.filter((row) => landedBots.has(String(row.bot_id)));

@@ -207,7 +207,10 @@ const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
       delegatedFrom: { environmentId: MAC_OLD, threadId: "mac-thread", title: "Mac main" },
     });
     yield* sink.write({
-      events: threadEvents(main, `See t3-thread://v2/${SOURCE_ENV}/thread-child/ and t3-thread://v2/${STRANGER}/far/`),
+      events: threadEvents(
+        main,
+        `See t3-thread://v2/${SOURCE_ENV}/thread-child/ and t3-thread://v2/${STRANGER}/far/`,
+      ),
     });
     yield* sink.write({
       events: [
@@ -346,11 +349,19 @@ const runCli = (args: ReadonlyArray<string>) =>
       readonly environment: { readonly unmapped: ReadonlyArray<{ readonly id: string }> };
       readonly modeChanges: ReadonlyArray<{ readonly id: string }>;
       readonly needsOwnerDecision: ReadonlyArray<{ readonly id: string }>;
-      readonly result?: { readonly written: Record<string, number>; readonly failed: ReadonlyArray<unknown> };
+      readonly result?: {
+        readonly written: Record<string, number>;
+        readonly failed: ReadonlyArray<unknown>;
+      };
     };
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, Layer.fresh(TestConsole.layer)),
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        Layer.fresh(TestConsole.layer),
+      ),
     ),
   );
 
@@ -432,7 +443,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
         );
         const child = yield* records("thread-child");
         assert.deepStrictEqual(child.thread.lineage.parentThreadId, "thread-main");
-        assert.deepStrictEqual(child.thread.forkedFrom, { type: "node", nodeId: "node:subagent-1" });
+        assert.deepStrictEqual(child.thread.forkedFrom, {
+          type: "node",
+          nodeId: "node:subagent-1",
+        });
         assert.isNotNull(child.thread.settledAt);
         assert.isNotNull((yield* records("thread-routine")).thread.settledAt);
         const archived = yield* records("thread-archived");
@@ -444,7 +458,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
           path.join(target.home, "scratch", "2026-11-30-notes"),
         );
         const sql = yield* SqlClient.SqlClient;
-        const tasks = yield* sql<{ readonly task_id: string; readonly project_id: string; readonly runtime_mode: string; readonly prompt: string }>`
+        const tasks = yield* sql<{
+          readonly task_id: string;
+          readonly project_id: string;
+          readonly runtime_mode: string;
+          readonly prompt: string;
+        }>`
           SELECT task_id, project_id, runtime_mode, prompt FROM scheduled_tasks ORDER BY task_id
         `;
         assert.deepStrictEqual(
@@ -476,15 +495,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
         const inbox = yield* sql<{ readonly id: string; readonly payload_json: string }>`
           SELECT id, payload_json FROM bot_inbox_items
         `;
-        assert.deepStrictEqual(inbox.map((row) => row.id), ["inbox-done"]);
+        assert.deepStrictEqual(
+          inbox.map((row) => row.id),
+          ["inbox-done"],
+        );
         assert.include(inbox[0]!.payload_json, TARGET_ENV);
         assert.lengthOf(yield* sql`SELECT 1 FROM bot_router_cursor`, 0);
         assert.lengthOf(yield* sql`SELECT 1 FROM bot_schedule_links`, 2);
       }).pipe(
-        Effect.provide(
-          BotDatabase.layer({ filename: path.join(target.userdata, "bots.sqlite") }),
-          { local: true },
-        ),
+        Effect.provide(BotDatabase.layer({ filename: path.join(target.userdata, "bots.sqlite") }), {
+          local: true,
+        }),
       );
 
       const rerun = yield* runCli([...args, "--apply", "--full-access", "@helper"]);

@@ -137,7 +137,10 @@ export function planMoveIn(input: {
     const workspaceRoot = isScratch ? target.scratchRoot : project.workspaceRoot;
     const title = isScratch ? "No project" : project.title;
     const done = claimed("project", project.id);
-    if (done !== undefined && target.projects.some((candidate) => candidate.id === done && !candidate.deleted)) {
+    if (
+      done !== undefined &&
+      target.projects.some((candidate) => candidate.id === done && !candidate.deleted)
+    ) {
       return { source: project, action: "done", targetId: done, title, workspaceRoot, isScratch };
     }
     const existing = target.projects.find(
@@ -205,14 +208,29 @@ export function planMoveIn(input: {
     const label = `@${bot.handle}`;
     const done = claimed("bot", bot.id) !== undefined;
     if (done) {
-      return { id: bot.id, label, action: targetBotIds.has(bot.id) ? "done" : "import", reason: null };
+      return {
+        id: bot.id,
+        label,
+        action: targetBotIds.has(bot.id) ? "done" : "import",
+        reason: null,
+      };
     }
     if (targetBotIds.has(bot.id)) {
-      return { id: bot.id, label, action: "conflict", reason: "A bot with this id is already in the target." };
+      return {
+        id: bot.id,
+        label,
+        action: "conflict",
+        reason: "A bot with this id is already in the target.",
+      };
     }
     const holder = activeHandles.get(bot.handle);
     if (bot.row.archived_at === null && holder !== undefined && holder !== bot.id) {
-      return { id: bot.id, label, action: "conflict", reason: `The handle ${label} is taken in the target.` };
+      return {
+        id: bot.id,
+        label,
+        action: "conflict",
+        reason: `The handle ${label} is taken in the target.`,
+      };
     }
     return { id: bot.id, label, action: "import", reason: null };
   });
@@ -226,7 +244,12 @@ export function planMoveIn(input: {
       return { id, label, action: target.scheduleIds.has(id) ? "done" : "import", reason: null };
     }
     if (target.scheduleIds.has(id)) {
-      return { id, label, action: "conflict", reason: "A scheduled task with this id is already in the target." };
+      return {
+        id,
+        label,
+        action: "conflict",
+        reason: "A scheduled task with this id is already in the target.",
+      };
     }
     if (!scheduleProjects.has(String(row.project_id))) {
       return { id, label, action: "conflict", reason: "Its project was deleted in R3." };
@@ -250,7 +273,8 @@ export function planMoveIn(input: {
       from: mode,
       why: "The bot's default mode: set when it was made, by its creator or a later edit.",
     };
-    if (named(bot.id, bot.handle)) modeChanges.push({ ...change, why: "Named with --full-access." });
+    if (named(bot.id, bot.handle))
+      modeChanges.push({ ...change, why: "Named with --full-access." });
     else modeQuestions.push(change);
   }
   const scheduleBot = new Map(
@@ -268,7 +292,13 @@ export function planMoveIn(input: {
     const origin = routineModeOrigin(row, bot);
     if (origin !== null) modeChanges.push({ kind: "schedule", id, label, from: mode, why: origin });
     else if (named(id)) {
-      modeChanges.push({ kind: "schedule", id, label, from: mode, why: "Named with --full-access." });
+      modeChanges.push({
+        kind: "schedule",
+        id,
+        label,
+        from: mode,
+        why: "Named with --full-access.",
+      });
     } else {
       modeQuestions.push({
         kind: "schedule",
@@ -292,7 +322,8 @@ export function planMoveIn(input: {
     }
   }
   for (const row of source.schedules) collectEnvIdsInText(String(row.prompt), found);
-  for (const file of source.memoryFiles) if (file.text !== null) collectEnvIdsInText(file.text, found);
+  for (const file of source.memoryFiles)
+    if (file.text !== null) collectEnvIdsInText(file.text, found);
   const unmappedEnvIds = [...found]
     .filter(([id]) => !envMap.has(id) && id !== target.environmentId)
     .map(([id, references]) => ({ id, references }))
@@ -339,4 +370,3 @@ export function planMoveIn(input: {
 /** An inbox item that waits on a runtime request; the request stays behind with its run. */
 export const isLiveApproval = (row: SqlRow) =>
   row.status === "pending" && row.runtime_request_id !== null;
-

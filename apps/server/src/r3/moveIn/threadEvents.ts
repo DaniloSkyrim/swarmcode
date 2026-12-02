@@ -114,7 +114,8 @@ export function moveInThreadEvents(input: {
   } satisfies OrchestrationV2AppThread;
 
   const subagents = records.subagents.flatMap((subagent): OrchestrationV2DomainEvent[] => {
-    const local = subagent.childThreadId !== null && input.landedThreadIds.has(subagent.childThreadId);
+    const local =
+      subagent.childThreadId !== null && input.landedThreadIds.has(subagent.childThreadId);
     if (!local && subagent.remoteChild === undefined) return [];
     const {
       cancelledRunId: _cancelledRunId,

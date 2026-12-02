@@ -31,7 +31,11 @@ export interface TargetState {
   readonly projects: ReadonlyArray<TargetProject>;
   readonly threadIds: ReadonlySet<string>;
   readonly scheduleIds: ReadonlySet<string>;
-  readonly bots: ReadonlyArray<{ readonly id: string; readonly handle: string; readonly archived: boolean }>;
+  readonly bots: ReadonlyArray<{
+    readonly id: string;
+    readonly handle: string;
+    readonly archived: boolean;
+  }>;
   /** What earlier move-ins from this source recorded. */
   readonly ledger: ReadonlyArray<LedgerEntry>;
 }
@@ -64,19 +68,21 @@ export const readTargetState = Effect.fn("R3MoveIn.readTarget")(function* (input
     ? (yield* read(
         input.dbPath,
         "SELECT project_id, title, workspace_root, deleted_at FROM projection_projects",
-      )).map(
-        (row): TargetProject => ({
-          id: String(row.project_id),
-          title: String(row.title),
-          workspaceRoot: String(row.workspace_root),
-          deleted: row.deleted_at !== null,
-        }),
-      )
+      )).map((row): TargetProject => ({
+        id: String(row.project_id),
+        title: String(row.title),
+        workspaceRoot: String(row.workspace_root),
+        deleted: row.deleted_at !== null,
+      }))
     : [];
   const ids = (file: string, sql: string, column: string) =>
     read(file, sql).pipe(Effect.map((rows) => new Set(rows.map((row) => String(row[column])))));
   const threadIds = hasDb
-    ? yield* ids(input.dbPath, "SELECT thread_id FROM orchestration_v2_projection_threads", "thread_id")
+    ? yield* ids(
+        input.dbPath,
+        "SELECT thread_id FROM orchestration_v2_projection_threads",
+        "thread_id",
+      )
     : new Set<string>();
   const scheduleIds = hasDb
     ? yield* ids(input.dbPath, "SELECT task_id FROM scheduled_tasks", "task_id")
@@ -95,13 +101,11 @@ export const readTargetState = Effect.fn("R3MoveIn.readTarget")(function* (input
     ? (yield* read(
         botsDbPath,
         `SELECT kind, source_key, target_key FROM r3_move_in_items WHERE source_env_id = '${input.sourceEnvironmentId.replaceAll("'", "''")}'`,
-      )).map(
-        (row): LedgerEntry => ({
-          kind: String(row.kind) as LedgerKind,
-          sourceKey: String(row.source_key),
-          targetKey: String(row.target_key),
-        }),
-      )
+      )).map((row): LedgerEntry => ({
+        kind: String(row.kind) as LedgerKind,
+        sourceKey: String(row.source_key),
+        targetKey: String(row.target_key),
+      }))
     : [];
 
   return {

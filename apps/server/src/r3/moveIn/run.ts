@@ -46,7 +46,9 @@ const targetLayer = RuntimeLayer.layerProjectService.pipe(
   ),
   Layer.provideMerge(WorkspacePaths.layer),
   Layer.provideMerge(
-    ServerSettings.layer.pipe(Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layer))),
+    ServerSettings.layer.pipe(
+      Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layer)),
+    ),
   ),
   Layer.provideMerge(BotDatabase.layerConfig),
   Layer.provideMerge(SqlitePersistence.layerConfig),

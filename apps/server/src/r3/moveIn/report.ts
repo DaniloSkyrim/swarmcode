@@ -32,7 +32,8 @@ export function planSummary(plan: MoveInPlan) {
     counts: {
       projects: tally(plan.projects),
       threads: tally(plan.threads),
-      settledOnArrival: plan.threads.filter((step) => step.action === "import" && step.settle).length,
+      settledOnArrival: plan.threads.filter((step) => step.action === "import" && step.settle)
+        .length,
       bots: tally(plan.bots),
       schedules: tally(plan.schedules),
       ...plan.counts,
@@ -45,8 +46,16 @@ export function planSummary(plan: MoveInPlan) {
         (step) => `thread "${step.thread.records.thread.title}" (${step.thread.records.thread.id})`,
         (step) => step.reason,
       ),
-      ...listed(plan.bots, (step) => `bot ${step.label}`, (step) => step.reason),
-      ...listed(plan.schedules, (step) => `schedule ${step.label}`, (step) => step.reason),
+      ...listed(
+        plan.bots,
+        (step) => `bot ${step.label}`,
+        (step) => step.reason,
+      ),
+      ...listed(
+        plan.schedules,
+        (step) => `schedule ${step.label}`,
+        (step) => step.reason,
+      ),
     ],
   };
 }
@@ -54,9 +63,7 @@ export function planSummary(plan: MoveInPlan) {
 export function formatPlan(plan: MoveInPlan, header: string): string {
   const summary = planSummary(plan);
   const lines = [header, ""];
-  lines.push(
-    `Environment: ${plan.sourceEnvironmentId} (R3) -> ${plan.targetEnvironmentId} (here)`,
-  );
+  lines.push(`Environment: ${plan.sourceEnvironmentId} (R3) -> ${plan.targetEnvironmentId} (here)`);
   for (const [from, to] of plan.envMap) {
     if (from !== plan.sourceEnvironmentId) lines.push(`  also remapped: ${from} -> ${to}`);
   }
@@ -71,8 +78,14 @@ export function formatPlan(plan: MoveInPlan, header: string): string {
   lines.push("", "Projects:");
   for (const step of plan.projects) {
     const verb =
-      step.action === "join" ? "joins" : step.action === "create" ? "becomes new" : "already moved to";
-    lines.push(`  ${step.source.title} (${step.source.workspaceRoot}) ${verb} "${step.title}" [${step.targetId}]`);
+      step.action === "join"
+        ? "joins"
+        : step.action === "create"
+          ? "becomes new"
+          : "already moved to";
+    lines.push(
+      `  ${step.source.title} (${step.source.workspaceRoot}) ${verb} "${step.title}" [${step.targetId}]`,
+    );
   }
   const counts = summary.counts;
   lines.push(
@@ -91,7 +104,9 @@ export function formatPlan(plan: MoveInPlan, header: string): string {
   if (plan.modeQuestions.length > 0) {
     lines.push("", "Needs owner decision (left as they are; pass --full-access ID to change):");
     for (const question of plan.modeQuestions) {
-      lines.push(`  ${question.kind} ${question.label} [${question.id}]: ${question.from}. ${question.why}`);
+      lines.push(
+        `  ${question.kind} ${question.label} [${question.id}]: ${question.from}. ${question.why}`,
+      );
     }
   }
   if (summary.skipped.length > 0) {
@@ -105,12 +120,18 @@ export function formatPlan(plan: MoveInPlan, header: string): string {
     `  Runs, provider sessions and checkpoints of ${plan.threads.filter((step) => step.action === "import").length} threads (${counts.droppedRunCount} runs): history arrives as run-less rows and the next turn starts a fresh session with it as context.`,
   );
   if (counts.busyThreads > 0) {
-    lines.push(`  ${counts.busyThreads} threads had a turn running when R3 last wrote them; that turn does not continue.`);
+    lines.push(
+      `  ${counts.busyThreads} threads had a turn running when R3 last wrote them; that turn does not continue.`,
+    );
   }
   if (counts.droppedApprovals > 0) {
-    lines.push(`  ${counts.droppedApprovals} pending approvals in bot inboxes: their requests stay with R3's runs.`);
+    lines.push(
+      `  ${counts.droppedApprovals} pending approvals in bot inboxes: their requests stay with R3's runs.`,
+    );
   }
-  lines.push("  The bot router cursor: it counts R3's own event log; the target starts from its own.");
+  lines.push(
+    "  The bot router cursor: it counts R3's own event log; the target starts from its own.",
+  );
   if (counts.r3Worktrees > 0) {
     lines.push(
       `  ${counts.r3Worktrees} threads work in git worktrees under R3's home. They stay where they are; keep that folder until those threads are done.`,

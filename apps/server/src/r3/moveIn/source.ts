@@ -11,7 +11,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { migrationManifest } from "../../persistence/Migrations.ts";
-import { BUILD_MIGRATION_HEAD, recordedMigrations } from "../../persistence/databaseMigrationHead.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  recordedMigrations,
+} from "../../persistence/databaseMigrationHead.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -224,7 +227,10 @@ export const readR3Source = Effect.fn("R3MoveIn.readSource")(function* (input: {
   const hasBots = yield* fs.exists(botsDbPath).pipe(Effect.orElseSucceed(() => false));
   const read = (sql: string) =>
     hasBots
-      ? Effect.try({ try: () => readRows(botsDbPath, sql), catch: moveInError("Could not read R3's bots.") })
+      ? Effect.try({
+          try: () => readRows(botsDbPath, sql),
+          catch: moveInError("Could not read R3's bots."),
+        })
       : Effect.succeed([] as ReadonlyArray<SqlRow>);
   const botRows = yield* read("SELECT * FROM bots ORDER BY created_at, id");
   const bots: Array<SourceBot> = [];
