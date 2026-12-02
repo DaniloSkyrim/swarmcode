@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -38,6 +39,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { makeBotsRpcHandlers } from "./botsRpcHandlers.ts";
 
 const at = "2026-01-01T00:00:00.000Z";
@@ -70,9 +72,6 @@ it.effect(
         process.cwd(),
         path.join(directory, "home"),
       ).pipe(Layer.provideMerge(platform));
-      const serviceLayer = BotService.layer.pipe(
-        Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
-      );
       const handoffLayer = BotHandoffService.layer.pipe(
         Layer.provideMerge(storeLayer),
         Layer.provideMerge(platform),
@@ -104,6 +103,24 @@ it.effect(
         listActiveThreads: () => Effect.succeed([]),
         getThreadShell: (id: ThreadId) => Effect.succeed(threads.get(`${id}:shell`) ?? null),
       } as unknown as ProjectionStore.ProjectionStoreV2["Service"];
+      const serviceLayer = BotService.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
+        Layer.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed((threads.get(`${id}:shell`) as OrchestrationV2ThreadShell) ?? null),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if (command.type === "thread.metadata.update") {
+                  const key = `${command.threadId}:shell`;
+                  const current = threads.get(key) as Record<string, unknown>;
+                  threads.set(key, { ...current, title: command.title });
+                }
+                return { sequence: 0, storedEvents: [] };
+              }),
+          }),
+        ),
+      );
       const orchestrator = {
         dispatch: (command: OrchestrationV2ServerCommand) => {
           dispatched.push(command);
@@ -316,6 +333,27 @@ it.effect(
         });
         assert.equal(defaultBotEnsured.threadId, ThreadId.make("thread:launched:3"));
         assert.deepEqual(launched[2]?.modelSelection, modelSelection);
+
+        // The bot editor resends the inherited preference on unrelated edits. The chat
+        // can be on another provider, selected by the user after starting it.
+        const defaultBotShellKey = `${defaultBotEnsured.threadId}:shell`;
+        const defaultBotShell = threads.get(defaultBotShellKey) as Record<string, unknown>;
+        const pickedModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-picked" };
+        threads.set(defaultBotShellKey, { ...defaultBotShell, modelSelection: pickedModel });
+        threadCommands.length = 0;
+        const renamed = yield* handlers[WS_METHODS.botsUpdate]({
+          id: defaultBotCreated.bot.id,
+          name: "Renamed Default Bot",
+          preferredModelSelection: null,
+        });
+        assert.equal(renamed.bot.name, "Renamed Default Bot");
+        assert.deepInclude(threads.get(defaultBotShellKey) as object, {
+          title: "Renamed Default Bot main",
+          modelSelection: pickedModel,
+        });
+        assert.isFalse(
+          threadCommands.some((command) => command.type === "thread.model-selection.set"),
+        );
 
         const moved = yield* handlers[WS_METHODS.botsThreadsMove]({
           threadId: spawned.threadId,

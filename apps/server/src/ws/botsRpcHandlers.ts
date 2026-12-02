@@ -13,12 +13,12 @@ import {
   type BotUpdateInput,
   type BotWorkflowStartInput,
   type BotWorkflowStopInput,
-  type ModelSelection,
   type PreviewAutomationWorkflowStartResult,
   type PreviewAutomationWorkflowResult,
   ThreadId,
 } from "@t3tools/contracts";
 
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -58,18 +58,6 @@ const operationError = (message: string, botId?: BotId) => (cause: unknown) =>
       });
 
 const notFound = (botId: BotId) => new BotOperationError({ message: "Bot not found.", botId });
-
-const optionsKey = (selection: ModelSelection) =>
-  JSON.stringify(
-    [...(selection.options ?? [])]
-      .map((option) => [option.id, option.value] as const)
-      .toSorted(([left], [right]) => left.localeCompare(right)),
-  );
-
-const sameModelSelection = (left: ModelSelection, right: ModelSelection) =>
-  left.instanceId === right.instanceId &&
-  left.model === right.model &&
-  optionsKey(left) === optionsKey(right);
 
 export function makeBotsRpcHandlers(deps: {
   readonly bots: BotService.BotService["Service"];
@@ -148,7 +136,7 @@ export function makeBotsRpcHandlers(deps: {
       Effect.orElseSucceed(() => null),
     );
     const modelSelection = yield* modelForBot(bot, project);
-    if (sameModelSelection(shell.modelSelection, modelSelection)) return;
+    if (modelSelectionsEqual(shell.modelSelection, modelSelection)) return;
     yield* threadManagement.dispatch({
       type: "thread.model-selection.set",
       commandId: yield* newCommandId,
@@ -283,18 +271,23 @@ export function makeBotsRpcHandlers(deps: {
         Effect.map((bot) => ({ bot })),
         Effect.mapError(operationError("Failed to create bot.")),
       ),
-    [WS_METHODS.botsUpdate]: (input: BotUpdateInput) => {
-      const { id, ...patch } = input;
-      return bots.update({ id, ...patch }).pipe(
-        Effect.tap((bot) =>
-          input.preferredModelSelection === undefined || bot.archivedAt !== null
-            ? Effect.void
-            : syncMainThreadModelQuietly(bot),
-        ),
-        Effect.map((bot) => ({ bot })),
-        Effect.mapError(operationError("Failed to update bot.", id)),
-      );
-    },
+    [WS_METHODS.botsUpdate]: Effect.fn("BotsRpcHandlers.update")(function* (input: BotUpdateInput) {
+      const preference = input.preferredModelSelection;
+      const previous =
+        preference === undefined
+          ? undefined
+          : (yield* requireBot(input.id)).preferredModelSelection;
+      const bot = yield* bots
+        .update(input)
+        .pipe(Effect.mapError(operationError("Failed to update bot.", input.id)));
+      const preferenceChanged =
+        preference !== undefined &&
+        (preference === null || previous == null
+          ? preference !== previous
+          : !modelSelectionsEqual(preference, previous));
+      if (preferenceChanged && bot.archivedAt === null) yield* syncMainThreadModelQuietly(bot);
+      return { bot };
+    }),
     [WS_METHODS.botsDelete]: (input: { readonly id: BotId }) =>
       bots.delete({ id: input.id }).pipe(
         Effect.mapError(operationError("Failed to delete bot.", input.id)),

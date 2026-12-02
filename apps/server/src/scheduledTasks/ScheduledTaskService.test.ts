@@ -520,6 +520,13 @@ it.effect(
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scheduled-bot-model-" });
       const botStoreLayer = BotStore.layerTest(path.join(directory, "bots.sqlite"));
       const launchedModels = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const sent = yield* Ref.make<
+        ReadonlyArray<ThreadManagementService.ThreadManagementSendInput>
+      >([]);
+      const botId = BotId.make("bot:model");
+      const projectId = ProjectId.make("project:test");
+      const mainThreadId = ThreadId.make("thread:bot-main");
+      const dedicatedThreadId = ThreadId.make("thread:routine");
       const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -528,10 +535,24 @@ it.effect(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               launch: (input) =>
                 Ref.update(launchedModels, (models) => [...models, input.modelSelection]).pipe(
-                  Effect.as({ threadId: ThreadId.make("thread:routine"), resumed: false } as never),
+                  Effect.as({ threadId: dedicatedThreadId, resumed: false } as never),
                 ),
             }),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: (id) =>
+                Effect.succeed({
+                  id,
+                  projectId,
+                  managedByBotId: botId,
+                  worktreePath: null,
+                  runtimeMode: "auto",
+                  interactionMode: "default",
+                  deletedAt: null,
+                  archivedAt: null,
+                } as never),
+              sendToThread: (message) =>
+                Ref.update(sent, (messages) => [...messages, message]).pipe(Effect.as({} as never)),
+            }),
             Layer.mock(SecretRequests.SecretRequests)({}),
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
               namedProjectsRoot: "/projects",
@@ -552,7 +573,7 @@ it.effect(
         };
         const scheduledWith = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
         const bot = {
-          id: BotId.make("bot:model"),
+          id: botId,
           name: "Model",
           handle: "model",
           rolePrompt: "You check things.",
@@ -564,34 +585,83 @@ it.effect(
           skillNames: [],
           connectedAppIds: [],
           browserProfileId: null,
-          mainThreadId: null,
+          mainThreadId,
           memoryRoot: "/tmp/model",
           createdAt: at,
           updatedAt: at,
           archivedAt: null,
         } as const;
         yield* botStore.createBot(bot);
-        const { task } = yield* service.upsert({
+        const routine = {
           id: ScheduledTaskId.make("task:bot-model"),
           title: "Bot routine",
           prompt: "Run the routine",
           enabled: true,
           schedule: { type: "interval", everyMs: 60_000 },
-          projectId: ProjectId.make("project:test"),
+          projectId,
           threadId: null,
-          threadMode: "new_thread",
           managedByBotId: bot.id,
           workspaceStrategy: { type: "root" },
           modelSelection: scheduledWith,
           runtimeMode: "auto",
           interactionMode: "default",
-        });
+        } satisfies ScheduledTaskUpsertInput;
+        const { task } = yield* service.upsert({ ...routine, threadMode: "new_thread" });
 
         yield* service.runNow({ id: task.id });
         yield* botStore.updateBot({ ...bot, preferredModelSelection: null });
         yield* service.runNow({ id: task.id });
 
         assert.deepStrictEqual(yield* Ref.get(launchedModels), [current, scheduledWith]);
+
+        const { task: defaultRoutine } = yield* service.upsert({
+          ...routine,
+          id: ScheduledTaskId.make("task:bot-default"),
+          title: "Model · Check output",
+        });
+        const first = yield* service.runNow({ id: defaultRoutine.id });
+        yield* TestClock.adjust("1 second");
+        const second = yield* service.runNow({ id: defaultRoutine.id });
+        assert.deepStrictEqual([first.threadId, second.threadId], [mainThreadId, mainThreadId]);
+        assert.deepStrictEqual(
+          (yield* Ref.get(sent)).map(({ threadId, freshContext }) => [threadId, freshContext]),
+          [
+            [mainThreadId, true],
+            [mainThreadId, true],
+          ],
+        );
+        assert.deepStrictEqual(yield* Ref.get(launchedModels), [current, scheduledWith]);
+
+        const { task: fallbackRoutine } = yield* service.upsert({
+          ...routine,
+          id: ScheduledTaskId.make("task:bot-supervised"),
+          runtimeMode: "approval-required",
+        });
+        assert.equal(
+          (yield* service.runNow({ id: fallbackRoutine.id })).threadId,
+          dedicatedThreadId,
+        );
+        yield* TestClock.adjust("1 second");
+        assert.equal(
+          (yield* service.runNow({ id: fallbackRoutine.id })).threadId,
+          dedicatedThreadId,
+        );
+        assert.lengthOf(yield* Ref.get(launchedModels), 3);
+
+        const beforeRename = (yield* service.list()).tasks.find(
+          ({ id }) => id === defaultRoutine.id,
+        );
+        yield* service.renameBotRoutines(bot.id, "Model", "New Model");
+        const { tasks } = yield* service.list();
+        assert.deepStrictEqual(
+          tasks.find(({ id }) => id === defaultRoutine.id),
+          {
+            ...beforeRename,
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
+            title: "New Model · Check output",
+          },
+        );
+        assert.equal(tasks.find(({ id }) => id === task.id)?.title, "Bot routine");
       }).pipe(Effect.provide(Layer.mergeAll(layer, botStoreLayer)));
     }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
 );

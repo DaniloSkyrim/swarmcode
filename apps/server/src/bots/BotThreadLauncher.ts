@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as BotService from "./BotService.ts";
+import { botMainThreadTitle } from "./BotIdentity.ts";
 import { resolveBotDefaultModelSelection } from "./BotModelSelection.ts";
 import type * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
@@ -170,8 +171,14 @@ export function makeBotThreadLauncher({
   const createMainThread = Effect.fn("BotThreadLauncher.createMainThread")(function* (
     bot: BotRecord,
     fallbackModel?: ModelSelection,
+    runtimeMode?: RuntimeMode,
   ) {
-    const threadId = yield* launchBotThread({ bot, title: `${bot.name} main`, fallbackModel });
+    const threadId = yield* launchBotThread({
+      bot,
+      title: botMainThreadTitle(bot.name),
+      fallbackModel,
+      runtimeMode,
+    });
     yield* bots
       .setMainThreadId({ id: bot.id, threadId })
       .pipe(Effect.mapError(operationError("Failed to save the bot main thread.", bot.id)));

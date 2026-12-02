@@ -26,6 +26,34 @@ type Grants = Pick<
   "assignedProjectIds" | "connectedAppIds" | "browserProfileId" | "defaultRuntimeMode"
 >;
 
+const selfEditFields = new Set<keyof BotUpdateInput>([
+  "id",
+  "name",
+  "handle",
+  "title",
+  "description",
+  "rolePrompt",
+  "preferredModelSelection",
+  "avatar",
+]);
+
+export const validateSelfEdit = Effect.fn("BotFactory.validateSelfEdit")(function* (
+  bot: BotRecord,
+  patch: BotUpdateInput,
+) {
+  if (bot.archivedAt !== null) {
+    return yield* new BotOperationError({ message: "An archived bot cannot edit itself." });
+  }
+  const field = (Object.keys(patch) as Array<keyof BotUpdateInput>).find(
+    (key) => patch[key] !== undefined && !selfEditFields.has(key),
+  );
+  if (field !== undefined) {
+    return yield* new BotOperationError({
+      message: `A bot cannot change its own ${field}. Use the Bots UI.`,
+    });
+  }
+});
+
 export const validateFactoryGrants = Effect.fn("BotFactory.validateGrants")(function* (
   caller: BotFactoryCaller,
   creator: BotRecord | null,

@@ -174,8 +174,13 @@ const harness = (input?: {
       update: (update, caller) =>
         Effect.sync(() => {
           assert.equal(caller?.threadId, factoryThread?.id);
-          assert.isTrue(update.archived);
-          return { ...bots.find((record) => record.id === update.id)!, archivedAt: at };
+          const current = bots.find((record) => record.id === update.id)!;
+          return {
+            ...current,
+            name: update.name ?? current.name,
+            handle: update.handle ?? current.handle,
+            archivedAt: update.archived ? at : current.archivedAt,
+          };
         }),
     }),
     Layer.mock(BotStore.BotStore)({
@@ -368,6 +373,43 @@ const liveFactoryThread = (managedByBotId?: BotId): OrchestrationV2ThreadShell =
 
 const designerThread = () => ({ ...liveFactoryThread(), id: ThreadId.make("thread:designer") });
 
+it.effect(
+  "a local bot without the factory grant can update itself only from its interactive run",
+  () =>
+    Effect.gen(function* () {
+      const factoryThread = liveFactoryThread(botId);
+      const patch = { id: botId, name: "Research Scout", handle: "research-scout" };
+      const edited = yield* callTool<{ handle: string }>(
+        harness({ factoryThread }),
+        "bot_update",
+        patch,
+      );
+      assert.equal(edited.handle, patch.handle);
+
+      const unrelated = yield* callTool<{ code: string }>(
+        harness({ factoryThread }),
+        "bot_update",
+        {
+          ...patch,
+          id: targetBotId,
+        },
+      );
+      assert.equal(unrelated.code, "capability_denied");
+
+      for (const factoryTrigger of [
+        { scheduledTaskId: ScheduledTaskId.make("scheduled:self-edit") },
+        { senderThreadId: sourceThreadId },
+      ]) {
+        const refused = yield* callTool<{ code: string }>(
+          harness({ factoryThread, factoryTrigger }),
+          "bot_update",
+          patch,
+        );
+        assert.equal(refused.code, "capability_denied");
+      }
+    }),
+);
+
 /** A client with an MCP session that answers every approval request with `action`. */
 const approving =
   (action: "accept" | "decline", asked: Array<string> = []) =>
@@ -499,9 +541,11 @@ it.effect("bot_create creates nothing until the user approves it", () =>
 it.effect("bot_create schedules approved routines for the new bot", () =>
   Effect.gen(function* () {
     const routines = new Map<ScheduledTaskId, ScheduledTaskUpsertInput>();
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const dependencies = harness({
       factoryThread: { ...liveFactoryThread(), id: ThreadId.make("thread:designer") },
       routines,
+      launched,
     });
     const asked: Array<string> = [];
     const created = yield* callTool<{ id: BotId }>(dependencies, "bot_create", {
@@ -520,6 +564,7 @@ it.effect("bot_create schedules approved routines for the new bot", () =>
     assert.equal(routine?.projectId, projectId);
     assert.equal(routine?.prompt, "Read mentions.");
     assert.equal(routine?.runtimeMode, "approval-required");
+    assert.equal(launched[0]?.runtimeMode, routine?.runtimeMode);
     assert.deepStrictEqual(routine?.modelSelection, modelSelection);
 
     const unknown = yield* callTool<{ code: string; message: string }>(dependencies, "bot_create", {

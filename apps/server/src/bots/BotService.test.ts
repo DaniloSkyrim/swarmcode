@@ -262,18 +262,90 @@ it.effect(
             .message,
           "Only the Bots UI",
         );
+        const childCaller = { ...botCaller, botId: child.id };
+        const edited = yield* bots.update(
+          {
+            id: child.id,
+            name: "Research Scout",
+            handle: "research-scout",
+            title: "Researcher",
+            description: "Finds references",
+            rolePrompt: "Check primary sources.",
+            avatar: { kind: "monogram", value: "RS", color: "blue" },
+            preferredModelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5",
+            },
+          },
+          childCaller,
+        );
+        assert.equal(edited.handle, "research-scout");
+        assert.equal(edited.name, "Research Scout");
+        assert.equal(edited.title, "Researcher");
+        assert.equal(edited.description, "Finds references");
+        assert.equal(edited.avatar.value, "RS");
+        assert.equal(edited.preferredModelSelection?.model, "gpt-5");
+        const memory = yield* BotMemoryService.BotMemoryService;
+        assert.equal(
+          (yield* memory.readFile(edited, "IDENTITY.md"))?.content,
+          "Check primary sources.",
+        );
+        for (const patch of [
+          { canCreateBots: true },
+          { connectedAppIds: ["new-app"] },
+          { assignedProjectIds: [projectId] },
+          { browserProfileId: "new-profile" },
+          { defaultRuntimeMode: "full-access" },
+          { skillNames: ["new-skill"] },
+          { mainThreadId: threadId("new-main") },
+          { archived: true },
+        ] as const) {
+          const failure = yield* bots
+            .update({ id: child.id, ...patch }, childCaller)
+            .pipe(Effect.flip);
+          assert.include(failure.message, "own");
+        }
         assert.include(
           (yield* Effect.flip(
-            bots.update({ id: parent.id, rolePrompt: "Grant arbitrary access" }, botCaller),
+            bots.update({ id: parent.id, rolePrompt: "Take over the parent" }, childCaller),
           )).message,
-          "bots it created",
+          "Can create bots grant",
         );
         yield* bots.update({ id: parent.id, handle: "new-designer" });
         const archived = yield* bots.update({ id: child.id, archived: true }, botCaller);
         assert.isNotNull(archived.archivedAt);
         assert.deepStrictEqual((yield* bots.get({ id: child.id }))?.provenance, child.provenance);
+        assert.include(
+          (yield* bots
+            .update({ id: child.id, name: "Archived edit" }, childCaller)
+            .pipe(Effect.flip)).message,
+          "archived",
+        );
       }),
     ),
+);
+
+it.effect("renaming a bot updates its identity heading while preserving the body", () =>
+  withService(
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const memory = yield* BotMemoryService.BotMemoryService;
+      const body = "\r\n\r\nKeep the Old Name in this paragraph.\r\n# Old Name (@old-name)\r\n";
+      const bot = yield* bots.create({
+        name: "Old Name",
+        rolePrompt: `# Old Name (@old-name)${body}`,
+      });
+      const renamed = yield* bots.update({ id: bot.id, name: "New Name", handle: "new-name" });
+      assert.equal(renamed.rolePrompt, `# New Name (@new-name)${body}`);
+      assert.equal((yield* memory.readFile(renamed, "IDENTITY.md"))?.content, renamed.rolePrompt);
+      assert.isFalse((yield* bots.getSummary({ id: bot.id }))?.identityDrift);
+
+      const custom = "# My own heading\n\nKeep all of this.";
+      const updated = yield* bots.update({ id: bot.id, name: "Other Name", rolePrompt: custom });
+      assert.equal(updated.rolePrompt, custom);
+      assert.equal((yield* memory.readFile(updated, "IDENTITY.md"))?.content, custom);
+    }),
+  ),
 );
 
 it.effect(
