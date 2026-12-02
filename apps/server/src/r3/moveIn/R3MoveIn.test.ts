@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
+  NodeId,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
@@ -438,14 +439,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
           ],
         );
         assert.deepStrictEqual(
-          main.subagents.map((subagent) => [subagent.id, subagent.childThreadId]),
+          main.subagents.map((subagent): ReadonlyArray<string | null> => [
+            subagent.id,
+            subagent.childThreadId,
+          ]),
           [["node:subagent-1", "thread-child"]],
         );
         const child = yield* records("thread-child");
         assert.deepStrictEqual(child.thread.lineage.parentThreadId, "thread-main");
         assert.deepStrictEqual(child.thread.forkedFrom, {
           type: "node",
-          nodeId: "node:subagent-1",
+          nodeId: NodeId.make("node:subagent-1"),
         });
         assert.isNotNull(child.thread.settledAt);
         assert.isNotNull((yield* records("thread-routine")).thread.settledAt);
