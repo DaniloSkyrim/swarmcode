@@ -102,13 +102,13 @@ export function SwarmAddWorkerDialog(props: {
       if (isAtomCommandInterrupted(result)) return;
       setSubmitError(
         thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          gt("Could not add worker. Try again."),
+          gt`Could not add worker. Try again.`,
       );
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Added @{name}", { name: normalizedName }),
+      title: gt`Added @${{ name: normalizedName }}`,
       description: result.value.message,
     });
     resetForm();
@@ -135,7 +135,7 @@ export function SwarmAddWorkerDialog(props: {
               <Input
                 id={`${idBase}-name`}
                 value={name}
-                placeholder={gt("e.g. reviewer, api-fix")}
+                placeholder={gt`e.g. reviewer, api-fix`}
                 disabled={pending}
                 aria-invalid={nameInvalid || nameTaken || undefined}
                 onChange={(event) => setName(event.currentTarget.value)}
@@ -159,7 +159,7 @@ export function SwarmAddWorkerDialog(props: {
                 rows={3}
                 value={brief}
                 disabled={pending}
-                placeholder={gt("What this worker owns and what done looks like")}
+                placeholder={gt`What this worker owns and what done looks like`}
                 onChange={(event) => setBrief(event.currentTarget.value)}
               />
             </div>
@@ -238,7 +238,7 @@ export function SwarmAddWorkerDialog(props: {
                   size="sm"
                   value={model}
                   disabled={pending}
-                  placeholder={gt("Inherit coordinator")}
+                  placeholder={gt`Inherit coordinator`}
                   onChange={(event) => setModel(event.currentTarget.value)}
                 />
               </div>
@@ -251,7 +251,7 @@ export function SwarmAddWorkerDialog(props: {
                   size="sm"
                   value={ownsRaw}
                   disabled={pending}
-                  placeholder={gt("src/api/, tests/")}
+                  placeholder={gt`src/api/, tests/`}
                   onChange={(event) => setOwnsRaw(event.currentTarget.value)}
                 />
               </div>

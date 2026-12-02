@@ -17,7 +17,7 @@ import {
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -72,15 +72,15 @@ export type SwarmBotTarget = {
 type Section = "activity" | "threads" | "memory" | "playbooks" | "access";
 
 const SECTIONS = [
-  { value: "activity", label: msg("Activity", { $context: "tab, a bot's requests and handoffs" }) },
-  { value: "threads", label: msg("Threads", { $context: "tab, a bot's chat threads" }) },
-  { value: "memory", label: msg("Memory", { $context: "tab, a bot's memory files" }) },
-  { value: "playbooks", label: msg("Playbooks", { $context: "tab, a bot's saved routines" }) },
+  { value: "activity", label: msg({ context: "tab, a bot's requests and handoffs" })`Activity` },
+  { value: "threads", label: msg({ context: "tab, a bot's chat threads" })`Threads` },
+  { value: "memory", label: msg({ context: "tab, a bot's memory files" })`Memory` },
+  { value: "playbooks", label: msg({ context: "tab, a bot's saved routines" })`Playbooks` },
   {
     value: "access",
-    label: msg("Access", { $context: "tab, a bot's model, mode and connected apps" }),
+    label: msg({ context: "tab, a bot's model, mode and connected apps" })`Access`,
   },
-] as const satisfies ReadonlyArray<{ readonly value: Section; readonly label: string }>;
+] as const satisfies ReadonlyArray<{ readonly value: Section; readonly label: string | Msg }>;
 
 const INBOX_KIND_LABELS = {
   permission_approval: msg("Wants your approval"),
@@ -88,17 +88,17 @@ const INBOX_KIND_LABELS = {
   pr_update: msg("Pull request update"),
   run_completed: msg("Finished a run"),
   run_failed: msg("A run failed"),
-  handoff: msg("Handoff", { $context: "noun, work passed between bots" }),
+  handoff: msg({ context: "noun, work passed between bots" })`Handoff`,
   mention: msg("Mentioned in a thread"),
-} as const satisfies Record<BotInboxItem["kind"], string>;
+} as const satisfies Record<BotInboxItem["kind"], string | Msg>;
 
 const HANDOFF_STATUS_LABELS = {
-  pending: msg("Waiting", { $context: "handoff state" }),
-  working: msg("Working", { $context: "handoff state" }),
-  completed: msg("Done", { $context: "handoff state" }),
-  failed: msg("Failed", { $context: "handoff state" }),
-  cancelled: msg("Cancelled", { $context: "handoff state" }),
-} as const satisfies Record<BotHandoff["status"], string>;
+  pending: msg({ context: "handoff state" })`Waiting`,
+  working: msg({ context: "handoff state" })`Working`,
+  completed: msg({ context: "handoff state" })`Done`,
+  failed: msg({ context: "handoff state" })`Failed`,
+  cancelled: msg({ context: "handoff state" })`Cancelled`,
+} as const satisfies Record<BotHandoff["status"], string | Msg>;
 
 export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>) {
   const { environmentId, botId } = route.params;
@@ -138,10 +138,10 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
         className="flex-1 android:bg-header"
         style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
       >
-        <AppBar title={gt("Bot")} onBack={() => navigation.goBack()} hideBottomBorder />
+        <AppBar title={gt`Bot`} onBack={() => navigation.goBack()} hideBottomBorder />
         <ScreenContent backgroundColor={palette.ground}>
           <Text className="px-6 py-10 text-center text-sm" style={{ color: palette.inkMuted }}>
-            {status === "loading" ? gt("Loading bot…") : gt("This bot is gone.")}
+            {status === "loading" ? gt`Loading bot…` : gt`This bot is gone.`}
           </Text>
         </ScreenContent>
       </View>
@@ -152,7 +152,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
     if (bot.mainThreadId !== null) return bot.mainThreadId;
     const ensured = await settleSwarmBotCommand(
       ensureMainThread({ environmentId, input: { botId } }),
-      gt("Could not open the bot's chat"),
+      gt`Could not open the bot's chat`,
     );
     return ensured?.threadId ?? null;
   };
@@ -167,18 +167,18 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   const setArchived = (next: boolean) =>
     void settleSwarmBotCommand(
       updateBot({ environmentId, input: { id: botId, archived: next } }),
-      next ? gt("Could not archive the bot") : gt("Could not restore the bot"),
+      next ? gt`Could not archive the bot` : gt`Could not restore the bot`,
     );
   const confirmDelete = () =>
     Dialog.confirm({
-      title: gt("Delete {name}?", { name: bot.name }),
-      message: gt("Its role, memory and playbooks are deleted. Its threads stay in Swarmcode."),
-      confirmText: gt("Delete bot"),
+      title: gt`Delete ${{ name: bot.name }}?`,
+      message: gt`Its role, memory and playbooks are deleted. Its threads stay in Swarmcode.`,
+      confirmText: gt`Delete bot`,
       destructive: true,
       onConfirm: () =>
         void settleSwarmBotCommand(
           deleteBot({ environmentId, input: { id: botId } }),
-          gt("Could not delete the bot"),
+          gt`Could not delete the bot`,
         ).then((deleted) => {
           if (deleted !== null) navigation.goBack();
         }),
@@ -189,13 +189,13 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
       ? [
           {
             id: "edit",
-            title: gt("Edit bot"),
+            title: gt`Edit bot`,
             icon: "pencil",
             onPress: () => navigation.navigate("SwarmBotEditor", { environmentId, botId }),
           },
           {
             id: "archive",
-            title: archived ? gt("Restore bot") : gt("Archive bot"),
+            title: archived ? gt`Restore bot` : gt`Archive bot`,
             icon: archived ? "tray.and.arrow.up" : "archivebox",
             onPress: () => setArchived(!archived),
           },
@@ -205,7 +205,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
       ? [
           {
             id: "delete",
-            title: gt("Delete bot"),
+            title: gt`Delete bot`,
             icon: "trash",
             destructive: true,
             onPress: confirmDelete,
@@ -240,7 +240,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
           ? {
               menus: [
                 {
-                  title: gt("Bot actions"),
+                  title: gt`Bot actions`,
                   icon: "ellipsis.circle",
                   items: actionItems,
                 },
@@ -289,7 +289,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Inspect model, runtime mode and connected apps")}
+              accessibilityLabel={gt`Inspect model, runtime mode and connected apps`}
               onPress={() => setSection("access")}
               style={{
                 flexDirection: "row",
@@ -308,23 +308,21 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
               <ContextPill
                 label={
                   grantedAppsCount === 0
-                    ? gt("No apps")
-                    : gt("{count, plural, one {{count} app} other {{count} apps}}", {
-                        count: grantedAppsCount,
-                      })
+                    ? gt`No apps`
+                    : gt`${plural({ count: grantedAppsCount }, { one: part`${{ count: grantedAppsCount }} app`, other: part`${{ count: grantedAppsCount }} apps` })}`
                 }
               />
             </Pressable>
           </View>
           {archived ? (
             canUpdate ? (
-              <SwarmBotButton label={gt("Restore bot")} onPress={() => setArchived(false)} />
+              <SwarmBotButton label={gt`Restore bot`} onPress={() => setArchived(false)} />
             ) : null
           ) : (
             <View style={{ gap: 10 }}>
               {bot.mainThreadId !== null || canEnsureMainThread ? (
                 <SwarmBotButton
-                  label={gt("Open chat")}
+                  label={gt`Open chat`}
                   loading={opening}
                   onPress={() => void openChat()}
                 />
@@ -335,7 +333,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                     <SwarmBotButton
                       flex
                       tone="quiet"
-                      label={gt("Give a task")}
+                      label={gt`Give a task`}
                       onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
                     />
                   ) : null}
@@ -343,7 +341,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                     <SwarmBotButton
                       flex
                       tone="quiet"
-                      label={gt("Hand off")}
+                      label={gt`Hand off`}
                       onPress={() =>
                         navigation.navigate("SwarmBotHandoff", { environmentId, botId })
                       }
@@ -526,7 +524,7 @@ function BotActivity(props: SectionProps) {
         environmentId: props.environmentId,
         input: { botId: props.bot.id, itemId: item.id },
       }),
-      gt("Could not dismiss the update"),
+      gt`Could not dismiss the update`,
     );
     dismissingRef.current.delete(id);
     setDismissingIds(new Set(dismissingRef.current));
@@ -545,7 +543,7 @@ function BotActivity(props: SectionProps) {
     <View style={{ gap: 8 }}>
       {inbox.error ? <Quiet>{inbox.error}</Quiet> : null}
       {asks.length + news.length === 0 && inbox.isSuccess ? (
-        <Quiet>{gt("Nothing waits on you.")}</Quiet>
+        <Quiet>{gt`Nothing waits on you.`}</Quiet>
       ) : null}
       {asks.map((item) => (
         <Row
@@ -568,13 +566,13 @@ function BotActivity(props: SectionProps) {
             canDismiss ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Dismiss {title}", { title: item.title })}
+                accessibilityLabel={gt`Dismiss ${{ title: item.title }}`}
                 disabled={dismissingIds.has(String(item.id))}
                 hitSlop={8}
                 onPress={() => void handleDismiss(item)}
               >
                 <Text className="font-t3-medium text-xs" style={{ color: palette.inkMuted }}>
-                  {gt("Dismiss")}
+                  {gt`Dismiss`}
                 </Text>
               </Pressable>
             ) : undefined
@@ -583,17 +581,17 @@ function BotActivity(props: SectionProps) {
       ))}
       {handoffList.length === 0 ? null : (
         <>
-          <Heading>{gt("Handoffs")}</Heading>
+          <Heading>{gt`Handoffs`}</Heading>
           {handoffList.map((handoff) => {
             const outgoing = handoff.fromBotId === props.bot.id;
             const other = handleOf(outgoing ? handoff.toBotId : handoff.fromBotId);
             const direction = outgoing
               ? other === null
-                ? gt("Handed to another bot")
-                : gt("Handed to @{handle}", { handle: other })
+                ? gt`Handed to another bot`
+                : gt`Handed to @${{ handle: other }}`
               : other === null
-                ? gt("From another bot")
-                : gt("From @{handle}", { handle: other });
+                ? gt`From another bot`
+                : gt`From @${{ handle: other }}`;
             const target = handoff.targetThreadId ?? handoff.sourceThreadId;
             return (
               <Row
@@ -641,7 +639,7 @@ function BotThreads(props: SectionProps) {
           : right.updatedAt.localeCompare(left.updatedAt),
     );
   if (managed.error) return <Quiet>{managed.error}</Quiet>;
-  if (threads.length === 0) return <Quiet>{gt("No threads yet. Give the bot a task.")}</Quiet>;
+  if (threads.length === 0) return <Quiet>{gt`No threads yet. Give the bot a task.`}</Quiet>;
   return (
     <View style={{ gap: 8 }}>
       {threads.map((thread) => {
@@ -656,11 +654,11 @@ function BotThreads(props: SectionProps) {
             title={thread.title}
             detail={
               String(thread.id) === String(props.bot.mainThreadId)
-                ? gt("Main chat")
+                ? gt`Main chat`
                 : waiting
-                  ? gt("Waiting for you")
+                  ? gt`Waiting for you`
                   : running
-                    ? gt("Working", { $context: "thread state" })
+                    ? gt({ context: "thread state" })`Working`
                     : null
             }
             detailColor={waiting ? palette.honeyInk : running ? palette.wing : undefined}
@@ -696,13 +694,11 @@ function BotMemory(props: SectionProps) {
     <View style={{ gap: 8 }}>
       {memory.data?.identityDrift ? (
         <Text className="text-sm" style={{ color: palette.honeyInk }}>
-          {gt(
-            "IDENTITY.md changed outside Swarmcode. Open it to keep the new text or the bot's role.",
-          )}
+          {gt`IDENTITY.md changed outside Swarmcode. Open it to keep the new text or the bot's role.`}
         </Text>
       ) : null}
       {memory.error ? <Quiet>{memory.error}</Quiet> : null}
-      {memory.isSuccess && files.length === 0 ? <Quiet>{gt("No memory yet.")}</Quiet> : null}
+      {memory.isSuccess && files.length === 0 ? <Quiet>{gt`No memory yet.`}</Quiet> : null}
       {files.map((file) => (
         <Row
           key={file.relativePath}
@@ -721,7 +717,7 @@ function BotMemory(props: SectionProps) {
       {canWriteMemory ? (
         <SwarmBotButton
           tone="quiet"
-          label={gt("Add a memory note")}
+          label={gt`Add a memory note`}
           onPress={() =>
             navigation.navigate("SwarmBotFile", {
               environmentId: props.environmentId,
@@ -804,12 +800,12 @@ function BotPlaybooks(
             createdAt: new Date().toISOString(),
           },
         }),
-        gt("Could not run the playbook"),
+        gt`Could not run the playbook`,
       );
       if (started !== null) {
         Dialog.alert(
-          gt("Playbook sent"),
-          gt("{title} runs in the bot's main chat.", { title: playbook.title }),
+          gt`Playbook sent`,
+          gt`${{ title: playbook.title }} runs in the bot's main chat.`,
         );
       }
     };
@@ -823,7 +819,7 @@ function BotPlaybooks(
     <View style={{ gap: 8 }}>
       {playbooks.error ? <Quiet>{playbooks.error}</Quiet> : null}
       {playbooks.isSuccess && list.length === 0 ? (
-        <Quiet>{gt("No playbooks yet. A playbook is a set of steps the bot can run again.")}</Quiet>
+        <Quiet>{gt`No playbooks yet. A playbook is a set of steps the bot can run again.`}</Quiet>
       ) : null}
       {list.map((playbook) => (
         <Row
@@ -842,7 +838,7 @@ function BotPlaybooks(
             props.bot.archivedAt === null && canRunPlaybook ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Run {title}", { title: playbook.title })}
+                accessibilityLabel={gt`Run ${{ title: playbook.title }}`}
                 disabled={runningPlaybookIds.has(String(playbook.id))}
                 hitSlop={8}
                 onPress={() => void run(playbook)}
@@ -855,7 +851,7 @@ function BotPlaybooks(
                 })}
               >
                 <Text className="font-t3-bold text-xs" style={{ color: palette.onHoney }}>
-                  {gt("Run", { $context: "verb, runs a playbook now" })}
+                  {gt({ context: "verb, runs a playbook now" })`Run`}
                 </Text>
               </Pressable>
             ) : null
@@ -865,7 +861,7 @@ function BotPlaybooks(
       {canSavePlaybook ? (
         <SwarmBotButton
           tone="quiet"
-          label={gt("New playbook")}
+          label={gt`New playbook`}
           onPress={() =>
             navigation.navigate("SwarmBotFile", {
               environmentId: props.environmentId,
@@ -877,26 +873,24 @@ function BotPlaybooks(
       ) : null}
       {routines.length === 0 ? null : (
         <>
-          <Heading>{gt("Routines")}</Heading>
+          <Heading>{gt`Routines`}</Heading>
           {routines.map((task) => (
             <Row
               key={task.id}
               title={task.title}
-              detail={
-                task.enabled ? gt("On a schedule") : gt("Paused", { $context: "routine state" })
-              }
+              detail={task.enabled ? gt`On a schedule` : gt({ context: "routine state" })`Paused`}
               {...(canRunRoutine
                 ? {
                     onPress: () =>
                       void settleSwarmBotCommand(
                         runNow({ environmentId: props.environmentId, input: { id: task.id } }),
-                        gt("Could not run the routine"),
+                        gt`Could not run the routine`,
                       ),
                   }
                 : {})}
               trailing={
                 <NativeSwitch
-                  accessibilityLabel={gt("Run {title} on its schedule", { title: task.title })}
+                  accessibilityLabel={gt`Run ${{ title: task.title }} on its schedule`}
                   disabled={!canToggleRoutine}
                   value={task.enabled}
                   onValueChange={(enabled) =>
@@ -905,7 +899,7 @@ function BotPlaybooks(
                         environmentId: props.environmentId,
                         input: { id: task.id, enabled },
                       }),
-                      gt("Could not update the routine"),
+                      gt`Could not update the routine`,
                     )
                   }
                 />
@@ -914,7 +908,7 @@ function BotPlaybooks(
           ))}
           {canRunRoutine ? (
             <Text className="text-xs" style={{ color: palette.inkMuted }}>
-              {gt("Tap a routine to run it now.")}
+              {gt`Tap a routine to run it now.`}
             </Text>
           ) : null}
         </>
@@ -970,7 +964,7 @@ function BotAccess(
         environmentId: props.environmentId,
         input: { id: props.bot.id, preferredModelSelection: next },
       }),
-      gt("Could not update the bot's model"),
+      gt`Could not update the bot's model`,
     );
     setSavingModel(false);
     if (saved !== null) setModelPickerOpen(false);
@@ -984,7 +978,7 @@ function BotAccess(
         environmentId: props.environmentId,
         input: { id: props.bot.id, defaultRuntimeMode: next },
       }),
-      gt("Could not update the bot's runtime mode"),
+      gt`Could not update the bot's runtime mode`,
     );
     setSavingMode(false);
   };
@@ -999,7 +993,7 @@ function BotAccess(
         environmentId: props.environmentId,
         input: { id: props.bot.id, connectedAppIds: [...nextIds] },
       }),
-      gt("Could not update connected apps"),
+      gt`Could not update connected apps`,
     );
     savingAppsRef.current.delete(appId);
     setSavingAppIds(new Set(savingAppsRef.current));
@@ -1011,7 +1005,7 @@ function BotAccess(
 
   return (
     <View style={{ gap: 10 }}>
-      <Heading>{gt("Model")}</Heading>
+      <Heading>{gt`Model`}</Heading>
       <Row
         title={modelSummary.label}
         detail={modelSummary.detail}
@@ -1024,8 +1018,8 @@ function BotAccess(
           props.canUpdate && modelOptions.length > 0 ? (
             <Text className="font-t3-medium text-xs" style={{ color: palette.honeyInk }}>
               {modelPickerOpen
-                ? gt("Close", { $context: "verb, closes inline model picker" })
-                : gt("Change", { $context: "verb, opens inline model picker" })}
+                ? gt({ context: "verb, closes inline model picker" })`Close`
+                : gt({ context: "verb, opens inline model picker" })`Change`}
             </Text>
           ) : undefined
         }
@@ -1033,14 +1027,14 @@ function BotAccess(
       {modelPickerOpen && props.canUpdate ? (
         <View style={{ gap: 6, paddingLeft: 8 }}>
           <Row
-            title={gt("Use default model")}
-            detail={gt("Inherits the hive or workspace default.")}
+            title={gt`Use default model`}
+            detail={gt`Inherits the hive or workspace default.`}
             detailColor={props.bot.preferredModelSelection === null ? palette.honeyInk : undefined}
             onPress={() => void selectModel(null)}
             trailing={
               props.bot.preferredModelSelection === null ? (
                 <Text className="font-t3-bold text-xs" style={{ color: palette.honeyInk }}>
-                  {gt("Selected")}
+                  {gt`Selected`}
                 </Text>
               ) : undefined
             }
@@ -1060,7 +1054,7 @@ function BotAccess(
                 trailing={
                   selected ? (
                     <Text className="font-t3-bold text-xs" style={{ color: palette.honeyInk }}>
-                      {gt("Selected")}
+                      {gt`Selected`}
                     </Text>
                   ) : undefined
                 }
@@ -1070,7 +1064,7 @@ function BotAccess(
         </View>
       ) : null}
 
-      <Heading>{gt("Runtime mode")}</Heading>
+      <Heading>{gt`Runtime mode`}</Heading>
       <View
         style={{
           gap: 10,
@@ -1082,7 +1076,7 @@ function BotAccess(
       >
         <Text className="text-xs" style={{ color: palette.inkMuted }}>
           {props.bot.defaultRuntimeMode === null
-            ? gt("Uses the workspace default runtime mode.")
+            ? gt`Uses the workspace default runtime mode.`
             : m(
                 RUNTIME_MODE_CHOICES.find((choice) => choice.mode === props.bot.defaultRuntimeMode)
                   ?.description ?? msg("Custom runtime mode."),
@@ -1090,7 +1084,7 @@ function BotAccess(
         </Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <SwarmBotChip
-            label={gt("Default", { $context: "bot runtime mode inherited from workspace" })}
+            label={gt({ context: "bot runtime mode inherited from workspace" })`Default`}
             selected={props.bot.defaultRuntimeMode === null}
             disabled={!props.canUpdate || savingMode}
             onPress={() => void selectRuntimeMode(null)}
@@ -1107,10 +1101,10 @@ function BotAccess(
         </View>
       </View>
 
-      <Heading>{gt("Connected apps")}</Heading>
+      <Heading>{gt`Connected apps`}</Heading>
       {catalog.error ? <Quiet>{catalog.error}</Quiet> : null}
       {catalog.isSuccess && orderedApps.length === 0 && unknownGrantedIds.length === 0 ? (
-        <Quiet>{gt("No connected apps are configured on this environment.")}</Quiet>
+        <Quiet>{gt`No connected apps are configured on this environment.`}</Quiet>
       ) : null}
       {orderedApps.map(({ entry, granted }) => {
         const statusLabel = m(BOT_CONNECTED_APP_STATUS_LABELS[entry.status]);
@@ -1133,10 +1127,7 @@ function BotAccess(
             detailColor={detailColor}
             trailing={
               <NativeSwitch
-                accessibilityLabel={gt("Allow {app} for {bot}", {
-                  app: entry.name,
-                  bot: props.bot.name,
-                })}
+                accessibilityLabel={gt`Allow ${{ app: entry.name }} for ${{ bot: props.bot.name }}`}
                 disabled={!props.canUpdate || savingAppIds.has(entry.id)}
                 value={granted}
                 onValueChange={(next) => void toggleApp(entry.id, next)}
@@ -1149,14 +1140,11 @@ function BotAccess(
         <Row
           key={appId}
           title={appId}
-          detail={gt("Granted · Not in host catalog")}
+          detail={gt`Granted · Not in host catalog`}
           detailColor={palette.honeyInk}
           trailing={
             <NativeSwitch
-              accessibilityLabel={gt("Allow {app} for {bot}", {
-                app: appId,
-                bot: props.bot.name,
-              })}
+              accessibilityLabel={gt`Allow ${{ app: appId }} for ${{ bot: props.bot.name }}`}
               disabled={!props.canUpdate || savingAppIds.has(appId)}
               value
               onValueChange={(next) => void toggleApp(appId, next)}

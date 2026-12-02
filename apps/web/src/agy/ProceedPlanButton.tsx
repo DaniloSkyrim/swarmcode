@@ -17,15 +17,15 @@ export function ProceedPlanButton({ onProceed }: { onProceed: () => Promise<void
       setSent(false);
       toastManager.add({
         type: "error",
-        title: gt("Could not send the follow-up"),
-        description: error instanceof Error ? error.message : gt("An error occurred."),
+        title: gt`Could not send the follow-up`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
       });
     });
   };
   return (
     <div className="mt-4 flex justify-end">
       <Button size="sm" disabled={sent} onClick={proceed}>
-        {gt("Proceed")}
+        {gt`Proceed`}
       </Button>
     </div>
   );

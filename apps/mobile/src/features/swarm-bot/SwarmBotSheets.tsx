@@ -94,7 +94,7 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
     setBusy(true);
     const launched = await settleSwarmBotCommand(
       launch({ environmentId, input: { botId, projectId: chosen, message: message.trim() } }),
-      gt("Could not start the task"),
+      gt`Could not start the task`,
     );
     setBusy(false);
     if (launched === null) return;
@@ -105,19 +105,19 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
   return (
     <BotSheet
       bot={bot}
-      title={gt("Give a task")}
-      confirmLabel={gt("Start")}
+      title={gt`Give a task`}
+      confirmLabel={gt`Start`}
       canConfirm={canLaunch && chosen !== null && message.trim() !== ""}
       busy={busy}
       onConfirm={() => void start()}
     >
       {ordered.length === 0 ? (
         <Text className="text-sm" style={{ color: palette.inkMuted }}>
-          {gt("Add a project to this environment first. A task runs inside a project.")}
+          {gt`Add a project to this environment first. A task runs inside a project.`}
         </Text>
       ) : (
         <View style={{ gap: 8 }}>
-          <Label>{gt("Project")}</Label>
+          <Label>{gt`Project`}</Label>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {ordered.map((project) => (
               <SwarmBotChip
@@ -131,7 +131,7 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
         </View>
       )}
       <View style={{ gap: 8 }}>
-        <Label>{gt("Task")}</Label>
+        <Label>{gt`Task`}</Label>
         <TextInput
           value={message}
           onChangeText={setMessage}
@@ -139,8 +139,8 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
           autoFocus
           textAlignVertical="top"
           style={{ minHeight: 120 }}
-          placeholder={gt("Fix the flaky login test and open a pull request.")}
-          accessibilityLabel={gt("Task")}
+          placeholder={gt`Fix the flaky login test and open a pull request.`}
+          accessibilityLabel={gt`Task`}
         />
       </View>
     </BotSheet>
@@ -184,7 +184,7 @@ export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBot
       (
         await settleSwarmBotCommand(
           ensureMainThread({ environmentId, input: { botId } }),
-          gt("Could not open the bot's chat"),
+          gt`Could not open the bot's chat`,
         )
       )?.threadId ??
       null;
@@ -201,30 +201,30 @@ export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBot
                 prompt: prompt.trim(),
               },
             }),
-            gt("Could not hand off the work"),
+            gt`Could not hand off the work`,
           );
     setBusy(false);
     if (created === null) return;
     navigation.goBack();
-    Dialog.alert(gt("Handed to @{handle}", { handle: target.handle }));
+    Dialog.alert(gt`Handed to @${{ handle: target.handle }}`);
   };
 
   return (
     <BotSheet
       bot={bot}
-      title={gt("Hand off")}
-      confirmLabel={gt("Hand off")}
+      title={gt`Hand off`}
+      confirmLabel={gt`Hand off`}
       canConfirm={canConfirmHandoff && bot !== null && target !== null && prompt.trim() !== ""}
       busy={busy}
       onConfirm={() => void handOff()}
     >
       {others.length === 0 ? (
         <Text className="text-sm" style={{ color: palette.inkMuted }}>
-          {gt("There is no other bot to take this work. Create one first.")}
+          {gt`There is no other bot to take this work. Create one first.`}
         </Text>
       ) : (
         <View style={{ gap: 8 }}>
-          <Label>{gt("To", { $context: "the bot that takes over the work" })}</Label>
+          <Label>{gt({ context: "the bot that takes over the work" })`To`}</Label>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {others.map((other) => (
               <SwarmBotChip
@@ -239,18 +239,18 @@ export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBot
         </View>
       )}
       <View style={{ gap: 8 }}>
-        <Label>{gt("What to do next")}</Label>
+        <Label>{gt`What to do next`}</Label>
         <TextInput
           value={prompt}
           onChangeText={setPrompt}
           multiline
           textAlignVertical="top"
           style={{ minHeight: 110 }}
-          placeholder={gt("Review the changes and ship them if the tests pass.")}
-          accessibilityLabel={gt("What to do next")}
+          placeholder={gt`Review the changes and ship them if the tests pass.`}
+          accessibilityLabel={gt`What to do next`}
         />
         <Text className="text-xs" style={{ color: palette.inkMuted }}>
-          {gt("The other bot reads this bot's chat and picks up from there.")}
+          {gt`The other bot reads this bot's chat and picks up from there.`}
         </Text>
       </View>
     </BotSheet>

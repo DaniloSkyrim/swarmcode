@@ -111,7 +111,7 @@ export function AntigravityOrchestratorSettingsSection({
 
   return (
     <SettingsSection
-      title={gt("Orchestrator Settings")}
+      title={gt`Orchestrator Settings`}
       inert={readOnly}
       aria-disabled={readOnly || undefined}
       className={cn(readOnly && "opacity-50 select-none")}
@@ -124,10 +124,8 @@ export function AntigravityOrchestratorSettingsSection({
       </div>
 
       <SettingsRow
-        title={gt("Orchestrator Model")}
-        description={gt(
-          "Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.",
-        )}
+        title={gt`Orchestrator Model`}
+        description={gt`Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.`}
       >
         <div className="mt-2.5 flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
@@ -135,7 +133,7 @@ export function AntigravityOrchestratorSettingsSection({
               htmlFor={`provider-instance-${instanceId}-orchestrator-planner-model`}
               className="text-muted-foreground text-xs"
             >
-              {gt("Model")}
+              {gt`Model`}
             </label>
             <Select
               value={current.plannerModel}
@@ -150,7 +148,7 @@ export function AntigravityOrchestratorSettingsSection({
                 id={`provider-instance-${instanceId}-orchestrator-planner-model`}
                 size="sm"
                 className="w-48"
-                aria-label={gt("Orchestrator Model")}
+                aria-label={gt`Orchestrator Model`}
               >
                 <SelectValue>{activePlannerGuide.name}</SelectValue>
               </SelectTrigger>
@@ -178,7 +176,7 @@ export function AntigravityOrchestratorSettingsSection({
               htmlFor={`provider-instance-${instanceId}-orchestrator-planner-effort`}
               className="text-muted-foreground text-xs"
             >
-              {gt("Thinking Level")}
+              {gt`Thinking Level`}
             </label>
             <Select
               value={current.plannerEffort}
@@ -193,7 +191,7 @@ export function AntigravityOrchestratorSettingsSection({
                 id={`provider-instance-${instanceId}-orchestrator-planner-effort`}
                 size="sm"
                 className="w-32"
-                aria-label={gt("Orchestrator thinking level")}
+                aria-label={gt`Orchestrator thinking level`}
               >
                 <SelectValue>
                   {antigravityThinkingLevelLabel(current.plannerEffort, messages)}
@@ -209,14 +207,12 @@ export function AntigravityOrchestratorSettingsSection({
             </Select>
           </div>
         </div>
-        <ModelGuideDetails guide={activePlannerGuide} roleLabel={gt("Ideal for:")} />
+        <ModelGuideDetails guide={activePlannerGuide} roleLabel={gt`Ideal for:`} />
       </SettingsRow>
 
       <SettingsRow
-        title={gt("Executor Model")}
-        description={gt(
-          "Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.",
-        )}
+        title={gt`Executor Model`}
+        description={gt`Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.`}
       >
         <div className="mt-2.5 flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
@@ -224,7 +220,7 @@ export function AntigravityOrchestratorSettingsSection({
               htmlFor={`provider-instance-${instanceId}-orchestrator-executor-model`}
               className="text-muted-foreground text-xs"
             >
-              {gt("Model")}
+              {gt`Model`}
             </label>
             <Select
               value={current.executorModel}
@@ -239,7 +235,7 @@ export function AntigravityOrchestratorSettingsSection({
                 id={`provider-instance-${instanceId}-orchestrator-executor-model`}
                 size="sm"
                 className="w-48"
-                aria-label={gt("Executor Model")}
+                aria-label={gt`Executor Model`}
               >
                 <SelectValue>{activeExecutorGuide.name}</SelectValue>
               </SelectTrigger>
@@ -267,7 +263,7 @@ export function AntigravityOrchestratorSettingsSection({
               htmlFor={`provider-instance-${instanceId}-orchestrator-executor-effort`}
               className="text-muted-foreground text-xs"
             >
-              {gt("Thinking Level")}
+              {gt`Thinking Level`}
             </label>
             <Select
               value={current.executorEffort}
@@ -282,7 +278,7 @@ export function AntigravityOrchestratorSettingsSection({
                 id={`provider-instance-${instanceId}-orchestrator-executor-effort`}
                 size="sm"
                 className="w-32"
-                aria-label={gt("Executor thinking level")}
+                aria-label={gt`Executor thinking level`}
               >
                 <SelectValue>
                   {antigravityThinkingLevelLabel(current.executorEffort, messages)}
@@ -298,7 +294,7 @@ export function AntigravityOrchestratorSettingsSection({
             </Select>
           </div>
         </div>
-        <ModelGuideDetails guide={activeExecutorGuide} roleLabel={gt("Ideal as executor for:")} />
+        <ModelGuideDetails guide={activeExecutorGuide} roleLabel={gt`Ideal as executor for:`} />
       </SettingsRow>
     </SettingsSection>
   );

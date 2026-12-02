@@ -1,6 +1,6 @@
 import type { BotCreateInput, BotWithLiveState, EnvironmentId } from "@t3tools/contracts";
 import { resolveBotBeePersonality, type BotBeeArchetype } from "@t3tools/shared/beePersonality";
-import { msg } from "gt-react";
+import { msg, plural, part, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -11,13 +11,13 @@ export const HATCH_BOT_CREATE_INPUT: BotCreateInput = {
   name: "Hatch",
 };
 
-const BOT_HIVE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string>> = {
-  worker: msg("Worker", { $context: "bot bee archetype" }),
-  scout: msg("Scout", { $context: "bot bee archetype" }),
-  queen: msg("Queen", { $context: "bot bee archetype" }),
-  guard: msg("Guard", { $context: "bot bee archetype" }),
-  alchemist: msg("Alchemist", { $context: "bot bee archetype" }),
-  pollinator: msg("Pollinator", { $context: "bot bee archetype" }),
+const BOT_HIVE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string | Msg>> = {
+  worker: msg({ context: "bot bee archetype" })`Worker`,
+  scout: msg({ context: "bot bee archetype" })`Scout`,
+  queen: msg({ context: "bot bee archetype" })`Queen`,
+  guard: msg({ context: "bot bee archetype" })`Guard`,
+  alchemist: msg({ context: "bot bee archetype" })`Alchemist`,
+  pollinator: msg({ context: "bot bee archetype" })`Pollinator`,
 };
 
 export function botHiveArchetypeLabel(
@@ -38,35 +38,28 @@ export type BotHiveStatusSubject = Pick<
 >;
 
 export function botHiveStatusLine(bot: BotHiveStatusSubject, resolve: MessageResolver = m): string {
-  if (bot.archivedAt !== null) return resolve(msg("Archived", { $context: "bot state" }));
+  if (bot.archivedAt !== null) return resolve(msg({ context: "bot state" })`Archived`);
   switch (bot.activity) {
     case "needs_approval":
       return resolve(
-        msg(
-          "{count, plural, =1 {Needs your approval} other {Needs your approval on {count} requests}}",
-          { count: Math.max(1, bot.pendingApprovalsCount) },
-        ),
+        msg`${plural({ count: Math.max(1, bot.pendingApprovalsCount) }, { "=1": "Needs your approval", other: part`Needs your approval on ${{ count: Math.max(1, bot.pendingApprovalsCount) }} requests` })}`,
       );
     case "needs_input":
       return resolve(
-        msg("{count, plural, =1 {Has a question for you} other {Has {count} questions for you}}", {
-          count: Math.max(1, bot.pendingQuestionsCount),
-        }),
+        msg`${plural({ count: Math.max(1, bot.pendingQuestionsCount) }, { "=1": "Has a question for you", other: part`Has ${{ count: Math.max(1, bot.pendingQuestionsCount) }} questions for you` })}`,
       );
     case "working":
       return bot.activeThreadsCount > 1
-        ? resolve(msg("Working in {count} threads", { count: bot.activeThreadsCount }))
-        : resolve(msg("Working", { $context: "bot state" }));
+        ? resolve(msg`Working in ${{ count: bot.activeThreadsCount }} threads`)
+        : resolve(msg({ context: "bot state" })`Working`);
     case "error":
-      return resolve(msg("Stopped on an error", { $context: "bot state" }));
+      return resolve(msg({ context: "bot state" })`Stopped on an error`);
     case "idle":
       return bot.unreadCount > 0
         ? resolve(
-            msg("{count, plural, one {{count} update} other {{count} updates}}", {
-              count: bot.unreadCount,
-            }),
+            msg`${plural({ count: bot.unreadCount }, { one: part`${{ count: bot.unreadCount }} update`, other: part`${{ count: bot.unreadCount }} updates` })}`,
           )
-        : resolve(msg("Resting", { $context: "bot state, nothing to do" }));
+        : resolve(msg({ context: "bot state, nothing to do" })`Resting`);
   }
 }
 

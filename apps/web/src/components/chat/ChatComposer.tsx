@@ -1299,7 +1299,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     routeThreadRef,
     activeThread,
     activeThreadRuns,
-    timelineEntries: promptHistoryEntries,
     activeProjectId,
     canOperateThread,
     nativeNames: agyNativeCommandNames(selectedProviderSlashCommands),

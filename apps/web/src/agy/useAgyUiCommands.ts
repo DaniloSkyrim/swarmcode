@@ -33,9 +33,9 @@ import { m } from "~/i18n/messages";
 import { newThreadId } from "~/lib/utils";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useRightPanelStore } from "~/rightPanelStore";
-import type { TimelineEntry } from "~/session-logic";
-import { waitForThreadShell } from "~/state/entities";
-import { threadEnvironment } from "~/state/threads";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useQuietThreadVisibleTurnItems, waitForThreadShell } from "~/state/entities";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -56,18 +56,18 @@ export function useAgyUiCommands(input: {
   readonly routeThreadRef: ScopedThreadRef;
   readonly activeThread: Thread | undefined;
   readonly activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
-  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly activeProjectId: ProjectId | null;
   readonly canOperateThread: boolean;
   readonly nativeNames: ReadonlySet<string>;
   readonly onUsageLimitsCommand: (() => void) | undefined;
   readonly openEffortControl: () => void;
 }) {
-  const { environmentId, routeThreadRef, activeThread, activeThreadRuns, timelineEntries } = input;
+  const { environmentId, routeThreadRef, activeThread, activeThreadRuns } = input;
   const isServerThread = input.routeKind === "server" && activeThread !== undefined;
   const canOpenRightPanel = isServerThread && input.isEmbedded !== true;
   const navigate = useNavigate();
   const handleNewThread = useNewThreadHandler();
+  const visibleTurnItems = useQuietThreadVisibleTurnItems(isServerThread ? routeThreadRef : null);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -75,12 +75,11 @@ export function useAgyUiCommands(input: {
     reportFailure: false,
   });
 
-  const lastAssistantText = (() => {
-    for (let index = timelineEntries.length - 1; index >= 0; index -= 1) {
-      const entry = timelineEntries[index];
-      if (entry?.kind === "message" && entry.message.role === "assistant") {
-        const text = entry.message.text.trim();
-        if (text.length > 0) return text;
+  const lastAssistantItemId = (() => {
+    for (let index = visibleTurnItems.length - 1; index >= 0; index -= 1) {
+      const row = visibleTurnItems[index];
+      if (row?.item.type === "assistant_message") {
+        return row.item.id;
       }
     }
     return null;
@@ -103,7 +102,7 @@ export function useAgyUiCommands(input: {
     uiAvailable.add("rename");
     if (lastRun !== undefined) uiAvailable.add("fork");
   }
-  if (lastAssistantText !== null) uiAvailable.add("copy");
+  if (lastAssistantItemId !== null) uiAvailable.add("copy");
   if (input.activeProjectId !== null) uiAvailable.add("new");
 
   const fail = (title: string, error: unknown) => {
@@ -146,8 +145,18 @@ export function useAgyUiCommands(input: {
           await handleNewThread(scopeProjectRef(environmentId, input.activeProjectId));
         }
         return;
-      case "copy":
-        if (lastAssistantText === null) return;
+      case "copy": {
+        if (lastAssistantItemId === null) return;
+        const lastAssistantText =
+          appAtomRegistry
+            .get(
+              environmentThreadDetails.assistantMessageTextAtom(
+                routeThreadRef,
+                lastAssistantItemId,
+              ),
+            )
+            ?.trim() ?? "";
+        if (lastAssistantText.length === 0) return;
         try {
           await navigator.clipboard.writeText(lastAssistantText);
           toastManager.add({ type: "success", title: m(msg("Copied the last response")) });
@@ -155,6 +164,7 @@ export function useAgyUiCommands(input: {
           fail(m(msg("Failed to copy the last response")), error);
         }
         return;
+      }
       case "help":
         toastManager.add({
           type: "info",

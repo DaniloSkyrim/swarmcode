@@ -240,7 +240,7 @@ export function ConnectionEnvironmentRow(props: {
               />
               {presentation?.entry.target.machineLabel !== undefined && (
                 <Button
-                  label={gt("Reset to the machine’s name")}
+                  label={gt`Reset to the machine’s name`}
                   tone="text"
                   size="compact"
                   onPress={() => {

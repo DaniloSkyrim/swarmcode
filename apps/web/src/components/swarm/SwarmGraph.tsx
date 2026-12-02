@@ -11,7 +11,7 @@ import {
   UserIcon,
   XIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -51,19 +51,19 @@ const SIGNAL_BADGE: Record<
   PostSignalTag,
   {
     readonly variant: "success" | "error" | "info" | "warning" | "secondary";
-    readonly label: string;
+    readonly label: string | Msg;
   }
 > = {
-  done: { variant: "success", label: msg("Done", { $context: "swarm post status badge" }) },
-  blocked: { variant: "error", label: msg("Blocked", { $context: "swarm post status badge" }) },
-  error: { variant: "error", label: msg("Error", { $context: "swarm post status badge" }) },
-  wip: { variant: "info", label: msg("WIP", { $context: "swarm post status badge" }) },
-  review: { variant: "warning", label: msg("Review", { $context: "swarm post status badge" }) },
+  done: { variant: "success", label: msg({ context: "swarm post status badge" })`Done` },
+  blocked: { variant: "error", label: msg({ context: "swarm post status badge" })`Blocked` },
+  error: { variant: "error", label: msg({ context: "swarm post status badge" })`Error` },
+  wip: { variant: "info", label: msg({ context: "swarm post status badge" })`WIP` },
+  review: { variant: "warning", label: msg({ context: "swarm post status badge" })`Review` },
   decision: {
     variant: "secondary",
-    label: msg("Decision", { $context: "swarm post status badge" }),
+    label: msg({ context: "swarm post status badge" })`Decision`,
   },
-  stall: { variant: "warning", label: msg("Stall", { $context: "swarm post status badge" }) },
+  stall: { variant: "warning", label: msg({ context: "swarm post status badge" })`Stall` },
 };
 
 type GraphSelection =
@@ -169,9 +169,7 @@ function ReplayCaptionBar(props: {
               >
                 #{props.post.seq}
               </TooltipTrigger>
-              <TooltipPopup>
-                {gt("Open post #{seq} on board", { seq: props.post.seq })}
-              </TooltipPopup>
+              <TooltipPopup>{gt`Open post #${{ seq: props.post.seq }} on board`}</TooltipPopup>
             </Tooltip>
           ) : (
             <span className="font-mono text-2xs font-medium tabular-nums text-muted-foreground">
@@ -245,13 +243,13 @@ function NodeInspectorCard(props: {
             </span>
           </div>
           <span className="truncate text-2xs text-muted-foreground">
-            {props.snippet || gt("No activity recorded yet.")}
+            {props.snippet || gt`No activity recorded yet.`}
           </span>
         </div>
         <Button
           variant="ghost-muted"
           size="icon-micro"
-          aria-label={gt("Close inspector")}
+          aria-label={gt`Close inspector`}
           onClick={props.onClose}
         >
           <XIcon />
@@ -259,21 +257,19 @@ function NodeInspectorCard(props: {
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+        <span className="font-mono tabular-nums">{gt`Sent: ${{ count: stats?.sent ?? 0 }}`}</span>
         <span className="font-mono tabular-nums">
-          {gt("Sent: {count}", { count: stats?.sent ?? 0 })}
-        </span>
-        <span className="font-mono tabular-nums">
-          {gt("Received: {count}", { count: stats?.received ?? 0 })}
+          {gt`Received: ${{ count: stats?.received ?? 0 }}`}
         </span>
         {(stats?.allCount ?? 0) > 0 ? (
           <span className="font-mono tabular-nums">
-            {gt("@all broadcasts: {count}", { count: stats?.allCount ?? 0 })}
+            {gt`@all broadcasts: ${{ count: stats?.allCount ?? 0 }}`}
           </span>
         ) : null}
         {member.addedBy && member.role !== "coordinator" ? (
           <span>
             <T>
-              Added by <Var>{member.addedBy === "user" ? gt("You") : `@${member.addedBy}`}</Var>
+              Added by <Var>{member.addedBy === "user" ? gt`You` : `@${member.addedBy}`}</Var>
             </T>
           </span>
         ) : null}
@@ -341,9 +337,7 @@ function EdgeInspectorCard(props: {
         <ArrowRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
         <span className="font-mono font-semibold text-foreground">@{edge.to}</span>
         <Badge variant="secondary" size="sm">
-          {gt("{count, plural, one {{count} exchange} other {{count} exchanges}}", {
-            count: edge.count,
-          })}
+          {gt`${plural({ count: edge.count }, { one: part`${{ count: edge.count }} exchange`, other: part`${{ count: edge.count }} exchanges` })}`}
         </Badge>
         {edge.viaAll ? (
           <Badge variant="outline" size="sm">
@@ -354,7 +348,7 @@ function EdgeInspectorCard(props: {
           variant="ghost-muted"
           size="icon-micro"
           className="ms-auto"
-          aria-label={gt("Close inspector")}
+          aria-label={gt`Close inspector`}
           onClick={props.onClose}
         >
           <XIcon />
@@ -554,7 +548,7 @@ export function SwarmGraph(props: {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={gt("Jump to the first post")}
+            aria-label={gt`Jump to the first post`}
             disabled={shown === 0}
             onClick={() => seek(0)}
           >
@@ -563,7 +557,7 @@ export function SwarmGraph(props: {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={gt("Step back")}
+            aria-label={gt`Step back`}
             disabled={shown === 0}
             onClick={() => seek(shown - 1)}
           >
@@ -572,7 +566,7 @@ export function SwarmGraph(props: {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={playing ? gt("Pause replay") : gt("Replay posts")}
+            aria-label={playing ? gt`Pause replay` : gt`Replay posts`}
             disabled={total === 0}
             onClick={play}
           >
@@ -581,7 +575,7 @@ export function SwarmGraph(props: {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={gt("Step forward")}
+            aria-label={gt`Step forward`}
             disabled={live || shown >= total}
             onClick={() => seek(shown + 1)}
           >
@@ -594,8 +588,8 @@ export function SwarmGraph(props: {
             step={1}
             value={shown}
             disabled={total === 0}
-            aria-label={gt("Replay position")}
-            aria-valuetext={gt("Post {shown} of {total}", { shown, total })}
+            aria-label={gt`Replay position`}
+            aria-valuetext={gt`Post ${{ shown }} of ${{ total }}`}
             onChange={(event) => seek(Number(event.currentTarget.value))}
             className="mx-2 h-1.5 min-w-0 flex-1 cursor-pointer accent-foreground disabled:cursor-default"
           />
@@ -605,14 +599,14 @@ export function SwarmGraph(props: {
                 <Button
                   variant="ghost-muted"
                   size="micro"
-                  aria-label={gt("Replay speed {speed}x", { speed })}
+                  aria-label={gt`Replay speed ${{ speed }}x`}
                   onClick={() => setSpeed((current) => (current === 1 ? 2 : 1))}
                 />
               }
             >
               <span className="font-mono tabular-nums">{speed}x</span>
             </TooltipTrigger>
-            <TooltipPopup>{gt("Toggle replay speed")}</TooltipPopup>
+            <TooltipPopup>{gt`Toggle replay speed`}</TooltipPopup>
           </Tooltip>
           <Button
             variant={live ? "ghost" : "ghost-muted"}
@@ -636,11 +630,8 @@ export function SwarmGraph(props: {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <span className="me-auto text-xs text-muted-foreground">
             {spanMs > 0
-              ? gt("{count, plural, one {{count} post} other {{count} posts}} over {duration}", {
-                  count: shown,
-                  duration: formatDuration(spanMs, resolve),
-                })
-              : gt("{count, plural, one {{count} post} other {{count} posts}}", { count: shown })}
+              ? gt`${plural({ count: shown }, { one: part`${{ count: shown }} post`, other: part`${{ count: shown }} posts` })} over ${{ duration: formatDuration(spanMs, resolve) }}`
+              : gt`${plural({ count: shown }, { one: part`${{ count: shown }} post`, other: part`${{ count: shown }} posts` })}`}
           </span>
           <GraphSwitch checked={hideInactive} onCheckedChange={setHideInactive}>
             <T>Hide inactive</T>
@@ -669,7 +660,7 @@ export function SwarmGraph(props: {
       <svg
         viewBox={`0 0 ${layout.width} ${layout.height}`}
         role="img"
-        aria-label={gt("Who mentioned whom in this swarm")}
+        aria-label={gt`Who mentioned whom in this swarm`}
         onClick={(event) => {
           if (event.target === event.currentTarget) clearSelection();
         }}
@@ -839,7 +830,7 @@ export function SwarmGraph(props: {
               key={member.name}
               role="button"
               tabIndex={0}
-              aria-label={gt("Inspect @{member} in graph", { member: member.name })}
+              aria-label={gt`Inspect @${{ member: member.name }} in graph`}
               aria-pressed={isSelected}
               onClick={(event) => {
                 event.stopPropagation();

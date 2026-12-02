@@ -25,7 +25,7 @@ import {
   UserIcon,
   XIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type KeyboardEvent, memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
@@ -89,25 +89,25 @@ const SIGNAL_BADGE: Record<
   PostSignalTag,
   {
     readonly variant: "success" | "error" | "info" | "warning" | "secondary";
-    readonly label: string;
+    readonly label: string | Msg;
   }
 > = {
-  done: { variant: "success", label: msg("Done", { $context: "swarm post status badge" }) },
-  blocked: { variant: "error", label: msg("Blocked", { $context: "swarm post status badge" }) },
-  error: { variant: "error", label: msg("Error", { $context: "swarm post status badge" }) },
-  wip: { variant: "info", label: msg("WIP", { $context: "swarm post status badge" }) },
-  review: { variant: "warning", label: msg("Review", { $context: "swarm post status badge" }) },
+  done: { variant: "success", label: msg({ context: "swarm post status badge" })`Done` },
+  blocked: { variant: "error", label: msg({ context: "swarm post status badge" })`Blocked` },
+  error: { variant: "error", label: msg({ context: "swarm post status badge" })`Error` },
+  wip: { variant: "info", label: msg({ context: "swarm post status badge" })`WIP` },
+  review: { variant: "warning", label: msg({ context: "swarm post status badge" })`Review` },
   decision: {
     variant: "secondary",
-    label: msg("Decision", { $context: "swarm post status badge" }),
+    label: msg({ context: "swarm post status badge" })`Decision`,
   },
-  stall: { variant: "warning", label: msg("Stall", { $context: "swarm post status badge" }) },
+  stall: { variant: "warning", label: msg({ context: "swarm post status badge" })`Stall` },
 };
 
-const QUICK_FILTER_LABELS: Record<BoardQuickFilter, string> = {
-  all: msg("All", { $context: "swarm board quick filter" }),
-  signals: msg("Signals", { $context: "swarm board quick filter for tagged status updates" }),
-  mentions: msg("Mentions", { $context: "swarm board quick filter for posts with mentions" }),
+const QUICK_FILTER_LABELS: Record<BoardQuickFilter, string | Msg> = {
+  all: msg({ context: "swarm board quick filter" })`All`,
+  signals: msg({ context: "swarm board quick filter for tagged status updates" })`Signals`,
+  mentions: msg({ context: "swarm board quick filter for posts with mentions" })`Mentions`,
 };
 
 function PostMeta(props: { post: AgySwarmPost; timestampFormat: TimestampFormat }) {
@@ -154,7 +154,7 @@ function MentionPills(props: {
               >
                 @{token}
               </TooltipTrigger>
-              <TooltipPopup>{gt("Filter to #{channel}", { channel: channelName })}</TooltipPopup>
+              <TooltipPopup>{gt`Filter to #${{ channel: channelName }}`}</TooltipPopup>
             </Tooltip>
           );
         }
@@ -173,8 +173,8 @@ function MentionPills(props: {
             </TooltipTrigger>
             <TooltipPopup>
               {props.canNavigateMember
-                ? gt("Inspect @{member}", { member: token })
-                : gt("Filter by @{member}", { member: token })}
+                ? gt`Inspect @${{ member: token }}`
+                : gt`Filter by @${{ member: token }}`}
             </TooltipPopup>
           </Tooltip>
         );
@@ -205,7 +205,7 @@ function SeqCitationStrip(props: {
             <CornerUpRightIcon aria-hidden className="size-2.5" />
             <span>#{seq}</span>
           </TooltipTrigger>
-          <TooltipPopup>{gt("Jump to post #{seq}", { seq })}</TooltipPopup>
+          <TooltipPopup>{gt`Jump to post #${{ seq }}`}</TooltipPopup>
         </Tooltip>
       ))}
     </div>
@@ -234,14 +234,14 @@ function PostHoverActions(props: {
               <Button
                 variant="ghost-muted"
                 size="icon-micro"
-                aria-label={gt("Reply to @{member}", { member: props.post.from })}
+                aria-label={gt`Reply to @${{ member: props.post.from }}`}
                 onClick={() => props.onReply(props.post)}
               />
             }
           >
             <ReplyIcon />
           </TooltipTrigger>
-          <TooltipPopup>{gt("Reply to @{member}", { member: props.post.from })}</TooltipPopup>
+          <TooltipPopup>{gt`Reply to @${{ member: props.post.from }}`}</TooltipPopup>
         </Tooltip>
       ) : null}
       {props.canPost ? (
@@ -251,14 +251,14 @@ function PostHoverActions(props: {
               <Button
                 variant="ghost-muted"
                 size="icon-micro"
-                aria-label={gt("Cite #{seq}", { seq: props.post.seq })}
+                aria-label={gt`Cite #${{ seq: props.post.seq }}`}
                 onClick={() => props.onCite(props.post.seq)}
               />
             }
           >
             <QuoteIcon />
           </TooltipTrigger>
-          <TooltipPopup>{gt("Cite #{seq}", { seq: props.post.seq })}</TooltipPopup>
+          <TooltipPopup>{gt`Cite #${{ seq: props.post.seq }}`}</TooltipPopup>
         </Tooltip>
       ) : null}
       <Tooltip>
@@ -267,14 +267,14 @@ function PostHoverActions(props: {
             <Button
               variant="ghost-muted"
               size="icon-micro"
-              aria-label={gt("Copy post #{seq}", { seq: props.post.seq })}
+              aria-label={gt`Copy post #${{ seq: props.post.seq }}`}
               onClick={() => props.onCopy(props.post)}
             />
           }
         >
           <CopyIcon />
         </TooltipTrigger>
-        <TooltipPopup>{gt("Copy message")}</TooltipPopup>
+        <TooltipPopup>{gt`Copy message`}</TooltipPopup>
       </Tooltip>
     </div>
   );
@@ -314,7 +314,7 @@ function PostNotice(props: {
       <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center">
         <Icon
           role="img"
-          aria-label={stall ? gt("Stall alert") : gt("Notice")}
+          aria-label={stall ? gt`Stall alert` : gt`Notice`}
           className={cn("size-3.5", stall && "text-warning-foreground")}
         />
       </span>
@@ -443,9 +443,7 @@ function PostRowView(props: {
                     >
                       @{post.from}
                     </TooltipTrigger>
-                    <TooltipPopup>
-                      {gt("Filter board by @{member}", { member: post.from })}
-                    </TooltipPopup>
+                    <TooltipPopup>{gt`Filter board by @${{ member: post.from }}`}</TooltipPopup>
                   </Tooltip>
                 )}
                 {post.kind === "brief" ? (
@@ -561,7 +559,7 @@ function BoardFilterMenu(props: {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={gt("Filter posts")}
+                  aria-label={gt`Filter posts`}
                   className="relative"
                 />
               }
@@ -573,7 +571,7 @@ function BoardFilterMenu(props: {
             <span aria-hidden className="absolute top-1 end-1 size-1.5 rounded-full bg-info" />
           ) : null}
         </TooltipTrigger>
-        <TooltipPopup>{gt("Filter posts")}</TooltipPopup>
+        <TooltipPopup>{gt`Filter posts`}</TooltipPopup>
       </Tooltip>
       <MenuPopup align="end" side="bottom" className="max-h-96">
         <MenuRadioGroup
@@ -704,8 +702,8 @@ function BoardComposer(props: {
       if (isAtomCommandInterrupted(result)) return;
       toastManager.add({
         type: "error",
-        title: gt("Couldn't post to board"),
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+        title: gt`Couldn't post to board`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
       });
       return;
     }
@@ -714,7 +712,7 @@ function BoardComposer(props: {
     if (result.value.note) {
       toastManager.add({
         type: "info",
-        title: gt("Posted #{seq}", { seq: result.value.seq }),
+        title: gt`Posted #${{ seq: result.value.seq }}`,
         description: result.value.note,
       });
     }
@@ -743,7 +741,7 @@ function BoardComposer(props: {
         {channels.length > 1 ? (
           <Menu>
             <MenuTrigger
-              render={<Button variant="outline" size="xs" aria-label={gt("Target channel")} />}
+              render={<Button variant="outline" size="xs" aria-label={gt`Target channel`} />}
             >
               <HashIcon />
               <span>{activeChannel}</span>
@@ -814,8 +812,8 @@ function BoardComposer(props: {
             rows={1}
             value={props.draft}
             disabled={sending}
-            placeholder={gt("Message the board… (@coordinator, @all)")}
-            aria-label={gt("Message the board")}
+            placeholder={gt`Message the board… (@coordinator, @all)`}
+            aria-label={gt`Message the board`}
             onChange={(event) => props.onDraftChange(event.currentTarget.value)}
             onKeyDown={onKeyDown}
           />
@@ -827,7 +825,7 @@ function BoardComposer(props: {
                 type="button"
                 variant="default"
                 size="icon-sm"
-                aria-label={gt("Send board message")}
+                aria-label={gt`Send board message`}
                 disabled={sending || props.draft.trim().length === 0}
                 onClick={() => void handleSubmit()}
               />
@@ -835,7 +833,7 @@ function BoardComposer(props: {
           >
             <SendHorizontalIcon />
           </TooltipTrigger>
-          <TooltipPopup>{gt("Send (Enter)")}</TooltipPopup>
+          <TooltipPopup>{gt`Send (Enter)`}</TooltipPopup>
         </Tooltip>
       </div>
       {wakePreview !== null ? (
@@ -852,15 +850,12 @@ function BoardComposer(props: {
           />
           <span className="min-w-0 truncate">
             {wakePreview.wakesAll
-              ? gt(
-                  "Wakes: all {count, plural, one {{count} live member} other {{count} live members}}",
-                  { count: wakePreview.targets.length },
-                )
+              ? gt`Wakes: all ${plural({ count: wakePreview.targets.length }, { one: part`${{ count: wakePreview.targets.length }} live member`, other: part`${{ count: wakePreview.targets.length }} live members` })}`
               : wakePreview.targets.length > 0
                 ? extraWakeCount > 0
-                  ? gt("Wakes: {names} +{extra}", { names: previewNames, extra: extraWakeCount })
-                  : gt("Wakes: {names}", { names: previewNames })
-                : gt("Silent note (add @name to wake a member)")}
+                  ? gt`Wakes: ${{ names: previewNames }} +${{ extra: extraWakeCount }}`
+                  : gt`Wakes: ${{ names: previewNames }}`
+                : gt`Silent note (add @name to wake a member)`}
           </span>
         </div>
       ) : null}
@@ -1014,8 +1009,8 @@ export function SwarmBoard(props: {
     }
     toastManager.add({
       type: "info",
-      title: gt("Post #{seq} is earlier in history", { seq }),
-      description: gt("Load earlier posts to jump to it."),
+      title: gt`Post #${{ seq }} is earlier in history`,
+      description: gt`Load earlier posts to jump to it.`,
     });
   };
 
@@ -1062,13 +1057,13 @@ export function SwarmBoard(props: {
       () => {
         toastManager.add({
           type: "success",
-          title: gt("Copied post #{seq}", { seq: post.seq }),
+          title: gt`Copied post #${{ seq: post.seq }}`,
         });
       },
       () => {
         toastManager.add({
           type: "error",
-          title: gt("Couldn't copy post"),
+          title: gt`Couldn't copy post`,
         });
       },
     );
@@ -1098,8 +1093,8 @@ export function SwarmBoard(props: {
       if (isAtomCommandInterrupted(result)) return;
       toastManager.add({
         type: "error",
-        title: gt("Couldn't load earlier posts"),
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+        title: gt`Couldn't load earlier posts`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
       });
       return;
     }
@@ -1134,8 +1129,8 @@ export function SwarmBoard(props: {
             <InputGroupInput
               type="search"
               value={filter.query}
-              placeholder={gt("Search board")}
-              aria-label={gt("Search posts")}
+              placeholder={gt`Search board`}
+              aria-label={gt`Search posts`}
               onChange={(event) => onFilterChange({ ...filter, query: event.currentTarget.value })}
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || !event.currentTarget.value) return;
@@ -1156,14 +1151,14 @@ export function SwarmBoard(props: {
                   size="sm"
                   pressed={props.follow}
                   onPressedChange={setFollow}
-                  aria-label={gt("Follow new posts")}
+                  aria-label={gt`Follow new posts`}
                 />
               }
             >
               <ArrowDownToLineIcon />
             </TooltipTrigger>
             <TooltipPopup>
-              {props.follow ? gt("Following new posts") : gt("Follow new posts")}
+              {props.follow ? gt`Following new posts` : gt`Follow new posts`}
             </TooltipPopup>
           </Tooltip>
         </div>
@@ -1263,7 +1258,7 @@ export function SwarmBoard(props: {
               <span className="truncate font-mono">@{filter.member}</span>
               <button
                 type="button"
-                aria-label={gt("Clear member filter")}
+                aria-label={gt`Clear member filter`}
                 onClick={() => onFilterChange({ ...filter, member: null })}
                 className="grid size-4 cursor-pointer place-items-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
@@ -1276,7 +1271,7 @@ export function SwarmBoard(props: {
               <span>#{highlightedSeq}</span>
               <button
                 type="button"
-                aria-label={gt("Clear focused post")}
+                aria-label={gt`Clear focused post`}
                 onClick={handleClearHighlight}
                 className="grid size-4 cursor-pointer place-items-center rounded-xs hover:bg-info/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
@@ -1302,7 +1297,7 @@ export function SwarmBoard(props: {
         {focusedHiddenByFilter && highlightedSeq !== null ? (
           <div className="flex items-center justify-between gap-2 rounded-md border border-info/30 bg-info/8 px-2.5 py-1 text-xs text-info-foreground">
             <span className="min-w-0 truncate">
-              {gt("Post #{seq} is hidden by current filters.", { seq: highlightedSeq })}
+              {gt`Post #${{ seq: highlightedSeq }} is hidden by current filters.`}
             </span>
             <Button
               variant="ghost"
@@ -1404,9 +1399,7 @@ export function SwarmBoard(props: {
           >
             <ArrowDownIcon aria-hidden className="size-3" />
             <span>
-              {gt("{count, plural, one {{count} new post} other {{count} new posts}}", {
-                count: newPostsSinceUnfollow,
-              })}
+              {gt`${plural({ count: newPostsSinceUnfollow }, { one: part`${{ count: newPostsSinceUnfollow }} new post`, other: part`${{ count: newPostsSinceUnfollow }} new posts` })}`}
             </span>
           </button>
         </div>

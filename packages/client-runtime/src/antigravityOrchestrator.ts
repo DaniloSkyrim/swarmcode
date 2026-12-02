@@ -19,8 +19,7 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 export type AntigravityOrchestratorAnyModel =
   | AntigravityOrchestratorPlannerModel
@@ -117,14 +116,14 @@ export function antigravityOrchestratorShortName(slug: AntigravityOrchestratorAn
 
 export function antigravityThinkingLevelLabel(
   level: AntigravityThinkingLevel,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return resolve(THINKING_LEVEL_LABELS[level]);
 }
 
 export function getAntigravityPlannerGuide(
   slug: AntigravityOrchestratorPlannerModel,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   liveModels?: ReadonlyArray<ServerProviderModel>,
 ): AntigravityOrchestratorModelGuide {
   const entry = PLANNER_GUIDES[slug];
@@ -140,7 +139,7 @@ export function getAntigravityPlannerGuide(
 
 export function getAntigravityExecutorGuide(
   slug: AntigravityOrchestratorExecutorModel,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   liveModels?: ReadonlyArray<ServerProviderModel>,
 ): AntigravityOrchestratorModelGuide {
   const entry = EXECUTOR_GUIDES[slug];
@@ -389,14 +388,14 @@ export function formatAntigravityOrchestratorShortPair(
 
 export function formatAntigravityOrchestratorTriggerLabel(
   pair: Pick<AntigravityOrchestratorSettings, "plannerModel" | "executorModel">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return `${resolve(msg("Orchestrator"))} · ${formatAntigravityOrchestratorShortPair(pair)}`;
 }
 
 export function formatAntigravityOrchestratorEffortSummary(
   pair: Pick<AntigravityOrchestratorSettings, "plannerEffort" | "executorEffort">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const planner = antigravityThinkingLevelLabel(pair.plannerEffort, resolve);
   const executor = antigravityThinkingLevelLabel(pair.executorEffort, resolve);

@@ -255,7 +255,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             id={props.listId}
             aria-label={
               mentionItemCount > 0
-                ? gt("Mention suggestions")
+                ? gt`Mention suggestions`
                 : props.triggerKind
                   ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind])
                   : undefined

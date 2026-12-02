@@ -1,7 +1,7 @@
 // Fork: Swarm Bot's signature moment. Every approval and question gathers into one stack of
 // cells; a tap lets them out as rows, each a way into the thread that asked.
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeOutUp, LinearTransition } from "react-native-reanimated";
@@ -60,10 +60,7 @@ export function WaitingForYou(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        accessibilityLabel={gt(
-          "{count, plural, one {{count} request waiting for you} other {{count} requests waiting for you}}",
-          { count },
-        )}
+        accessibilityLabel={gt`${plural({ count }, { one: part`${{ count }} request waiting for you`, other: part`${{ count }} requests waiting for you` })}`}
         onPress={toggle}
         style={({ pressed }) => ({
           flexDirection: "row",
@@ -96,7 +93,7 @@ export function WaitingForYou(props: {
           style={{ color: palette.ink }}
           numberOfLines={1}
         >
-          {gt("Waiting for you")}
+          {gt`Waiting for you`}
         </Text>
         <Animated.View key={count} entering={COUNT_ENTERING}>
           <Text
@@ -134,13 +131,13 @@ function WaitingRow(props: { readonly request: WaitingRequest; readonly onOpen: 
   const { bot, item } = props.request;
   const asks =
     item.kind === "permission_approval"
-      ? gt("@{handle} wants your approval", { handle: bot.handle })
-      : gt("@{handle} has a question", { handle: bot.handle });
+      ? gt`@${{ handle: bot.handle }} wants your approval`
+      : gt`@${{ handle: bot.handle }} has a question`;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${asks}: ${item.title}`}
-      accessibilityHint={gt("Opens the thread that asked")}
+      accessibilityHint={gt`Opens the thread that asked`}
       onPress={props.onOpen}
       style={({ pressed }) => ({
         flexDirection: "row",

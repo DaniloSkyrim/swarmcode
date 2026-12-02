@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { BotId, EnvironmentId } from "@t3tools/contracts";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, useMessages } from "gt-react";
+import { msg, useMessages, plural, part } from "gt-react";
 import { HexagonIcon, PlusIcon } from "lucide-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -55,9 +55,7 @@ export function buildCommandPaletteBotItems(
       description:
         summary.active > 0
           ? resolve(
-              msg("{count, plural, one {{count} active bot} other {{count} active bots}}", {
-                count: summary.active,
-              }),
+              msg`${plural({ count: summary.active }, { one: part`${{ count: summary.active }} active bot`, other: part`${{ count: summary.active }} active bots` })}`,
             )
           : resolve(msg("Manage bots, approvals, and archived slots")),
       icon: <HexagonIcon className={ITEM_ICON_CLASS} />,

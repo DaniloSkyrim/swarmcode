@@ -33,9 +33,9 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
-  bots: msg("Swarm Bot", {
-    $context: "navigation tab, product name of the bots app; keep untranslated",
-  }),
+  bots: msg({
+    context: "navigation tab, product name of the bots app; keep untranslated",
+  })`Swarm Bot`,
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {

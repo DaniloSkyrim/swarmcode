@@ -6,11 +6,11 @@ import { cn } from "~/lib/utils";
 import type { BeeColors, BeeCue } from "./swarmBoard.logic";
 
 const STATE_LABELS = {
-  working: msg("Working", { $context: "swarm member state" }),
-  waiting: msg("Waiting", { $context: "swarm member state" }),
-  "needs-input": msg("Needs input", { $context: "swarm member state" }),
-  stopped: msg("Stopped", { $context: "swarm member state" }),
-  killed: msg("Retired", { $context: "swarm member state" }),
+  working: msg({ context: "swarm member state" })`Working`,
+  waiting: msg({ context: "swarm member state" })`Waiting`,
+  "needs-input": msg({ context: "swarm member state" })`Needs input`,
+  stopped: msg({ context: "swarm member state" })`Stopped`,
+  killed: msg({ context: "swarm member state" })`Retired`,
 } as const;
 
 // The thread list's colours for the same states, so a member reads like a thread does.

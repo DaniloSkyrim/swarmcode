@@ -2,7 +2,7 @@
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, Var, plural, part } from "gt-react-native";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -28,8 +28,8 @@ export function ThreadSwarmBar(props: {
   const passedMilestones = milestones.filter((milestone) => milestone.status === "passed").length;
   const rounds = swarm.plan?.rounds ?? [];
   const kindLabel =
-    swarm.kind === "boost" ? gt("Boost") : swarm.kind === "teamwork" ? gt("Teamwork") : null;
-  const title = swarm.title.trim() === "" ? gt("Swarm board") : swarm.title;
+    swarm.kind === "boost" ? gt`Boost` : swarm.kind === "teamwork" ? gt`Teamwork` : null;
+  const title = swarm.title.trim() === "" ? gt`Swarm board` : swarm.title;
 
   return (
     <View
@@ -37,7 +37,7 @@ export function ThreadSwarmBar(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Open swarm board {title}", { title })}
+        accessibilityLabel={gt`Open swarm board ${{ title }}`}
         onPress={() => {
           Keyboard.dismiss();
           void Haptics.selectionAsync();
@@ -64,9 +64,7 @@ export function ThreadSwarmBar(props: {
           )}
         >
           {needsInput > 0 ? (
-            gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-              count: needsInput,
-            })
+            gt`${plural({ count: needsInput }, { one: part`${{ count: needsInput }} needs input`, other: part`${{ count: needsInput }} need input` })}`
           ) : swarm.doneAt !== null ? (
             <T>Done</T>
           ) : milestones.length > 0 ? (
@@ -78,9 +76,7 @@ export function ThreadSwarmBar(props: {
               <Var>{working}</Var> working
             </T>
           ) : (
-            gt("{count, plural, one {{count} member} other {{count} members}}", {
-              count: live.length,
-            })
+            gt`${plural({ count: live.length }, { one: part`${{ count: live.length }} member`, other: part`${{ count: live.length }} members` })}`
           )}
         </Text>
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-muted" />

@@ -979,7 +979,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       : status === "swarming"
         ? {
-            label: gt("Swarming", { $context: "thread status" }),
+            label: gt({ context: "thread status" })`Swarming`,
             icon: "swarming" as const,
             className: "text-violet-700 dark:text-violet-300",
           }

@@ -6,7 +6,7 @@ import type {
   BotSummary,
   ProjectId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
   Blocks,
   BookOpen,
@@ -78,9 +78,9 @@ const APP_STATUS_LABELS: Record<BotConnectedAppStatusContract, string> = {
   needs_config: msg("Needs setup"),
 };
 
-const APP_SCOPE_LABELS: Record<BotConnectedAppScopeContract, string> = {
-  read: msg("Read-only", { $context: "connected app scope" }),
-  write: msg("Read and write", { $context: "connected app scope" }),
+const APP_SCOPE_LABELS: Record<BotConnectedAppScopeContract, string | Msg> = {
+  read: msg({ context: "connected app scope" })`Read-only`,
+  write: msg({ context: "connected app scope" })`Read and write`,
 };
 
 function ConnectedAppIcon({ icon }: { readonly icon: string | null | undefined }) {
@@ -179,7 +179,7 @@ export function BotConnectedAppSetupActions({
     onError: (error) => {
       toastManager.add({
         type: "error",
-        title: gt("Could not copy setup snippet"),
+        title: gt`Could not copy setup snippet`,
         description: error.message,
       });
     },
@@ -196,7 +196,7 @@ export function BotConnectedAppSetupActions({
         variant="outline"
       >
         {isCopied ? <Check /> : <Copy />}
-        {isCopied ? gt("Copied") : gt("Copy setup snippet")}
+        {isCopied ? gt`Copied` : gt`Copy setup snippet`}
       </Button>
       <Button
         disabled={!onOpenIntegrationsSettings}
@@ -338,7 +338,7 @@ export function BotConnectedAppQuickConnectForm({
             font="mono"
             id={`connected-app-key-${app.id}`}
             onChange={(event) => setApiKey(event.target.value)}
-            placeholder={gt("Paste a new key or token")}
+            placeholder={gt`Paste a new key or token`}
             size="sm"
             spellCheck={false}
             type="password"
@@ -363,7 +363,7 @@ export function BotConnectedAppQuickConnectForm({
             size="xs"
             type="submit"
           >
-            {pendingAction === "save" ? gt("Saving…") : gt("Save connection")}
+            {pendingAction === "save" ? gt`Saving…` : gt`Save connection`}
           </Button>
           {connected ? (
             <Button
@@ -373,7 +373,7 @@ export function BotConnectedAppQuickConnectForm({
               type="button"
               variant="outline"
             >
-              {pendingAction === "disconnect" ? gt("Disconnecting…") : gt("Disconnect")}
+              {pendingAction === "disconnect" ? gt`Disconnecting…` : gt`Disconnect`}
             </Button>
           ) : null}
         </div>
@@ -441,7 +441,7 @@ function ConnectedAppCard({
           <p className="mt-1 text-xs text-muted-foreground">{app.description}</p>
         </div>
         <Switch
-          aria-label={gt("Grant {name} to this bot", { name: app.name })}
+          aria-label={gt`Grant ${{ name: app.name }} to this bot`}
           checked={granted}
           disabled={!onSetConnectedAppGranted}
           onCheckedChange={(checked) => void onSetConnectedAppGranted?.(app.id, Boolean(checked))}
@@ -600,7 +600,7 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
   const runtimeModeLabel =
     props.bot.defaultRuntimeMode !== null
       ? messages(BOT_RUNTIME_MODE_LABELS[props.bot.defaultRuntimeMode])
-      : gt("Workspace default");
+      : gt`Workspace default`;
 
   const renderAppGroup = (heading: string, apps: readonly BotConnectedAppItem[]) => {
     if (apps.length === 0) return null;
@@ -640,10 +640,8 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
           </p>
           <p className="mt-1 text-sm font-medium text-foreground">
             {props.bot.assignedProjectIds.length === 0
-              ? gt("All projects")
-              : gt("{count, plural, one {{count} project} other {{count} projects}}", {
-                  count: props.bot.assignedProjectIds.length,
-                })}
+              ? gt`All projects`
+              : gt`${plural({ count: props.bot.assignedProjectIds.length }, { one: part`${{ count: props.bot.assignedProjectIds.length }} project`, other: part`${{ count: props.bot.assignedProjectIds.length }} projects` })}`}
           </p>
         </div>
         <div className="rounded-lg border border-border bg-card px-3 py-2.5">
@@ -660,11 +658,11 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
           </p>
           <div className="mt-1 flex items-center gap-1.5">
             <span className="text-sm font-medium text-foreground">
-              {gt("{count} granted", { count: grantedApps.length })}
+              {gt`${{ count: grantedApps.length }} granted`}
             </span>
             {grantedNeedsSetupCount > 0 ? (
               <Badge size="sm" variant="warning">
-                {gt("{count} need setup", { count: grantedNeedsSetupCount })}
+                {gt`${{ count: grantedNeedsSetupCount }} need setup`}
               </Badge>
             ) : null}
           </div>
@@ -684,7 +682,7 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
           </div>
           <Badge size="sm" variant="outline">
             {props.bot.assignedProjectIds.length === 0
-              ? gt("All")
+              ? gt`All`
               : props.bot.assignedProjectIds.length}
           </Badge>
         </div>
@@ -709,7 +707,7 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
                   key={project.id}
                 >
                   <Checkbox
-                    aria-label={gt("Assign {title}", { title: project.title })}
+                    aria-label={gt`Assign ${{ title: project.title }}`}
                     checked={assigned}
                     onCheckedChange={(checked) =>
                       void props.onToggleProject?.(project.id, Boolean(checked))
@@ -788,12 +786,12 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
               </h3>
               {grantedReadyCount > 0 ? (
                 <Badge size="sm" variant="success">
-                  {gt("{count} active", { count: grantedReadyCount })}
+                  {gt`${{ count: grantedReadyCount }} active`}
                 </Badge>
               ) : null}
               {grantedNeedsSetupCount > 0 ? (
                 <Badge size="sm" variant="warning">
-                  {gt("{count} need setup", { count: grantedNeedsSetupCount })}
+                  {gt`${{ count: grantedNeedsSetupCount }} need setup`}
                 </Badge>
               ) : null}
             </div>
@@ -836,9 +834,9 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
           </div>
         ) : (
           <div className="space-y-4">
-            {renderAppGroup(gt("Granted to this bot"), grantedApps)}
-            {renderAppGroup(gt("Ready to grant"), readyToGrantApps)}
-            {renderAppGroup(gt("Needs host setup"), needsSetupApps)}
+            {renderAppGroup(gt`Granted to this bot`, grantedApps)}
+            {renderAppGroup(gt`Ready to grant`, readyToGrantApps)}
+            {renderAppGroup(gt`Needs host setup`, needsSetupApps)}
           </div>
         )}
       </section>
@@ -886,7 +884,7 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
                   >
                     {skill}
                     <Button
-                      aria-label={gt("Remove skill {name}", { name: skill })}
+                      aria-label={gt`Remove skill ${{ name: skill }}`}
                       disabled={!props.onRemoveSkill}
                       onClick={() => void props.onRemoveSkill?.(skill)}
                       size="icon-micro"
@@ -900,9 +898,9 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
             </div>
             <form className="flex gap-2" onSubmit={addSkill}>
               <Input
-                aria-label={gt("Skill name")}
+                aria-label={gt`Skill name`}
                 onChange={(event) => setSkillName(event.target.value)}
-                placeholder={gt("code-review")}
+                placeholder={gt`code-review`}
                 value={skillName}
               />
               <Button

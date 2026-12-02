@@ -71,7 +71,7 @@ export function SwarmBotFileRouteScreen({ route }: StaticScreenProps<SwarmBotFil
         />
         <ScreenContent backgroundColor={palette.ground}>
           <Text className="px-6 py-10 text-center text-sm" style={{ color: palette.inkMuted }}>
-            {stored.error ?? playbooks.error ?? gt("Loading…")}
+            {stored.error ?? playbooks.error ?? gt`Loading…`}
           </Text>
         </ScreenContent>
       </View>
@@ -137,8 +137,8 @@ function FileEditor(props: {
   const problem =
     isNew && slug === ""
       ? props.kind === "memory"
-        ? gt("Name the note.")
-        : gt("Name the playbook.")
+        ? gt`Name the note.`
+        : gt`Name the playbook.`
       : null;
 
   const done = (saved: unknown) => {
@@ -162,7 +162,7 @@ function FileEditor(props: {
               expectedSha256: stored?.sha256 ?? null,
             },
           }),
-          gt("Could not save the playbook"),
+          gt`Could not save the playbook`,
         ),
       );
       return;
@@ -175,7 +175,7 @@ function FileEditor(props: {
               environmentId: props.environmentId,
               input: { id: props.botId, rolePrompt: content },
             }),
-            gt("Could not save the note"),
+            gt`Could not save the note`,
           )
         : await settleSwarmBotCommand(
             writeMemoryFile({
@@ -187,7 +187,7 @@ function FileEditor(props: {
                 expectedSha256: stored?.sha256 ?? null,
               },
             }),
-            gt("Could not save the note"),
+            gt`Could not save the note`,
           ),
     );
   };
@@ -200,15 +200,15 @@ function FileEditor(props: {
           environmentId: props.environmentId,
           input: { id: props.botId, rolePrompt: bot.rolePrompt },
         }),
-        gt("Could not restore the role"),
+        gt`Could not restore the role`,
       ),
     );
   };
 
   const title = isNew
     ? props.kind === "memory"
-      ? gt("New memory note")
-      : gt("New playbook")
+      ? gt`New memory note`
+      : gt`New playbook`
     : props.kind === "playbook"
       ? (playbook?.title ?? "")
       : (stored?.relativePath ?? "");
@@ -239,20 +239,18 @@ function FileEditor(props: {
         >
           {isIdentity ? (
             <Text className="text-sm" style={{ color: palette.inkMuted }}>
-              {gt("This is the bot's role. It reads it before every turn.")}
+              {gt`This is the bot's role. It reads it before every turn.`}
             </Text>
           ) : null}
           {isIdentity && memory.data?.identityDrift ? (
             <View style={{ gap: 10 }}>
               <Text className="text-sm" style={{ color: palette.honeyInk }}>
-                {gt(
-                  "This file was changed outside Swarmcode. Save to make this text the bot's role, or restore the role it had.",
-                )}
+                {gt`This file was changed outside Swarmcode. Save to make this text the bot's role, or restore the role it had.`}
               </Text>
               {canUpdateBot ? (
                 <SwarmBotButton
                   tone="quiet"
-                  label={gt("Restore the role")}
+                  label={gt`Restore the role`}
                   disabled={saving}
                   onPress={() => void restoreRole()}
                 />
@@ -264,25 +262,25 @@ function FileEditor(props: {
               value={name}
               onChangeText={setName}
               placeholder={
-                props.kind === "memory" ? gt("Release process") : gt("Weekly dependency check")
+                props.kind === "memory" ? gt`Release process` : gt`Weekly dependency check`
               }
               maxLength={160}
-              accessibilityLabel={props.kind === "memory" ? gt("Note name") : gt("Playbook name")}
+              accessibilityLabel={props.kind === "memory" ? gt`Note name` : gt`Playbook name`}
             />
           ) : null}
           {props.kind === "playbook" ? (
             <TextInput
               value={description}
               onChangeText={setDescription}
-              placeholder={gt("When to run it, in one line")}
-              accessibilityLabel={gt("Description")}
+              placeholder={gt`When to run it, in one line`}
+              accessibilityLabel={gt`Description`}
             />
           ) : null}
           {isNew && slug !== "" ? (
             <Text className="text-xs" style={{ color: palette.inkMuted }}>
               {props.kind === "memory"
-                ? gt("Saved as topics/{slug}.md", { slug })
-                : gt("Saved as playbooks/{slug}.md", { slug })}
+                ? gt`Saved as topics/${{ slug }}.md`
+                : gt`Saved as playbooks/${{ slug }}.md`}
             </Text>
           ) : null}
           <TextInput
@@ -294,10 +292,10 @@ function FileEditor(props: {
             style={{ minHeight: 320 }}
             placeholder={
               props.kind === "memory"
-                ? gt("What the bot should remember.")
-                : gt("The steps the bot follows when it runs this playbook.")
+                ? gt`What the bot should remember.`
+                : gt`The steps the bot follows when it runs this playbook.`
             }
-            accessibilityLabel={gt("Content")}
+            accessibilityLabel={gt`Content`}
           />
           {problem !== null && name.length > 0 ? (
             <Text className="text-sm" style={{ color: palette.nectar }}>
@@ -306,7 +304,7 @@ function FileEditor(props: {
           ) : null}
           {canSave ? (
             <SwarmBotButton
-              label={gt("Save")}
+              label={gt`Save`}
               disabled={problem !== null}
               loading={saving}
               onPress={() => void save()}

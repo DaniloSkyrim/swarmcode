@@ -6,7 +6,7 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   Archive,
   ArrowRightLeft,
@@ -31,13 +31,13 @@ import { BOT_RUNTIME_MODE_LABELS } from "./botRuntimeModes";
 import { BotStatusDot, botActivityLabel } from "./BotStatusDot";
 import type { BotShowMeRecordingState } from "./BotWorkspaceRightPanel";
 
-export const BOT_BEE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string>> = {
-  worker: msg("Worker", { $context: "bot bee archetype" }),
-  scout: msg("Scout", { $context: "bot bee archetype" }),
-  queen: msg("Queen", { $context: "bot bee archetype" }),
-  guard: msg("Guard", { $context: "bot bee archetype" }),
-  alchemist: msg("Alchemist", { $context: "bot bee archetype" }),
-  pollinator: msg("Pollinator", { $context: "bot bee archetype" }),
+export const BOT_BEE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string | Msg>> = {
+  worker: msg({ context: "bot bee archetype" })`Worker`,
+  scout: msg({ context: "bot bee archetype" })`Scout`,
+  queen: msg({ context: "bot bee archetype" })`Queen`,
+  guard: msg({ context: "bot bee archetype" })`Guard`,
+  alchemist: msg({ context: "bot bee archetype" })`Alchemist`,
+  pollinator: msg({ context: "bot bee archetype" })`Pollinator`,
 };
 
 export function botActivityBadgeVariant(activity: BotSummary["activity"]) {
@@ -111,7 +111,7 @@ export function BotWorkspaceHeaderLeading({
         </Badge>
         {bot.identityDrift ? (
           <Button
-            aria-label={gt("Review changed IDENTITY.md file")}
+            aria-label={gt`Review changed IDENTITY.md file`}
             onClick={onOpenIdentityDrift}
             size="xs"
             variant="outline"
@@ -173,11 +173,11 @@ export function BotWorkspaceHeaderActions({
 }: BotWorkspaceHeaderActionsProps) {
   const gt = useGT();
   const messages = useMessages();
-  const modelLabel = compactModelLabel(effectiveModelSelection) ?? gt("Default model");
+  const modelLabel = compactModelLabel(effectiveModelSelection) ?? gt`Default model`;
   const runtimeLabel =
     effectiveRuntimeMode !== null
       ? messages(BOT_RUNTIME_MODE_LABELS[effectiveRuntimeMode])
-      : gt("Workspace default");
+      : gt`Workspace default`;
 
   return (
     <>
@@ -190,10 +190,7 @@ export function BotWorkspaceHeaderActions({
 
       <span className="hidden items-center lg:inline-flex">
         <Button
-          aria-label={gt("Model and runtime settings: {model}, {runtime}", {
-            model: modelLabel,
-            runtime: runtimeLabel,
-          })}
+          aria-label={gt`Model and runtime settings: ${{ model: modelLabel }}, ${{ runtime: runtimeLabel }}`}
           onClick={onOpenAccessTab}
           size="xs"
           variant="ghost"
@@ -317,7 +314,7 @@ export function BotWorkspaceHeaderActions({
       <Menu>
         <MenuTrigger
           render={
-            <Button aria-label={gt("Bot actions")} size="icon-xs" variant="ghost">
+            <Button aria-label={gt`Bot actions`} size="icon-xs" variant="ghost">
               <MoreHorizontal aria-hidden />
             </Button>
           }

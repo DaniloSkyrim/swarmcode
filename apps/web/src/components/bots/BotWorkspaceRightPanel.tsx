@@ -15,7 +15,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { Blocks, BookOpen, Brain, CircleAlert, Clock3, Globe2, MessagesSquare } from "lucide-react";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
@@ -182,15 +182,15 @@ export interface BotWorkspaceRightPanelProps {
 }
 
 const WORKSPACE_TABS = [
-  { id: "threads", label: msg("Threads", { $context: "bot manage tab" }), icon: MessagesSquare },
-  { id: "memory", label: msg("Memory", { $context: "bot manage tab" }), icon: Brain },
-  { id: "browser", label: msg("Browser", { $context: "bot manage tab" }), icon: Globe2 },
-  { id: "playbooks", label: msg("Playbooks", { $context: "bot manage tab" }), icon: BookOpen },
-  { id: "schedules", label: msg("Schedules", { $context: "bot manage tab" }), icon: Clock3 },
-  { id: "ecosystem", label: msg("Apps", { $context: "bot manage tab" }), icon: Blocks },
+  { id: "threads", label: msg({ context: "bot manage tab" })`Threads`, icon: MessagesSquare },
+  { id: "memory", label: msg({ context: "bot manage tab" })`Memory`, icon: Brain },
+  { id: "browser", label: msg({ context: "bot manage tab" })`Browser`, icon: Globe2 },
+  { id: "playbooks", label: msg({ context: "bot manage tab" })`Playbooks`, icon: BookOpen },
+  { id: "schedules", label: msg({ context: "bot manage tab" })`Schedules`, icon: Clock3 },
+  { id: "ecosystem", label: msg({ context: "bot manage tab" })`Apps`, icon: Blocks },
 ] as const satisfies readonly {
   readonly id: BotWorkspaceTabId;
-  readonly label: string;
+  readonly label: string | Msg;
   readonly icon: unknown;
 }[];
 
@@ -267,7 +267,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
 
   return (
     <section
-      aria-label={gt("Manage {name}", { name: props.bot.name })}
+      aria-label={gt`Manage ${{ name: props.bot.name }}`}
       className={cn("flex h-full min-h-0 flex-col bg-background", props.className)}
     >
       <header className="flex shrink-0 items-center gap-3.5 border-b border-border bg-card/40 px-4 py-3.5 pe-12 sm:px-5 sm:pe-12">
@@ -300,10 +300,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
           ) : null}
           {provenance !== undefined && provenance !== null && provenance.kind !== "user" ? (
             <p className="truncate text-xs text-muted-foreground">
-              {gt("Created by {source}", {
-                source:
-                  provenance.kind === "bot" ? `@${provenance.handle}` : provenance.threadTitle,
-              })}
+              {gt`Created by ${{ source: provenance.kind === "bot" ? `@${provenance.handle}` : provenance.threadTitle }}`}
             </p>
           ) : null}
         </div>
@@ -311,7 +308,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
 
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
         <div
-          aria-label={gt("Sections")}
+          aria-label={gt`Sections`}
           aria-orientation="vertical"
           className="flex shrink-0 flex-wrap gap-1 border-b border-border p-2 sm:w-40 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-e sm:p-3"
           role="tablist"
@@ -350,7 +347,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 ) : null}
                 {showDriftWarning ? (
                   <CircleAlert
-                    aria-label={gt("IDENTITY.md drifted")}
+                    aria-label={gt`IDENTITY.md drifted`}
                     className="size-3.5 shrink-0 text-warning"
                   />
                 ) : null}

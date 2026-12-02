@@ -1,5 +1,5 @@
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   AlertTriangleIcon,
   ArchiveIcon,
@@ -122,7 +122,7 @@ export function BotHiveCard({
             {archetypeLabel}
           </Badge>
           <Badge size="sm" variant="secondary">
-            {modelLabel ?? gt("Default model")}
+            {modelLabel ?? gt`Default model`}
           </Badge>
           {runtimeModeLabel !== null ? (
             <Badge size="sm" variant="outline">
@@ -132,9 +132,7 @@ export function BotHiveCard({
           {bot.connectedAppIds.length > 0 ? (
             <Badge size="sm" variant="outline">
               <PlugIcon aria-hidden />
-              {gt("{count, plural, one {{count} app} other {{count} apps}}", {
-                count: bot.connectedAppIds.length,
-              })}
+              {gt`${plural({ count: bot.connectedAppIds.length }, { one: part`${{ count: bot.connectedAppIds.length }} app`, other: part`${{ count: bot.connectedAppIds.length }} apps` })}`}
             </Badge>
           ) : null}
           {machineLabel !== null ? (
@@ -204,7 +202,7 @@ export function BotHiveCard({
                 size="icon-xs"
                 variant="ghost-muted"
                 disabled={busy}
-                aria-label={gt("Archive {name}", { name: bot.name })}
+                aria-label={gt`Archive ${{ name: bot.name }}`}
                 data-testid="bot-hive-archive-button"
                 onClick={() => onArchive(bot)}
               >

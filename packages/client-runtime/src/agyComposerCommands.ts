@@ -11,8 +11,7 @@ import {
   type AgyCommandInfo,
   type ProviderInteractionMode,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 /** Slash commands upstream T3 already implements in the composer. */
 const UPSTREAM_SLASH_COMMANDS = ["model", "side", "btw", "clear", "compact", "usage-limits"];
@@ -91,7 +90,7 @@ export function agyMenuCommands(input: {
   readonly textBeforeTrigger: string;
   readonly nativeNames: ReadonlySet<string>;
   readonly uiAvailable: ReadonlySet<string>;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): AgyMenuCommand[] {
   const resolve = input.resolve ?? mFallback;
   const atStart = input.textBeforeTrigger.trim() === "";

@@ -7,7 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { ArchiveIcon, HexagonIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -130,7 +130,7 @@ function ConnectedBotHiveCard({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: nextArchived ? gt("Could not archive bot") : gt("Could not restore bot"),
+        title: nextArchived ? gt`Could not archive bot` : gt`Could not restore bot`,
         description: error instanceof Error ? error.message : String(error),
       });
       return;
@@ -139,8 +139,8 @@ function ConnectedBotHiveCard({
       toastManager.add({
         type: "success",
         title: nextArchived
-          ? gt("Archived {name}", { name: bot.name })
-          : gt("Restored {name}", { name: bot.name }),
+          ? gt`Archived ${{ name: bot.name }}`
+          : gt`Restored ${{ name: bot.name }}`,
       });
     }
   };
@@ -180,7 +180,7 @@ function DeleteArchivedBotDialog({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not delete bot"),
+        title: gt`Could not delete bot`,
         description: error instanceof Error ? error.message : String(error),
       });
       return;
@@ -188,7 +188,7 @@ function DeleteArchivedBotDialog({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Deleted {name}", { name: bot.name }),
+        title: gt`Deleted ${{ name: bot.name }}`,
       });
       onClose();
     }
@@ -475,7 +475,7 @@ export function BotHiveHubView() {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not hatch bot"),
+        title: gt`Could not hatch bot`,
         description: error instanceof Error ? error.message : String(error),
       });
       return;
@@ -488,7 +488,7 @@ export function BotHiveHubView() {
     }
   };
 
-  const mainArea = workspaceAreaProps("main", 1, gt("Bots Hive"));
+  const mainArea = workspaceAreaProps("main", 1, gt`Bots Hive`);
 
   return (
     <SidebarInset {...mainArea} className="flex min-h-0 flex-1 flex-col">
@@ -501,18 +501,16 @@ export function BotHiveHubView() {
           {summary.active > 0 ? (
             <div className="hidden items-center gap-1.5 sm:flex">
               <Badge size="sm" variant="secondary">
-                {gt("{count, plural, one {{count} active} other {{count} active}}", {
-                  count: summary.active,
-                })}
+                {gt`${plural({ count: summary.active }, { one: part`${{ count: summary.active }} active`, other: part`${{ count: summary.active }} active` })}`}
               </Badge>
               {summary.working > 0 ? (
                 <Badge size="sm" variant="info">
-                  {gt("{count} working", { count: summary.working })}
+                  {gt`${{ count: summary.working }} working`}
                 </Badge>
               ) : null}
               {summary.waiting > 0 ? (
                 <Badge size="sm" variant="warning">
-                  {gt("{count} waiting", { count: summary.waiting })}
+                  {gt`${{ count: summary.waiting }} waiting`}
                 </Badge>
               ) : null}
             </div>
@@ -572,8 +570,8 @@ export function BotHiveHubView() {
                       type="search"
                       size="compact"
                       value={query}
-                      aria-label={gt("Search bots")}
-                      placeholder={gt("Search bots by name, handle, or role...")}
+                      aria-label={gt`Search bots`}
+                      placeholder={gt`Search bots by name, handle, or role...`}
                       onValueChange={setQuery}
                     />
                   </InputGroup>
@@ -604,7 +602,7 @@ export function BotHiveHubView() {
                   ) : null}
                   <ToggleGroup
                     variant="segmented"
-                    aria-label={gt("Filter bots by status")}
+                    aria-label={gt`Filter bots by status`}
                     value={[viewTab]}
                     onValueChange={(values) => {
                       const next = values[0];

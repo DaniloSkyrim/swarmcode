@@ -163,7 +163,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     iconTintClassName: "accent-adaptive-sky-600-400",
   },
   swarming: {
-    label: msg("Swarming", { $context: "thread status" }),
+    label: msg({ context: "thread status" })`Swarming`,
     icon: "point.3.connected.trianglepath.dotted",
     className: "text-adaptive-violet-600-400",
     iconTintClassName: "accent-adaptive-violet-600-400",

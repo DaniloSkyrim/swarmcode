@@ -11,7 +11,7 @@ import {
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, plural, part, type Msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
@@ -53,84 +53,77 @@ export function botStatusLine(
   >,
   resolve: MessageResolver = m,
 ): string {
-  if (bot.archivedAt !== null) return resolve(msg("Archived", { $context: "bot state" }));
+  if (bot.archivedAt !== null) return resolve(msg({ context: "bot state" })`Archived`);
   switch (bot.activity) {
     case "needs_approval":
       return resolve(
-        msg(
-          "{count, plural, =1 {Needs your approval} other {Needs your approval on {count} requests}}",
-          { count: Math.max(1, bot.pendingApprovalsCount) },
-        ),
+        msg`${plural({ count: Math.max(1, bot.pendingApprovalsCount) }, { "=1": "Needs your approval", other: part`Needs your approval on ${{ count: Math.max(1, bot.pendingApprovalsCount) }} requests` })}`,
       );
     case "needs_input":
       return resolve(
-        msg("{count, plural, =1 {Has a question for you} other {Has {count} questions for you}}", {
-          count: Math.max(1, bot.pendingQuestionsCount),
-        }),
+        msg`${plural({ count: Math.max(1, bot.pendingQuestionsCount) }, { "=1": "Has a question for you", other: part`Has ${{ count: Math.max(1, bot.pendingQuestionsCount) }} questions for you` })}`,
       );
     case "working":
       return bot.activeThreadsCount > 1
-        ? resolve(msg("Working in {count} threads", { count: bot.activeThreadsCount }))
-        : resolve(msg("Working", { $context: "bot state" }));
+        ? resolve(msg`Working in ${{ count: bot.activeThreadsCount }} threads`)
+        : resolve(msg({ context: "bot state" })`Working`);
     case "error":
-      return resolve(msg("Stopped on an error", { $context: "bot state" }));
+      return resolve(msg({ context: "bot state" })`Stopped on an error`);
     case "idle":
       return bot.unreadCount > 0
         ? resolve(
-            msg("{count, plural, one {{count} update} other {{count} updates}}", {
-              count: bot.unreadCount,
-            }),
+            msg`${plural({ count: bot.unreadCount }, { one: part`${{ count: bot.unreadCount }} update`, other: part`${{ count: bot.unreadCount }} updates` })}`,
           )
-        : resolve(msg("Resting", { $context: "bot state, nothing to do" }));
+        : resolve(msg({ context: "bot state, nothing to do" })`Resting`);
   }
 }
 
-export const BOT_BEE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string>> = {
-  worker: msg("Worker", { $context: "bot bee archetype" }),
-  scout: msg("Scout", { $context: "bot bee archetype" }),
-  queen: msg("Queen", { $context: "bot bee archetype" }),
-  guard: msg("Guard", { $context: "bot bee archetype" }),
-  alchemist: msg("Alchemist", { $context: "bot bee archetype" }),
-  pollinator: msg("Pollinator", { $context: "bot bee archetype" }),
+export const BOT_BEE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string | Msg>> = {
+  worker: msg({ context: "bot bee archetype" })`Worker`,
+  scout: msg({ context: "bot bee archetype" })`Scout`,
+  queen: msg({ context: "bot bee archetype" })`Queen`,
+  guard: msg({ context: "bot bee archetype" })`Guard`,
+  alchemist: msg({ context: "bot bee archetype" })`Alchemist`,
+  pollinator: msg({ context: "bot bee archetype" })`Pollinator`,
 };
 
-export const BOT_BEE_ARCHETYPE_ROLES: Readonly<Record<BotBeeArchetype, string>> = {
-  worker: msg("Builder and repo engineer", { $context: "bot bee archetype role" }),
-  scout: msg("QA explorer and researcher", { $context: "bot bee archetype role" }),
-  queen: msg("Planner and coordinator", { $context: "bot bee archetype role" }),
-  guard: msg("Reviewer and gatekeeper", { $context: "bot bee archetype role" }),
-  alchemist: msg("Designer and experimenter", { $context: "bot bee archetype role" }),
-  pollinator: msg("Inbox and release courier", { $context: "bot bee archetype role" }),
+export const BOT_BEE_ARCHETYPE_ROLES: Readonly<Record<BotBeeArchetype, string | Msg>> = {
+  worker: msg({ context: "bot bee archetype role" })`Builder and repo engineer`,
+  scout: msg({ context: "bot bee archetype role" })`QA explorer and researcher`,
+  queen: msg({ context: "bot bee archetype role" })`Planner and coordinator`,
+  guard: msg({ context: "bot bee archetype role" })`Reviewer and gatekeeper`,
+  alchemist: msg({ context: "bot bee archetype role" })`Designer and experimenter`,
+  pollinator: msg({ context: "bot bee archetype role" })`Inbox and release courier`,
 };
 
-export const BOT_BEE_WING_TINT_LABELS: Readonly<Record<BotBeeWingTint, string>> = {
-  ice: msg("Ice", { $context: "bot bee wing tint" }),
-  honey: msg("Honey", { $context: "bot bee wing tint" }),
-  violet: msg("Violet", { $context: "bot bee wing tint" }),
-  mint: msg("Mint", { $context: "bot bee wing tint" }),
-  rose: msg("Rose", { $context: "bot bee wing tint" }),
+export const BOT_BEE_WING_TINT_LABELS: Readonly<Record<BotBeeWingTint, string | Msg>> = {
+  ice: msg({ context: "bot bee wing tint" })`Ice`,
+  honey: msg({ context: "bot bee wing tint" })`Honey`,
+  violet: msg({ context: "bot bee wing tint" })`Violet`,
+  mint: msg({ context: "bot bee wing tint" })`Mint`,
+  rose: msg({ context: "bot bee wing tint" })`Rose`,
 };
 
 export const BOT_CONNECTED_APP_STATUS_LABELS: Readonly<
-  Record<BotConnectedAppStatusContract, string>
+  Record<BotConnectedAppStatusContract, string | Msg>
 > = {
-  connected: msg("Connected", { $context: "connected app status" }),
-  available: msg("Available", { $context: "connected app status" }),
-  needs_config: msg("Needs setup", { $context: "connected app status" }),
+  connected: msg({ context: "connected app status" })`Connected`,
+  available: msg({ context: "connected app status" })`Available`,
+  needs_config: msg({ context: "connected app status" })`Needs setup`,
 };
 
 export const BOT_CONNECTED_APP_SCOPE_LABELS: Readonly<
-  Record<BotConnectedAppScopeContract, string>
+  Record<BotConnectedAppScopeContract, string | Msg>
 > = {
-  read: msg("Read-only", { $context: "connected app scope" }),
-  write: msg("Read and write", { $context: "connected app scope" }),
+  read: msg({ context: "connected app scope" })`Read-only`,
+  write: msg({ context: "connected app scope" })`Read and write`,
 };
 
 export function formatBotRuntimeMode(
   mode: RuntimeMode | null | undefined,
   resolve: MessageResolver = m,
 ): string {
-  if (mode == null) return resolve(msg("Workspace default", { $context: "bot runtime mode" }));
+  if (mode == null) return resolve(msg({ context: "bot runtime mode" })`Workspace default`);
   const choice = RUNTIME_MODE_CHOICES.find((entry) => entry.mode === mode);
   return choice ? resolve(choice.label) : mode;
 }
@@ -182,8 +175,8 @@ export function resolveBotModelSummary(
     return {
       label: formatted.label,
       detail: formatted.providerLabel
-        ? resolve(msg("Bot override · {provider}", { provider: formatted.providerLabel }))
-        : resolve(msg("Bot override", { $context: "bot preferred model source" })),
+        ? resolve(msg`Bot override · ${{ provider: formatted.providerLabel }}`)
+        : resolve(msg({ context: "bot preferred model source" })`Bot override`),
       source: "bot",
     };
   }
@@ -192,8 +185,8 @@ export function resolveBotModelSummary(
     return {
       label: formatted.label,
       detail: formatted.providerLabel
-        ? resolve(msg("Hive default · {provider}", { provider: formatted.providerLabel }))
-        : resolve(msg("Hive default", { $context: "bot default model source" })),
+        ? resolve(msg`Hive default · ${{ provider: formatted.providerLabel }}`)
+        : resolve(msg({ context: "bot default model source" })`Hive default`),
       source: "hive",
     };
   }
@@ -203,14 +196,14 @@ export function resolveBotModelSummary(
     return {
       label: formatted.label,
       detail: formatted.providerLabel
-        ? resolve(msg("Workspace default · {provider}", { provider: formatted.providerLabel }))
-        : resolve(msg("Workspace default", { $context: "bot default model source" })),
+        ? resolve(msg`Workspace default · ${{ provider: formatted.providerLabel }}`)
+        : resolve(msg({ context: "bot default model source" })`Workspace default`),
       source: "workspace",
     };
   }
   return {
-    label: resolve(msg("Default model", { $context: "bot model fallback" })),
-    detail: resolve(msg("Workspace default", { $context: "bot default model source" })),
+    label: resolve(msg({ context: "bot model fallback" })`Default model`),
+    detail: resolve(msg({ context: "bot default model source" })`Workspace default`),
     source: "workspace",
   };
 }

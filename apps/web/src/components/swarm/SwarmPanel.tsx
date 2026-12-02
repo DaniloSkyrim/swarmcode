@@ -10,7 +10,7 @@ import type {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, UserPlusIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type KeyboardEvent, useId, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
@@ -47,16 +47,16 @@ import {
 } from "./swarmBoard.logic";
 
 const VIEW_LABELS = {
-  overview: msg("Overview", { $context: "swarm tab, the coordinator's plan" }),
-  board: msg("Board", { $context: "swarm tab, the message board" }),
-  members: msg("Members", { $context: "swarm tab" }),
-  graph: msg("Graph", { $context: "swarm tab, who mentioned whom" }),
+  overview: msg({ context: "swarm tab, the coordinator's plan" })`Overview`,
+  board: msg({ context: "swarm tab, the message board" })`Board`,
+  members: msg({ context: "swarm tab" })`Members`,
+  graph: msg({ context: "swarm tab, who mentioned whom" })`Graph`,
 } as const;
 type SwarmView = keyof typeof VIEW_LABELS;
 
-const KIND_LABELS: Partial<Record<AgySwarmKind, string>> = {
-  boost: msg("Boost", { $context: "swarm kind badge" }),
-  teamwork: msg("Teamwork", { $context: "swarm kind badge" }),
+const KIND_LABELS: Partial<Record<AgySwarmKind, string | Msg>> = {
+  boost: msg({ context: "swarm kind badge" })`Boost`,
+  teamwork: msg({ context: "swarm kind badge" })`Teamwork`,
 };
 
 const MAX_REMEMBERED_VIEWS = 200;
@@ -109,24 +109,17 @@ function SwarmStatusPill(props: {
         <div className="flex flex-col gap-0.5 text-xs tabular-nums">
           <span>
             {props.done
-              ? gt("Finished")
+              ? gt`Finished`
               : props.workingCount > 0
-                ? gt(
-                    "{count, plural, one {{count} worker active} other {{count} workers active}}",
-                    {
-                      count: props.workingCount,
-                    },
-                  )
-                : gt("Swarm live")}
+                ? gt`${plural({ count: props.workingCount }, { one: part`${{ count: props.workingCount }} worker active`, other: part`${{ count: props.workingCount }} workers active` })}`
+                : gt`Swarm live`}
           </span>
           {startedLabel ? (
-            <span className="text-muted-foreground">
-              {gt("Started {time}", { time: startedLabel })}
-            </span>
+            <span className="text-muted-foreground">{gt`Started ${{ time: startedLabel }}`}</span>
           ) : null}
           {props.elapsed ? (
             <span className="text-muted-foreground">
-              {gt("Elapsed: {elapsed}", { elapsed: props.elapsed })}
+              {gt`Elapsed: ${{ elapsed: props.elapsed }}`}
             </span>
           ) : null}
         </div>
@@ -167,40 +160,33 @@ function SwarmMetricsSummary(props: { metrics: AgySwarmMetrics | undefined; elap
           {hasMetrics ? (
             <>
               <span>
-                {gt("{count, plural, one {{count} turn} other {{count} turns}}", {
-                  count: metrics.turns,
-                })}
+                {gt`${plural({ count: metrics.turns }, { one: part`${{ count: metrics.turns }} turn`, other: part`${{ count: metrics.turns }} turns` })}`}
               </span>
               {metrics.totalTokens > 0 ? (
                 <>
                   <span>
-                    {gt("Total: {tokens} tokens", { tokens: metrics.totalTokens.toLocaleString() })}
+                    {gt`Total: ${{ tokens: metrics.totalTokens.toLocaleString() }} tokens`}
                   </span>
                   <span>
-                    {gt("Input: {input} · Output: {output}", {
-                      input: formatTokenCount(metrics.inputTokens),
-                      output: formatTokenCount(metrics.outputTokens),
-                    })}
+                    {gt`Input: ${{ input: formatTokenCount(metrics.inputTokens) }} · Output: ${{ output: formatTokenCount(metrics.outputTokens) }}`}
                   </span>
                   {metrics.cachedInputTokens > 0 && metrics.inputTokens > 0 ? (
                     <span>
-                      {gt("Uncached input: {uncached} · Cached: {cached} ({percent}%)", {
+                      {gt`Uncached input: ${{
                         uncached: formatTokenCount(
                           Math.max(0, metrics.inputTokens - metrics.cachedInputTokens),
                         ),
-                        cached: formatTokenCount(metrics.cachedInputTokens),
+                      }} · Cached: ${{ cached: formatTokenCount(metrics.cachedInputTokens) }} (${{
                         percent: Math.min(
                           100,
                           Math.round((metrics.cachedInputTokens / metrics.inputTokens) * 100),
                         ),
-                      })}
+                      }}%)`}
                     </span>
                   ) : null}
                   {metrics.reasoningTokens > 0 ? (
                     <span>
-                      {gt("Reasoning: {reasoning} (included in output)", {
-                        reasoning: formatTokenCount(metrics.reasoningTokens),
-                      })}
+                      {gt`Reasoning: ${{ reasoning: formatTokenCount(metrics.reasoningTokens) }} (included in output)`}
                     </span>
                   ) : null}
                 </>
@@ -208,7 +194,7 @@ function SwarmMetricsSummary(props: { metrics: AgySwarmMetrics | undefined; elap
             </>
           ) : null}
           {elapsed ? (
-            <span className="text-muted-foreground">{gt("Elapsed: {elapsed}", { elapsed })}</span>
+            <span className="text-muted-foreground">{gt`Elapsed: ${{ elapsed }}`}</span>
           ) : null}
         </div>
       </TooltipPopup>
@@ -245,7 +231,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
             <SwarmcodeBeeIcon />
           </EmptyMedia>
           <EmptyTitle>
-            {error === null ? gt("No swarm in this conversation") : gt("Couldn't load the swarm")}
+            {error === null ? gt`No swarm in this conversation` : gt`Couldn't load the swarm`}
           </EmptyTitle>
           <EmptyDescription>
             {error ?? (
@@ -422,14 +408,12 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
                   }
                 >
                   <SwarmStateDot state="needs-input" />
-                  {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-                    count: waitingInput.length,
-                  })}
+                  {gt`${plural({ count: waitingInput.length }, { one: part`${{ count: waitingInput.length }} needs input`, other: part`${{ count: waitingInput.length }} need input` })}`}
                 </TooltipTrigger>
                 <TooltipPopup>
                   {jumpShortcut
-                    ? gt("Jump to member awaiting input ({shortcut})", { shortcut: jumpShortcut })
-                    : gt("Jump to member awaiting input")}
+                    ? gt`Jump to member awaiting input (${{ shortcut: jumpShortcut }})`
+                    : gt`Jump to member awaiting input`}
                 </TooltipPopup>
               </Tooltip>
             ) : null}
@@ -447,14 +431,14 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
                     <Button
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={gt("Add worker")}
+                      aria-label={gt`Add worker`}
                       onClick={() => setAddWorkerOpen(true)}
                     />
                   }
                 >
                   <UserPlusIcon />
                 </TooltipTrigger>
-                <TooltipPopup>{gt("Add worker")}</TooltipPopup>
+                <TooltipPopup>{gt`Add worker`}</TooltipPopup>
               </Tooltip>
             ) : null}
           </div>
@@ -463,7 +447,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
         <div className="-mb-px mt-1.5 flex items-center justify-between gap-3">
           <div
             role="tablist"
-            aria-label={gt("Swarm views")}
+            aria-label={gt`Swarm views`}
             className="flex min-w-0 items-center gap-4 overflow-x-auto"
           >
             {views.map((entry) => {
@@ -496,7 +480,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
                   )}
                   {showUnreadDot ? (
                     <span
-                      aria-label={gt("Unread posts")}
+                      aria-label={gt`Unread posts`}
                       data-testid="swarm-board-unread-dot"
                       className="size-1.5 rounded-full bg-info"
                     />

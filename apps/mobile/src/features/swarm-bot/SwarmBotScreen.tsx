@@ -67,8 +67,8 @@ function SwarmBotHive() {
       <View className="flex-1" style={{ backgroundColor: palette.ground }}>
         <EmptyState
           variant="plain"
-          title={gt("No environment connected")}
-          detail={gt("Connect your computer to Swarmcode to meet its bots.")}
+          title={gt`No environment connected`}
+          detail={gt`Connect your computer to Swarmcode to meet its bots.`}
         />
       </View>
     );
@@ -78,8 +78,8 @@ function SwarmBotHive() {
       <View className="flex-1" style={{ backgroundColor: palette.ground }}>
         <EmptyState
           variant="plain"
-          title={gt("Bots need a newer Swarmcode")}
-          detail={gt("Update Swarmcode on your computer, then come back to see its bots here.")}
+          title={gt`Bots need a newer Swarmcode`}
+          detail={gt`Update Swarmcode on your computer, then come back to see its bots here.`}
         />
       </View>
     );
@@ -153,15 +153,13 @@ function SwarmBotHive() {
             ))}
           </View>
           <Text className="text-center font-t3-bold text-xl" style={{ color: palette.ink }}>
-            {gt("Your hive is empty")}
+            {gt`Your hive is empty`}
           </Text>
           <Text
             className="text-center text-sm leading-normal"
             style={{ color: palette.inkMuted, maxWidth: 300 }}
           >
-            {gt(
-              "A bot keeps a role, a memory and its own threads. Give it work from here and it answers in Swarmcode's threads.",
-            )}
+            {gt`A bot keeps a role, a memory and its own threads. Give it work from here and it answers in Swarmcode's threads.`}
           </Text>
           {createIn === null ? null : (
             <EmptyHiveCreateActions
@@ -182,7 +180,7 @@ function SwarmBotHive() {
                 style={{ color: palette.ink }}
                 numberOfLines={1}
               >
-                {labelled ? section.environment.label : gt("Your bots")}
+                {labelled ? section.environment.label : gt`Your bots`}
               </Text>
               <EnvironmentNewBotButton
                 environmentId={section.environment.environmentId}
@@ -214,7 +212,7 @@ function SwarmBotHive() {
       {settled ? (
         <SwarmBotButton
           tone="quiet"
-          label={showArchived ? gt("Hide archived bots") : gt("Show archived bots")}
+          label={showArchived ? gt`Hide archived bots` : gt`Show archived bots`}
           onPress={() => setShowArchived(!showArchived)}
         />
       ) : null}
@@ -232,10 +230,10 @@ function EmptyHiveCreateActions(props: {
   if (!canCreate) return null;
   return (
     <View style={{ gap: 10, alignSelf: "stretch" }}>
-      <SwarmBotButton label={gt("Create a bot")} onPress={props.onCreate} />
+      <SwarmBotButton label={gt`Create a bot`} onPress={props.onCreate} />
       <SwarmBotButton
         tone="quiet"
-        label={gt("Start with Hatch, the bot that designs bots")}
+        label={gt`Start with Hatch, the bot that designs bots`}
         onPress={props.onStartWithHatch}
       />
     </View>
@@ -253,7 +251,7 @@ function EnvironmentNewBotButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("Create a bot")}
+      accessibilityLabel={gt`Create a bot`}
       hitSlop={8}
       onPress={props.onPress}
       style={({ pressed }) => ({
@@ -265,7 +263,7 @@ function EnvironmentNewBotButton(props: {
       })}
     >
       <Text className="font-t3-bold text-sm" style={{ color: palette.onHoney }}>
-        {gt("New bot")}
+        {gt`New bot`}
       </Text>
     </Pressable>
   );
@@ -282,7 +280,7 @@ function ArchivedBots(props: {
   if (archived.length === 0) {
     return (
       <Text className="py-2 text-sm" style={{ color: palette.inkMuted }}>
-        {gt("No archived bots.")}
+        {gt`No archived bots.`}
       </Text>
     );
   }

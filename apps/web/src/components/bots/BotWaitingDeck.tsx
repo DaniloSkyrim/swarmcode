@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { BotId, BotInboxItem, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -96,7 +96,7 @@ function WaitingItemRow({
       <Button
         size="xs"
         variant="ghost-muted"
-        aria-label={gt("Open thread for {name}", { name: bot.name })}
+        aria-label={gt`Open thread for ${{ name: bot.name }}`}
         onClick={() => onOpenThread(bot.environmentId, item)}
       >
         <T>Open thread</T>
@@ -218,7 +218,7 @@ export function BotWaitingDeck({
 
   return (
     <section
-      aria-label={gt("Waiting for you")}
+      aria-label={gt`Waiting for you`}
       data-testid="bot-waiting-deck"
       className="rounded-xl border border-warning/35 bg-warning-surface/65 p-3"
     >
@@ -241,15 +241,13 @@ export function BotWaitingDeck({
             {totalPending}
           </Badge>
           <span className="hidden text-xs text-muted-foreground sm:inline">
-            {gt("{count, plural, one {{count} bot needs input} other {{count} bots need input}}", {
-              count: waitingBots.length,
-            })}
+            {gt`${plural({ count: waitingBots.length }, { one: part`${{ count: waitingBots.length }} bot needs input`, other: part`${{ count: waitingBots.length }} bots need input` })}`}
           </span>
         </button>
         <Button
           size="xs"
           variant="ghost-muted"
-          aria-label={expanded ? gt("Collapse waiting queue") : gt("Expand waiting queue")}
+          aria-label={expanded ? gt`Collapse waiting queue` : gt`Expand waiting queue`}
           onClick={() => setExpanded((current) => !current)}
         >
           {expanded ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}

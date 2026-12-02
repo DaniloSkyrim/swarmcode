@@ -149,24 +149,24 @@ export function BotIdentitySection({
 
       <div className="grid gap-3.5 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="bot-name">{gt("Name")}</Label>
+          <Label htmlFor="bot-name">{gt`Name`}</Label>
           <Input
             id="bot-name"
             value={name}
             autoComplete="off"
             readOnly={readOnlyIdentity}
-            placeholder={gt("Repo Engineer")}
+            placeholder={gt`Repo Engineer`}
             onChange={(event) => onNameChange(event.currentTarget.value)}
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="bot-handle">{gt("Handle")}</Label>
+          <Label htmlFor="bot-handle">{gt`Handle`}</Label>
           <Input
             id="bot-handle"
             value={handle}
             autoComplete="off"
             readOnly={readOnlyIdentity}
-            placeholder={gt("repo-engineer")}
+            placeholder={gt`repo-engineer`}
             aria-describedby="bot-handle-hint"
             onChange={(event) => onHandleChange(event.currentTarget.value)}
           />
@@ -178,22 +178,22 @@ export function BotIdentitySection({
 
       <div className="grid gap-3.5 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="bot-title">{gt("Role title")}</Label>
+          <Label htmlFor="bot-title">{gt`Role title`}</Label>
           <Input
             id="bot-title"
             value={title}
             autoComplete="off"
-            placeholder={gt("Repository engineer")}
+            placeholder={gt`Repository engineer`}
             onChange={(event) => onTitleChange(event.currentTarget.value)}
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="bot-description">{gt("Description")}</Label>
+          <Label htmlFor="bot-description">{gt`Description`}</Label>
           <Input
             id="bot-description"
             value={description}
             autoComplete="off"
-            placeholder={gt("What this bot owns")}
+            placeholder={gt`What this bot owns`}
             onChange={(event) => onDescriptionChange(event.currentTarget.value)}
           />
         </div>
@@ -231,7 +231,7 @@ export function BotIdentitySection({
                   label={name || handle}
                 />
                 <ToggleGroup
-                  aria-label={gt("Avatar type")}
+                  aria-label={gt`Avatar type`}
                   variant="segmented"
                   value={[avatar.kind]}
                   onValueChange={(next) => {
@@ -252,7 +252,7 @@ export function BotIdentitySection({
                   </Toggle>
                 </ToggleGroup>
               </div>
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt("Avatar color")}>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Avatar color`}>
                 {BOT_AVATAR_COLORS.map((color) => (
                   <button
                     key={color.value}
@@ -270,7 +270,7 @@ export function BotIdentitySection({
                 ))}
               </div>
               {avatar.kind === "icon" ? (
-                <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt("Avatar icon")}>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Avatar icon`}>
                   {AVATAR_ICONS.map((iconName) => {
                     const icon = lucideIconByName(iconName);
                     return (
@@ -293,11 +293,7 @@ export function BotIdentitySection({
                   })}
                 </div>
               ) : avatar.kind === "emoji" ? (
-                <div
-                  className="flex flex-wrap gap-1.5"
-                  role="group"
-                  aria-label={gt("Avatar emoji")}
-                >
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Avatar emoji`}>
                   {AVATAR_EMOJIS.map((emoji) => (
                     <button
                       key={emoji}
@@ -316,7 +312,7 @@ export function BotIdentitySection({
                 </div>
               ) : (
                 <div className="max-w-32 space-y-1.5">
-                  <Label htmlFor="bot-monogram">{gt("Letters")}</Label>
+                  <Label htmlFor="bot-monogram">{gt`Letters`}</Label>
                   <Input
                     id="bot-monogram"
                     value={avatar.value}
@@ -374,12 +370,12 @@ export function BotRoleInstructionsSection({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <Label htmlFor="bot-role-prompt">{gt("Role instructions")}</Label>
+          <Label htmlFor="bot-role-prompt">{gt`Role instructions`}</Label>
           <p className="text-muted-foreground text-xs">
             <T>Standing guidance synced to IDENTITY.md and followed in every thread.</T>
           </p>
         </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt("Role presets")}>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Role presets`}>
           {BOT_ROLE_PRESETS.map((preset) => (
             <Button
               key={preset.key}
@@ -397,7 +393,7 @@ export function BotRoleInstructionsSection({
         id="bot-role-prompt"
         value={rolePrompt}
         rows={compact ? 5 : 9}
-        aria-label={gt("Role")}
+        aria-label={gt`Role`}
         onChange={(event) => onRolePromptChange(event.currentTarget.value)}
       />
     </div>
@@ -475,28 +471,26 @@ export function BotCapabilitiesSection({
 
       <div className="space-y-3.5 rounded-xl border border-border/70 bg-card/40 p-3.5">
         <div className="space-y-1.5">
-          <h4 className="font-medium text-foreground text-xs">{gt("Preferred model")}</h4>
+          <h4 className="font-medium text-foreground text-xs">{gt`Preferred model`}</h4>
           <BotPreferredModelPicker value={preferredModel} onChange={onPreferredModelChange} />
           <p className="text-muted-foreground text-xs">
-            {gt(
-              "Unset, this bot runs on the default model for bots, set in Settings. A change applies from the bot's next turn.",
-            )}
+            {gt`Unset, this bot runs on the default model for bots, set in Settings. A change applies from the bot's next turn.`}
           </p>
         </div>
 
         <div className="grid gap-3.5 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="bot-runtime-mode">{gt("Runtime mode")}</Label>
+            <Label htmlFor="bot-runtime-mode">{gt`Runtime mode`}</Label>
             <Select onValueChange={selectRuntimeMode} value={runtimeMode ?? SYSTEM_VALUE}>
               <SelectTrigger id="bot-runtime-mode">
                 <SelectValue>
                   {runtimeMode === null
-                    ? gt("Workspace default")
+                    ? gt`Workspace default`
                     : resolveMessage(BOT_RUNTIME_MODE_LABELS[runtimeMode])}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value={SYSTEM_VALUE}>{gt("Workspace default")}</SelectItem>
+                <SelectItem value={SYSTEM_VALUE}>{gt`Workspace default`}</SelectItem>
                 {BOT_RUNTIME_MODES.map((candidate) => (
                   <SelectItem key={candidate} value={candidate}>
                     {resolveMessage(BOT_RUNTIME_MODE_LABELS[candidate])}
@@ -505,14 +499,12 @@ export function BotCapabilitiesSection({
               </SelectPopup>
             </Select>
             <p className="text-muted-foreground text-xs">
-              {gt(
-                "New threads and routines this bot starts use this mode. Existing routines keep their own.",
-              )}
+              {gt`New threads and routines this bot starts use this mode. Existing routines keep their own.`}
             </p>
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="bot-browser-profile-select">{gt("Browser profile")}</Label>
+            <Label htmlFor="bot-browser-profile-select">{gt`Browser profile`}</Label>
             <Select
               value={browserProfileId}
               onValueChange={(value) =>
@@ -522,9 +514,9 @@ export function BotCapabilitiesSection({
               <SelectTrigger id="bot-browser-profile-select">
                 <SelectValue>
                   {browserProfileId === NEW_BROWSER_PROFILE_VALUE
-                    ? gt("New profile for this bot")
+                    ? gt`New profile for this bot`
                     : (browserProfiles.find((profile) => profile.id === browserProfileId)?.name ??
-                      gt("No dedicated profile"))}
+                      gt`No dedicated profile`)}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
@@ -554,7 +546,7 @@ export function BotCapabilitiesSection({
           </h4>
           {assignedProjectIds.length > 0 ? (
             <Badge size="sm" variant="secondary">
-              {gt("{count} selected", { count: assignedProjectIds.length })}
+              {gt`${{ count: assignedProjectIds.length }} selected`}
             </Badge>
           ) : null}
         </div>
@@ -599,7 +591,7 @@ export function BotCapabilitiesSection({
           </h4>
           {connectedAppIds.length > 0 ? (
             <Badge size="sm" variant="secondary">
-              {gt("{count} selected", { count: connectedAppIds.length })}
+              {gt`${{ count: connectedAppIds.length }} selected`}
             </Badge>
           ) : null}
         </div>

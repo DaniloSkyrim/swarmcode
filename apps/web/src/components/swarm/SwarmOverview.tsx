@@ -29,7 +29,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
@@ -63,10 +63,10 @@ import { MEMBER_STATE_TEXT, SwarmAvatar, SwarmStateDot, useMemberStateLabel } fr
 
 type BadgeVariant = "secondary" | "info" | "warning" | "success" | "error" | "outline";
 
-const INTEGRITY_LABELS: Record<AgySwarmIntegrityMode, string> = {
-  development: msg("Development", { $context: "teamwork integrity mode" }),
-  demo: msg("Demo", { $context: "teamwork integrity mode" }),
-  benchmark: msg("Benchmark", { $context: "teamwork integrity mode" }),
+const INTEGRITY_LABELS: Record<AgySwarmIntegrityMode, string | Msg> = {
+  development: msg({ context: "teamwork integrity mode" })`Development`,
+  demo: msg({ context: "teamwork integrity mode" })`Demo`,
+  benchmark: msg({ context: "teamwork integrity mode" })`Benchmark`,
 };
 
 const INTEGRITY_VARIANT: Record<AgySwarmIntegrityMode, BadgeVariant> = {
@@ -75,12 +75,12 @@ const INTEGRITY_VARIANT: Record<AgySwarmIntegrityMode, BadgeVariant> = {
   benchmark: "error",
 };
 
-const MILESTONE_LABELS: Record<AgySwarmMilestoneStatus, string> = {
-  pending: msg("Pending", { $context: "teamwork milestone status" }),
-  in_progress: msg("In progress", { $context: "teamwork milestone status" }),
-  verifying: msg("Verifying", { $context: "teamwork milestone status" }),
-  passed: msg("Passed", { $context: "teamwork milestone status" }),
-  blocked: msg("Blocked", { $context: "teamwork milestone status" }),
+const MILESTONE_LABELS: Record<AgySwarmMilestoneStatus, string | Msg> = {
+  pending: msg({ context: "teamwork milestone status" })`Pending`,
+  in_progress: msg({ context: "teamwork milestone status" })`In progress`,
+  verifying: msg({ context: "teamwork milestone status" })`Verifying`,
+  passed: msg({ context: "teamwork milestone status" })`Passed`,
+  blocked: msg({ context: "teamwork milestone status" })`Blocked`,
 };
 
 const MILESTONE_VARIANT: Record<AgySwarmMilestoneStatus, BadgeVariant> = {
@@ -91,11 +91,11 @@ const MILESTONE_VARIANT: Record<AgySwarmMilestoneStatus, BadgeVariant> = {
   blocked: "error",
 };
 
-const GATE_LABELS: Record<AgySwarmGateStatus, string> = {
-  pending: msg("pending", { $context: "milestone review gate status" }),
-  running: msg("running", { $context: "milestone review gate status" }),
-  passed: msg("passed", { $context: "milestone review gate status" }),
-  failed: msg("failed", { $context: "milestone review gate status" }),
+const GATE_LABELS: Record<AgySwarmGateStatus, string | Msg> = {
+  pending: msg({ context: "milestone review gate status" })`pending`,
+  running: msg({ context: "milestone review gate status" })`running`,
+  passed: msg({ context: "milestone review gate status" })`passed`,
+  failed: msg({ context: "milestone review gate status" })`failed`,
 };
 
 const GATE_VARIANT: Record<AgySwarmGateStatus, BadgeVariant> = {
@@ -106,16 +106,16 @@ const GATE_VARIANT: Record<AgySwarmGateStatus, BadgeVariant> = {
 };
 
 const GATE_NAMES = [
-  { key: "critic", label: msg("Critic", { $context: "milestone review gate name" }) },
-  { key: "challenger", label: msg("Challenger", { $context: "milestone review gate name" }) },
-  { key: "auditor", label: msg("Auditor", { $context: "milestone review gate name" }) },
+  { key: "critic", label: msg({ context: "milestone review gate name" })`Critic` },
+  { key: "challenger", label: msg({ context: "milestone review gate name" })`Challenger` },
+  { key: "auditor", label: msg({ context: "milestone review gate name" })`Auditor` },
 ] as const;
 
-const ROUND_LABELS: Record<AgySwarmBoostRoundStatus, string> = {
-  running: msg("Running", { $context: "boost round status" }),
-  fixed: msg("Fixed", { $context: "boost round status" }),
-  clean: msg("Clean", { $context: "boost round status" }),
-  blocked: msg("Blocked", { $context: "boost round status" }),
+const ROUND_LABELS: Record<AgySwarmBoostRoundStatus, string | Msg> = {
+  running: msg({ context: "boost round status" })`Running`,
+  fixed: msg({ context: "boost round status" })`Fixed`,
+  clean: msg({ context: "boost round status" })`Clean`,
+  blocked: msg({ context: "boost round status" })`Blocked`,
 };
 
 const ROUND_VARIANT: Record<AgySwarmBoostRoundStatus, BadgeVariant> = {
@@ -125,11 +125,11 @@ const ROUND_VARIANT: Record<AgySwarmBoostRoundStatus, BadgeVariant> = {
   blocked: "error",
 };
 
-const THREAD_STATUS_LABELS: Record<ThreadProgressStatus, string> = {
-  "needs-input": msg("Needs input", { $context: "swarm thread progress status" }),
-  moving: msg("Moving", { $context: "swarm thread progress status" }),
-  done: msg("Done", { $context: "swarm thread progress status" }),
-  queued: msg("Queued", { $context: "swarm thread progress status" }),
+const THREAD_STATUS_LABELS: Record<ThreadProgressStatus, string | Msg> = {
+  "needs-input": msg({ context: "swarm thread progress status" })`Needs input`,
+  moving: msg({ context: "swarm thread progress status" })`Moving`,
+  done: msg({ context: "swarm thread progress status" })`Done`,
+  queued: msg({ context: "swarm thread progress status" })`Queued`,
 };
 
 const THREAD_STATUS_TEXT: Record<ThreadProgressStatus, string> = {
@@ -229,7 +229,7 @@ function CopyPathButton(props: { path: string; tooltipPath?: boolean | undefined
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={gt("Copy path")}
+            aria-label={gt`Copy path`}
             onClick={handleCopy}
           />
         }
@@ -238,14 +238,14 @@ function CopyPathButton(props: { path: string; tooltipPath?: boolean | undefined
       </TooltipTrigger>
       <TooltipPopup>
         {copied ? (
-          gt("Copied")
+          gt`Copied`
         ) : props.tooltipPath ? (
           <div className="flex max-w-72 flex-col gap-0.5 text-xs">
-            <span className="font-medium text-foreground">{gt("Copy project path")}</span>
+            <span className="font-medium text-foreground">{gt`Copy project path`}</span>
             <span className="truncate font-mono text-2xs text-muted-foreground">{props.path}</span>
           </div>
         ) : (
-          gt("Copy path")
+          gt`Copy path`
         )}
       </TooltipPopup>
     </Tooltip>
@@ -512,8 +512,8 @@ function RunningTaskRow(props: {
           </TooltipTrigger>
           <TooltipPopup>
             {props.inspectTarget === "members"
-              ? gt("Inspect {member} in Members", { member: member.name })
-              : gt("Inspect {member}", { member: member.name })}
+              ? gt`Inspect ${{ member: member.name }} in Members`
+              : gt`Inspect ${{ member: member.name }}`}
           </TooltipPopup>
         </Tooltip>
 
@@ -525,14 +525,14 @@ function RunningTaskRow(props: {
                   type="button"
                   variant="ghost"
                   size="icon-micro"
-                  aria-label={gt("View {member} on board", { member: member.name })}
+                  aria-label={gt`View ${{ member: member.name }} on board`}
                   onClick={() => props.onFilterBoardByMember(member.name)}
                 />
               }
             >
               <MessageSquareIcon />
             </TooltipTrigger>
-            <TooltipPopup>{gt("View on board")}</TooltipPopup>
+            <TooltipPopup>{gt`View on board`}</TooltipPopup>
           </Tooltip>
         </span>
       </div>
@@ -559,7 +559,7 @@ function SelectedWorkerDetailCard(props: {
   const primaryText = props.task || briefFallback;
   const showSnippet = snippet.length > 0 && snippet !== primaryText;
   const isCurrent = member.threadId === props.threadRef.threadId;
-  const branchLabel = member.branch ?? (member.workspace === "worktree" ? gt("worktree") : null);
+  const branchLabel = member.branch ?? (member.workspace === "worktree" ? gt`worktree` : null);
   const owns = member.owns ?? [];
   const metrics = member.metrics;
   const hasMetrics = metrics !== undefined && (metrics.turns > 0 || metrics.totalTokens > 0);
@@ -632,7 +632,7 @@ function SelectedWorkerDetailCard(props: {
                   <span className="truncate">
                     {owns.length === 1
                       ? owns[0]
-                      : gt("{first} +{rest}", { first: owns[0]!, rest: owns.length - 1 })}
+                      : gt`${{ first: owns[0]! }} +${{ rest: owns.length - 1 }}`}
                   </span>
                 </span>
               ) : null}
@@ -654,7 +654,7 @@ function SelectedWorkerDetailCard(props: {
                         : "text-muted-foreground",
                   )}
                 >
-                  {gt("{percent}% ctx", { percent: contextPct })}
+                  {gt`${{ percent: contextPct }}% ctx`}
                 </span>
               ) : null}
             </div>
@@ -664,7 +664,7 @@ function SelectedWorkerDetailCard(props: {
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={gt("Show all workers")}
+          aria-label={gt`Show all workers`}
           onClick={props.onClear}
         >
           <XIcon />
@@ -763,7 +763,7 @@ function SwarmTeamSection(props: {
   const coordinatorSleeping = isMemberSleeping(coordinator);
   const coordinatorSnippet = coordinator
     ? memberSnippet(coordinator, props.swarm.posts) ||
-      (coordinatorWorking ? gt("Planning and delegating tasks") : gt("Waiting for worker updates"))
+      (coordinatorWorking ? gt`Planning and delegating tasks` : gt`Waiting for worker updates`)
     : "";
   const isCurrentCoordinator = coordinator?.threadId === props.threadRef.threadId;
 
@@ -838,7 +838,7 @@ function SwarmTeamSection(props: {
       {workers.length > 0 ? (
         <div
           role="group"
-          aria-label={gt("Team filter")}
+          aria-label={gt`Team filter`}
           data-testid="swarm-overview-team-strip"
           className="flex flex-wrap items-center gap-1.5"
         >
@@ -915,10 +915,7 @@ function SwarmTeamSection(props: {
             <button
               type="button"
               data-team-tile="more"
-              aria-label={gt(
-                "{count, plural, one {Show {count} more worker} other {Show {count} more workers}}",
-                { count: hiddenCount },
-              )}
+              aria-label={gt`${plural({ count: hiddenCount }, { one: part`Show ${{ count: hiddenCount }} more worker`, other: part`Show ${{ count: hiddenCount }} more workers` })}`}
               onClick={() => props.onToggleExpanded(true)}
               className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/65 bg-card/45 px-2.5 font-mono text-xs tabular-nums text-muted-foreground outline-none transition-colors hover:border-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
@@ -930,7 +927,7 @@ function SwarmTeamSection(props: {
             <button
               type="button"
               data-team-tile="less"
-              aria-label={gt("Show fewer workers")}
+              aria-label={gt`Show fewer workers`}
               onClick={() => props.onToggleExpanded(false)}
               className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/65 bg-card/45 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:border-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
@@ -1044,14 +1041,14 @@ function WorkerTaskRow(props: {
                 type="button"
                 variant="ghost"
                 size="icon-micro"
-                aria-label={gt("View {member} on board", { member: props.worker })}
+                aria-label={gt`View ${{ member: props.worker }} on board`}
                 onClick={() => props.onFilterBoardByMember(props.worker)}
               />
             }
           >
             <MessageSquareIcon />
           </TooltipTrigger>
-          <TooltipPopup>{gt("View on board")}</TooltipPopup>
+          <TooltipPopup>{gt`View on board`}</TooltipPopup>
         </Tooltip>
       </span>
     </li>
@@ -1107,9 +1104,7 @@ function MilestoneGatePipeline(props: {
                 )}
                 <span>{gateLabel}</span>
               </TooltipTrigger>
-              <TooltipPopup>
-                {gt("{gate}: {status}", { gate: gateLabel, status: statusText })}
-              </TooltipPopup>
+              <TooltipPopup>{gt`${{ gate: gateLabel }}: ${{ status: statusText }}`}</TooltipPopup>
             </Tooltip>
           </div>
         );
@@ -1231,9 +1226,7 @@ export function SwarmOverview(props: {
               meta={
                 runningNeedsInputCount > 0 ? (
                   <span className="text-warning-foreground">
-                    {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-                      count: runningNeedsInputCount,
-                    })}
+                    {gt`${plural({ count: runningNeedsInputCount }, { one: part`${{ count: runningNeedsInputCount }} needs input`, other: part`${{ count: runningNeedsInputCount }} need input` })}`}
                   </span>
                 ) : undefined
               }
@@ -1265,7 +1258,7 @@ export function SwarmOverview(props: {
           <section className="flex flex-col gap-2" data-testid="swarm-overview-progress">
             <div
               role="progressbar"
-              aria-label={gt("Task completion")}
+              aria-label={gt`Task completion`}
               aria-valuemin={0}
               aria-valuemax={summary.total}
               aria-valuenow={summary.done}
@@ -1281,16 +1274,13 @@ export function SwarmOverview(props: {
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
                 <span>
-                  {gt("{done} of {total} tasks done", {
-                    done: summary.done,
-                    total: summary.total,
-                  })}
+                  {gt`${{ done: summary.done }} of ${{ total: summary.total }} tasks done`}
                 </span>
                 {summary.running > 0 ? (
                   <>
                     <span aria-hidden>·</span>
                     <span className="text-info-foreground">
-                      {gt("{count} running", { count: summary.running })}
+                      {gt`${{ count: summary.running }} running`}
                     </span>
                   </>
                 ) : null}
@@ -1298,9 +1288,7 @@ export function SwarmOverview(props: {
                   <>
                     <span aria-hidden>·</span>
                     <span className="text-warning-foreground">
-                      {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-                        count: summary.needsInput,
-                      })}
+                      {gt`${plural({ count: summary.needsInput }, { one: part`${{ count: summary.needsInput }} needs input`, other: part`${{ count: summary.needsInput }} need input` })}`}
                     </span>
                   </>
                 ) : null}
@@ -1309,11 +1297,8 @@ export function SwarmOverview(props: {
                     <span aria-hidden>·</span>
                     <span>
                       {summary.openThreads > 0
-                        ? gt(
-                            "{count, plural, one {{count} workstream open} other {{count} workstreams open}}",
-                            { count: summary.openThreads },
-                          )
-                        : gt("All workstreams done")}
+                        ? gt`${plural({ count: summary.openThreads }, { one: part`${{ count: summary.openThreads }} workstream open`, other: part`${{ count: summary.openThreads }} workstreams open` })}`
+                        : gt`All workstreams done`}
                     </span>
                   </>
                 ) : null}
@@ -1333,7 +1318,7 @@ export function SwarmOverview(props: {
                     <NetworkIcon />
                     <T>Graph</T>
                   </TooltipTrigger>
-                  <TooltipPopup>{gt("Open mention graph")}</TooltipPopup>
+                  <TooltipPopup>{gt`Open mention graph`}</TooltipPopup>
                 </Tooltip>
               ) : null}
             </div>
@@ -1380,13 +1365,10 @@ export function SwarmOverview(props: {
                 <SectionTitle
                   meta={
                     summary.openThreads > 0 && summary.doneThreads > 0
-                      ? gt("{open} open · {done} done", {
-                          open: summary.openThreads,
-                          done: summary.doneThreads,
-                        })
+                      ? gt`${{ open: summary.openThreads }} open · ${{ done: summary.doneThreads }} done`
                       : summary.openThreads > 0
-                        ? gt("{count} open", { count: summary.openThreads })
-                        : gt("{count} done", { count: summary.doneThreads })
+                        ? gt`${{ count: summary.openThreads }} open`
+                        : gt`${{ count: summary.doneThreads }} done`
                   }
                 >
                   <T>Workstreams</T>

@@ -110,7 +110,7 @@ export function AntigravityOrchestratorMobileSection({
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : gt("Could not save Orchestrator settings."),
+          : gt`Could not save Orchestrator settings.`,
       );
     }
   }
@@ -146,7 +146,7 @@ export function AntigravityOrchestratorMobileSection({
     <View className="border-t border-border-subtle px-4 py-3 gap-3">
       <View className="gap-1">
         <Text textRole="headline" className="font-t3-medium text-foreground">
-          {gt("Orchestrator Settings")}
+          {gt`Orchestrator Settings`}
         </Text>
         <Text textRole="footnote" className="text-foreground-muted">
           <T>
@@ -158,14 +158,14 @@ export function AntigravityOrchestratorMobileSection({
 
       <View className="gap-2 rounded-xl bg-grouped-card-elevated/40 p-3 border border-border-subtle">
         <Text textRole="footnote" className="font-t3-medium text-foreground">
-          {gt("Orchestrator Model")}
+          {gt`Orchestrator Model`}
         </Text>
         <View className="flex-row flex-wrap items-center gap-2">
           <Menu
             accessible
             accessibilityRole="button"
-            accessibilityLabel={gt("Orchestrator Model")}
-            title={gt("Orchestrator Model")}
+            accessibilityLabel={gt`Orchestrator Model`}
+            title={gt`Orchestrator Model`}
             actions={plannerModelActions}
             onPressAction={({ nativeEvent }) => {
               const slug = nativeEvent.event.replace("planner-model:", "");
@@ -179,8 +179,8 @@ export function AntigravityOrchestratorMobileSection({
           <Menu
             accessible
             accessibilityRole="button"
-            accessibilityLabel={gt("Orchestrator thinking level")}
-            title={gt("Orchestrator thinking level")}
+            accessibilityLabel={gt`Orchestrator thinking level`}
+            title={gt`Orchestrator thinking level`}
             actions={plannerEffortActions}
             onPressAction={({ nativeEvent }) => {
               const level = nativeEvent.event.replace("planner-effort:", "");
@@ -197,20 +197,20 @@ export function AntigravityOrchestratorMobileSection({
           </Menu>
         </View>
         <Text textRole="footnote" className="text-foreground-muted">
-          {gt("Ideal for: {detail}", { detail: plannerGuide.idealFor })}
+          {gt`Ideal for: ${{ detail: plannerGuide.idealFor }}`}
         </Text>
       </View>
 
       <View className="gap-2 rounded-xl bg-grouped-card-elevated/40 p-3 border border-border-subtle">
         <Text textRole="footnote" className="font-t3-medium text-foreground">
-          {gt("Executor Model")}
+          {gt`Executor Model`}
         </Text>
         <View className="flex-row flex-wrap items-center gap-2">
           <Menu
             accessible
             accessibilityRole="button"
-            accessibilityLabel={gt("Executor Model")}
-            title={gt("Executor Model")}
+            accessibilityLabel={gt`Executor Model`}
+            title={gt`Executor Model`}
             actions={executorModelActions}
             onPressAction={({ nativeEvent }) => {
               const slug = nativeEvent.event.replace("executor-model:", "");
@@ -224,8 +224,8 @@ export function AntigravityOrchestratorMobileSection({
           <Menu
             accessible
             accessibilityRole="button"
-            accessibilityLabel={gt("Executor thinking level")}
-            title={gt("Executor thinking level")}
+            accessibilityLabel={gt`Executor thinking level`}
+            title={gt`Executor thinking level`}
             actions={executorEffortActions}
             onPressAction={({ nativeEvent }) => {
               const level = nativeEvent.event.replace("executor-effort:", "");
@@ -242,7 +242,7 @@ export function AntigravityOrchestratorMobileSection({
           </Menu>
         </View>
         <Text textRole="footnote" className="text-foreground-muted">
-          {gt("Ideal as executor for: {detail}", { detail: executorGuide.idealFor })}
+          {gt`Ideal as executor for: ${{ detail: executorGuide.idealFor }}`}
         </Text>
       </View>
 

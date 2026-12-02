@@ -99,10 +99,10 @@ function EditorLoading(props: { readonly failed: boolean }) {
       className="flex-1 android:bg-header"
       style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
     >
-      <AppBar title={gt("Edit bot")} onBack={() => navigation.goBack()} hideBottomBorder />
+      <AppBar title={gt`Edit bot`} onBack={() => navigation.goBack()} hideBottomBorder />
       <ScreenContent backgroundColor={palette.ground}>
         <Text className="px-6 py-10 text-center text-sm" style={{ color: palette.inkMuted }}>
-          {props.failed ? gt("This bot is gone.") : gt("Loading bot…")}
+          {props.failed ? gt`This bot is gone.` : gt`Loading bot…`}
         </Text>
       </ScreenContent>
     </View>
@@ -149,9 +149,9 @@ function BotEditor(props: {
           name: props.hatch ? "Hatch" : "",
           handle: props.hatch ? "hatch" : "",
           handleTouched: props.hatch,
-          title: props.hatch ? gt("Bot designer") : "",
+          title: props.hatch ? gt`Bot designer` : "",
           description: props.hatch
-            ? gt("Designs bots and reviews the fleet for friction and waste.")
+            ? gt`Designs bots and reviews the fleet for friction and waste.`
             : "",
           rolePrompt: "",
           avatarKind: props.hatch ? "icon" : "monogram",
@@ -214,9 +214,9 @@ function BotEditor(props: {
   const handle = draft.handle.trim();
   const problem =
     name.length === 0
-      ? gt("Give the bot a name.")
+      ? gt`Give the bot a name.`
       : !isValidBotHandle(handle)
-        ? gt("A handle uses lowercase letters, digits, dashes or underscores, 32 at most.")
+        ? gt`A handle uses lowercase letters, digits, dashes or underscores, 32 at most.`
         : null;
 
   const save = async () => {
@@ -243,7 +243,7 @@ function BotEditor(props: {
           environmentId: props.environmentId,
           input: { id: initial.id, ...fields, ...beePatch },
         }),
-        gt("Could not save the bot"),
+        gt`Could not save the bot`,
       );
       setSaving(false);
       if (saved !== null) navigation.goBack();
@@ -258,7 +258,7 @@ function BotEditor(props: {
           ...(props.hatch ? { template: "hatch" as const } : {}),
         },
       }),
-      gt("Could not create the bot"),
+      gt`Could not create the bot`,
     );
     setSaving(false);
     if (created !== null) {
@@ -291,7 +291,7 @@ function BotEditor(props: {
       style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
     >
       <AppBar
-        title={initial === null ? gt("New bot") : gt("Edit bot")}
+        title={initial === null ? gt`New bot` : gt`Edit bot`}
         onBack={() => navigation.goBack()}
         hideBottomBorder
       />
@@ -323,7 +323,7 @@ function BotEditor(props: {
                   key={color}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: draft.color === color }}
-                  accessibilityLabel={gt("Cell colour {color}", { color })}
+                  accessibilityLabel={gt`Cell colour ${{ color }}`}
                   hitSlop={4}
                   onPress={() => {
                     patch({ color });
@@ -346,9 +346,9 @@ function BotEditor(props: {
             </View>
             <SegmentedControl
               options={[
-                { value: "monogram", label: gt("Initials") },
-                { value: "emoji", label: gt("Emoji") },
-                { value: "icon", label: gt("Eyes", { $context: "bot avatar style, two eyes" }) },
+                { value: "monogram", label: gt`Initials` },
+                { value: "emoji", label: gt`Emoji` },
+                { value: "icon", label: gt({ context: "bot avatar style, two eyes" })`Eyes` },
               ]}
               selected={draft.avatarKind}
               onSelect={(avatarKind) => patch({ avatarKind })}
@@ -395,7 +395,7 @@ function BotEditor(props: {
               <View className="min-w-0 flex-1" style={{ gap: 2 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <Text className="font-t3-medium text-sm" style={{ color: palette.ink }}>
-                    {gt("Bee personality")}
+                    {gt`Bee personality`}
                   </Text>
                   <View
                     style={{
@@ -408,8 +408,8 @@ function BotEditor(props: {
                   >
                     <Text className="text-xs" style={{ color: palette.inkMuted }}>
                       {draft.bee !== undefined
-                        ? gt("Custom", { $context: "bee personality override state" })
-                        : gt("Auto", { $context: "bee personality auto-derived state" })}
+                        ? gt({ context: "bee personality override state" })`Custom`
+                        : gt({ context: "bee personality auto-derived state" })`Auto`}
                     </Text>
                   </View>
                 </View>
@@ -420,19 +420,19 @@ function BotEditor(props: {
               {draft.bee !== undefined ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Reset to automatic bee")}
+                  accessibilityLabel={gt`Reset to automatic bee`}
                   hitSlop={8}
                   onPress={resetBee}
                 >
                   <Text className="font-t3-medium text-xs" style={{ color: palette.honeyInk }}>
-                    {gt("Reset", { $context: "verb, reset bee personality to automatic" })}
+                    {gt({ context: "verb, reset bee personality to automatic" })`Reset`}
                   </Text>
                 </Pressable>
               ) : null}
             </View>
             <View style={{ gap: 6 }}>
               <Text className="text-xs" style={{ color: palette.inkMuted }}>
-                {gt("Archetype")}
+                {gt`Archetype`}
               </Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 {BOT_BEE_ARCHETYPES.map((archetype) => {
@@ -461,7 +461,7 @@ function BotEditor(props: {
             </View>
             <View style={{ gap: 6 }}>
               <Text className="text-xs" style={{ color: palette.inkMuted }}>
-                {gt("Wing tint")}
+                {gt`Wing tint`}
               </Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
                 {BOT_BEE_WING_TINTS.map((tint) => {
@@ -473,7 +473,7 @@ function BotEditor(props: {
                       key={tint}
                       accessibilityRole="radio"
                       accessibilityState={{ selected }}
-                      accessibilityLabel={gt("{tint} wings", { tint: label })}
+                      accessibilityLabel={gt`${{ tint: label }} wings`}
                       hitSlop={4}
                       onPress={() => selectWingTint(tint)}
                       style={{
@@ -509,13 +509,13 @@ function BotEditor(props: {
           </View>
           {templated ? (
             <Text className="text-center text-sm" style={{ color: palette.inkMuted }}>
-              {gt("Hatch keeps its own name, handle and role. Change them once it is created.")}
+              {gt`Hatch keeps its own name, handle and role. Change them once it is created.`}
             </Text>
           ) : null}
           {templated
             ? null
             : field(
-                gt("Name"),
+                gt`Name`,
                 <TextInput
                   value={draft.name}
                   onChangeText={(next) =>
@@ -525,15 +525,15 @@ function BotEditor(props: {
                       ...(current.handleTouched ? {} : { handle: slugifyBotHandle(next) }),
                     }))
                   }
-                  placeholder={gt("Release captain")}
+                  placeholder={gt`Release captain`}
                   maxLength={100}
-                  accessibilityLabel={gt("Name")}
+                  accessibilityLabel={gt`Name`}
                 />,
               )}
           {templated
             ? null
             : field(
-                gt("Handle"),
+                gt`Handle`,
                 <TextInput
                   value={draft.handle}
                   onChangeText={(next) =>
@@ -542,48 +542,48 @@ function BotEditor(props: {
                   autoCapitalize="none"
                   autoCorrect={false}
                   maxLength={32}
-                  accessibilityLabel={gt("Handle")}
+                  accessibilityLabel={gt`Handle`}
                 />,
-                gt("Mention it as @{handle} in any thread.", { handle: handle || "handle" }),
+                gt`Mention it as @${{ handle: handle || "handle" }} in any thread.`,
               )}
           {field(
-            gt("Title"),
+            gt`Title`,
             <TextInput
               value={draft.title}
               onChangeText={(next) => patch({ title: next })}
-              placeholder={gt("Keeps releases on schedule")}
+              placeholder={gt`Keeps releases on schedule`}
               maxLength={160}
-              accessibilityLabel={gt("Title")}
+              accessibilityLabel={gt`Title`}
             />,
           )}
           {field(
-            gt("Description"),
+            gt`Description`,
             <TextInput
               value={draft.description}
               onChangeText={(next) => patch({ description: next })}
               multiline
-              accessibilityLabel={gt("Description")}
+              accessibilityLabel={gt`Description`}
             />,
           )}
           {templated
             ? null
             : field(
-                gt("Role"),
+                gt`Role`,
                 <TextInput
                   value={draft.rolePrompt}
                   onChangeText={(next) => patch({ rolePrompt: next })}
                   multiline
                   textAlignVertical="top"
                   style={{ minHeight: 140 }}
-                  placeholder={gt("What the bot does, how it works, and what it must never do.")}
-                  accessibilityLabel={gt("Role")}
+                  placeholder={gt`What the bot does, how it works, and what it must never do.`}
+                  accessibilityLabel={gt`Role`}
                 />,
-                gt("The bot reads this before every turn. It is saved as IDENTITY.md."),
+                gt`The bot reads this before every turn. It is saved as IDENTITY.md.`,
               )}
           {projects.length === 0
             ? null
             : field(
-                gt("Projects"),
+                gt`Projects`,
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                   {projects.map((project) => {
                     const selected = draft.projectIds.includes(project.id);
@@ -605,7 +605,7 @@ function BotEditor(props: {
                     );
                   })}
                 </View>,
-                gt("Where the bot works. It can still be asked about any project."),
+                gt`Where the bot works. It can still be asked about any project.`,
               )}
           {problem !== null && (draft.name.length > 0 || draft.handleTouched) ? (
             <Text className="text-sm" style={{ color: palette.nectar }}>
@@ -613,7 +613,7 @@ function BotEditor(props: {
             </Text>
           ) : null}
           <SwarmBotButton
-            label={initial === null ? gt("Create bot") : gt("Save bot")}
+            label={initial === null ? gt`Create bot` : gt`Save bot`}
             disabled={problem !== null || !canSave}
             loading={saving}
             onPress={() => void save()}

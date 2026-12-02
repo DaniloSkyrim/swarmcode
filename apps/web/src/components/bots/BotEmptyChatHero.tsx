@@ -7,7 +7,7 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -29,56 +29,56 @@ import type { BotConnectedAppItem, BotWorkspaceProject } from "./BotWorkspaceRig
 
 export interface BotStarterPrompt {
   readonly id: string;
-  readonly label: string;
-  readonly description: string;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
   readonly prompt: string;
 }
 
-const ARCHETYPE_TAGLINES: Readonly<Record<BotBeeArchetype, string>> = {
-  worker: msg("Ready to build, refactor, and ship changes across your repositories.", {
-    $context: "bot empty hero tagline",
-  }),
-  scout: msg("Ready to explore codebases, verify browser flows, and surface edge cases.", {
-    $context: "bot empty hero tagline",
-  }),
-  queen: msg("Ready to coordinate plans, break down work, and delegate across your hive.", {
-    $context: "bot empty hero tagline",
-  }),
-  guard: msg("Ready to review changes, check safety boundaries, and audit regressions.", {
-    $context: "bot empty hero tagline",
-  }),
-  alchemist: msg("Ready to design new bots, experiment with workflows, and refine your fleet.", {
-    $context: "bot empty hero tagline",
-  }),
-  pollinator: msg("Ready to triage updates, coordinate handoffs, and keep projects moving.", {
-    $context: "bot empty hero tagline",
-  }),
+const ARCHETYPE_TAGLINES: Readonly<Record<BotBeeArchetype, string | Msg>> = {
+  worker: msg({
+    context: "bot empty hero tagline",
+  })`Ready to build, refactor, and ship changes across your repositories.`,
+  scout: msg({
+    context: "bot empty hero tagline",
+  })`Ready to explore codebases, verify browser flows, and surface edge cases.`,
+  queen: msg({
+    context: "bot empty hero tagline",
+  })`Ready to coordinate plans, break down work, and delegate across your hive.`,
+  guard: msg({
+    context: "bot empty hero tagline",
+  })`Ready to review changes, check safety boundaries, and audit regressions.`,
+  alchemist: msg({
+    context: "bot empty hero tagline",
+  })`Ready to design new bots, experiment with workflows, and refine your fleet.`,
+  pollinator: msg({
+    context: "bot empty hero tagline",
+  })`Ready to triage updates, coordinate handoffs, and keep projects moving.`,
 };
 
 const HATCH_STARTERS: ReadonlyArray<BotStarterPrompt> = [
   {
     id: "hatch-design-bot",
-    label: msg("Design a specialist bot", { $context: "bot starter prompt" }),
-    description: msg("Walk through a role, tools, and safe defaults for a new bot.", {
-      $context: "bot starter prompt description",
-    }),
+    label: msg({ context: "bot starter prompt" })`Design a specialist bot`,
+    description: msg({
+      context: "bot starter prompt description",
+    })`Walk through a role, tools, and safe defaults for a new bot.`,
     prompt: "Help me design a new specialist bot for my workflow. Ask a few quick questions first.",
   },
   {
     id: "hatch-friction-scan",
-    label: msg("Scan for workflow friction", { $context: "bot starter prompt" }),
-    description: msg("Find repetitive tasks we can turn into playbooks or schedules.", {
-      $context: "bot starter prompt description",
-    }),
+    label: msg({ context: "bot starter prompt" })`Scan for workflow friction`,
+    description: msg({
+      context: "bot starter prompt description",
+    })`Find repetitive tasks we can turn into playbooks or schedules.`,
     prompt:
       "Run a quick friction scan on my current projects and suggest high-leverage bots or playbooks.",
   },
   {
     id: "hatch-audit-fleet",
-    label: msg("Review my bot setup", { $context: "bot starter prompt" }),
-    description: msg("Check roles, memory, and tool bindings for gaps.", {
-      $context: "bot starter prompt description",
-    }),
+    label: msg({ context: "bot starter prompt" })`Review my bot setup`,
+    description: msg({
+      context: "bot starter prompt description",
+    })`Check roles, memory, and tool bindings for gaps.`,
     prompt:
       "Review our current bot roster and suggest improvements to roles, schedules, or playbooks.",
   },
@@ -88,27 +88,27 @@ const ARCHETYPE_STARTERS: Readonly<Record<BotBeeArchetype, ReadonlyArray<BotStar
   worker: [
     {
       id: "worker-status",
-      label: msg("Inspect recent changes", { $context: "bot starter prompt" }),
-      description: msg("Summarize active branches, recent commits, and open work.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Inspect recent changes`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Summarize active branches, recent commits, and open work.`,
       prompt:
         "Inspect the current repository state and summarize recent changes and any pending issues.",
     },
     {
       id: "worker-fix",
-      label: msg("Triage a bug or failing check", { $context: "bot starter prompt" }),
-      description: msg("Locate root causes and propose a clean, tested fix.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Triage a bug or failing check`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Locate root causes and propose a clean, tested fix.`,
       prompt: "Check for any failing tests or type errors and outline the fastest clean fix.",
     },
     {
       id: "worker-plan",
-      label: msg("Plan a feature implementation", { $context: "bot starter prompt" }),
-      description: msg("Map touched files, edge cases, and verification steps.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Plan a feature implementation`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Map touched files, edge cases, and verification steps.`,
       prompt:
         "Help me plan the next feature cleanly. Ask which part of the codebase we are targeting.",
     },
@@ -116,28 +116,28 @@ const ARCHETYPE_STARTERS: Readonly<Record<BotBeeArchetype, ReadonlyArray<BotStar
   scout: [
     {
       id: "scout-audit",
-      label: msg("Explore a codebase area", { $context: "bot starter prompt" }),
-      description: msg("Trace data flow, call sites, and architectural boundaries.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Explore a codebase area`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Trace data flow, call sites, and architectural boundaries.`,
       prompt:
         "Help me map out an unfamiliar part of the project. Ask which feature or module to inspect.",
     },
     {
       id: "scout-qa",
-      label: msg("Run a QA walkthrough", { $context: "bot starter prompt" }),
-      description: msg("Check edge cases, regressions, and interactive flows.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Run a QA walkthrough`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Check edge cases, regressions, and interactive flows.`,
       prompt:
         "Prepare a focused QA checklist for our latest changes and identify risky edge cases.",
     },
     {
       id: "scout-deps",
-      label: msg("Find rough edges", { $context: "bot starter prompt" }),
-      description: msg("Surface broken links, TODOs, or stale assumptions.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Find rough edges`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Surface broken links, TODOs, or stale assumptions.`,
       prompt:
         "Scan the project for broken wiring, stale assumptions, or rough UX edges worth fixing.",
     },
@@ -145,28 +145,28 @@ const ARCHETYPE_STARTERS: Readonly<Record<BotBeeArchetype, ReadonlyArray<BotStar
   queen: [
     {
       id: "queen-plan",
-      label: msg("Break down a milestone", { $context: "bot starter prompt" }),
-      description: msg("Split a larger goal into clear, parallel workstreams.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Break down a milestone`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Split a larger goal into clear, parallel workstreams.`,
       prompt:
         "Help me break down our next milestone into clear, independent tasks with acceptance criteria.",
     },
     {
       id: "queen-brief",
-      label: msg("Draft a status brief", { $context: "bot starter prompt" }),
-      description: msg("Summarize progress, blockers, and next decisions.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Draft a status brief`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Summarize progress, blockers, and next decisions.`,
       prompt:
         "Compile a concise status brief of active work, open risks, and recommended next steps.",
     },
     {
       id: "queen-delegate",
-      label: msg("Coordinate a handoff", { $context: "bot starter prompt" }),
-      description: msg("Scope a task clearly for another bot or project thread.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Coordinate a handoff`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Scope a task clearly for another bot or project thread.`,
       prompt:
         "Help me scope a clean task brief that we can delegate to a specialist thread or bot.",
     },
@@ -174,26 +174,26 @@ const ARCHETYPE_STARTERS: Readonly<Record<BotBeeArchetype, ReadonlyArray<BotStar
   guard: [
     {
       id: "guard-review",
-      label: msg("Review uncommitted diff", { $context: "bot starter prompt" }),
-      description: msg("Check correctness, edge cases, and security assumptions.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Review uncommitted diff`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Check correctness, edge cases, and security assumptions.`,
       prompt: "Review the current diff for bugs, security risks, and missing test coverage.",
     },
     {
       id: "guard-perms",
-      label: msg("Audit safety boundaries", { $context: "bot starter prompt" }),
-      description: msg("Inspect permissions, secrets handling, and input checks.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Audit safety boundaries`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Inspect permissions, secrets handling, and input checks.`,
       prompt: "Audit our recent changes for permission gaps, secret exposure, or unsafe defaults.",
     },
     {
       id: "guard-release",
-      label: msg("Pre-release sanity check", { $context: "bot starter prompt" }),
-      description: msg("Verify checks, migrations, and rollback readiness.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Pre-release sanity check`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Verify checks, migrations, and rollback readiness.`,
       prompt:
         "Run a pre-release readiness review and flag anything that should be verified before shipping.",
     },
@@ -201,28 +201,28 @@ const ARCHETYPE_STARTERS: Readonly<Record<BotBeeArchetype, ReadonlyArray<BotStar
   alchemist: [
     {
       id: "alchemist-prototype",
-      label: msg("Prototype a new workflow", { $context: "bot starter prompt" }),
-      description: msg("Turn an idea into a concrete playbook or prototype.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Prototype a new workflow`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Turn an idea into a concrete playbook or prototype.`,
       prompt:
         "Let's prototype a new workflow or automation. Ask me what outcome I want to achieve.",
     },
     {
       id: "alchemist-refine",
-      label: msg("Refine prompts and playbooks", { $context: "bot starter prompt" }),
-      description: msg("Tighten instructions for reliability and speed.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Refine prompts and playbooks`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Tighten instructions for reliability and speed.`,
       prompt:
         "Review my current role and memory notes and suggest sharper, more reliable playbooks.",
     },
     {
       id: "alchemist-explore",
-      label: msg("Compare design options", { $context: "bot starter prompt" }),
-      description: msg("Weigh trade-offs across 2 or 3 crisp approaches.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Compare design options`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Weigh trade-offs across 2 or 3 crisp approaches.`,
       prompt:
         "Help me compare architectural or UX options with clear trade-offs and a recommendation.",
     },
@@ -230,26 +230,26 @@ const ARCHETYPE_STARTERS: Readonly<Record<BotBeeArchetype, ReadonlyArray<BotStar
   pollinator: [
     {
       id: "pollinator-triage",
-      label: msg("Triage inbox and updates", { $context: "bot starter prompt" }),
-      description: msg("Prioritize what needs a response first.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Triage inbox and updates`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Prioritize what needs a response first.`,
       prompt: "Summarize what needs attention right now and propose a prioritized action list.",
     },
     {
       id: "pollinator-release-notes",
-      label: msg("Draft release summary", { $context: "bot starter prompt" }),
-      description: msg("Turn recent changes into clear user-facing notes.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Draft release summary`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Turn recent changes into clear user-facing notes.`,
       prompt: "Draft concise, clear release notes summarizing the latest completed work.",
     },
     {
       id: "pollinator-followup",
-      label: msg("Prepare a follow-up update", { $context: "bot starter prompt" }),
-      description: msg("Outline next steps, owners, and open questions.", {
-        $context: "bot starter prompt description",
-      }),
+      label: msg({ context: "bot starter prompt" })`Prepare a follow-up update`,
+      description: msg({
+        context: "bot starter prompt description",
+      })`Outline next steps, owners, and open questions.`,
       prompt: "Help me write a concise follow-up update with clear next steps and open questions.",
     },
   ],
@@ -303,24 +303,18 @@ export function BotEmptyChatHero({
       : projects.filter((project) => bot.assignedProjectIds.includes(project.id));
   const projectsLabel =
     bot.assignedProjectIds.length === 0
-      ? gt("All projects")
+      ? gt`All projects`
       : assignedProjects.length === 0
-        ? gt("{count, plural, one {{count} project} other {{count} projects}}", {
-            count: bot.assignedProjectIds.length,
-          })
+        ? gt`${plural({ count: bot.assignedProjectIds.length }, { one: part`${{ count: bot.assignedProjectIds.length }} project`, other: part`${{ count: bot.assignedProjectIds.length }} projects` })}`
         : assignedProjects.length <= 2
           ? assignedProjects.map((project) => project.title).join(", ")
-          : gt("{first}, {second} +{rest}", {
-              first: assignedProjects[0]?.title ?? "",
-              second: assignedProjects[1]?.title ?? "",
-              rest: assignedProjects.length - 2,
-            });
+          : gt`${{ first: assignedProjects[0]?.title ?? "" }}, ${{ second: assignedProjects[1]?.title ?? "" }} +${{ rest: assignedProjects.length - 2 }}`;
 
-  const modelLabel = compactModelLabel(effectiveModelSelection) ?? gt("Default model");
+  const modelLabel = compactModelLabel(effectiveModelSelection) ?? gt`Default model`;
   const runtimeLabel =
     effectiveRuntimeMode !== null
       ? messages(BOT_RUNTIME_MODE_LABELS[effectiveRuntimeMode])
-      : gt("Workspace default");
+      : gt`Workspace default`;
 
   const grantedAppIds = new Set(bot.connectedAppIds);
   const grantedApps = connectedApps.filter((app) => grantedAppIds.has(app.id));
@@ -335,7 +329,7 @@ export function BotEmptyChatHero({
 
   return (
     <section
-      aria-label={gt("Welcome to {name}", { name: bot.name })}
+      aria-label={gt`Welcome to ${{ name: bot.name }}`}
       className="scrollbar-gutter-both max-h-[48vh] shrink-0 overflow-y-auto border-b border-border bg-card/40 px-4 py-5 sm:px-6"
     >
       <div className="mx-auto flex max-w-2xl flex-col items-center text-center">
@@ -370,16 +364,14 @@ export function BotEmptyChatHero({
           <Button onClick={onOpenAccessTab} size="xs" variant="outline">
             <Cpu aria-hidden />
             <span className="max-w-44 truncate">
-              {gt("{model} · {runtime}", { model: modelLabel, runtime: runtimeLabel })}
+              {gt`${{ model: modelLabel }} · ${{ runtime: runtimeLabel }}`}
             </span>
           </Button>
           {appsCount > 0 ? (
             <Button onClick={onOpenAccessTab} size="xs" variant="outline">
               <Plug aria-hidden />
               <span>
-                {gt("{count, plural, one {{count} app} other {{count} apps}}", {
-                  count: appsCount,
-                })}
+                {gt`${plural({ count: appsCount }, { one: part`${{ count: appsCount }} app`, other: part`${{ count: appsCount }} apps` })}`}
               </span>
               {grantedNeedsSetup > 0 ? (
                 <Badge size="sm" variant="warning">

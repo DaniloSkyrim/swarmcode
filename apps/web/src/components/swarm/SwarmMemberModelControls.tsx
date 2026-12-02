@@ -77,10 +77,8 @@ export function SwarmMemberModelControls(props: {
     if (next.instanceId !== selection.instanceId && isBusy) {
       toastManager.add({
         type: "info",
-        title: gt("{member} is working", { member: props.memberName }),
-        description: gt(
-          "Switch its provider after this turn ends. A model from the same provider can change now.",
-        ),
+        title: gt`${{ member: props.memberName }} is working`,
+        description: gt`Switch its provider after this turn ends. A model from the same provider can change now.`,
       });
       return;
     }
@@ -91,8 +89,8 @@ export function SwarmMemberModelControls(props: {
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     toastManager.add({
       type: "error",
-      title: gt("Could not change this member's model"),
-      description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+      title: gt`Could not change this member's model`,
+      description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
     });
   };
 
@@ -110,7 +108,7 @@ export function SwarmMemberModelControls(props: {
         compact
         disabled={!canOperate}
         triggerClassName="max-w-[min(9rem,100%)] shrink"
-        triggerAriaLabel={gt("Model for {member}", { member: props.memberName })}
+        triggerAriaLabel={gt`Model for ${{ member: props.memberName }}`}
         onInstanceModelChange={(instanceId, model, nextModelOptions) =>
           void apply(
             nextModelOptions !== undefined

@@ -11,7 +11,7 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { ArrowLeftIcon, ArrowRightIcon, BlocksIcon, FileTextIcon, PaletteIcon } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 
@@ -69,22 +69,22 @@ type EditTabId = "identity" | "role" | "capabilities";
 const EDIT_TABS = [
   {
     id: "identity",
-    label: msg("Identity & Bee", { $context: "bot editor tab" }),
+    label: msg({ context: "bot editor tab" })`Identity & Bee`,
     icon: PaletteIcon,
   },
   {
     id: "role",
-    label: msg("Instructions & Role", { $context: "bot editor tab" }),
+    label: msg({ context: "bot editor tab" })`Instructions & Role`,
     icon: FileTextIcon,
   },
   {
     id: "capabilities",
-    label: msg("Capabilities & Access", { $context: "bot editor tab" }),
+    label: msg({ context: "bot editor tab" })`Capabilities & Access`,
     icon: BlocksIcon,
   },
 ] as const satisfies readonly {
   readonly id: EditTabId;
-  readonly label: string;
+  readonly label: string | Msg;
   readonly icon: typeof PaletteIcon;
 }[];
 
@@ -309,7 +309,7 @@ function BotEditorBody({
     const trimmedName = name.trim();
     const normalizedHandle = slugifyBotHandle(handle);
     if (!trimmedName || !normalizedHandle || !avatarValue.trim()) {
-      setError(gt("Enter a name, a valid handle and an avatar."));
+      setError(gt`Enter a name, a valid handle and an avatar.`);
       return false;
     }
     return true;
@@ -320,7 +320,7 @@ function BotEditorBody({
     if (browserProfileId !== NEW_BROWSER_PROFILE_VALUE) return browserProfileId;
     const profile = await onCreateBrowserProfile?.(botName);
     if (!profile) {
-      throw new Error(gt("Could not create a browser profile. Remove one in Settings."));
+      throw new Error(gt`Could not create a browser profile. Remove one in Settings.`);
     }
     // Keep the new profile chosen if saving the bot fails, so a retry does not create another.
     setBrowserProfileId(profile.id);
@@ -331,7 +331,7 @@ function BotEditorBody({
     const trimmedName = name.trim();
     const normalizedHandle = slugifyBotHandle(handle);
     if (!trimmedName || !normalizedHandle || !avatarValue.trim()) {
-      setError(gt("Enter a name, a valid handle and an avatar."));
+      setError(gt`Enter a name, a valid handle and an avatar.`);
       if (mode === "edit") setEditTab("identity");
       return;
     }
@@ -376,7 +376,7 @@ function BotEditorBody({
     setSaving(true);
     void work()
       .catch((cause: unknown) =>
-        setError(thrownErrorMessage(cause, resolveMessage) ?? gt("The bot could not be saved.")),
+        setError(thrownErrorMessage(cause, resolveMessage) ?? gt`The bot could not be saved.`),
       )
       .finally(() => setSaving(false));
   };
@@ -437,9 +437,9 @@ function BotEditorBody({
 
   if (mode === "create") {
     const wizardSteps = [
-      gt("Starter", { $context: "bot creation wizard step" }),
-      gt("Identity & Bee", { $context: "bot creation wizard step" }),
-      gt("Capabilities", { $context: "bot creation wizard step" }),
+      gt({ context: "bot creation wizard step" })`Starter`,
+      gt({ context: "bot creation wizard step" })`Identity & Bee`,
+      gt({ context: "bot creation wizard step" })`Capabilities`,
     ];
     const wizardSummaries = [
       resolveMessage(selectedStarterPreset.label),
@@ -526,7 +526,7 @@ function BotEditorBody({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate font-semibold text-foreground text-sm">
-                      {name.trim() || gt("Untitled bot")}
+                      {name.trim() || gt`Untitled bot`}
                     </span>
                     {slugifyBotHandle(handle) ? (
                       <span className="font-mono text-muted-foreground text-xs">
@@ -540,7 +540,7 @@ function BotEditorBody({
                     ) : null}
                   </div>
                   <p className="truncate text-muted-foreground text-xs">
-                    {title.trim() || description.trim() || gt("Ready to join your hive.")}
+                    {title.trim() || description.trim() || gt`Ready to join your hive.`}
                   </p>
                 </div>
               </div>
@@ -650,7 +650,7 @@ function BotEditorBody({
 
         <div
           role="tablist"
-          aria-label={gt("Bot settings sections")}
+          aria-label={gt`Bot settings sections`}
           className="mt-2 grid auto-cols-fr grid-flow-col gap-1 rounded-xl bg-background p-1 ring-1 ring-inset ring-border/70"
         >
           {EDIT_TABS.map((tab) => {

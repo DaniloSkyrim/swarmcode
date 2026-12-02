@@ -46,10 +46,7 @@ export function describeAgyOrchestratorEffort(
   const { pair } = orchestratorPair(traits);
   return {
     detail: resolve(
-      msg("Orchestrator {plannerEffort} · Executor {executorEffort}", {
-        plannerEffort: antigravityThinkingLevelLabel(pair.plannerEffort, resolve),
-        executorEffort: antigravityThinkingLevelLabel(pair.executorEffort, resolve),
-      }),
+      msg`Orchestrator ${{ plannerEffort: antigravityThinkingLevelLabel(pair.plannerEffort, resolve) }} · Executor ${{ executorEffort: antigravityThinkingLevelLabel(pair.executorEffort, resolve) }}`,
     ),
     suffix: (
       <span
@@ -77,7 +74,7 @@ export function useAgyOrchestratorEffortColumn(
   const gt = useGT();
   if (!isOrchestrator(traits)) return null;
   return {
-    heading: <span className="whitespace-nowrap">{gt("Thinking Level")}</span>,
+    heading: <span className="whitespace-nowrap">{gt`Thinking Level`}</span>,
     levels: <OrchestratorEffortLevels traits={traits} rowClassName={rowClassName} />,
   };
 }
@@ -106,8 +103,8 @@ function OrchestratorEffortLevels(props: { traits: TraitsSelectionInput; rowClas
     <div className="flex flex-col gap-1" data-antigravity-orchestrator-effort>
       <RoleLevels
         role="planner"
-        ariaLabel={gt("Orchestrator thinking level")}
-        title={gt("Orchestrator")}
+        ariaLabel={gt`Orchestrator thinking level`}
+        title={gt`Orchestrator`}
         model={pair.plannerModel}
         levels={thinkingLevelsForAntigravityModel(pair.plannerModel, models)}
         selected={pair.plannerEffort}
@@ -117,8 +114,8 @@ function OrchestratorEffortLevels(props: { traits: TraitsSelectionInput; rowClas
       <div className="my-0.5 border-t border-border/60" />
       <RoleLevels
         role="executor"
-        ariaLabel={gt("Executor thinking level")}
-        title={gt("Executor")}
+        ariaLabel={gt`Executor thinking level`}
+        title={gt`Executor`}
         model={pair.executorModel}
         levels={thinkingLevelsForAntigravityModel(pair.executorModel, models)}
         selected={pair.executorEffort}

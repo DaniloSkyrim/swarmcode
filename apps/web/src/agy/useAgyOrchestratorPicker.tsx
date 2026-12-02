@@ -159,7 +159,7 @@ export function useAgyOrchestratorPicker(
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="flex items-center gap-1.5">
                 <span className="truncate font-medium text-foreground text-sm leading-tight">
-                  {gt("Orchestrator")}
+                  {gt`Orchestrator`}
                 </span>
                 {pinned.isActive ? (
                   <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
@@ -179,12 +179,10 @@ export function useAgyOrchestratorPicker(
             data-antigravity-orchestrator-use-default="true"
             disabled={pinnedDisabled}
             onClick={() => apply(pinned.entry.instanceId, pinned.defaults)}
-            aria-label={gt("Use default ({pair})", {
-              pair: formatAntigravityOrchestratorShortPair(pinned.defaults),
-            })}
+            aria-label={gt`Use default (${{ pair: formatAntigravityOrchestratorShortPair(pinned.defaults) }})`}
             className="shrink-0 cursor-pointer rounded-sm border border-border/70 bg-background/60 px-2 py-1 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {gt("Default", { $context: "quick action to use default orchestrator models" })}
+            {gt({ context: "quick action to use default orchestrator models" })`Default`}
           </button>
         </div>
       </div>

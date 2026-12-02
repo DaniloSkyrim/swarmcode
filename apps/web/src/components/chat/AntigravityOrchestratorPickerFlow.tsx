@@ -186,13 +186,13 @@ export function AntigravityOrchestratorPickerFlow({
           <button
             type="button"
             onClick={handleBackStep}
-            aria-label={gt("Back")}
+            aria-label={gt`Back`}
             className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:bg-foreground/[0.09] focus-visible:text-foreground"
           >
             <ArrowLeftIcon aria-hidden="true" className="size-3.5" />
           </button>
           <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
-            {step === "planner" ? gt("Choose Orchestrator") : gt("Choose Executor")}
+            {step === "planner" ? gt`Choose Orchestrator` : gt`Choose Executor`}
           </span>
           {step === "executor" ? (
             <Badge variant="outline" size="sm">
@@ -208,8 +208,8 @@ export function AntigravityOrchestratorPickerFlow({
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain px-2.5 py-2">
         <p className="text-muted-foreground text-xs leading-snug">
           {step === "planner"
-            ? gt("Plans the work, makes architectural decisions, and reviews edits.")
-            : gt("Carries out the plan: searches files, applies edits, and runs tests.")}
+            ? gt`Plans the work, makes architectural decisions, and reviews edits.`
+            : gt`Carries out the plan: searches files, applies edits, and runs tests.`}
         </p>
 
         {step === "planner"
@@ -219,8 +219,8 @@ export function AntigravityOrchestratorPickerFlow({
                 <GuideOptionCard
                   key={slug}
                   guide={guide}
-                  title={gt("Orchestrator ({model})", { model: guide.shortName })}
-                  idealForLabel={gt("Ideal for:")}
+                  title={gt`Orchestrator (${{ model: guide.shortName }})`}
+                  idealForLabel={gt`Ideal for:`}
                   isCurrent={isActiveOrchestrator && currentPair.plannerModel === slug}
                   showNextChevron
                   buttonRef={(node) => {
@@ -238,7 +238,7 @@ export function AntigravityOrchestratorPickerFlow({
                   key={slug}
                   guide={guide}
                   title={guide.name}
-                  idealForLabel={gt("Ideal as executor for:")}
+                  idealForLabel={gt`Ideal as executor for:`}
                   isCurrent={
                     isActiveOrchestrator &&
                     currentPair.plannerModel === selectedPlanner &&

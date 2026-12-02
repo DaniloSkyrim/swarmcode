@@ -19,7 +19,7 @@ import type {
 } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
-import { msg, T, useGT, useMessages, Var } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -49,40 +49,40 @@ const VALID_MEMBER_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/u;
 const LEADING_MENTION = /^\s*@(#?[a-z][a-z0-9_-]*)[\s,:]*/u;
 
 const MEMBER_STATE_LABELS = {
-  working: msg("Working", { $context: "swarm member state" }),
-  waiting: msg("Waiting", { $context: "swarm member state" }),
-  "needs-input": msg("Needs input", { $context: "swarm member state" }),
-  stopped: msg("Stopped", { $context: "swarm member state" }),
-  killed: msg("Retired", { $context: "swarm member state" }),
-} as const satisfies Record<AgySwarmMemberState, string>;
+  working: msg({ context: "swarm member state" })`Working`,
+  waiting: msg({ context: "swarm member state" })`Waiting`,
+  "needs-input": msg({ context: "swarm member state" })`Needs input`,
+  stopped: msg({ context: "swarm member state" })`Stopped`,
+  killed: msg({ context: "swarm member state" })`Retired`,
+} as const satisfies Record<AgySwarmMemberState, string | Msg>;
 
 const INTEGRITY_LABELS = {
-  development: msg("Development", { $context: "teamwork integrity mode" }),
-  demo: msg("Demo", { $context: "teamwork integrity mode" }),
-  benchmark: msg("Benchmark", { $context: "teamwork integrity mode" }),
-} as const satisfies Record<AgySwarmIntegrityMode, string>;
+  development: msg({ context: "teamwork integrity mode" })`Development`,
+  demo: msg({ context: "teamwork integrity mode" })`Demo`,
+  benchmark: msg({ context: "teamwork integrity mode" })`Benchmark`,
+} as const satisfies Record<AgySwarmIntegrityMode, string | Msg>;
 
 const MILESTONE_LABELS = {
-  pending: msg("Pending", { $context: "teamwork milestone status" }),
-  in_progress: msg("In progress", { $context: "teamwork milestone status" }),
-  verifying: msg("Verifying", { $context: "teamwork milestone status" }),
-  passed: msg("Passed", { $context: "teamwork milestone status" }),
-  blocked: msg("Blocked", { $context: "teamwork milestone status" }),
-} as const satisfies Record<AgySwarmMilestoneStatus, string>;
+  pending: msg({ context: "teamwork milestone status" })`Pending`,
+  in_progress: msg({ context: "teamwork milestone status" })`In progress`,
+  verifying: msg({ context: "teamwork milestone status" })`Verifying`,
+  passed: msg({ context: "teamwork milestone status" })`Passed`,
+  blocked: msg({ context: "teamwork milestone status" })`Blocked`,
+} as const satisfies Record<AgySwarmMilestoneStatus, string | Msg>;
 
 const GATE_LABELS = {
-  pending: msg("pending", { $context: "milestone review gate status" }),
-  running: msg("running", { $context: "milestone review gate status" }),
-  passed: msg("passed", { $context: "milestone review gate status" }),
-  failed: msg("failed", { $context: "milestone review gate status" }),
-} as const satisfies Record<AgySwarmGateStatus, string>;
+  pending: msg({ context: "milestone review gate status" })`pending`,
+  running: msg({ context: "milestone review gate status" })`running`,
+  passed: msg({ context: "milestone review gate status" })`passed`,
+  failed: msg({ context: "milestone review gate status" })`failed`,
+} as const satisfies Record<AgySwarmGateStatus, string | Msg>;
 
 const ROUND_LABELS = {
-  running: msg("Running", { $context: "boost round status" }),
-  fixed: msg("Fixed", { $context: "boost round status" }),
-  clean: msg("Clean", { $context: "boost round status" }),
-  blocked: msg("Blocked", { $context: "boost round status" }),
-} as const satisfies Record<AgySwarmBoostRoundStatus, string>;
+  running: msg({ context: "boost round status" })`Running`,
+  fixed: msg({ context: "boost round status" })`Fixed`,
+  clean: msg({ context: "boost round status" })`Clean`,
+  blocked: msg({ context: "boost round status" })`Blocked`,
+} as const satisfies Record<AgySwarmBoostRoundStatus, string | Msg>;
 
 function formatTokens(tokens: number): string {
   if (tokens < 1_000) return String(Math.max(0, Math.round(tokens)));
@@ -193,12 +193,12 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
     );
   };
 
-  const title = swarm?.title.trim() ? swarm.title : gt("Swarm");
+  const title = swarm?.title.trim() ? swarm.title : gt`Swarm`;
 
   if (addingWorker && swarm !== null) {
     return (
       <View collapsable={false} className="flex-1 bg-sheet">
-        <AppBar title={gt("Add worker")} subtitle={title} onBack={() => setAddingWorker(false)} />
+        <AppBar title={gt`Add worker`} subtitle={title} onBack={() => setAddingWorker(false)} />
         <ScreenContent>
           <AddWorkerForm
             key={swarm.id}
@@ -226,17 +226,17 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const tabOptions: Array<{ readonly value: SwarmTab; readonly label: string }> = [
     {
       value: "overview",
-      label: `${gt("Overview")}${overviewProgress}`,
+      label: `${gt`Overview`}${overviewProgress}`,
     },
     {
       value: "board",
-      label: swarm ? `${gt("Board")} (${swarm.head})` : gt("Board"),
+      label: swarm ? `${gt`Board`} (${swarm.head})` : gt`Board`,
     },
     {
       value: "members",
       label: swarm
-        ? `${gt("Members")} (${swarm.members.filter((m) => m.state !== "killed").length})`
-        : gt("Members"),
+        ? `${gt`Members`} (${swarm.members.filter((m) => m.state !== "killed").length})`
+        : gt`Members`,
     },
   ];
   const activeTab: SwarmTab = tabOptions.some((option) => option.value === selectedTab)
@@ -246,14 +246,14 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
-        title={gt("Swarm")}
+        title={gt`Swarm`}
         onBack={() => navigation.goBack()}
         actions={
           swarm !== null && canAdd
             ? [
                 {
                   icon: "person.badge.plus",
-                  accessibilityLabel: gt("Add worker"),
+                  accessibilityLabel: gt`Add worker`,
                   onPress: () => setAddingWorker(true),
                 },
               ]
@@ -318,7 +318,7 @@ function SwarmHeader(props: { readonly swarm: AgySwarmSnapshot; readonly title: 
   const needsInput = swarm.members.filter((member) => member.state === "needs-input").length;
   const metrics = swarm.metrics;
   const kindLabel =
-    swarm.kind === "boost" ? gt("Boost") : swarm.kind === "teamwork" ? gt("Teamwork") : null;
+    swarm.kind === "boost" ? gt`Boost` : swarm.kind === "teamwork" ? gt`Teamwork` : null;
   return (
     <View className="flex-row items-center gap-2.5 px-5 pb-3 pt-1">
       <View className="size-9 items-center justify-center rounded-lg border border-border bg-warning">
@@ -362,9 +362,7 @@ function SwarmHeader(props: { readonly swarm: AgySwarmSnapshot; readonly title: 
             <View className="flex-row items-center gap-1 rounded-md bg-warning px-1.5 py-0.5">
               <View className="size-1.5 rounded-full bg-warning-foreground" />
               <Text className="text-[11px] font-t3-medium text-warning-foreground">
-                {gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-                  count: needsInput,
-                })}
+                {gt`${plural({ count: needsInput }, { one: part`${{ count: needsInput }} needs input`, other: part`${{ count: needsInput }} need input` })}`}
               </Text>
             </View>
           ) : null}
@@ -442,8 +440,8 @@ function MobileSwarmBoard(props: {
       );
       if (isAtomCommandInterrupted(result)) return;
       Dialog.alert(
-        gt("Couldn't load earlier posts"),
-        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt("Try again."),
+        gt`Couldn't load earlier posts`,
+        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
       );
       return;
     }
@@ -474,15 +472,15 @@ function MobileSwarmBoard(props: {
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       Dialog.alert(
-        gt("Couldn't post to board"),
-        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt("Try again."),
+        gt`Couldn't post to board`,
+        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
       );
       return;
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setDraft("");
     if (result.value.note) {
-      Dialog.alert(gt("Posted #{seq}", { seq: result.value.seq }), result.value.note);
+      Dialog.alert(gt`Posted #${{ seq: result.value.seq }}`, result.value.note);
     }
   };
 
@@ -502,14 +500,14 @@ function MobileSwarmBoard(props: {
           multiline
           value={draft}
           editable={!sending}
-          placeholder={gt("Message the board…")}
-          accessibilityLabel={gt("Message the board")}
+          placeholder={gt`Message the board…`}
+          accessibilityLabel={gt`Message the board`}
           onChangeText={setDraft}
           className="max-h-28 min-h-10 flex-1 py-2"
         />
         <IconButton
           icon="arrow.up"
-          accessibilityLabel={gt("Send board message")}
+          accessibilityLabel={gt`Send board message`}
           disabled={sending || draft.trim().length === 0}
           onPress={() => void handleSend()}
         />
@@ -533,8 +531,8 @@ function MobileSwarmBoard(props: {
               loading={loadingOlder}
               label={
                 loadingOlder
-                  ? gt("Loading earlier posts…")
-                  : gt("Load earlier posts ({count})", { count: remainingCount })
+                  ? gt`Loading earlier posts…`
+                  : gt`Load earlier posts (${{ count: remainingCount }})`
               }
               onPress={() => void handleLoadEarlier()}
             />
@@ -595,7 +593,7 @@ function MobileSwarmBoard(props: {
                 <View className="min-w-0 flex-1 gap-1">
                   <View className="flex-row items-center gap-1.5">
                     <Text className="text-xs font-t3-bold text-foreground">
-                      {post.from === "user" ? gt("You") : `@${post.from}`}
+                      {post.from === "user" ? gt`You` : `@${post.from}`}
                     </Text>
                     {post.mentions.length > 0 ? (
                       <Text
@@ -677,8 +675,8 @@ function MobileSwarmMembers(props: {
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       Dialog.alert(
-        gt("Couldn't wake @{member}", { member: member.name }),
-        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt("Try again."),
+        gt`Couldn't wake @${{ member: member.name }}`,
+        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
       );
       return;
     }
@@ -701,18 +699,15 @@ function MobileSwarmMembers(props: {
       const message = thrownErrorMessage(squashAtomCommandFailure(result), resolve);
       if (!force && isDirtyWorktreeError(message)) {
         Dialog.confirm({
-          title: gt("Discard uncommitted changes for @{member}?", { member: member.name }),
-          message: message ?? gt("This worktree has uncommitted changes."),
-          confirmText: gt("Force retire"),
+          title: gt`Discard uncommitted changes for @${{ member: member.name }}?`,
+          message: message ?? gt`This worktree has uncommitted changes.`,
+          confirmText: gt`Force retire`,
           destructive: true,
           onConfirm: () => void executeKill(member, true),
         });
         return;
       }
-      Dialog.alert(
-        gt("Couldn't retire @{member}", { member: member.name }),
-        message ?? gt("Try again."),
-      );
+      Dialog.alert(gt`Couldn't retire @${{ member: member.name }}`, message ?? gt`Try again.`);
       return;
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -721,12 +716,12 @@ function MobileSwarmMembers(props: {
   const confirmKill = (member: AgySwarmMember) => {
     if (busyNamesRef.current.has(member.name)) return;
     Dialog.confirm({
-      title: gt("Retire @{member}?", { member: member.name }),
+      title: gt`Retire @${{ member: member.name }}?`,
       message:
         member.workspace === "worktree"
-          ? gt("This stops the worker permanently and removes its isolated worktree if clean.")
-          : gt("This stops the worker permanently. Its conversation history stays readable."),
-      confirmText: gt("Retire"),
+          ? gt`This stops the worker permanently and removes its isolated worktree if clean.`
+          : gt`This stops the worker permanently. Its conversation history stays readable.`,
+      confirmText: gt`Retire`,
       destructive: true,
       onConfirm: () => void executeKill(member, false),
     });
@@ -738,7 +733,7 @@ function MobileSwarmMembers(props: {
     const showRetry =
       isLive && props.canRetry && (member.state === "stopped" || member.state === "waiting");
     const showKill = isLive && props.canKill && member.role !== "coordinator";
-    const branchLabel = member.branch ?? (member.workspace === "worktree" ? gt("worktree") : null);
+    const branchLabel = member.branch ?? (member.workspace === "worktree" ? gt`worktree` : null);
     const owns = member.owns ?? [];
     const metrics = member.metrics;
     const hasMetrics = metrics !== undefined && (metrics.turns > 0 || metrics.totalTokens > 0);
@@ -822,7 +817,7 @@ function MobileSwarmMembers(props: {
                     <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
                       {owns.length === 1
                         ? owns[0]
-                        : gt("{first} +{rest}", { first: owns[0]!, rest: owns.length - 1 })}
+                        : gt`${{ first: owns[0]! }} +${{ rest: owns.length - 1 }}`}
                     </Text>
                   </View>
                 ) : null}
@@ -840,7 +835,7 @@ function MobileSwarmMembers(props: {
         {showRetry ? (
           <IconButton
             icon="arrow.clockwise"
-            accessibilityLabel={gt("Wake @{member}", { member: member.name })}
+            accessibilityLabel={gt`Wake @${{ member: member.name }}`}
             disabled={busyNames.has(member.name)}
             onPress={() => void handleRetry(member)}
           />
@@ -848,7 +843,7 @@ function MobileSwarmMembers(props: {
         {showKill ? (
           <IconButton
             icon="trash"
-            accessibilityLabel={gt("Retire @{member}", { member: member.name })}
+            accessibilityLabel={gt`Retire @${{ member: member.name }}`}
             disabled={busyNames.has(member.name)}
             onPress={() => confirmKill(member)}
           />
@@ -936,8 +931,8 @@ function MobileSwarmOverview(props: {
   const coordinatorSnippet = coordinator
     ? mobileMemberSnippet(coordinator, props.swarm.posts) ||
       (coordinator.state === "working"
-        ? gt("Planning and delegating tasks")
-        : gt("Waiting for worker updates"))
+        ? gt`Planning and delegating tasks`
+        : gt`Waiting for worker updates`)
     : "";
   const isCurrentCoordinator = coordinator?.threadId === props.currentThreadId;
 
@@ -1112,7 +1107,7 @@ function MobileSwarmOverview(props: {
             <T>The team</T>
           </Text>
           <Text className="font-mono text-xs tabular-nums text-foreground-muted">
-            {workingCount > 0 ? gt("{count} working", { count: workingCount }) : liveCount}
+            {workingCount > 0 ? gt`${{ count: workingCount }} working` : liveCount}
           </Text>
         </View>
 
@@ -1227,10 +1222,7 @@ function MobileSwarmOverview(props: {
             {!expanded && hiddenCount > 0 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt(
-                  "{count, plural, one {Show {count} more worker} other {Show {count} more workers}}",
-                  { count: hiddenCount },
-                )}
+                accessibilityLabel={gt`${plural({ count: hiddenCount }, { one: part`Show ${{ count: hiddenCount }} more worker`, other: part`Show ${{ count: hiddenCount }} more workers` })}`}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   setExpanded(true);
@@ -1253,7 +1245,7 @@ function MobileSwarmOverview(props: {
             {expanded && hasOverflow ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Show fewer workers")}
+                accessibilityLabel={gt`Show fewer workers`}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   setExpanded(false);
@@ -1311,7 +1303,7 @@ function MobileSwarmOverview(props: {
               </View>
               <IconButton
                 icon="xmark"
-                accessibilityLabel={gt("Show all workers")}
+                accessibilityLabel={gt`Show all workers`}
                 onPress={() => setSelectedWorker(null)}
               />
             </View>
@@ -1333,7 +1325,7 @@ function MobileSwarmOverview(props: {
             <View className="flex-row flex-wrap items-center gap-2 pt-1">
               {selectedWorker.threadId !== props.currentThreadId ? (
                 <Button
-                  label={gt("Open thread")}
+                  label={gt`Open thread`}
                   icon="arrow.up.right"
                   tone="secondary"
                   size="compact"
@@ -1341,7 +1333,7 @@ function MobileSwarmOverview(props: {
                 />
               ) : null}
               <Button
-                label={gt("View on board")}
+                label={gt`View on board`}
                 icon="bubble.left.and.bubble.right"
                 tone="text"
                 size="compact"
@@ -1544,8 +1536,8 @@ function AddWorkerForm(props: {
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       Dialog.alert(
-        gt("Couldn't add worker"),
-        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt("Try again."),
+        gt`Couldn't add worker`,
+        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
       );
       return;
     }
@@ -1570,7 +1562,7 @@ function AddWorkerForm(props: {
             autoCorrect={false}
             value={name}
             editable={!pending}
-            placeholder={gt("e.g. reviewer, api-fix")}
+            placeholder={gt`e.g. reviewer, api-fix`}
             onChangeText={setName}
           />
           {nameInvalid ? (
@@ -1591,7 +1583,7 @@ function AddWorkerForm(props: {
             multiline
             value={brief}
             editable={!pending}
-            placeholder={gt("What this worker owns and what done looks like")}
+            placeholder={gt`What this worker owns and what done looks like`}
             onChangeText={setBrief}
             className="min-h-24"
           />
@@ -1607,8 +1599,8 @@ function AddWorkerForm(props: {
               if (!readOnly) setWorkspace(next);
             }}
             options={[
-              { value: "inherit", label: gt("Shared") },
-              { value: "worktree", label: gt("Isolated worktree") },
+              { value: "inherit", label: gt`Shared` },
+              { value: "worktree", label: gt`Isolated worktree` },
             ]}
           />
         </View>
@@ -1619,7 +1611,7 @@ function AddWorkerForm(props: {
           <View className="flex-row flex-wrap gap-2">
             <Chip
               size="small"
-              label={gt("Read-only")}
+              label={gt`Read-only`}
               selected={readOnly}
               disabled={pending}
               onPress={() => {
@@ -1632,7 +1624,7 @@ function AddWorkerForm(props: {
             />
             <Chip
               size="small"
-              label={gt("Delegated manager")}
+              label={gt`Delegated manager`}
               selected={manager}
               disabled={pending}
               onPress={() => setManager((current) => !current)}
@@ -1648,7 +1640,7 @@ function AddWorkerForm(props: {
             autoCorrect={false}
             value={model}
             editable={!pending}
-            placeholder={gt("Inherit coordinator")}
+            placeholder={gt`Inherit coordinator`}
             onChangeText={setModel}
           />
         </View>
@@ -1661,7 +1653,7 @@ function AddWorkerForm(props: {
             autoCorrect={false}
             value={ownsRaw}
             editable={!pending}
-            placeholder={gt("src/api/, tests/")}
+            placeholder={gt`src/api/, tests/`}
             onChangeText={setOwnsRaw}
           />
         </View>
@@ -1669,14 +1661,14 @@ function AddWorkerForm(props: {
           <Button
             tone="secondary"
             size="compact"
-            label={gt("Cancel")}
+            label={gt`Cancel`}
             disabled={pending}
             onPress={props.onCancel}
           />
           <Button
             tone="primary"
             size="compact"
-            label={pending ? gt("Adding…") : gt("Add worker")}
+            label={pending ? gt`Adding…` : gt`Add worker`}
             loading={pending}
             disabled={!canSubmit}
             onPress={() => void handleSubmit()}

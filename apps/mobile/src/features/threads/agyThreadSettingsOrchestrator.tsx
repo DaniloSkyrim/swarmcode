@@ -70,8 +70,8 @@ export function useAgyOrchestratorSubmenuTitle() {
   const gt = useGT();
   return (submenu: AgyOrchestratorSubmenu) =>
     submenu.kind === "antigravityOrchestratorExecutor"
-      ? gt("Choose Executor")
-      : gt("Choose Orchestrator");
+      ? gt`Choose Executor`
+      : gt`Choose Orchestrator`;
 }
 
 export type AgyOrchestratorCatalogItem = {
@@ -265,7 +265,7 @@ export function AgyOrchestratorCatalogRow(props: {
           <View className="min-w-0 flex-1 gap-0.5">
             <View className="flex-row items-center gap-1.5">
               <Text textRole="body" className="font-t3-medium text-foreground" numberOfLines={1}>
-                {gt("Orchestrator")}
+                {gt`Orchestrator`}
               </Text>
               {isSelected ? (
                 <SymbolView
@@ -290,14 +290,12 @@ export function AgyOrchestratorCatalogRow(props: {
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Use default ({pair})", {
-            pair: formatAntigravityOrchestratorShortPair(defaults),
-          })}
+          accessibilityLabel={gt`Use default (${{ pair: formatAntigravityOrchestratorShortPair(defaults) }})`}
           className="rounded-full border border-border-subtle px-2.5 py-1 active:opacity-70"
           onPress={() => session.agyOrchestrator.selectPair(option, defaults)}
         >
           <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-            {gt("Default", { $context: "quick action to use default orchestrator models" })}
+            {gt({ context: "quick action to use default orchestrator models" })`Default`}
           </Text>
         </Pressable>
       </View>
@@ -331,8 +329,8 @@ export function AgyOrchestratorChoicePage(props: {
           return {
             slug,
             guide,
-            title: gt("Orchestrator ({model})", { model: antigravityOrchestratorShortName(slug) }),
-            idealFor: gt("Ideal for: {detail}", { detail: guide.idealFor }),
+            title: gt`Orchestrator (${{ model: antigravityOrchestratorShortName(slug) }})`,
+            idealFor: gt`Ideal for: ${{ detail: guide.idealFor }}`,
             isCurrent: currentPair.plannerModel === slug,
             onPress: () => {
               void Haptics.selectionAsync();
@@ -351,7 +349,7 @@ export function AgyOrchestratorChoicePage(props: {
             slug,
             guide,
             title: guide.name,
-            idealFor: gt("Ideal as executor for: {detail}", { detail: guide.idealFor }),
+            idealFor: gt`Ideal as executor for: ${{ detail: guide.idealFor }}`,
             isCurrent: currentPair.executorModel === slug,
             onPress: () => {
               const option = session.agyOrchestrator.findModelOptionByKey(submenu.optionKey);
@@ -390,12 +388,8 @@ export function AgyOrchestratorChoicePage(props: {
     >
       <Text textRole="footnote" className="px-1 text-foreground-muted">
         {submenu.kind === "antigravityOrchestratorPlanner"
-          ? gt(
-              "Step 1 of 2 · Plans the work, makes architectural decisions, and reviews the final result.",
-            )
-          : gt("Step 2 of 2 · Orchestrator: {planner}. Carries out searches, edits, and tests.", {
-              planner: antigravityOrchestratorShortName(submenu.plannerModel),
-            })}
+          ? gt`Step 1 of 2 · Plans the work, makes architectural decisions, and reviews the final result.`
+          : gt`Step 2 of 2 · Orchestrator: ${{ planner: antigravityOrchestratorShortName(submenu.plannerModel) }}. Carries out searches, edits, and tests.`}
       </Text>
       <View className="gap-3">
         {cards.map((card) => (

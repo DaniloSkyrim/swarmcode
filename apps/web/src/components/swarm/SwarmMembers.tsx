@@ -30,7 +30,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { openSideThread } from "~/lib/sideChatPane";
@@ -78,11 +78,11 @@ import {
   type MemberStateFilter,
 } from "./swarmTabs.logic";
 
-const STATE_FILTER_LABELS: Record<MemberStateFilter, string> = {
-  all: msg("All", { $context: "swarm members state filter" }),
-  "needs-input": msg("Needs input", { $context: "swarm members state filter" }),
-  working: msg("Working", { $context: "swarm members state filter" }),
-  "standing-by": msg("Standing by", { $context: "swarm members state filter" }),
+const STATE_FILTER_LABELS: Record<MemberStateFilter, string | Msg> = {
+  all: msg({ context: "swarm members state filter" })`All`,
+  "needs-input": msg({ context: "swarm members state filter" })`Needs input`,
+  working: msg({ context: "swarm members state filter" })`Working`,
+  "standing-by": msg({ context: "swarm members state filter" })`Standing by`,
 };
 
 const CONTEXT_TONE_BAR: Record<"normal" | "warning" | "danger", string> = {
@@ -160,26 +160,17 @@ function ContextHairlineGauge(props: { member: AgySwarmMember }) {
         <div className="flex flex-col gap-0.5 text-xs tabular-nums">
           {usage ? (
             <span>
-              {gt("Context: {used} / {max} ({percent}%)", {
-                used: formatTokenCount(usage.used),
-                max: formatTokenCount(usage.max),
-                percent: usage.percent,
-              })}
+              {gt`Context: ${{ used: formatTokenCount(usage.used) }} / ${{ max: formatTokenCount(usage.max) }} (${{ percent: usage.percent }}%)`}
             </span>
           ) : null}
           {metrics && metrics.turns > 0 ? (
             <span>
-              {gt("{count, plural, one {{count} turn} other {{count} turns}}", {
-                count: metrics.turns,
-              })}
+              {gt`${plural({ count: metrics.turns }, { one: part`${{ count: metrics.turns }} turn`, other: part`${{ count: metrics.turns }} turns` })}`}
             </span>
           ) : null}
           {metrics && metrics.totalTokens > 0 ? (
             <span>
-              {gt("Input: {input} · Output: {output}", {
-                input: formatTokenCount(metrics.inputTokens),
-                output: formatTokenCount(metrics.outputTokens),
-              })}
+              {gt`Input: ${{ input: formatTokenCount(metrics.inputTokens) }} · Output: ${{ output: formatTokenCount(metrics.outputTokens) }}`}
             </span>
           ) : null}
         </div>
@@ -326,35 +317,28 @@ function MemberInspector(props: {
           {member.metrics && (member.metrics.turns > 0 || member.metrics.totalTokens > 0) ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-2xs tabular-nums text-muted-foreground">
               <span>
-                {gt("{count, plural, one {{count} turn} other {{count} turns}}", {
-                  count: member.metrics.turns,
-                })}
+                {gt`${plural({ count: member.metrics.turns }, { one: part`${{ count: member.metrics.turns }} turn`, other: part`${{ count: member.metrics.turns }} turns` })}`}
               </span>
               {member.metrics.totalTokens > 0 ? (
                 <span>
-                  {gt("In {input} · Out {output}", {
-                    input: formatTokenCount(member.metrics.inputTokens),
-                    output: formatTokenCount(member.metrics.outputTokens),
-                  })}
+                  {gt`In ${{ input: formatTokenCount(member.metrics.inputTokens) }} · Out ${{ output: formatTokenCount(member.metrics.outputTokens) }}`}
                 </span>
               ) : null}
               {member.metrics.cachedInputTokens > 0 && member.metrics.inputTokens > 0 ? (
                 <span>
-                  {gt("Cached {percent}%", {
+                  {gt`Cached ${{
                     percent: Math.min(
                       100,
                       Math.round(
                         (member.metrics.cachedInputTokens / member.metrics.inputTokens) * 100,
                       ),
                     ),
-                  })}
+                  }}%`}
                 </span>
               ) : null}
               {member.metrics.reasoningTokens > 0 ? (
                 <span>
-                  {gt("Reasoning {tokens}", {
-                    tokens: formatTokenCount(member.metrics.reasoningTokens),
-                  })}
+                  {gt`Reasoning ${{ tokens: formatTokenCount(member.metrics.reasoningTokens) }}`}
                 </span>
               ) : null}
             </div>
@@ -404,16 +388,14 @@ function MemberInspector(props: {
         {member.addedBy ? (
           <span>
             <T>
-              Added by <Var>{member.addedBy === "user" ? gt("You") : `@${member.addedBy}`}</Var>
+              Added by <Var>{member.addedBy === "user" ? gt`You` : `@${member.addedBy}`}</Var>
             </T>
           </span>
         ) : null}
         <span className="font-mono tabular-nums">
-          {gt("Last read #{seq}", { seq: member.lastReadSeq })}
+          {gt`Last read #${{ seq: member.lastReadSeq }}`}
           {unread > 0 ? (
-            <span className="ms-1 text-info-foreground">
-              {gt("({count} behind)", { count: unread })}
-            </span>
+            <span className="ms-1 text-info-foreground">{gt`(${{ count: unread }} behind)`}</span>
           ) : null}
         </span>
       </div>
@@ -433,12 +415,12 @@ function MemberInspector(props: {
                       <Button
                         variant="ghost-muted"
                         size="icon-micro"
-                        aria-label={gt("Copy worktree path")}
+                        aria-label={gt`Copy worktree path`}
                         onClick={() =>
                           copyText(
                             member.worktreePath!,
-                            gt("Copied worktree path"),
-                            gt("Couldn't copy path"),
+                            gt`Copied worktree path`,
+                            gt`Couldn't copy path`,
                           )
                         }
                       />
@@ -446,7 +428,7 @@ function MemberInspector(props: {
                   >
                     <CopyIcon />
                   </TooltipTrigger>
-                  <TooltipPopup>{gt("Copy worktree path")}</TooltipPopup>
+                  <TooltipPopup>{gt`Copy worktree path`}</TooltipPopup>
                 </Tooltip>
               ) : null}
             </div>
@@ -463,12 +445,12 @@ function MemberInspector(props: {
                     <Button
                       variant="ghost-muted"
                       size="icon-micro"
-                      aria-label={gt("Copy scratch directory")}
+                      aria-label={gt`Copy scratch directory`}
                       onClick={() =>
                         copyText(
                           member.scratchDir!,
-                          gt("Copied scratch directory"),
-                          gt("Couldn't copy path"),
+                          gt`Copied scratch directory`,
+                          gt`Couldn't copy path`,
                         )
                       }
                     />
@@ -476,7 +458,7 @@ function MemberInspector(props: {
                 >
                   <CopyIcon />
                 </TooltipTrigger>
-                <TooltipPopup>{gt("Copy scratch directory")}</TooltipPopup>
+                <TooltipPopup>{gt`Copy scratch directory`}</TooltipPopup>
               </Tooltip>
             </div>
           ) : null}
@@ -615,7 +597,7 @@ function MemberCard(props: {
                         #{member.lastPostSeq}
                       </TooltipTrigger>
                       <TooltipPopup>
-                        {gt("View @{member} posts on board", { member: member.name })}
+                        {gt`View @${{ member: member.name }} posts on board`}
                       </TooltipPopup>
                     </Tooltip>
                   ) : (
@@ -633,8 +615,8 @@ function MemberCard(props: {
                         aria-expanded={props.expanded}
                         aria-label={
                           props.expanded
-                            ? gt("Collapse details for {member}", { member: member.name })
-                            : gt("Inspect {member}", { member: member.name })
+                            ? gt`Collapse details for ${{ member: member.name }}`
+                            : gt`Inspect ${{ member: member.name }}`
                         }
                         onClick={props.onToggleExpanded}
                       />
@@ -645,7 +627,7 @@ function MemberCard(props: {
                     />
                   </TooltipTrigger>
                   <TooltipPopup>
-                    {props.expanded ? gt("Hide details") : gt("Inspect details")}
+                    {props.expanded ? gt`Hide details` : gt`Inspect details`}
                   </TooltipPopup>
                 </Tooltip>
               </div>
@@ -656,9 +638,7 @@ function MemberCard(props: {
                 {showLiveActivitySpinner ? <Spinner size="xs" tone="muted" /> : null}
                 <span className="min-w-0 truncate">
                   {props.snippet ||
-                    (unread > 0
-                      ? gt("{count} unread on board", { count: unread })
-                      : gt("Standing by"))}
+                    (unread > 0 ? gt`${{ count: unread }} unread on board` : gt`Standing by`)}
                 </span>
               </div>
               <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
@@ -848,14 +828,14 @@ export function SwarmMembers(props: {
       if (isAtomCommandInterrupted(result)) return;
       toastManager.add({
         type: "error",
-        title: gt("Couldn't wake @{member}", { member: member.name }),
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+        title: gt`Couldn't wake @${{ member: member.name }}`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Woke @{member}", { member: member.name }),
+      title: gt`Woke @${{ member: member.name }}`,
       description: result.value.message,
     });
   };
@@ -881,7 +861,7 @@ export function SwarmMembers(props: {
       if (!force && isDirtyWorktreeKillError(message)) {
         setKillPrompt({
           member: target,
-          dirtyReason: message ?? gt("This worktree has uncommitted changes."),
+          dirtyReason: message ?? gt`This worktree has uncommitted changes.`,
           pending: false,
         });
         return;
@@ -889,15 +869,15 @@ export function SwarmMembers(props: {
       setKillPrompt(null);
       toastManager.add({
         type: "error",
-        title: gt("Couldn't retire @{member}", { member: target.name }),
-        description: message ?? gt("Try again."),
+        title: gt`Couldn't retire @${{ member: target.name }}`,
+        description: message ?? gt`Try again.`,
       });
       return;
     }
     setKillPrompt(null);
     toastManager.add({
       type: "success",
-      title: gt("Retired @{member}", { member: target.name }),
+      title: gt`Retired @${{ member: target.name }}`,
       description: result.value.message,
     });
   };
@@ -957,8 +937,8 @@ export function SwarmMembers(props: {
           <InputGroupInput
             type="search"
             value={query}
-            placeholder={gt("Search members, models, paths")}
-            aria-label={gt("Search members")}
+            placeholder={gt`Search members, models, paths`}
+            aria-label={gt`Search members`}
             onChange={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || !event.currentTarget.value) return;
@@ -998,7 +978,7 @@ export function SwarmMembers(props: {
               {props.onClearFocus ? (
                 <button
                   type="button"
-                  aria-label={gt("Clear focused member")}
+                  aria-label={gt`Clear focused member`}
                   onClick={props.onClearFocus}
                   className="grid size-4 cursor-pointer place-items-center rounded-xs hover:bg-info/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >

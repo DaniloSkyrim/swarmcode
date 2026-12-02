@@ -12,7 +12,7 @@ import {
   type BotBeeIdentitySource,
   type BotBeeMood,
 } from "@t3tools/shared/beePersonality";
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, msg, useGT, useMessages, type Msg } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -21,50 +21,50 @@ import { cn } from "~/lib/utils";
 import { BotBeeArt } from "./BotBeeArt";
 import { BotBeeAvatar } from "./BotBeeAvatar";
 
-const ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string>> = {
-  worker: msg("Worker", { $context: "bot bee archetype" }),
-  scout: msg("Scout", { $context: "bot bee archetype" }),
-  queen: msg("Queen", { $context: "bot bee archetype" }),
-  guard: msg("Guard", { $context: "bot bee archetype" }),
-  alchemist: msg("Alchemist", { $context: "bot bee archetype" }),
-  pollinator: msg("Pollinator", { $context: "bot bee archetype" }),
+const ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string | Msg>> = {
+  worker: msg({ context: "bot bee archetype" })`Worker`,
+  scout: msg({ context: "bot bee archetype" })`Scout`,
+  queen: msg({ context: "bot bee archetype" })`Queen`,
+  guard: msg({ context: "bot bee archetype" })`Guard`,
+  alchemist: msg({ context: "bot bee archetype" })`Alchemist`,
+  pollinator: msg({ context: "bot bee archetype" })`Pollinator`,
 };
 
-const ARCHETYPE_ROLES: Readonly<Record<BotBeeArchetype, string>> = {
-  worker: msg("Builder and repo engineer", { $context: "bot bee archetype role" }),
-  scout: msg("QA explorer and researcher", { $context: "bot bee archetype role" }),
-  queen: msg("Planner and coordinator", { $context: "bot bee archetype role" }),
-  guard: msg("Reviewer and gatekeeper", { $context: "bot bee archetype role" }),
-  alchemist: msg("Designer and experimenter", { $context: "bot bee archetype role" }),
-  pollinator: msg("Inbox and release courier", { $context: "bot bee archetype role" }),
+const ARCHETYPE_ROLES: Readonly<Record<BotBeeArchetype, string | Msg>> = {
+  worker: msg({ context: "bot bee archetype role" })`Builder and repo engineer`,
+  scout: msg({ context: "bot bee archetype role" })`QA explorer and researcher`,
+  queen: msg({ context: "bot bee archetype role" })`Planner and coordinator`,
+  guard: msg({ context: "bot bee archetype role" })`Reviewer and gatekeeper`,
+  alchemist: msg({ context: "bot bee archetype role" })`Designer and experimenter`,
+  pollinator: msg({ context: "bot bee archetype role" })`Inbox and release courier`,
 };
 
-const WING_TINT_LABELS: Readonly<Record<BotBeeWingTint, string>> = {
-  ice: msg("Ice", { $context: "bot bee wing tint" }),
-  honey: msg("Honey", { $context: "bot bee wing tint" }),
-  violet: msg("Violet", { $context: "bot bee wing tint" }),
-  mint: msg("Mint", { $context: "bot bee wing tint" }),
-  rose: msg("Rose", { $context: "bot bee wing tint" }),
+const WING_TINT_LABELS: Readonly<Record<BotBeeWingTint, string | Msg>> = {
+  ice: msg({ context: "bot bee wing tint" })`Ice`,
+  honey: msg({ context: "bot bee wing tint" })`Honey`,
+  violet: msg({ context: "bot bee wing tint" })`Violet`,
+  mint: msg({ context: "bot bee wing tint" })`Mint`,
+  rose: msg({ context: "bot bee wing tint" })`Rose`,
 };
 
-const CELL_COLOR_LABELS: Readonly<Record<BotBeeCellColorKey, string>> = {
-  accent: msg("Violet", { $context: "bot hive cell colour" }),
-  info: msg("Sky", { $context: "bot hive cell colour" }),
-  success: msg("Mint", { $context: "bot hive cell colour" }),
-  warning: msg("Honey", { $context: "bot hive cell colour" }),
-  error: msg("Nectar", { $context: "bot hive cell colour" }),
-  neutral: msg("Sand", { $context: "bot hive cell colour" }),
+const CELL_COLOR_LABELS: Readonly<Record<BotBeeCellColorKey, string | Msg>> = {
+  accent: msg({ context: "bot hive cell colour" })`Violet`,
+  info: msg({ context: "bot hive cell colour" })`Sky`,
+  success: msg({ context: "bot hive cell colour" })`Mint`,
+  warning: msg({ context: "bot hive cell colour" })`Honey`,
+  error: msg({ context: "bot hive cell colour" })`Nectar`,
+  neutral: msg({ context: "bot hive cell colour" })`Sand`,
 };
 
 const AUDITION_MOODS: ReadonlyArray<{
   readonly mood: BotBeeMood;
-  readonly label: string;
+  readonly label: string | Msg;
 }> = [
-  { mood: "idle", label: msg("Idle", { $context: "bot bee mood audition" }) },
-  { mood: "working", label: msg("Working", { $context: "bot bee mood audition" }) },
-  { mood: "thinking", label: msg("Thinking", { $context: "bot bee mood audition" }) },
-  { mood: "alert", label: msg("Alert", { $context: "bot bee mood audition" }) },
-  { mood: "celebrating", label: msg("Celebrate", { $context: "bot bee mood audition" }) },
+  { mood: "idle", label: msg({ context: "bot bee mood audition" })`Idle` },
+  { mood: "working", label: msg({ context: "bot bee mood audition" })`Working` },
+  { mood: "thinking", label: msg({ context: "bot bee mood audition" })`Thinking` },
+  { mood: "alert", label: msg({ context: "bot bee mood audition" })`Alert` },
+  { mood: "celebrating", label: msg({ context: "bot bee mood audition" })`Celebrate` },
 ];
 
 export interface BotBeeStudioSectionProps {
@@ -134,7 +134,7 @@ export function BotBeeStudioSection({
 
   return (
     <section
-      aria-label={gt("Bee personality studio")}
+      aria-label={gt`Bee personality studio`}
       className={cn("rounded-xl border border-border/70 bg-card/45 p-3.5", className)}
     >
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -156,7 +156,7 @@ export function BotBeeStudioSection({
             size="xs"
             variant="ghost-muted"
             onClick={resetPersonality}
-            aria-label={gt("Reset to automatic bee")}
+            aria-label={gt`Reset to automatic bee`}
           >
             <RotateCcwIcon aria-hidden />
             <T>Auto</T>
@@ -178,9 +178,7 @@ export function BotBeeStudioSection({
             burstKey={burstKey}
             playOnMount
             decorative={false}
-            label={gt("{archetype} bee preview", {
-              archetype: resolveMessage(ARCHETYPE_LABELS[resolved.archetype]),
-            })}
+            label={gt`${{ archetype: resolveMessage(ARCHETYPE_LABELS[resolved.archetype]) }} bee preview`}
           />
           <div className="text-center">
             <div className="font-semibold text-foreground text-xs">
@@ -198,7 +196,7 @@ export function BotBeeStudioSection({
             <div className="mb-1.5 text-2xs font-medium text-muted-foreground">
               <T>Archetype</T>
             </div>
-            <div role="group" aria-label={gt("Bee archetype")} className="grid grid-cols-3 gap-1.5">
+            <div role="group" aria-label={gt`Bee archetype`} className="grid grid-cols-3 gap-1.5">
               {BOT_BEE_ARCHETYPES.map((archetype) => {
                 const selected = resolved.archetype === archetype;
                 const label = resolveMessage(ARCHETYPE_LABELS[archetype]);
@@ -237,7 +235,7 @@ export function BotBeeStudioSection({
               </div>
               <div
                 role="group"
-                aria-label={gt("Bee wing tint")}
+                aria-label={gt`Bee wing tint`}
                 className="flex flex-wrap items-center gap-1.5"
               >
                 {BOT_BEE_WING_TINTS.map((tint) => {
@@ -248,7 +246,7 @@ export function BotBeeStudioSection({
                     <button
                       key={tint}
                       type="button"
-                      aria-label={gt("{tint} wings", { tint: label })}
+                      aria-label={gt`${{ tint: label }} wings`}
                       aria-pressed={selected}
                       onClick={() => selectWingTint(tint)}
                       className={cn(
@@ -271,7 +269,7 @@ export function BotBeeStudioSection({
                 </div>
                 <div
                   role="group"
-                  aria-label={gt("Hive cell color")}
+                  aria-label={gt`Hive cell color`}
                   className="flex flex-wrap items-center gap-1.5"
                 >
                   {BOT_BEE_CELL_COLOR_KEYS.map((colorKey) => {
@@ -281,7 +279,7 @@ export function BotBeeStudioSection({
                       <button
                         key={colorKey}
                         type="button"
-                        aria-label={gt("{color} hive cell", { color: label })}
+                        aria-label={gt`${{ color: label }} hive cell`}
                         aria-pressed={selected}
                         onClick={() => {
                           onColorChange(colorKey);
@@ -306,7 +304,7 @@ export function BotBeeStudioSection({
             <div className="mb-1.5 text-2xs font-medium text-muted-foreground">
               <T>Audition mood</T>
             </div>
-            <div role="group" aria-label={gt("Audition bee mood")} className="flex flex-wrap gap-1">
+            <div role="group" aria-label={gt`Audition bee mood`} className="flex flex-wrap gap-1">
               {AUDITION_MOODS.map((entry) => {
                 const active = auditionMood === entry.mood;
                 return (

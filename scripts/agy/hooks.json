@@ -480,7 +480,7 @@
       "file": "apps/mobile/src/features/threads/thread-list-v2-items.tsx",
       "snippets": [
         "useActiveSwarmStartedAt(thread.environmentId, thread.id)",
-        "msg(\"Swarming\", { $context: \"thread status\" })",
+        "msg({ context: \"thread status\" })`Swarming`",
         "<SwarmcodeBeeIcon size={14} />"
       ]
     },
@@ -648,7 +648,7 @@
     },
     {
       "file": "apps/mobile/src/features/layout/workspace/navigation-tab-order.ts",
-      "snippets": ["\"usage\", \"bots\"] as const", "bots: msg(\"Swarm Bot\""]
+      "snippets": ["\"usage\", \"bots\"] as const", "`Swarm Bot`"]
     },
     {
       "file": "apps/mobile/src/features/layout/workspace/navigation-tabs.ts",

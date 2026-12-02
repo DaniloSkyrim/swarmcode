@@ -14,23 +14,16 @@ import {
   botHiveStatusLine,
 } from "./botHive.logic";
 
-vi.mock(import("gt-react"), async (importOriginal) => {
-  const actual = await importOriginal();
-  const resolve = (source: string, variables?: Record<string, unknown>) => {
-    const decoded = actual.decodeOptions(source);
-    const base = typeof decoded?.$_source === "string" ? decoded.$_source : source;
-    const values = typeof decoded?.$_source === "string" ? decoded : (variables ?? {});
-    return base.replace(/\{(\w+)\}/g, (match, key: string) =>
-      key in values ? String(values[key]) : match,
-    );
-  };
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  const sourceGT = await (await import("gt-react/testing")).getGT();
   return {
-    ...actual,
+    ...gt,
     T: (({ children }: { readonly children: ReactNode }) => children) as never,
     Var: (({ children }: { readonly children: ReactNode }) => children) as never,
-    useGT: (() => resolve) as never,
-    useLocale: (() => "en-US") as never,
-    useMessages: (() => resolve) as never,
+    useGT: () => sourceGT,
+    useLocale: () => "en-US",
+    useMessages: () => gt.mFallback,
   };
 });
 

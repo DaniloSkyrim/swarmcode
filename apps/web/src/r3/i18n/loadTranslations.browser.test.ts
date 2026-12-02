@@ -21,7 +21,7 @@ const previousCopy = {
 
 it("resolves the previous R3 copy through GT in every supported locale", async () => {
   expect(Object.keys(previousCopy)).toEqual(SUPPORTED_LOCALES);
-  initializeI18n(() => {});
+  initializeI18n();
   try {
     // Loading the catalogs one at a time outlasts the test timeout on a busy machine.
     const snapshots = await Promise.all(

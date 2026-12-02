@@ -1672,7 +1672,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:open-thread-swarm",
       searchTerms: ["swarm", "boost", "teamwork", "agents", "board", "members"],
-      title: gt("Show swarm board"),
+      title: gt`Show swarm board`,
       icon: <SwarmcodeBeeIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "swarm.toggle",
       run: async () => {
@@ -1683,7 +1683,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:swarm-jump-needs-input",
       searchTerms: ["swarm", "boost", "teamwork", "needs input", "jump", "approval", "member"],
-      title: gt("Jump to swarm member needing input"),
+      title: gt`Jump to swarm member needing input`,
       icon: <SwarmcodeBeeIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "swarm.jumpNeedsInput",
       run: async () => {

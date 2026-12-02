@@ -2,7 +2,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { useId } from "react";
 
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -38,9 +38,9 @@ export function ThreadSwarmSection(props: {
   const waitingInput = needsInputMembers(live).length;
   const shortcut = shortcutLabelForCommand(keybindings, "swarm.toggle");
   const kindBadge =
-    swarm.kind === "boost" ? gt("Boost") : swarm.kind === "teamwork" ? gt("Teamwork") : null;
+    swarm.kind === "boost" ? gt`Boost` : swarm.kind === "teamwork" ? gt`Teamwork` : null;
   return (
-    <ThreadDetailsSection headingId={headingId} title={gt("Swarm")}>
+    <ThreadDetailsSection headingId={headingId} title={gt`Swarm`}>
       <div>
         <ThreadDetailsControl
           onClick={() => {
@@ -64,9 +64,7 @@ export function ThreadSwarmSection(props: {
             )}
           >
             {waitingInput > 0 ? (
-              gt("{count, plural, one {{count} needs input} other {{count} need input}}", {
-                count: waitingInput,
-              })
+              gt`${plural({ count: waitingInput }, { one: part`${{ count: waitingInput }} needs input`, other: part`${{ count: waitingInput }} need input` })}`
             ) : working > 0 ? (
               <T>
                 <Var>{working}</Var> working
@@ -75,9 +73,7 @@ export function ThreadSwarmSection(props: {
               <>
                 <span aria-hidden>{live.length}</span>
                 <span className="sr-only">
-                  {gt("{count, plural, one {{count} member} other {{count} members}}", {
-                    count: live.length,
-                  })}
+                  {gt`${plural({ count: live.length }, { one: part`${{ count: live.length }} member`, other: part`${{ count: live.length }} members` })}`}
                 </span>
               </>
             )}
