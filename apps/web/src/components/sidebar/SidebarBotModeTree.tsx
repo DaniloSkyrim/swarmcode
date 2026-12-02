@@ -6,12 +6,7 @@ import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/th
 import { useLocation, useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  ArrowLeftIcon,
-  ChevronDownIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
-} from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -22,8 +17,6 @@ import { BotAvatarBadge } from "../bots/BotAvatarBadge";
 import { type BotOwnedThread, type BotOwner, isThreadOwnedByBot } from "../bots/botActivity";
 import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useSidebar } from "../ui/sidebar";
 import type { SidebarBotsState } from "./SidebarBotsSection";
 
@@ -282,54 +275,6 @@ export function useSidebarBotTree(input: {
 }
 
 export type SidebarBotTree = NonNullable<ReturnType<typeof useSidebarBotTree>>;
-
-/** Bot mode's bar above the list: back to all threads, and collapse or expand every group. */
-export function SidebarBotModeHeader({
-  tree,
-  onExitBotMode,
-}: {
-  readonly tree: SidebarBotTree | null;
-  readonly onExitBotMode: () => void;
-}) {
-  const gt = useGT();
-  if (tree === null) return null;
-  const collapseLabel = tree.allCollapsed ? gt("Expand all bots") : gt("Collapse all bots");
-  return (
-    <section aria-label={gt("Bot mode")} data-testid="sidebar-bot-mode-tree">
-      <div className="mb-1 flex h-8 items-center justify-between px-1">
-        <Button size="xs" variant="ghost-muted" onClick={onExitBotMode}>
-          <ArrowLeftIcon aria-hidden />
-          <T>All threads</T>
-        </Button>
-        {tree.groups.length > 0 ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={collapseLabel}
-                data-testid="sidebar-bot-mode-collapse-all"
-                onClick={() => tree.setAllCollapsed(!tree.allCollapsed)}
-              />
-            }
-            label={collapseLabel}
-          >
-            {tree.allCollapsed ? (
-              <ChevronsUpDownIcon aria-hidden className="size-3.5" />
-            ) : (
-              <ChevronsDownUpIcon aria-hidden className="size-3.5" />
-            )}
-          </SharedTooltipTrigger>
-        ) : null}
-      </div>
-      {tree.hasBots ? null : (
-        <p className="px-3 py-2 text-xs text-sidebar-muted-foreground">
-          <T>No bots yet</T>
-        </p>
-      )}
-    </section>
-  );
-}
 
 function SidebarBotGroupHeader({
   group,

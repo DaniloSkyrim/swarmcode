@@ -31,6 +31,7 @@ import {
   botMainChatChildKeys,
   filterOutBotMainThreads,
   filterOutBotOwnedSidebarThreads,
+  type SidebarBotTree,
   useOpenBotWorkspace,
   useSelectedSidebarBotId,
 } from "./SidebarBotModeTree";
@@ -51,7 +52,6 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
     Schema.Boolean,
   );
   const toggleBotMode = useStableCallback(() => setBotModeStored((current) => !current));
-  const exitBotMode = useStableCallback(() => setBotModeStored(false));
   const botMode = supported && botModeStored;
   const treeShown = botMode && !input.searching;
   return {
@@ -59,7 +59,6 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
     botMode,
     treeShown,
     toggleBotMode,
-    exitBotMode,
     // Unread finished runs are not work; a turn running in a bot thread is, before the server says so.
     bots: withEffectiveBotActivity(bots, input.threads),
     /** The threads the list partitions: bot mode groups bot threads itself, the regular list leaves them out. */
@@ -203,16 +202,23 @@ function SidebarBotAvatarButton({
 
 /**
  * The bots above the thread list. Expanded, each bot is a row; collapsed, the bots shrink to a
- * strip of avatars that scrolls once it overflows. Bot mode replaces the body with the bot tree.
+ * strip of avatars that scrolls once it overflows. Bot mode draws the bots in the list as a tree,
+ * and this header's chevron then collapses or expands every group of it.
  */
-export function SidebarBotsSection({ state }: { readonly state: SidebarBotsState }) {
+export function SidebarBotsSection({
+  state,
+  tree,
+}: {
+  readonly state: SidebarBotsState;
+  readonly tree: SidebarBotTree | null;
+}) {
   if (!state.supported) return null;
   return (
     <SidebarGroup className="shrink-0">
       <SidebarBotsSectionBody
         bots={state.bots}
         botMode={state.botMode}
-        treeShown={state.treeShown}
+        tree={tree}
         onToggleBotMode={state.toggleBotMode}
       />
     </SidebarGroup>
@@ -222,12 +228,12 @@ export function SidebarBotsSection({ state }: { readonly state: SidebarBotsState
 function SidebarBotsSectionBody({
   bots,
   botMode,
-  treeShown,
+  tree,
   onToggleBotMode,
 }: {
   readonly bots: readonly EnvironmentBot[];
   readonly botMode: boolean;
-  readonly treeShown: boolean;
+  readonly tree: SidebarBotTree | null;
   readonly onToggleBotMode: () => void;
 }) {
   const gt = useGT();
@@ -243,17 +249,27 @@ function SidebarBotsSectionBody({
   const selectedBotId = useSelectedSidebarBotId();
   const visibleBots = visibleSidebarBots(bots);
   const needsYou = visibleBots.some((bot) => pendingBotRequestCount(bot) > 0);
+  const treeHasGroups = tree !== null && tree.groups.length > 0;
 
   return (
     <section aria-label={gt("Bots")}>
       <div className="group/bots-header relative mx-0.5">
         <CollapsibleSectionHeader
-          expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
+          {...(treeHasGroups
+            ? {
+                expanded: !tree.allCollapsed,
+                onClick: () => tree.setAllCollapsed(!tree.allCollapsed),
+                "aria-label": tree.allCollapsed ? gt("Expand all bots") : gt("Collapse all bots"),
+              }
+            : { expanded, onClick: () => setExpanded((current) => !current) })}
           data-testid="sidebar-bots-toggle"
           accessory={
-            visibleBots.length > 0 ? (
-              <span className="font-normal tabular-nums group-hover/bots-header:invisible group-has-[:focus-visible]/bots-header:invisible pointer-coarse:invisible">
+            // Bot mode lists the bots below and keeps the actions shown, so it drops the count
+            // but keeps an accessory: that hides the header's rule, which would run under them.
+            tree !== null ? (
+              <span aria-hidden />
+            ) : visibleBots.length > 0 ? (
+              <span className="font-normal tabular-nums group-hover/bots-header:invisible group-has-[[data-bots-header-actions]:focus-within]/bots-header:invisible pointer-coarse:invisible">
                 {visibleBots.length}
               </span>
             ) : undefined
@@ -269,7 +285,14 @@ function SidebarBotsSectionBody({
           ) : null}
         </CollapsibleSectionHeader>
         {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-        <span className="absolute inset-y-0 right-6 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/bots-header:opacity-100 pointer-coarse:opacity-100">
+        <span
+          data-bots-header-actions
+          className={cn(
+            "absolute inset-y-0 right-6 flex items-center gap-0.5",
+            tree === null &&
+              "opacity-0 focus-within:opacity-100 group-hover/bots-header:opacity-100 pointer-coarse:opacity-100",
+          )}
+        >
           <SharedTooltipTrigger
             render={
               <Toggle
@@ -280,7 +303,7 @@ function SidebarBotsSectionBody({
                 onPressedChange={onToggleBotMode}
               />
             }
-            label={gt("Bot mode: group threads under their bots")}
+            label={botMode ? gt("All threads") : gt("Bot mode: group threads under their bots")}
             side="bottom"
           >
             <ListTreeIcon aria-hidden className="size-3.5" />
@@ -303,7 +326,7 @@ function SidebarBotsSectionBody({
           ) : null}
         </span>
       </div>
-      {treeShown ? null : visibleBots.length === 0 && canCreate ? (
+      {visibleBots.length === 0 && canCreate ? (
         <button
           type="button"
           onClick={() => setEditorOpen(true)}
@@ -312,7 +335,7 @@ function SidebarBotsSectionBody({
           <PlusIcon aria-hidden className="size-3.5" />
           <T>New bot</T>
         </button>
-      ) : expanded ? (
+      ) : tree !== null ? null : expanded ? (
         <ul className="flex flex-col gap-px" data-testid="sidebar-bot-expanded-list">
           {visibleBots.map((bot) => (
             <li key={bot.id}>

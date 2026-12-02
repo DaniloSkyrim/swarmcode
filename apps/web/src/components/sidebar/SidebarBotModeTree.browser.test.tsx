@@ -1,3 +1,4 @@
+import appCss from "../../index.css?inline";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { type BotId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -212,4 +213,37 @@ it("lists the subagents of a bot's main chat under the bot, which stands for tha
   );
   await expect.element(screen.getByText("user-thread", { exact: true })).toBeInTheDocument();
   expect(screen.getByText("user-thread-subagent").query()).toBeNull();
+});
+
+it("never draws the bot count under the header's actions, even with a mouse-focused action", async () => {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  try {
+    await using screen = await renderSidebar();
+    const header = screen.getByTestId("sidebar-bots-toggle");
+    const botMode = screen.getByRole("button", { name: "Bot mode" });
+    // Off, then on again: a mouse click leaves focus on the toggle without :focus-visible.
+    await userEvent.click(botMode);
+    await expect.element(header).toHaveTextContent("Bots1");
+    await userEvent.click(botMode);
+    await userEvent.click(botMode);
+    await userEvent.unhover(header);
+    expect(document.activeElement).toBe(botMode.element());
+    const count = Array.from(header.element().querySelectorAll("span")).find(
+      (span) => span.textContent === "1",
+    )!;
+    const actions = botMode.element().closest<HTMLElement>("[data-bots-header-actions]")!;
+    expect(getComputedStyle(actions).opacity).toBe("1");
+    expect(getComputedStyle(count).visibility).toBe("hidden");
+
+    // Bot mode keeps one header row: no count, the actions shown, the chevron collapsing every bot.
+    await userEvent.click(botMode);
+    await expect.element(header).toHaveAccessibleName("Collapse all bots");
+    expect(header.element().textContent).toBe("Bots");
+    expect(screen.getByText("All threads").query()).toBeNull();
+    expect(getComputedStyle(actions).opacity).toBe("1");
+  } finally {
+    style.remove();
+  }
 });

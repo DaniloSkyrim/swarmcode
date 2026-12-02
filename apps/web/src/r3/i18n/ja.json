@@ -184,8 +184,6 @@
   "7c8fd7821657ab3c": "このボットに、ボットの作成と自分が作成したボットの更新を許可します。",
   "31a45fde72cda1a1": "作成元：{source}",
   "185f05d8be7cb818": "Bot mode",
-  "2763be595fdda7ff": "All threads",
-  "fead2da31d774527": "No bots yet",
   "6e99aca7c62bd0b4": "Bot mode: group threads under their bots",
   "e430a19d2a330c23": "New bot",
   "b0373c77e6e359c6": "A bot needs you",
@@ -326,5 +324,6 @@
   "fb981eddd9b38f86": "マシンに移動…",
   "504fe1de39dfc617": "すべてのボットを展開",
   "3c791a82d053f16c": "すべてのボットを折りたたむ",
-  "502a68c7e195a2e8": "回答済み · 再度確認 ({count})"
+  "502a68c7e195a2e8": "回答済み · 再度確認 ({count})",
+  "5cba2c5bf39f6de2": "すべてのスレッド"
 }

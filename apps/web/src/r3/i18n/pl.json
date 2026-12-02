@@ -297,8 +297,6 @@
   "ff2577f332bdce4c": "Collapse {bot}",
   "fc3e4c50e72d6e8c": "Expand {bot}",
   "185f05d8be7cb818": "Bot mode",
-  "2763be595fdda7ff": "All threads",
-  "fead2da31d774527": "No bots yet",
   "98640121e96e9c80": "{name} · {status}",
   "6e99aca7c62bd0b4": "Bot mode: group threads under their bots",
   "e430a19d2a330c23": "New bot",
@@ -326,5 +324,6 @@
   "fb981eddd9b38f86": "Przenieś na komputer…",
   "504fe1de39dfc617": "Rozwiń wszystkie boty",
   "3c791a82d053f16c": "Zwiń wszystkie boty",
-  "502a68c7e195a2e8": "Odpowiedziano · zapytano ponownie ({count})"
+  "502a68c7e195a2e8": "Odpowiedziano · zapytano ponownie ({count})",
+  "5cba2c5bf39f6de2": "Wszystkie wątki"
 }
