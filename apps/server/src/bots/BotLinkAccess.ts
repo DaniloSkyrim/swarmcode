@@ -6,6 +6,8 @@ import type {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { threadOwningBot } from "./BotOwnership.ts";
 import * as BotStore from "./BotStore.ts";
 
 /** Whether the link `origin` names created `bot`, as a link below full access must have. */
@@ -15,24 +17,20 @@ export const createdOverLink = (
 ) => bot.provenance?.kind === "thread" && bot.provenance.linkOrigin?.sessionId === origin.sessionId;
 
 /**
- * Whether `thread` is the work of a bot that the link `origin` names created: a thread that bot
- * manages, or its main thread. Such a link may message and steer it like the threads it started.
+ * Whether `thread` is the work of a bot that the link `origin` names created: that bot's main chat
+ * or a thread it delegated. Such a link may message and steer it like the threads it started.
  */
 export const isLinkBotThread = Effect.fn("BotLinkAccess.isLinkBotThread")(function* (
   origin: Pick<OrchestrationV2LinkOrigin, "sessionId">,
-  thread: Pick<OrchestrationV2ThreadShell, "id" | "managedByBotId">,
+  thread: Pick<OrchestrationV2ThreadShell, "id" | "lineage">,
 ) {
   // Without bots here, no thread is a bot's.
   const store = yield* Effect.serviceOption(BotStore.BotStore);
-  if (Option.isNone(store)) return false;
-  if (thread.managedByBotId !== undefined) {
-    const bot = yield* store.value
-      .getBot(thread.managedByBotId)
-      .pipe(Effect.orElseSucceed(() => null));
-    return bot !== null && createdOverLink(bot, origin);
-  }
-  const bots = yield* store.value
-    .listBots({ includeArchived: true })
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<BotRecord> => []));
-  return bots.some((bot) => bot.mainThreadId === thread.id && createdOverLink(bot, origin));
+  const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+  if (Option.isNone(store) || Option.isNone(threads)) return false;
+  const owner = yield* Effect.gen(function* () {
+    const bots = yield* store.value.listBots({ includeArchived: true });
+    return yield* threadOwningBot(thread, bots, threads.value.getThreadShell);
+  }).pipe(Effect.orElseSucceed(() => null));
+  return owner !== null && createdOverLink(owner, origin);
 });

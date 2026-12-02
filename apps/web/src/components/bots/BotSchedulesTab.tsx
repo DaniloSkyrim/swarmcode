@@ -27,16 +27,10 @@ import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 
-import type {
-  BotScheduleCreateInput,
-  BotWorkspaceActionResult,
-  BotWorkspaceProject,
-} from "./BotWorkspaceRightPanel";
+import type { BotScheduleCreateInput, BotWorkspaceActionResult } from "./BotWorkspaceRightPanel";
 
 export interface BotSchedulesTabProps {
   readonly schedules: readonly ScheduledTask[];
-  /** The projects this bot may work in. */
-  readonly projects: readonly BotWorkspaceProject[];
   readonly prefillPlaybook: BotPlaybook | null;
   readonly loading?: boolean | undefined;
   readonly onCreateSchedule?:
@@ -150,7 +144,6 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
   const gt = useGT();
   const locale = useLocale();
   const messages = useMessages();
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [title, setTitle] = useState(props.prefillPlaybook?.title ?? "");
   const [prompt, setPrompt] = useState(props.prefillPlaybook?.content ?? "");
   const [triggerMode, setTriggerMode] = useState<TriggerMode>("interval");
@@ -161,8 +154,6 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  const selectedProject =
-    props.projects.find((project) => project.id === selectedProjectId) ?? props.projects[0];
   const intervalValue = Number(intervalMinutes);
   const validTrigger =
     triggerMode === "webhook" ||
@@ -170,7 +161,6 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
     (triggerMode === "fixed_time" && timeOfDay.length > 0) ||
     (triggerMode === "once" && validRunAt(runAt));
   const canCreate =
-    selectedProject !== undefined &&
     title.trim().length > 0 &&
     prompt.trim().length > 0 &&
     validTrigger &&
@@ -199,9 +189,8 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
 
   const createSchedule = () => {
     const create = props.onCreateSchedule;
-    const project = selectedProject;
     const schedule = scheduleInput();
-    if (!create || !project || schedule === null) return;
+    if (!create || schedule === null) return;
     setCreateError(null);
     setCreating(true);
     void Promise.resolve()
@@ -209,7 +198,6 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
         create({
           title: title.trim(),
           prompt: prompt.trim(),
-          projectId: project.id,
           schedule,
           ...(props.prefillPlaybook
             ? {
@@ -371,35 +359,6 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
               placeholder={gt("Morning triage")}
               value={title}
             />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="bot-schedule-project">
-              <T>Project</T>
-            </Label>
-            <Select
-              disabled={props.projects.length === 0}
-              onValueChange={(value) => setSelectedProjectId(value)}
-              value={selectedProject?.id ?? null}
-            >
-              <SelectTrigger aria-label={gt("Schedule project")} id="bot-schedule-project">
-                <SelectValue placeholder={gt("Choose a project")}>
-                  {selectedProject?.title}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {props.projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.title}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            {props.projects.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                <T>Add a project first.</T>
-              </p>
-            ) : null}
           </div>
 
           <div className="space-y-1.5">

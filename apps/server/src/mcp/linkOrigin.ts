@@ -47,7 +47,7 @@ const outsideLink = (origin: OrchestrationV2LinkOrigin, message: string) =>
 /** A thread a fenced caller may change: one its own link started, or a bot that link created runs. */
 export const assertSameLink = (
   caller: Pick<Caller, "scope" | "caller">,
-  target: Pick<OrchestrationV2ThreadShell, "id" | "linkOrigin" | "managedByBotId">,
+  target: Pick<OrchestrationV2ThreadShell, "id" | "linkOrigin" | "lineage">,
 ) => {
   const origin = fencingLinkOrigin(caller);
   if (origin === undefined || target.linkOrigin?.sessionId === origin.sessionId) return Effect.void;

@@ -39,9 +39,6 @@ const owner = vi.hoisted(
       avatar: { kind: "monogram", value: "RE", color: "info" },
       mainThreadId: "thread-bot-main",
       archivedAt: null,
-      activity: "idle",
-      pendingApprovalsCount: 0,
-      pendingQuestionsCount: 0,
       environmentId: "local",
     }) as unknown as EnvironmentBot,
 );
@@ -79,11 +76,7 @@ const project: Project = {
   scripts: [],
 };
 
-function shell(
-  id: string,
-  minute: number,
-  overrides: Partial<EnvironmentThreadShell> & { managedByBotId?: BotId } = {},
-) {
+function shell(id: string, minute: number, overrides: Partial<EnvironmentThreadShell> = {}) {
   return {
     ...makeThreadFixture({
       environmentId: ENVIRONMENT_ID,
@@ -96,16 +89,31 @@ function shell(
   } as EnvironmentThreadShell;
 }
 
+/** A thread forked from `parent`: listed, and owned by whoever owns the parent. */
+const forkOf = (parent: string) => ({
+  parentThreadId: ThreadId.make(parent),
+  relationshipToParent: "fork" as const,
+  rootThreadId: ThreadId.make(parent),
+});
+const subagentOf = (parent: string) => ({
+  ...forkOf(parent),
+  relationshipToParent: "subagent" as const,
+});
+
 const settledAt = "2026-04-25T09:00:00.000Z";
 const botThreads = Array.from({ length: 10 }, (_, index) =>
-  shell(`bot-thread-${index}`, index, { managedByBotId: BOT_ID }),
+  shell(`bot-thread-${index}`, index, { lineage: forkOf("thread-bot-main") }),
 );
 const threads = [
   ...botThreads,
-  shell("bot-settled", 20, { managedByBotId: BOT_ID, settledOverride: "settled", settledAt }),
+  shell("bot-settled", 20, {
+    lineage: forkOf("thread-bot-main"),
+    settledOverride: "settled",
+    settledAt,
+  }),
   // Upstream auto-settle (thread.auto-settle) dispatches thread.settle: the same flag, no click.
   shell("bot-auto-settled", 23, {
-    managedByBotId: BOT_ID,
+    lineage: forkOf("thread-bot-main"),
     settledOverride: "settled",
     settledAt: "2026-04-25T10:23:00.000Z",
   }),
@@ -179,16 +187,17 @@ it("previews a bot's newest active threads and leaves settled and auto-settled o
   await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
 
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
-  expect(botRowTitles(screen.container)[0]).toContain("bot-thread-9");
+  // An unpinned main chat is the bot's newest thread here.
+  expect(botRowTitles(screen.container)[0]).toContain("thread-bot-main");
+  expect(botRowTitles(screen.container)[1]).toContain("bot-thread-9");
   expect(screen.getByText("bot-settled").query()).toBeNull();
   expect(screen.getByText("bot-auto-settled").query()).toBeNull();
-  expect(screen.getByText("thread-bot-main").query()).toBeNull();
   await expect.element(screen.getByText("user-thread")).toBeInTheDocument();
   const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
   expect(shelf?.textContent).toBe("Settled2");
 
-  await userEvent.click(screen.getByRole("button", { name: "Show 4 more", exact: true }));
-  await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(10));
+  await userEvent.click(screen.getByRole("button", { name: "Show 5 more", exact: true }));
+  await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(11));
   await userEvent.click(screen.getByRole("button", { name: "Show less", exact: true }));
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
 
@@ -214,29 +223,25 @@ it("gives bot rows the list's own thread menu, with Settle and Un-settle", async
   expect(ids(contextMenu.mock.lastCall)).toContain("unsettle");
 });
 
-it("lists the subagents of a bot's main chat under the bot, which stands for that chat", async () => {
-  const subagentOf = (parent: string) => ({
-    parentThreadId: ThreadId.make(parent),
-    relationshipToParent: "subagent" as const,
-    rootThreadId: ThreadId.make(parent),
-  });
+it("groups the main chat and the threads that came from it under the bot", async () => {
   await using screen = await renderSidebar([
     shell("thread-bot-main", 21),
-    shell("delegated-from-bot-chat", 30, {
-      managedByBotId: BOT_ID,
-      lineage: subagentOf("thread-bot-main"),
-    }),
+    shell("fork-of-bot-chat", 30, { lineage: forkOf("thread-bot-main") }),
+    shell("bot-chat-subagent", 32, { lineage: subagentOf("thread-bot-main") }),
     shell("user-thread", 22),
-    shell("user-thread-subagent", 31, { lineage: subagentOf("user-thread") }),
+    shell("fork-of-user-thread", 31, { lineage: forkOf("user-thread") }),
   ]);
 
   await vi.waitFor(() =>
     expect(botRowTitles(screen.container)).toEqual([
-      expect.stringContaining("delegated-from-bot-chat"),
+      expect.stringContaining("fork-of-bot-chat"),
+      expect.stringContaining("thread-bot-main"),
     ]),
   );
   await expect.element(screen.getByText("user-thread", { exact: true })).toBeInTheDocument();
-  expect(screen.getByText("user-thread-subagent").query()).toBeNull();
+  await expect.element(screen.getByText("fork-of-user-thread")).toBeInTheDocument();
+  // A subagent lives in its parent's view, never in the list.
+  expect(screen.getByText("bot-chat-subagent").query()).toBeNull();
 });
 
 it("never draws the bot count under the header's actions, even with a mouse-focused action", async () => {

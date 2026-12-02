@@ -1,25 +1,14 @@
-import type {
-  BotActivityStatus,
-  BotId,
-  BotWithLiveState,
-  EnvironmentId,
-  OrchestrationV2LinkedBot,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { BotWithLiveState, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 
-import { resolveSidebarThreadStatus } from "../Sidebar.logic";
+import { resolveSidebarRowStatus } from "../Sidebar.logic";
 
-/** What says which bot owns a thread: a bot on its own server, or one on a linked server. */
-export type BotOwnedThread = {
-  readonly id: ThreadId;
-  readonly environmentId: EnvironmentId;
-  readonly managedByBotId?: BotId | null | undefined;
-  readonly source?:
-    | {
-        readonly managedByBotId?: BotId | undefined;
-        readonly managedByLinkedBot?: OrchestrationV2LinkedBot | undefined;
-      }
-    | undefined;
+export type BotActivityStatus = "idle" | "working" | "needs_approval" | "needs_input" | "error";
+
+/** What places a thread under a bot: its parent here, or the linked thread that delegated it. */
+export type BotOwnedThread = Pick<EnvironmentThreadShell, "id" | "environmentId" | "lineage"> & {
+  readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | null;
 };
 
 /** A bot, named by its server, as the bot lists from every connected server give it. */
@@ -27,97 +16,119 @@ export type BotOwner = Pick<BotWithLiveState, "id" | "mainThreadId"> & {
   readonly environmentId: EnvironmentId;
 };
 
-type BotActivityThread = Parameters<typeof resolveSidebarThreadStatus>[0] & BotOwnedThread;
-
-type BotActivityBot = Pick<
-  BotWithLiveState,
-  "id" | "mainThreadId" | "activity" | "pendingApprovalsCount" | "pendingQuestionsCount"
-> & {
-  readonly environmentId: EnvironmentId;
+/** What a bot shows, read from its threads: no server tracks it. */
+export type BotActivity = {
+  readonly activity: BotActivityStatus;
+  readonly pendingApprovalsCount: number;
+  readonly pendingQuestionsCount: number;
 };
 
-/** The bot that manages a thread and the server it runs on, or null when no bot does. */
-export function threadBotOwner(thread: BotOwnedThread): OrchestrationV2LinkedBot | null {
-  const local = thread.managedByBotId ?? thread.source?.managedByBotId ?? null;
-  if (local !== null) return { botId: local, environmentId: thread.environmentId };
-  return thread.source?.managedByLinkedBot ?? null;
+type BotActivityThread = BotOwnedThread &
+  Parameters<typeof resolveSidebarRowStatus>[0] &
+  Pick<EnvironmentThreadShell, "archivedAt">;
+
+const MAX_DEPTH = 32;
+
+const keyOf = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  scopedThreadKey(scopeThreadRef(environmentId, threadId));
+
+function parentKey(thread: BotOwnedThread): string | null {
+  if (thread.lineage.parentThreadId !== null) {
+    return keyOf(thread.environmentId, thread.lineage.parentThreadId);
+  }
+  const from = thread.delegatedFrom;
+  return from == null ? null : keyOf(from.environmentId, from.threadId);
 }
 
-/** Whether `bot` owns `thread`: its main thread, or a thread it manages on any server. */
-export function isThreadOwnedByBot(thread: BotOwnedThread, bot: BotOwner): boolean {
-  if (thread.id === bot.mainThreadId && thread.environmentId === bot.environmentId) return true;
-  const owner = threadBotOwner(thread);
-  return owner !== null && owner.botId === bot.id && owner.environmentId === bot.environmentId;
+/**
+ * Which bot owns each thread: a bot's main chat and everything delegated from it, down
+ * any number of hops and across linked servers. Threads no bot owns are left out.
+ */
+export function botThreadOwners<B extends BotOwner, T extends BotOwnedThread>(
+  bots: readonly B[],
+  threads: readonly T[],
+): ReadonlyMap<string, B> {
+  const owners = new Map<string, B | null>();
+  for (const bot of bots) {
+    if (bot.mainThreadId !== null) owners.set(keyOf(bot.environmentId, bot.mainThreadId), bot);
+  }
+  const byKey = new Map(threads.map((thread) => [keyOf(thread.environmentId, thread.id), thread]));
+  const resolve = (key: string, depth: number): B | null => {
+    const known = owners.get(key);
+    if (known !== undefined) return known;
+    const thread = byKey.get(key);
+    const parent = thread === undefined || depth >= MAX_DEPTH ? null : parentKey(thread);
+    const owner = parent === null ? null : resolve(parent, depth + 1);
+    owners.set(key, owner);
+    return owner;
+  };
+  const result = new Map<string, B>();
+  for (const key of byKey.keys()) {
+    const owner = resolve(key, 0);
+    if (owner !== null) result.set(key, owner);
+  }
+  return result;
 }
 
-/** Whether the agent is running a turn in the thread now, in the sidebar's own words. */
-function isBotThreadWorking(thread: BotActivityThread): boolean {
-  // A guest waiting doesn't hide that the agent is still working.
-  const status = resolveSidebarThreadStatus({ ...thread, pendingGuestMessageCount: 0 });
-  return (
-    status === "preparing" ||
-    status === "working" ||
-    (status === "waiting" && thread.runtime?.status === "running")
-  );
+export function threadOwnerKey(thread: Pick<BotOwnedThread, "environmentId" | "id">): string {
+  return keyOf(thread.environmentId, thread.id);
 }
 
-/** The bot's main thread and every thread it manages, on its own server or a linked one. */
+/** The bot's main chat and every thread delegated from it, on its own server or a linked one. */
 export function threadsOwnedByBot<T extends BotOwnedThread>(
   bot: BotOwner,
   threads: readonly T[],
 ): T[] {
-  return threads.filter((thread) => isThreadOwnedByBot(thread, bot));
+  const owners = botThreadOwners([bot], threads);
+  return threads.filter((thread) => owners.has(threadOwnerKey(thread)));
 }
 
 /**
- * Requests waiting in the bot's threads on linked servers. Its own server files the rest in its
- * inbox, but no server there knows the bot, so the client counts these from the threads it sees.
+ * The status a bot shows: a request waiting on the user first, then a turn running in any
+ * of its threads, then a failure the user has not opened yet. The thread rows' own rule
+ * decides each one, so opening a failed thread or a later success clears "error".
  */
-function linkedPendingRequests(bot: BotActivityBot, botThreads: readonly BotActivityThread[]) {
+export function resolveBotActivity(threads: readonly BotActivityThread[]): BotActivity {
   let approvals = 0;
   let questions = 0;
-  for (const thread of botThreads) {
-    if (thread.environmentId === bot.environmentId) continue;
-    const status = resolveSidebarThreadStatus({ ...thread, pendingGuestMessageCount: 0 });
+  let working = false;
+  let failed = false;
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    // A guest waiting doesn't hide that the agent is still working.
+    const status = resolveSidebarRowStatus({ ...thread, pendingGuestMessageCount: 0 });
     if (status === "approval") approvals += 1;
-    if (status === "input") questions += 1;
+    else if (status === "input") questions += 1;
+    else if (status === "preparing" || status === "working") working = true;
+    else if (status === "waiting" && thread.runtime?.status === "running") working = true;
+    else if (status === "failed") failed = true;
   }
-  return { approvals, questions };
+  const activity: BotActivityStatus =
+    approvals > 0
+      ? "needs_approval"
+      : questions > 0
+        ? "needs_input"
+        : working
+          ? "working"
+          : failed
+            ? "error"
+            : "idle";
+  return { activity, pendingApprovalsCount: approvals, pendingQuestionsCount: questions };
 }
 
-/**
- * The status a bot shows: a request waiting on the user first, then a turn running in
- * any of its threads right now, then the server's live state. The server never reports
- * unread finished runs as work, and the client's threads catch runs it has not seen yet.
- */
-export function resolveEffectiveBotActivity(
-  bot: BotActivityBot,
-  botThreads: readonly BotActivityThread[],
-): BotActivityStatus {
-  if (bot.activity === "needs_approval" || bot.activity === "needs_input") return bot.activity;
-  const linked = linkedPendingRequests(bot, botThreads);
-  if (linked.approvals > 0) return "needs_approval";
-  if (linked.questions > 0) return "needs_input";
-  if (botThreads.some(isBotThreadWorking)) return "working";
-  if (bot.activity === "working" || bot.activity === "error") return bot.activity;
-  return "idle";
-}
-
-/** Bots with the status and requests their threads show now; unchanged bots keep their identity. */
-export function withEffectiveBotActivity<B extends BotActivityBot>(
+/** Bots with the status and requests their threads show now. */
+export function withEffectiveBotActivity<B extends BotOwner, T extends BotActivityThread>(
   bots: readonly B[],
-  threads: readonly BotActivityThread[],
-): B[] {
-  return bots.map((bot) => {
-    const owned = threadsOwnedByBot(bot, threads);
-    const activity = resolveEffectiveBotActivity(bot, owned);
-    const linked = linkedPendingRequests(bot, owned);
-    if (activity === bot.activity && linked.approvals === 0 && linked.questions === 0) return bot;
-    return {
-      ...bot,
-      activity,
-      pendingApprovalsCount: bot.pendingApprovalsCount + linked.approvals,
-      pendingQuestionsCount: bot.pendingQuestionsCount + linked.questions,
-    };
-  });
+  threads: readonly T[],
+): (B & BotActivity)[] {
+  const owners = botThreadOwners(bots, threads);
+  const byBot = new Map<B, T[]>();
+  for (const thread of threads) {
+    const owner = owners.get(threadOwnerKey(thread));
+    if (owner === undefined) continue;
+    const owned = byBot.get(owner);
+    if (owned === undefined) byBot.set(owner, [thread]);
+    else owned.push(thread);
+  }
+  return bots.map((bot) => ({ ...bot, ...resolveBotActivity(byBot.get(bot) ?? []) }));
 }

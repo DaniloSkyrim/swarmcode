@@ -2,7 +2,6 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
 import {
-  BotId,
   EnvironmentId,
   EventId,
   CommandId,
@@ -1629,53 +1628,6 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
       whole.runs.map((run) => run.id),
       (yield* store.getThreadRecords(threadId, ["runs"])).runs.map((run) => run.id),
     );
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("shell snapshots preserve bot ownership", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const now = yield* DateTime.now;
-    const threadId = ThreadId.make("thread:bot-owned-shell");
-    const botId = BotId.make("bot:owner");
-    yield* store.apply({
-      id: EventId.make("event:bot-owned-shell:thread-created"),
-      type: "thread.created",
-      threadId,
-      occurredAt: now,
-      payload: {
-        createdBy: "user",
-        creationSource: "web",
-        id: threadId,
-        projectId: ProjectId.make("project:bot-owned-shell"),
-        title: "Bot-owned thread",
-        providerInstanceId,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        managedByBotId: botId,
-        lineage: {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: threadId,
-        },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      },
-    });
-
-    const snapshot = yield* store.getShellSnapshot();
-    assert.equal(snapshot.threads.find((thread) => thread.id === threadId)?.managedByBotId, botId);
-    assert.equal((yield* store.getThreadShell(threadId))?.managedByBotId, botId);
   }).pipe(Effect.provide(layerTest)),
 );
 

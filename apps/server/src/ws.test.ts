@@ -97,9 +97,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotMemoryService from "./bots/BotMemoryService.ts";
-import * as BotHandoffService from "./bots/BotHandoffService.ts";
 import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
-import * as BotEventRouter from "./bots/BotEventRouter.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as ThreadMove from "./r3/ThreadMove.ts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
@@ -902,9 +900,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(BotService.BotService)({}),
   Layer.mock(BotMemoryService.BotMemoryService)({}),
-  Layer.mock(BotHandoffService.BotHandoffService)({}),
   Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({}),
-  Layer.mock(BotEventRouter.BotEventRouter)({}),
   Layer.mock(BotStore.BotStore)({}),
   Layer.mock(ThreadMove.ThreadMove)({}),
   Layer.mock(McpProviderSessions)({}),
