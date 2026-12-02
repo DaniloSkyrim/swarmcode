@@ -391,16 +391,46 @@ describe("swarm board logic", () => {
       },
     } as unknown as AgySwarmSnapshot;
 
+    // Includes both planned tasks and live workers spawned outside plan.tasks/plan.threads.
     expect(swarmTaskSummary(plannedSwarm)).toEqual({
-      total: 4,
+      total: 6,
       done: 2,
       running: 1,
-      needsInput: 0,
-      stopped: 0,
+      needsInput: 1,
+      stopped: 1,
       queued: 1,
       openThreads: 1,
       doneThreads: 1,
       totalThreads: 2,
+    });
+
+    const unplannedWaveSwarm = {
+      ...snapshot(
+        [
+          member("coordinator", { state: "waiting" }),
+          member("alpha", { state: "killed" }),
+          member("wave-2-a", { state: "working" }),
+          member("wave-2-b", { state: "working" }),
+        ],
+        [],
+      ),
+      plan: {
+        goal: { title: "Ship", line: "All work" },
+        tasks: { alpha: "Done task", queuedTask: "Not spawned yet" },
+        threads: [{ id: "t1", title: "Phase 1", goal: "Initial", tasks: ["alpha", "queuedTask"] }],
+      },
+    } as unknown as AgySwarmSnapshot;
+
+    expect(swarmTaskSummary(unplannedWaveSwarm)).toEqual({
+      total: 4,
+      done: 1,
+      running: 2,
+      needsInput: 0,
+      stopped: 0,
+      queued: 1,
+      openThreads: 1,
+      doneThreads: 0,
+      totalThreads: 1,
     });
   });
 

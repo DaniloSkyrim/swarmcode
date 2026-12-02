@@ -1310,10 +1310,10 @@ export function SwarmOverview(props: {
                     <span>
                       {summary.openThreads > 0
                         ? gt(
-                            "{count, plural, one {{count} thread open} other {{count} threads open}}",
+                            "{count, plural, one {{count} workstream open} other {{count} workstreams open}}",
                             { count: summary.openThreads },
                           )
-                        : gt("All threads done")}
+                        : gt("All workstreams done")}
                     </span>
                   </>
                 ) : null}
@@ -1389,7 +1389,7 @@ export function SwarmOverview(props: {
                         : gt("{count} done", { count: summary.doneThreads })
                   }
                 >
-                  <T>Threads</T>
+                  <T>Workstreams</T>
                 </SectionTitle>
                 <div className="flex flex-col gap-2">
                   {visibleThreads.map((thread) => {

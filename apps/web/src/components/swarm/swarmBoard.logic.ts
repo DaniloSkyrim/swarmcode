@@ -712,8 +712,8 @@ export function swarmTaskSummary(swarm: AgySwarmSnapshot): SwarmTaskSummary {
       for (const workerName of thread.tasks) taskNames.add(workerName);
     }
   }
-  if (taskNames.size === 0) {
-    for (const workerMember of overviewWorkers(swarm.members)) taskNames.add(workerMember.name);
+  for (const workerMember of overviewWorkers(swarm.members)) {
+    taskNames.add(workerMember.name);
   }
 
   let done = 0;
