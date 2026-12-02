@@ -1,0 +1,517 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  EventId,
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as NetService from "@t3tools/shared/Net";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Command } from "effect/cli";
+import { vi } from "vite-plus/test";
+
+import { cli } from "../../binCli.ts";
+import * as BotDatabase from "../../bots/BotDatabase.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { MOVED_IN_NOTICE } from "./threadEvents.ts";
+
+const decodeThread = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2AppThread));
+const decodeMessage = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2ConversationMessage),
+);
+const decodeItem = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2TurnItem));
+const decodeSubagent = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2Subagent));
+
+const SOURCE_ENV = "11111111-1111-4111-8111-111111111111";
+const TARGET_ENV = "22222222-2222-4222-8222-222222222222";
+const MAC_OLD = "33333333-3333-4333-8333-333333333333";
+const MAC_NEW = "44444444-4444-4444-8444-444444444444";
+const STRANGER = "55555555-5555-4555-8555-555555555555";
+const BOT = "bot-1";
+const REPO_ROOT = "/work/app";
+const at = (minute: number) => `2026-11-30T10:${String(minute).padStart(2, "0")}:00.000Z`;
+
+const storeLayer = (dbPath: string) =>
+  EventSink.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(EventStore.layer, ProjectionStore.layer, ProjectStore.layer)),
+    Layer.provideMerge(SqlitePersistence.layerFromPath(dbPath)),
+  );
+
+const thread = (id: string, fields: Record<string, unknown> & { readonly minute: number }) => {
+  const { minute, ...rest } = fields;
+  return decodeThread({
+    createdBy: "user",
+    creationSource: "web",
+    id,
+    projectId: "r3-repo",
+    title: `Thread ${id}`,
+    providerInstanceId: "codex",
+    modelSelection: { instanceId: "codex", model: "gpt-test" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    linkedPullRequest: null,
+    branchPullRequest: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+    forkedFrom: null,
+    createdAt: at(minute),
+    updatedAt: at(minute),
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    pinnedAt: null,
+    pinOrderKey: null,
+    activeOrderKey: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+    ...rest,
+  });
+};
+
+/** A thread with one exchange as run-less rows; the answer names `text`. */
+const threadEvents = (
+  appThread: OrchestrationV2AppThread,
+  text: string,
+): ReadonlyArray<OrchestrationV2DomainEvent> => {
+  const id = appThread.id;
+  const occurredAt = appThread.createdAt;
+  return [
+    {
+      id: EventId.make(`${id}:created`),
+      type: "thread.created",
+      threadId: id,
+      providerInstanceId: appThread.providerInstanceId,
+      occurredAt,
+      payload: appThread,
+    },
+    {
+      id: EventId.make(`${id}:message`),
+      type: "message.updated",
+      threadId: id,
+      occurredAt,
+      payload: decodeMessage({
+        createdBy: "agent",
+        creationSource: "web",
+        id: `${id}:answer`,
+        threadId: id,
+        runId: null,
+        nodeId: null,
+        role: "assistant",
+        text,
+        attachments: [],
+        streaming: false,
+        createdAt: at(2),
+        updatedAt: at(2),
+      }),
+    },
+    {
+      id: EventId.make(`${id}:item`),
+      type: "turn-item.updated",
+      threadId: id,
+      occurredAt,
+      payload: decodeItem({
+        id: `${id}:item`,
+        threadId: id,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: at(2),
+        completedAt: at(2),
+        updatedAt: at(2),
+        type: "assistant_message",
+        messageId: `${id}:answer`,
+        text,
+        streaming: false,
+      }),
+    },
+  ];
+};
+
+const addProject = (sequence: number, projectId: string, title: string, workspaceRoot: string) =>
+  Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+    projects.apply({
+      sequence,
+      eventId: EventId.make(`${projectId}:created`),
+      aggregateKind: "project",
+      aggregateId: ProjectId.make(projectId),
+      occurredAt: at(0),
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId: ProjectId.make(projectId),
+        title,
+        workspaceRoot,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: at(0),
+        updatedAt: at(0),
+      },
+    }),
+  );
+
+/**
+ * An R3 home: a repo project and its No project; a bot whose main chat delegated a subagent
+ * child, a finished routine thread, a scratch thread and an archived one; the bot's routines,
+ * inbox and memory.
+ */
+const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = path.join(root, "r3-home");
+  const userdata = path.join(home, "userdata");
+  const scratchFolder = path.join(home, "scratch", "2026-11-30-notes");
+  yield* fs.makeDirectory(path.join(userdata, "bots", BOT, "topics"), { recursive: true });
+  yield* fs.makeDirectory(scratchFolder, { recursive: true });
+  yield* fs.writeFileString(path.join(scratchFolder, "notes.md"), "scratch notes");
+  yield* fs.writeFileString(path.join(userdata, "environment-id"), `${SOURCE_ENV}\n`);
+  yield* fs.writeFileString(
+    path.join(userdata, "bots", BOT, "MEMORY.md"),
+    `Main chat: t3-thread://v2/${SOURCE_ENV}/thread-main/ on this machine; Mac env ${MAC_OLD}.`,
+  );
+  yield* fs.writeFileString(path.join(userdata, "bots", BOT, "topics", "notes.md"), "notes");
+
+  yield* Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* addProject(1, "r3-repo", "app", REPO_ROOT);
+    yield* addProject(2, "r3-scratch", "No project", path.join(home, "scratch"));
+    const main = thread("thread-main", {
+      minute: 1,
+      managedByBotId: BOT,
+      delegatedFrom: { environmentId: MAC_OLD, threadId: "mac-thread" },
+    });
+    yield* sink.write({
+      events: threadEvents(main, `See t3-thread://v2/${SOURCE_ENV}/thread-child/ and t3-thread://v2/${STRANGER}/far/`),
+    });
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("thread-main:subagent"),
+          type: "subagent.updated",
+          threadId: main.id,
+          occurredAt: main.createdAt,
+          payload: decodeSubagent({
+            id: "node:subagent-1",
+            threadId: main.id,
+            runId: null,
+            parentNodeId: "node:root",
+            origin: "app_owned",
+            createdBy: "agent",
+            driver: "codex",
+            providerInstanceId: "codex",
+            providerThreadId: null,
+            childThreadId: "thread-child",
+            nativeTaskRef: null,
+            prompt: "Check the tests",
+            title: "Check tests",
+            model: null,
+            status: "completed",
+            result: "All green",
+            startedAt: at(3),
+            completedAt: at(4),
+            updatedAt: at(4),
+          }),
+        },
+      ],
+    });
+    const others = [
+      thread("thread-child", {
+        minute: 3,
+        managedByBotId: BOT,
+        lineage: {
+          parentThreadId: "thread-main",
+          relationshipToParent: "subagent",
+          rootThreadId: "thread-main",
+        },
+        forkedFrom: { type: "node", nodeId: "node:subagent-1" },
+      }),
+      thread("thread-routine", { minute: 5, managedByBotId: BOT }),
+      thread("thread-archived", { minute: 6, archivedAt: at(7) }),
+      thread("thread-scratch", { minute: 8, projectId: "r3-scratch", worktreePath: scratchFolder }),
+    ];
+    for (const other of others) yield* sink.write({ events: threadEvents(other, other.title) });
+    for (const [taskId, mode] of [
+      [`hatch:${BOT}:health`, "auto"],
+      [`bot:${BOT}:digest`, "auto"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO scheduled_tasks (
+          task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+          workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+          created_by, creation_source, created_at, updated_at, next_run_at, last_run_at,
+          last_run_status, last_run_error, run_count
+        ) VALUES (
+          ${taskId}, ${taskId}, ${`Report to t3-thread://v2/${SOURCE_ENV}/thread-main/`}, 1,
+          '{"type":"fixed_time","timeOfDay":"09:00"}', 'r3-repo', NULL, '{"type":"root"}',
+          '{"instanceId":"codex","model":"gpt-test"}', ${mode}, 'default', 'agent', 'mcp',
+          ${at(1)}, ${at(1)}, NULL, NULL, 'never', NULL, 0
+        )
+      `;
+    }
+  }).pipe(Effect.provide(storeLayer(path.join(userdata, "statev2.sqlite")), { local: true }));
+
+  yield* Effect.gen(function* () {
+    const sql = yield* BotDatabase.BotDatabase;
+    const payload = {
+      id: BOT,
+      handle: "helper",
+      memoryRoot: path.join(userdata, "bots", BOT),
+      assignedProjectIds: ["r3-repo"],
+      defaultRuntimeMode: "auto",
+      mainThreadId: "thread-main",
+    };
+    yield* sql`
+      INSERT INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
+      VALUES (${BOT}, 'helper', ${JSON.stringify(payload)}, NULL, ${at(0)}, ${at(0)})
+    `;
+    for (const [id, status, request] of [
+      ["inbox-done", "pending", null],
+      ["inbox-approval", "pending", "request-1"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO bot_inbox_items (
+          id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
+          payload_json, created_at, updated_at, resolved_at
+        ) VALUES (
+          ${id}, ${BOT}, 'run_completed', ${status}, 'thread-routine', ${request}, NULL, NULL,
+          ${JSON.stringify({ link: `t3-thread://v2/${SOURCE_ENV}/thread-routine/` })},
+          ${at(5)}, ${at(5)}, NULL
+        )
+      `;
+    }
+    for (const taskId of [`hatch:${BOT}:health`, `bot:${BOT}:digest`]) {
+      yield* sql`
+        INSERT INTO bot_schedule_links (scheduled_task_id, bot_id, updated_at)
+        VALUES (${taskId}, ${BOT}, ${at(1)})
+      `;
+    }
+    yield* sql`
+      INSERT INTO bot_router_cursor (key, last_sequence, updated_at)
+      VALUES ('orchestration-events', 999, ${at(1)})
+    `;
+  }).pipe(
+    Effect.provide(BotDatabase.layer({ filename: path.join(userdata, "bots.sqlite") }), {
+      local: true,
+    }),
+  );
+  return { home, userdata, scratchFolder };
+});
+
+/** A T3 home with the same repo under another project id. */
+const makeTargetHome = Effect.fn("test.makeTargetHome")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = path.join(root, "t3-home");
+  const userdata = path.join(home, "userdata");
+  yield* fs.makeDirectory(userdata, { recursive: true });
+  yield* fs.writeFileString(path.join(userdata, "environment-id"), TARGET_ENV);
+  yield* addProject(1, "t3-repo", "App", REPO_ROOT).pipe(
+    Effect.provide(storeLayer(path.join(userdata, "statev2.sqlite")), { local: true }),
+  );
+  return { home, userdata };
+});
+
+const runCli = (args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const printed: Array<string> = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      printed.push(String(line));
+    });
+    yield* Command.runWith(cli, { version: "0.0.0" })(args).pipe(
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+      Effect.ensuring(Effect.sync(() => spy.mockRestore())),
+    );
+    return JSON.parse(printed.join("\n")) as {
+      readonly counts: Record<string, unknown>;
+      readonly environment: { readonly unmapped: ReadonlyArray<{ readonly id: string }> };
+      readonly modeChanges: ReadonlyArray<{ readonly id: string }>;
+      readonly needsOwnerDecision: ReadonlyArray<{ readonly id: string }>;
+      readonly result?: { readonly written: Record<string, number>; readonly failed: ReadonlyArray<unknown> };
+    };
+  });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it) => {
+  it.effect("previews, moves an R3 home in once, and a rerun writes nothing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "r3-move-in-test-" });
+      const source = yield* makeR3Home(root);
+      const target = yield* makeTargetHome(root);
+      const args = [
+        "r3-move-in",
+        "--base-dir",
+        target.home,
+        "--from",
+        source.userdata,
+        "--env-map",
+        `${MAC_OLD}=${MAC_NEW}`,
+        "--json",
+      ];
+
+      const preview = yield* runCli(args);
+      assert.deepStrictEqual(preview.counts.threads, "5 import");
+      assert.deepStrictEqual(preview.counts.projects, "1 join, 1 create");
+      assert.deepStrictEqual(preview.counts.settledOnArrival, 1);
+      assert.deepStrictEqual(preview.counts.droppedApprovals, 1);
+      assert.deepStrictEqual(preview.counts.scratchFolders, 1);
+      assert.deepStrictEqual(
+        preview.environment.unmapped.map(({ id }) => id),
+        [STRANGER],
+      );
+      assert.deepStrictEqual(
+        preview.modeChanges.map(({ id }) => id),
+        [`hatch:${BOT}:health`],
+      );
+      assert.deepStrictEqual(
+        preview.needsOwnerDecision.map(({ id }) => id),
+        [BOT, `bot:${BOT}:digest`],
+      );
+      // A dry run leaves the target as it was.
+      assert.isFalse(yield* fs.exists(path.join(target.userdata, "bots.sqlite")));
+
+      const applied = yield* runCli([...args, "--apply", "--full-access", "@helper"]);
+      assert.deepStrictEqual(applied.result?.failed, []);
+      assert.deepStrictEqual(applied.result?.written, {
+        project: 1,
+        thread: 5,
+        bot: 1,
+        schedule: 2,
+        botRows: 3,
+        memoryFiles: 2,
+        attachments: 0,
+      });
+
+      yield* Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const records = (id: string) =>
+          projections.getThreadRecords(ThreadId.make(id), ["messages", "subagents"]);
+        const main = yield* records("thread-main");
+        assert.strictEqual(main.thread.projectId, "t3-repo");
+        assert.deepStrictEqual(main.thread.delegatedFrom, {
+          environmentId: MAC_NEW,
+          threadId: "mac-thread",
+        });
+        assert.isUndefined((main.thread as unknown as Record<string, unknown>).managedByBotId);
+        assert.isNull(main.thread.settledAt);
+        assert.deepStrictEqual(
+          main.messages.map((message) => message.text),
+          [
+            `See t3-thread://v2/${TARGET_ENV}/thread-child/ and t3-thread://v2/${STRANGER}/far/`,
+            MOVED_IN_NOTICE,
+          ],
+        );
+        assert.deepStrictEqual(
+          main.subagents.map((subagent) => [subagent.id, subagent.childThreadId]),
+          [["node:subagent-1", "thread-child"]],
+        );
+        const child = yield* records("thread-child");
+        assert.deepStrictEqual(child.thread.lineage.parentThreadId, "thread-main");
+        assert.deepStrictEqual(child.thread.forkedFrom, { type: "node", nodeId: "node:subagent-1" });
+        assert.isNotNull(child.thread.settledAt);
+        assert.isNotNull((yield* records("thread-routine")).thread.settledAt);
+        const archived = yield* records("thread-archived");
+        assert.isNotNull(archived.thread.archivedAt);
+        assert.isNull(archived.thread.settledAt);
+        const scratch = yield* records("thread-scratch");
+        assert.strictEqual(
+          scratch.thread.worktreePath,
+          path.join(target.home, "scratch", "2026-11-30-notes"),
+        );
+        const sql = yield* SqlClient.SqlClient;
+        const tasks = yield* sql<{ readonly task_id: string; readonly project_id: string; readonly runtime_mode: string; readonly prompt: string }>`
+          SELECT task_id, project_id, runtime_mode, prompt FROM scheduled_tasks ORDER BY task_id
+        `;
+        assert.deepStrictEqual(
+          tasks.map((task) => [task.task_id, task.project_id, task.runtime_mode]),
+          [
+            [`bot:${BOT}:digest`, "t3-repo", "auto"],
+            [`hatch:${BOT}:health`, "t3-repo", "full-access"],
+          ],
+        );
+        assert.include(tasks[0]!.prompt, TARGET_ENV);
+      }).pipe(
+        Effect.provide(storeLayer(path.join(target.userdata, "statev2.sqlite")), { local: true }),
+      );
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(target.home, "scratch", "2026-11-30-notes", "notes.md")),
+        "scratch notes",
+      );
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(target.userdata, "bots", BOT, "MEMORY.md")),
+        `Main chat: t3-thread://v2/${TARGET_ENV}/thread-main/ on this machine; Mac env ${MAC_NEW}.`,
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* BotDatabase.BotDatabase;
+        const [bot] = yield* sql<{ readonly payload_json: string }>`SELECT payload_json FROM bots`;
+        const payload = JSON.parse(bot!.payload_json) as Record<string, unknown>;
+        assert.strictEqual(payload.memoryRoot, path.join(target.userdata, "bots", BOT));
+        assert.deepStrictEqual(payload.assignedProjectIds, ["t3-repo"]);
+        assert.strictEqual(payload.defaultRuntimeMode, "full-access");
+        const inbox = yield* sql<{ readonly id: string; readonly payload_json: string }>`
+          SELECT id, payload_json FROM bot_inbox_items
+        `;
+        assert.deepStrictEqual(inbox.map((row) => row.id), ["inbox-done"]);
+        assert.include(inbox[0]!.payload_json, TARGET_ENV);
+        assert.lengthOf(yield* sql`SELECT 1 FROM bot_router_cursor`, 0);
+        assert.lengthOf(yield* sql`SELECT 1 FROM bot_schedule_links`, 2);
+      }).pipe(
+        Effect.provide(
+          BotDatabase.layer({ filename: path.join(target.userdata, "bots.sqlite") }),
+          { local: true },
+        ),
+      );
+
+      const rerun = yield* runCli([...args, "--apply", "--full-access", "@helper"]);
+      assert.deepStrictEqual(rerun.counts.threads, "5 done");
+      assert.deepStrictEqual(rerun.counts.bots, "1 done");
+      assert.deepStrictEqual(rerun.counts.schedules, "2 done");
+      assert.deepStrictEqual(rerun.result?.written, {
+        project: 0,
+        thread: 0,
+        bot: 0,
+        schedule: 0,
+        botRows: 0,
+        memoryFiles: 0,
+        attachments: 0,
+      });
+      assert.deepStrictEqual(
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+          `;
+        }).pipe(
+          Effect.provide(storeLayer(path.join(target.userdata, "statev2.sqlite")), { local: true }),
+        ),
+        [{ count: 5 }],
+      );
+    }).pipe(Effect.scoped),
+  );
+});
