@@ -2849,6 +2849,140 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect("delegates a worktree child into another project from that project's checkout", () =>
+    Effect.gen(function* () {
+      const otherProjectId = ProjectId.make("project:other");
+      const archivedProjectId = ProjectId.make("project:archived");
+      const commands: Array<unknown> = [];
+      const resolvedIn: Array<string> = [];
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        origin: "app_owned",
+        childThreadId,
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+        status: "running",
+        result: null,
+      };
+      const projects = {
+        [projectId]: { id: projectId, title: "parent", workspaceRoot: "/work/parent" },
+        [otherProjectId]: { id: otherProjectId, title: "other", workspaceRoot: "/work/other" },
+        [archivedProjectId]: {
+          id: archivedProjectId,
+          title: "old",
+          workspaceRoot: "/work/old",
+          archivedAt: "2026-12-01T00:00:00.000Z",
+        },
+      } as Record<string, unknown>;
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? (() => {
+                    const parent = parentProjection(commands.length > 0 ? [task] : []);
+                    return {
+                      ...parent,
+                      thread: {
+                        ...parent.thread,
+                        worktreePath: "/work/parent-worktree",
+                        branch: "feature/parent",
+                      },
+                    } as OrchestrationV2ThreadProjection;
+                  })()
+                : childProjection,
+            ),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return {
+                sequence: 1,
+                storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+              } as never;
+            }),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) => Effect.succeed(Option.fromNullishOr(projects[id] as never)),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const layerService = OrchestratorMcpService.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(false),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitVcsDriver.GitVcsDriver)({
+            resolveCommit: ({ cwd }) =>
+              Effect.sync(() => {
+                resolvedIn.push(cwd);
+                return { commitSha: "other-head" } as never;
+              }),
+          }),
+        ),
+        Layer.provide(dependencies),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service
+          .delegateTask(scope, {
+            task: "Fix the build in the other project.",
+            target: { projectId: otherProjectId },
+            isolation: "worktree",
+            mode: "async",
+            clientRequestId: "cross-project-worktree",
+          })
+          .pipe(Effect.result);
+        assert.isTrue(
+          Result.isSuccess(result),
+          `another project was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
+        );
+        assert.deepInclude(commands[0] as object, {
+          projectId: otherProjectId,
+          workspaceStrategy: { type: "worktree", baseRef: "other-head", startFromOrigin: false },
+        });
+        assert.deepEqual(resolvedIn, ["/work/other"]);
+
+        const archived = yield* service
+          .delegateTask(scope, {
+            task: "Fix the build in the old project.",
+            target: { projectId: archivedProjectId },
+            mode: "async",
+            clientRequestId: "cross-project-archived",
+          })
+          .pipe(Effect.flip);
+        assert.equal(archived.code, "invalid_request");
+        assert.include(archived.message, "archived");
+        const missing = yield* service
+          .delegateTask(scope, {
+            task: "Fix the build in a missing project.",
+            target: { projectId: ProjectId.make("project:missing") },
+            mode: "async",
+            clientRequestId: "cross-project-missing",
+          })
+          .pipe(Effect.flip);
+        assert.include(missing.message, "was not found");
+        assert.lengthOf(commands, 1);
+      }).pipe(Effect.provide(layerService));
+    }),
+  );
+
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
   it.effect(
     "starts a worktree child of a multi-repository project from the parent task folder's branch",
