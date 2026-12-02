@@ -10427,9 +10427,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
+      // A child in another project starts in its folder; the parent's checkout stays behind.
+      const childBase =
+        command.projectId === undefined || command.projectId === parentProjection.thread.projectId
+          ? parentProjection.thread
+          : {
+              ...parentProjection.thread,
+              projectId: command.projectId,
+              branch: null,
+              worktreePath: null,
+            };
       const childThread: OrchestrationV2AppThread = {
         ...makeSubagentChildThread({
-          parentThread: parentProjection.thread,
+          parentThread: childBase,
           childThreadId,
           parentNodeId: taskNodeId,
           activeProviderThreadId: null,
