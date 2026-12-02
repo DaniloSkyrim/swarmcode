@@ -370,3 +370,46 @@ it.effect("keeps legacy statev2 bot tables whose rows bots.sqlite does not hold"
     assert.equal(Number(version[0]?.user_version), 1);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("dates earlier bot creations from their bots, so only recent ones count", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-creations-" });
+    const filename = path.join(directory, "bots.sqlite");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE bots (
+          id TEXT PRIMARY KEY, handle TEXT NOT NULL, payload_json TEXT NOT NULL,
+          archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )
+      `;
+      yield* sql`CREATE TABLE bot_factory_creations (bot_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL)`;
+      yield* sql`
+        INSERT INTO bots VALUES
+          ('bot:recent', 'recent', '{}', NULL, '2026-01-01T11:30:00.000Z', '2026-01-01T11:30:00.000Z'),
+          ('bot:archived', 'archived', '{}', '2026-01-01T11:45:00.000Z', '2026-01-01T11:40:00.000Z', '2026-01-01T11:45:00.000Z'),
+          ('bot:old', 'old', '{}', NULL, '2025-12-30T00:00:00.000Z', '2025-12-30T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO bot_factory_creations VALUES
+          ('bot:recent', 'thread:hatch'), ('bot:archived', 'thread:hatch'),
+          ('bot:old', 'thread:hatch'), ('bot:deleted', 'thread:hatch')
+      `;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+
+    const counts = yield* Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      return yield* store.countFactoryCreations(threadId("hatch"), "2026-01-01T12:00:00.000Z");
+    }).pipe(
+      Effect.provide(
+        BotStore.layer.pipe(
+          Layer.provideMerge(BotDatabase.layer({ filename })),
+          Layer.provideMerge(ServerConfig.ServerConfig.layerTest(process.cwd(), directory)),
+        ),
+      ),
+    );
+    assert.deepEqual(counts, { fleet: 3, burst: 2, daily: 2 });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

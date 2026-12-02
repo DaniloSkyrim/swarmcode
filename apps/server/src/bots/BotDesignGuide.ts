@@ -1,4 +1,4 @@
-import { BOT_FLEET_LIMIT, FACTORY_THREAD_LIMIT } from "./BotStore.ts";
+import { BOT_FLEET_LIMIT, FACTORY_BURST_LIMIT, FACTORY_DAILY_LIMIT } from "./BotStore.ts";
 
 export const botDesignGuide = `# Designing R3 bots
 
@@ -35,7 +35,7 @@ A bot is a persistent teammate. It has a standing persona, a main thread, and it
 
 ## Factory limits
 
-bot_create always asks the user to approve the design, whatever the thread's runtime mode, and creates nothing when they decline. A user-created live thread or a bot with the factory grant can create bots. R3 limits creation to ${FACTORY_THREAD_LIMIT} successful creations per thread and ${BOT_FLEET_LIMIT} stored bots per environment, including archived bots. You may assign only existing projects. A bot may pass along only its own explicit app and browser-profile grants. A regular thread has no bot-specific grants to transfer. The user can assign access through the Bots UI. Only the user can grant factory access, install a template, or delete a bot. A factory bot can update or archive bots it created that lack the factory grant.
+bot_create always asks the user to approve the design, whatever the thread's runtime mode, and creates nothing when they decline. A user-created live thread or a bot with the factory grant can create bots. Each thread can create ${FACTORY_BURST_LIMIT} bots per hour. Past that, the approval prompt tells the user the thread is over its limit, and only the user's own thread or a factory bot's main thread can still ask, in a turn the user started. No thread creates more than ${FACTORY_DAILY_LIMIT} bots in 24 hours, and an environment holds at most ${BOT_FLEET_LIMIT} bots, including archived bots. You may assign only existing projects. A bot may pass along only its own explicit app and browser-profile grants. A regular thread has no bot-specific grants to transfer. The user can assign access through the Bots UI. Only the user can grant factory access, install a template, or delete a bot. A factory bot can update or archive bots it created that lack the factory grant.
 
 From an interactive thread it manages on its home environment, a bot can use bot_update on its own ID. It can edit name, handle, title, description, rolePrompt, preferredModelSelection, and avatar. Use the Bots UI to change a bot's own grants, main thread, or archive state.
 

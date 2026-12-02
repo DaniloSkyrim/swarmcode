@@ -12,6 +12,7 @@ import {
   ScheduledTaskId,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
@@ -146,7 +147,8 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateI
   if (selfUpdate && trigger.linkedSender !== undefined) {
     return yield* denied("A bot cannot edit itself on behalf of a linked environment.");
   }
-  if (trigger.senderThreadId !== undefined && trigger.senderThreadId !== thread.id) {
+  const sentByThread = trigger.senderThreadId !== undefined && trigger.senderThreadId !== thread.id;
+  if (sentByThread) {
     const sender = yield* context.threads
       .getThreadShell(trigger.senderThreadId)
       .pipe(Effect.mapError(unavailable));
@@ -161,7 +163,10 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateI
       return yield* denied("The sending thread cannot use the bot factory.");
     }
   }
-  return { thread, botId, bot };
+  // Past the burst limit only the user, in their own thread or a factory bot's main thread,
+  // can still approve a creation: not a bot's work thread and not a message from another thread.
+  const mayPassBurst = !sentByThread && (botId === undefined || bot?.mainThreadId === thread.id);
+  return { thread, botId, bot, mayPassBurst };
 });
 
 /**
@@ -177,7 +182,7 @@ const factoryCaller = Effect.fn("mcp.bots.factoryCallerOrLink")(function* (selfU
     context.scope.client?.linked !== true ||
     origin === undefined
   ) {
-    const { thread, botId, bot } = yield* factoryThread(selfUpdateId);
+    const { thread, botId, bot, mayPassBurst } = yield* factoryThread(selfUpdateId);
     return {
       caller: {
         threadId: thread.id,
@@ -187,6 +192,7 @@ const factoryCaller = Effect.fn("mcp.bots.factoryCallerOrLink")(function* (selfU
       },
       creator: bot,
       modelSelection: thread.modelSelection,
+      mayPassBurst,
     };
   }
   const sender = context.scope.client.senderThread;
@@ -201,6 +207,7 @@ const factoryCaller = Effect.fn("mcp.bots.factoryCallerOrLink")(function* (selfU
     },
     creator: null,
     modelSelection: undefined,
+    mayPassBurst: false,
   };
 });
 
@@ -213,7 +220,7 @@ const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
   requestedProjects: ReadonlyArray<ProjectId> | undefined,
   selfUpdateId?: BotId,
 ) {
-  const { caller, creator, modelSelection } = yield* factoryCaller(selfUpdateId);
+  const { caller, creator, modelSelection, mayPassBurst } = yield* factoryCaller(selfUpdateId);
   const existingProjectIds = new Set<ProjectId>();
   if (requestedProjects?.length) {
     const projects = yield* ProjectService.ProjectService;
@@ -226,6 +233,7 @@ const callerGrants = Effect.fn("mcp.bots.factoryGrants")(function* (
     caller: { ...caller, existingProjectIds } satisfies BotFactoryCaller,
     creator,
     modelSelection,
+    mayPassBurst,
   };
 });
 
@@ -295,9 +303,15 @@ const excerpt = (text: string, limit: number) => {
 const createApprovalMessage = (
   input: Omit<BotFactoryCreateInput, "playbooks">,
   playbooks: ReadonlyArray<{ readonly slug: string }>,
+  recentCreations: number | undefined,
 ) => {
   const handle = input.handle ?? input.name;
   const lines = [
+    ...(recentCreations === undefined
+      ? []
+      : [
+          `Over limit: this thread already created ${recentCreations} bots in the last hour (limit ${BotStore.FACTORY_BURST_LIMIT}). Approving creates this one bot anyway.`,
+        ]),
     `Create the bot "${input.name}" (@${handle})?`,
     `Job: ${excerpt(input.rolePrompt, 280)}`,
     `Projects: ${input.assignedProjectIds?.length ?? 0} · Apps: ${
@@ -349,9 +363,26 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
     caller,
     creator,
     modelSelection: callerModel,
+    mayPassBurst,
   } = yield* callerGrants(input.assignedProjectIds);
   // Check what the server would refuse before asking the user to approve it.
   yield* validateFactoryGrants(caller, creator, input).pipe(Effect.mapError(factoryFailure));
+  const store = yield* BotStore.BotStore;
+  const counts = yield* store
+    .countFactoryCreations(caller.threadId, DateTime.formatIso(yield* DateTime.now))
+    .pipe(Effect.mapError(unavailable));
+  const pastBurst = counts.burst >= BotStore.FACTORY_BURST_LIMIT;
+  const limit =
+    counts.fleet >= BotStore.BOT_FLEET_LIMIT
+      ? "fleet"
+      : counts.daily >= BotStore.FACTORY_DAILY_LIMIT
+        ? "daily"
+        : pastBurst && !mayPassBurst
+          ? "burst"
+          : undefined;
+  if (limit !== undefined) {
+    return yield* factoryFailure(new BotStore.BotCreationLimitError({ limit }));
+  }
   const slugs = new Set(playbooks.map(({ slug }) => slug));
   const missing = routines.find((routine) => !slugs.has(routine.playbook));
   if (missing !== undefined) {
@@ -391,8 +422,9 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
 
   // Creating a bot is the user's decision whatever the thread's runtime mode.
   // The answer covers this exact design: a changed design is asked about again.
+  // An approval given under the limit does not cover a creation past it.
   const state = yield* encodeCreateInput({ ...input, playbooks, routines, firstTask }).pipe(
-    Effect.map((json) => `${json.length}:${Hash.string(json)}`),
+    Effect.map((json) => `${json.length}:${Hash.string(json)}${pastBurst ? ":past-burst" : ""}`),
     Effect.mapError(unavailable),
   );
   const reply = yield* McpClientInput.answered(BOT_CREATE_APPROVAL);
@@ -402,13 +434,17 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       : yield* McpClientInput.askApproval({
           key: BOT_CREATE_APPROVAL,
           state,
-          message: createApprovalMessage({ ...input, routines, firstTask }, playbooks),
+          message: createApprovalMessage(
+            { ...input, routines, firstTask },
+            playbooks,
+            pastBurst ? counts.burst : undefined,
+          ),
         });
   if (answer !== "accepted") return yield* approvalDenied(answer);
 
   const bots = yield* BotService.BotService;
   const bot = yield* bots
-    .create(input, { caller, playbooks })
+    .create(input, { caller, playbooks, pastBurst })
     .pipe(Effect.mapError(factoryFailure));
   const launcher = makeBotThreadLauncher({
     bots,
