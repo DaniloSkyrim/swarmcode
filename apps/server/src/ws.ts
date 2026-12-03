@@ -148,6 +148,7 @@ import * as BotMemoryService from "./bots/BotMemoryService.ts";
 import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import { makeBotsRpcHandlers } from "./ws/botsRpcHandlers.ts";
+import { makeR3MoveInRpcHandlers } from "./r3/autoMoveIn/rpcHandlers.ts";
 import * as ThreadMove from "./r3/ThreadMove.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2129,6 +2130,7 @@ export const layerWsRpc = (
 
       const handlers = ServerWsRpcGroup.of({
         ...botsRpcHandlers,
+        ...(yield* makeR3MoveInRpcHandlers),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
