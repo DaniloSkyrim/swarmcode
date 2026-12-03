@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   type RuntimeMode,
   ScheduledTaskId,
+  ScheduledTaskError,
   type ScheduledTaskUpsertInput,
   ThreadId,
 } from "@t3tools/contracts";
@@ -166,6 +167,7 @@ const fakeThreads = (titles: Record<string, string>) => {
         runtimeMode: "auto" as RuntimeMode,
         deletedAt: null,
         archivedAt: null,
+        activeRunId: null as string | null,
       },
     ]),
   );
@@ -194,14 +196,23 @@ const fakeThreads = (titles: Record<string, string>) => {
 };
 
 /** Routines as the bot service sees them: each posts into a thread, on or paused. */
-const fakeTasks = (tasks: ReadonlyArray<{ readonly id: string; readonly threadId: string }>) => {
+const fakeTasks = (
+  tasks: ReadonlyArray<{
+    readonly id: string;
+    readonly threadId: string;
+    readonly schedule?: { readonly type: "once"; readonly runAt: string };
+  }>,
+) => {
   const enabled = new Map(tasks.map(({ id }) => [id, true]));
+  // Routines the scheduler refuses to turn on, as it does a policy-blocked webhook.
+  const refused = new Set<string>();
   const modes = new Map<string, RuntimeMode>(tasks.map(({ id }) => [id, "auto"]));
   const upserts: Array<ScheduledTaskUpsertInput> = [];
   const layer = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
     list: () =>
       Effect.sync(() => ({
         tasks: tasks.map((task) => ({
+          schedule: { type: "daily", time: "09:00" },
           ...task,
           enabled: enabled.get(task.id)!,
           runtimeMode: modes.get(task.id)!,
@@ -210,10 +221,12 @@ const fakeTasks = (tasks: ReadonlyArray<{ readonly id: string; readonly threadId
         })),
       })) as never,
     setEnabled: (input) =>
-      Effect.sync(() => {
-        enabled.set(input.id, input.enabled);
-        return {} as never;
-      }),
+      input.enabled && refused.has(input.id)
+        ? Effect.fail(new ScheduledTaskError({ message: "Blocked by policy." }))
+        : Effect.sync(() => {
+            enabled.set(input.id, input.enabled);
+            return {} as never;
+          }),
     upsert: (input) =>
       Effect.sync(() => {
         upserts.push(input);
@@ -222,7 +235,7 @@ const fakeTasks = (tasks: ReadonlyArray<{ readonly id: string; readonly threadId
         return {} as never;
       }),
   });
-  return { enabled, modes, upserts, layer };
+  return { enabled, modes, upserts, refused, layer };
 };
 
 it.effect("pins a bot's main chat when it is set, and never re-pins one the user unpinned", () => {
@@ -260,6 +273,7 @@ it.effect("pins and retitles existing bots' main chats once", () => {
         runtimeMode: "auto",
         deletedAt: null,
         archivedAt: null,
+        activeRunId: null,
       });
 
       yield* service.pinMainThreadsOnce;
@@ -455,6 +469,7 @@ it.effect(
             runtimeMode: "auto",
             deletedAt: null,
             archivedAt: null,
+            activeRunId: null,
           });
         }
 
@@ -654,6 +669,83 @@ it.effect("unpins and pauses bots archived before archiving did, once", () => {
       assert.isNotNull(threads.shells.get(threadId("main"))?.pinnedAt);
     }),
     Layer.merge(threads.layer, tasks.layer),
+  );
+});
+
+it.effect(
+  "restores each routine archiving paused on its own, keeping what can't resume yet",
+  () => {
+    const threads = fakeThreads({ main: "Restorer" });
+    const tasks = fakeTasks([
+      { id: "task:a-blocked", threadId: threadId("main") },
+      { id: "task:b-past", threadId: threadId("main"), schedule: { type: "once", runAt: at } },
+      { id: "task:c-daily", threadId: threadId("main") },
+    ]);
+    return withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const store = yield* BotStore.BotStore;
+        const bot = yield* service.create({ name: "Restorer" });
+        yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+        yield* service.archive(bot.id);
+        assert.deepEqual([...tasks.enabled.values()], [false, false, false]);
+
+        tasks.refused.add("task:a-blocked");
+        yield* TestClock.setTime(Date.parse(at) + 1);
+        const restored = yield* service.archive(bot.id, false);
+        assert.isNull(restored.archivedAt);
+        assert.deepEqual(Object.fromEntries(tasks.enabled), {
+          "task:a-blocked": false,
+          "task:b-past": false,
+          "task:c-daily": true,
+        });
+        // The refused routine keeps its record; the past one-time routine can never run again.
+        assert.deepEqual(yield* store.listArchivePausedRoutines(bot.id), [
+          ScheduledTaskId.make("task:a-blocked"),
+        ]);
+
+        tasks.refused.clear();
+        yield* service.archive(bot.id);
+        yield* service.archive(bot.id, false);
+        assert.isTrue(tasks.enabled.get("task:a-blocked"));
+        assert.isFalse(tasks.enabled.get("task:b-past"));
+        assert.deepEqual(yield* store.listArchivePausedRoutines(bot.id), []);
+      }),
+      Layer.merge(threads.layer, tasks.layer),
+    );
+  },
+);
+
+it.effect("leaves a main chat's mode alone while a run is going, until a later start", () => {
+  const threads = fakeThreads({ main: "Busy", idle: "Idle" });
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const busy = yield* service.create({ name: "Busy", defaultRuntimeMode: "auto" });
+      yield* service.setMainThreadId({ id: busy.id, threadId: threadId("main") });
+      const idle = yield* service.create({ name: "Idle", defaultRuntimeMode: "full-access" });
+      yield* service.setMainThreadId({ id: idle.id, threadId: threadId("idle") });
+      const main = threads.shells.get(threadId("main"))!;
+      main.activeRunId = "run:live";
+
+      // A mode change ends a turn the provider can't switch in place, so it waits.
+      yield* service.update({ id: busy.id, defaultRuntimeMode: "full-access" });
+      assert.equal(main.runtimeMode, "auto");
+
+      // Each start retries until the run is over; other bots' chats move meanwhile.
+      yield* service.matchMainChatModesOnce;
+      assert.equal(main.runtimeMode, "auto");
+      assert.equal(threads.shells.get(threadId("idle"))?.runtimeMode, "full-access");
+      main.activeRunId = null;
+      yield* service.matchMainChatModesOnce;
+      assert.equal(main.runtimeMode, "full-access");
+
+      // Done once every chat matched: a mode the user picks later is theirs.
+      main.runtimeMode = "auto";
+      yield* service.matchMainChatModesOnce;
+      assert.equal(main.runtimeMode, "auto");
+    }),
+    threads.layer,
   );
 });
 
