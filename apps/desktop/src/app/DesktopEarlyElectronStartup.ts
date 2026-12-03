@@ -65,12 +65,10 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly joinPath: JoinPath;
 }): string {
   const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
-  const appFlavor = normalizeDesktopAppFlavor(input.env.T3CODE_APP_FLAVOR);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
     t3Home,
-    appFlavor,
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,

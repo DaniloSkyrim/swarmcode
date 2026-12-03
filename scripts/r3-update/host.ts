@@ -36,7 +36,7 @@ const macHost = {
   isAlive: (pid: number) =>
     run("/bin/ps", ["-p", String(pid), "-o", "pid="]).pipe(Effect.map(({ code }) => code === 0)),
   quit: macos.quitApp,
-  open: (app: string, base: string) => macos.openApp(app, base).pipe(Effect.asVoid),
+  open: (app: string, t3Home: string) => macos.openApp(app, t3Home).pipe(Effect.asVoid),
   /** `bundle` as it runs once installed at {@link R3_APP}. */
   installed: (bundle: Bundle, path: Path.Path) => ({
     ...bundle,

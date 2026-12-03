@@ -67,7 +67,7 @@ export const initializeR3UpdateDrain = Effect.fn("r3Update.initializeDrain")(fun
   if (env.T3CODE_APP_FLAVOR !== "r3" || !isR3UpdatePlatform(yield* HostProcess.Platform)) return;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
-  if (state !== path.join(home, ".r3-code", "userdata")) return;
+  if (state !== path.join(home, ".t3", "userdata")) return;
   const fs = yield* FileSystem.FileSystem;
   const file = path.join(state, "update-drain.json");
   const record = yield* fs.readFileString(file).pipe(

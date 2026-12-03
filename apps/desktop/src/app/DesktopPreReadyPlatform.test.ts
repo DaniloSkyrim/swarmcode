@@ -141,16 +141,15 @@ describe("DesktopPreReadyPlatform", () => {
       t3Home: "/home/alice/.t3",
       label: "whitespace T3CODE_APP_FLAVOR with inherited T3CODE_HOME",
     },
-  ])("isolates packaged R3 Linux scaling from official T3 ($label)", ({ appFlavor, t3Home }) => {
+  ])("packaged R3 Linux scaling lives in T3 Code's home ($label)", ({ appFlavor, t3Home }) => {
     vi.stubEnv("T3CODE_APP_FLAVOR", appFlavor);
     vi.stubEnv("T3CODE_HOME", t3Home);
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
     const packagedManifestPath = "/tmp/.mount_T3/resources/app.asar/package.json";
-    const officialScalePath = "/home/alice/.t3/userdata/linux-device-scale-factor";
-    const r3ScalePath = "/home/alice/.r3-code/userdata/linux-device-scale-factor";
+    const scalePath = "/home/alice/.t3/userdata/linux-device-scale-factor";
     const files = new Map<string, string>([
       [packagedManifestPath, JSON.stringify({ t3codeAppFlavor: "r3" })],
-      [officialScalePath, "2"],
+      [scalePath, "2"],
     ]);
     const reads: Array<string> = [];
     const writes: Array<string> = [];
@@ -179,28 +178,24 @@ describe("DesktopPreReadyPlatform", () => {
       );
 
     return Effect.gen(function* () {
-      // Without a saved R3 scale, packaged R3 must ignore official T3 Code's saved scale.
+      // Packaged R3 restores the scale saved in the T3 home it shares.
       yield* provideEnv(DesktopPreReadyPlatform.make);
-      assert.isUndefined(commandLine.get("force-device-scale-factor"));
+      assert.equal(commandLine.get("force-device-scale-factor"), "2");
       assert.equal(
         reads.filter((path) => path === packagedManifestPath).length,
         1,
         "packaged manifest should be read once per startup",
       );
 
-      // Saving an explicit R3 scale must write under ~/.r3-code and leave ~/.t3 untouched.
+      // An explicit scale is saved there too, and nothing is written to an R3-only home.
       commandLine.set("force-device-scale-factor", "1.5");
       yield* provideEnv(DesktopPreReadyPlatform.make);
-      assert.equal(files.get(r3ScalePath), "1.5");
-      assert.equal(files.get(officialScalePath), "2");
-      assert.isFalse(reads.some((path) => path.startsWith("/home/alice/.t3/")));
-      assert.isFalse(writes.some((path) => path.startsWith("/home/alice/.t3/")));
+      assert.equal(files.get(scalePath), "1.5");
+      assert.isFalse(writes.some((path) => path.startsWith("/home/alice/.r3-code/")));
 
-      // Relaunching without the switch restores the saved R3 scale from ~/.r3-code.
       commandLine.clear();
       yield* provideEnv(DesktopPreReadyPlatform.make);
       assert.equal(commandLine.get("force-device-scale-factor"), "1.5");
-      assert.isFalse(reads.some((path) => path.startsWith("/home/alice/.t3/")));
     }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 
