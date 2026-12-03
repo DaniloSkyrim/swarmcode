@@ -92,19 +92,29 @@ const nestUnderMainChats = Effect.fn("R3MovedInBotRepair.nest")(function* (
   const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const sql = yield* SqlClient.SqlClient;
   const now = yield* DateTime.now;
-  const write = (thread: OrchestrationV2AppThread, lineage: OrchestrationV2AppThread["lineage"]) =>
+  // Read under the thread's lock so a concurrent change isn't written back over; only the
+  // lineage changes, though the event carries the whole thread.
+  const relink = (
+    threadId: ThreadId,
+    lineageFor: (thread: OrchestrationV2AppThread) => OrchestrationV2AppThread["lineage"] | null,
+  ) =>
     commands.withLock(
-      thread.id,
-      sink.write({
-        events: [
-          {
-            id: EventId.make(`r3-moved-in-bot-repair:${thread.id}:${lineage.rootThreadId}`),
-            type: "thread.metadata-updated",
-            threadId: thread.id,
-            occurredAt: now,
-            payload: { ...thread, lineage },
-          },
-        ],
+      threadId,
+      Effect.gen(function* () {
+        const thread = yield* projections.findThread(threadId);
+        const lineage = thread === null ? null : lineageFor(thread);
+        if (thread === null || lineage === null) return;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`r3-moved-in-bot-repair:${thread.id}:${lineage.rootThreadId}`),
+              type: "thread.metadata-updated",
+              threadId: thread.id,
+              occurredAt: now,
+              payload: { ...thread, lineage },
+            },
+          ],
+        });
       }),
     );
   for (const { threadId, mainThreadId } of owned) {
@@ -117,11 +127,11 @@ const nestUnderMainChats = Effect.fn("R3MovedInBotRepair.nest")(function* (
     }
     const rootThreadId = main.lineage.rootThreadId;
     if (thread.lineage.parentThreadId === null) {
-      yield* write(thread, {
-        parentThreadId: main.id,
-        relationshipToParent: "subagent",
-        rootThreadId,
-      });
+      yield* relink(threadId, (current) =>
+        current.deletedAt !== null || current.lineage.parentThreadId !== null
+          ? null
+          : { parentThreadId: main.id, relationshipToParent: "subagent", rootThreadId },
+      );
     } else if (thread.lineage.parentThreadId !== main.id) {
       continue;
     }
@@ -132,8 +142,7 @@ const nestUnderMainChats = Effect.fn("R3MovedInBotRepair.nest")(function* (
         AND thread_id <> ${thread.id}
     `;
     for (const { thread_id } of subtree) {
-      const child = yield* projections.findThread(ThreadId.make(thread_id));
-      if (child !== null) yield* write(child, { ...child.lineage, rootThreadId });
+      yield* relink(ThreadId.make(thread_id), (child) => ({ ...child.lineage, rootThreadId }));
     }
   }
 });
