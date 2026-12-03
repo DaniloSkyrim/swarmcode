@@ -5,7 +5,7 @@ import { m } from "../i18n/messages.ts";
 
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 export const R3_SCREEN_ACTION_ORIGIN = "https://r3-startup.invalid";
-export const R3_SCREEN_ACTIONS = ["retry", "update", "open-t3", "quit"] as const;
+const R3_SCREEN_ACTIONS = ["retry", "update", "open-t3", "quit"] as const;
 export type R3ScreenAction = (typeof R3_SCREEN_ACTIONS)[number];
 
 export const r3ScreenAction = (url: string): R3ScreenAction | undefined =>

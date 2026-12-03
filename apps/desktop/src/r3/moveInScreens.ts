@@ -45,7 +45,7 @@ export function t3ServiceStopCommand(platform: NodeJS.Platform): string {
     case "linux":
       return "systemctl --user stop t3code.service";
     case "darwin":
-      return "launchctl bootout gui/$(id -u)/com.t3tools.t3code.service";
+      return "launchctl bootout gui/$(id -u)/com.t3tools.t3code.service"; // r3-compat: allow (T3 Code's own service)
     default:
       return "t3 service uninstall";
   }
