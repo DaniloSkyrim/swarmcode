@@ -34,6 +34,7 @@ const BotIdentity = Schema.Struct({
   memoryRoot: Schema.String,
   rolePrompt: Schema.String,
   identityHash: Schema.String,
+  mainThreadId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const decodeBot = Schema.decodeEffect(Schema.fromJsonString(BotIdentity));
 const decodeSchedules = Schema.decodeUnknownEffect(
@@ -85,16 +86,28 @@ export const planBotMigration = (input: {
   };
 };
 
-const readMatchingSchedules = (stateDb: string, botDb: string, botId: string) => {
+/** The bot's routines: those in its main chat, and any older R3 still links to it in bots.sqlite. */
+const readMatchingSchedules = (
+  stateDb: string,
+  botDb: string,
+  bot: { readonly id: string; readonly mainThreadId?: string | null | undefined },
+) => {
   using db = new NodeSqlite.DatabaseSync(stateDb);
   db.prepare("ATTACH DATABASE ? AS bot_data").run(botDb);
-  return db
-    .prepare(`
-    SELECT s.task_id AS id, s.prompt FROM scheduled_tasks s
-    INNER JOIN bot_data.bot_schedule_links l ON l.scheduled_task_id = s.task_id
-    WHERE l.bot_id = ?
+  const linked =
+    db.prepare("SELECT 1 FROM bot_data.sqlite_schema WHERE name = 'bot_schedule_links'").get() !==
+    undefined;
+  return linked
+    ? db
+        .prepare(`
+    SELECT task_id AS id, prompt FROM scheduled_tasks
+    WHERE thread_id = ?
+      OR task_id IN (SELECT scheduled_task_id FROM bot_data.bot_schedule_links WHERE bot_id = ?)
   `)
-    .all(botId);
+        .all(bot.mainThreadId ?? null, bot.id)
+    : db
+        .prepare("SELECT task_id AS id, prompt FROM scheduled_tasks WHERE thread_id = ?")
+        .all(bot.mainThreadId ?? null);
 };
 
 const persist = (input: {
@@ -202,7 +215,7 @@ const migration = Command.make(
           }),
         );
         const schedules = yield* Effect.try({
-          try: () => readMatchingSchedules(stateDb, botDb, row.id),
+          try: () => readMatchingSchedules(stateDb, botDb, bot),
           catch: (cause) => failure("read upstream-sync schedules", cause),
         }).pipe(Effect.flatMap(decodeSchedules));
         const plan = planBotMigration({ files, schedules });
