@@ -110,7 +110,7 @@ const countMovedIn = (
              WHEN 'project' THEN EXISTS (SELECT 1 FROM state.projection_projects p
                WHERE p.project_id = i.target_key AND p.deleted_at IS NULL)
              WHEN 'thread' THEN EXISTS (SELECT 1 FROM state.orchestration_v2_projection_threads t
-               WHERE t.thread_id = i.target_key)
+               WHERE t.thread_id = i.target_key AND t.deleted_at IS NULL)
              WHEN 'bot' THEN EXISTS (SELECT 1 FROM bots b WHERE b.id = i.target_key)
              WHEN 'schedule' THEN EXISTS (SELECT 1 FROM state.scheduled_tasks s
                WHERE s.task_id = i.target_key)
