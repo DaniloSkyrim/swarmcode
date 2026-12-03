@@ -73,12 +73,17 @@ export function groupSidebarBotThreads<B extends SidebarBotTreeBot, T extends Si
     if (botThreads === undefined) threadsByBot.set(key, [thread]);
     else botThreads.push(thread);
   }
+  // The main chat leads its group; the work it delegated follows, newest first.
+  const rank = (bot: B, thread: T) =>
+    thread.id === bot.mainThreadId && thread.environmentId === bot.environmentId
+      ? Number.POSITIVE_INFINITY
+      : botTreeThreadActivityMs(thread);
   return bots
     .filter((bot) => bot.archivedAt === null)
     .map((bot) => ({
       bot,
       threads: (threadsByBot.get(botKey(bot.environmentId, bot.id)) ?? []).toSorted(
-        (left, right) => botTreeThreadActivityMs(right) - botTreeThreadActivityMs(left),
+        (left, right) => rank(bot, right) - rank(bot, left),
       ),
     }));
 }
