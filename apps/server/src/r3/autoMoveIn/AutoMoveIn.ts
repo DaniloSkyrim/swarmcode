@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - the decision reads the target database read-only.
+import * as NodeSqlite from "node:sqlite";
+
 import type { R3MoveInRecord, R3MoveInSkip } from "@t3tools/contracts";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
@@ -5,7 +8,7 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { R3_HOME_NAME } from "@t3tools/shared/r3StateHome";
+import { R3_HOME_NAME, R3_NEWER_SOURCE_MESSAGE } from "@t3tools/shared/r3StateHome";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +17,7 @@ import * as Path from "effect/Path";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 
+import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../../cloud/config.ts";
 import type * as ServerConfig from "../../config.ts";
 import { migrationManifest } from "../../persistence/Migrations.ts";
 import { recordedMigrations } from "../../persistence/databaseMigrationHead.ts";
@@ -24,7 +28,7 @@ import { moveInToTarget } from "../moveIn/pipeline.ts";
 import { readR3Source } from "../moveIn/source.ts";
 import { adoptR3Data, adoptStepCount, planAdopt } from "./adopt.ts";
 import { mergeIdentityFiles } from "./mergeFiles.ts";
-import { decideMoveIn, readMoveInRecord, writeMoveInRecord } from "./record.ts";
+import { decideMoveIn, type MoveInTarget, readMoveInRecord, writeMoveInRecord } from "./record.ts";
 
 type MoveInConfig = ServerConfig.ServerConfig["Service"];
 
@@ -53,15 +57,90 @@ export class R3AdoptError extends Schema.TaggedError<R3AdoptError>()("R3AdoptErr
 /** Refused before anything is written: the guard's own words for data a newer build wrote. */
 export class R3MoveInNewerDataError extends Schema.TaggedError<R3MoveInNewerDataError>()(
   "R3MoveInNewerDataError",
-  { refusal: Schema.String },
+  { sourceDir: Schema.String, refusal: Schema.String },
 ) {
   override get message(): string {
-    return this.refusal;
+    return `${R3_NEWER_SOURCE_MESSAGE} (${this.sourceDir}). ${this.refusal}`;
   }
 }
 
 const messageOf = (error: unknown) =>
   error instanceof Error && error.message.length > 0 ? error.message : String(error);
+
+/** How many rows `sql` counts in a database, read-only. Null when it can't be read. */
+const countIn = (dbPath: string, sql: string): number | null => {
+  try {
+    const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return Number((db.prepare(sql).get() as { readonly n: number } | undefined)?.n ?? 0);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+};
+
+const CONTENT_QUERIES = [
+  "SELECT count(*) AS n FROM projection_projects",
+  "SELECT count(*) AS n FROM orchestration_v2_projection_threads",
+  "SELECT count(*) AS n FROM auth_sessions",
+  "SELECT count(*) AS n FROM peer_environment_links",
+];
+
+/** What T3's home holds. A database that can't be read counts as used, so it is never replaced. */
+const readMoveInTarget = Effect.fn("R3AutoMoveIn.readTarget")(function* (config: MoveInConfig) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
+  const environmentId = (yield* fs
+    .readFileString(config.environmentIdPath)
+    .pipe(Effect.orElseSucceed(() => ""))).trim();
+  const hasContent =
+    (yield* exists(config.dbPath)) &&
+    CONTENT_QUERIES.some((sql) => (countIn(config.dbPath, sql) ?? 1) > 0);
+  const hasRelayPairing = yield* exists(
+    path.join(config.secretsDir, `${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`),
+  );
+  return {
+    environmentId: environmentId.length > 0 ? environmentId : null,
+    hasContent,
+    hasRelayPairing,
+  } satisfies MoveInTarget;
+});
+
+/**
+ * R3's saved workflows sit beside its data dir, not in it, so neither adopt nor merge carries
+ * them. Copies each file T3 Code's home lacks; a different file under the same name stays T3's.
+ */
+const moveWorkflows = Effect.fn("R3AutoMoveIn.moveWorkflows")(function* (from: string, to: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const skipped: Array<R3MoveInSkip> = [];
+  if (!(yield* fs.exists(from).pipe(Effect.orElseSucceed(() => false)))) return skipped;
+  const names = yield* fs
+    .readDirectory(from, { recursive: true })
+    .pipe(Effect.orElseSucceed(() => []));
+  for (const name of names.toSorted()) {
+    const source = path.join(from, name);
+    const target = path.join(to, name);
+    const outcome = yield* Effect.gen(function* () {
+      if ((yield* fs.stat(source)).type !== "File") return null;
+      if (yield* fs.exists(target)) {
+        const same = Buffer.compare(yield* fs.readFile(source), yield* fs.readFile(target)) === 0;
+        return same
+          ? null
+          : "T3 Code has a different workflow file with this name; kept T3 Code's.";
+      }
+      yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+      yield* fs.copyFile(source, target);
+      return null;
+    }).pipe(Effect.catch((error) => Effect.succeed(`Could not copy it: ${error.message}`)));
+    if (outcome !== null)
+      skipped.push({ kind: "other", name: `workflows/${name}`, reason: outcome });
+  }
+  return skipped;
+});
 
 const newerRefusal = (dbPath: string) => {
   const recorded = recordedMigrations(dbPath);
@@ -99,8 +178,7 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
   if (!(yield* exists(path.join(sourceDir, "statev2.sqlite")))) return;
 
   const record = Option.getOrNull(yield* readMoveInRecord(stateDir));
-  const targetHasData = (yield* exists(config.dbPath)) || (yield* exists(config.environmentIdPath));
-  const decision = decideMoveIn({ record, targetHasData });
+  const decision = decideMoveIn({ record, target: yield* readMoveInTarget(config) });
   if (decision.kind === "done") {
     return yield* Effect.logDebug("R3 move-in: already done", { stateDir });
   }
@@ -114,7 +192,7 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
   }
   if (mode === "adopt") {
     const refusal = newerRefusal(path.join(sourceDir, "statev2.sqlite"));
-    if (refusal !== null) return yield* new R3MoveInNewerDataError({ refusal });
+    if (refusal !== null) return yield* new R3MoveInNewerDataError({ sourceDir, refusal });
   }
 
   const live = yield* readLiveServerRuntimeState(path.join(sourceDir, "server-runtime.json"));
@@ -148,11 +226,18 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
   };
   yield* writeMoveInRecord(stateDir, running);
   yield* Effect.log(`R3 move-in: importing from ${sourceDir} (${mode})`);
+  const workflowSkips = yield* moveWorkflows(
+    path.join(home, R3_HOME_NAME, "workflows"),
+    config.workflowsDir,
+  );
   yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const step = (progress: (label: string) => Effect.Effect<void>) => (label: string) =>
     progress(label).pipe(Effect.andThen(options.onStep?.(label) ?? Effect.void));
 
   if (mode === "adopt") {
+    // Adopt replaces it anyway. Gone first, an id that appears later is T3 Code's own, which
+    // makes the next attempt merge instead of copying over T3 Code's data.
+    yield* fs.remove(config.environmentIdPath, { force: true });
     const entries = yield* fs.readDirectory(sourceDir).pipe(Effect.orElseSucceed(() => []));
     const progress = step(makeProgress(adoptStepCount(planAdopt(entries))));
     const adopted = yield* adoptR3Data({ sourceDir, targetDir: stateDir, onStep: progress }).pipe(
@@ -172,6 +257,7 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
       status: "done",
       finishedAt: yield* now(),
       summary: adopted.summary,
+      skipped: workflowSkips,
     });
     yield* Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(
       Effect.annotateLogs({ r3MoveIn: "adopt", pathsRewritten: adopted.rewritten }),
@@ -179,25 +265,30 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
     return;
   }
 
-  // Merge never stops the server: T3's data is whole without it, and the next start retries.
-  yield* mergeR3Data({ config, sourceDir, running, step }).pipe(
+  // Merge never stops the server: T3's data is whole without it, and the next starts retry. After
+  // the last attempt it finishes with what landed, so the notice says what didn't.
+  yield* mergeR3Data({ config, sourceDir, running, step, workflowSkips }).pipe(
     Effect.catchCauseIf(
       (cause) => !Cause.hasInterruptsOnly(cause),
-      (cause) =>
-        writeMoveInRecord(stateDir, {
+      Effect.fnUntraced(function* (cause) {
+        const error = messageOf(Cause.squash(cause));
+        const giveUp = running.attempts >= MERGE_ATTEMPTS;
+        yield* writeMoveInRecord(stateDir, {
           ...running,
-          status: "failed",
-          finishedAt: null,
-          error: messageOf(Cause.squash(cause)),
-        }).pipe(
-          Effect.ignore({ log: true }),
-          Effect.andThen(
-            Effect.logWarning(
-              "R3 move-in: merging R3's data failed; serving this home's data and trying again on the next start",
-              { cause },
-            ),
-          ),
-        ),
+          status: giveUp ? "done" : "failed",
+          finishedAt: giveUp ? yield* now() : null,
+          error,
+          skipped: giveUp
+            ? [...workflowSkips, { kind: "other", name: "R3 Code's remaining data", reason: error }]
+            : [],
+        }).pipe(Effect.ignore({ log: true }));
+        yield* Effect.logWarning(
+          giveUp
+            ? `R3 move-in: merging R3's data failed ${running.attempts} times; serving this home's data without the rest`
+            : "R3 move-in: merging R3's data failed; serving this home's data and trying again on the next start",
+          { cause },
+        );
+      }),
     ),
   );
   yield* Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(
@@ -209,6 +300,7 @@ const mergeR3Data = Effect.fn("R3AutoMoveIn.merge")(function* (input: {
   readonly config: MoveInConfig;
   readonly sourceDir: string;
   readonly running: R3MoveInRecord;
+  readonly workflowSkips: ReadonlyArray<R3MoveInSkip>;
   readonly step: (
     progress: (label: string) => Effect.Effect<void>,
   ) => (label: string) => Effect.Effect<void>;
@@ -235,7 +327,7 @@ const mergeR3Data = Effect.fn("R3AutoMoveIn.merge")(function* (input: {
   yield* progress("settings, keybindings, themes and secrets");
   const files = yield* mergeIdentityFiles({ sourceDir, targetDir: config.stateDir });
 
-  const skipped: Array<R3MoveInSkip> = [...files.skipped];
+  const skipped: Array<R3MoveInSkip> = [...input.workflowSkips, ...files.skipped];
   const planned = (
     kind: R3MoveInSkip["kind"],
     steps: ReadonlyArray<{ readonly action: string; readonly reason: string | null }>,

@@ -27,6 +27,7 @@ export function startupEntryOwner(input: {
 }): "r3" | "t3" | "unknown" {
   const program = bootServiceProgramOf(input.unit);
   if (program === undefined) return "unknown";
+  // `t3 service install` never writes this line; a hand-written R3 unit under T3's name does.
   if (/^Environment=T3CODE_APP_FLAVOR=r3\s*$/m.test(input.unit)) return "r3";
   const normal = (file: string) => file.replaceAll("\\", "/").toLowerCase();
   const target = normal(program);
@@ -236,6 +237,8 @@ const findEntries = Effect.fn("R3T3Autostart.findEntries")(function* () {
         });
       }
     }
+    // Login Items can't be read without asking for Automation access, so an installed T3 Code is
+    // only a "may", and the notice words it that way.
     for (const dir of ["/Applications", path.join(home, "Applications")]) {
       if (!(yield* exists(path.join(dir, `T3 Code.app`)))) continue; // r3-compat: allow
       entries.push({

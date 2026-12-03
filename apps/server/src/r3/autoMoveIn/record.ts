@@ -53,17 +53,37 @@ export type MoveInDecision =
       readonly previous: R3MoveInRecord | null;
     };
 
+/** What T3's home already holds, read before the move-in touches it. */
+export interface MoveInTarget {
+  /** The home's `environment-id`, or null when there is none. */
+  readonly environmentId: string | null;
+  /** Whether someone used this home's database: projects, threads, sign-ins or links. */
+  readonly hasContent: boolean;
+  /** Whether this home is paired with T3 Connect. Adopt copies R3's own pairing in early. */
+  readonly hasRelayPairing: boolean;
+}
+
 /**
- * A finished move-in stays finished. An unfinished one runs again in its own mode, since the
- * target may already hold half of it. Otherwise an empty home adopts R3's data and one with data
- * merges into it.
+ * Adopt replaces the home's identity and database, so it reruns only over its own half-copy; a
+ * home T3 Code used since (its own id, or any content) merges. Files alone aren't use: R3's CLI
+ * writes an id and an empty database before R3 first starts here.
  */
 export function decideMoveIn(input: {
   readonly record: R3MoveInRecord | null;
-  readonly targetHasData: boolean;
+  readonly target: MoveInTarget;
 }): MoveInDecision {
-  const { record } = input;
+  const { record, target } = input;
   if (record?.status === "done") return { kind: "done" };
-  if (record !== null) return { kind: "run", mode: record.mode, previous: record };
-  return { kind: "run", mode: input.targetHasData ? "merge" : "adopt", previous: null };
+  if (record === null) {
+    const used = target.hasContent || target.hasRelayPairing;
+    return { kind: "run", mode: used ? "merge" : "adopt", previous: null };
+  }
+  const usedSince =
+    target.hasContent ||
+    (target.environmentId !== null && target.environmentId !== record.sourceEnvironmentId);
+  return {
+    kind: "run",
+    mode: record.mode === "adopt" && !usedSince ? "adopt" : "merge",
+    previous: record,
+  };
 }

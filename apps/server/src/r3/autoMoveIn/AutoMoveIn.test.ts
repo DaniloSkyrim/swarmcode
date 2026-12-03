@@ -273,26 +273,34 @@ const setup = Effect.fn("test.setup")(function* () {
 });
 
 describe("move-in decisions", () => {
-  it("adopts an empty home, merges into one with data, and finishes what it started", () => {
-    assert.deepStrictEqual(decideMoveIn({ record: null, targetHasData: false }), {
-      kind: "run",
-      mode: "adopt",
-      previous: null,
-    });
-    assert.deepStrictEqual(decideMoveIn({ record: null, targetHasData: true }), {
-      kind: "run",
-      mode: "merge",
-      previous: null,
-    });
-    const base = { mode: "adopt", attempts: 1 } as R3MoveInRecord;
+  it("adopts an unused home, merges into a used one, and re-adopts only its own half-copy", () => {
+    const unused = { environmentId: null, hasContent: false, hasRelayPairing: false };
+    const decide = (record: R3MoveInRecord | null, target: Partial<typeof unused>) =>
+      decideMoveIn({ record, target: { ...unused, ...target } });
+    const mode = (decision: ReturnType<typeof decideMoveIn>) =>
+      decision.kind === "run" ? decision.mode : decision.kind;
+
+    assert.strictEqual(mode(decide(null, {})), "adopt");
+    // R3's own CLI writes an id and an empty database before R3 first starts here.
+    assert.strictEqual(mode(decide(null, { environmentId: TARGET_ENV })), "adopt");
+    assert.strictEqual(mode(decide(null, { hasContent: true })), "merge");
+    assert.strictEqual(mode(decide(null, { hasRelayPairing: true })), "merge");
+
+    const adopt = { mode: "adopt", attempts: 1, sourceEnvironmentId: SOURCE_ENV } as R3MoveInRecord;
     for (const status of ["running", "failed"] as const) {
-      const decision = decideMoveIn({ record: { ...base, status }, targetHasData: true });
-      assert.deepStrictEqual(decision.kind === "run" && decision.mode, "adopt");
+      const record = { ...adopt, status };
+      assert.strictEqual(mode(decide(record, {})), "adopt");
+      assert.strictEqual(mode(decide(record, { environmentId: SOURCE_ENV })), "adopt");
+      // A half-copy brings R3's own T3 Connect pairing along.
+      assert.strictEqual(mode(decide(record, { hasRelayPairing: true })), "adopt");
+      // T3 Code ran here since: its own id, or anything in the database.
+      assert.strictEqual(mode(decide(record, { environmentId: TARGET_ENV })), "merge");
+      assert.strictEqual(mode(decide(record, { hasContent: true })), "merge");
+      assert.strictEqual(mode(decide({ ...record, mode: "merge" }, {})), "merge");
     }
-    assert.deepStrictEqual(
-      decideMoveIn({ record: { ...base, status: "done" }, targetHasData: true }),
-      { kind: "done" },
-    );
+    assert.deepStrictEqual(decide({ ...adopt, status: "done" }, { hasContent: true }), {
+      kind: "done",
+    });
   });
 
   it("leaves per-process files and database sidecars behind on adopt", () => {
@@ -487,6 +495,69 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("automatic move-i
     }),
   );
 
+  it.effect("merges into a home T3 Code used after an adopt was cut short", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, stateDir, run } = yield* setup();
+      yield* makeR3Source(home);
+      const reached = yield* Deferred.make<void>();
+      const fiber = yield* run({
+        onStep: (label) =>
+          label === "secrets"
+            ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.void,
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(reached);
+      yield* Fiber.interrupt(fiber);
+      assert.strictEqual((yield* readRecord(stateDir)).mode, "adopt");
+
+      // Stock T3 Code opens the half-copied home, makes its own identity and is used for days.
+      yield* makeT3Target(stateDir);
+      yield* run();
+
+      const record = yield* readRecord(stateDir);
+      assert.strictEqual(record.status, "done");
+      assert.strictEqual(record.mode, "merge");
+      assert.strictEqual(
+        (yield* fs.readFileString(path.join(stateDir, "environment-id"))).trim(),
+        TARGET_ENV,
+      );
+      assert.strictEqual(
+        (yield* fs.readFileString(path.join(stateDir, "secrets/server-signing-key.bin"))).trim(),
+        "t3-signing",
+      );
+      const db = path.join(stateDir, "statev2.sqlite");
+      assert.strictEqual(
+        count(db, "SELECT count(*) AS n FROM projection_projects WHERE project_id = 't3-repo'"),
+        1,
+      );
+    }),
+  );
+
+  it.effect("adopts over the empty identity R3's CLI made before R3 first started", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, stateDir, run } = yield* setup();
+      yield* makeR3Source(home);
+      yield* ProjectStore.ProjectStoreV2.pipe(
+        Effect.provide(storeLayer(path.join(stateDir, "statev2.sqlite")), { local: true }),
+      );
+      yield* writeFiles(stateDir, { "environment-id": TARGET_ENV });
+
+      yield* run();
+
+      const record = yield* readRecord(stateDir);
+      assert.strictEqual(record.mode, "adopt");
+      assert.strictEqual(record.status, "done");
+      assert.strictEqual(
+        (yield* fs.readFileString(path.join(stateDir, "environment-id"))).trim(),
+        SOURCE_ENV,
+      );
+    }),
+  );
+
   it.effect("refuses to start when adopt fails, rather than make a new identity", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -564,6 +635,75 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("automatic move-i
       yield* run();
       assert.deepStrictEqual(yield* snapshotTree(stateDir), settled);
     }),
+  );
+
+  it.effect("carries R3's workflows over without replacing T3's", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, config, stateDir, run } = yield* setup();
+      yield* makeR3Source(home);
+      yield* makeT3Target(stateDir);
+      yield* writeFiles(path.join(home, ".r3-code", "workflows"), {
+        "shared.js": "r3",
+        "same.js": "same",
+        "nested/only-r3.js": "r3 only",
+      });
+      yield* writeFiles(config.workflowsDir, { "shared.js": "t3", "same.js": "same" });
+
+      yield* run();
+
+      const read = (name: string) => fs.readFileString(path.join(config.workflowsDir, name));
+      assert.strictEqual(yield* read("shared.js"), "t3");
+      assert.strictEqual(yield* read("nested/only-r3.js"), "r3 only");
+      const skipped = (yield* readRecord(stateDir)).skipped.map(
+        (skip) => `${skip.kind}:${skip.name}`,
+      );
+      assert.include(skipped, "other:workflows/shared.js");
+      assert.notInclude(skipped, "other:workflows/same.js");
+    }),
+  );
+
+  it.effect(
+    "finishes a merge that keeps failing after its last attempt, listing what didn't move",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { home, stateDir, run } = yield* setup();
+        const source = yield* makeR3Source(home);
+        yield* makeT3Target(stateDir);
+        yield* fs.writeFileString(path.join(source, "settings.json"), "{ not json");
+
+        yield* run();
+        yield* run();
+        const retrying = yield* readRecord(stateDir);
+        assert.strictEqual(retrying.status, "failed");
+        assert.strictEqual(retrying.attempts, 2);
+
+        yield* run();
+        const record = yield* readRecord(stateDir);
+        assert.strictEqual(record.status, "done");
+        assert.strictEqual(record.attempts, 3);
+        assert.include(record.error ?? "", "is not valid JSON");
+        assert.deepInclude(record.skipped, {
+          kind: "other",
+          name: "R3 Code's remaining data",
+          reason: record.error ?? "",
+        });
+        // The threads moved in on the first attempt and stay.
+        assert.strictEqual(
+          count(
+            path.join(stateDir, "statev2.sqlite"),
+            "SELECT count(*) AS n FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL",
+          ),
+          2,
+        );
+
+        const settled = yield* snapshotTree(stateDir);
+        yield* run();
+        assert.deepStrictEqual(yield* snapshotTree(stateDir), settled);
+      }),
   );
 
   it.effect("writes nothing into data a newer build wrote", () =>

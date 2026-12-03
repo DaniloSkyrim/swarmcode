@@ -32,6 +32,7 @@ export const R3MoveInSkipKind = Schema.Literals([
   "thread",
   "bot",
   "routine",
+  "other",
 ]);
 
 /** Something R3 had that stayed behind; `reason` is the server's English detail line. */
