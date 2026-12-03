@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, =1 {1 sekret} few {{count} sekrety} many {{count} sekretów} other {{count} sekretu}}",
   "634df5d588c669b7": "{count, plural, =1 {1 skrót klawiszowy} few {{count} skróty klawiszowe} many {{count} skrótów klawiszowych} other {{count} skrótu klawiszowego}}",
   "5d16c7dc6a295d89": "{count, plural, =1 {1 motyw} few {{count} motywy} many {{count} motywów} other {{count} motywu}}",
-  "885aa678e9a6eaec": "{count, plural, =1 {Zachowano wersję T3 Code dla 1 elementu} few {Zachowano wersję T3 Code dla {count} elementów} many {Zachowano wersję T3 Code dla {count} elementów} other {Zachowano wersję T3 Code dla {count} elementu}}",
   "52d12132b86929d9": "R3 Code korzysta teraz z danych T3 Code",
   "f36f5292b0517ef8": [
     "R3 Code na ",
@@ -335,15 +334,6 @@
   ],
   "1dd16971af6694d0": "Nie pozwalaj T3 Code uruchamiać się samodzielnie",
   "d701dde9d5cc42f3": "Wyłącza wpisy autostartu T3 Code i zatrzymuje jego usługę w tle, aby nie przejmował danych od R3 Code. T3 Code pozostaje zainstalowany, a w Ustawieniach możesz to z powrotem włączyć.",
-  "04391337cd4630a4": [
-    "T3 Code jest też ustawiony w ustawieniach systemu, aby otwierać się przy logowaniu (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "). R3 Code nie może tego zmienić za Ciebie; usuń go tam, jeśli nie chcesz, aby T3 Code się uruchamiał."
-  ],
   "a28dff6e4d10f8e1": "Rozumiem",
   "bc7aa028a801b329": "Nie udało się zmienić autostartu T3 Code.",
   "29c63ce3d5d19732": "Przeniesiono z R3 Code",
@@ -353,5 +343,15 @@
   "7a10b69548384efc": "R3 Code przenosi swoje stare dane.",
   "0333c72de950ef84": "T3 Code uruchamia się samodzielnie",
   "1c64cc85154366dc": "Wyłączone. R3 Code wyłączył wpisy autostartu T3 Code, aby zachować wspólne dane. Po włączeniu T3 Code znów będzie uruchamiany przy logowaniu.",
-  "7db71802b25fdc24": "T3 Code uruchamia się przy logowaniu i może przejąć wspólne dane od R3 Code."
+  "7db71802b25fdc24": "T3 Code uruchamia się przy logowaniu i może przejąć wspólne dane od R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 element nieprzeniesiony} few {{count} elementy nieprzeniesione} many {{count} elementów nieprzeniesionych} other {{count} elementu nieprzeniesionego}}",
+  "a59d1f559fed6303": [
+    "T3 Code może też otwierać się przy logowaniu z ustawień systemu (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code nie może tego tam sprawdzić ani zmienić; usuń go, jeśli nie chcesz, aby T3 Code się uruchamiał."
+  ]
 }

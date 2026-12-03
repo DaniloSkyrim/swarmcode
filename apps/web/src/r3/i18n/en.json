@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, =1 {1 secret} other {{count} secrets}}",
   "634df5d588c669b7": "{count, plural, =1 {1 keybinding} other {{count} keybindings}}",
   "5d16c7dc6a295d89": "{count, plural, =1 {1 theme} other {{count} themes}}",
-  "885aa678e9a6eaec": "{count, plural, =1 {Kept T3 Code's version of 1 item} other {Kept T3 Code's version of {count} items}}",
   "52d12132b86929d9": "R3 Code now uses T3 Code's data",
   "f36f5292b0517ef8": [
     "R3 Code on ",
@@ -335,15 +334,6 @@
   ],
   "1dd16971af6694d0": "Stop T3 Code opening by itself",
   "d701dde9d5cc42f3": "Turns off T3 Code's startup entries and stops its background service, so it doesn't take the data from R3 Code. T3 Code stays installed, and you can turn this back on in Settings.",
-  "04391337cd4630a4": [
-    "T3 Code is also set to open at login in your system settings (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "). R3 Code can't change that for you; remove it there if you don't want T3 Code to start."
-  ],
   "a28dff6e4d10f8e1": "Got it",
   "bc7aa028a801b329": "T3 Code's startup could not be changed.",
   "29c63ce3d5d19732": "Moved in from R3 Code",
@@ -353,5 +343,15 @@
   "7a10b69548384efc": "R3 Code is moving its old data in.",
   "0333c72de950ef84": "T3 Code opens by itself",
   "1c64cc85154366dc": "Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.",
-  "7db71802b25fdc24": "T3 Code starts at login and can take the shared data from R3 Code."
+  "7db71802b25fdc24": "T3 Code starts at login and can take the shared data from R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 item not moved} other {{count} items not moved}}",
+  "a59d1f559fed6303": [
+    "T3 Code may also open at login from your system settings (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code can't check or change that there; remove it if you don't want T3 Code to start."
+  ]
 }

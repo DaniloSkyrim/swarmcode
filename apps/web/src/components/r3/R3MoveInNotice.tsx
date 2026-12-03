@@ -279,9 +279,9 @@ export function R3MoveInDialog({
             {manual.length > 0 ? (
               <p className="text-muted-foreground text-xs">
                 <T>
-                  T3 Code is also set to open at login in your system settings (
+                  T3 Code may also open at login from your system settings (
                   <Var>{manual.map((entry) => entry.label).join(", ")}</Var>). R3 Code can&apos;t
-                  change that for you; remove it there if you don&apos;t want T3 Code to start.
+                  check or change that there; remove it if you don&apos;t want T3 Code to start.
                 </T>
               </p>
             ) : null}
@@ -307,10 +307,9 @@ function SkippedList({ skipped }: { readonly skipped: ReadonlyArray<R3MoveInSkip
   return (
     <details className="rounded-lg border p-3">
       <summary className="cursor-pointer font-medium">
-        {gt(
-          "{count, plural, =1 {Kept T3 Code's version of 1 item} other {Kept T3 Code's version of {count} items}}",
-          { count: skipped.length },
-        )}
+        {gt("{count, plural, =1 {1 item not moved} other {{count} items not moved}}", {
+          count: skipped.length,
+        })}
       </summary>
       <ul className="mt-2 space-y-1 text-muted-foreground text-xs">
         {skipped.map((item) => (

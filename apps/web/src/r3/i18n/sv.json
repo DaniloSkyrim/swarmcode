@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, =1 {1 hemlighet} other {{count} hemligheter}}",
   "634df5d588c669b7": "{count, plural, =1 {1 kortkommando} other {{count} kortkommandon}}",
   "5d16c7dc6a295d89": "{count, plural, =1 {1 tema} other {{count} teman}}",
-  "885aa678e9a6eaec": "{count, plural, =1 {Behöll T3 Codes version av 1 objekt} other {Behöll T3 Codes version av {count} objekt}}",
   "52d12132b86929d9": "R3 Code använder nu T3 Codes data",
   "f36f5292b0517ef8": [
     "R3 Code på ",
@@ -335,15 +334,6 @@
   ],
   "1dd16971af6694d0": "Hindra T3 Code från att öppnas av sig självt",
   "d701dde9d5cc42f3": "Stänger av T3 Codes startposter och stoppar dess bakgrundstjänst, så att det inte tar data från R3 Code. T3 Code förblir installerat och du kan slå på det igen i Inställningar.",
-  "04391337cd4630a4": [
-    "T3 Code är också inställt på att öppnas vid inloggning i dina systeminställningar (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "). R3 Code kan inte ändra det åt dig; ta bort det där om du inte vill att T3 Code ska starta."
-  ],
   "a28dff6e4d10f8e1": "Uppfattat",
   "bc7aa028a801b329": "T3 Codes start kunde inte ändras.",
   "29c63ce3d5d19732": "Flyttat från R3 Code",
@@ -353,5 +343,15 @@
   "7a10b69548384efc": "R3 Code flyttar in sina gamla data.",
   "0333c72de950ef84": "T3 Code öppnas av sig självt",
   "1c64cc85154366dc": "Av. R3 Code stängde av T3 Codes startposter så att det behåller de delade data. Om du slår på detta startar T3 Code vid inloggning igen.",
-  "7db71802b25fdc24": "T3 Code startar vid inloggning och kan ta de delade data från R3 Code."
+  "7db71802b25fdc24": "T3 Code startar vid inloggning och kan ta de delade data från R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 objekt flyttades inte} other {{count} objekt flyttades inte}}",
+  "a59d1f559fed6303": [
+    "T3 Code kan också öppnas vid inloggning via dina systeminställningar (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code kan inte kontrollera eller ändra det där; ta bort det om du inte vill att T3 Code ska starta."
+  ]
 }

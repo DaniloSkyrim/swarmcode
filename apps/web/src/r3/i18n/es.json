@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, =1 {1 secreto} other {{count} secretos}}",
   "634df5d588c669b7": "{count, plural, =1 {1 atajo de teclado} other {{count} atajos de teclado}}",
   "5d16c7dc6a295d89": "{count, plural, =1 {1 tema} other {{count} temas}}",
-  "885aa678e9a6eaec": "{count, plural, =1 {Se conservó la versión de T3 Code de 1 elemento} other {Se conservó la versión de T3 Code de {count} elementos}}",
   "52d12132b86929d9": "R3 Code ahora usa los datos de T3 Code",
   "f36f5292b0517ef8": [
     "R3 Code en ",
@@ -335,15 +334,6 @@
   ],
   "1dd16971af6694d0": "Evitar que T3 Code se abra solo",
   "d701dde9d5cc42f3": "Desactiva las entradas de inicio de T3 Code y detiene su servicio en segundo plano, para que no le quite los datos a R3 Code. T3 Code sigue instalado y puedes volver a activarlo en Ajustes.",
-  "04391337cd4630a4": [
-    "T3 Code también está configurado para abrirse al iniciar sesión en los ajustes del sistema (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "). R3 Code no puede cambiarlo por ti; quítalo allí si no quieres que T3 Code se abra."
-  ],
   "a28dff6e4d10f8e1": "Entendido",
   "bc7aa028a801b329": "No se pudo cambiar el inicio de T3 Code.",
   "29c63ce3d5d19732": "Trasladado desde R3 Code",
@@ -353,5 +343,15 @@
   "7a10b69548384efc": "R3 Code está trasladando sus datos antiguos.",
   "0333c72de950ef84": "T3 Code se abre solo",
   "1c64cc85154366dc": "Desactivado. R3 Code desactivó las entradas de inicio de T3 Code para conservar los datos compartidos. Si lo activas, T3 Code volverá a abrirse al iniciar sesión.",
-  "7db71802b25fdc24": "T3 Code se abre al iniciar sesión y puede quitarle los datos compartidos a R3 Code."
+  "7db71802b25fdc24": "T3 Code se abre al iniciar sesión y puede quitarle los datos compartidos a R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 elemento no trasladado} other {{count} elementos no trasladados}}",
+  "a59d1f559fed6303": [
+    "Puede que T3 Code también se abra al iniciar sesión desde los ajustes del sistema (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code no puede comprobarlo ni cambiarlo ahí; quítalo si no quieres que T3 Code se abra."
+  ]
 }

@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, =1 {1 Secret} other {{count} Secrets}}",
   "634df5d588c669b7": "{count, plural, =1 {1 Tastenkürzel} other {{count} Tastenkürzel}}",
   "5d16c7dc6a295d89": "{count, plural, =1 {1 Theme} other {{count} Themes}}",
-  "885aa678e9a6eaec": "{count, plural, =1 {Bei 1 Eintrag wurde die Version von T3 Code behalten} other {Bei {count} Einträgen wurde die Version von T3 Code behalten}}",
   "52d12132b86929d9": "R3 Code nutzt jetzt die Daten von T3 Code",
   "f36f5292b0517ef8": [
     "R3 Code auf ",
@@ -335,15 +334,6 @@
   ],
   "1dd16971af6694d0": "T3 Code nicht mehr selbst starten lassen",
   "d701dde9d5cc42f3": "Schaltet die Autostart-Einträge von T3 Code ab und beendet seinen Hintergrunddienst, damit es R3 Code die Daten nicht wegnimmt. T3 Code bleibt installiert, und du kannst das in den Einstellungen wieder einschalten.",
-  "04391337cd4630a4": [
-    "T3 Code ist außerdem in deinen Systemeinstellungen so eingestellt, dass es bei der Anmeldung startet (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "). R3 Code kann das nicht für dich ändern; entferne es dort, wenn T3 Code nicht starten soll."
-  ],
   "a28dff6e4d10f8e1": "Verstanden",
   "bc7aa028a801b329": "Der Autostart von T3 Code konnte nicht geändert werden.",
   "29c63ce3d5d19732": "Aus R3 Code übernommen",
@@ -353,5 +343,15 @@
   "7a10b69548384efc": "R3 Code übernimmt gerade seine alten Daten.",
   "0333c72de950ef84": "T3 Code startet von selbst",
   "1c64cc85154366dc": "Aus. R3 Code hat die Autostart-Einträge von T3 Code abgeschaltet, damit es die gemeinsamen Daten behält. Wenn du das einschaltest, startet T3 Code wieder bei der Anmeldung.",
-  "7db71802b25fdc24": "T3 Code startet bei der Anmeldung und kann R3 Code die gemeinsamen Daten wegnehmen."
+  "7db71802b25fdc24": "T3 Code startet bei der Anmeldung und kann R3 Code die gemeinsamen Daten wegnehmen.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 Eintrag nicht übernommen} other {{count} Einträge nicht übernommen}}",
+  "a59d1f559fed6303": [
+    "T3 Code öffnet sich eventuell auch bei der Anmeldung über deine Systemeinstellungen (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code kann das dort weder prüfen noch ändern; entferne es, wenn T3 Code nicht starten soll."
+  ]
 }

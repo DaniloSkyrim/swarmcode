@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, =1 {1 secret} other {{count} secrets}}",
   "634df5d588c669b7": "{count, plural, =1 {1 raccourci clavier} other {{count} raccourcis clavier}}",
   "5d16c7dc6a295d89": "{count, plural, =1 {1 thème} other {{count} thèmes}}",
-  "885aa678e9a6eaec": "{count, plural, =1 {Version de T3 Code conservée pour 1 élément} other {Version de T3 Code conservée pour {count} éléments}}",
   "52d12132b86929d9": "R3 Code utilise désormais les données de T3 Code",
   "f36f5292b0517ef8": [
     "R3 Code sur ",
@@ -335,15 +334,6 @@
   ],
   "1dd16971af6694d0": "Empêcher T3 Code de s’ouvrir tout seul",
   "d701dde9d5cc42f3": "Désactive les entrées de démarrage de T3 Code et arrête son service d’arrière-plan, pour qu’il ne prenne pas les données à R3 Code. T3 Code reste installé, et vous pouvez réactiver ceci dans les réglages.",
-  "04391337cd4630a4": [
-    "T3 Code est aussi réglé pour s’ouvrir à l’ouverture de session dans vos réglages système (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "). R3 Code ne peut pas modifier cela pour vous ; retirez-le là-bas si vous ne voulez pas que T3 Code démarre."
-  ],
   "a28dff6e4d10f8e1": "Compris",
   "bc7aa028a801b329": "Impossible de modifier le démarrage de T3 Code.",
   "29c63ce3d5d19732": "Transféré depuis R3 Code",
@@ -353,5 +343,15 @@
   "7a10b69548384efc": "R3 Code transfère ses anciennes données.",
   "0333c72de950ef84": "T3 Code s’ouvre tout seul",
   "1c64cc85154366dc": "Désactivé. R3 Code a désactivé les entrées de démarrage de T3 Code pour garder les données partagées. Activer cette option permet à T3 Code de redémarrer à l’ouverture de session.",
-  "7db71802b25fdc24": "T3 Code démarre à l’ouverture de session et peut prendre les données partagées à R3 Code."
+  "7db71802b25fdc24": "T3 Code démarre à l’ouverture de session et peut prendre les données partagées à R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 élément non transféré} other {{count} éléments non transférés}}",
+  "a59d1f559fed6303": [
+    "T3 Code peut aussi s’ouvrir à l’ouverture de session depuis vos réglages système (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code ne peut ni le vérifier ni le modifier à cet endroit ; retirez-le si vous ne voulez pas que T3 Code démarre."
+  ]
 }

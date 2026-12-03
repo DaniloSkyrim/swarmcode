@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, =1 {1 segredo} other {{count} segredos}}",
   "634df5d588c669b7": "{count, plural, =1 {1 atalho de teclado} other {{count} atalhos de teclado}}",
   "5d16c7dc6a295d89": "{count, plural, =1 {1 tema} other {{count} temas}}",
-  "885aa678e9a6eaec": "{count, plural, =1 {Mantida a versão do T3 Code de 1 item} other {Mantida a versão do T3 Code de {count} itens}}",
   "52d12132b86929d9": "O R3 Code agora usa os dados do T3 Code",
   "f36f5292b0517ef8": [
     "O R3 Code em ",
@@ -335,15 +334,6 @@
   ],
   "1dd16971af6694d0": "Impedir que o T3 Code abra sozinho",
   "d701dde9d5cc42f3": "Desliga as entradas de inicialização do T3 Code e para o serviço em segundo plano dele, para que ele não tome os dados do R3 Code. O T3 Code continua instalado, e você pode reativar isso nas Configurações.",
-  "04391337cd4630a4": [
-    "O T3 Code também está configurado para abrir ao fazer login nas configurações do sistema (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "). O R3 Code não consegue mudar isso por você; remova lá se não quiser que o T3 Code inicie."
-  ],
   "a28dff6e4d10f8e1": "Entendi",
   "bc7aa028a801b329": "Não foi possível alterar a inicialização do T3 Code.",
   "29c63ce3d5d19732": "Transferido do R3 Code",
@@ -353,5 +343,15 @@
   "7a10b69548384efc": "O R3 Code está transferindo os dados antigos.",
   "0333c72de950ef84": "O T3 Code abre sozinho",
   "1c64cc85154366dc": "Desligado. O R3 Code desligou as entradas de inicialização do T3 Code para manter os dados compartilhados. Ligar isso faz o T3 Code voltar a abrir ao fazer login.",
-  "7db71802b25fdc24": "O T3 Code abre ao fazer login e pode tomar os dados compartilhados do R3 Code."
+  "7db71802b25fdc24": "O T3 Code abre ao fazer login e pode tomar os dados compartilhados do R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 item não transferido} other {{count} itens não transferidos}}",
+  "a59d1f559fed6303": [
+    "O T3 Code também pode abrir ao fazer login pelas configurações do sistema (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). O R3 Code não consegue verificar nem mudar isso lá; remova se não quiser que o T3 Code inicie."
+  ]
 }

@@ -295,7 +295,6 @@
   "9ec18d7031ac5836": "{count, plural, other {{count} 个密钥}}",
   "634df5d588c669b7": "{count, plural, other {{count} 个快捷键}}",
   "5d16c7dc6a295d89": "{count, plural, other {{count} 个主题}}",
-  "885aa678e9a6eaec": "{count, plural, other {保留了 T3 Code 的 {count} 项内容}}",
   "52d12132b86929d9": "R3 Code 现在使用 T3 Code 的数据",
   "f36f5292b0517ef8": [
     {
@@ -334,15 +333,6 @@
   ],
   "1dd16971af6694d0": "阻止 T3 Code 自行打开",
   "d701dde9d5cc42f3": "关闭 T3 Code 的启动项并停止其后台服务，避免它从 R3 Code 手中接管数据。T3 Code 仍会保留安装，你可以在设置中重新开启。",
-  "04391337cd4630a4": [
-    "T3 Code 还在系统设置中被设为登录时打开（",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "）。R3 Code 无法替你更改；如果不希望 T3 Code 启动，请在那里移除。"
-  ],
   "a28dff6e4d10f8e1": "知道了",
   "bc7aa028a801b329": "无法更改 T3 Code 的启动设置。",
   "29c63ce3d5d19732": "已从 R3 Code 迁移",
@@ -352,5 +342,15 @@
   "7a10b69548384efc": "R3 Code 正在迁移旧数据。",
   "0333c72de950ef84": "T3 Code 自行打开",
   "1c64cc85154366dc": "已关闭。R3 Code 关闭了 T3 Code 的启动项，以保留共享数据。开启后，T3 Code 将再次在登录时启动。",
-  "7db71802b25fdc24": "T3 Code 会在登录时启动，并可能从 R3 Code 手中接管共享数据。"
+  "7db71802b25fdc24": "T3 Code 会在登录时启动，并可能从 R3 Code 手中接管共享数据。",
+  "1f992fb156f8ba4e": "{count, plural, other {{count} 项未迁移}}",
+  "a59d1f559fed6303": [
+    "T3 Code 也可能通过系统设置在登录时打开（",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "）。R3 Code 无法在那里检查或更改；如果不希望 T3 Code 启动，请将其移除。"
+  ]
 }
