@@ -6,7 +6,9 @@ import {
   type ThreadId as ThreadIdType,
   ProjectId,
   ProviderInstanceId,
+  type RuntimeMode,
   ScheduledTaskId,
+  type ScheduledTaskUpsertInput,
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -161,24 +163,66 @@ const fakeThreads = (titles: Record<string, string>) => {
         id: threadId(id),
         title,
         pinnedAt: null as string | null,
+        runtimeMode: "auto" as RuntimeMode,
         deletedAt: null,
         archivedAt: null,
       },
     ]),
   );
-  const commands: Array<{ readonly type: string; readonly threadId: ThreadId; title?: string }> =
-    [];
+  type Command = {
+    readonly type: string;
+    readonly threadId: ThreadId;
+    title?: string;
+    runtimeMode?: RuntimeMode;
+  };
+  const commands: Array<Command> = [];
   const layer = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (id) => Effect.succeed((shells.get(id) ?? null) as never),
-    dispatch: ((command: { type: string; threadId: ThreadId; title?: string }) => {
+    dispatch: ((command: Command) => {
       commands.push(command);
       const shell = shells.get(command.threadId);
+      if (shell !== undefined && command.runtimeMode !== undefined) {
+        shell.runtimeMode = command.runtimeMode;
+      }
       if (shell !== undefined && command.type === "thread.pin") shell.pinnedAt = at;
+      if (shell !== undefined && command.type === "thread.unpin") shell.pinnedAt = null;
       if (shell !== undefined && command.title !== undefined) shell.title = command.title;
       return Effect.succeed({ sequence: commands.length } as never);
     }) as never,
   });
   return { shells, commands, layer };
+};
+
+/** Routines as the bot service sees them: each posts into a thread, on or paused. */
+const fakeTasks = (tasks: ReadonlyArray<{ readonly id: string; readonly threadId: string }>) => {
+  const enabled = new Map(tasks.map(({ id }) => [id, true]));
+  const modes = new Map<string, RuntimeMode>(tasks.map(({ id }) => [id, "auto"]));
+  const upserts: Array<ScheduledTaskUpsertInput> = [];
+  const layer = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+    list: () =>
+      Effect.sync(() => ({
+        tasks: tasks.map((task) => ({
+          ...task,
+          enabled: enabled.get(task.id)!,
+          runtimeMode: modes.get(task.id)!,
+          createdBy: "agent",
+          creationSource: "mcp",
+        })),
+      })) as never,
+    setEnabled: (input) =>
+      Effect.sync(() => {
+        enabled.set(input.id, input.enabled);
+        return {} as never;
+      }),
+    upsert: (input) =>
+      Effect.sync(() => {
+        upserts.push(input);
+        enabled.set(input.id!, input.enabled);
+        modes.set(input.id!, input.runtimeMode);
+        return {} as never;
+      }),
+  });
+  return { enabled, modes, upserts, layer };
 };
 
 it.effect("pins a bot's main chat when it is set, and never re-pins one the user unpinned", () => {
@@ -213,6 +257,7 @@ it.effect("pins and retitles existing bots' main chats once", () => {
         id: threadId("legacy"),
         title: "Scout main",
         pinnedAt: null,
+        runtimeMode: "auto",
         deletedAt: null,
         archivedAt: null,
       });
@@ -388,7 +433,7 @@ it.effect("moves R3's bot-tagged work, routines and main chat modes over once", 
 );
 
 it.effect(
-  "pins and retitles an archived bot's main chat too, and a rename follows either title",
+  "retitles an archived bot's main chat without pinning it, and a rename follows either title",
   () => {
     const threads = fakeThreads({});
     return withService(
@@ -407,6 +452,7 @@ it.effect(
             id: threadId(id),
             title,
             pinnedAt: null,
+            runtimeMode: "auto",
             deletedAt: null,
             archivedAt: null,
           });
@@ -418,18 +464,170 @@ it.effect(
 
         yield* service.pinMainThreadsOnce;
         assert.equal(threads.shells.get(threadId("shelved"))?.title, "Shelved");
-        assert.isNotNull(threads.shells.get(threadId("shelved"))?.pinnedAt);
+        // The sidebar's bot tree leaves archived bots out, so a pin would show it on its own.
+        assert.isNull(threads.shells.get(threadId("shelved"))?.pinnedAt);
+        assert.isNotNull(threads.shells.get(threadId("renamed"))?.pinnedAt);
 
-        // Unarchiving leaves the pin to the user: an unpinned main chat stays unpinned.
-        threads.shells.get(threadId("shelved"))!.pinnedAt = null;
-        const pins = threads.commands.filter(({ type }) => type === "thread.pin").length;
         yield* service.archive(shelved.id, false);
-        assert.equal(threads.commands.filter(({ type }) => type === "thread.pin").length, pins);
+        assert.isNotNull(threads.shells.get(threadId("shelved"))?.pinnedAt);
       }),
       threads.layer,
     );
   },
 );
+
+it.effect(
+  "archiving unpins the main chat and pauses its routines; restoring resumes only those",
+  () => {
+    const threads = fakeThreads({ main: "Keeper", other: "Someone else" });
+    const tasks = fakeTasks([
+      { id: "task:daily", threadId: threadId("main") },
+      { id: "task:weekly", threadId: threadId("main") },
+      { id: "task:paused-by-user", threadId: threadId("main") },
+      { id: "task:elsewhere", threadId: threadId("other") },
+    ]);
+    return withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const bot = yield* service.create({ name: "Keeper" });
+        yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+        tasks.enabled.set("task:paused-by-user", false);
+
+        for (const [archive, restore] of [
+          [() => service.archive(bot.id), () => service.archive(bot.id, false)],
+          [
+            () => service.update({ id: bot.id, archived: true }),
+            () => service.update({ id: bot.id, archived: false }),
+          ],
+        ] as const) {
+          yield* archive();
+          assert.isNull(threads.shells.get(threadId("main"))?.pinnedAt);
+          assert.deepEqual(Object.fromEntries(tasks.enabled), {
+            "task:daily": false,
+            "task:weekly": false,
+            "task:paused-by-user": false,
+            "task:elsewhere": true,
+          });
+
+          yield* restore();
+          assert.isNotNull(threads.shells.get(threadId("main"))?.pinnedAt);
+          assert.deepEqual(Object.fromEntries(tasks.enabled), {
+            "task:daily": true,
+            "task:weekly": true,
+            "task:paused-by-user": false,
+            "task:elsewhere": true,
+          });
+        }
+
+        // An update that leaves the archive alone touches neither.
+        yield* service.update({ id: bot.id, title: "Still here" });
+        assert.equal(threads.commands.filter(({ type }) => type === "thread.unpin").length, 2);
+      }),
+      Layer.merge(threads.layer, tasks.layer),
+    );
+  },
+);
+
+it.effect("a bot's main chat and routines follow its mode, paused routines staying paused", () => {
+  const threads = fakeThreads({ main: "Runner", other: "Someone else" });
+  const tasks = fakeTasks([
+    { id: "task:daily", threadId: threadId("main") },
+    { id: "task:paused", threadId: threadId("main") },
+    { id: "task:elsewhere", threadId: threadId("other") },
+  ]);
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const bot = yield* service.create({ name: "Runner", defaultRuntimeMode: "auto" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      tasks.enabled.set("task:paused", false);
+
+      yield* service.update({ id: bot.id, defaultRuntimeMode: "full-access" });
+      assert.equal(threads.shells.get(threadId("main"))?.runtimeMode, "full-access");
+      assert.equal(threads.shells.get(threadId("other"))?.runtimeMode, "auto");
+      assert.deepEqual(Object.fromEntries(tasks.modes), {
+        "task:daily": "full-access",
+        "task:paused": "full-access",
+        "task:elsewhere": "auto",
+      });
+      assert.deepEqual(Object.fromEntries(tasks.enabled), {
+        "task:daily": true,
+        "task:paused": false,
+        "task:elsewhere": true,
+      });
+      for (const upsert of tasks.upserts) {
+        assert.isTrue(upsert.requireExisting);
+        assert.equal(upsert.creationSource, "mcp");
+      }
+
+      // An update that leaves the mode alone moves nothing.
+      tasks.modes.set("task:daily", "auto");
+      yield* service.update({ id: bot.id, title: "Same mode" });
+      assert.equal(tasks.modes.get("task:daily"), "auto");
+      assert.lengthOf(tasks.upserts, 2);
+    }),
+    Layer.merge(threads.layer, tasks.layer),
+  );
+});
+
+it.effect(
+  "moves existing bots' routines to their bots' modes once, archived ones staying off",
+  () => {
+    const threads = fakeThreads({ main: "Sleeper" });
+    const tasks = fakeTasks([{ id: "task:nightly", threadId: threadId("main") }]);
+    return withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const bot = yield* service.create({ name: "Sleeper", defaultRuntimeMode: "full-access" });
+        yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+        yield* service.archive(bot.id);
+        assert.isFalse(tasks.enabled.get("task:nightly"));
+
+        yield* service.matchRoutineModesOnce;
+        assert.equal(tasks.modes.get("task:nightly"), "full-access");
+        assert.isFalse(tasks.enabled.get("task:nightly"));
+
+        // A mode the user picks for a routine later is theirs; the step doesn't run again.
+        tasks.modes.set("task:nightly", "auto");
+        yield* service.matchRoutineModesOnce;
+        assert.equal(tasks.modes.get("task:nightly"), "auto");
+      }),
+      Layer.merge(threads.layer, tasks.layer),
+    );
+  },
+);
+
+it.effect("unpins and pauses bots archived before archiving did, once", () => {
+  const threads = fakeThreads({ main: "Old" });
+  const tasks = fakeTasks([{ id: "task:nightly", threadId: threadId("main") }]);
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const store = yield* BotStore.BotStore;
+      const created = yield* service.create({ name: "Old" });
+      yield* service.setMainThreadId({ id: created.id, threadId: threadId("main") });
+      // What an earlier build left: archived, its main chat pinned and its routine on.
+      const bot = (yield* store.getBot(created.id))!;
+      yield* store.updateBot({ ...bot, archivedAt: at });
+      assert.isNotNull(threads.shells.get(threadId("main"))?.pinnedAt);
+
+      yield* service.quietArchivedBotsOnce;
+      assert.isNull(threads.shells.get(threadId("main"))?.pinnedAt);
+      assert.isFalse(tasks.enabled.get("task:nightly"));
+
+      // The user turns it back on while the bot stays archived; the step doesn't run again.
+      tasks.enabled.set("task:nightly", true);
+      yield* service.quietArchivedBotsOnce;
+      assert.isTrue(tasks.enabled.get("task:nightly"));
+
+      tasks.enabled.set("task:nightly", false);
+      yield* service.archive(created.id, false);
+      assert.isTrue(tasks.enabled.get("task:nightly"));
+      assert.isNotNull(threads.shells.get(threadId("main"))?.pinnedAt);
+    }),
+    Layer.merge(threads.layer, tasks.layer),
+  );
+});
 
 it.effect(
   "preserves externally edited or deleted IDENTITY.md on unrelated updates while still syncing when rolePrompt is provided",
