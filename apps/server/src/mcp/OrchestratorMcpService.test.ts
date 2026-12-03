@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  BotId,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -50,7 +49,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import * as BotService from "../bots/BotService.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -4769,7 +4767,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
       } = { project: existing.modelSelection },
-      callerThread?: OrchestrationV2ThreadShell,
     ) =>
       OrchestratorMcpService.layer.pipe(
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -4779,10 +4776,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              getThreadShell: () => Effect.succeed(callerThread ?? null),
-              ...(callerThread === undefined
-                ? {}
-                : { getThreadRecords: () => Effect.succeed(idleThreadProjection(callerThread)) }),
+              getThreadShell: () => Effect.succeed(null),
             }),
             ServerSettings.layerTest(
               defaults.environment === undefined
@@ -4836,55 +4830,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.deepEqual(yield* Ref.get(saved), [
           { type: "worktree", baseRef: "origin/master", startFromOrigin: true },
         ]);
-      }),
-    );
-
-    it.effect("an omitted destination from a bot thread uses its main routine by default", () =>
-      Effect.gen(function* () {
-        const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
-        const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
-        const botId = BotId.make("bot:sentry");
-        const thread = {
-          ...liveThreadShell(ThreadId.make("thread:managed")),
-          projectId,
-          managedByBotId: botId,
-        };
-        const scope = {
-          ...client,
-          thread: {
-            threadId: thread.id,
-            providerInstanceId: thread.providerInstanceId,
-            providerSessionId: "provider-session",
-          },
-        };
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.provide(service(masterRepository, saved, existing, inputs, undefined, thread)),
-        );
-        const input = { prompt: "Check the build", schedule };
-        yield* Effect.gen(function* () {
-          yield* mcp.scheduleTask(scope, input);
-          yield* mcp.scheduleTask(scope, { ...input, bindToCurrentThread: true });
-        }).pipe(
-          Effect.provideService(
-            BotService.BotService,
-            BotService.BotService.of({
-              get: () =>
-                Effect.succeed({
-                  id: botId,
-                  archivedAt: null,
-                  assignedProjectIds: [projectId],
-                } as never),
-            } as never),
-          ),
-        );
-        const [implicit, explicit] = yield* Ref.get(inputs);
-        assert.include(implicit, {
-          managedByBotId: botId,
-          threadId: null,
-          threadMode: "fresh_session",
-        });
-        assert.include(explicit, { threadId: thread.id, threadMode: "continue" });
-        assert.isUndefined(explicit?.managedByBotId);
       }),
     );
 

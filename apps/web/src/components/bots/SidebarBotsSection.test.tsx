@@ -2,29 +2,28 @@ import type {
   BotId,
   BotWithLiveState,
   EnvironmentId,
-  OrchestrationV2LinkedBot,
+  OrchestrationV2AppThreadLineage,
+  OrchestrationV2DelegatedFrom,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell, ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
+import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  resolveEffectiveBotActivity,
+  type BotActivity,
+  botThreadOwners,
+  resolveBotActivity,
+  threadOwnerKey,
   threadsOwnedByBot,
   withEffectiveBotActivity,
 } from "./botActivity";
 
-import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
 import {
-  botMainChatChildKeys,
-  filterOutBotMainThreads,
-  filterOutBotOwnedSidebarThreads,
   groupSidebarBotThreads,
   previewSidebarBotGroup,
   sidebarBotModeOtherThreads,
-  sidebarThreadOwningBot,
 } from "../sidebar/SidebarBotModeTree";
 import {
   pendingBotRequestCount,
@@ -77,29 +76,56 @@ function bot(overrides: Partial<TestBot>): TestBot {
     createdAt: "2026-04-25T00:00:00.000Z",
     updatedAt: "2026-04-25T00:00:00.000Z",
     archivedAt: null,
-    activity: "idle",
-    pendingApprovalsCount: 0,
-    pendingQuestionsCount: 0,
-    activeThreadsCount: 0,
-    unreadCount: 0,
     identityDrift: false,
     ...overrides,
   };
 }
 
-type SidebarThreadFixture = {
+const activity = (overrides: Partial<BotActivity> = {}): BotActivity => ({
+  activity: "idle",
+  pendingApprovalsCount: 0,
+  pendingQuestionsCount: 0,
+  ...overrides,
+});
+
+type ThreadFixture = {
   readonly id: ThreadId;
   readonly environmentId: EnvironmentId;
-  readonly managedByBotId?: BotId | null | undefined;
-  readonly source?: {
-    readonly managedByBotId?: BotId;
-    readonly managedByLinkedBot?: OrchestrationV2LinkedBot;
-  };
+  readonly lineage: OrchestrationV2AppThreadLineage;
+  readonly delegatedFrom?: OrchestrationV2DelegatedFrom | null;
   readonly archivedAt: string | null;
   readonly latestUserMessageAt: string | null;
   readonly latestRun: ThreadRunSummary | null;
   readonly updatedAt: string;
 };
+
+function lineage(
+  parent: string | null = null,
+  relationship: "subagent" | "fork" = "subagent",
+): OrchestrationV2AppThreadLineage {
+  return {
+    parentThreadId: parent as ThreadId | null,
+    relationshipToParent: parent === null ? null : relationship,
+    rootThreadId: (parent ?? "root") as ThreadId,
+  };
+}
+
+function thread(
+  id: string,
+  overrides: Partial<ThreadFixture> & { readonly parent?: string; readonly forkOf?: string } = {},
+): ThreadFixture {
+  const { parent, forkOf, ...rest } = overrides;
+  return {
+    id: id as ThreadId,
+    environmentId: rog,
+    lineage: forkOf === undefined ? lineage(parent ?? null) : lineage(forkOf, "fork"),
+    archivedAt: null,
+    latestUserMessageAt: null,
+    latestRun: null,
+    updatedAt: "2026-04-25T12:00:00.000Z",
+    ...rest,
+  };
+}
 
 function runSummary(overrides: Partial<ThreadRunSummary> = {}): ThreadRunSummary {
   return {
@@ -109,19 +135,6 @@ function runSummary(overrides: Partial<ThreadRunSummary> = {}): ThreadRunSummary
     startedAt: null,
     completedAt: "2026-04-25T12:00:00.000Z",
     assistantMessageId: null,
-    ...overrides,
-  };
-}
-
-function thread(overrides: Partial<SidebarThreadFixture> = {}): SidebarThreadFixture {
-  return {
-    id: "thread-1" as ThreadId,
-    environmentId: rog,
-    managedByBotId: null,
-    archivedAt: null,
-    latestUserMessageAt: null,
-    latestRun: null,
-    updatedAt: "2026-04-25T12:00:00.000Z",
     ...overrides,
   };
 }
@@ -140,206 +153,70 @@ describe("visibleSidebarBots", () => {
 describe("pendingBotRequestCount", () => {
   it("adds the approvals and questions waiting on the user", () => {
     expect(
-      pendingBotRequestCount(bot({ pendingApprovalsCount: 2, pendingQuestionsCount: 1 })),
+      pendingBotRequestCount(activity({ pendingApprovalsCount: 2, pendingQuestionsCount: 1 })),
     ).toBe(3);
-    expect(pendingBotRequestCount(bot({}))).toBe(0);
+    expect(pendingBotRequestCount(activity())).toBe(0);
   });
 });
 
 describe("sidebarBotDetailKind", () => {
   it("uses activity status for non-idle bots", () => {
-    expect(sidebarBotDetailKind(bot({ activity: "needs_approval" }))).toBe("needs_approval");
-    expect(sidebarBotDetailKind(bot({ activity: "working" }))).toBe("working");
+    expect(sidebarBotDetailKind({ ...bot({}), activity: "needs_approval" })).toBe("needs_approval");
+    expect(sidebarBotDetailKind({ ...bot({}), activity: "working" })).toBe("working");
   });
 
-  it("uses title for idle bots when present", () => {
-    expect(sidebarBotDetailKind(bot({ activity: "idle" }))).toBe("title");
-  });
-
-  it("falls back to handle for idle bots without a title", () => {
-    expect(sidebarBotDetailKind(bot({ activity: "idle", title: undefined }))).toBe("handle");
+  it("uses title for idle bots when present, else the handle", () => {
+    expect(sidebarBotDetailKind({ ...bot({}), activity: "idle" })).toBe("title");
+    expect(sidebarBotDetailKind({ ...bot({ title: undefined }), activity: "idle" })).toBe("handle");
   });
 });
 
-describe("sidebarThreadOwningBot", () => {
-  it("prefers the presented owner and falls back to the source shell", () => {
-    const owner = bot({ id: "bot-owner" as BotId });
-    expect(sidebarThreadOwningBot(thread({ managedByBotId: owner.id }), [owner])).toBe(owner);
-    expect(
-      sidebarThreadOwningBot(
-        thread({ managedByBotId: undefined, source: { managedByBotId: owner.id } }),
-        [owner],
-      ),
-    ).toBe(owner);
-  });
+describe("botThreadOwners", () => {
+  const lead = bot({ id: "bot-lead" as BotId, mainThreadId: "lead-main" as ThreadId });
+  const other = bot({ id: "bot-other" as BotId, mainThreadId: "other-main" as ThreadId });
 
-  it("matches a bot by its server too, not by its id alone", () => {
-    const onRog = bot({ id: "bot-same-id" as BotId, environmentId: rog });
-    const macThread = thread({ environmentId: mac, managedByBotId: onRog.id });
-    // A thread on the Mac managed by a Mac bot is not the ROG bot's, whatever the ids say.
-    expect(sidebarThreadOwningBot(macThread, [onRog])).toBeNull();
-  });
-});
-
-describe("a bot's thread on another machine", () => {
-  // The ROG's R3 Code Manager launched a sync on the MacBook: the thread runs there.
-  const manager = bot({
-    id: "bot-r3-manager" as BotId,
-    environmentId: rog,
-    mainThreadId: "thread-manager-main" as ThreadId,
-  });
-  const hatch = bot({ id: "bot-hatch" as BotId, environmentId: mac });
-  const sync = thread({
-    id: "thread-sync" as ThreadId,
-    environmentId: mac,
-    source: { managedByLinkedBot: { botId: manager.id, environmentId: rog } },
-  });
-  const macUserThread = thread({ id: "thread-mac-user" as ThreadId, environmentId: mac });
-
-  it("nests under that bot, not under Other threads", () => {
-    const groups = groupSidebarBotThreads([manager, hatch], [sync, macUserThread]);
-    expect(groups.map((group) => [group.bot.id, group.threads.map((entry) => entry.id)])).toEqual([
-      ["bot-r3-manager", ["thread-sync"]],
-      ["bot-hatch", []],
-    ]);
-    expect(sidebarBotModeOtherThreads([manager, hatch], [sync, macUserThread])).toEqual([
-      macUserThread,
-    ]);
-    expect(threadsOwnedByBot(manager, [sync, macUserThread])).toEqual([sync]);
-  });
-
-  it("stays a plain thread while its bot's machine is not connected", () => {
-    expect(sidebarBotModeOtherThreads([hatch], [sync])).toEqual([sync]);
-    expect(filterOutBotOwnedSidebarThreads([sync], [hatch])).toEqual([sync]);
-    expect(filterOutBotOwnedSidebarThreads([sync], [manager, hatch])).toEqual([]);
-  });
-
-  it("brings its approvals and questions to the bot", () => {
-    const waiting = (id: string, request: "approval" | "input") =>
-      ({
-        ...activityThread(id),
-        environmentId: mac,
-        hasPendingApprovals: request === "approval",
-        hasPendingUserInput: request === "input",
-        source: { managedByLinkedBot: { botId: manager.id, environmentId: rog } },
-      }) as ActivityThreadFixture;
-    const [withApproval] = withEffectiveBotActivity(
-      [manager],
-      [waiting("thread-sync", "approval"), waiting("thread-sync-2", "input")],
-    );
-    expect(withApproval?.activity).toBe("needs_approval");
-    expect(withApproval?.pendingApprovalsCount).toBe(1);
-    expect(withApproval?.pendingQuestionsCount).toBe(1);
-    const [withQuestion] = withEffectiveBotActivity([manager], [waiting("thread-sync-2", "input")]);
-    expect(withQuestion?.activity).toBe("needs_input");
-    // Requests in its threads on its own server reach it through that server's inbox instead.
-    const [local] = withEffectiveBotActivity(
-      [manager],
-      [{ ...waiting("thread-local", "approval"), environmentId: rog }],
-    );
-    expect(local).toBe(manager);
-  });
-});
-
-describe("filterOutBotOwnedSidebarThreads", () => {
-  it("keeps user threads while removing bot-managed and bot-main threads", () => {
-    const owner = bot({
-      id: "bot-owner" as BotId,
-      mainThreadId: "thread-bot-main" as ThreadId,
-    });
-    const userThread = thread({ id: "thread-user" as ThreadId });
-    const managedThread = thread({
-      id: "thread-managed" as ThreadId,
-      managedByBotId: owner.id,
-    });
-    const sourceManagedThread = thread({
-      id: "thread-source-managed" as ThreadId,
-      managedByBotId: undefined,
-      source: { managedByBotId: owner.id },
-    });
-    const botMainThread = thread({
-      id: "thread-bot-main" as ThreadId,
-      managedByBotId: null,
-    });
-
-    expect(
-      filterOutBotOwnedSidebarThreads(
-        [userThread, managedThread, sourceManagedThread, botMainThread],
-        [owner],
-      ).map((entry) => entry.id),
-    ).toEqual(["thread-user"]);
-  });
-});
-
-describe("filterOutBotMainThreads", () => {
-  it("keeps bot-managed threads and drops only the bots' main chats", () => {
+  it("owns the main chat and everything delegated from it, at any depth, but not forks", () => {
     const threads = [
-      { id: "main" as ThreadId, environmentId: rog, managedByBotId: null },
-      { id: "managed" as ThreadId, environmentId: rog, managedByBotId: "bot-1" as BotId },
-      { id: "user" as ThreadId, environmentId: rog, managedByBotId: null },
+      thread("lead-main"),
+      thread("task", { parent: "lead-main" }),
+      thread("subtask", { parent: "task" }),
+      thread("other-main"),
+      thread("other-task", { parent: "other-main" }),
+      thread("user-thread"),
+      thread("user-child", { parent: "user-thread" }),
+      thread("fork-of-main", { forkOf: "lead-main" }),
+      thread("delegated-by-fork", { parent: "fork-of-main" }),
     ];
-    expect(
-      filterOutBotMainThreads(threads, [bot({ mainThreadId: "main" as ThreadId })]).map(
-        (thread) => thread.id,
-      ),
-    ).toEqual(["managed", "user"]);
-  });
-});
-
-describe("children of a bot's main chat in bot mode", () => {
-  // The list hides subagents and delegated tasks under their parent's row; in bot mode the
-  // bot row stands for its main chat, so without this they had no row anywhere.
-  const lead = bot({ environmentId: mac, mainThreadId: "lead-main" as ThreadId });
-  const listedLineage = (id: string) => ({
-    parentThreadId: null,
-    relationshipToParent: null,
-    rootThreadId: id as ThreadId,
-  });
-  const childOf = (parent: string, id: string) => ({
-    id: id as ThreadId,
-    environmentId: mac,
-    projectId: "project",
-    archivedAt: null,
-    delegatedFrom: null as EnvironmentThreadShell["delegatedFrom"],
-    lineage: {
-      parentThreadId: parent as ThreadId,
-      relationshipToParent: "subagent" as const,
-      rootThreadId: parent as ThreadId,
-    },
-  });
-  const threads = [
-    { ...childOf("lead-main", "lead-main"), lineage: listedLineage("lead-main") },
-    childOf("lead-main", "delegated-task"),
-    { ...childOf("user-thread", "user-thread"), lineage: listedLineage("user-thread") },
-    childOf("user-thread", "user-subagent"),
-    {
-      ...childOf("lead-main", "rog-task"),
-      environmentId: rog,
-      lineage: listedLineage("rog-task"),
-      delegatedFrom: { environmentId: mac, threadId: "lead-main" as ThreadId, title: "Lead" },
-    },
-  ];
-  const delegatedUnderParent = new Set(["environment-rog\u0000rog-task"]);
-
-  it("lists them, and still nests a regular thread's subagent under its row", () => {
-    const listed = filterSidebarV2VisibleThreads(
-      threads,
-      null,
-      delegatedUnderParent,
-      botMainChatChildKeys(threads, [lead]),
-    );
-    expect(listed.map((thread) => thread.id)).toEqual([
-      "lead-main",
-      "delegated-task",
-      "user-thread",
-      "rog-task",
+    const owners = botThreadOwners([lead, other], threads);
+    const ownerOf = (id: string) =>
+      owners.get(threadOwnerKey({ environmentId: rog, id: id as ThreadId }))?.id ?? null;
+    expect(threads.map((entry) => [entry.id, ownerOf(entry.id)])).toEqual([
+      ["lead-main", "bot-lead"],
+      ["task", "bot-lead"],
+      ["subtask", "bot-lead"],
+      ["other-main", "bot-other"],
+      ["other-task", "bot-other"],
+      ["user-thread", null],
+      ["user-child", null],
+      ["fork-of-main", null],
+      ["delegated-by-fork", null],
     ]);
   });
 
-  it("leaves them under their parent outside bot mode", () => {
-    expect(
-      filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent).map((thread) => thread.id),
-    ).toEqual(["lead-main", "user-thread"]);
+  it("follows work delegated to a linked server back to the bot's main chat", () => {
+    const onMac = thread("mac-task", {
+      environmentId: mac,
+      delegatedFrom: { environmentId: rog, threadId: "lead-main" as ThreadId, title: "Lead" },
+    });
+    const macChild = thread("mac-child", { environmentId: mac, parent: "mac-task" });
+    // The same thread id on the other server is a different thread.
+    const sameIdElsewhere = thread("lead-main", { environmentId: mac });
+    expect(threadsOwnedByBot(lead, [onMac, macChild, sameIdElsewhere])).toEqual([onMac, macChild]);
+  });
+
+  it("stops at a lineage loop instead of hanging", () => {
+    const threads = [thread("a", { parent: "b" }), thread("b", { parent: "a" })];
+    expect(botThreadOwners([lead], threads).size).toBe(0);
   });
 });
 
@@ -379,204 +256,172 @@ describe("previewSidebarBotGroup", () => {
 });
 
 describe("groupSidebarBotThreads", () => {
-  it("groups non-archived managed threads under their owning bot, newest first", () => {
-    const atlas = bot({
-      id: "bot-atlas" as BotId,
-      mainThreadId: "thread-atlas-main" as ThreadId,
+  it("groups each bot's non-archived threads under it, newest first, main chat included", () => {
+    const atlas = bot({ id: "bot-atlas" as BotId, mainThreadId: "atlas-main" as ThreadId });
+    const sentinel = bot({
+      id: "bot-sentinel" as BotId,
+      mainThreadId: "sentinel-main" as ThreadId,
     });
-    const sentinel = bot({ id: "bot-sentinel" as BotId });
     const empty = bot({ id: "bot-empty" as BotId });
     const archivedBot = bot({
       id: "bot-archived" as BotId,
       archivedAt: "2026-04-25T01:00:00.000Z",
     });
-    const atlasOlder = thread({
-      id: "thread-atlas-older" as ThreadId,
-      managedByBotId: atlas.id,
-      latestRun: runSummary({
-        runId: "run-older" as RunId,
-        completedAt: "2026-04-25T10:00:00.000Z",
-      }),
+    const atlasMain = thread("atlas-main", { updatedAt: "2026-04-25T08:00:00.000Z" });
+    const atlasOlder = thread("atlas-older", {
+      parent: "atlas-main",
+      latestRun: runSummary({ completedAt: "2026-04-25T10:00:00.000Z" }),
       updatedAt: "2026-04-25T10:00:00.000Z",
     });
-    const atlasNewer = thread({
-      id: "thread-atlas-newer" as ThreadId,
-      managedByBotId: atlas.id,
-      latestRun: runSummary({
-        runId: "run-newer" as RunId,
-        completedAt: "2026-04-25T11:00:00.000Z",
-      }),
+    const atlasNewer = thread("atlas-newer", {
+      parent: "atlas-main",
+      latestRun: runSummary({ completedAt: "2026-04-25T11:00:00.000Z" }),
       updatedAt: "2026-04-25T09:00:00.000Z",
     });
-    const sentinelChild = thread({
-      id: "thread-sentinel-child" as ThreadId,
-      managedByBotId: sentinel.id,
-    });
-    const atlasMain = thread({
-      id: "thread-atlas-main" as ThreadId,
-      managedByBotId: atlas.id,
-    });
-    const atlasArchivedChild = thread({
-      id: "thread-atlas-archived" as ThreadId,
-      managedByBotId: atlas.id,
+    const atlasArchived = thread("atlas-archived", {
+      parent: "atlas-main",
       archivedAt: "2026-04-25T12:30:00.000Z",
     });
-    const unowned = thread({ id: "thread-user" as ThreadId });
+    const sentinelChild = thread("sentinel-child", {
+      environmentId: mac,
+      delegatedFrom: { environmentId: rog, threadId: "sentinel-main" as ThreadId, title: "S" },
+    });
+    const unowned = thread("user-thread");
 
     const groups = groupSidebarBotThreads(
       [atlas, sentinel, empty, archivedBot],
-      [atlasOlder, sentinelChild, atlasNewer, atlasMain, atlasArchivedChild, unowned],
+      [atlasOlder, sentinelChild, atlasNewer, atlasMain, atlasArchived, unowned],
     );
 
     expect(groups.map((group) => group.bot.id)).toEqual(["bot-atlas", "bot-sentinel", "bot-empty"]);
     expect(groups[0]?.threads.map((entry) => entry.id)).toEqual([
-      "thread-atlas-newer",
-      "thread-atlas-older",
+      "atlas-newer",
+      "atlas-older",
+      "atlas-main",
     ]);
-    expect(groups[1]?.threads.map((entry) => entry.id)).toEqual(["thread-sentinel-child"]);
+    expect(groups[1]?.threads.map((entry) => entry.id)).toEqual(["sentinel-child"]);
     expect(groups[2]?.threads).toEqual([]);
-  });
-
-  it("uses source ownership when the presented shell has no direct owner field", () => {
-    const owner = bot({ id: "bot-owner" as BotId });
-    const child = thread({
-      id: "thread-child" as ThreadId,
-      managedByBotId: undefined,
-      source: { managedByBotId: owner.id },
-    });
-
-    expect(groupSidebarBotThreads([owner], [child])[0]?.threads.map((entry) => entry.id)).toEqual([
-      "thread-child",
-    ]);
   });
 });
 
 describe("sidebarBotModeOtherThreads", () => {
   it("lists every non-archived thread no bot owns once, newest first", () => {
-    const owner = bot({
-      id: "bot-owner" as BotId,
-      mainThreadId: "thread-bot-main" as ThreadId,
-    });
-    const archivedOwner = bot({
-      id: "bot-archived" as BotId,
-      mainThreadId: "thread-archived-bot-main" as ThreadId,
-      archivedAt: "2026-04-25T01:00:00.000Z",
-    });
-    const userOlder = thread({
-      id: "thread-user-older" as ThreadId,
-      updatedAt: "2026-04-25T08:00:00.000Z",
-    });
-    const userNewer = thread({
-      id: "thread-user-newer" as ThreadId,
+    const owner = bot({ id: "bot-owner" as BotId, mainThreadId: "bot-main" as ThreadId });
+    const userOlder = thread("user-older", { updatedAt: "2026-04-25T08:00:00.000Z" });
+    const userNewer = thread("user-newer", {
       latestUserMessageAt: "2026-04-25T11:00:00.000Z",
       updatedAt: "2026-04-25T07:00:00.000Z",
     });
-    const managed = thread({ id: "thread-managed" as ThreadId, managedByBotId: owner.id });
-    const sourceManaged = thread({
-      id: "thread-source-managed" as ThreadId,
-      managedByBotId: undefined,
-      source: { managedByBotId: owner.id },
-    });
-    const botMain = thread({ id: "thread-bot-main" as ThreadId });
-    const archivedBotMain = thread({ id: "thread-archived-bot-main" as ThreadId });
-    const archivedUser = thread({
-      id: "thread-user-archived" as ThreadId,
-      archivedAt: "2026-04-25T12:30:00.000Z",
-    });
-    const bots = [owner, archivedOwner];
-    const threads = [
-      userOlder,
-      managed,
-      sourceManaged,
-      botMain,
-      archivedBotMain,
-      archivedUser,
-      userNewer,
-    ];
+    const botMain = thread("bot-main");
+    const delegated = thread("delegated", { parent: "bot-main" });
+    const archivedUser = thread("user-archived", { archivedAt: "2026-04-25T12:30:00.000Z" });
+    const threads = [userOlder, delegated, botMain, archivedUser, userNewer];
 
-    const other = sidebarBotModeOtherThreads(bots, threads).map((entry) => entry.id);
-    expect(other).toEqual(["thread-user-newer", "thread-user-older"]);
-    const grouped = groupSidebarBotThreads(bots, threads).flatMap((group) =>
+    const other = sidebarBotModeOtherThreads([owner], threads).map((entry) => entry.id);
+    expect(other).toEqual(["user-newer", "user-older"]);
+    const grouped = groupSidebarBotThreads([owner], threads).flatMap((group) =>
       group.threads.map((entry) => entry.id),
     );
-    expect(grouped.filter((id) => other.includes(id))).toEqual([]);
+    expect(grouped.toSorted()).toEqual(["bot-main", "delegated"]);
   });
 });
 
-type ActivityThreadFixture = Parameters<typeof resolveEffectiveBotActivity>[1][number];
+type ActivityThread = Parameters<typeof resolveBotActivity>[0][number];
 
 function activityThread(
   id: string,
-  options: { readonly runtime?: string | null; readonly managedByBotId?: BotId | null } = {},
-): ActivityThreadFixture {
+  options: {
+    readonly parent?: string;
+    readonly runtime?: string | null;
+    readonly approval?: boolean;
+    readonly question?: boolean;
+    readonly latestRun?: ThreadRunSummary | null;
+    readonly lastVisitedAt?: string | null;
+    readonly archivedAt?: string | null;
+  } = {},
+): ActivityThread {
   return {
-    id: id as ThreadId,
-    environmentId: rog,
-    managedByBotId: options.managedByBotId ?? null,
-    hasPendingApprovals: false,
-    hasPendingUserInput: false,
+    ...thread(id, options.parent === undefined ? {} : { parent: options.parent }),
+    archivedAt: options.archivedAt ?? null,
+    hasPendingApprovals: options.approval === true,
+    hasPendingUserInput: options.question === true,
     pendingSubagentRequest: null,
     pendingGuestMessageCount: 0,
     blockedOnThreadWait: false,
+    latestRun: options.latestRun ?? null,
+    lastVisitedAt: options.lastVisitedAt ?? null,
     runtime:
       options.runtime === null || options.runtime === undefined
         ? null
         : ({ status: options.runtime } as never),
-  } as unknown as ActivityThreadFixture;
+  } as unknown as ActivityThread;
 }
 
-describe("resolveEffectiveBotActivity", () => {
-  const sentinel = bot({ id: "bot-sentinel" as BotId, mainThreadId: "thread-main" as ThreadId });
+describe("resolveBotActivity", () => {
+  const failedRun = runSummary({ status: "failed", completedAt: "2026-04-25T12:00:00.000Z" });
 
-  it("shows idle bots whose runs have finished, whatever is unread", () => {
+  it("is idle once every run has finished", () => {
     expect(
-      resolveEffectiveBotActivity(sentinel, [
-        activityThread("thread-main", { runtime: "completed" }),
-        activityThread("thread-child", { managedByBotId: sentinel.id, runtime: null }),
+      resolveBotActivity([
+        activityThread("main", { runtime: "completed" }),
+        activityThread("child", { runtime: null }),
       ]),
+    ).toEqual(activity());
+  });
+
+  it("puts requests first, then running work, then an unseen failure", () => {
+    const running = activityThread("main", { runtime: "running" });
+    const failed = activityThread("child", { runtime: "failed", latestRun: failedRun });
+    expect(
+      resolveBotActivity([running, failed, activityThread("ask", { question: true })]),
+    ).toEqual(activity({ activity: "needs_input", pendingQuestionsCount: 1 }));
+    expect(
+      resolveBotActivity([
+        running,
+        activityThread("ask", { question: true }),
+        activityThread("approve", { approval: true }),
+      ]),
+    ).toEqual(
+      activity({ activity: "needs_approval", pendingApprovalsCount: 1, pendingQuestionsCount: 1 }),
+    );
+    expect(resolveBotActivity([running, failed]).activity).toBe("working");
+    expect(resolveBotActivity([failed]).activity).toBe("error");
+  });
+
+  it("clears the error once the user opens the failed thread or a later run succeeds", () => {
+    const opened = activityThread("child", {
+      runtime: "failed",
+      latestRun: failedRun,
+      lastVisitedAt: "2026-04-25T12:05:00.000Z",
+    });
+    expect(resolveBotActivity([opened]).activity).toBe("idle");
+    const recovered = activityThread("child", {
+      runtime: "idle",
+      latestRun: runSummary({ completedAt: "2026-04-25T12:10:00.000Z" }),
+    });
+    expect(resolveBotActivity([recovered]).activity).toBe("idle");
+  });
+
+  it("ignores archived threads", () => {
+    expect(
+      resolveBotActivity([
+        activityThread("child", { runtime: "running", archivedAt: "2026-04-25T12:30:00.000Z" }),
+      ]).activity,
     ).toBe("idle");
   });
+});
 
-  it("shows working while any bot thread is running a turn", () => {
-    expect(
-      resolveEffectiveBotActivity(sentinel, [
-        activityThread("thread-main", { runtime: "completed" }),
-        activityThread("thread-child", { managedByBotId: sentinel.id, runtime: "running" }),
-      ]),
-    ).toBe("working");
-    expect(
-      resolveEffectiveBotActivity({ ...sentinel, activity: "error" }, [
-        activityThread("thread-main", { runtime: "starting" }),
-      ]),
-    ).toBe("working");
-  });
-
-  it("keeps requests waiting on the user ahead of running work", () => {
-    const running = [activityThread("thread-main", { runtime: "running" })];
-    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "needs_approval" }, running)).toBe(
-      "needs_approval",
-    );
-    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "needs_input" }, running)).toBe(
-      "needs_input",
-    );
-  });
-
-  it("falls back to the server's working handoff and unrecovered errors", () => {
-    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "working" }, [])).toBe("working");
-    expect(resolveEffectiveBotActivity({ ...sentinel, activity: "error" }, [])).toBe("error");
-  });
-
-  it("only counts threads the bot owns", () => {
-    const owned = threadsOwnedByBot(sentinel, [
-      activityThread("thread-main"),
-      activityThread("thread-child", { managedByBotId: sentinel.id }),
-      activityThread("thread-other", { managedByBotId: "bot-other" as BotId, runtime: "running" }),
-      activityThread("thread-user", { runtime: "running" }),
-    ]);
-    expect(owned.map((entry) => entry.id)).toEqual(["thread-main", "thread-child"]);
+describe("withEffectiveBotActivity", () => {
+  it("gives each bot the status of its own threads only", () => {
+    const sentinel = bot({ id: "bot-sentinel" as BotId, mainThreadId: "main" as ThreadId });
+    const other = bot({ id: "bot-other" as BotId, mainThreadId: "other-main" as ThreadId });
     const [updated, untouched] = withEffectiveBotActivity(
-      [sentinel, bot({ id: "bot-other" as BotId })],
-      [activityThread("thread-child", { managedByBotId: sentinel.id, runtime: "running" })],
+      [sentinel, other],
+      [
+        activityThread("main"),
+        activityThread("child", { parent: "main", runtime: "running" }),
+        activityThread("user", { runtime: "running" }),
+      ],
     );
     expect(updated?.activity).toBe("working");
     expect(untouched?.activity).toBe("idle");

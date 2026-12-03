@@ -292,7 +292,6 @@ const exported = exportThreadTransfer({
   projection: { thread: sourceThread, runs, nodes, messages, turnItems },
   source,
   driver: ProviderDriverKind.make("codex"),
-  managingBotHandle: "builder",
   repository: {
     remoteUrl: "git@github.com:owner/repo.git",
     branch: "fix-build",
@@ -312,7 +311,6 @@ const target = {
   runtimeMode: "full-access" as const,
   branch: "fix-build",
   worktreePath: "/work/repo-fix-build",
-  managedByBotId: null,
   now: DateTime.makeUnsafe(at(30)),
 };
 
@@ -362,7 +360,6 @@ it("imports as a run-less v1 import under new ids, with its files and a link bac
     branch: "fix-build",
     worktreePath: "/work/repo-fix-build",
   });
-  expect(imported.thread.managedByBotId).toBeUndefined();
 
   // Every event is a valid domain event for this thread, with no run or provider behind it.
   for (const event of imported.events) {

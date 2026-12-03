@@ -1,12 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import {
-  type BotId,
-  EnvironmentId,
-  ProviderInstanceId,
-  type RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
@@ -61,7 +55,16 @@ const organizeAsBot = (modes: { readonly bot: RuntimeMode; readonly managed: Run
         ? { runtimeMode: modes.bot }
         : { runtimeMode: modes.managed, activeRunId: null },
     ),
-    ...(id === managedThreadId ? { managedByBotId: "bot" as BotId } : {}),
+    // The managed thread is one the bot's main chat delegated.
+    ...(id === managedThreadId
+      ? {
+          lineage: {
+            parentThreadId: mainThreadId,
+            relationshipToParent: "subagent" as const,
+            rootThreadId: mainThreadId,
+          },
+        }
+      : {}),
   });
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

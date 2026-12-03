@@ -3,9 +3,7 @@ import * as Schema from "effect/Schema";
 
 import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
-  ScheduledTask,
   ScheduledTaskSchedule,
-  ScheduledTaskUpsertInput,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
 
@@ -88,50 +86,5 @@ describe("webhook filters", () => {
     expect(accepts([{ path: "body.label.name", op: "in", value: ["needs review"] }])).toBe(true);
     expect(accepts([{ path: "body.action", op: "equals" }])).toBe(false);
     expect(accepts([{ path: "body.action", op: "matches", value: "^opened$" }])).toBe(false);
-  });
-});
-
-describe("managedByBotId compatibility", () => {
-  const legacyTask = {
-    id: "scheduled-task:test",
-    title: "Task",
-    prompt: "Run",
-    enabled: true,
-    schedule: { type: "interval", everyMs: MIN_SCHEDULED_TASK_INTERVAL_MS },
-    projectId: "project-test",
-    threadId: null,
-    workspaceStrategy: { type: "root" },
-    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    createdBy: "user",
-    creationSource: "web",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    nextRunAt: null,
-    lastRunAt: null,
-    lastRunStatus: "never",
-    lastRunError: null,
-    runCount: 0,
-  };
-
-  it("decodes tasks and upsert inputs written before bot ownership", () => {
-    const decodeTask = Schema.decodeUnknownSync(ScheduledTask);
-    const decodeUpsert = Schema.decodeUnknownSync(ScheduledTaskUpsertInput);
-    expect(decodeTask(legacyTask).managedByBotId).toBeUndefined();
-    expect(
-      decodeUpsert({
-        title: legacyTask.title,
-        prompt: legacyTask.prompt,
-        enabled: legacyTask.enabled,
-        schedule: legacyTask.schedule,
-        projectId: legacyTask.projectId,
-        workspaceStrategy: legacyTask.workspaceStrategy,
-        modelSelection: legacyTask.modelSelection,
-        runtimeMode: legacyTask.runtimeMode,
-        interactionMode: legacyTask.interactionMode,
-      }).managedByBotId,
-    ).toBeUndefined();
-    expect(decodeTask({ ...legacyTask, managedByBotId: "bot-1" }).managedByBotId).toBe("bot-1");
   });
 });
