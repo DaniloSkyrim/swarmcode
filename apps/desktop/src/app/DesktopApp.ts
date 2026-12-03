@@ -39,6 +39,7 @@ import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
 import { concealSmokeLaunch, launchInBackground } from "./R3SmokeMode.ts";
 import { desktopBackendStartPort } from "../r3/backendPort.ts";
+import * as R3MoveInScreens from "../r3/moveInScreens.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
@@ -247,12 +248,16 @@ const startLocalBackend = Effect.gen(function* () {
     yield* logBootstrapWarning("bootstrap found another server owning the T3 home", {
       owner: Option.getOrNull(owner),
     });
-    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      m(msg("This T3 home is unavailable")),
-      DesktopHomeOwner.homeOwnedMessage(owner),
-    );
-    yield* (yield* ElectronApp.ElectronApp).quit;
-    return false;
+    if (!(environment.appFlavor === "r3" && (yield* R3MoveInScreens.awaitT3Quit(owner)))) {
+      if (environment.appFlavor !== "r3") {
+        yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
+          m(msg("This T3 home is unavailable")),
+          DesktopHomeOwner.homeOwnedMessage(owner),
+        );
+      }
+      yield* (yield* ElectronApp.ElectronApp).quit;
+      return false;
+    }
   }
 
   const startPort = desktopBackendStartPort(environment.appFlavor, DEFAULT_DESKTOP_BACKEND_PORT);
@@ -300,6 +305,7 @@ const startLocalBackend = Effect.gen(function* () {
   if (settings.wslOnly === true && settings.wslBackendEnabled === true) {
     yield* desktopWindow.showConnectingSplash;
   }
+  yield* R3MoveInScreens.showImportProgressIfPending;
   yield* primaryBackend.start;
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));

@@ -285,5 +285,73 @@
   "5cba2c5bf39f6de2": "Alla trådar",
   "8e8af01c9c87147b": "Skrivskyddad anslutning: den här tråden kan inte ändras här.",
   "f3beb1ba5537b1bf": "Fäst. {reason}",
-  "5384c94ed9a5b306": "Trådar som botens chatt delegerar visas här. Be boten i dess chatt att starta en."
+  "5384c94ed9a5b306": "Trådar som botens chatt delegerar visas här. Be boten i dess chatt att starta en.",
+  "d3624e405c94ac3b": "Meddelandet kunde inte sparas. Försök igen.",
+  "62d9eed692fa7706": "{count, plural, =1 {1 projekt} other {{count} projekt}}",
+  "c3046d519a81df7d": "{count, plural, =1 {1 tråd} other {{count} trådar}}",
+  "b5f994d9c495182b": "{count, plural, =1 {1 bot} other {{count} bottar}}",
+  "1bda12b69f45cb1b": "{count, plural, =1 {1 rutin} other {{count} rutiner}}",
+  "381a70786b689910": "{count, plural, =1 {1 inställning} other {{count} inställningar}}",
+  "9ec18d7031ac5836": "{count, plural, =1 {1 hemlighet} other {{count} hemligheter}}",
+  "634df5d588c669b7": "{count, plural, =1 {1 kortkommando} other {{count} kortkommandon}}",
+  "5d16c7dc6a295d89": "{count, plural, =1 {1 tema} other {{count} teman}}",
+  "52d12132b86929d9": "R3 Code använder nu T3 Codes data",
+  "f36f5292b0517ef8": [
+    "R3 Code på ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " använder nu T3 Codes data"
+  ],
+  "31c2ec4637691020": "Allt från din R3 Code-mapp har flyttats över, inklusive parkopplingar och T3 Connect-identitet, så din telefon och andra enheter fortsätter att fungera.",
+  "333fad774ed41606": "T3 Code fanns redan på den här datorn, så det behöll sin identitet och ditt arbete från R3 Code lades till bredvid dess eget.",
+  "0815e0681eb430f1": "Vad som flyttades",
+  "5f2764a9b7b57698": "Vad som har ändrats",
+  "980abfa7173d3423": "R3 Code och T3 Code delar nu en datamapp, så bara en av dem kan köras åt gången.",
+  "94952656bb855b29": "Om T3 Code uppdaterar de data till en nyare version väntar R3 Code på sin egen uppdatering innan den öppnar dem.",
+  "bc7fd56ffef9c868": "Din telefon kan fortfarande visa den här datorn två gånger. Ta bort posten märkt ”· R3” och behåll den för T3 Code.",
+  "9e300c347a246eca": "Vad som ligger kvar",
+  "e23f66169dac6049": "Inloggningar hos leverantörer, som Codex och Claude, ingår inte i flytten.",
+  "36d7dd57920daff3": [
+    "Worktrees ligger kvar i ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    " och trådarna använder dem fortfarande."
+  ],
+  "45b615d57bb80265": [
+    "Din gamla mapp ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " har inte ändrats. Installera föregående R3 Code för att gå tillbaka, den körs fortfarande därifrån."
+  ],
+  "1dd16971af6694d0": "Hindra T3 Code från att öppnas av sig självt",
+  "d701dde9d5cc42f3": "Stänger av T3 Codes startposter och stoppar dess bakgrundstjänst, så att det inte tar data från R3 Code. T3 Code förblir installerat och du kan slå på det igen i Inställningar.",
+  "a28dff6e4d10f8e1": "Uppfattat",
+  "bc7aa028a801b329": "T3 Codes start kunde inte ändras.",
+  "29c63ce3d5d19732": "Flyttat från R3 Code",
+  "579ff811bba48833": "Flyttat från R3 Code på {machine}",
+  "d9ee67bd917782fa": "R3 Codes gamla data finns nu i T3 Codes datamapp.",
+  "5fb5785c0c30a28e": "Den senaste flytten avbröts i förtid. R3 Code försöker igen nästa gång det startar.",
+  "7a10b69548384efc": "R3 Code flyttar in sina gamla data.",
+  "0333c72de950ef84": "T3 Code öppnas av sig självt",
+  "1c64cc85154366dc": "Av. R3 Code stängde av T3 Codes startposter så att det behåller de delade data. Om du slår på detta startar T3 Code vid inloggning igen.",
+  "7db71802b25fdc24": "T3 Code startar vid inloggning och kan ta de delade data från R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 objekt flyttades inte} other {{count} objekt flyttades inte}}",
+  "a59d1f559fed6303": [
+    "T3 Code kan också öppnas vid inloggning via dina systeminställningar (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code kan inte kontrollera eller ändra det där; ta bort det om du inte vill att T3 Code ska starta."
+  ]
 }

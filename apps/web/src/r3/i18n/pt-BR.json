@@ -285,5 +285,73 @@
   "5cba2c5bf39f6de2": "Todas as threads",
   "8e8af01c9c87147b": "Conexão somente leitura: esta conversa não pode ser alterada aqui.",
   "f3beb1ba5537b1bf": "Fixado. {reason}",
-  "5384c94ed9a5b306": "As threads que o chat deste bot delega aparecem aqui. Peça ao bot no chat dele para iniciar uma."
+  "5384c94ed9a5b306": "As threads que o chat deste bot delega aparecem aqui. Peça ao bot no chat dele para iniciar uma.",
+  "d3624e405c94ac3b": "Não foi possível salvar o aviso. Tente novamente.",
+  "62d9eed692fa7706": "{count, plural, =1 {1 projeto} other {{count} projetos}}",
+  "c3046d519a81df7d": "{count, plural, =1 {1 thread} other {{count} threads}}",
+  "b5f994d9c495182b": "{count, plural, =1 {1 bot} other {{count} bots}}",
+  "1bda12b69f45cb1b": "{count, plural, =1 {1 rotina} other {{count} rotinas}}",
+  "381a70786b689910": "{count, plural, =1 {1 configuração} other {{count} configurações}}",
+  "9ec18d7031ac5836": "{count, plural, =1 {1 segredo} other {{count} segredos}}",
+  "634df5d588c669b7": "{count, plural, =1 {1 atalho de teclado} other {{count} atalhos de teclado}}",
+  "5d16c7dc6a295d89": "{count, plural, =1 {1 tema} other {{count} temas}}",
+  "52d12132b86929d9": "O R3 Code agora usa os dados do T3 Code",
+  "f36f5292b0517ef8": [
+    "O R3 Code em ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " agora usa os dados do T3 Code"
+  ],
+  "31c2ec4637691020": "Tudo da sua pasta do R3 Code foi transferido, incluindo os pareamentos e a identidade do T3 Connect, então seu celular e outros dispositivos continuam funcionando.",
+  "333fad774ed41606": "O T3 Code já estava neste computador, então manteve a identidade dele e seu trabalho do R3 Code foi adicionado ao lado do dele.",
+  "0815e0681eb430f1": "O que foi transferido",
+  "5f2764a9b7b57698": "O que mudou",
+  "980abfa7173d3423": "O R3 Code e o T3 Code agora compartilham uma pasta de dados, então só um pode rodar por vez.",
+  "94952656bb855b29": "Se o T3 Code atualizar esses dados para uma versão mais nova, o R3 Code espera a própria atualização antes de abri-los.",
+  "bc7fd56ffef9c868": "Seu celular ainda pode mostrar este computador duas vezes. Remova a entrada marcada com “· R3” e mantenha a do T3 Code.",
+  "9e300c347a246eca": "O que ficou onde estava",
+  "e23f66169dac6049": "Os logins de provedores, como Codex e Claude, não fazem parte desta transferência.",
+  "36d7dd57920daff3": [
+    "As worktrees ficam em ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    " e os threads continuam usando-as."
+  ],
+  "45b615d57bb80265": [
+    "Sua pasta antiga ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " não foi alterada. Para voltar, instale o R3 Code anterior, que continua rodando a partir dela."
+  ],
+  "1dd16971af6694d0": "Impedir que o T3 Code abra sozinho",
+  "d701dde9d5cc42f3": "Desliga as entradas de inicialização do T3 Code e para o serviço em segundo plano dele, para que ele não tome os dados do R3 Code. O T3 Code continua instalado, e você pode reativar isso nas Configurações.",
+  "a28dff6e4d10f8e1": "Entendi",
+  "bc7aa028a801b329": "Não foi possível alterar a inicialização do T3 Code.",
+  "29c63ce3d5d19732": "Transferido do R3 Code",
+  "579ff811bba48833": "Transferido do R3 Code em {machine}",
+  "d9ee67bd917782fa": "Os dados antigos do R3 Code agora ficam na pasta de dados do T3 Code.",
+  "5fb5785c0c30a28e": "A última transferência parou antes do fim. O R3 Code tenta de novo na próxima vez que iniciar.",
+  "7a10b69548384efc": "O R3 Code está transferindo os dados antigos.",
+  "0333c72de950ef84": "O T3 Code abre sozinho",
+  "1c64cc85154366dc": "Desligado. O R3 Code desligou as entradas de inicialização do T3 Code para manter os dados compartilhados. Ligar isso faz o T3 Code voltar a abrir ao fazer login.",
+  "7db71802b25fdc24": "O T3 Code abre ao fazer login e pode tomar os dados compartilhados do R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 item não transferido} other {{count} itens não transferidos}}",
+  "a59d1f559fed6303": [
+    "O T3 Code também pode abrir ao fazer login pelas configurações do sistema (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). O R3 Code não consegue verificar nem mudar isso lá; remova se não quiser que o T3 Code inicie."
+  ]
 }

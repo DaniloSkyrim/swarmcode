@@ -285,5 +285,73 @@
   "5cba2c5bf39f6de2": "Wszystkie wątki",
   "8e8af01c9c87147b": "Połączenie tylko do odczytu: tego wątku nie można tu zmienić.",
   "f3beb1ba5537b1bf": "Przypięty. {reason}",
-  "5384c94ed9a5b306": "Tutaj pojawiają się wątki delegowane przez czat tego bota. Poproś bota na jego czacie, aby jakiś rozpoczął."
+  "5384c94ed9a5b306": "Tutaj pojawiają się wątki delegowane przez czat tego bota. Poproś bota na jego czacie, aby jakiś rozpoczął.",
+  "d3624e405c94ac3b": "Nie udało się zapisać powiadomienia. Spróbuj ponownie.",
+  "62d9eed692fa7706": "{count, plural, =1 {1 projekt} few {{count} projekty} many {{count} projektów} other {{count} projektu}}",
+  "c3046d519a81df7d": "{count, plural, =1 {1 wątek} few {{count} wątki} many {{count} wątków} other {{count} wątku}}",
+  "b5f994d9c495182b": "{count, plural, =1 {1 bot} few {{count} boty} many {{count} botów} other {{count} bota}}",
+  "1bda12b69f45cb1b": "{count, plural, =1 {1 rutyna} few {{count} rutyny} many {{count} rutyn} other {{count} rutyny}}",
+  "381a70786b689910": "{count, plural, =1 {1 ustawienie} few {{count} ustawienia} many {{count} ustawień} other {{count} ustawienia}}",
+  "9ec18d7031ac5836": "{count, plural, =1 {1 sekret} few {{count} sekrety} many {{count} sekretów} other {{count} sekretu}}",
+  "634df5d588c669b7": "{count, plural, =1 {1 skrót klawiszowy} few {{count} skróty klawiszowe} many {{count} skrótów klawiszowych} other {{count} skrótu klawiszowego}}",
+  "5d16c7dc6a295d89": "{count, plural, =1 {1 motyw} few {{count} motywy} many {{count} motywów} other {{count} motywu}}",
+  "52d12132b86929d9": "R3 Code korzysta teraz z danych T3 Code",
+  "f36f5292b0517ef8": [
+    "R3 Code na ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " korzysta teraz z danych T3 Code"
+  ],
+  "31c2ec4637691020": "Wszystko z folderu R3 Code zostało przeniesione, łącznie z parowaniami i tożsamością T3 Connect, więc telefon i inne urządzenia działają dalej.",
+  "333fad774ed41606": "T3 Code był już na tym komputerze, więc zachował swoją tożsamość, a praca z R3 Code została dodana obok jego własnej.",
+  "0815e0681eb430f1": "Co zostało przeniesione",
+  "5f2764a9b7b57698": "Co się zmieniło",
+  "980abfa7173d3423": "R3 Code i T3 Code współdzielą teraz jeden folder danych, więc naraz może działać tylko jeden z nich.",
+  "94952656bb855b29": "Jeśli T3 Code zaktualizuje te dane do nowszej wersji, R3 Code przed ich otwarciem poczeka na własną aktualizację.",
+  "bc7fd56ffef9c868": "Telefon może nadal pokazywać ten komputer dwa razy. Usuń wpis oznaczony „· R3” i zostaw wpis T3 Code.",
+  "9e300c347a246eca": "Co zostało na miejscu",
+  "e23f66169dac6049": "Logowania do dostawców, takich jak Codex i Claude, nie są częścią tego przeniesienia.",
+  "36d7dd57920daff3": [
+    "Worktree pozostają w ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    ", a wątki nadal z nich korzystają."
+  ],
+  "45b615d57bb80265": [
+    "Stary folder ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " nie został zmieniony. Aby wrócić, zainstaluj poprzednią wersję R3 Code, która nadal z niego działa."
+  ],
+  "1dd16971af6694d0": "Nie pozwalaj T3 Code uruchamiać się samodzielnie",
+  "d701dde9d5cc42f3": "Wyłącza wpisy autostartu T3 Code i zatrzymuje jego usługę w tle, aby nie przejmował danych od R3 Code. T3 Code pozostaje zainstalowany, a w Ustawieniach możesz to z powrotem włączyć.",
+  "a28dff6e4d10f8e1": "Rozumiem",
+  "bc7aa028a801b329": "Nie udało się zmienić autostartu T3 Code.",
+  "29c63ce3d5d19732": "Przeniesiono z R3 Code",
+  "579ff811bba48833": "Przeniesiono z R3 Code na {machine}",
+  "d9ee67bd917782fa": "Stare dane R3 Code znajdują się teraz w folderze danych T3 Code.",
+  "5fb5785c0c30a28e": "Ostatnie przenoszenie zatrzymało się przedwcześnie. R3 Code spróbuje ponownie przy następnym uruchomieniu.",
+  "7a10b69548384efc": "R3 Code przenosi swoje stare dane.",
+  "0333c72de950ef84": "T3 Code uruchamia się samodzielnie",
+  "1c64cc85154366dc": "Wyłączone. R3 Code wyłączył wpisy autostartu T3 Code, aby zachować wspólne dane. Po włączeniu T3 Code znów będzie uruchamiany przy logowaniu.",
+  "7db71802b25fdc24": "T3 Code uruchamia się przy logowaniu i może przejąć wspólne dane od R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 element nieprzeniesiony} few {{count} elementy nieprzeniesione} many {{count} elementów nieprzeniesionych} other {{count} elementu nieprzeniesionego}}",
+  "a59d1f559fed6303": [
+    "T3 Code może też otwierać się przy logowaniu z ustawień systemu (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code nie może tego tam sprawdzić ani zmienić; usuń go, jeśli nie chcesz, aby T3 Code się uruchamiał."
+  ]
 }

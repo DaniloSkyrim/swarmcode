@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { R3MoveInSettingsRows } from "../r3/R3MoveInSettingsRows";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
@@ -2569,6 +2570,7 @@ export function AboutSettingsPanel() {
             description={gt("Unofficial fork based on T3 Code source code.")}
           />
         ) : null}
+        {IS_R3_CODE ? <R3MoveInSettingsRows /> : null}
         {primaryPolicy ? (
           <SettingsRow
             title={gt("Organization")}

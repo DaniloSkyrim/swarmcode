@@ -299,6 +299,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsSettingsGet]: "bots",
   [WS_METHODS.botsSettingsUpdate]: "bots",
   [WS_METHODS.r3ThreadsMove]: "orchestrationV2",
+  [WS_METHODS.r3MoveInGet]: "server",
+  [WS_METHODS.r3MoveInAcknowledge]: "server",
+  [WS_METHODS.r3T3AutostartSet]: "server",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

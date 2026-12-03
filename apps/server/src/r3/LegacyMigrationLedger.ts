@@ -1,3 +1,4 @@
+import { R3_NEWER_DATA_MESSAGE } from "@t3tools/shared/r3StateHome";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -12,7 +13,7 @@ type LedgerRow = { readonly id: number; readonly name: string };
 type Manifest = ReadonlyArray<readonly [id: number, name: string]>;
 
 const newerDatabaseMessage = (migrations: ReadonlyArray<string>) =>
-  `This data was written by a newer T3 Code or R3 Code (migrations: ${migrations.join(", ")}). Update R3 Code first. R3 Code did not start, and the database was not changed.`;
+  `${R3_NEWER_DATA_MESSAGE} (migrations: ${migrations.join(", ")}). Update R3 Code first. R3 Code did not start, and the database was not changed.`;
 
 /** Ledger rows written by early R3 builds that no longer belong to this build's manifest. */
 export function legacyR3MigrationRows(
@@ -37,6 +38,15 @@ function newerR3MigrationRows(
     .map((row) => `${row.id}_${row.name}`);
 }
 
+/** The guard's refusal for a database a newer build wrote, or null when this build may open it. */
+export function newerDatabaseRefusal(
+  recorded: ReadonlyArray<LedgerRow>,
+  manifest: Manifest,
+): string | null {
+  const newer = newerR3MigrationRows(recorded, manifest);
+  return newer.length === 0 ? null : newerDatabaseMessage(newer);
+}
+
 /**
  * Runs before the migrator. R3 shares T3 Code's database, and upstream only warns about migrations
  * it does not know, so R3 refuses to run on data a newer T3 Code or R3 Code wrote. Otherwise it
@@ -54,12 +64,9 @@ export const guardR3MigrationLedger = Effect.fn("guardR3MigrationLedger")(functi
     SELECT migration_id, name FROM effect_sql_migrations
   `).map((row) => ({ id: row.migration_id, name: row.name }));
   if (yield* isR3ServerBuild()) {
-    const newer = newerR3MigrationRows(recorded, manifest);
-    if (newer.length > 0) {
-      return yield* new Migrator.MigrationError({
-        kind: "BadState",
-        message: newerDatabaseMessage(newer),
-      });
+    const refusal = newerDatabaseRefusal(recorded, manifest);
+    if (refusal !== null) {
+      return yield* new Migrator.MigrationError({ kind: "BadState", message: refusal });
     }
   }
   const stale = legacyR3MigrationRows(recorded, manifest);

@@ -4,55 +4,18 @@ import { R3_HOME_NAME } from "@t3tools/shared/r3StateHome";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as References from "effect/References";
 import { GlobalFlag } from "effect/cli";
 
-import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import * as BotDatabase from "../../bots/BotDatabase.ts";
 import { resolveCliAuthConfig } from "../../cli/config.ts";
-import * as ServerConfig from "../../config.ts";
-import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../../processRunner.ts";
-import * as ProjectEnrichmentService from "../../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../../project/ProjectFaviconResolver.ts";
-import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../../project/T3ProjectFileLoader.ts";
 import * as ServerOwnership from "../../serverOwnership.ts";
 import { readLiveServerRuntimeState } from "../../serverRuntimeState.ts";
-import * as ServerSettings from "../../serverSettings.ts";
-import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
-import { applyMoveIn } from "./apply.ts";
 import { parseEnvMapFlags } from "./envIds.ts";
-import { planMoveIn } from "./plan.ts";
+import { moveInToTarget, planTarget } from "./pipeline.ts";
 import { formatPlan, formatResult, planSummary } from "./report.ts";
 import { MoveInError, readR3Source } from "./source.ts";
-import { readTargetState } from "./target.ts";
-
-/** The target's own write path, built only after this process owns its home. */
-const targetLayer = RuntimeLayer.layerProjectService.pipe(
-  Layer.provideMerge(RuntimeLayer.layerEventSink),
-  Layer.provideMerge(ProjectEnrichmentService.layer),
-  Layer.provideMerge(RepositoryIdentityResolver.layer),
-  Layer.provideMerge(
-    ProjectFaviconResolver.layer.pipe(
-      Layer.provide(WorkspacePaths.layer),
-      Layer.provide(T3ProjectFileLoader.layer),
-    ),
-  ),
-  Layer.provideMerge(WorkspacePaths.layer),
-  Layer.provideMerge(
-    ServerSettings.layer.pipe(
-      Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layer)),
-    ),
-  ),
-  Layer.provideMerge(BotDatabase.layerConfig),
-  Layer.provideMerge(SqlitePersistence.layerConfig),
-);
 
 export interface MoveInFlags {
   readonly baseDir: Option.Option<string>;
@@ -89,28 +52,19 @@ export const runMoveIn = Effect.fn("R3MoveIn.run")(function* (flags: MoveInFlags
     home: Option.getOrUndefined(flags.r3Home),
     workDir,
   });
-  const readTarget = readTargetState({
-    baseDir: config.baseDir,
-    stateDir: config.stateDir,
-    dbPath: config.dbPath,
-    environmentIdPath: config.environmentIdPath,
-    sourceEnvironmentId: source.environmentId,
-  });
-  const plan = (target: Effect.Success<typeof readTarget>) =>
-    planMoveIn({
-      source,
-      target,
-      envMap: envMap.map,
-      fullAccess: new Set(flags.fullAccess.map((id) => id.trim())),
-    });
+  const pipelineInput = {
+    config,
+    source,
+    envMap: envMap.map,
+    fullAccess: new Set(flags.fullAccess.map((id) => id.trim())),
+  };
   const print = (text: string, data: unknown) =>
     Console.log(flags.json ? JSON.stringify(data, null, 2) : text);
-  const header = (target: Effect.Success<typeof readTarget>, verb: string) =>
+  const header = (target: { readonly migrationHead: number | null }, verb: string) =>
     `${verb} ${from} -> ${config.stateDir} (target schema ${target.migrationHead ?? "new"}, source schema ${source.migrationHead})`;
 
   if (!flags.apply) {
-    const target = yield* readTarget;
-    const moveIn = plan(target);
+    const { target, plan: moveIn } = yield* planTarget(pipelineInput);
     return yield* print(
       `${formatPlan(moveIn, header(target, "Dry run: nothing written."))}\n\nRun again with --apply to move in.`,
       { dryRun: true, ...planSummary(moveIn) },
@@ -132,26 +86,11 @@ export const runMoveIn = Effect.fn("R3MoveIn.run")(function* (flags: MoveInFlags
         }),
     }),
   );
-  return yield* Effect.gen(function* () {
-    const target = yield* readTarget;
-    const moveIn = plan(target);
-    const result = yield* applyMoveIn({
-      source,
-      plan: moveIn,
-      target: { stateDir: config.stateDir, attachmentsDir: config.attachmentsDir },
-    });
-    yield* print(`${formatPlan(moveIn, header(target, "Moved in"))}\n${formatResult(result)}`, {
-      dryRun: false,
-      ...planSummary(moveIn),
-      result,
-    });
-    if (result.failed.length > 0) process.exitCode = 1;
-  }).pipe(
-    Effect.provide(
-      targetLayer.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, "Warn")),
-      ),
-    ),
-  );
+  const { target, plan: moveIn, result } = yield* moveInToTarget(pipelineInput);
+  yield* print(`${formatPlan(moveIn, header(target, "Moved in"))}\n${formatResult(result)}`, {
+    dryRun: false,
+    ...planSummary(moveIn),
+    result,
+  });
+  if (result.failed.length > 0) process.exitCode = 1;
 }, Effect.scoped);

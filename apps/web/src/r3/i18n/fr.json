@@ -285,5 +285,73 @@
   "5cba2c5bf39f6de2": "Toutes les conversations",
   "8e8af01c9c87147b": "Connexion en lecture seule : ce fil ne peut pas être modifié ici.",
   "f3beb1ba5537b1bf": "Épinglé. {reason}",
-  "5384c94ed9a5b306": "Les fils délégués par le chat de ce bot apparaissent ici. Demandez au bot dans son chat d'en lancer un."
+  "5384c94ed9a5b306": "Les fils délégués par le chat de ce bot apparaissent ici. Demandez au bot dans son chat d'en lancer un.",
+  "d3624e405c94ac3b": "Impossible d’enregistrer l’avis. Réessayez.",
+  "62d9eed692fa7706": "{count, plural, =1 {1 projet} other {{count} projets}}",
+  "c3046d519a81df7d": "{count, plural, =1 {1 fil} other {{count} fils}}",
+  "b5f994d9c495182b": "{count, plural, =1 {1 bot} other {{count} bots}}",
+  "1bda12b69f45cb1b": "{count, plural, =1 {1 routine} other {{count} routines}}",
+  "381a70786b689910": "{count, plural, =1 {1 réglage} other {{count} réglages}}",
+  "9ec18d7031ac5836": "{count, plural, =1 {1 secret} other {{count} secrets}}",
+  "634df5d588c669b7": "{count, plural, =1 {1 raccourci clavier} other {{count} raccourcis clavier}}",
+  "5d16c7dc6a295d89": "{count, plural, =1 {1 thème} other {{count} thèmes}}",
+  "52d12132b86929d9": "R3 Code utilise désormais les données de T3 Code",
+  "f36f5292b0517ef8": [
+    "R3 Code sur ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " utilise désormais les données de T3 Code"
+  ],
+  "31c2ec4637691020": "Tout le contenu de votre dossier R3 Code a été transféré, y compris ses appairages et son identité T3 Connect : votre téléphone et vos autres appareils continuent de fonctionner.",
+  "333fad774ed41606": "T3 Code était déjà sur cet ordinateur : il a gardé son identité et votre travail R3 Code a été ajouté à côté du sien.",
+  "0815e0681eb430f1": "Ce qui a été transféré",
+  "5f2764a9b7b57698": "Ce qui change",
+  "980abfa7173d3423": "R3 Code et T3 Code partagent désormais un même dossier de données : un seul des deux peut tourner à la fois.",
+  "94952656bb855b29": "Si T3 Code met ces données à jour vers une version plus récente, R3 Code attend sa propre mise à jour avant de les ouvrir.",
+  "bc7fd56ffef9c868": "Votre téléphone affiche peut-être encore cet ordinateur deux fois. Supprimez l’entrée marquée « · R3 » et gardez celle de T3 Code.",
+  "9e300c347a246eca": "Ce qui n’a pas bougé",
+  "e23f66169dac6049": "Les connexions aux fournisseurs, comme Codex et Claude, ne font pas partie de ce transfert.",
+  "36d7dd57920daff3": [
+    "Les worktrees restent dans ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    ", et les fils continuent de les utiliser."
+  ],
+  "45b615d57bb80265": [
+    "Votre ancien dossier ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " n’a pas été modifié. Pour revenir en arrière, installez la version précédente de R3 Code, qui fonctionne toujours depuis ce dossier."
+  ],
+  "1dd16971af6694d0": "Empêcher T3 Code de s’ouvrir tout seul",
+  "d701dde9d5cc42f3": "Désactive les entrées de démarrage de T3 Code et arrête son service d’arrière-plan, pour qu’il ne prenne pas les données à R3 Code. T3 Code reste installé, et vous pouvez réactiver ceci dans les réglages.",
+  "a28dff6e4d10f8e1": "Compris",
+  "bc7aa028a801b329": "Impossible de modifier le démarrage de T3 Code.",
+  "29c63ce3d5d19732": "Transféré depuis R3 Code",
+  "579ff811bba48833": "Transféré depuis R3 Code sur {machine}",
+  "d9ee67bd917782fa": "Les anciennes données de R3 Code se trouvent désormais dans le dossier de données de T3 Code.",
+  "5fb5785c0c30a28e": "Le dernier transfert s’est arrêté en cours de route. R3 Code réessaiera à son prochain démarrage.",
+  "7a10b69548384efc": "R3 Code transfère ses anciennes données.",
+  "0333c72de950ef84": "T3 Code s’ouvre tout seul",
+  "1c64cc85154366dc": "Désactivé. R3 Code a désactivé les entrées de démarrage de T3 Code pour garder les données partagées. Activer cette option permet à T3 Code de redémarrer à l’ouverture de session.",
+  "7db71802b25fdc24": "T3 Code démarre à l’ouverture de session et peut prendre les données partagées à R3 Code.",
+  "1f992fb156f8ba4e": "{count, plural, =1 {1 élément non transféré} other {{count} éléments non transférés}}",
+  "a59d1f559fed6303": [
+    "T3 Code peut aussi s’ouvrir à l’ouverture de session depuis vos réglages système (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code ne peut ni le vérifier ni le modifier à cet endroit ; retirez-le si vous ne voulez pas que T3 Code démarre."
+  ]
 }
