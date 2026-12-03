@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { BotWithLiveState } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { BotWithLiveState, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon, PlusIcon } from "lucide-react";
@@ -18,7 +19,13 @@ import {
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
 import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
-import { type BotActivity, withEffectiveBotActivity } from "../bots/botActivity";
+import {
+  type BotActivity,
+  type BotOwnedThread,
+  botThreadOwners,
+  threadOwnerKey,
+  withEffectiveBotActivity,
+} from "../bots/botActivity";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
@@ -48,12 +55,30 @@ export function useSidebarBots(input: {
   const toggleBotMode = useStableCallback(() => setBotModeStored((current) => !current));
   const botMode = supported && botModeStored;
   const treeShown = botMode && !input.searching;
+  const { threads } = input;
+  const owners = treeShown ? botThreadOwners(bots, threads) : null;
+  const mainKeys = new Set(
+    bots.flatMap((bot) =>
+      bot.mainThreadId === null
+        ? []
+        : [threadOwnerKey({ environmentId: bot.environmentId, id: bot.mainThreadId })],
+    ),
+  );
   return {
     supported,
     botMode,
     treeShown,
     toggleBotMode,
-    bots: withEffectiveBotActivity(bots, input.threads),
+    threads,
+    bots: withEffectiveBotActivity(bots, threads),
+    /** Bot mode draws each bot's main chat under its bot, so the list leaves it out. */
+    listThreads: <T extends BotOwnedThread>(listed: readonly T[]): readonly T[] =>
+      treeShown ? listed.filter((thread) => !mainKeys.has(threadOwnerKey(thread))) : listed,
+    /** Bot mode gives a bot's delegated work its own row; the list folds it into its parent. */
+    ownRowKey: (ref: ScopedThreadRef): string | null => {
+      const key = scopedThreadKey(ref);
+      return owners?.has(key) === true ? key : null;
+    },
   };
 }
 

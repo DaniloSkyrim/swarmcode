@@ -357,7 +357,11 @@ describe("BotWorkspaceView Threads tab", () => {
     const shell = (id: string, extra: object = {}) => ({
       id: ThreadId.make(id),
       environmentId: rog,
-      lineage: { parentThreadId: main, relationshipToParent: null, rootThreadId: main },
+      lineage: {
+        parentThreadId: main,
+        relationshipToParent: "subagent" as const,
+        rootThreadId: main,
+      },
       archivedAt: null,
       settledOverride: null,
       updatedAt: "2026-12-01T10:00:00.000Z",
