@@ -50,8 +50,6 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
-import { linkedLaunchOwner } from "../../../bots/BotLinkOwner.ts";
-import { launchingBotId } from "../bots/factory.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
@@ -474,21 +472,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             )?.supportedRuntimeModes,
           });
         }
-        // R3: a bot's thread launches into that bot's threads, as bot_spawn_thread does.
-        const managedByBotId = yield* launchingBotId(caller, projectId);
-        const owner =
-          managedByBotId === undefined
-            ? yield* linkedLaunchOwner({
-                hereId: scope.environmentId,
-                linkOrigin,
-                claim: input.managedByLinkedBot,
-              })
-            : { managedByBotId };
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
           projectId,
-          ...owner,
           title: firstLineTitle(input.title) ?? input.title,
           ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
           ...(input.generateTitle === true ? {} : { titleRenamed: true }),

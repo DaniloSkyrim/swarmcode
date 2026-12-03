@@ -2,7 +2,6 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
-  BotId,
   CommandId,
   MessageId,
   EventId,
@@ -1339,7 +1338,6 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
-      managedByBotId: BotId.make("bot:parent-pr"),
       branch: "feature/parent-pr",
       worktreePath: "/repo-worktree",
       createdBy: "user",
@@ -1401,8 +1399,6 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
     assert.deepEqual(child.thread.pullRequests, []);
     assert.equal(child.thread.branch, parent.thread.branch);
     assert.equal(child.thread.worktreePath, parent.thread.worktreePath);
-    assert.equal(parent.thread.managedByBotId, BotId.make("bot:parent-pr"));
-    assert.equal(child.thread.managedByBotId, parent.thread.managedByBotId);
     assert.equal(child.thread.lineage.parentThreadId, parentThreadId);
 
     const childPullRequest = {
@@ -1425,6 +1421,61 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
     const parentAfterChildLink = yield* projections.getThreadProjection(parentThreadId);
     assert.deepEqual(parentAfterChildLink.thread.linkedPullRequest, parentPullRequest);
     assert.deepEqual(parentAfterChildLink.thread.pullRequests, parent.thread.pullRequests);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("starts a delegated child in the named project's folder, not the parent's checkout", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parentThreadId = ThreadId.make("thread:cross-project-parent");
+    const otherProjectId = ProjectId.make("project:cross-project-other");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-cross-project-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:cross-project-parent"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "feature/parent",
+      worktreePath: "/parent-worktree",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-cross-project-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:cross-project-parent"),
+      text: "Delegate work in the other project",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-cross-project"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Fix the build there",
+      projectId: otherProjectId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+    const child = yield* projections.getThreadProjection(task.childThreadId!);
+    assert.equal(child.thread.projectId, otherProjectId);
+    assert.isNull(child.thread.branch);
+    assert.isNull(child.thread.worktreePath);
+    assert.equal(child.thread.lineage.parentThreadId, parentThreadId);
   }).pipe(Effect.provide(layerTest)),
 );
 

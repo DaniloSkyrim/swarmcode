@@ -2364,12 +2364,6 @@ function shellFromState(input: {
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
     ...(input.state.thread.handoff === undefined ? {} : { handoff: input.state.thread.handoff }),
-    ...(input.state.thread.managedByBotId === undefined
-      ? {}
-      : { managedByBotId: input.state.thread.managedByBotId }),
-    ...(input.state.thread.managedByLinkedBot === undefined
-      ? {}
-      : { managedByLinkedBot: input.state.thread.managedByLinkedBot }),
     latestRunId: input.state.latestRunId,
     latestRunRequestedAt: input.state.latestRunRequestedAt,
     latestRunStartedAt: input.state.latestRunStartedAt,

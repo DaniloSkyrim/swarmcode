@@ -31,12 +31,7 @@ export const makeBotTurnContext = Effect.gen(function* () {
     const memory = Option.getOrUndefined(botServices.memory);
     const connectedApps = Option.getOrUndefined(botServices.connectedApps);
     if (bots === undefined || memory === undefined || connectedApps === undefined) return [];
-    const bot =
-      thread.managedByBotId !== undefined
-        ? yield* bots.get({ id: thread.managedByBotId }).pipe(Effect.orElseSucceed(() => null))
-        : ((yield* bots.list().pipe(Effect.orElseSucceed(() => [] as const))).find(
-            (candidate) => candidate.mainThreadId === thread.id && candidate.archivedAt === null,
-          ) ?? null);
+    const bot = yield* bots.threadOwner(thread.id).pipe(Effect.orElseSucceed(() => null));
     if (bot === null || bot.archivedAt !== null) return [];
     const memoryContext = yield* memory.buildBotPromptContext(bot).pipe(
       Effect.catch((error) =>

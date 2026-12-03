@@ -1,7 +1,5 @@
 import type { BotId, BotWithLiveState, EnvironmentId } from "@t3tools/contracts";
-import { isListedThreadLineage } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -14,7 +12,13 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { resolveSidebarRowStatus } from "../Sidebar.logic";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
-import { type BotOwnedThread, type BotOwner, isThreadOwnedByBot } from "../bots/botActivity";
+import {
+  type BotActivity,
+  type BotOwnedThread,
+  type BotOwner,
+  botThreadOwners,
+  threadOwnerKey,
+} from "../bots/botActivity";
 import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
 import { Badge } from "../ui/badge";
 import { useSidebar } from "../ui/sidebar";
@@ -25,73 +29,12 @@ const CollapsedGroupIdsSchema = Schema.Array(Schema.String);
 const GROUP_PREVIEW_COUNT = 6;
 const OTHER_GROUP_ID = "other";
 
-type SidebarBotOwnershipBot = BotOwner;
 type SidebarBotTreeBot = BotOwner & Pick<BotWithLiveState, "archivedAt">;
 
 type SidebarBotTreeThread = BotOwnedThread &
   Pick<EnvironmentThreadShell, "archivedAt" | "latestUserMessageAt" | "latestRun" | "updatedAt">;
 
 const botKey = (environmentId: EnvironmentId, botId: BotId) => `${environmentId}\u0000${botId}`;
-
-/** The bot among `bots` that owns `thread`, from any connected server. */
-export function sidebarThreadOwningBot<B extends SidebarBotOwnershipBot>(
-  thread: BotOwnedThread,
-  bots: readonly B[],
-): B | null {
-  return bots.find((bot) => isThreadOwnedByBot(thread, bot)) ?? null;
-}
-
-function isBotMainThread(thread: BotOwnedThread, bots: readonly SidebarBotOwnershipBot[]) {
-  return bots.some(
-    (bot) => bot.mainThreadId === thread.id && bot.environmentId === thread.environmentId,
-  );
-}
-
-/** The regular list leaves out threads a bot shown here owns; the bot rows stand for them. */
-export function filterOutBotOwnedSidebarThreads<T extends BotOwnedThread>(
-  threads: readonly T[],
-  bots: readonly SidebarBotOwnershipBot[],
-): T[] {
-  return threads.filter((thread) => sidebarThreadOwningBot(thread, bots) === null);
-}
-
-/** Bot mode lists every thread but the bots' main chats, which the bot rows stand for. */
-export function filterOutBotMainThreads<T extends BotOwnedThread>(
-  threads: readonly T[],
-  bots: readonly SidebarBotOwnershipBot[],
-): T[] {
-  return threads.filter((thread) => !isBotMainThread(thread, bots));
-}
-
-/**
- * The list shows subagents and delegated tasks under their parent's row, but a bot's main
- * chat has no row in bot mode: the bot row stands for it. Its children list as the bot's own.
- */
-export function botMainChatChildKeys(
-  threads: readonly Pick<
-    EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "delegatedFrom"
-  >[],
-  bots: readonly SidebarBotOwnershipBot[],
-): ReadonlySet<string> {
-  const keys = new Set<string>();
-  for (const thread of threads) {
-    const parent = !isListedThreadLineage(thread.lineage)
-      ? { environmentId: thread.environmentId, id: thread.lineage.parentThreadId }
-      : { environmentId: thread.delegatedFrom?.environmentId, id: thread.delegatedFrom?.threadId };
-    if (
-      bots.some(
-        (bot) =>
-          bot.mainThreadId !== null &&
-          bot.mainThreadId === parent.id &&
-          bot.environmentId === parent.environmentId,
-      )
-    ) {
-      keys.add(threadKeyOf(thread));
-    }
-  }
-  return keys;
-}
 
 export function useOpenBotWorkspace() {
   const router = useRouter();
@@ -118,11 +61,12 @@ export function groupSidebarBotThreads<B extends SidebarBotTreeBot, T extends Si
   bots: readonly B[],
   threads: readonly T[],
 ): ReadonlyArray<{ readonly bot: B; readonly threads: readonly T[] }> {
+  const owners = botThreadOwners(bots, threads);
   const threadsByBot = new Map<string, T[]>();
   for (const thread of threads) {
-    if (thread.archivedAt !== null || isBotMainThread(thread, bots)) continue;
-    const owner = sidebarThreadOwningBot(thread, bots);
-    if (owner === null) continue;
+    if (thread.archivedAt !== null) continue;
+    const owner = owners.get(threadOwnerKey(thread));
+    if (owner === undefined) continue;
     const key = botKey(owner.environmentId, owner.id);
     const botThreads = threadsByBot.get(key);
     if (botThreads === undefined) threadsByBot.set(key, [thread]);
@@ -140,11 +84,12 @@ export function groupSidebarBotThreads<B extends SidebarBotTreeBot, T extends Si
 
 /** Bot mode's last group: non-archived threads that no bot owns, newest first. */
 export function sidebarBotModeOtherThreads<T extends SidebarBotTreeThread>(
-  bots: readonly SidebarBotOwnershipBot[],
+  bots: readonly BotOwner[],
   threads: readonly T[],
 ): T[] {
-  return filterOutBotOwnedSidebarThreads(threads, bots)
-    .filter((thread) => thread.archivedAt === null)
+  const owners = botThreadOwners(bots, threads);
+  return threads
+    .filter((thread) => thread.archivedAt === null && !owners.has(threadOwnerKey(thread)))
     .toSorted((left, right) => botTreeThreadActivityMs(right) - botTreeThreadActivityMs(left));
 }
 
@@ -180,18 +125,16 @@ export function previewSidebarBotGroup<T>(input: {
   };
 }
 
-function threadKeyOf(thread: Pick<EnvironmentThreadShell, "environmentId" | "id">): string {
-  return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-}
-
 /** The group's sidebar tree row; its thread rows name it as their parent. */
 function botGroupRowId(groupId: string) {
   return `bot-group:${groupId}`;
 }
 
+type SidebarActivityBot = BotWithLiveState & BotActivity;
+
 interface SidebarBotTreeGroup {
   readonly id: string;
-  readonly bot: BotWithLiveState | null;
+  readonly bot: SidebarActivityBot | null;
   readonly collapsed: boolean;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly hiddenThreads: readonly EnvironmentThreadShell[];
@@ -216,11 +159,11 @@ export function useSidebarBotTree(input: {
   const [showAllGroupIds, setShowAllGroupIds] = useState<ReadonlySet<string>>(() => new Set());
   if (!sidebarBots.treeShown) return null;
 
-  const isOpen = (thread: EnvironmentThreadShell) => threadKeyOf(thread) === routeRowThreadKey;
+  const isOpen = (thread: EnvironmentThreadShell) => threadOwnerKey(thread) === routeRowThreadKey;
   const isLive = (thread: EnvironmentThreadShell) => resolveSidebarRowStatus(thread) !== "ready";
   const group = (
     id: string,
-    bot: BotWithLiveState | null,
+    bot: SidebarActivityBot | null,
     threads: readonly EnvironmentThreadShell[],
   ): SidebarBotTreeGroup => {
     const collapsed = collapsedGroupIds.includes(id);
@@ -252,11 +195,11 @@ export function useSidebarBotTree(input: {
     allCollapsed: groups.length > 0 && groups.every((entry) => entry.collapsed),
     /** Keyboard order: the tree's rows take the active section's place. */
     rowKeys: (orderedThreadKeys: readonly string[], pinnedCount: number) => {
-      const activeKeys = new Set(activeThreads.map(threadKeyOf));
+      const activeKeys = new Set(activeThreads.map(threadOwnerKey));
       const rest = orderedThreadKeys.slice(pinnedCount).filter((key) => !activeKeys.has(key));
       return [
         ...orderedThreadKeys.slice(0, pinnedCount),
-        ...groups.flatMap((entry) => entry.threads.map(threadKeyOf)),
+        ...groups.flatMap((entry) => entry.threads.map(threadOwnerKey)),
         ...rest,
       ];
     },

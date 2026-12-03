@@ -301,8 +301,8 @@ const usersOwnThread = Effect.gen(function* () {
   return threadId;
 });
 
-/** A user's thread here that `bot` manages, or, without `bot`, an unmanaged one. */
-const userThread = (id: string, managedByBotId?: BotId) =>
+/** A user's thread here. */
+const userThread = (id: string) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make(id);
@@ -317,7 +317,6 @@ const userThread = (id: string, managedByBotId?: BotId) =>
       interactionMode: "default",
       branch: null,
       worktreePath: null,
-      ...(managedByBotId === undefined ? {} : { managedByBotId }),
       createdBy: "user",
       creationSource: "web",
     });
@@ -476,10 +475,10 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         },
         linkMain,
       );
-      const ownBot = botRecord("own-bot", { kind: "user", createdAt });
-      const managed = yield* userThread("thread:link-bot-task", linkBot.id);
+      const ownMain = ThreadId.make("thread:own-bot-main");
+      const ownBot = botRecord("own-bot", { kind: "user", createdAt }, ownMain);
       yield* userThread(linkMain);
-      const others = yield* userThread("thread:own-bot-task", ownBot.id);
+      const others = yield* userThread(ownMain);
       const layerBots = Layer.mock(BotStore.BotStore)({
         getBot: (id) => Effect.succeed([linkBot, ownBot].find((bot) => bot.id === id) ?? null),
         listBots: () => Effect.succeed([linkBot, ownBot]),
@@ -489,15 +488,14 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           Effect.provide(layerBots),
         );
 
-      // The link messages and steers its bot's threads, its main thread included.
-      assert.equal((yield* rename(laptop, managed)).isError, false);
+      // The link messages and steers its bot's main chat.
       assert.equal((yield* rename(laptop, linkMain)).isError, false);
       // Not a bot the user made here, nor another link's bot.
       const refused = yield* rename(laptop, others);
       assert.equal(failureCode(refused), "capability_denied");
       const text = refused.content[0];
       assert.include(text?.type === "text" ? text.text : "", "Change access");
-      assert.equal(failureCode(yield* rename(desk, managed)), "capability_denied");
+      assert.equal(failureCode(yield* rename(desk, linkMain)), "capability_denied");
     }),
   );
 

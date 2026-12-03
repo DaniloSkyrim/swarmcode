@@ -68,83 +68,12 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
   }
   yield* sql`CREATE INDEX IF NOT EXISTS bot_factory_creations_thread ON bot_factory_creations (thread_id)`;
   yield* sql`
-      CREATE TABLE IF NOT EXISTS bot_inbox_items (
-        id TEXT PRIMARY KEY,
-        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-        kind TEXT NOT NULL,
-        status TEXT NOT NULL,
-        thread_id TEXT NOT NULL,
-        runtime_request_id TEXT,
-        run_id TEXT,
-        handoff_id TEXT,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        resolved_at TEXT
-      )
-    `;
-  yield* sql`
-      CREATE INDEX IF NOT EXISTS bot_inbox_items_bot_status_created
-      ON bot_inbox_items (bot_id, status, created_at)
-    `;
-  yield* sql`
-      CREATE INDEX IF NOT EXISTS bot_inbox_items_thread_runtime_request
-      ON bot_inbox_items (thread_id, runtime_request_id)
-    `;
-  yield* sql`
-      CREATE UNIQUE INDEX IF NOT EXISTS bot_inbox_items_runtime_request_active
-      ON bot_inbox_items (bot_id, thread_id, runtime_request_id)
-      WHERE runtime_request_id IS NOT NULL
-    `;
-  yield* sql`
-      CREATE INDEX IF NOT EXISTS bot_inbox_items_pending_summary
-      ON bot_inbox_items (bot_id, kind, thread_id)
-      WHERE status = 'pending'
-    `;
-  yield* sql`
-      CREATE INDEX IF NOT EXISTS bot_inbox_items_terminal_runs
-      ON bot_inbox_items (bot_id, created_at DESC, updated_at DESC, id ASC, kind, status)
-      WHERE kind IN ('run_completed', 'run_failed')
-    `;
-  yield* sql`
-      CREATE TABLE IF NOT EXISTS bot_handoffs (
-        id TEXT PRIMARY KEY,
-        from_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-        to_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-        source_thread_id TEXT NOT NULL,
-        target_thread_id TEXT,
-        status TEXT NOT NULL,
-        depth INTEGER NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        completed_at TEXT
-      )
-    `;
-  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_from_bot ON bot_handoffs (from_bot_id)`;
-  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_to_bot ON bot_handoffs (to_bot_id)`;
-  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_target_thread ON bot_handoffs (target_thread_id)`;
-  yield* sql`CREATE INDEX IF NOT EXISTS bot_handoffs_status ON bot_handoffs (status)`;
-  yield* sql`
-      CREATE INDEX IF NOT EXISTS bot_handoffs_working_target
-      ON bot_handoffs (to_bot_id, target_thread_id)
-      WHERE status = 'working'
-    `;
-  yield* sql`
       CREATE TABLE IF NOT EXISTS bot_router_cursor (
         key TEXT PRIMARY KEY,
         last_sequence INTEGER NOT NULL,
         updated_at TEXT NOT NULL
       )
     `;
-  yield* sql`
-      CREATE TABLE IF NOT EXISTS bot_schedule_links (
-        scheduled_task_id TEXT PRIMARY KEY,
-        bot_id TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )
-    `;
-  yield* sql`CREATE INDEX IF NOT EXISTS bot_schedule_links_bot_id ON bot_schedule_links (bot_id)`;
   yield* sql`
       CREATE TABLE IF NOT EXISTS bot_settings (
         key TEXT PRIMARY KEY,
@@ -179,10 +108,7 @@ const botsDatabaseEmpty = Effect.fn("BotDatabase.empty")(function* (sql: SqlClie
   const rows = yield* sql<{ readonly count: number | bigint }>`
       SELECT (
         (SELECT COUNT(*) FROM bots) +
-        (SELECT COUNT(*) FROM bot_inbox_items) +
-        (SELECT COUNT(*) FROM bot_handoffs) +
-        (SELECT COUNT(*) FROM bot_router_cursor) +
-        (SELECT COUNT(*) FROM bot_schedule_links)
+        (SELECT COUNT(*) FROM bot_router_cursor)
       ) AS count
     `;
   return Number(rows[0]?.count ?? 0) === 0;
@@ -221,24 +147,6 @@ const copyLegacyRows = Effect.fn("BotDatabase.copyLegacyRows")(function* (
                 FROM legacy_bots_state.bots
               `;
             yield* sql`
-                INSERT OR IGNORE INTO bot_inbox_items (
-                  id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
-                  payload_json, created_at, updated_at, resolved_at
-                )
-                SELECT id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
-                       payload_json, created_at, updated_at, resolved_at
-                FROM legacy_bots_state.bot_inbox_items
-              `;
-            yield* sql`
-                INSERT OR IGNORE INTO bot_handoffs (
-                  id, from_bot_id, to_bot_id, source_thread_id, target_thread_id, status, depth,
-                  payload_json, created_at, updated_at, completed_at
-                )
-                SELECT id, from_bot_id, to_bot_id, source_thread_id, target_thread_id, status, depth,
-                       payload_json, created_at, updated_at, completed_at
-                FROM legacy_bots_state.bot_handoffs
-              `;
-            yield* sql`
                 INSERT OR IGNORE INTO bot_router_cursor (key, last_sequence, updated_at)
                 SELECT key, last_sequence, updated_at FROM legacy_bots_state.bot_router_cursor
               `;
@@ -248,6 +156,14 @@ const copyLegacyRows = Effect.fn("BotDatabase.copyLegacyRows")(function* (
               `;
             if (scheduledTaskColumns.some((column) => column.name === "managed_by_bot_id")) {
               const copiedAt = DateTime.formatIso(yield* DateTime.now);
+              // Read once by the bot service, which moves these routines into the bots' main chats.
+              yield* sql`
+                  CREATE TABLE IF NOT EXISTS bot_schedule_links (
+                    scheduled_task_id TEXT PRIMARY KEY,
+                    bot_id TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                  )
+                `;
               yield* sql`
                   INSERT OR IGNORE INTO bot_schedule_links (scheduled_task_id, bot_id, updated_at)
                   SELECT task_id, managed_by_bot_id, ${copiedAt}
@@ -265,8 +181,9 @@ const copyLegacyRows = Effect.fn("BotDatabase.copyLegacyRows")(function* (
 /** Legacy bot tables and their primary key; early R3 builds kept them in statev2.sqlite. */
 const LEGACY_TABLES = [
   ["bots", "id"],
-  ["bot_inbox_items", "id"],
-  ["bot_handoffs", "id"],
+  // The inbox and handoffs are retired, so their rows are not kept anywhere.
+  ["bot_inbox_items", undefined],
+  ["bot_handoffs", undefined],
   ["bot_router_cursor", undefined],
 ] as const;
 
@@ -316,13 +233,19 @@ const dropLegacyTables = Effect.fn("BotDatabase.dropLegacyTables")(function* (
           if (Number(missing[0]?.count ?? 0) === 0) drop.push(table);
           else kept.push(table);
         }
-        const unlinked = linked
-          ? yield* sql<{ readonly count: number | bigint }>`
+        // Once the bot service moved the links into main chats, the column holds nothing to keep.
+        const linksHere =
+          (yield* sql`
+            SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = 'bot_schedule_links'
+          `).length > 0;
+        const unlinked =
+          linked && linksHere
+            ? yield* sql<{ readonly count: number | bigint }>`
               SELECT COUNT(*) AS count FROM legacy_bots_state.scheduled_tasks
               WHERE managed_by_bot_id IS NOT NULL
                 AND task_id NOT IN (SELECT scheduled_task_id FROM main.bot_schedule_links)
             `
-          : [];
+            : [];
         const dropColumn = linked && Number(unlinked[0]?.count ?? 0) === 0;
         if (linked && !dropColumn) kept.push("scheduled_tasks.managed_by_bot_id");
         if (drop.length > 0 || dropColumn)

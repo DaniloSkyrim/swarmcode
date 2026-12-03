@@ -7,7 +7,6 @@ import {
   ThreadId,
   RunId,
   OrchestrationV2DelegatedFrom,
-  OrchestrationV2LinkedBot,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -169,13 +168,10 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
-    delegatedFrom: Schema.optional(
-      OrchestrationV2DelegatedFrom.annotate({ description: "Linked environments only." }),
-    ),
+    /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
+    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
-    /** R3: set by a linked environment for the bot this thread works for; ignored otherwise. */
-    managedByLinkedBot: Schema.optional(OrchestrationV2LinkedBot),
   }),
   success: Schema.Struct({
     threadId: ThreadId,

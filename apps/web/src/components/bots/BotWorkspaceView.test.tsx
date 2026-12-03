@@ -1,6 +1,5 @@
 import {
   BotId,
-  BotInboxItemId,
   BotPlaybookId,
   EnvironmentId,
   MessageId,
@@ -8,7 +7,6 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
-  type BotInboxItem,
   type BotPlaybook,
   type BotSummary,
   type ScheduledTask,
@@ -18,24 +16,13 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { Dialog } from "../ui/dialog";
-import {
-  BotHandoffDialogContent,
-  botHandoffInitialTargetId,
-  botHandoffTargetBots,
-  filterBotHandoffTargets,
-} from "./BotHandoffDialog";
-import { BotInboxStrip } from "./BotInboxStrip";
 import { BotWorkspaceView } from "./BotWorkspaceView";
 import {
+  botDelegatedThreads,
   botSchedulesForBot,
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
-  listedBotActivityItems,
-  linkedBotThreads,
-  listedBotManagedThreadIds,
-  respondToBotInboxItem,
   runBotPlaybookNow,
 } from "./BotWorkspaceView.logic";
 
@@ -79,17 +66,13 @@ const workspaceViewFixture = vi.hoisted(() => {
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     archivedAt: null,
-    activity: "idle",
-    pendingApprovalsCount: 0,
-    pendingQuestionsCount: 0,
-    activeThreadsCount: 0,
-    unreadCount: 0,
     identityDrift: false,
   };
   const threadShell = {
     id: "thread:a",
     environmentId: "environment:a",
     archivedAt: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread:a" },
     title: "Ada main thread",
     projectId: "project:a",
     runtime: { status: "idle" },
@@ -102,7 +85,6 @@ const workspaceViewFixture = vi.hoisted(() => {
   };
   return {
     bot,
-    inboxItems: [] as unknown[],
     navigate: vi.fn(),
     threadShell,
     queriedKinds: [] as string[],
@@ -185,21 +167,15 @@ vi.mock("~/state/query", async (importOriginal) => ({
       workspaceViewFixture.queriedKinds.push(query.kind);
     }
     const data =
-      query?.kind === "inbox"
-        ? { items: workspaceViewFixture.inboxItems }
-        : query?.kind === "memory"
-          ? { files: [], identityDrift: false }
-          : query?.kind === "playbooks"
-            ? { playbooks: [] }
-            : query?.kind === "handoffs"
-              ? { handoffs: [] }
-              : query?.kind === "managed-threads"
-                ? { threadIds: ["thread:a"] }
-                : query?.kind === "connected-apps"
-                  ? { apps: [] }
-                  : query?.kind === "scheduled-tasks"
-                    ? { tasks: [] }
-                    : undefined;
+      query?.kind === "memory"
+        ? { files: [], identityDrift: false }
+        : query?.kind === "playbooks"
+          ? { playbooks: [] }
+          : query?.kind === "connected-apps"
+            ? { apps: [] }
+            : query?.kind === "scheduled-tasks"
+              ? { tasks: [] }
+              : undefined;
     return { data, error: null, isPending: false, refresh: vi.fn() };
   },
 }));
@@ -207,9 +183,6 @@ vi.mock("~/state/bots", () => {
   const command = () => vi.fn(async () => ({ _tag: "Success", value: {} }));
   return {
     botConnectedAppsCatalogAtom: () => ({ kind: "connected-apps" }),
-    botHandoffsAtom: () => ({ kind: "handoffs" }),
-    botInboxAtom: () => ({ kind: "inbox" }),
-    botManagedThreadsAtom: () => ({ kind: "managed-threads" }),
     botMemoryAtom: () => ({ kind: "memory" }),
     botPlaybooksAtom: () => ({ kind: "playbooks" }),
     botsDefaultModelSelectionAtom: () => "bots-default-model",
@@ -219,13 +192,9 @@ vi.mock("~/state/bots", () => {
     botsListAtom: "bots-list",
     botsListStatusAtom: "bots-list-status",
     useBotsSupported: () => true,
-    useCreateBotHandoff: command,
     useCreateBrowserProfileForBot: () => vi.fn(async () => null),
     useDeleteBotScheduledTask: command,
-    useDismissBotInbox: command,
     useEnsureBotMainThread: command,
-    useLaunchBotThread: command,
-    useRespondToBotInbox: command,
     useRunBotScheduledTaskNow: command,
     useSaveBotPlaybook: command,
     useStartBotWorkflow: command,
@@ -264,25 +233,10 @@ const bot: BotSummary = {
   createdAt: at,
   updatedAt: at,
   archivedAt: null,
-  activity: "idle",
-  pendingApprovalsCount: 0,
-  pendingQuestionsCount: 0,
-  activeThreadsCount: 0,
-  unreadCount: 0,
   identityDrift: false,
 };
 
-const targetBot: BotSummary = {
-  ...bot,
-  id: BotId.make("bot:b"),
-  name: "Grace",
-  handle: "grace",
-  title: "QA lead",
-  avatar: { kind: "monogram", value: "GR", color: "green" },
-  activity: "working",
-};
-
-function schedule(id: string, managedByBotId: BotId | undefined): ScheduledTask {
+function schedule(id: string, boundTo: ThreadId | null): ScheduledTask {
   return {
     id: ScheduledTaskId.make(id),
     title: id,
@@ -290,8 +244,7 @@ function schedule(id: string, managedByBotId: BotId | undefined): ScheduledTask 
     enabled: true,
     schedule: { type: "interval", everyMs: 3_600_000 },
     projectId,
-    threadId: null,
-    ...(managedByBotId === undefined ? {} : { managedByBotId }),
+    threadId: boundTo,
     workspaceStrategy: { type: "root" },
     modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "sonnet" },
     runtimeMode: "full-access",
@@ -307,25 +260,6 @@ function schedule(id: string, managedByBotId: BotId | undefined): ScheduledTask 
     runCount: 0,
   };
 }
-
-const inboxItem: BotInboxItem = {
-  id: BotInboxItemId.make("inbox:a"),
-  botId: bot.id,
-  kind: "user_question",
-  status: "pending",
-  threadId,
-  projectId,
-  runtimeRequestId: null,
-  runId: null,
-  turnItemId: null,
-  handoffId: null,
-  title: "Need input",
-  summary: null,
-  payloadJson: null,
-  createdAt: at,
-  updatedAt: at,
-  resolvedAt: null,
-};
 
 const playbook: BotPlaybook = {
   id: BotPlaybookId.make("playbook:a"),
@@ -349,30 +283,11 @@ describe("BotWorkspaceView chrome", () => {
     expect(html).toContain("chat-view");
     expect(html.match(/<button/g)).toHaveLength(2);
     expect(html).not.toContain("manage-panel");
-    expect(html).not.toContain("Handoff to another bot");
+    expect(html).not.toContain("Hand off to another bot");
     expect(html).not.toContain("Edit bot details");
     expect(html).not.toContain("Recent updates");
-    expect(workspaceViewFixture.queriedKinds).toEqual(["inbox"]);
-  });
-
-  it("leaves the main thread's requests to its composer and lists the other threads' requests", () => {
-    workspaceViewFixture.inboxItems = [
-      { ...inboxItem, kind: "permission_approval", title: "Approve on the main thread" },
-      {
-        ...inboxItem,
-        id: BotInboxItemId.make("inbox:b"),
-        kind: "permission_approval",
-        threadId: ThreadId.make("thread:b"),
-        title: "Approve on a task thread",
-      },
-    ];
-    try {
-      const html = renderToStaticMarkup(<BotWorkspaceView botId={BotId.make("bot:a")} />);
-      expect(html).toContain("Approve on a task thread");
-      expect(html).not.toContain("Approve on the main thread");
-    } finally {
-      workspaceViewFixture.inboxItems = [];
-    }
+    // The closed Manage sheet reads nothing.
+    expect(workspaceViewFixture.queriedKinds).toEqual([]);
   });
 
   it("shows the bot idle after its runs finish and working while its main thread runs", () => {
@@ -391,209 +306,41 @@ describe("BotWorkspaceView chrome", () => {
   });
 });
 
-describe("BotInboxStrip", () => {
-  it("renders nothing for informational updates without an action item", () => {
-    const updateItem: BotInboxItem = {
-      ...inboxItem,
-      id: BotInboxItemId.make("inbox:update"),
-      kind: "run_completed",
-      title: "Repository audit completed",
-    };
-
-    expect(
-      renderToStaticMarkup(<BotInboxStrip items={[updateItem]} onOpenThread={vi.fn()} />),
-    ).toBe("");
-  });
-
-  it("renders only pending approvals and questions as action-required cards", () => {
-    const approvalItem: BotInboxItem = {
-      ...inboxItem,
-      id: BotInboxItemId.make("inbox:approval"),
-      kind: "permission_approval",
-      title: "Approve the shell command",
-    };
-    const updateItem: BotInboxItem = {
-      ...inboxItem,
-      id: BotInboxItemId.make("inbox:update"),
-      kind: "pr_update",
-      title: "Pull request updated",
-    };
-    const resolvedQuestion: BotInboxItem = {
-      ...inboxItem,
-      id: BotInboxItemId.make("inbox:resolved"),
-      status: "resolved",
-      title: "Resolved question",
-    };
-
-    const html = renderToStaticMarkup(
-      <BotInboxStrip items={[approvalItem, updateItem, resolvedQuestion]} onOpenThread={vi.fn()} />,
-    );
-
-    expect(html).toContain("Action required");
-    expect(html).toContain("Approve the shell command");
-    expect(html).not.toContain("Recent updates");
-    expect(html).not.toContain("Pull request updated");
-    expect(html).not.toContain("Resolved question");
-  });
-
-  it("points each approval and question at its thread", () => {
-    const approvalItem: BotInboxItem = {
-      ...inboxItem,
-      id: BotInboxItemId.make("inbox:approval"),
-      kind: "permission_approval",
-      title: "Approve the shell command",
-      payloadJson: JSON.stringify({
-        options: [
-          { decision: "accept", label: "Approve" },
-          { decision: "decline", label: "Decline" },
-        ],
-      }),
-    };
-    const questionItem: BotInboxItem = {
-      ...inboxItem,
-      payloadJson: JSON.stringify({
-        questions: [{ id: "q", header: "Scope", question: "Which branch?", options: [] }],
-      }),
-    };
-
-    const html = renderToStaticMarkup(
-      <BotInboxStrip
-        items={[questionItem, approvalItem]}
-        onOpenThread={vi.fn()}
-        threadContextByThreadId={() => ({ title: "Release checks", projectTitle: "t3code" })}
-      />,
-    );
-
-    expect(html.match(/<button/g)).toHaveLength(2);
-    expect(html.match(/Open thread/g)).toHaveLength(2);
-    expect(html).toContain("Release checks");
-    expect(html).not.toContain(">Approve<");
-    expect(html).not.toContain(">Decline<");
-    expect(html).not.toContain("<textarea");
-    expect(html).not.toContain("Submit answer");
-    expect(html.indexOf("Approve the shell command")).toBeLessThan(html.indexOf("Need input"));
-  });
-});
-
-describe("BotHandoffDialog", () => {
-  it("offers only other active bots and searches their identity fields", () => {
-    const archivedTarget: BotSummary = {
-      ...targetBot,
-      id: BotId.make("bot:archived"),
-      archivedAt: at,
-    };
-
-    const targets = botHandoffTargetBots([bot, targetBot, archivedTarget], bot.id);
-
-    expect(targets).toEqual([targetBot]);
-    expect(filterBotHandoffTargets(targets, "qa")).toEqual([targetBot]);
-    expect(filterBotHandoffTargets(targets, "grace")).toEqual([targetBot]);
-    expect(filterBotHandoffTargets(targets, "missing")).toEqual([]);
-  });
-
-  it("renders the target picker, status, prompt, and inbox handoff helper", () => {
-    const html = renderToStaticMarkup(
-      <Dialog open>
-        <BotHandoffDialogContent
-          onClose={vi.fn()}
-          onSubmit={vi.fn(async () => {})}
-          sourceBot={bot}
-          sourceThreadId={threadId}
-          targetBots={[targetBot]}
-        />
-      </Dialog>,
-    );
-
-    expect(html).toContain("Hand off to another bot");
-    expect(html).toContain("It reports back to Ada when it");
-    expect(html).toContain("Search bots");
-    expect(html).toContain("Grace");
-    expect(html).toContain("@grace");
-    expect(html).toContain("QA lead");
-    expect(html).toContain("Working");
-    expect(html).toContain("@grace gets this task.");
-    expect(html).toContain("Hand off");
-    // The selected bot is the listbox's only tab stop, so arrow keys move within it.
-    expect(html).toMatch(/role="option"[^>]*tabindex="0"|tabindex="0"[^>]*role="option"/);
-  });
-
-  it("uses a valid pre-selected target and falls back when it is unavailable", () => {
-    expect(botHandoffInitialTargetId([targetBot], targetBot.id)).toBe(targetBot.id);
-    expect(botHandoffInitialTargetId([targetBot], BotId.make("bot:missing"))).toBe(targetBot.id);
-    expect(botHandoffInitialTargetId([], targetBot.id)).toBeNull();
-  });
-
-  it("marks the pre-selected target bot as selected", () => {
-    const sentinelBot: BotSummary = {
-      ...targetBot,
-      id: BotId.make("bot:sentinel"),
-      name: "Sentinel",
-      handle: "sentinel",
-    };
-    const html = renderToStaticMarkup(
-      <Dialog open>
-        <BotHandoffDialogContent
-          initialTargetBotId={sentinelBot.id}
-          onClose={vi.fn()}
-          onSubmit={vi.fn(async () => {})}
-          sourceBot={bot}
-          sourceThreadId={threadId}
-          targetBots={[targetBot, sentinelBot]}
-        />
-      </Dialog>,
-    );
-
-    expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
-    expect(html.indexOf('aria-selected="true"')).toBeLessThan(html.indexOf("@sentinel"));
-    expect(html.indexOf('aria-selected="true"')).toBeGreaterThan(html.indexOf("@grace"));
-  });
-
-  it("explains when the main thread is not ready for a handoff", () => {
-    const html = renderToStaticMarkup(
-      <Dialog open>
-        <BotHandoffDialogContent
-          onClose={vi.fn()}
-          onSubmit={vi.fn(async () => {})}
-          sourceBot={bot}
-          sourceThreadId={null}
-          targetBots={[targetBot]}
-        />
-      </Dialog>,
-    );
-
-    expect(html).toContain("still opening");
-  });
-});
-
 describe("BotWorkspaceView live schedule logic", () => {
-  it("filters the live scheduled-task list to tasks managed by this bot", () => {
-    const own = schedule("schedule:own", bot.id);
-    const other = schedule("schedule:other", BotId.make("bot:other"));
-    const unmanaged = schedule("schedule:unmanaged", undefined);
+  it("lists the scheduled tasks that post into the bot's main chat as its routines", () => {
+    const own = schedule("schedule:own", threadId);
+    const other = schedule("schedule:other", ThreadId.make("thread:other"));
+    const unbound = schedule("schedule:unbound", null);
 
-    expect(botSchedulesForBot([own, other, unmanaged], bot.id)).toEqual([own]);
+    expect(botSchedulesForBot([own, other, unbound], threadId)).toEqual([own]);
+    expect(botSchedulesForBot([own, other, unbound], null)).toEqual([]);
   });
 
-  it("builds a scheduled-task upsert owned by the bot", () => {
+  it("binds a new routine to the main chat, in a fresh session and the chat's own mode", () => {
     expect(
       botScheduleUpsertInput({
-        bot,
+        mainThread: {
+          id: threadId,
+          projectId,
+          runtimeMode: "auto-accept-edits",
+          interactionMode: "default",
+        },
         title: "Morning triage",
         prompt: "Triage the repository.",
-        projectId,
         schedule: { type: "webhook", signature: null },
         modelSelection: bot.preferredModelSelection!,
       }),
-    ).toMatchObject({
+    ).toEqual({
       title: "Morning triage",
       prompt: "Triage the repository.",
       enabled: true,
       schedule: { type: "webhook", signature: null },
       projectId,
-      managedByBotId: bot.id,
+      threadId,
+      threadMode: "fresh_session",
       workspaceStrategy: { type: "root" },
       modelSelection: bot.preferredModelSelection,
-      runtimeMode: "full-access",
+      runtimeMode: "auto-accept-edits",
       interactionMode: "default",
       createdBy: "user",
       creationSource: "web",
@@ -602,68 +349,38 @@ describe("BotWorkspaceView live schedule logic", () => {
 });
 
 describe("BotWorkspaceView Threads tab", () => {
-  it("leaves out the main thread and threads upstream settled, including auto-settled ones", () => {
-    const main = ThreadId.make("thread:main");
-    const live = ThreadId.make("thread:live");
-    const autoSettled = ThreadId.make("thread:auto-settled");
-    const unsettled = ThreadId.make("thread:unsettled");
-    const unloaded = ThreadId.make("thread:unloaded");
-
-    expect(
-      listedBotManagedThreadIds([main, live, autoSettled, unsettled, unloaded], main, [
-        { id: live, settledOverride: null },
-        // thread.auto-settle dispatches thread.settle, so the shell carries the same flag.
-        { id: autoSettled, settledOverride: "settled" },
-        { id: unsettled, settledOverride: "active" },
-      ]),
-    ).toEqual([live, unsettled, unloaded]);
-  });
-
-  it("drops run updates for threads upstream settled, including auto-settled ones", () => {
-    const live = ThreadId.make("thread:live");
-    const autoSettled = ThreadId.make("thread:auto-settled");
-    const items = [
-      { id: "update:live", threadId: live },
-      { id: "update:auto-settled", threadId: autoSettled },
-    ];
-
-    expect(
-      listedBotActivityItems(items, [
-        { id: live, settledOverride: null },
-        { id: autoSettled, settledOverride: "settled" },
-      ]).map((item) => item.id),
-    ).toEqual(["update:live"]);
-  });
-
-  it("adds the bot's live threads on linked machines, leaving settled ones out", () => {
+  it("lists the open work the main chat delegated, here and on linked machines, newest first", () => {
     const rog = EnvironmentId.make("environment:rog");
     const mac = EnvironmentId.make("environment:mac");
-    const manager = { id: BotId.make("bot:manager"), environmentId: rog, mainThreadId: null };
-    const owned = { managedByLinkedBot: { botId: manager.id, environmentId: rog } };
-    const macThread = (id: string, extra: object = {}) => ({
+    const main = ThreadId.make("thread:main");
+    const manager = { id: bot.id, environmentId: rog, mainThreadId: main };
+    const shell = (id: string, extra: object = {}) => ({
       id: ThreadId.make(id),
-      environmentId: mac,
+      environmentId: rog,
+      lineage: { parentThreadId: main, relationshipToParent: null, rootThreadId: main },
       archivedAt: null,
       settledOverride: null,
       updatedAt: "2026-12-01T10:00:00.000Z",
-      source: owned,
       ...extra,
     });
+    const root = { parentThreadId: null, relationshipToParent: null, rootThreadId: main };
 
     expect(
-      linkedBotThreads(manager, [
-        macThread("thread:sync", { updatedAt: "2026-12-01T11:00:00.000Z" }),
-        macThread("thread:older"),
-        macThread("thread:settled", { settledOverride: "settled" }),
-        macThread("thread:archived", { archivedAt: "2026-12-01T12:00:00.000Z" }),
-        macThread("thread:mac-user", { source: {} }),
-        // Its threads on its own server come from that server's list instead.
-        {
-          ...macThread("thread:rog-own", { source: { managedByBotId: manager.id } }),
-          environmentId: rog,
-        },
+      botDelegatedThreads(manager, [
+        shell("thread:main", { lineage: root }),
+        shell("thread:task", { updatedAt: "2026-12-01T09:00:00.000Z" }),
+        shell("thread:sync", {
+          environmentId: mac,
+          lineage: { ...root, rootThreadId: ThreadId.make("thread:sync") },
+          delegatedFrom: { environmentId: rog, threadId: main, title: "Manager" },
+          updatedAt: "2026-12-01T11:00:00.000Z",
+        }),
+        // thread.auto-settle dispatches thread.settle, so the shell carries the same flag.
+        shell("thread:settled", { settledOverride: "settled" }),
+        shell("thread:archived", { archivedAt: "2026-12-01T12:00:00.000Z" }),
+        shell("thread:user", { lineage: { ...root, rootThreadId: ThreadId.make("thread:user") } }),
       ]).map((thread) => thread.id),
-    ).toEqual(["thread:sync", "thread:older"]);
+    ).toEqual(["thread:sync", "thread:task"]);
   });
 });
 
@@ -698,53 +415,6 @@ describe("BotWorkspaceView Show Me recording logic", () => {
       startedAt: at,
       stoppedAt: "2026-01-01T00:01:00.000Z",
     });
-  });
-});
-
-describe("BotWorkspaceView inbox response logic", () => {
-  it("forwards approval and question resolution fields to inbox.respond", async () => {
-    const respond = vi.fn(async () => AsyncResult.success({ item: inboxItem }));
-    const dismiss = vi.fn(async () => AsyncResult.success({ item: inboxItem }));
-    const answers = { migration: "Use the existing migration." };
-
-    await respondToBotInboxItem({
-      item: inboxItem,
-      response: {
-        status: "resolved",
-        decision: "accept",
-        answers,
-        feedback: "Approved with notes",
-        response: "Use the existing migration.",
-      },
-      respond,
-      dismiss,
-    });
-
-    expect(respond).toHaveBeenCalledWith({
-      id: inboxItem.id,
-      botId: bot.id,
-      status: "resolved",
-      decision: "accept",
-      answers,
-      feedback: "Approved with notes",
-      response: "Use the existing migration.",
-    });
-    expect(dismiss).not.toHaveBeenCalled();
-  });
-
-  it("routes dismiss actions through inbox.dismiss", async () => {
-    const respond = vi.fn(async () => AsyncResult.success({ item: inboxItem }));
-    const dismiss = vi.fn(async () => AsyncResult.success({ item: inboxItem }));
-
-    await respondToBotInboxItem({
-      item: inboxItem,
-      response: { status: "dismissed" },
-      respond,
-      dismiss,
-    });
-
-    expect(dismiss).toHaveBeenCalledWith({ botId: bot.id, itemId: inboxItem.id });
-    expect(respond).not.toHaveBeenCalled();
   });
 });
 

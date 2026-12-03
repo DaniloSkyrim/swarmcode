@@ -7,7 +7,15 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
+import { useThreadActions } from "../../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
+import { useConnectedEnvironmentIds } from "../../state/environments";
+import {
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/session";
 import { readLocalApi } from "../../localApi";
 import type { EnvironmentBot } from "../../state/bots";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
@@ -31,9 +39,6 @@ const owner = vi.hoisted(
       avatar: { kind: "monogram", value: "RE", color: "info" },
       mainThreadId: "thread-bot-main",
       archivedAt: null,
-      activity: "idle",
-      pendingApprovalsCount: 0,
-      pendingQuestionsCount: 0,
       environmentId: "local",
     }) as unknown as EnvironmentBot,
 );
@@ -50,6 +55,9 @@ vi.mock(import("../../state/bots"), async (original) => {
 vi.mock("../../state/entities", { spy: true });
 vi.mock("../../hooks/useHandleNewThread", { spy: true });
 vi.mock("../../hooks/useThreadRouteTarget", { spy: true });
+vi.mock("../../hooks/useThreadActions", { spy: true });
+vi.mock("../../state/session", { spy: true });
+vi.mock("../../state/environments", { spy: true });
 vi.mock("../../localApi", { spy: true });
 vi.mock("./SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
@@ -68,11 +76,7 @@ const project: Project = {
   scripts: [],
 };
 
-function shell(
-  id: string,
-  minute: number,
-  overrides: Partial<EnvironmentThreadShell> & { managedByBotId?: BotId } = {},
-) {
+function shell(id: string, minute: number, overrides: Partial<EnvironmentThreadShell> = {}) {
   return {
     ...makeThreadFixture({
       environmentId: ENVIRONMENT_ID,
@@ -85,16 +89,31 @@ function shell(
   } as EnvironmentThreadShell;
 }
 
+/** A thread forked from `parent`: listed, and owned by whoever owns the parent. */
+const forkOf = (parent: string) => ({
+  parentThreadId: ThreadId.make(parent),
+  relationshipToParent: "fork" as const,
+  rootThreadId: ThreadId.make(parent),
+});
+const subagentOf = (parent: string) => ({
+  ...forkOf(parent),
+  relationshipToParent: "subagent" as const,
+});
+
 const settledAt = "2026-04-25T09:00:00.000Z";
 const botThreads = Array.from({ length: 10 }, (_, index) =>
-  shell(`bot-thread-${index}`, index, { managedByBotId: BOT_ID }),
+  shell(`bot-thread-${index}`, index, { lineage: forkOf("thread-bot-main") }),
 );
 const threads = [
   ...botThreads,
-  shell("bot-settled", 20, { managedByBotId: BOT_ID, settledOverride: "settled", settledAt }),
+  shell("bot-settled", 20, {
+    lineage: forkOf("thread-bot-main"),
+    settledOverride: "settled",
+    settledAt,
+  }),
   // Upstream auto-settle (thread.auto-settle) dispatches thread.settle: the same flag, no click.
   shell("bot-auto-settled", 23, {
-    managedByBotId: BOT_ID,
+    lineage: forkOf("thread-bot-main"),
     settledOverride: "settled",
     settledAt: "2026-04-25T10:23:00.000Z",
   }),
@@ -104,7 +123,17 @@ const threads = [
 
 const contextMenu = vi.fn();
 
-function seedSidebar(shells: readonly EnvironmentThreadShell[]) {
+function seedSidebar(shells: readonly EnvironmentThreadShell[], grant: () => void) {
+  for (const spy of [
+    useThreadActions,
+    useEnvironmentScope,
+    readEnvironmentScope,
+    useEnvironmentScopeDenied,
+    readEnvironmentScopeDenied,
+    useConnectedEnvironmentIds,
+  ])
+    vi.mocked(spy).mockReset();
+  grant();
   localStorage.setItem(BOT_MODE_KEY, "true");
   localStorage.removeItem(COLLAPSED_KEY);
   contextMenu.mockReset().mockResolvedValue(null);
@@ -135,8 +164,11 @@ function seedSidebar(shells: readonly EnvironmentThreadShell[]) {
   });
 }
 
-async function renderSidebar(shells: readonly EnvironmentThreadShell[] = threads) {
-  seedSidebar(shells);
+async function renderSidebar(
+  shells: readonly EnvironmentThreadShell[] = threads,
+  grant: () => void = () => {},
+) {
+  seedSidebar(shells, grant);
   return render(
     <SidebarProvider>
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -155,16 +187,17 @@ it("previews a bot's newest active threads and leaves settled and auto-settled o
   await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
 
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
-  expect(botRowTitles(screen.container)[0]).toContain("bot-thread-9");
+  // An unpinned main chat is the bot's newest thread here.
+  expect(botRowTitles(screen.container)[0]).toContain("thread-bot-main");
+  expect(botRowTitles(screen.container)[1]).toContain("bot-thread-9");
   expect(screen.getByText("bot-settled").query()).toBeNull();
   expect(screen.getByText("bot-auto-settled").query()).toBeNull();
-  expect(screen.getByText("thread-bot-main").query()).toBeNull();
   await expect.element(screen.getByText("user-thread")).toBeInTheDocument();
   const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
   expect(shelf?.textContent).toBe("Settled2");
 
-  await userEvent.click(screen.getByRole("button", { name: "Show 4 more", exact: true }));
-  await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(10));
+  await userEvent.click(screen.getByRole("button", { name: "Show 5 more", exact: true }));
+  await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(11));
   await userEvent.click(screen.getByRole("button", { name: "Show less", exact: true }));
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
 
@@ -190,29 +223,25 @@ it("gives bot rows the list's own thread menu, with Settle and Un-settle", async
   expect(ids(contextMenu.mock.lastCall)).toContain("unsettle");
 });
 
-it("lists the subagents of a bot's main chat under the bot, which stands for that chat", async () => {
-  const subagentOf = (parent: string) => ({
-    parentThreadId: ThreadId.make(parent),
-    relationshipToParent: "subagent" as const,
-    rootThreadId: ThreadId.make(parent),
-  });
+it("groups the main chat and the threads that came from it under the bot", async () => {
   await using screen = await renderSidebar([
     shell("thread-bot-main", 21),
-    shell("delegated-from-bot-chat", 30, {
-      managedByBotId: BOT_ID,
-      lineage: subagentOf("thread-bot-main"),
-    }),
+    shell("fork-of-bot-chat", 30, { lineage: forkOf("thread-bot-main") }),
+    shell("bot-chat-subagent", 32, { lineage: subagentOf("thread-bot-main") }),
     shell("user-thread", 22),
-    shell("user-thread-subagent", 31, { lineage: subagentOf("user-thread") }),
+    shell("fork-of-user-thread", 31, { lineage: forkOf("user-thread") }),
   ]);
 
   await vi.waitFor(() =>
     expect(botRowTitles(screen.container)).toEqual([
-      expect.stringContaining("delegated-from-bot-chat"),
+      expect.stringContaining("fork-of-bot-chat"),
+      expect.stringContaining("thread-bot-main"),
     ]),
   );
   await expect.element(screen.getByText("user-thread", { exact: true })).toBeInTheDocument();
-  expect(screen.getByText("user-thread-subagent").query()).toBeNull();
+  await expect.element(screen.getByText("fork-of-user-thread")).toBeInTheDocument();
+  // A subagent lives in its parent's view, never in the list.
+  expect(screen.getByText("bot-chat-subagent").query()).toBeNull();
 });
 
 it("never draws the bot count under the header's actions, even with a mouse-focused action", async () => {
@@ -246,4 +275,138 @@ it("never draws the bot count under the header's actions, even with a mouse-focu
   } finally {
     style.remove();
   }
+});
+
+const pinnedAt = "2026-04-25T08:00:00.000Z";
+
+/** Thread ids of the rows above the Pinned section's closing divider, in list order. */
+function pinnedRowIds(container: HTMLElement): string[] {
+  const divider = container.querySelector('[data-testid="sidebar-pinned-divider"]');
+  if (divider === null) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>("li[data-thread-item]"))
+    .filter((row) => row.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .map((row) => row.dataset.threadItem!.split(":").at(-1)!);
+}
+
+it("keeps a pinned bot main chat in Pinned in bot mode and in the regular list", async () => {
+  await using screen = await renderSidebar([
+    shell("thread-bot-main", 21, { pinnedAt }),
+    shell("user-thread", 22),
+  ]);
+  await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
+  await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["thread-bot-main"]));
+
+  await userEvent.click(screen.getByRole("button", { name: "Bot mode" }));
+  await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["thread-bot-main"]));
+});
+
+/** Drags one row down past another's middle with the pointer events the sidebar's sensor reads. */
+async function dragRowBelow(container: HTMLElement, from: string, past: string) {
+  const row = (id: string) =>
+    container.querySelector<HTMLElement>(`li[data-thread-item$="${id}"] [data-sidebar-row]`)!;
+  const source = row(from).getBoundingClientRect();
+  const target = row(past).getBoundingClientRect();
+  const start = { x: source.left + 20, y: source.top + source.height / 2 };
+  const end = { x: start.x, y: target.top + target.height * 0.7 };
+  const pointer = (type: string, point: { x: number; y: number }, buttons: number) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      buttons,
+      clientX: point.x,
+      clientY: point.y,
+    });
+  row(from).dispatchEvent(pointer("pointerdown", start, 1));
+  // Past the sensor's activation distance, then wait for the row to lift before moving on.
+  document.dispatchEvent(pointer("pointermove", { x: start.x, y: start.y + 10 }, 1));
+  await vi.waitFor(() => expect(row(from).closest("li")?.className).toContain("z-20"));
+  const liftedY = () =>
+    Number(
+      /translate3d\([^,]+,\s*(-?[\d.]+)px/.exec(row(from).closest("li")!.style.transform)?.[1],
+    );
+  // Step down, letting the lifted row follow each step before the next.
+  for (let step = 1; step <= 4; step += 1) {
+    const y = start.y + ((end.y - start.y) * step) / 4;
+    const before = liftedY();
+    document.dispatchEvent(pointer("pointermove", { x: end.x, y }, 1));
+    await vi.waitFor(() => expect(liftedY()).toBeGreaterThan(before));
+  }
+  document.dispatchEvent(pointer("pointerup", end, 0));
+}
+
+it("reorders pinned threads by dragging in bot mode", async () => {
+  const { useThreadActions: actual } = await vi.importActual<
+    typeof import("../../hooks/useThreadActions")
+  >("../../hooks/useThreadActions");
+  const reorderPinnedThread = vi.fn().mockResolvedValue({ _tag: "Success", value: undefined });
+  await using screen = await renderSidebar(
+    [
+      shell("pinned-first", 21, { pinnedAt, pinOrderKey: "a0" }),
+      shell("pinned-second", 22, { pinnedAt, pinOrderKey: "a1" }),
+      shell("user-thread", 23),
+    ],
+    () => {
+      vi.mocked(useThreadActions).mockImplementation(() => ({ ...actual(), reorderPinnedThread }));
+      // Rows drag only on a connected server whose session may operate on the thread.
+      vi.mocked(useEnvironmentScope).mockReturnValue(true);
+      vi.mocked(readEnvironmentScope).mockReturnValue(true);
+      vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENVIRONMENT_ID]);
+    },
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Bot mode" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await vi.waitFor(() =>
+    expect(pinnedRowIds(screen.container)).toEqual(["pinned-first", "pinned-second"]),
+  );
+  await dragRowBelow(screen.container, "pinned-first", "pinned-second");
+  await vi.waitFor(() =>
+    expect(reorderPinnedThread).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "pinned-first" }),
+      expect.stringMatching(/^[A-Za-z0-9]+$/),
+    ),
+  );
+});
+
+it("shows a read-only connection's pin and settle actions disabled, with the reason", async () => {
+  const { useThreadActions: actual } = await vi.importActual<
+    typeof import("../../hooks/useThreadActions")
+  >("../../hooks/useThreadActions");
+  const settleThread = vi.fn().mockResolvedValue({ _tag: "Success", value: undefined });
+  await using screen = await renderSidebar(
+    [shell("thread-bot-main", 21, { pinnedAt }), shell("user-thread", 22)],
+    () => {
+      vi.mocked(useThreadActions).mockImplementation(() => ({ ...actual(), settleThread }));
+      vi.mocked(useEnvironmentScope).mockReturnValue(false);
+      vi.mocked(readEnvironmentScope).mockReturnValue(false);
+      vi.mocked(useEnvironmentScopeDenied).mockReturnValue(true);
+      vi.mocked(readEnvironmentScopeDenied).mockReturnValue(true);
+    },
+  );
+
+  await userEvent.click(screen.getByText("user-thread"), { button: "right" });
+  await vi.waitFor(() => expect(contextMenu).toHaveBeenCalledTimes(1));
+  const items = contextMenu.mock.lastCall![0] as ReadonlyArray<{
+    id: string;
+    disabled?: boolean;
+    detail?: string;
+  }>;
+  for (const id of ["pin", "settle"]) {
+    expect(items.find((item) => item.id === id)).toMatchObject({
+      disabled: true,
+      detail: "Read-only",
+    });
+  }
+
+  const settle = screen.getByRole("button", { name: "Settle thread" }).first();
+  await expect.element(settle).toHaveAttribute("aria-disabled", "true");
+  settle.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(settleThread).not.toHaveBeenCalled();
+  await expect
+    .element(screen.getByRole("img", { name: /^Pinned\. Read-only connection/ }))
+    .toBeInTheDocument();
 });

@@ -69,6 +69,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { threadOwningBot } from "../bots/BotOwnership.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -729,22 +730,22 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const threadFlags = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => ({
-                    subagent: thread.lineage.relationshipToParent === "subagent",
-                    botManaged: thread.managedByBotId != null,
-                  })),
-                  Effect.orElseSucceed(() => ({ subagent: false, botManaged: false })),
+                const subagent = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
+                  Effect.orElseSucceed(() => false),
                 );
-                let botManaged = threadFlags.botManaged;
-                if (!botManaged && Option.isSome(botStore)) {
-                  botManaged = yield* botStore.value.listBots().pipe(
-                    Effect.map((bots) => bots.some((bot) => bot.mainThreadId === threadId)),
-                    Effect.orElseSucceed(() => false),
-                  );
-                }
+                // R3: a bot's main chat and the threads it delegated get the bot tools.
+                const botManaged = Option.isNone(botStore)
+                  ? false
+                  : yield* Effect.gen(function* () {
+                      const owner = yield* threadOwningBot(
+                        yield* projectionStore.getThread(threadId),
+                        yield* botStore.value.listBots(),
+                        projectionStore.getThread,
+                      );
+                      return owner !== null;
+                    }).pipe(Effect.orElseSucceed(() => false));
                 if (botManaged) capabilities.add("bots");
-                const subagent = threadFlags.subagent;
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.

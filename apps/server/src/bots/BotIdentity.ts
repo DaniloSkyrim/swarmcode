@@ -1,7 +1,8 @@
 import type { BotRecord } from "@t3tools/contracts";
 
-export const botMainThreadTitle = (name: string) => `${name} main`;
-export const botRoutineTitlePrefix = (name: string) => `${name} · `;
+export const botMainThreadTitle = (name: string) => name;
+// Main chats R3 titled before bots became pinned threads; the one-time pin step renames them.
+export const legacyBotMainThreadTitle = (name: string) => `${name} main`;
 
 const identityHeading = ({ name, handle }: Pick<BotRecord, "name" | "handle">) =>
   `# ${name} (@${handle})`;

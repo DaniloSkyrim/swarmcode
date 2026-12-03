@@ -21,7 +21,6 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
-  type BotId,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Digest from "effect/crypto/Digest";
@@ -66,6 +65,7 @@ export const ThreadTransferV1 = Schema.Struct({
     interactionMode: ProviderInteractionMode,
     createdAt: Schema.DateTimeUtc,
   }),
+  /** Always null: bots no longer own moved threads. Older R3 peers still require the key. */
   managingBotHandle: Schema.NullOr(TrimmedNonEmptyString),
   repository: Schema.NullOr(ThreadTransferRepository),
   messages: Schema.Array(OrchestrationV2ConversationMessage),
@@ -200,7 +200,6 @@ export function exportThreadTransfer(input: {
   readonly projection: ExportedProjection;
   readonly source: ThreadTransferV1["source"];
   readonly driver: ProviderDriverKind | null;
-  readonly managingBotHandle: string | null;
   readonly repository: ThreadTransferRepository | null;
   readonly attachments: ThreadTransferV1["attachments"];
 }): ThreadTransferV1 {
@@ -216,7 +215,7 @@ export function exportThreadTransfer(input: {
       interactionMode: thread.interactionMode,
       createdAt: thread.createdAt,
     },
-    managingBotHandle: input.managingBotHandle,
+    managingBotHandle: null,
     repository: input.repository,
     ...transferHistory(input.projection),
     attachments: input.attachments,
@@ -260,7 +259,6 @@ export function importThreadTransfer(
     readonly runtimeMode: RuntimeMode;
     readonly branch: string | null;
     readonly worktreePath: string | null;
-    readonly managedByBotId: BotId | null;
     readonly now: DateTime.Utc;
   },
 ): ImportedThread {
@@ -437,7 +435,6 @@ export function importThreadTransfer(
     branchPullRequest: null,
     activeProviderThreadId: null,
     historyOrigin: "v1_import",
-    ...(target.managedByBotId === null ? {} : { managedByBotId: target.managedByBotId }),
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
     forkedFrom: null,
     createdAt: transfer.thread.createdAt,
