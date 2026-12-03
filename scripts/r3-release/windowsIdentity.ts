@@ -12,19 +12,18 @@ export const R3_WINDOWS_PRODUCT_NAME = "R3 Code";
 /** The port R3's desktop backend scans from, one above official T3 Code's. */
 export const R3_WINDOWS_BACKEND_PORT = 3774;
 
+const asRecord = (value: unknown) => (typeof value === "object" && value !== null ? value : {});
+
 /**
- * R3's own install folder and NSIS GUID, and no differential-update blockmap, since the preview
- * never updates itself. No server compile cache either: upstream cross-builds Windows, so its
- * installers never carry one, and a Windows host's ~37 cache files break the 80-file payload limit.
+ * R3's own install folder, NSIS GUID and updater cache (`r3code-updater`). Unsigned, so no publisher
+ * is pinned, or electron-updater would refuse every R3 update. No server compile cache: a Windows
+ * host's ~37 cache files break the 80-file payload limit, and upstream's installers carry none.
  */
-export const r3WindowsBuildConfig = (nsis: unknown) => ({
+export const r3WindowsBuildConfig = (nsis: unknown, win: unknown) => ({
   afterPack: null,
   extraMetadata: { name: R3_WINDOWS_PACKAGE_NAME },
-  nsis: {
-    ...(typeof nsis === "object" && nsis !== null ? nsis : {}),
-    guid: R3_WINDOWS_NSIS_GUID,
-    differentialPackage: false,
-  },
+  nsis: { ...asRecord(nsis), guid: R3_WINDOWS_NSIS_GUID },
+  win: { ...asRecord(win), verifyUpdateCodeSignature: false },
 });
 
 export const windowsBuildArgv = (version: string, output: string) => [

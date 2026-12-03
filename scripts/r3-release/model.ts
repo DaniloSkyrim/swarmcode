@@ -1,7 +1,7 @@
 /**
  * Platforms one R3 release tag carries. Publishing requires a sealed, complete set for each
- * required platform. Windows is an unsigned preview: a release publishes with or without its set,
- * but never with part of one.
+ * required platform. Windows is unsigned and optional: a release publishes with or without its
+ * set, but never with part of one.
  */
 export const R3_PLATFORMS = ["mac", "linux", "windows"] as const;
 export type R3Platform = (typeof R3_PLATFORMS)[number];
@@ -49,18 +49,20 @@ export function planR3Release(tag: string) {
     linuxMetadata: `${channel}-linux.yml`,
     // electron-builder's NSIS name for the top-level `R3-Code-${version}-${arch}.${ext}` template.
     windowsInstaller: `R3-Code-${version}-x64.exe`,
+    windowsBlockmap: `R3-Code-${version}-x64.exe.blockmap`,
+    // electron-updater's Windows channel file carries no platform suffix.
+    windowsMetadata: `${channel}.yml`,
   } as const;
 }
 
 export type R3ReleasePlan = NonNullable<ReturnType<typeof planR3Release>>;
 
-/** The Windows set carries no updater feed: the preview never updates itself. */
 export const releaseAssetNames = (plan: R3ReleasePlan, platform: R3Platform = "mac") =>
   platform === "mac"
     ? [plan.dmg, plan.zip, plan.blockmap, plan.metadata]
     : platform === "linux"
       ? [plan.appImage, plan.linuxMetadata]
-      : [plan.windowsInstaller];
+      : [plan.windowsInstaller, plan.windowsBlockmap, plan.windowsMetadata];
 
 /**
  * The release asset that marks a platform's set as complete. A draft step uploads it only after
