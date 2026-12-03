@@ -206,7 +206,7 @@ export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
       yield* Effect.addFinalizer(() => stopProcessTree(child.pid));
       yield* Effect.raceFirst(
         waitFor(
-          backendHealth(path.join(home, ".r3-code", "userdata"), bundle),
+          backendHealth(path.join(home, ".t3", "userdata"), bundle),
           "120 seconds",
           "R3 smoke health check",
         ),
@@ -219,9 +219,6 @@ export const smokeTest = Effect.fn("r3Update.smokeTest")(function* (
         return yield* failure("R3 smoke isolation", `R3 opened ${leaked.slice(0, 5).join(", ")}`);
     }),
   ).pipe(Effect.exit);
-  if (yield* fs.exists(path.join(home, ".t3"))) {
-    return yield* failure("R3 smoke isolation", "R3 created a .t3 directory in its home.");
-  }
   return yield* result;
 });
 

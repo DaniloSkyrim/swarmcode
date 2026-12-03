@@ -17,7 +17,6 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
-import { r3BackendHomeEnv } from "./stateHome.ts";
 
 const serverExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
   getState: Effect.die("unexpected getState"),
@@ -79,55 +78,27 @@ const primaryStartConfig = (home: string, env: Readonly<Record<string, string | 
   );
 
 describe("R3's backend home", () => {
-  it("names the desktop's home whenever one was inherited, and only for R3", () => {
-    const base = "C:\\Users\\Alice\\.r3-code";
-    assert.deepEqual(r3BackendHomeEnv("r3", "C:\\Users\\Alice\\.T3\\", base), {
-      T3CODE_HOME: base,
-    });
-    assert.deepEqual(r3BackendHomeEnv("r3", "D:\\elsewhere", base), { T3CODE_HOME: base });
-    assert.deepEqual(r3BackendHomeEnv("r3", undefined, base), {});
-    assert.deepEqual(r3BackendHomeEnv("r3", "  ", base), {});
-    assert.deepEqual(r3BackendHomeEnv("standard", "C:\\Users\\Alice\\.t3", base), {});
-  });
-
   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("start config", (it) => {
-    it.effect("keeps an inherited T3 Code home away from R3's server", () =>
+    it.effect("runs R3's server on T3 Code's home, exactly as official T3 Code does", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-backend-home-" });
-        const own = path.join(home, ".r3-code");
+        const t3Home = path.join(home, ".t3");
 
-        const config = yield* primaryStartConfig(home, {
-          T3CODE_APP_FLAVOR: "r3",
-          T3CODE_HOME: `${path.join(home, ".t3")}/`,
-        });
-        // The server reads T3CODE_HOME before the bootstrap's t3Home, so both must be R3's.
-        assert.equal(config.env.T3CODE_HOME, own);
-        assert.equal(config.bootstrap.t3Home, own);
+        for (const flavor of [{ T3CODE_APP_FLAVOR: "r3" }, {}]) {
+          const config = yield* primaryStartConfig(home, flavor);
+          assert.notProperty(config.env, "T3CODE_HOME");
+          assert.equal(config.bootstrap.t3Home, t3Home);
 
-        const custom = path.join(home, "r3-elsewhere");
-        const customConfig = yield* primaryStartConfig(home, {
-          T3CODE_APP_FLAVOR: "r3",
-          T3CODE_HOME: custom,
-        });
-        assert.equal(customConfig.env.T3CODE_HOME, custom);
-        assert.equal(customConfig.bootstrap.t3Home, custom);
+          const inherited = yield* primaryStartConfig(home, { ...flavor, T3CODE_HOME: t3Home });
+          assert.notProperty(inherited.env, "T3CODE_HOME");
+          assert.equal(inherited.bootstrap.t3Home, t3Home);
 
-        const uninherited = yield* primaryStartConfig(home, { T3CODE_APP_FLAVOR: "r3" });
-        assert.notProperty(uninherited.env, "T3CODE_HOME");
-        assert.equal(uninherited.bootstrap.t3Home, own);
-      }).pipe(Effect.scoped),
-    );
-
-    it.effect("leaves official T3 Code's backend env as it was", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-backend-home-" });
-        const config = yield* primaryStartConfig(home, { T3CODE_HOME: path.join(home, ".t3") });
-        assert.notProperty(config.env, "T3CODE_HOME");
-        assert.equal(config.bootstrap.t3Home, path.join(home, ".t3"));
+          const custom = path.join(home, "elsewhere");
+          const customConfig = yield* primaryStartConfig(home, { ...flavor, T3CODE_HOME: custom });
+          assert.equal(customConfig.bootstrap.t3Home, custom);
+        }
       }).pipe(Effect.scoped),
     );
   });

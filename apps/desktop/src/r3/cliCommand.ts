@@ -1,6 +1,7 @@
 import type { DesktopCliCommandState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { R3_HOME_NAME } from "@t3tools/shared/r3StateHome";
 
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -8,9 +9,8 @@ import type { DesktopAppFlavor } from "../app/DesktopStatePaths.ts";
 
 /**
  * T3 Code installs its own `t3` command: a link in ~/.local/bin or ~/bin on macOS and Linux, a
- * folder appended to PATH on Windows. Whichever app installed last would then decide what `t3`
- * runs, so R3 never installs one: its launcher stays in R3's home, where the backend runs it by
- * path.
+ * folder appended to PATH on Windows. R3 never adds one; its launcher is the one in T3 Code's
+ * home, which both apps share, and the backend runs it by path.
  */
 export const r3KeepsCliCommandOffPath = (flavor: DesktopAppFlavor) => flavor === "r3";
 
@@ -30,15 +30,16 @@ const linkDirectories = (home: string, platform: NodeJS.Platform) =>
       : [`${home}/.local/bin`, `${home}/bin`];
 
 /**
- * Older R3 builds linked `t3` to R3's launcher on macOS and Linux, always by its absolute path.
- * Removes only a symlink whose target is exactly that path. It never follows a link, so another
- * app's `t3`, a relative link, or one into a slow mount is left alone without being resolved.
+ * Older R3 builds linked `t3` to their launcher in R3's own home on macOS and Linux, always by its
+ * absolute path. Removes only a symlink whose target is exactly that path. It never follows a
+ * link, so another app's `t3`, a relative link, or one into a slow mount is left alone without
+ * being resolved.
  */
 const removeOlderR3Links = Effect.fn("R3CliCommand.removeOlderLinks")(function* (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const launcher = DesktopCliShim.launcherPath(environment);
+  const launcher = environment.path.join(environment.homeDirectory, R3_HOME_NAME, "bin", "t3");
   if (!environment.path.isAbsolute(launcher)) return;
   for (const directory of linkDirectories(environment.homeDirectory, environment.platform)) {
     const link = environment.path.join(directory, "t3");
