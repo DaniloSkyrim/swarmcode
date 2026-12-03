@@ -325,5 +325,7 @@
   "504fe1de39dfc617": "Expandir todos los bots",
   "3c791a82d053f16c": "Contraer todos los bots",
   "502a68c7e195a2e8": "Respondida · se volvió a preguntar ({count})",
-  "5cba2c5bf39f6de2": "Todos los hilos"
+  "5cba2c5bf39f6de2": "Todos los hilos",
+  "8e8af01c9c87147b": "Conexión de solo lectura: este hilo no se puede cambiar aquí.",
+  "f3beb1ba5537b1bf": "Fijado. {reason}"
 }

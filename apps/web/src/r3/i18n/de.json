@@ -325,5 +325,7 @@
   "504fe1de39dfc617": "Alle Bots aufklappen",
   "3c791a82d053f16c": "Alle Bots zuklappen",
   "502a68c7e195a2e8": "Beantwortet · erneut gefragt ({count})",
-  "5cba2c5bf39f6de2": "Alle Threads"
+  "5cba2c5bf39f6de2": "Alle Threads",
+  "8e8af01c9c87147b": "Schreibgeschützte Verbindung: Dieser Thread kann hier nicht geändert werden.",
+  "f3beb1ba5537b1bf": "Angeheftet. {reason}"
 }

@@ -15,6 +15,7 @@ import {
   type BotSummary,
   type BotUpdateInput,
   BotId as BotIdSchema,
+  type ThreadId,
   CommandId,
   linkOriginIsFenced,
 } from "@t3tools/contracts";
@@ -37,7 +38,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import { botMainThreadTitle, renameBotIdentityHeading } from "./BotIdentity.ts";
+import {
+  botMainThreadTitle,
+  legacyBotMainThreadTitle,
+  renameBotIdentityHeading,
+} from "./BotIdentity.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
 import {
@@ -180,6 +185,8 @@ export class BotService extends Context.Service<
     ) => Stream.Stream<ReadonlyArray<BotSummary>, BotServiceError>;
     /** Scoped coalesced invalidation subscription ordered before an initial summary read. */
     readonly subscribeBotChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
+    /** Once per install: pins every bot's main chat and drops the old " main" title suffix. */
+    readonly pinMainThreadsOnce: Effect.Effect<void>;
   }
 >()("t3/bots/BotService") {}
 
@@ -299,7 +306,8 @@ const make = Effect.gen(function* () {
       thread === null ||
       thread.deletedAt !== null ||
       (thread.managedByBotId !== undefined && thread.managedByBotId !== bot.id) ||
-      thread.title !== botMainThreadTitle(previous.name)
+      (thread.title !== botMainThreadTitle(previous.name) &&
+        thread.title !== legacyBotMainThreadTitle(previous.name))
     ) {
       return;
     }
@@ -310,6 +318,58 @@ const make = Effect.gen(function* () {
       title: botMainThreadTitle(bot.name),
     });
   });
+
+  // A bot's main chat is a pinned thread, so stock clients list bots under Pinned.
+  const pinMainThread = Effect.fn("BotService.pinMainThread")(function* (
+    threadId: ThreadId | null,
+  ) {
+    if (Option.isNone(threads) || threadId === null) return;
+    const thread = yield* threads.value.getThreadShell(threadId);
+    if (
+      thread === null ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.pinnedAt != null
+    ) {
+      return;
+    }
+    yield* threads.value.dispatch({
+      type: "thread.pin",
+      commandId: CommandId.make(`bot-main-pin:${yield* random.uuidV4()}`),
+      threadId,
+    });
+  });
+
+  const pinNewMainThread = (previous: BotRecord | null, bot: BotRecord) =>
+    bot.mainThreadId === null || bot.mainThreadId === previous?.mainThreadId
+      ? Effect.void
+      : pinMainThread(bot.mainThreadId).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not pin the bot's main thread", { botId: bot.id, cause }),
+          ),
+        );
+
+  const PIN_MAIN_THREADS_STEP = "r3:main-threads-pinned";
+  const pinMainThreadsOnce = Effect.gen(function* () {
+    if (Option.isNone(threads) || (yield* store.isStepDone(PIN_MAIN_THREADS_STEP))) return;
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
+      if (bot.mainThreadId === null) continue;
+      yield* pinMainThread(bot.mainThreadId);
+      const thread = yield* threads.value.getThreadShell(bot.mainThreadId);
+      if (thread === null || thread.title !== legacyBotMainThreadTitle(bot.name)) continue;
+      yield* threads.value.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`bot-main-title:${yield* random.uuidV4()}`),
+        threadId: thread.id,
+        title: botMainThreadTitle(bot.name),
+      });
+    }
+    yield* store.markStepDone(PIN_MAIN_THREADS_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not pin the bots' main threads", { cause }),
+    ),
+  );
 
   const syncRenamedTitles = Effect.fn("BotService.syncRenamedTitles")(function* (
     previous: BotRecord,
@@ -461,6 +521,7 @@ const make = Effect.gen(function* () {
         ),
       );
       yield* publish;
+      yield* pinNewMainThread(null, bot);
       return bot;
     }, writes),
 
@@ -597,6 +658,7 @@ const make = Effect.gen(function* () {
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
       if (bot.name !== existing.name) yield* syncRenamedTitles(existing, bot);
       yield* publish;
+      yield* pinNewMainThread(existing, bot);
       return bot;
     }, writes),
 
@@ -689,6 +751,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
       yield* publish;
+      yield* pinNewMainThread(existing, bot);
       return bot;
     }, writes),
 
@@ -716,6 +779,8 @@ const make = Effect.gen(function* () {
       ),
 
     subscribeBotChanges: PubSub.subscribe(changes),
+
+    pinMainThreadsOnce,
   });
 });
 

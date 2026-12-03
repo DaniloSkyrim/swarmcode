@@ -325,5 +325,7 @@
   "504fe1de39dfc617": "Expandera alla botar",
   "3c791a82d053f16c": "Fäll ihop alla botar",
   "502a68c7e195a2e8": "Besvarad · frågade igen ({count})",
-  "5cba2c5bf39f6de2": "Alla trådar"
+  "5cba2c5bf39f6de2": "Alla trådar",
+  "8e8af01c9c87147b": "Skrivskyddad anslutning: den här tråden kan inte ändras här.",
+  "f3beb1ba5537b1bf": "Fäst. {reason}"
 }

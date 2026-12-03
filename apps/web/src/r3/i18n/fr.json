@@ -325,5 +325,7 @@
   "504fe1de39dfc617": "Développer tous les bots",
   "3c791a82d053f16c": "Réduire tous les bots",
   "502a68c7e195a2e8": "Répondu · redemandé ({count})",
-  "5cba2c5bf39f6de2": "Toutes les conversations"
+  "5cba2c5bf39f6de2": "Toutes les conversations",
+  "8e8af01c9c87147b": "Connexion en lecture seule : ce fil ne peut pas être modifié ici.",
+  "f3beb1ba5537b1bf": "Épinglé. {reason}"
 }

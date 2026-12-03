@@ -69,7 +69,10 @@ vi.mock("~/state/environments", () => ({
   usePrimaryEnvironmentId: () => "environment:a",
   readEnvironment: (id: string) => ({ label: id === "environment:b" ? "MacBook" : "ROG" }),
 }));
-vi.mock("~/state/session", () => ({ readEnvironmentScope: () => true }));
+vi.mock("~/state/session", () => ({
+  readEnvironmentScope: () => true,
+  readEnvironmentScopeDenied: () => false,
+}));
 vi.mock("~/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/components/ui/toast")>()),
   toastManager: { add: vi.fn() },

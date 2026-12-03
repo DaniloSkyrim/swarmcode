@@ -325,5 +325,7 @@
   "504fe1de39dfc617": "Rozwiń wszystkie boty",
   "3c791a82d053f16c": "Zwiń wszystkie boty",
   "502a68c7e195a2e8": "Odpowiedziano · zapytano ponownie ({count})",
-  "5cba2c5bf39f6de2": "Wszystkie wątki"
+  "5cba2c5bf39f6de2": "Wszystkie wątki",
+  "8e8af01c9c87147b": "Połączenie tylko do odczytu: tego wątku nie można tu zmienić.",
+  "f3beb1ba5537b1bf": "Przypięty. {reason}"
 }

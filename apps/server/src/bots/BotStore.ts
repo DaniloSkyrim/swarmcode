@@ -255,6 +255,9 @@ export class BotStore extends Context.Service<
       lastSequence: number,
     ) => Effect.Effect<number, BotStoreError>;
     readonly claimHatchCheckupOffer: (id: BotId) => Effect.Effect<boolean, BotStoreError>;
+    /** One-time R3 data steps, recorded so each runs once per install. */
+    readonly isStepDone: (key: string) => Effect.Effect<boolean, BotStoreError>;
+    readonly markStepDone: (key: string) => Effect.Effect<void, BotStoreError>;
   }
 >()("t3/bots/BotStore") {}
 
@@ -592,6 +595,21 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
         RETURNING key
       `.pipe(Effect.mapError(storeError("bots.claimHatchCheckupOffer")));
       return rows.length > 0;
+    }),
+
+    isStepDone: Effect.fn("BotStore.isStepDone")(function* (key) {
+      const rows = yield* sql`
+        SELECT 1 FROM bot_router_cursor WHERE key = ${`step:${key}`}
+      `.pipe(Effect.mapError(storeError("bots.isStepDone")));
+      return rows.length > 0;
+    }),
+
+    markStepDone: Effect.fn("BotStore.markStepDone")(function* (key) {
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT OR IGNORE INTO bot_router_cursor (key, last_sequence, updated_at)
+        VALUES (${`step:${key}`}, 1, ${at})
+      `.pipe(Effect.mapError(storeError("bots.markStepDone")));
     }),
 
     deleteBot: Effect.fn("BotStore.deleteBot")(function* (id) {
