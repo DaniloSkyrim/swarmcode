@@ -50,15 +50,6 @@ function botsForReferences(
   );
 }
 
-export function referencedBots(text: string, bots: ReadonlyArray<BotRecord>) {
-  return botsForReferences(
-    collectComposerContextReferences(text).filter(
-      (ref) => ref.kind === BOT_MENTION_KIND && !ref.image,
-    ),
-    bots,
-  );
-}
-
 function formatBotMentionContext(
   bot: BotRecord,
   model: ModelSelection | null,
@@ -66,18 +57,16 @@ function formatBotMentionContext(
 ): string {
   const handoff =
     source.botId === bot.id
-      ? "This is the bot managing the current thread."
-      : source.botId !== undefined
-        ? `For an explicit handoff, call bot_handoff with fromBotId="${source.botId}", toHandle="${bot.handle}", sourceThreadId="${source.threadId}", and a task prompt.`
-        : bot.mainThreadId !== null
-          ? `For an explicit handoff, use t3_thread_send with threadId="${bot.mainThreadId}" to send the task to this bot’s main thread.`
-          : "For an explicit handoff, ask the user to start this bot’s main thread from its workspace so you can send the task with t3_thread_send.";
+      ? "This is the bot the current thread works for."
+      : bot.mainThreadId !== null
+        ? `To give this bot work, send the task to its main chat with t3_thread_send and threadId="${bot.mainThreadId}".`
+        : "To give this bot work, ask the user to open its main chat from its workspace, then send the task there with t3_thread_send.";
   return [
     `Bot: ${excerpt(bot.name, 100)} (@${bot.handle})`,
     `Role: ${excerpt(bot.title ?? bot.description ?? bot.rolePrompt, 220) || "Unspecified"}`,
     `Preferred model: ${model === null ? "Environment default" : excerpt(`${model.instanceId}/${model.model}`, 120)}`,
     `Good for: ${excerpt(bot.description || bot.rolePrompt || bot.skillNames.join(", "), 280) || "See the bot workspace"}`,
-    "The mention sent an inbox notification. Wait for an explicit request before starting work in the bot’s thread.",
+    "A mention only gives context. It does not start work for the bot.",
     handoff,
   ].join("\n");
 }
@@ -189,12 +178,9 @@ export const makeMentionContextResolver = Effect.fn("BotMentionContext.makeResol
     const botRecords = yield* bots.list().pipe(Effect.orElseSucceed(() => []));
     const botMentions = botsForReferences(input.references, botRecords);
     if (botMentions.size === 0) return [];
-    const source = yield* projections
-      .getThreadShell(input.sourceThreadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    const sourceBotId =
-      source?.managedByBotId ??
-      botRecords.find((bot) => bot.mainThreadId === input.sourceThreadId)?.id;
+    const sourceBotId = (yield* bots
+      .threadOwner(input.sourceThreadId)
+      .pipe(Effect.orElseSucceed(() => null)))?.id;
     const defaultModel = [...botMentions.values()].some(
       (bot) => bot.preferredModelSelection === null,
     )

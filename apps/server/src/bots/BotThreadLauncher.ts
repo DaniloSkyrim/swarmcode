@@ -1,18 +1,15 @@
 import {
   BotOperationError,
   DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
   type BotId,
   type BotRecord,
-  type BotThreadsLaunchInput,
   type CommandId,
-  type MessageId,
   type ModelSelection,
   type Project,
   type ProjectId,
-  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -95,10 +92,8 @@ export function makeBotThreadLauncher({
   const modelForBot = Effect.fn("BotThreadLauncher.modelForBot")(function* (
     bot: BotRecord,
     project: Project | null,
-    explicit?: BotThreadsLaunchInput["modelSelection"],
     fallback?: ModelSelection,
   ) {
-    if (explicit !== undefined) return explicit;
     const [settings, providers, botSettings] = yield* Effect.all(
       [serverSettings.getSettings, providerRegistry.getProviders, bots.getSettings],
       { concurrency: 1 },
@@ -113,77 +108,56 @@ export function makeBotThreadLauncher({
     return resolved ?? fallback ?? (yield* missingModelSelection(bot.id));
   });
 
-  const launchBotThread = Effect.fn("BotThreadLauncher.launchBotThread")(function* (input: {
-    readonly bot: BotRecord;
-    readonly commandId?: CommandId | undefined;
-    readonly threadId?: ThreadId | undefined;
-    readonly messageId?: MessageId | undefined;
-    readonly senderThreadId?: ThreadId | undefined;
-    readonly projectId?: ProjectId | undefined;
-    readonly title?: string | undefined;
-    readonly message?: string | undefined;
-    readonly fallbackModel?: ModelSelection | undefined;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly createdBy?: "agent" | undefined;
-    readonly modelSelection?: BotThreadsLaunchInput["modelSelection"] | undefined;
-  }) {
-    const bot = input.bot;
-    const target = yield* projectForBot(bot, input.projectId);
-    const projectId = target.projectId;
-    const modelSelection = yield* modelForBot(
-      bot,
-      target.project,
-      input.modelSelection,
-      input.fallbackModel,
+  /** The bot's own mode when the user chose one, otherwise the project's default, as any thread. */
+  const runtimeModeForBot = Effect.fn("BotThreadLauncher.runtimeModeForBot")(function* (
+    bot: BotRecord,
+    projectId: ProjectId,
+    project: Project | null,
+  ) {
+    if (bot.defaultRuntimeMode != null) return bot.defaultRuntimeMode;
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(operationError("Failed to resolve a mode for this bot.", bot.id)),
     );
-    const commandId = input.commandId ?? (yield* newCommandId);
-    const result = yield* threadLaunch
-      .launch({
-        commandId,
-        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-        projectId,
-        title: input.title ?? `${bot.name}`,
-        titleRenamed: input.title !== undefined,
-        modelSelection,
-        runtimeMode: input.runtimeMode ?? bot.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
-        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-        managedByBotId: bot.id,
-        workspaceStrategy: { type: "root" },
-        ...(input.message === undefined || input.message.length === 0
-          ? {}
-          : {
-              initialMessage: {
-                ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
-                ...(input.senderThreadId === undefined
-                  ? {}
-                  : { senderThreadId: input.senderThreadId }),
-                text: input.message,
-                attachments: [],
-              },
-            }),
-        createdBy: input.createdBy ?? "user",
-        creationSource: input.createdBy === "agent" ? "mcp" : "server",
-      })
-      .pipe(Effect.mapError(operationError("Failed to launch the bot thread.", bot.id)));
-    return result.threadId;
+    return resolveProjectSettings(settings, projectId, project).settings.defaultRuntimeMode;
   });
 
   const createMainThread = Effect.fn("BotThreadLauncher.createMainThread")(function* (
     bot: BotRecord,
     fallbackModel?: ModelSelection,
-    runtimeMode?: RuntimeMode,
+    firstMessage?: { readonly text: string; readonly senderThreadId?: ThreadId },
   ) {
-    const threadId = yield* launchBotThread({
-      bot,
-      title: botMainThreadTitle(bot.name),
-      fallbackModel,
-      runtimeMode,
-    });
+    const { projectId, project } = yield* projectForBot(bot);
+    const runtimeMode = yield* runtimeModeForBot(bot, projectId, project);
+    const result = yield* threadLaunch
+      .launch({
+        commandId: yield* newCommandId,
+        projectId,
+        title: botMainThreadTitle(bot.name),
+        titleRenamed: true,
+        modelSelection: yield* modelForBot(bot, project, fallbackModel),
+        runtimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        workspaceStrategy: { type: "root" },
+        ...(firstMessage === undefined
+          ? {}
+          : {
+              initialMessage: {
+                ...(firstMessage.senderThreadId === undefined
+                  ? {}
+                  : { senderThreadId: firstMessage.senderThreadId }),
+                text: firstMessage.text,
+                attachments: [],
+              },
+            }),
+        createdBy: "user",
+        creationSource: "server",
+      })
+      .pipe(Effect.mapError(operationError("Failed to launch the bot thread.", bot.id)));
     yield* bots
-      .setMainThreadId({ id: bot.id, threadId })
+      .setMainThreadId({ id: bot.id, threadId: result.threadId })
       .pipe(Effect.mapError(operationError("Failed to save the bot main thread.", bot.id)));
-    return threadId;
+    return { threadId: result.threadId, projectId, runtimeMode };
   });
 
-  return { modelForBot, launchBotThread, createMainThread };
+  return { modelForBot, runtimeModeForBot, createMainThread };
 }

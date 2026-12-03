@@ -22,7 +22,6 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { deriveAuthClientMetadata } from "../auth/utils.ts";
-import { BotDatabase } from "../bots/BotDatabase.ts";
 import * as ServerConfig from "../config.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { isProcessAlive } from "../serverRuntimeState.ts";
@@ -87,15 +86,6 @@ const getDrainToken = Effect.gen(function* () {
 });
 
 const hasIdleThreads = Effect.gen(function* () {
-  const bots = yield* BotDatabase;
-  const [{ busy } = { busy: 1 }] = yield* bots<{ busy: number }>`
-    SELECT EXISTS(
-      SELECT 1 FROM bot_handoffs WHERE status IN ('pending', 'working')
-      UNION ALL SELECT 1 FROM bot_inbox_items
-      WHERE status = 'pending' AND kind IN ('permission_approval', 'user_question')
-    ) AS busy
-  `;
-  if (busy) return false;
   const orchestrator = yield* OrchestratorV2;
   const { threads, archivedThreads } = yield* orchestrator.getShellSnapshot();
   return !threads.some(isLiveSubagentShell) && !archivedThreads.some(isLiveSubagentShell);

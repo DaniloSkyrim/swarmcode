@@ -2,18 +2,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
-  type BotHandoff,
-  BotHandoffId,
-  type BotId,
+  CommandId,
+  type ThreadId as ThreadIdType,
   ProjectId,
-  type BotInboxItem,
-  BotInboxItemId,
   ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -23,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -34,8 +33,10 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -64,7 +65,6 @@ import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 import { hatchRetiredPromptHashes, hatchTemplate } from "./BotHatch.ts";
-import type * as SqlClient from "effect/sql/SqlClient";
 
 const at = "2026-01-01T00:00:00.000Z";
 const threadId = (value: string) => ThreadId.make(`thread:${value}`);
@@ -86,6 +86,7 @@ const withService = <A, E, R>(
     | ServerConfig.ServerConfig
     | R
   >,
+  threads: Layer.Layer<never> = Layer.empty,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -103,6 +104,7 @@ const withService = <A, E, R>(
     );
     const serviceLayer = BotService.layer.pipe(
       Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
+      Layer.provide(threads),
     );
     return yield* Effect.provide(use, serviceLayer);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
@@ -148,6 +150,285 @@ it.effect("creates bots with normalized unique handles and synced identity memor
       assert.equal(withThread.mainThreadId, threadId("main"));
     }),
   ),
+);
+
+/** Thread management over a map of shells, recording the commands bots dispatch. */
+const fakeThreads = (titles: Record<string, string>) => {
+  const shells = new Map(
+    Object.entries(titles).map(([id, title]) => [
+      threadId(id),
+      {
+        id: threadId(id),
+        title,
+        pinnedAt: null as string | null,
+        deletedAt: null,
+        archivedAt: null,
+      },
+    ]),
+  );
+  const commands: Array<{ readonly type: string; readonly threadId: ThreadId; title?: string }> =
+    [];
+  const layer = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (id) => Effect.succeed((shells.get(id) ?? null) as never),
+    dispatch: ((command: { type: string; threadId: ThreadId; title?: string }) => {
+      commands.push(command);
+      const shell = shells.get(command.threadId);
+      if (shell !== undefined && command.type === "thread.pin") shell.pinnedAt = at;
+      if (shell !== undefined && command.title !== undefined) shell.title = command.title;
+      return Effect.succeed({ sequence: commands.length } as never);
+    }) as never,
+  });
+  return { shells, commands, layer };
+};
+
+it.effect("pins a bot's main chat when it is set, and never re-pins one the user unpinned", () => {
+  const threads = fakeThreads({ main: "Pinner" });
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const bot = yield* service.create({ name: "Pinner" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      assert.deepEqual(
+        threads.commands.map(({ type }) => type),
+        ["thread.pin"],
+      );
+      threads.shells.get(threadId("main"))!.pinnedAt = null;
+      yield* service.update({ id: bot.id, title: "Still a bot" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      assert.equal(threads.commands.length, 1);
+    }),
+    threads.layer,
+  );
+});
+
+it.effect("pins and retitles existing bots' main chats once", () => {
+  const threads = fakeThreads({});
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const bot = yield* service.create({ name: "Scout" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("legacy") });
+      assert.deepEqual(threads.commands, []);
+      threads.shells.set(threadId("legacy"), {
+        id: threadId("legacy"),
+        title: "Scout main",
+        pinnedAt: null,
+        deletedAt: null,
+        archivedAt: null,
+      });
+
+      yield* service.pinMainThreadsOnce;
+      assert.deepEqual(
+        threads.commands.map(({ type }) => type),
+        ["thread.pin", "thread.metadata.update"],
+      );
+      assert.equal(threads.shells.get(threadId("legacy"))?.title, "Scout");
+
+      threads.shells.get(threadId("legacy"))!.pinnedAt = null;
+      yield* service.pinMainThreadsOnce;
+      assert.equal(threads.commands.length, 2);
+    }),
+    threads.layer,
+  );
+});
+
+it.effect("moves R3's bot-tagged work, routines and main chat modes over once", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-delegate-only-" });
+    const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const configLayer = ServerConfig.ServerConfig.layerTest(
+      process.cwd(),
+      path.join(directory, "home"),
+    ).pipe(Layer.provideMerge(platformLayer));
+    const databaseLayer = BotDatabase.layerConfig.pipe(Layer.provideMerge(configLayer));
+    const storeLayer = BotStore.layer.pipe(Layer.provideMerge(databaseLayer));
+
+    const shell = (id: string, fields: Record<string, unknown> = {}) => ({
+      id: threadId(id),
+      projectId,
+      title: id,
+      deletedAt: null,
+      archivedAt: null,
+      settledOverride: null,
+      activeRunId: null,
+      status: "idle",
+      activityRunStatus: null,
+      pendingRuntimeRequest: null,
+      pendingBackgroundTasks: [],
+      ...fields,
+    });
+    const shells = new Map(
+      [
+        shell("main", { runtimeMode: "full-access" }),
+        shell("picky-main", { runtimeMode: "approval-required" }),
+        shell("finished"),
+        shell("running", { activeRunId: "run:live", status: "running" }),
+        shell("already-settled", { settledOverride: "settled" }),
+      ].map((entry) => [entry.id as string, entry]),
+    );
+    const settled: Array<string> = [];
+    const modes: Array<readonly [string, string]> = [];
+    const threadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (id) => Effect.succeed((shells.get(id) ?? null) as never),
+      dispatch: ((command: { type: string; threadId: string; runtimeMode?: string }) => {
+        if (command.type === "thread.runtime-mode.set") {
+          modes.push([command.threadId, command.runtimeMode!]);
+        }
+        return Effect.succeed({ sequence: 0 });
+      }) as never,
+      settleThread: (input) =>
+        Effect.sync(() => {
+          settled.push(input.threadId);
+          return { sequence: settled.length };
+        }),
+    });
+    const routine = {
+      id: ScheduledTaskId.make("task:linked"),
+      title: "Daily check",
+      prompt: "Check the build.",
+      enabled: true,
+      schedule: { type: "interval", everyMinutes: 60 },
+      projectId,
+      threadId: null,
+      threadMode: "new_thread",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    };
+    const orphan = { ...routine, id: ScheduledTaskId.make("task:orphan"), title: "Lost check" };
+    const upserts: Array<Record<string, unknown>> = [];
+    const disabled: Array<string> = [];
+    const tasksLayer = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+      list: () => Effect.succeed({ tasks: [routine, orphan] } as never),
+      setEnabled: (input) =>
+        Effect.sync(() => {
+          disabled.push(input.id);
+          return {} as never;
+        }),
+      upsert: (input) =>
+        Effect.sync(() => {
+          upserts.push(input as never);
+          return {} as never;
+        }),
+    });
+    const stateLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+
+    yield* Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const botsSql = yield* BotDatabase.BotDatabase;
+      const stateSql = yield* SqlClient.SqlClient;
+      const bot = yield* service.create({ name: "Scout", defaultRuntimeMode: "auto" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      const picky = yield* service.create({ name: "Picky", defaultRuntimeMode: "auto" });
+      yield* service.setMainThreadId({ id: picky.id, threadId: threadId("picky-main") });
+      const chatless = yield* service.create({ name: "Chatless" });
+
+      yield* botsSql`CREATE TABLE bot_schedule_links (scheduled_task_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, updated_at TEXT NOT NULL)`;
+      yield* botsSql`CREATE TABLE bot_inbox_items (id TEXT PRIMARY KEY)`;
+      yield* botsSql`INSERT INTO bot_schedule_links VALUES (${routine.id}, ${bot.id}, ${at})`;
+      yield* botsSql`INSERT INTO bot_schedule_links VALUES (${orphan.id}, ${chatless.id}, ${at})`;
+      // The user moved Picky's main chat to approval-required themselves.
+      yield* stateSql`CREATE TABLE orchestration_events (aggregate_kind TEXT NOT NULL, stream_id TEXT NOT NULL, event_type TEXT NOT NULL)`;
+      yield* stateSql`INSERT INTO orchestration_events VALUES ('thread', ${threadId("picky-main")}, 'thread.runtime-mode-updated')`;
+      yield* stateSql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT, payload_json TEXT NOT NULL)`;
+      for (const [id, payload] of [
+        ["main", { managedByBotId: bot.id }],
+        ["finished", { managedByBotId: bot.id }],
+        ["running", { managedByLinkedBot: { botId: "remote" } }],
+        ["already-settled", { managedByBotId: bot.id }],
+        ["untagged", {}],
+      ] as const) {
+        yield* stateSql`INSERT INTO orchestration_v2_projection_threads VALUES (${threadId(id)}, NULL, NULL, ${JSON.stringify(payload)})`;
+      }
+
+      yield* service.moveToDelegateOnlyOnce;
+      // The routine now posts a fresh session into the bot's main chat.
+      assert.deepInclude(upserts[0], {
+        id: routine.id,
+        requireExisting: true,
+        threadId: threadId("main"),
+        threadMode: "fresh_session",
+        runtimeMode: "approval-required",
+      });
+      assert.equal(upserts.length, 1);
+      // A routine whose bot has no main chat is turned off rather than left unowned.
+      assert.deepEqual(disabled, [orphan.id]);
+      // Finished work is settled; the main chat and live work stay as they are.
+      assert.deepEqual(settled, [threadId("finished")]);
+      // The main chat R3 left in full-access takes its bot's mode; the user's own choice stays.
+      assert.deepEqual(modes, [[threadId("main"), "auto"]]);
+      const left = yield* botsSql<{ readonly name: string }>`
+        SELECT name FROM sqlite_schema WHERE name IN ('bot_schedule_links', 'bot_inbox_items')
+      `;
+      assert.deepEqual(left, []);
+
+      yield* service.moveToDelegateOnlyOnce;
+      assert.equal(upserts.length, 1);
+      assert.equal(disabled.length, 1);
+      assert.equal(settled.length, 1);
+      assert.equal(modes.length, 1);
+    }).pipe(
+      Effect.provide(
+        BotService.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              storeLayer,
+              BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer)),
+              configLayer,
+              stateLayer,
+            ),
+          ),
+          Layer.provide(Layer.mergeAll(threadsLayer, tasksLayer)),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.effect(
+  "pins and retitles an archived bot's main chat too, and a rename follows either title",
+  () => {
+    const threads = fakeThreads({});
+    return withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const shelved = yield* service.create({ name: "Shelved" });
+        yield* service.setMainThreadId({ id: shelved.id, threadId: threadId("shelved") });
+        yield* service.archive(shelved.id);
+        const renamed = yield* service.create({ name: "Old Name" });
+        yield* service.setMainThreadId({ id: renamed.id, threadId: threadId("renamed") });
+        for (const [id, title] of [
+          ["shelved", "Shelved main"],
+          ["renamed", "Old Name main"],
+        ] as const) {
+          threads.shells.set(threadId(id), {
+            id: threadId(id),
+            title,
+            pinnedAt: null,
+            deletedAt: null,
+            archivedAt: null,
+          });
+        }
+
+        // A rename before the one-time step still finds the main chat by its old " main" title.
+        yield* service.update({ id: renamed.id, name: "New Name" });
+        assert.equal(threads.shells.get(threadId("renamed"))?.title, "New Name");
+
+        yield* service.pinMainThreadsOnce;
+        assert.equal(threads.shells.get(threadId("shelved"))?.title, "Shelved");
+        assert.isNotNull(threads.shells.get(threadId("shelved"))?.pinnedAt);
+
+        // Unarchiving leaves the pin to the user: an unpinned main chat stays unpinned.
+        threads.shells.get(threadId("shelved"))!.pinnedAt = null;
+        const pins = threads.commands.filter(({ type }) => type === "thread.pin").length;
+        yield* service.archive(shelved.id, false);
+        assert.equal(threads.commands.filter(({ type }) => type === "thread.pin").length, pins);
+      }),
+      threads.layer,
+    );
+  },
 );
 
 it.effect(
@@ -732,49 +1013,6 @@ it.effect("rejects explicit handle conflicts and releases handles while archived
   ),
 );
 
-it.effect("summarizes pending inbox work into live bot state", () =>
-  withService(
-    Effect.gen(function* () {
-      const service = yield* BotService.BotService;
-      const store = yield* BotStore.BotStore;
-      const created = yield* service.create({ name: "Operator" });
-      const item = (
-        id: string,
-        kind: BotInboxItem["kind"],
-        thread = threadId("work"),
-      ): BotInboxItem => ({
-        id: BotInboxItemId.make(`bot-inbox:${id}`),
-        botId: created.id,
-        kind,
-        status: "pending",
-        threadId: thread,
-        projectId: null,
-        runtimeRequestId: null,
-        runId: null,
-        turnItemId: null,
-        handoffId: null,
-        title: id,
-        summary: null,
-        payloadJson: null,
-        createdAt: at,
-        updatedAt: at,
-        resolvedAt: null,
-      });
-      yield* store.upsertInboxItem(item("approval", "permission_approval"));
-      yield* store.upsertInboxItem(item("question", "user_question"));
-      yield* store.upsertInboxItem(item("other", "pr_update", threadId("other")));
-      const summary = yield* service.getSummary({ id: created.id });
-      assert.equal(summary?.activity, "needs_approval");
-      assert.equal(summary?.pendingApprovalsCount, 1);
-      assert.equal(summary?.pendingQuestionsCount, 1);
-      // Only blocked work is active: the unread PR update thread is history, not work.
-      assert.equal(summary?.activeThreadsCount, 1);
-      assert.equal(summary?.unreadCount, 3);
-      assert.isFalse(summary?.identityDrift);
-    }),
-  ),
-);
-
 it.effect("streams the current summaries before live bot writes", () =>
   withService(
     Effect.gen(function* () {
@@ -805,119 +1043,6 @@ it.effect("streams the current summaries before live bot writes", () =>
   ),
 );
 
-const inboxItem = (
-  botId: BotId,
-  id: string,
-  kind: BotInboxItem["kind"],
-  options: { readonly createdAt?: string; readonly thread?: ThreadId } = {},
-): BotInboxItem => ({
-  id: BotInboxItemId.make(`bot-inbox:${id}`),
-  botId,
-  kind,
-  status: "pending",
-  threadId: options.thread ?? threadId("work"),
-  projectId: null,
-  runtimeRequestId: null,
-  runId: null,
-  turnItemId: null,
-  handoffId: null,
-  title: id,
-  summary: null,
-  payloadJson: null,
-  createdAt: options.createdAt ?? at,
-  updatedAt: options.createdAt ?? at,
-  resolvedAt: null,
-});
-
-it.effect("treats unread completed runs as idle, not working", () =>
-  withService(
-    Effect.gen(function* () {
-      const service = yield* BotService.BotService;
-      const store = yield* BotStore.BotStore;
-      const created = yield* service.create({ name: "Sentinel" });
-      yield* store.upsertInboxItem(inboxItem(created.id, "done-1", "run_completed"));
-      yield* store.upsertInboxItem(
-        inboxItem(created.id, "done-2", "run_completed", {
-          createdAt: "2026-01-02T00:00:00.000Z",
-          thread: threadId("other"),
-        }),
-      );
-      const summary = yield* service.getSummary({ id: created.id });
-      assert.equal(summary?.activity, "idle");
-      assert.equal(summary?.activeThreadsCount, 0);
-      assert.equal(summary?.unreadCount, 2);
-    }),
-  ),
-);
-
-it.effect("recovers from an old failed run once a later run completes", () =>
-  withService(
-    Effect.gen(function* () {
-      const service = yield* BotService.BotService;
-      const store = yield* BotStore.BotStore;
-      const created = yield* service.create({ name: "Atlas" });
-      yield* store.upsertInboxItem(
-        inboxItem(created.id, "failed", "run_failed", { createdAt: "2026-01-01T00:00:00.000Z" }),
-      );
-      assert.equal((yield* service.getSummary({ id: created.id }))?.activity, "error");
-
-      yield* store.upsertInboxItem(
-        inboxItem(created.id, "done", "run_completed", { createdAt: "2026-01-02T00:00:00.000Z" }),
-      );
-      assert.equal((yield* service.getSummary({ id: created.id }))?.activity, "idle");
-
-      yield* store.upsertInboxItem(
-        inboxItem(created.id, "failed-again", "run_failed", {
-          createdAt: "2026-01-03T00:00:00.000Z",
-        }),
-      );
-      assert.equal((yield* service.getSummary({ id: created.id }))?.activity, "error");
-
-      // Reading the latest failure clears the error even though it stays the latest run.
-      yield* store.updateInboxItemStatus(BotInboxItemId.make("bot-inbox:failed-again"), "resolved");
-      assert.equal((yield* service.getSummary({ id: created.id }))?.activity, "idle");
-    }),
-  ),
-);
-
-it.effect("shows working only while a handoff runs for the bot", () =>
-  withService(
-    Effect.gen(function* () {
-      const service = yield* BotService.BotService;
-      const store = yield* BotStore.BotStore;
-      const from = yield* service.create({ name: "Lead" });
-      const to = yield* service.create({ name: "Helper" });
-      const handoff: BotHandoff = {
-        id: BotHandoffId.make("bot-handoff:1"),
-        fromBotId: from.id,
-        toBotId: to.id,
-        sourceThreadId: threadId("source"),
-        targetThreadId: threadId("target"),
-        prompt: "Please help",
-        summary: null,
-        status: "working",
-        depth: 1,
-        createdAt: at,
-        updatedAt: at,
-        completedAt: null,
-      };
-      yield* store.createHandoff(handoff);
-      const helper = yield* service.getSummary({ id: to.id });
-      assert.equal(helper?.activity, "working");
-      assert.equal(helper?.activeThreadsCount, 1);
-      assert.equal((yield* service.getSummary({ id: from.id }))?.activity, "idle");
-
-      yield* store.updateHandoff({ ...handoff, status: "completed", completedAt: at });
-      assert.equal((yield* service.getSummary({ id: to.id }))?.activity, "idle");
-
-      // A blocked request still outranks running work.
-      yield* store.createHandoff({ ...handoff, id: BotHandoffId.make("bot-handoff:2") });
-      yield* store.upsertInboxItem(inboxItem(to.id, "approval", "permission_approval"));
-      assert.equal((yield* service.getSummary({ id: to.id }))?.activity, "needs_approval");
-    }),
-  ),
-);
-
 it.effect("persists the global bot settings in the bots database", () =>
   withService(
     Effect.gen(function* () {
@@ -935,187 +1060,6 @@ it.effect("persists the global bot settings in the bots database", () =>
       assert.deepStrictEqual(yield* service.getSettings, { defaultModelSelection: null });
     }),
   ),
-);
-
-it.effect("deletes linked scheduled tasks and schedule links when deleting a bot", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-delete-schedules-" });
-    const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-    const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer));
-    const configLayer = ServerConfig.ServerConfig.layerTest(
-      process.cwd(),
-      path.join(directory, "home"),
-    ).pipe(Layer.provideMerge(platformLayer));
-    const storeLayer = BotStore.layer.pipe(
-      Layer.provide(BotDatabase.layerConfig),
-      Layer.provide(configLayer),
-    );
-    const deletedTaskIds: Array<ScheduledTaskId> = [];
-    const scheduledTaskLayer = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-      delete: (input) => {
-        deletedTaskIds.push(input.id);
-        return Effect.succeed({ id: input.id });
-      },
-    });
-    const serviceLayer = BotService.layer.pipe(
-      Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer, scheduledTaskLayer)),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* BotService.BotService;
-      const store = yield* BotStore.BotStore;
-      const alpha = yield* service.create({ name: "Alpha" });
-      const beta = yield* service.create({ name: "Beta" });
-      const alphaTask = ScheduledTaskId.make("task:alpha");
-      const betaTask = ScheduledTaskId.make("task:beta");
-      yield* store.setScheduleBotLink(alphaTask, alpha.id);
-      yield* store.setScheduleBotLink(betaTask, beta.id);
-
-      assert.isTrue(yield* service.delete({ id: alpha.id }));
-      assert.deepStrictEqual(deletedTaskIds, [alphaTask]);
-      assert.deepStrictEqual(
-        (yield* store.listScheduleBotLinks()).map((link) => [link.scheduledTaskId, link.botId]),
-        [[betaTask, beta.id]],
-      );
-    }).pipe(Effect.provide(serviceLayer));
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-);
-
-it.effect(
-  "listSummaries runs a fixed number of SQL queries without decoding resolved inbox history",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-summary-perf-" });
-      const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-      const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer));
-      const configLayer = ServerConfig.ServerConfig.layerTest(
-        process.cwd(),
-        path.join(directory, "home"),
-      ).pipe(Layer.provideMerge(platformLayer));
-
-      let sqlStatements = 0;
-      const countingDbLayer = Layer.effect(
-        BotDatabase.BotDatabase,
-        Effect.map(BotDatabase.BotDatabase, (sql) => {
-          const proxy = new Proxy(sql, {
-            apply(target, thisArg, argArray) {
-              sqlStatements += 1;
-              return Reflect.apply(target, thisArg, argArray);
-            },
-          });
-          return proxy as SqlClient.SqlClient;
-        }),
-      ).pipe(Layer.provide(BotDatabase.layerConfig), Layer.provide(configLayer));
-
-      const storeLayer = BotStore.layer.pipe(
-        Layer.provideMerge(countingDbLayer),
-        Layer.provide(configLayer),
-      );
-      const serviceLayer = BotService.layer.pipe(
-        Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer)),
-      );
-
-      yield* Effect.gen(function* () {
-        const service = yield* BotService.BotService;
-        const store = yield* BotStore.BotStore;
-        const sql = yield* BotDatabase.BotDatabase;
-
-        const alpha = yield* service.create({ name: "Alpha" });
-
-        sqlStatements = 0;
-        const oneBotSummaries = yield* service.listSummaries();
-        const queriesForOneBot = sqlStatements;
-        assert.equal(oneBotSummaries.length, 1);
-        assert.equal(oneBotSummaries[0]?.activity, "idle");
-
-        const extraBots = yield* Effect.forEach(["Beta", "Gamma", "Delta", "Epsilon"], (name) =>
-          service.create({ name }),
-        );
-        const beta = extraBots[0]!;
-        const gamma = extraBots[1]!;
-
-        // Seed an older pending failure followed by a newer resolved completion on Alpha;
-        // the newer completion must still clear Alpha's error state.
-        yield* store.upsertInboxItem(
-          inboxItem(alpha.id, "old-fail", "run_failed", {
-            createdAt: "2026-01-01T00:00:00.000Z",
-          }),
-        );
-        yield* store.upsertInboxItem(
-          inboxItem(alpha.id, "newer-ok", "run_completed", {
-            createdAt: "2026-01-02T00:00:00.000Z",
-          }),
-        );
-        yield* store.updateInboxItemStatus(BotInboxItemId.make("bot-inbox:newer-ok"), "resolved");
-
-        // Seed a pending latest failure on Beta.
-        yield* store.upsertInboxItem(
-          inboxItem(beta.id, "beta-fail", "run_failed", {
-            createdAt: "2026-01-03T00:00:00.000Z",
-          }),
-        );
-
-        // Seed an overlapping pending approval + working handoff on Gamma's same thread to verify deduplication.
-        yield* store.upsertInboxItem(
-          inboxItem(gamma.id, "gamma-approval", "permission_approval", {
-            thread: threadId("shared"),
-          }),
-        );
-        yield* store.createHandoff({
-          id: BotHandoffId.make("bot-handoff:gamma-work"),
-          fromBotId: alpha.id,
-          toBotId: gamma.id,
-          sourceThreadId: threadId("src"),
-          targetThreadId: threadId("shared"),
-          prompt: "Help",
-          summary: null,
-          status: "working",
-          depth: 0,
-          createdAt: at,
-          updatedAt: at,
-          completedAt: null,
-        });
-
-        // Insert resolved/dismissed historical rows with intentionally invalid payload_json
-        // so any full-history row decoding in listSummaries would immediately fail.
-        for (let index = 0; index < 30; index += 1) {
-          const targetBot = [alpha, ...extraBots][index % 5]!;
-          yield* sql`
-            INSERT INTO bot_inbox_items (
-              id, bot_id, kind, status, thread_id, runtime_request_id, run_id, handoff_id,
-              payload_json, created_at, updated_at, resolved_at
-            ) VALUES (
-              ${`bot-inbox:history:${index}`}, ${targetBot.id}, ${"pr_update"}, ${"dismissed"},
-              ${threadId(`hist-${index}`)}, ${null}, ${null}, ${null},
-              ${"{not-valid-json"}, ${"2025-12-01T00:00:00.000Z"}, ${"2025-12-01T00:00:00.000Z"},
-              ${"2025-12-01T00:00:00.000Z"}
-            )
-          `;
-        }
-
-        sqlStatements = 0;
-        const fiveBotSummaries = yield* service.listSummaries();
-        const queriesForFiveBots = sqlStatements;
-
-        assert.equal(
-          queriesForFiveBots,
-          queriesForOneBot,
-          `expected a fixed number of SQL queries regardless of bot count (1 bot=${queriesForOneBot}, 5 bots=${queriesForFiveBots})`,
-        );
-
-        const byId = new Map(fiveBotSummaries.map((summary) => [summary.id, summary]));
-        assert.equal(byId.get(alpha.id)?.activity, "idle");
-        assert.equal(byId.get(alpha.id)?.unreadCount, 1);
-        assert.equal(byId.get(beta.id)?.activity, "error");
-        assert.equal(byId.get(beta.id)?.unreadCount, 1);
-        assert.equal(byId.get(gamma.id)?.activity, "needs_approval");
-        assert.equal(byId.get(gamma.id)?.activeThreadsCount, 1);
-        assert.equal(byId.get(gamma.id)?.pendingApprovalsCount, 1);
-      }).pipe(Effect.provide(serviceLayer));
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
 it.effect(
@@ -1177,27 +1121,47 @@ it.effect(
       yield* Effect.gen(function* () {
         const bots = yield* BotService.BotService;
         const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        for (const id of ["alpha-main", "beta-main"]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId: threadId(id),
+            projectId,
+            title: id,
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
         const alpha = yield* bots.create({ name: "Alpha" });
         const beta = yield* bots.create({ name: "Beta" });
-        const routine = (id: string, title: string, managedByBotId: BotId) => ({
+        // A bot's routines are the tasks that post into its main chat.
+        yield* bots.setMainThreadId({ id: alpha.id, threadId: threadId("alpha-main") });
+        yield* bots.setMainThreadId({ id: beta.id, threadId: threadId("beta-main") });
+        const routine = (id: string, title: string, mainThreadId: ThreadIdType) => ({
           id: ScheduledTaskId.make(id),
           title,
           prompt: `Run ${title}`,
           enabled: true,
           schedule: { type: "interval" as const, everyMs: 60_000 },
           projectId,
-          threadId: null,
-          managedByBotId,
+          threadId: mainThreadId,
+          threadMode: "fresh_session" as const,
           workspaceStrategy: { type: "root" as const },
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
           runtimeMode: "full-access" as const,
           interactionMode: "default" as const,
         });
         const { task: alphaTask } = yield* scheduledTasks.upsert(
-          routine("task:prod-alpha", "Alpha routine", alpha.id),
+          routine("task:prod-alpha", "Alpha routine", threadId("alpha-main")),
         );
         const { task: betaTask } = yield* scheduledTasks.upsert(
-          routine("task:prod-beta", "Beta routine", beta.id),
+          routine("task:prod-beta", "Beta routine", threadId("beta-main")),
         );
 
         assert.deepStrictEqual(

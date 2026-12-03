@@ -4,11 +4,7 @@ import {
   WS_METHODS,
   type BotId,
   type BotRecord,
-  MessageId,
   type BotConnectedAppConfigureInput,
-  type BotInboxRespondInput,
-  type BotThreadsLaunchInput,
-  type BotThreadsMoveInput,
   type BotSettingsUpdateInput,
   type BotUpdateInput,
   type BotWorkflowStartInput,
@@ -26,14 +22,11 @@ import * as Stream from "effect/Stream";
 
 import type * as BotService from "../bots/BotService.ts";
 import type * as BotMemoryService from "../bots/BotMemoryService.ts";
-import type * as BotHandoffService from "../bots/BotHandoffService.ts";
 import type * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
-import type * as BotEventRouter from "../bots/BotEventRouter.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import type * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { moveThreadToBot } from "../bots/BotThreadMove.ts";
 import { makeBotThreadLauncher } from "../bots/BotThreadLauncher.ts";
 import * as Option from "effect/Option";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -62,9 +55,7 @@ const notFound = (botId: BotId) => new BotOperationError({ message: "Bot not fou
 export function makeBotsRpcHandlers(deps: {
   readonly bots: BotService.BotService["Service"];
   readonly botMemory: BotMemoryService.BotMemoryService["Service"];
-  readonly botHandoffs: BotHandoffService.BotHandoffService["Service"];
   readonly botConnectedApps: BotConnectedAppsService.BotConnectedAppsService["Service"];
-  readonly botEventRouter: BotEventRouter.BotEventRouter["Service"];
   readonly botStore: BotStore.BotStore["Service"];
   readonly projections: ProjectionStore.ProjectionStoreV2["Service"];
   readonly threadLaunch: ThreadLaunchService.ThreadLaunchService["Service"];
@@ -82,9 +73,7 @@ export function makeBotsRpcHandlers(deps: {
   const {
     bots,
     botMemory,
-    botHandoffs,
     botConnectedApps,
-    botEventRouter,
     botStore,
     projections,
     threadManagement,
@@ -95,7 +84,7 @@ export function makeBotsRpcHandlers(deps: {
     threadMove,
     newCommandId,
   } = deps;
-  const { modelForBot, launchBotThread, createMainThread } = makeBotThreadLauncher(deps);
+  const { modelForBot, createMainThread } = makeBotThreadLauncher(deps);
 
   const requireBot = Effect.fn("BotsRpcHandlers.requireBot")(function* (botId: BotId) {
     const bot = yield* botStore
@@ -171,7 +160,7 @@ export function makeBotsRpcHandlers(deps: {
       if (summary === null) return yield* notFound(botId);
       return { bot: summary, threadId: existing.id };
     }
-    const threadId = yield* createMainThread(bot);
+    const { threadId } = yield* createMainThread(bot);
     const summary = yield* bots
       .getSummary({ id: botId })
       .pipe(Effect.mapError(operationError("Failed to load bot.", botId)));
@@ -192,7 +181,10 @@ export function makeBotsRpcHandlers(deps: {
         botId: input.botId,
       });
     }
-    if (shell.managedByBotId !== input.botId) {
+    const owner = yield* bots
+      .threadOwner(shell.id)
+      .pipe(Effect.mapError(operationError("Failed to inspect the bot thread.", input.botId)));
+    if (owner?.id !== input.botId) {
       return yield* new BotOperationError({
         message: "That thread is not managed by this bot.",
         botId: input.botId,
@@ -243,12 +235,7 @@ export function makeBotsRpcHandlers(deps: {
       Stream.unwrap(
         Effect.gen(function* () {
           const botSub = yield* bots.subscribeBotChanges;
-          const inboxSub = yield* botEventRouter.subscribeInboxSignals;
-          const handoffSub = yield* botHandoffs.subscribeHandoffSignals;
-          const signals = Stream.merge(
-            Stream.merge(Stream.fromSubscription(botSub), Stream.fromSubscription(inboxSub)),
-            Stream.fromSubscription(handoffSub),
-          );
+          const signals = Stream.fromSubscription(botSub);
           return Stream.concat(
             Stream.fromEffect(botListResult(input)),
             signals.pipe(
@@ -297,89 +284,6 @@ export function makeBotsRpcHandlers(deps: {
       ),
     [WS_METHODS.botsEnsureMainThread]: (input: { readonly botId: BotId }) =>
       ensureMainThread(input.botId),
-    [WS_METHODS.botsInboxList]: (input: {
-      readonly botId: BotId;
-      readonly status?: "pending" | "resolved" | "dismissed" | "expired" | undefined;
-    }) =>
-      botStore.listInboxItems(input).pipe(
-        Effect.map((items) => ({ items })),
-        Effect.mapError(operationError("Failed to list the bot inbox.", input.botId)),
-      ),
-    [WS_METHODS.botsInboxRespond]: (input: BotInboxRespondInput) =>
-      botEventRouter.respondToInboxItem(input).pipe(
-        Effect.map((item) => ({ item })),
-        Effect.mapError(operationError("Failed to respond to the bot inbox item.")),
-      ),
-    [WS_METHODS.botsInboxDismiss]: (input: {
-      readonly botId: BotId;
-      readonly itemId: Parameters<typeof botEventRouter.dismissInboxItem>[1];
-    }) =>
-      botEventRouter.dismissInboxItem(input.botId, input.itemId).pipe(
-        Effect.map((item) => ({ item })),
-        Effect.mapError(operationError("Failed to dismiss the bot inbox item.", input.botId)),
-      ),
-    [WS_METHODS.botsThreadsList]: Effect.fn("BotsRpcHandlers.threadsList")(function* (input: {
-      readonly botId: BotId;
-      readonly includeArchived?: boolean | undefined;
-    }) {
-      yield* requireBot(input.botId);
-      const active = yield* projections
-        .getShellSnapshot({ location: "active" })
-        .pipe(Effect.mapError(operationError("Failed to list bot threads.", input.botId)));
-      const archived =
-        input.includeArchived === true
-          ? yield* projections
-              .getShellSnapshot({ location: "archive" })
-              .pipe(Effect.mapError(operationError("Failed to list bot threads.", input.botId)))
-          : { threads: [], archivedThreads: [] };
-      const threads = [
-        ...active.threads,
-        ...active.archivedThreads,
-        ...archived.threads,
-        ...archived.archivedThreads,
-      ];
-      return {
-        threadIds: threads
-          .filter((thread) => thread.managedByBotId === input.botId)
-          .map((thread) => thread.id),
-      };
-    }),
-    [WS_METHODS.botsThreadsLaunch]: Effect.fn("BotsRpcHandlers.threadsLaunch")(function* (
-      input: BotThreadsLaunchInput,
-    ) {
-      const bot = yield* requireActiveBot(input.botId);
-      const threadId = yield* launchBotThread({
-        bot,
-        projectId: input.projectId,
-        ...(input.title === undefined ? {} : { title: input.title }),
-        message: input.message,
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      });
-      return { threadId };
-    }),
-    [WS_METHODS.botsThreadsMove]: Effect.fn("BotsRpcHandlers.threadsMove")(function* (
-      input: BotThreadsMoveInput,
-    ) {
-      const hereId = yield* serverEnvironment.getEnvironmentId.pipe(
-        Effect.mapError(operationError("Failed to move the thread.", input.toBotId)),
-      );
-      const { toBotEnvironmentId, ...local } = input;
-      const target =
-        toBotEnvironmentId === undefined || toBotEnvironmentId === hereId ? local : input;
-      return yield* moveThreadToBot({ ...target, commandId: yield* newCommandId }).pipe(
-        Effect.provideService(BotStore.BotStore, botStore),
-        Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
-        Effect.mapError((error) =>
-          error._tag === "BotThreadMoveRefusedError"
-            ? new BotOperationError({ message: error.message, botId: input.toBotId })
-            : new BotOperationError({
-                message: "Failed to move the thread.",
-                botId: input.toBotId,
-                cause: error,
-              }),
-        ),
-      );
-    }),
     [WS_METHODS.botsMemoryList]: Effect.fn("BotsRpcHandlers.memoryList")(
       function* (input: { readonly botId: BotId }) {
         const bot = yield* requireBot(input.botId);
@@ -433,102 +337,6 @@ export function makeBotsRpcHandlers(deps: {
       },
       Effect.mapError(operationError("Failed to save bot playbook.")),
     ),
-    [WS_METHODS.botsHandoffsList]: Effect.fn("BotsRpcHandlers.handoffsList")(function* (input: {
-      readonly botId: BotId;
-      readonly activeOnly?: boolean | undefined;
-    }) {
-      yield* requireBot(input.botId);
-      const handoffs = yield* botStore
-        .listHandoffs({ botId: input.botId, activeOnly: input.activeOnly })
-        .pipe(Effect.mapError(operationError("Failed to list bot handoffs.", input.botId)));
-      return { handoffs };
-    }),
-    [WS_METHODS.botsHandoffsCreate]: Effect.fn("BotsRpcHandlers.handoffsCreate")(function* (
-      input: Parameters<typeof botHandoffs.create>[0],
-    ) {
-      const fromBot = yield* requireActiveBot(input.fromBotId);
-      const normalizedHandle = input.toHandle?.trim().toLowerCase();
-      const targetBotId =
-        input.toBotId ??
-        (yield* botStore.getBotByHandle(normalizedHandle ?? "").pipe(
-          Effect.mapError(operationError("Failed to resolve the handoff target.", input.fromBotId)),
-          Effect.map((bot) => bot?.id),
-        ));
-      if (targetBotId === undefined) {
-        return yield* new BotOperationError({
-          message: "The handoff target bot could not be found.",
-          botId: input.fromBotId,
-        });
-      }
-      const targetBot = yield* requireActiveBot(targetBotId);
-      const sourceShell = yield* projections
-        .getThreadShell(input.sourceThreadId)
-        .pipe(
-          Effect.mapError(operationError("Failed to load the source thread.", input.fromBotId)),
-        );
-      if (sourceShell === null) {
-        return yield* new BotOperationError({
-          message: "The handoff source thread no longer exists.",
-          botId: input.fromBotId,
-        });
-      }
-      const handoff = yield* botHandoffs
-        .create(input)
-        .pipe(
-          Effect.mapError(operationError("Failed to create the bot handoff.", input.fromBotId)),
-        );
-      const prompt = `${input.prompt}${input.summary == null ? "" : `\n\nContext:\n${input.summary}`}`;
-      const targetShell = yield* liveThread(input.targetThreadId ?? targetBot.mainThreadId);
-      const commandId = yield* newCommandId;
-      const targetMessageId = MessageId.make(commandId);
-      const targetThreadId = targetShell !== null ? targetShell.id : ThreadId.make(commandId);
-      const started = yield* botHandoffs
-        .start(handoff.id, targetThreadId, { targetMessageId })
-        .pipe(
-          Effect.onError(() => botHandoffs.cancel(handoff.id).pipe(Effect.ignore)),
-          Effect.mapError(operationError("Failed to start the bot handoff.", input.fromBotId)),
-        );
-      const delivery = Effect.gen(function* () {
-        if (targetShell !== null) {
-          const sent = yield* threadManagement.sendToThread({
-            projectId: targetShell.projectId,
-            commandId,
-            threadId: targetShell.id,
-            messageId: targetMessageId,
-            senderThreadId: input.sourceThreadId,
-            text: prompt,
-            attachments: [],
-            mode: "queue",
-            createdBy: "user",
-            creationSource: "server",
-          });
-          return sent?.run?.id;
-        }
-        yield* launchBotThread({
-          bot: targetBot,
-          commandId,
-          threadId: targetThreadId,
-          messageId: targetMessageId,
-          senderThreadId: input.sourceThreadId,
-          projectId: targetBot.assignedProjectIds[0] ?? sourceShell.projectId,
-          title: `Handoff from @${fromBot.handle}`,
-          message: prompt,
-        });
-        return undefined;
-      }).pipe(
-        Effect.mapError(operationError("Failed to deliver the bot handoff.", input.fromBotId)),
-      );
-      const deliveredRunId = yield* delivery.pipe(
-        Effect.onError(() => botHandoffs.cancel(handoff.id).pipe(Effect.ignore)),
-      );
-      const correlated =
-        deliveredRunId === undefined
-          ? started
-          : yield* botHandoffs
-              .start(handoff.id, targetThreadId, { targetMessageId, targetRunId: deliveredRunId })
-              .pipe(Effect.orElseSucceed(() => started));
-      return { handoff: correlated };
-    }),
     [WS_METHODS.botsWorkflowStart]: (input: BotWorkflowStartInput) =>
       invokeWorkflow<PreviewAutomationWorkflowStartResult>({
         request: input,

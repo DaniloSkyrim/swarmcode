@@ -33,7 +33,7 @@ import type {
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotStatusDot } from "./BotStatusDot";
 import { useBotLinkClickHandlers } from "./botLinkClick";
-import { withEffectiveBotActivity } from "./botActivity";
+import { type BotActivity, withEffectiveBotActivity } from "./botActivity";
 import { botMentionMarkdown, resolveTypedBotMentions } from "./botMentionTokens";
 
 /** A composer can mention the bots its own server runs, since that server delivers the mention. */
@@ -91,7 +91,7 @@ function BotOption({
   isActive,
   onHighlight,
   onSelect,
-}: MentionOptionProps & { bot: BotWithLiveState }) {
+}: MentionOptionProps & { bot: BotWithLiveState & BotActivity }) {
   const label = `${bot.name} (@${bot.handle})`;
   return (
     <SharedTooltipTrigger

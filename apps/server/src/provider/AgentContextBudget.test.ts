@@ -14,7 +14,6 @@ import { McpSchema, McpServer } from "effect/ai";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { BotService } from "../bots/BotService.ts";
 import { BotMemoryService } from "../bots/BotMemoryService.ts";
-import { BotHandoffService } from "../bots/BotHandoffService.ts";
 import { ConnectedAppMcpClient } from "../bots/ConnectedAppMcpClient.ts";
 import { BotConnectedAppsService } from "../bots/BotConnectedAppsService.ts";
 import { BotStore } from "../bots/BotStore.ts";
@@ -78,7 +77,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(DocumentText)({}),
   Layer.mock(BotService)({}),
   Layer.mock(BotMemoryService)({}),
-  Layer.mock(BotHandoffService)({}),
   Layer.mock(BotConnectedAppsService)({}),
   Layer.mock(ConnectedAppMcpClient)({}),
   Layer.mock(BotStore)({}),

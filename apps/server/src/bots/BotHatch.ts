@@ -49,7 +49,7 @@ export const hatchRoutines = [
       description: "Find repeated corrections and stalls in recent bot threads.",
       content: `# Hatch friction scan
 
-Use bot_list, then bot_list_threads to sample recent threads across the fleet. Read relevant messages and activity with t3_thread_read. Look for repeated user corrections, abandoned approvals, repeated tool failures, or work that keeps stalling. Distinguish recurring patterns from one-off failures. Skip Hatch's healthcheck threads.
+Use bot_list, then t3_thread_read each bot's main chat (mainThreadId) and the threads it delegated to sample recent work across the fleet. Look for repeated user corrections, abandoned approvals, repeated tool failures, or work that keeps stalling. Distinguish recurring patterns from one-off failures. Skip Hatch's healthcheck threads.
 
 ${proposalOnly}`,
     },
@@ -62,7 +62,7 @@ ${proposalOnly}`,
       description: "Find overlap, idle bots, and opportunities to reduce cost.",
       content: `# Hatch waste audit
 
-Use bot_list for the fleet inventory, bot_memory_read for IDENTITY.md, bot_list_threads for recent activity, and t3_thread_read for evidence. Look for overlapping jobs, grants with no observed use, long prompts that repeat guidance, idle bots, and expensive model choices for routine work. Note the period and sample you inspected. Report token counts only when visible. Treat missing usage evidence as uncertain. Skip Hatch's healthcheck threads.
+Use bot_list for the fleet inventory, bot_memory_read for IDENTITY.md, and t3_thread_read on each bot's main chat and the threads it delegated for recent activity and evidence. Look for overlapping jobs, grants with no observed use, long prompts that repeat guidance, idle bots, and expensive model choices for routine work. Note the period and sample you inspected. Report token counts only when visible. Treat missing usage evidence as uncertain. Skip Hatch's healthcheck threads.
 
 ${proposalOnly}`,
     },

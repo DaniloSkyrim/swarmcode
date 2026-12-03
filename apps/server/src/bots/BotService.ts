@@ -15,7 +15,9 @@ import {
   type BotSummary,
   type BotUpdateInput,
   BotId as BotIdSchema,
+  type ThreadId,
   CommandId,
+  isLiveSubagentShell,
   linkOriginIsFenced,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -33,13 +35,19 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import { botMainThreadTitle, renameBotIdentityHeading } from "./BotIdentity.ts";
+import {
+  botMainThreadTitle,
+  legacyBotMainThreadTitle,
+  renameBotIdentityHeading,
+} from "./BotIdentity.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
+import { threadOwningBot } from "./BotOwnership.ts";
 import {
   type BotFactoryCaller,
   validateFactoryGrants,
@@ -129,19 +137,6 @@ const monogramFor = (name: string) => {
   return letters === undefined || letters === "" ? "B" : letters;
 };
 
-/**
- * The bot's live state from its inbox and handoffs. Unread inbox items are not work:
- * a finished run leaves a pending `run_completed` until it is read, so only blocked
- * requests, a running handoff or an unrecovered latest failure change the status.
- */
-const liveActivity = (stats: BotStore.BotSummaryStats): BotSummary["activity"] => {
-  if (stats.pendingApprovalsCount > 0) return "needs_approval";
-  if (stats.pendingQuestionsCount > 0) return "needs_input";
-  if (stats.hasWorkingHandoff) return "working";
-  if (stats.hasPendingLatestFailure) return "error";
-  return "idle";
-};
-
 export class BotService extends Context.Service<
   BotService,
   {
@@ -180,6 +175,12 @@ export class BotService extends Context.Service<
     ) => Stream.Stream<ReadonlyArray<BotSummary>, BotServiceError>;
     /** Scoped coalesced invalidation subscription ordered before an initial summary read. */
     readonly subscribeBotChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
+    /** The bot whose main chat `threadId` is or descends from, archived bots included. */
+    readonly threadOwner: (threadId: ThreadId) => Effect.Effect<BotRecord | null, BotServiceError>;
+    /** Once per install: pins every bot's main chat and drops the old " main" title suffix. */
+    readonly pinMainThreadsOnce: Effect.Effect<void>;
+    /** Once per install: moves R3's earlier bot-tagged threads and routines onto main chats. */
+    readonly moveToDelegateOnlyOnce: Effect.Effect<void>;
   }
 >()("t3/bots/BotService") {}
 
@@ -188,6 +189,7 @@ const make = Effect.gen(function* () {
   const memory = yield* BotMemoryService.BotMemoryService;
   const scheduledTasks = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+  const stateSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -230,41 +232,35 @@ const make = Effect.gen(function* () {
     return yield* new BotHandleTakenError({ handle: base });
   });
 
-  const summarizeWithStats = Effect.fnUntraced(function* (
-    bot: BotRecord,
-    stats: BotStore.BotSummaryStats,
-  ) {
+  const summarize = Effect.fnUntraced(function* (bot: BotRecord) {
     const identityDrift = yield* memory
       .identityDrift(bot)
       .pipe(Effect.mapError(serviceError("bots.identityDrift")));
-    return {
-      ...bot,
-      activity: liveActivity(stats),
-      pendingApprovalsCount: stats.pendingApprovalsCount,
-      pendingQuestionsCount: stats.pendingQuestionsCount,
-      activeThreadsCount: stats.activeThreadsCount,
-      unreadCount: stats.unreadCount,
-      identityDrift,
-    } satisfies BotSummary;
+    return { ...bot, identityDrift } satisfies BotSummary;
   });
 
   const listSummaries: BotService["Service"]["listSummaries"] = Effect.fn(
     "BotService.listSummaries",
   )(function* (input) {
-    const includeArchived = input?.includeArchived === true;
     const bots = yield* store
-      .listBots({ includeArchived })
+      .listBots({ includeArchived: input?.includeArchived === true })
       .pipe(Effect.mapError(serviceError("bots.list")));
-    if (bots.length === 0) return [];
-    const statsByBot = yield* store
-      .listBotSummaryStats({ includeArchived })
-      .pipe(Effect.mapError(serviceError("bots.summaryStats")));
-    return yield* Effect.forEach(
-      bots,
-      (bot) => summarizeWithStats(bot, statsByBot.get(bot.id) ?? BotStore.EMPTY_BOT_SUMMARY_STATS),
-      { concurrency: 8 },
-    );
+    return yield* Effect.forEach(bots, summarize, { concurrency: 8 });
   });
+
+  const threadOwner: BotService["Service"]["threadOwner"] = Effect.fn("BotService.threadOwner")(
+    function* (threadId) {
+      if (Option.isNone(threads)) return null;
+      const thread = yield* threads.value
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (thread === null) return null;
+      const bots = yield* store
+        .listBots({ includeArchived: true })
+        .pipe(Effect.mapError(serviceError("bots.list")));
+      return yield* threadOwningBot(thread, bots, threads.value.getThreadShell);
+    },
+  );
 
   const requireFactoryCreator = Effect.fnUntraced(function* (caller: BotFactoryCaller) {
     if (caller.botId === undefined) return null;
@@ -298,8 +294,8 @@ const make = Effect.gen(function* () {
     if (
       thread === null ||
       thread.deletedAt !== null ||
-      (thread.managedByBotId !== undefined && thread.managedByBotId !== bot.id) ||
-      thread.title !== botMainThreadTitle(previous.name)
+      (thread.title !== botMainThreadTitle(previous.name) &&
+        thread.title !== legacyBotMainThreadTitle(previous.name))
     ) {
       return;
     }
@@ -311,25 +307,166 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const syncRenamedTitles = Effect.fn("BotService.syncRenamedTitles")(function* (
-    previous: BotRecord,
-    bot: BotRecord,
+  // A bot's main chat is a pinned thread, so stock clients list bots under Pinned.
+  const pinMainThread = Effect.fn("BotService.pinMainThread")(function* (
+    threadId: ThreadId | null,
   ) {
-    yield* renameMainThread(previous, bot).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not rename the bot's main thread", { botId: bot.id, cause }),
-      ),
-    );
-    if (Option.isSome(scheduledTasks)) {
-      yield* scheduledTasks.value
-        .renameBotRoutines(bot.id, previous.name, bot.name)
-        .pipe(
+    if (Option.isNone(threads) || threadId === null) return;
+    const thread = yield* threads.value.getThreadShell(threadId);
+    if (
+      thread === null ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.pinnedAt != null
+    ) {
+      return;
+    }
+    yield* threads.value.dispatch({
+      type: "thread.pin",
+      commandId: CommandId.make(`bot-main-pin:${yield* random.uuidV4()}`),
+      threadId,
+    });
+  });
+
+  const pinNewMainThread = (previous: BotRecord | null, bot: BotRecord) =>
+    bot.mainThreadId === null || bot.mainThreadId === previous?.mainThreadId
+      ? Effect.void
+      : pinMainThread(bot.mainThreadId).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Could not rename the bot's routines", { botId: bot.id, cause }),
+            Effect.logWarning("Could not pin the bot's main thread", { botId: bot.id, cause }),
           ),
         );
+
+  const PIN_MAIN_THREADS_STEP = "r3:main-threads-pinned";
+  const pinMainThreadsOnce = Effect.gen(function* () {
+    if (Option.isNone(threads) || (yield* store.isStepDone(PIN_MAIN_THREADS_STEP))) return;
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
+      if (bot.mainThreadId === null) continue;
+      yield* pinMainThread(bot.mainThreadId);
+      const thread = yield* threads.value.getThreadShell(bot.mainThreadId);
+      if (thread === null || thread.title !== legacyBotMainThreadTitle(bot.name)) continue;
+      yield* threads.value.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`bot-main-title:${yield* random.uuidV4()}`),
+        threadId: thread.id,
+        title: botMainThreadTitle(bot.name),
+      });
     }
-  });
+    yield* store.markStepDone(PIN_MAIN_THREADS_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not pin the bots' main threads", { cause }),
+    ),
+  );
+
+  /**
+   * Once per install, after bot work became whatever a bot's main chat delegated: routines early
+   * R3 linked to a bot post into its main chat (or are turned off when the bot has none), finished
+   * threads R3 tagged with a bot are settled (running ones stay as ordinary threads), main chats
+   * still in the mode R3 gave them take the bot's own mode, and the retired tables go.
+   */
+  const DELEGATE_ONLY_STEP = "r3:delegate-only-bots";
+  const moveToDelegateOnlyOnce = Effect.gen(function* () {
+    if (
+      Option.isNone(threads) ||
+      Option.isNone(scheduledTasks) ||
+      (yield* store.isStepDone(DELEGATE_ONLY_STEP))
+    ) {
+      return;
+    }
+    const bots = yield* store.listBots({ includeArchived: true });
+    const links = yield* store.listLegacyScheduleBotLinks();
+    const { tasks } = links.length === 0 ? { tasks: [] } : yield* scheduledTasks.value.list();
+    const orphaned: Array<string> = [];
+    for (const link of links) {
+      const task = tasks.find(({ id }) => id === link.scheduledTaskId);
+      if (task === undefined || task.threadId !== null) continue;
+      const bot = bots.find(({ id }) => id === link.botId);
+      const main =
+        bot?.mainThreadId == null ? null : yield* threads.value.getThreadShell(bot.mainThreadId);
+      if (main === null || main.deletedAt !== null) {
+        // With no main chat to post into, it would run as nobody's routine: turn it off.
+        orphaned.push(`${task.title} (${task.id})`);
+        if (task.enabled) yield* scheduledTasks.value.setEnabled({ id: task.id, enabled: false });
+        continue;
+      }
+      yield* scheduledTasks.value.upsert({
+        id: task.id,
+        requireExisting: true,
+        title: task.title,
+        prompt: task.prompt,
+        enabled: task.enabled,
+        schedule: task.schedule,
+        projectId: main.projectId,
+        threadId: main.id,
+        threadMode: "fresh_session",
+        workspaceStrategy: { type: "root" },
+        modelSelection: task.modelSelection,
+        runtimeMode: task.runtimeMode,
+        interactionMode: task.interactionMode,
+      });
+    }
+    if (orphaned.length > 0) {
+      yield* Effect.logWarning(
+        "Turned off bot routines whose bot has no main chat; turn them back on in Routines",
+        { routines: orphaned },
+      );
+    }
+    if (Option.isSome(stateSql)) {
+      const mainThreadIds = new Set(bots.map(({ mainThreadId }) => mainThreadId));
+      const tagged = yield* stateSql.value<{ readonly thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL AND archived_at IS NULL
+          AND (json_extract(payload_json, '$.managedByBotId') IS NOT NULL
+            OR json_extract(payload_json, '$.managedByLinkedBot') IS NOT NULL)
+      `;
+      for (const { thread_id } of tagged) {
+        const thread = yield* threads.value.getThreadShell(thread_id as ThreadId);
+        if (
+          thread === null ||
+          mainThreadIds.has(thread.id) ||
+          thread.settledOverride === "settled" ||
+          thread.activeRunId !== null ||
+          isLiveSubagentShell(thread)
+        ) {
+          continue;
+        }
+        yield* threads.value.settleThread({
+          threadId: thread.id,
+          commandId: CommandId.make(`bot-legacy-settle:${yield* random.uuidV4()}`),
+          byOwnAgent: false,
+        });
+      }
+    }
+    if (Option.isSome(stateSql)) {
+      // R3 never changed a main chat's mode after making it, so a mode event is the user's.
+      for (const bot of bots) {
+        if (bot.mainThreadId === null || bot.defaultRuntimeMode == null) continue;
+        const main = yield* threads.value.getThreadShell(bot.mainThreadId);
+        if (main === null || main.deletedAt !== null) continue;
+        if (main.runtimeMode === bot.defaultRuntimeMode) continue;
+        const changed = yield* stateSql.value<{ readonly found: number }>`
+          SELECT 1 AS found FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND stream_id = ${main.id}
+            AND event_type = 'thread.runtime-mode-updated'
+          LIMIT 1
+        `;
+        if (changed.length > 0) continue;
+        yield* threads.value.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`bot-legacy-mode:${yield* random.uuidV4()}`),
+          threadId: main.id,
+          runtimeMode: bot.defaultRuntimeMode,
+        });
+      }
+    }
+    yield* store.retireLegacyTables;
+    yield* store.markStepDone(DELEGATE_ONLY_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not move R3's bot work onto main chats", { cause }),
+    ),
+  );
 
   // A Hatch still on a prompt R3 shipped earlier follows the template; an edited one is the user's.
   yield* Effect.gen(function* () {
@@ -461,6 +598,7 @@ const make = Effect.gen(function* () {
         ),
       );
       yield* publish;
+      yield* pinNewMainThread(null, bot);
       return bot;
     }, writes),
 
@@ -595,8 +733,15 @@ const make = Effect.gen(function* () {
         .updateBot(bot, identityUpdate)
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
-      if (bot.name !== existing.name) yield* syncRenamedTitles(existing, bot);
+      if (bot.name !== existing.name) {
+        yield* renameMainThread(existing, bot).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not rename the bot's main thread", { botId: bot.id, cause }),
+          ),
+        );
+      }
       yield* publish;
+      yield* pinNewMainThread(existing, bot);
       return bot;
     }, writes),
 
@@ -607,13 +752,7 @@ const make = Effect.gen(function* () {
     getSummary: Effect.fn("BotService.getSummary")(function* (input) {
       const bot = yield* store.getBot(input.id).pipe(Effect.mapError(serviceError("bots.get")));
       if (bot === null) return null;
-      const statsByBot = yield* store
-        .listBotSummaryStats({ botId: bot.id })
-        .pipe(Effect.mapError(serviceError("bots.summaryStats")));
-      return yield* summarizeWithStats(
-        bot,
-        statsByBot.get(bot.id) ?? BotStore.EMPTY_BOT_SUMMARY_STATS,
-      );
+      return yield* summarize(bot);
     }),
 
     list: Effect.fn("BotService.list")(function* (input) {
@@ -654,18 +793,11 @@ const make = Effect.gen(function* () {
         .getBot(input.id)
         .pipe(Effect.mapError(serviceError("bots.get")));
       if (existing === null) return false;
-      if (Option.isSome(scheduledTasks)) {
-        const links = yield* store
-          .listScheduleBotLinks()
-          .pipe(Effect.mapError(serviceError("bots.listScheduleLinks")));
-        yield* Effect.forEach(
-          links.filter((link) => link.botId === input.id),
-          (link) =>
-            scheduledTasks.value
-              .delete({ id: link.scheduledTaskId })
-              .pipe(Effect.mapError(serviceError("bots.deleteSchedule"))),
-          { discard: true },
-        );
+      // A bot's routines post into its main chat, so they go with it.
+      if (Option.isSome(scheduledTasks) && existing.mainThreadId !== null) {
+        yield* scheduledTasks.value
+          .deleteForThread(existing.mainThreadId)
+          .pipe(Effect.mapError(serviceError("bots.deleteSchedule")));
       }
       const deleted = yield* store
         .deleteBot(input.id)
@@ -689,6 +821,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: input.id });
       yield* publish;
+      yield* pinNewMainThread(existing, bot);
       return bot;
     }, writes),
 
@@ -716,6 +849,10 @@ const make = Effect.gen(function* () {
       ),
 
     subscribeBotChanges: PubSub.subscribe(changes),
+
+    threadOwner,
+    pinMainThreadsOnce,
+    moveToDelegateOnlyOnce,
   });
 });
 

@@ -55,12 +55,11 @@ it.effect(
   "projects only referenced bots and threads, bounding and escaping recent excerpts",
   () => {
     const projectionLayer = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getThreadShell: (id) =>
+      getThreadShell: () =>
         Effect.succeed({
           projectId,
           title: "Release checks",
           deletedAt: null,
-          managedByBotId: id === threadId ? BotId.make("source-bot") : null,
         } as never),
       getTimelinePage: (id, options) =>
         Effect.sync(() => {
@@ -94,7 +93,11 @@ it.effect(
     });
     const dependencies = Layer.mergeAll(
       projectionLayer,
-      Layer.mock(BotService.BotService)({ list: () => Effect.succeed([bot]) }),
+      Layer.mock(BotService.BotService)({
+        list: () => Effect.succeed([bot]),
+        threadOwner: (id) =>
+          Effect.succeed(id === threadId ? { ...bot, id: BotId.make("source-bot") } : null),
+      }),
       Layer.mock(ProjectStore.ProjectStoreV2)({
         getShell: () => Effect.succeedSome({ title: "R3 Code" } as never),
       }),
@@ -116,7 +119,7 @@ it.effect(
       assert.include(result, "Bot: Release Bot (@release)");
       assert.include(result, "Preferred model: codex/gpt-release");
       assert.include(result, "Good for: Reviews release readiness");
-      assert.include(result, "bot_handoff");
+      assert.include(result, 't3_thread_send and threadId="bot-main"');
       assert.include(result, "title: Release checks");
       assert.include(result, "project: R3 Code");
       assert.include(result, "t3-thread://v2/local/release-checks");

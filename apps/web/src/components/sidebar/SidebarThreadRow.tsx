@@ -805,6 +805,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const readOnlyReason = gt("Read-only connection: this thread can't be changed here.");
   const pendingSync = useAtomValue(
     threadEnvironment.pendingSyncAtom(thread.environmentId),
     (threads) => threads.has(thread.id),
@@ -1063,11 +1064,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleSettleClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
+    // R3: a read-only connection shows the action disabled, with its reason, instead of failing.
+    if (!canTriageThread) return;
     onSettle(threadRef);
   };
   const handleActionPointerDown = (event: ReactPointerEvent) => {
     if (!event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
+    if (!canTriageThread) return;
     onActionSweepStart(threadRef, variantAction, event.nativeEvent);
   };
   const handleUnsettleClick = (event: ReactMouseEvent) => {
@@ -1382,7 +1386,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </SharedTooltipTrigger>
     ) : (
       <PinIcon
-        aria-label={gt("Pinned")}
+        aria-label={
+          canTriageThread ? gt("Pinned") : gt("Pinned. {reason}", { reason: readOnlyReason })
+        }
         role="img"
         className="size-3 shrink-0 text-muted-foreground/65"
       />
@@ -1921,16 +1927,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                           <button
                             type="button"
                             aria-label={gt("Settle thread")}
+                            aria-disabled={!canTriageThread || undefined}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground"
                           />
                         }
-                        label={
-                          <>
-                            <T>Settle thread</T>
-                          </>
-                        }
+                        label={canTriageThread ? <T>Settle thread</T> : readOnlyReason}
                       >
                         <CheckIcon className="size-3" />
                       </SharedTooltipTrigger>
@@ -2088,16 +2091,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                           <button
                             type="button"
                             aria-label={gt("Settle thread")}
+                            aria-disabled={!canTriageThread || undefined}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
-                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground"
                           />
                         }
-                        label={
-                          <>
-                            <T>Settle thread</T>
-                          </>
-                        }
+                        label={canTriageThread ? <T>Settle thread</T> : readOnlyReason}
                       >
                         <CheckIcon className="size-3.5" />
                         <T>Settle</T>

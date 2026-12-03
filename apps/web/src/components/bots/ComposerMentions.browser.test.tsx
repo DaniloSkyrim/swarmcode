@@ -27,6 +27,7 @@ import {
   type ComposerCommandItem,
 } from "../chat/ComposerCommandMenu";
 import { moveInComposerMentionStrip } from "../chat/composerMentionProviders";
+import type { BotActivity } from "./botActivity";
 import { forkMentionProviders } from "./composerMentions";
 
 const environmentId = EnvironmentId.make("local");
@@ -49,16 +50,20 @@ function shell(id: string, title: string, updatedAt: string): EnvironmentThreadS
   } as EnvironmentThreadShell;
 }
 
-function bot(id: string, name: string, handle: string): BotWithLiveState {
+function bot(id: string, name: string, handle: string): BotWithLiveState & BotActivity {
   return {
-    id: BotId.make(id),
-    name,
-    handle,
-    archivedAt: null,
+    ...({
+      id: BotId.make(id),
+      name,
+      handle,
+      archivedAt: null,
+      mainThreadId: null,
+      avatar: { kind: "monogram", color: "accent", value: name[0] },
+    } as BotWithLiveState),
     activity: "idle",
-    mainThreadId: null,
-    avatar: { kind: "monogram", color: "accent", value: name[0] },
-  } as BotWithLiveState;
+    pendingApprovalsCount: 0,
+    pendingQuestionsCount: 0,
+  };
 }
 
 const bots = [

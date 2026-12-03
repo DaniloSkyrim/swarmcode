@@ -26,7 +26,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { BotDatabase } from "../bots/BotDatabase.ts";
-import * as BotStore from "../bots/BotStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -121,7 +120,6 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const projects = yield* ProjectService.ProjectService;
-  const botStore = yield* BotStore.BotStore;
   const sql: SqlClient.SqlClient = yield* BotDatabase;
   const peer = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
@@ -262,11 +260,6 @@ const make = Effect.gen(function* () {
           "This thread's project is not a git repository, so no project there can be matched to it. Pass targetProjectId.",
         );
       }
-      const managingBotHandle =
-        thread.managedByBotId === undefined
-          ? null
-          : ((yield* botStore.getBot(thread.managedByBotId).pipe(Effect.orElseSucceed(() => null)))
-              ?.handle ?? null);
       const history = transferHistory(projection);
       const driver =
         (yield* providers.getProviders).find(
@@ -276,7 +269,6 @@ const make = Effect.gen(function* () {
         projection,
         source: { environmentId: here.environmentId, label: here.label, threadId },
         driver,
-        managingBotHandle,
         repository,
         attachments: yield* readAttachments(history),
       });
@@ -452,12 +444,6 @@ const make = Effect.gen(function* () {
         ceiling !== undefined && isRuntimeModeAbove(transfer.thread.runtimeMode, ceiling)
           ? ceiling
           : transfer.thread.runtimeMode;
-      const bot =
-        transfer.managingBotHandle === null
-          ? null
-          : yield* botStore
-              .getBotByHandle(transfer.managingBotHandle)
-              .pipe(Effect.orElseSucceed(() => null));
       const here = yield* environment.getDescriptor;
       const imported = importThreadTransfer(transfer, {
         threadId,
@@ -472,7 +458,6 @@ const make = Effect.gen(function* () {
         runtimeMode,
         branch: checkout.branch,
         worktreePath: checkout.worktreePath,
-        managedByBotId: bot?.id ?? null,
         now: yield* DateTime.now,
       });
       for (const { attachment, bytes } of imported.attachments) {
