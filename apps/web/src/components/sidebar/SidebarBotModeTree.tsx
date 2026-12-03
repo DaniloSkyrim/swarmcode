@@ -1,5 +1,6 @@
 import type { BotId, BotWithLiveState, EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -82,6 +83,47 @@ export function groupSidebarBotThreads<B extends SidebarBotTreeBot, T extends Si
     }));
 }
 
+/**
+ * What bot mode groups: the list's active threads, each bot's main chat (drawn under its bot,
+ * never in Pinned), and the work bots delegated, which the regular list keeps inside its parent.
+ * Delegated work that is pinned, snoozed or settled stays out, as it would in the list.
+ */
+function sidebarBotTreeThreads(input: {
+  readonly bots: readonly BotOwner[];
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly activeThreads: readonly EnvironmentThreadShell[];
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+}): EnvironmentThreadShell[] {
+  const { bots, threads, activeThreads, scopedProjectKeys } = input;
+  const now = new Date().toISOString();
+  const owners = botThreadOwners(bots, threads);
+  const mainKeys = new Set(
+    bots.flatMap((bot) =>
+      bot.mainThreadId === null
+        ? []
+        : [threadOwnerKey({ environmentId: bot.environmentId, id: bot.mainThreadId })],
+    ),
+  );
+  const listed = new Set(activeThreads.map(threadOwnerKey));
+  const work = threads.filter((thread) => {
+    const key = threadOwnerKey(thread);
+    if (listed.has(key) || !owners.has(key) || thread.archivedAt !== null) return false;
+    if (
+      scopedProjectKeys !== null &&
+      !scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
+    ) {
+      return false;
+    }
+    return (
+      mainKeys.has(key) ||
+      (thread.pinnedAt == null &&
+        thread.settledOverride !== "settled" &&
+        !effectiveSnoozed(thread, { now }))
+    );
+  });
+  return work.length === 0 ? [...activeThreads] : [...activeThreads, ...work];
+}
+
 /** Bot mode's last group: non-archived threads that no bot owns, newest first. */
 export function sidebarBotModeOtherThreads<T extends SidebarBotTreeThread>(
   bots: readonly BotOwner[],
@@ -142,15 +184,16 @@ interface SidebarBotTreeGroup {
 }
 
 /**
- * Bot mode groups the sidebar's active threads by bot, as boring mode groups them by
- * project. Pinned, snoozed and settled threads stay in the list's own sections.
+ * Bot mode groups the sidebar's active threads and each bot's work by bot, as boring mode
+ * groups them by project. Pinned, snoozed and settled threads stay in the list's own sections.
  */
 export function useSidebarBotTree(input: {
   readonly sidebarBots: SidebarBotsState;
   readonly activeThreads: readonly EnvironmentThreadShell[];
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly routeRowThreadKey: string | null;
 }) {
-  const { sidebarBots, activeThreads, routeRowThreadKey } = input;
+  const { sidebarBots, activeThreads, scopedProjectKeys, routeRowThreadKey } = input;
   const [collapsedGroupIds, setCollapsedGroupIds] = useLocalStorage(
     "r3code:sidebar-bot-mode-collapsed-groups",
     [] as readonly string[],
@@ -180,8 +223,14 @@ export function useSidebarBotTree(input: {
       }),
     };
   };
-  const botGroups = groupSidebarBotThreads(sidebarBots.bots, activeThreads).map(
-    ({ bot, threads }) => group(bot.id, bot, threads),
+  const treeThreads = sidebarBotTreeThreads({
+    bots: sidebarBots.bots,
+    threads: sidebarBots.threads,
+    activeThreads,
+    scopedProjectKeys,
+  });
+  const botGroups = groupSidebarBotThreads(sidebarBots.bots, treeThreads).map(({ bot, threads }) =>
+    group(bot.id, bot, threads),
   );
   const otherThreads = sidebarBotModeOtherThreads(sidebarBots.bots, activeThreads);
   const groups =
@@ -193,6 +242,13 @@ export function useSidebarBotTree(input: {
     groups,
     hasBots: botGroups.length > 0,
     allCollapsed: groups.length > 0 && groups.every((entry) => entry.collapsed),
+    /** The list's threads plus the delegated work only the tree draws, for its rows' actions. */
+    withTreeThreads: (byKey: Map<string, EnvironmentThreadShell>) => {
+      const extra = treeThreads.filter((thread) => !byKey.has(threadOwnerKey(thread)));
+      return extra.length === 0
+        ? byKey
+        : new Map([...byKey, ...extra.map((thread) => [threadOwnerKey(thread), thread] as const)]);
+    },
     /** Keyboard order: the tree's rows take the active section's place. */
     rowKeys: (orderedThreadKeys: readonly string[], pinnedCount: number) => {
       const activeKeys = new Set(activeThreads.map(threadOwnerKey));

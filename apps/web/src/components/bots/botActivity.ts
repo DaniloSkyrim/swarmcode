@@ -6,7 +6,7 @@ import { resolveSidebarRowStatus } from "../Sidebar.logic";
 
 export type BotActivityStatus = "idle" | "working" | "needs_approval" | "needs_input" | "error";
 
-/** What places a thread under a bot: its parent here, or the linked thread that delegated it. */
+/** What places a thread under a bot: the thread that delegated it, here or on a linked server. */
 export type BotOwnedThread = Pick<EnvironmentThreadShell, "id" | "environmentId" | "lineage"> & {
   readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | null;
 };
@@ -32,8 +32,12 @@ const MAX_DEPTH = 32;
 const keyOf = (environmentId: EnvironmentId, threadId: ThreadId) =>
   scopedThreadKey(scopeThreadRef(environmentId, threadId));
 
+// Forks and side chats of a bot's thread are the user's own, so only delegation counts.
 function parentKey(thread: BotOwnedThread): string | null {
-  if (thread.lineage.parentThreadId !== null) {
+  if (
+    thread.lineage.relationshipToParent === "subagent" &&
+    thread.lineage.parentThreadId !== null
+  ) {
     return keyOf(thread.environmentId, thread.lineage.parentThreadId);
   }
   const from = thread.delegatedFrom;

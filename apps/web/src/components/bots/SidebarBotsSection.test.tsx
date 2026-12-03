@@ -99,23 +99,26 @@ type ThreadFixture = {
   readonly updatedAt: string;
 };
 
-function lineage(parent: string | null = null): OrchestrationV2AppThreadLineage {
+function lineage(
+  parent: string | null = null,
+  relationship: "subagent" | "fork" = "subagent",
+): OrchestrationV2AppThreadLineage {
   return {
     parentThreadId: parent as ThreadId | null,
-    relationshipToParent: parent === null ? null : "subagent",
+    relationshipToParent: parent === null ? null : relationship,
     rootThreadId: (parent ?? "root") as ThreadId,
   };
 }
 
 function thread(
   id: string,
-  overrides: Partial<ThreadFixture> & { readonly parent?: string } = {},
+  overrides: Partial<ThreadFixture> & { readonly parent?: string; readonly forkOf?: string } = {},
 ): ThreadFixture {
-  const { parent, ...rest } = overrides;
+  const { parent, forkOf, ...rest } = overrides;
   return {
     id: id as ThreadId,
     environmentId: rog,
-    lineage: lineage(parent ?? null),
+    lineage: forkOf === undefined ? lineage(parent ?? null) : lineage(forkOf, "fork"),
     archivedAt: null,
     latestUserMessageAt: null,
     latestRun: null,
@@ -172,7 +175,7 @@ describe("botThreadOwners", () => {
   const lead = bot({ id: "bot-lead" as BotId, mainThreadId: "lead-main" as ThreadId });
   const other = bot({ id: "bot-other" as BotId, mainThreadId: "other-main" as ThreadId });
 
-  it("owns the main chat and everything delegated from it, at any depth", () => {
+  it("owns the main chat and everything delegated from it, at any depth, but not forks", () => {
     const threads = [
       thread("lead-main"),
       thread("task", { parent: "lead-main" }),
@@ -181,6 +184,8 @@ describe("botThreadOwners", () => {
       thread("other-task", { parent: "other-main" }),
       thread("user-thread"),
       thread("user-child", { parent: "user-thread" }),
+      thread("fork-of-main", { forkOf: "lead-main" }),
+      thread("delegated-by-fork", { parent: "fork-of-main" }),
     ];
     const owners = botThreadOwners([lead, other], threads);
     const ownerOf = (id: string) =>
@@ -193,6 +198,8 @@ describe("botThreadOwners", () => {
       ["other-task", "bot-other"],
       ["user-thread", null],
       ["user-child", null],
+      ["fork-of-main", null],
+      ["delegated-by-fork", null],
     ]);
   });
 

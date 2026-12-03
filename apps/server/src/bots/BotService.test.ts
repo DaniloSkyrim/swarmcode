@@ -232,7 +232,7 @@ it.effect("pins and retitles existing bots' main chats once", () => {
   );
 });
 
-it.effect("moves R3's bot-tagged work onto main chats once", () =>
+it.effect("moves R3's bot-tagged work, routines and main chat modes over once", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -261,16 +261,23 @@ it.effect("moves R3's bot-tagged work onto main chats once", () =>
     });
     const shells = new Map(
       [
-        shell("main"),
+        shell("main", { runtimeMode: "full-access" }),
+        shell("picky-main", { runtimeMode: "approval-required" }),
         shell("finished"),
         shell("running", { activeRunId: "run:live", status: "running" }),
         shell("already-settled", { settledOverride: "settled" }),
       ].map((entry) => [entry.id as string, entry]),
     );
     const settled: Array<string> = [];
+    const modes: Array<readonly [string, string]> = [];
     const threadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: (id) => Effect.succeed((shells.get(id) ?? null) as never),
-      dispatch: (() => Effect.succeed({ sequence: 0 })) as never,
+      dispatch: ((command: { type: string; threadId: string; runtimeMode?: string }) => {
+        if (command.type === "thread.runtime-mode.set") {
+          modes.push([command.threadId, command.runtimeMode!]);
+        }
+        return Effect.succeed({ sequence: 0 });
+      }) as never,
       settleThread: (input) =>
         Effect.sync(() => {
           settled.push(input.threadId);
@@ -290,9 +297,16 @@ it.effect("moves R3's bot-tagged work onto main chats once", () =>
       runtimeMode: "approval-required",
       interactionMode: "default",
     };
+    const orphan = { ...routine, id: ScheduledTaskId.make("task:orphan"), title: "Lost check" };
     const upserts: Array<Record<string, unknown>> = [];
+    const disabled: Array<string> = [];
     const tasksLayer = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-      list: () => Effect.succeed({ tasks: [routine] } as never),
+      list: () => Effect.succeed({ tasks: [routine, orphan] } as never),
+      setEnabled: (input) =>
+        Effect.sync(() => {
+          disabled.push(input.id);
+          return {} as never;
+        }),
       upsert: (input) =>
         Effect.sync(() => {
           upserts.push(input as never);
@@ -305,12 +319,19 @@ it.effect("moves R3's bot-tagged work onto main chats once", () =>
       const service = yield* BotService.BotService;
       const botsSql = yield* BotDatabase.BotDatabase;
       const stateSql = yield* SqlClient.SqlClient;
-      const bot = yield* service.create({ name: "Scout" });
+      const bot = yield* service.create({ name: "Scout", defaultRuntimeMode: "auto" });
       yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      const picky = yield* service.create({ name: "Picky", defaultRuntimeMode: "auto" });
+      yield* service.setMainThreadId({ id: picky.id, threadId: threadId("picky-main") });
+      const chatless = yield* service.create({ name: "Chatless" });
 
       yield* botsSql`CREATE TABLE bot_schedule_links (scheduled_task_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, updated_at TEXT NOT NULL)`;
       yield* botsSql`CREATE TABLE bot_inbox_items (id TEXT PRIMARY KEY)`;
       yield* botsSql`INSERT INTO bot_schedule_links VALUES (${routine.id}, ${bot.id}, ${at})`;
+      yield* botsSql`INSERT INTO bot_schedule_links VALUES (${orphan.id}, ${chatless.id}, ${at})`;
+      // The user moved Picky's main chat to approval-required themselves.
+      yield* stateSql`CREATE TABLE orchestration_v2_events (thread_id TEXT NOT NULL, event_type TEXT NOT NULL)`;
+      yield* stateSql`INSERT INTO orchestration_v2_events VALUES (${threadId("picky-main")}, 'thread.runtime-mode-updated')`;
       yield* stateSql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT, payload_json TEXT NOT NULL)`;
       for (const [id, payload] of [
         ["main", { managedByBotId: bot.id }],
@@ -331,8 +352,13 @@ it.effect("moves R3's bot-tagged work onto main chats once", () =>
         threadMode: "fresh_session",
         runtimeMode: "approval-required",
       });
+      assert.equal(upserts.length, 1);
+      // A routine whose bot has no main chat is turned off rather than left unowned.
+      assert.deepEqual(disabled, [orphan.id]);
       // Finished work is settled; the main chat and live work stay as they are.
       assert.deepEqual(settled, [threadId("finished")]);
+      // The main chat R3 left in full-access takes its bot's mode; the user's own choice stays.
+      assert.deepEqual(modes, [[threadId("main"), "auto"]]);
       const left = yield* botsSql<{ readonly name: string }>`
         SELECT name FROM sqlite_schema WHERE name IN ('bot_schedule_links', 'bot_inbox_items')
       `;
@@ -340,7 +366,9 @@ it.effect("moves R3's bot-tagged work onto main chats once", () =>
 
       yield* service.moveToDelegateOnlyOnce;
       assert.equal(upserts.length, 1);
+      assert.equal(disabled.length, 1);
       assert.equal(settled.length, 1);
+      assert.equal(modes.length, 1);
     }).pipe(
       Effect.provide(
         BotService.layer.pipe(

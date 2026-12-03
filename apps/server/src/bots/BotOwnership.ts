@@ -7,8 +7,9 @@ type OwnedThread = Pick<OrchestrationV2ThreadShell, "id" | "lineage">;
 const MAX_DEPTH = 32;
 
 /**
- * The bot that owns `thread`: the bot whose main chat it is or descends from. A bot's work is
- * whatever its main chat delegated, so ownership is read from lineage and never stored.
+ * The bot that owns `thread`: its main chat and whatever that chat delegated, at any depth.
+ * Ownership is read from subagent lineage and never stored; forks and side chats of a bot's
+ * thread are the user's own.
  */
 export const threadOwningBot = Effect.fn("BotOwnership.threadOwningBot")(function* <E, R>(
   thread: OwnedThread,
@@ -23,7 +24,8 @@ export const threadOwningBot = Effect.fn("BotOwnership.threadOwningBot")(functio
   for (let depth = 0; current !== null && depth < MAX_DEPTH; depth += 1) {
     const owner = byMainThread.get(current.id);
     if (owner !== undefined) return owner;
-    const parentId: ThreadId | null = current.lineage.parentThreadId;
+    const parentId: ThreadId | null =
+      current.lineage.relationshipToParent === "subagent" ? current.lineage.parentThreadId : null;
     if (parentId === null) return null;
     current = yield* getThread(parentId).pipe(Effect.orElseSucceed(() => null));
   }

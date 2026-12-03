@@ -361,8 +361,9 @@ const make = Effect.gen(function* () {
 
   /**
    * Once per install, after bot work became whatever a bot's main chat delegated: routines early
-   * R3 linked to a bot post into its main chat, finished threads R3 tagged with a bot are settled
-   * (running ones stay as ordinary threads), and the retired inbox, handoff and link tables go.
+   * R3 linked to a bot post into its main chat (or are turned off when the bot has none), finished
+   * threads R3 tagged with a bot are settled (running ones stay as ordinary threads), main chats
+   * still in the mode R3 gave them take the bot's own mode, and the retired tables go.
    */
   const DELEGATE_ONLY_STEP = "r3:delegate-only-bots";
   const moveToDelegateOnlyOnce = Effect.gen(function* () {
@@ -376,12 +377,19 @@ const make = Effect.gen(function* () {
     const bots = yield* store.listBots({ includeArchived: true });
     const links = yield* store.listLegacyScheduleBotLinks();
     const { tasks } = links.length === 0 ? { tasks: [] } : yield* scheduledTasks.value.list();
+    const orphaned: Array<string> = [];
     for (const link of links) {
       const task = tasks.find(({ id }) => id === link.scheduledTaskId);
+      if (task === undefined || task.threadId !== null) continue;
       const bot = bots.find(({ id }) => id === link.botId);
-      if (task === undefined || task.threadId !== null || bot?.mainThreadId == null) continue;
-      const main = yield* threads.value.getThreadShell(bot.mainThreadId);
-      if (main === null || main.deletedAt !== null) continue;
+      const main =
+        bot?.mainThreadId == null ? null : yield* threads.value.getThreadShell(bot.mainThreadId);
+      if (main === null || main.deletedAt !== null) {
+        // With no main chat to post into, it would run as nobody's routine: turn it off.
+        orphaned.push(`${task.title} (${task.id})`);
+        if (task.enabled) yield* scheduledTasks.value.setEnabled({ id: task.id, enabled: false });
+        continue;
+      }
       yield* scheduledTasks.value.upsert({
         id: task.id,
         requireExisting: true,
@@ -397,6 +405,12 @@ const make = Effect.gen(function* () {
         runtimeMode: task.runtimeMode,
         interactionMode: task.interactionMode,
       });
+    }
+    if (orphaned.length > 0) {
+      yield* Effect.logWarning(
+        "Turned off bot routines whose bot has no main chat; turn them back on in Routines",
+        { routines: orphaned },
+      );
     }
     if (Option.isSome(stateSql)) {
       const mainThreadIds = new Set(bots.map(({ mainThreadId }) => mainThreadId));
@@ -421,6 +435,27 @@ const make = Effect.gen(function* () {
           threadId: thread.id,
           commandId: CommandId.make(`bot-legacy-settle:${yield* random.uuidV4()}`),
           byOwnAgent: false,
+        });
+      }
+    }
+    if (Option.isSome(stateSql)) {
+      // R3 never changed a main chat's mode after making it, so a mode event is the user's.
+      for (const bot of bots) {
+        if (bot.mainThreadId === null || bot.defaultRuntimeMode == null) continue;
+        const main = yield* threads.value.getThreadShell(bot.mainThreadId);
+        if (main === null || main.deletedAt !== null) continue;
+        if (main.runtimeMode === bot.defaultRuntimeMode) continue;
+        const changed = yield* stateSql.value<{ readonly found: number }>`
+          SELECT 1 AS found FROM orchestration_v2_events
+          WHERE thread_id = ${main.id} AND event_type = 'thread.runtime-mode-updated'
+          LIMIT 1
+        `;
+        if (changed.length > 0) continue;
+        yield* threads.value.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`bot-legacy-mode:${yield* random.uuidV4()}`),
+          threadId: main.id,
+          runtimeMode: bot.defaultRuntimeMode,
         });
       }
     }

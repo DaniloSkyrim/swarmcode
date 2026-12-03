@@ -1182,7 +1182,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
-      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+      : (sidebarBots.ownRowKey(routeThreadRef) ??
+        scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads)));
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1417,7 +1418,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: sidebarBots.listThreads(listedThreads),
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -1431,7 +1432,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     botTreeShown: sidebarBots.treeShown,
   });
-  const botTree = useSidebarBotTree({ sidebarBots, activeThreads, routeRowThreadKey });
+  const botTree = useSidebarBotTree({
+    sidebarBots,
+    activeThreads,
+    scopedProjectKeys,
+    routeRowThreadKey,
+  });
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -1911,7 +1917,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
-    threadByKeyRef.current = threadByKey;
+    threadByKeyRef.current = botTree?.withTreeThreads(threadByKey) ?? threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
