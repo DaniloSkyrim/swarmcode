@@ -147,11 +147,22 @@ function R3DesktopUpdateBanner() {
             {release ? (
               <SidebarUpdateReleaseNotes
                 shell={window.desktopBridge}
-                tooltip={detail ?? release.name}
                 state={{
-                  status: "disabled",
+                  enabled: true,
+                  status: "available",
+                  channel: "nightly",
+                  currentVersion: release.tag.slice(1),
+                  hostArch: "other",
+                  appArch: "other",
+                  runningUnderArm64Translation: false,
                   availableVersion: release.tag.slice(1),
+                  downloadedVersion: null,
                   omittedReleaseCount: 0,
+                  downloadPercent: null,
+                  checkedAt: null,
+                  message: null,
+                  errorContext: null,
+                  canRetry: false,
                   releaseNotes: [
                     {
                       version: release.tag.slice(1),
