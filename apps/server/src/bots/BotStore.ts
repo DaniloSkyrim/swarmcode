@@ -125,6 +125,19 @@ export class BotStore extends Context.Service<
     /** One-time R3 data steps, recorded so each runs once per install. */
     readonly isStepDone: (key: string) => Effect.Effect<boolean, BotStoreError>;
     readonly markStepDone: (key: string) => Effect.Effect<void, BotStoreError>;
+    /** What a move-in from the R3 install `sourceEnvironmentId` wrote: source key to target key. */
+    readonly listMoveInItems: (
+      sourceEnvironmentId: string,
+      kind: "thread" | "bot",
+    ) => Effect.Effect<ReadonlyMap<string, string>, BotStoreError>;
+    /** Routines archiving paused, so restoring the bot resumes only those. */
+    readonly recordArchivePausedRoutine: (
+      botId: BotId,
+      taskId: ScheduledTaskId,
+    ) => Effect.Effect<void, BotStoreError>;
+    readonly takeArchivePausedRoutines: (
+      botId: BotId,
+    ) => Effect.Effect<ReadonlyArray<ScheduledTaskId>, BotStoreError>;
   }
 >()("t3/bots/BotStore") {}
 
@@ -294,6 +307,32 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
         INSERT OR IGNORE INTO bot_router_cursor (key, last_sequence, updated_at)
         VALUES (${`step:${key}`}, 1, ${at})
       `.pipe(Effect.mapError(storeError("bots.markStepDone")));
+    }),
+
+    listMoveInItems: Effect.fn("BotStore.listMoveInItems")(function* (sourceEnvironmentId, kind) {
+      const rows = yield* sql<{ readonly source_key: string; readonly target_key: string }>`
+        SELECT source_key, target_key FROM r3_move_in_items
+        WHERE source_env_id = ${sourceEnvironmentId} AND kind = ${kind}
+      `.pipe(Effect.mapError(storeError("r3_move_in_items.list")));
+      return new Map(rows.map((row) => [row.source_key, row.target_key]));
+    }),
+
+    recordArchivePausedRoutine: Effect.fn("BotStore.recordArchivePausedRoutine")(
+      function* (botId, taskId) {
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          INSERT OR IGNORE INTO bot_archive_paused_routines (scheduled_task_id, bot_id, paused_at)
+          VALUES (${taskId}, ${botId}, ${at})
+        `.pipe(Effect.mapError(storeError("bot_archive_paused_routines.record")));
+      },
+    ),
+
+    takeArchivePausedRoutines: Effect.fn("BotStore.takeArchivePausedRoutines")(function* (botId) {
+      const rows = yield* sql<{ readonly scheduled_task_id: string }>`
+        DELETE FROM bot_archive_paused_routines WHERE bot_id = ${botId}
+        RETURNING scheduled_task_id
+      `.pipe(Effect.mapError(storeError("bot_archive_paused_routines.take")));
+      return rows.map((row) => row.scheduled_task_id as ScheduledTaskId).toSorted();
     }),
 
     deleteBot: Effect.fn("BotStore.deleteBot")(function* (id) {

@@ -181,6 +181,8 @@ export class BotService extends Context.Service<
     readonly pinMainThreadsOnce: Effect.Effect<void>;
     /** Once per install: moves R3's earlier bot-tagged threads and routines onto main chats. */
     readonly moveToDelegateOnlyOnce: Effect.Effect<void>;
+    /** Once per install: unpins and pauses bots archived before archiving did that. */
+    readonly quietArchivedBotsOnce: Effect.Effect<void>;
   }
 >()("t3/bots/BotService") {}
 
@@ -337,12 +339,75 @@ const make = Effect.gen(function* () {
           ),
         );
 
+  /**
+   * An archived bot leaves the sidebar's bot tree, so its main chat stops being pinned and its
+   * routines pause; restoring it pins the chat again and resumes only what archiving paused.
+   */
+  const applyArchived = Effect.fn("BotService.applyArchived")(function* (bot: BotRecord) {
+    if (Option.isNone(threads) || bot.mainThreadId === null) return;
+    const mainThreadId = bot.mainThreadId;
+    if (bot.archivedAt === null) {
+      yield* pinMainThread(mainThreadId);
+      if (Option.isNone(scheduledTasks)) return;
+      const { tasks } = yield* scheduledTasks.value.list();
+      for (const id of yield* store.takeArchivePausedRoutines(bot.id)) {
+        const task = tasks.find((candidate) => candidate.id === id);
+        if (task !== undefined && !task.enabled && task.threadId === mainThreadId) {
+          yield* scheduledTasks.value.setEnabled({ id, enabled: true });
+        }
+      }
+      return;
+    }
+    const main = yield* threads.value.getThreadShell(mainThreadId);
+    if (main !== null && main.pinnedAt != null) {
+      yield* threads.value.dispatch({
+        type: "thread.unpin",
+        commandId: CommandId.make(`bot-main-unpin:${yield* random.uuidV4()}`),
+        threadId: mainThreadId,
+      });
+    }
+    if (Option.isNone(scheduledTasks)) return;
+    const { tasks } = yield* scheduledTasks.value.list();
+    for (const task of tasks) {
+      if (!task.enabled || task.threadId !== mainThreadId) continue;
+      // Recorded first: a crash in between leaves a routine that restoring turns on again.
+      yield* store.recordArchivePausedRoutine(bot.id, task.id);
+      yield* scheduledTasks.value.setEnabled({ id: task.id, enabled: false });
+    }
+  });
+
+  const syncArchived = (previous: BotRecord, bot: BotRecord) =>
+    (previous.archivedAt === null) === (bot.archivedAt === null)
+      ? Effect.void
+      : applyArchived(bot).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not update the archived bot's main chat and routines", {
+              botId: bot.id,
+              cause,
+            }),
+          ),
+        );
+
+  /** Once per install: bots archived before archiving did this get it done now. */
+  const ARCHIVED_BOTS_STEP = "r3:archived-bots-quiet";
+  const quietArchivedBotsOnce = Effect.gen(function* () {
+    if (Option.isNone(threads) || (yield* store.isStepDone(ARCHIVED_BOTS_STEP))) return;
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
+      if (bot.archivedAt !== null) yield* applyArchived(bot);
+    }
+    yield* store.markStepDone(ARCHIVED_BOTS_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not unpin and pause archived bots", { cause }),
+    ),
+  );
+
   const PIN_MAIN_THREADS_STEP = "r3:main-threads-pinned";
   const pinMainThreadsOnce = Effect.gen(function* () {
     if (Option.isNone(threads) || (yield* store.isStepDone(PIN_MAIN_THREADS_STEP))) return;
     for (const bot of yield* store.listBots({ includeArchived: true })) {
       if (bot.mainThreadId === null) continue;
-      yield* pinMainThread(bot.mainThreadId);
+      if (bot.archivedAt === null) yield* pinMainThread(bot.mainThreadId);
       const thread = yield* threads.value.getThreadShell(bot.mainThreadId);
       if (thread === null || thread.title !== legacyBotMainThreadTitle(bot.name)) continue;
       yield* threads.value.dispatch({
@@ -742,6 +807,7 @@ const make = Effect.gen(function* () {
       }
       yield* publish;
       yield* pinNewMainThread(existing, bot);
+      yield* syncArchived(existing, bot);
       return bot;
     }, writes),
 
@@ -785,6 +851,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: id });
       yield* publish;
+      yield* syncArchived(existing, bot);
       return bot;
     }, writes),
 
@@ -853,6 +920,7 @@ const make = Effect.gen(function* () {
     threadOwner,
     pinMainThreadsOnce,
     moveToDelegateOnlyOnce,
+    quietArchivedBotsOnce,
   });
 });
 
