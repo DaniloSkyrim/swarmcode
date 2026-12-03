@@ -183,6 +183,8 @@ export class BotService extends Context.Service<
     readonly moveToDelegateOnlyOnce: Effect.Effect<void>;
     /** Once per install: unpins and pauses bots archived before archiving did that. */
     readonly quietArchivedBotsOnce: Effect.Effect<void>;
+    /** Once per install: every bot's routines take its mode, archived bots' included. */
+    readonly matchRoutineModesOnce: Effect.Effect<void>;
   }
 >()("t3/bots/BotService") {}
 
@@ -387,6 +389,82 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+
+  /** Routines on a bot's main chat run in the bot's mode; paused ones stay paused. */
+  const matchRoutineModes = Effect.fn("BotService.matchRoutineModes")(function* (bot: BotRecord) {
+    const mode = bot.defaultRuntimeMode;
+    if (mode == null || bot.mainThreadId === null || Option.isNone(scheduledTasks)) return;
+    const { tasks } = yield* scheduledTasks.value.list();
+    for (const task of tasks) {
+      if (task.threadId !== bot.mainThreadId || task.runtimeMode === mode) continue;
+      yield* scheduledTasks.value
+        .upsert({
+          id: task.id,
+          requireExisting: true,
+          title: task.title,
+          prompt: task.prompt,
+          enabled: task.enabled,
+          schedule: task.schedule,
+          projectId: task.projectId,
+          threadId: task.threadId,
+          workspaceStrategy: task.workspaceStrategy,
+          modelSelection: task.modelSelection,
+          runtimeMode: mode,
+          interactionMode: task.interactionMode,
+          createdBy: task.createdBy,
+          creationSource: task.creationSource,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not move a bot routine to the bot's mode", {
+              botId: bot.id,
+              taskId: task.id,
+              cause,
+            }),
+          ),
+        );
+    }
+  });
+
+  // A bound routine runs in its thread's mode, so the main chat moves with the bot too.
+  const syncRuntimeMode = (previous: BotRecord, bot: BotRecord) => {
+    const mode = bot.defaultRuntimeMode;
+    if (mode == null || mode === previous.defaultRuntimeMode) return Effect.void;
+    return Effect.gen(function* () {
+      if (bot.mainThreadId !== null && Option.isSome(threads)) {
+        const main = yield* threads.value.getThreadShell(bot.mainThreadId);
+        if (main !== null && main.deletedAt === null && main.runtimeMode !== mode) {
+          yield* threads.value.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`bot-main-mode:${yield* random.uuidV4()}`),
+            threadId: main.id,
+            runtimeMode: mode,
+          });
+        }
+      }
+      yield* matchRoutineModes(bot);
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not move the bot's main chat and routines to its mode", {
+          botId: bot.id,
+          cause,
+        }),
+      ),
+    );
+  };
+
+  const ROUTINE_MODES_STEP = "r3:routine-modes";
+  const matchRoutineModesOnce = Effect.gen(function* () {
+    if (yield* store.isStepDone(ROUTINE_MODES_STEP)) return;
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
+      yield* matchRoutineModes(bot);
+    }
+    yield* store.markStepDone(ROUTINE_MODES_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not move bot routines to their bots' modes", { cause }),
+    ),
+  );
 
   /** Once per install: bots archived before archiving did this get it done now. */
   const ARCHIVED_BOTS_STEP = "r3:archived-bots-quiet";
@@ -808,6 +886,7 @@ const make = Effect.gen(function* () {
       yield* publish;
       yield* pinNewMainThread(existing, bot);
       yield* syncArchived(existing, bot);
+      yield* syncRuntimeMode(existing, bot);
       return bot;
     }, writes),
 
@@ -921,6 +1000,7 @@ const make = Effect.gen(function* () {
     pinMainThreadsOnce,
     moveToDelegateOnlyOnce,
     quietArchivedBotsOnce,
+    matchRoutineModesOnce,
   });
 });
 

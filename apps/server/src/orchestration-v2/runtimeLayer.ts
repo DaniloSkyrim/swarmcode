@@ -478,6 +478,7 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
       bots.pinMainThreadsOnce.pipe(
         Effect.andThen(bots.moveToDelegateOnlyOnce),
         Effect.andThen(bots.quietArchivedBotsOnce),
+        Effect.andThen(bots.matchRoutineModesOnce),
         // R3: bot threads and main-chat modes that earlier move-ins got wrong.
         Effect.andThen(
           repairMovedInBotThreads().pipe(
@@ -499,6 +500,7 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
       ProjectionStore.layer,
       ProjectStore.layer,
       ThreadCommandExecutor.layer,
+      layerThreadManagementProvided,
     ),
   ),
 );

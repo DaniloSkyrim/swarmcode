@@ -6,7 +6,9 @@ import {
   type ThreadId as ThreadIdType,
   ProjectId,
   ProviderInstanceId,
+  type RuntimeMode,
   ScheduledTaskId,
+  type ScheduledTaskUpsertInput,
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -161,18 +163,27 @@ const fakeThreads = (titles: Record<string, string>) => {
         id: threadId(id),
         title,
         pinnedAt: null as string | null,
+        runtimeMode: "auto" as RuntimeMode,
         deletedAt: null,
         archivedAt: null,
       },
     ]),
   );
-  const commands: Array<{ readonly type: string; readonly threadId: ThreadId; title?: string }> =
-    [];
+  type Command = {
+    readonly type: string;
+    readonly threadId: ThreadId;
+    title?: string;
+    runtimeMode?: RuntimeMode;
+  };
+  const commands: Array<Command> = [];
   const layer = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (id) => Effect.succeed((shells.get(id) ?? null) as never),
-    dispatch: ((command: { type: string; threadId: ThreadId; title?: string }) => {
+    dispatch: ((command: Command) => {
       commands.push(command);
       const shell = shells.get(command.threadId);
+      if (shell !== undefined && command.runtimeMode !== undefined) {
+        shell.runtimeMode = command.runtimeMode;
+      }
       if (shell !== undefined && command.type === "thread.pin") shell.pinnedAt = at;
       if (shell !== undefined && command.type === "thread.unpin") shell.pinnedAt = null;
       if (shell !== undefined && command.title !== undefined) shell.title = command.title;
@@ -185,18 +196,33 @@ const fakeThreads = (titles: Record<string, string>) => {
 /** Routines as the bot service sees them: each posts into a thread, on or paused. */
 const fakeTasks = (tasks: ReadonlyArray<{ readonly id: string; readonly threadId: string }>) => {
   const enabled = new Map(tasks.map(({ id }) => [id, true]));
+  const modes = new Map<string, RuntimeMode>(tasks.map(({ id }) => [id, "auto"]));
+  const upserts: Array<ScheduledTaskUpsertInput> = [];
   const layer = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
     list: () =>
       Effect.sync(() => ({
-        tasks: tasks.map((task) => ({ ...task, enabled: enabled.get(task.id)! })),
+        tasks: tasks.map((task) => ({
+          ...task,
+          enabled: enabled.get(task.id)!,
+          runtimeMode: modes.get(task.id)!,
+          createdBy: "agent",
+          creationSource: "mcp",
+        })),
       })) as never,
     setEnabled: (input) =>
       Effect.sync(() => {
         enabled.set(input.id, input.enabled);
         return {} as never;
       }),
+    upsert: (input) =>
+      Effect.sync(() => {
+        upserts.push(input);
+        enabled.set(input.id!, input.enabled);
+        modes.set(input.id!, input.runtimeMode);
+        return {} as never;
+      }),
   });
-  return { enabled, layer };
+  return { enabled, modes, upserts, layer };
 };
 
 it.effect("pins a bot's main chat when it is set, and never re-pins one the user unpinned", () => {
@@ -231,6 +257,7 @@ it.effect("pins and retitles existing bots' main chats once", () => {
         id: threadId("legacy"),
         title: "Scout main",
         pinnedAt: null,
+        runtimeMode: "auto",
         deletedAt: null,
         archivedAt: null,
       });
@@ -425,6 +452,7 @@ it.effect(
             id: threadId(id),
             title,
             pinnedAt: null,
+            runtimeMode: "auto",
             deletedAt: null,
             archivedAt: null,
           });
@@ -494,6 +522,75 @@ it.effect(
         // An update that leaves the archive alone touches neither.
         yield* service.update({ id: bot.id, title: "Still here" });
         assert.equal(threads.commands.filter(({ type }) => type === "thread.unpin").length, 2);
+      }),
+      Layer.merge(threads.layer, tasks.layer),
+    );
+  },
+);
+
+it.effect("a bot's main chat and routines follow its mode, paused routines staying paused", () => {
+  const threads = fakeThreads({ main: "Runner", other: "Someone else" });
+  const tasks = fakeTasks([
+    { id: "task:daily", threadId: threadId("main") },
+    { id: "task:paused", threadId: threadId("main") },
+    { id: "task:elsewhere", threadId: threadId("other") },
+  ]);
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const bot = yield* service.create({ name: "Runner", defaultRuntimeMode: "auto" });
+      yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+      tasks.enabled.set("task:paused", false);
+
+      yield* service.update({ id: bot.id, defaultRuntimeMode: "full-access" });
+      assert.equal(threads.shells.get(threadId("main"))?.runtimeMode, "full-access");
+      assert.equal(threads.shells.get(threadId("other"))?.runtimeMode, "auto");
+      assert.deepEqual(Object.fromEntries(tasks.modes), {
+        "task:daily": "full-access",
+        "task:paused": "full-access",
+        "task:elsewhere": "auto",
+      });
+      assert.deepEqual(Object.fromEntries(tasks.enabled), {
+        "task:daily": true,
+        "task:paused": false,
+        "task:elsewhere": true,
+      });
+      for (const upsert of tasks.upserts) {
+        assert.isTrue(upsert.requireExisting);
+        assert.equal(upsert.creationSource, "mcp");
+      }
+
+      // An update that leaves the mode alone moves nothing.
+      tasks.modes.set("task:daily", "auto");
+      yield* service.update({ id: bot.id, title: "Same mode" });
+      assert.equal(tasks.modes.get("task:daily"), "auto");
+      assert.lengthOf(tasks.upserts, 2);
+    }),
+    Layer.merge(threads.layer, tasks.layer),
+  );
+});
+
+it.effect(
+  "moves existing bots' routines to their bots' modes once, archived ones staying off",
+  () => {
+    const threads = fakeThreads({ main: "Sleeper" });
+    const tasks = fakeTasks([{ id: "task:nightly", threadId: threadId("main") }]);
+    return withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const bot = yield* service.create({ name: "Sleeper", defaultRuntimeMode: "full-access" });
+        yield* service.setMainThreadId({ id: bot.id, threadId: threadId("main") });
+        yield* service.archive(bot.id);
+        assert.isFalse(tasks.enabled.get("task:nightly"));
+
+        yield* service.matchRoutineModesOnce;
+        assert.equal(tasks.modes.get("task:nightly"), "full-access");
+        assert.isFalse(tasks.enabled.get("task:nightly"));
+
+        // A mode the user picks for a routine later is theirs; the step doesn't run again.
+        tasks.modes.set("task:nightly", "auto");
+        yield* service.matchRoutineModesOnce;
+        assert.equal(tasks.modes.get("task:nightly"), "auto");
       }),
       Layer.merge(threads.layer, tasks.layer),
     );
