@@ -21,7 +21,10 @@ export function r3ReleaseFeed(channel: "latest" | "nightly") {
   } as const;
 }
 
-/** Platforms whose R3 builds update from the R3 feed: macOS apps and Linux AppImages. */
+/**
+ * Platforms R3's source-checkout updater (`scripts/r3-update`) runs on. Release builds on every
+ * platform, Windows included, update from the R3 feed through electron-updater instead.
+ */
 export const isR3UpdatePlatform = (platform: string) =>
   platform === "darwin" || platform === "linux";
 

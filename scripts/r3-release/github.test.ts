@@ -112,6 +112,8 @@ describe("platform-sealed R3 releases", () => {
     const withWindows = new Map([...seals, ["windows", windows] as const]);
     assert.deepEqual(releaseAssetNames(plan, "windows"), [
       "R3-Code-0.1.14-nightly.20261127.5359.r3.1-x64.exe",
+      "R3-Code-0.1.14-nightly.20261127.5359.r3.1-x64.exe.blockmap",
+      "nightly.yml",
     ]);
     assert.isUndefined(unpublishableReason(draft(required), seals, plan, sourceCommit));
     assert.isUndefined(
@@ -157,8 +159,8 @@ describe("platform-sealed R3 releases", () => {
       ) ?? "",
       /windows seal belongs to another build/,
     );
-    // Windows never updates itself, so no Windows feed is a release asset.
-    for (const feed of ["nightly.yml", "latest.yml", `${plan.windowsInstaller}.blockmap`]) {
+    // Windows updates from its channel file, so the feed alone is part of an unsealed set.
+    for (const feed of [plan.windowsMetadata, plan.windowsBlockmap]) {
       assert.match(
         unpublishableReason(
           draft([...required, { name: feed, size: 1, digest: sha256(feed), state: "uploaded" }]),
@@ -166,9 +168,36 @@ describe("platform-sealed R3 releases", () => {
           plan,
           sourceCommit,
         ) ?? "",
-        /not an R3 release asset/,
+        /windows set is not sealed/,
       );
     }
+    // The other channel's file is no asset of this release.
+    assert.match(
+      unpublishableReason(
+        draft([
+          ...required,
+          { name: "latest.yml", size: 1, digest: sha256("latest.yml"), state: "uploaded" },
+        ]),
+        seals,
+        plan,
+        sourceCommit,
+      ) ?? "",
+      /not an R3 release asset/,
+    );
+    // A set sealed without its channel file, as the feedless preview drafts were, never updates.
+    const feedless: Manifest = {
+      ...windows,
+      assets: windows.assets.filter(({ name }) => name === plan.windowsInstaller),
+    };
+    assert.match(
+      unpublishableReason(
+        draft([...required, ...uploaded(feedless)]),
+        new Map([...seals, ["windows", feedless] as const]),
+        plan,
+        sourceCommit,
+      ) ?? "",
+      /windows seal lists unexpected assets/,
+    );
     // Still required: Windows never stands in for macOS or Linux.
     assert.match(
       unpublishableReason(

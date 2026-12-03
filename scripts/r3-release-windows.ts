@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds, installs and smoke-tests the unsigned R3 Code Windows x64 preview on a Windows host, then
+// Builds, installs and smoke-tests the unsigned R3 Code Windows x64 installer on a Windows host, then
 // seals it for `node scripts/r3-release.ts --draft`, which attaches it to the tag's draft:
 //   node scripts/r3-release-windows.ts --tag <tag> --commit <sha> --output-dir <new dir>
 // rohit3a/r3-code-releases' "Build R3 Code for Windows" workflow runs it on windows-latest.
@@ -46,7 +46,7 @@ const summaryMarkdown = (input: {
   readonly error: string | undefined;
 }) =>
   [
-    `## R3 Code Windows preview ${input.tag}`,
+    `## R3 Code for Windows ${input.tag}`,
     "",
     `Source: \`${input.sourceCommit}\``,
     "",
