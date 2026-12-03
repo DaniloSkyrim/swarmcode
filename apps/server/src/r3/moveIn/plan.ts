@@ -40,6 +40,14 @@ export interface ModeChange {
   readonly why: string;
 }
 
+/** A main chat still in the mode R3 gave it, moving to its bot's mode as delegate-only bots do. */
+export interface MainChatMode {
+  readonly threadId: string;
+  readonly label: string;
+  readonly from: RuntimeMode;
+  readonly to: RuntimeMode;
+}
+
 export interface MoveInPlan {
   readonly sourceEnvironmentId: string;
   readonly targetEnvironmentId: string;
@@ -53,6 +61,9 @@ export interface MoveInPlan {
   readonly modeChanges: ReadonlyArray<ModeChange>;
   /** Modes the data can't tell apart from a choice; left as they are unless named with --full-access. */
   readonly modeQuestions: ReadonlyArray<ModeChange>;
+  readonly mainChatModes: ReadonlyArray<MainChatMode>;
+  /** Routines R3 linked to a bot with no main chat here: they arrive turned off. */
+  readonly orphanedRoutines: ReadonlyArray<RowStep>;
   readonly counts: {
     readonly attachments: number;
     readonly memoryFiles: number;
@@ -305,6 +316,50 @@ export function planMoveIn(input: {
     }
   }
 
+  // A bot's main chat takes the bot's mode unless the user changed it there.
+  const fullAccessBots = new Set(
+    modeChanges.filter((change) => change.kind === "bot").map((change) => change.id),
+  );
+  const threadSteps = new Map(threads.map((step) => [String(step.thread.records.thread.id), step]));
+  const mainChatModes = source.bots.flatMap((bot): MainChatMode[] => {
+    const to = fullAccessBots.has(bot.id)
+      ? MOVE_IN_RUNTIME_MODE
+      : asMode(bot.payload.defaultRuntimeMode);
+    const step = threadSteps.get(String(bot.payload.mainThreadId));
+    if (to === null || step?.action !== "import" || step.thread.modeChanged) return [];
+    const { id, title, runtimeMode } = step.thread.records.thread;
+    return runtimeMode === to ? [] : [{ threadId: id, label: title, from: runtimeMode, to }];
+  });
+  const landedBots = new Set(
+    bots.filter((step) => step.action !== "conflict").map((step) => step.id),
+  );
+  const hasMainChat = new Set(
+    source.bots.flatMap((bot) => {
+      const step = threadSteps.get(String(bot.payload.mainThreadId));
+      return landedBots.has(bot.id) && (step?.action === "import" || step?.action === "done")
+        ? [bot.id]
+        : [];
+    }),
+  );
+  const linkedBot = new Map(
+    source.botTables.bot_schedule_links.map((link) => [
+      String(link.scheduled_task_id),
+      String(link.bot_id),
+    ]),
+  );
+  const unboundRows = new Set(
+    source.schedules.flatMap((row) => (row.thread_id === null ? [String(row.task_id)] : [])),
+  );
+  const orphanedRoutines = schedules.filter((step) => {
+    const bot = linkedBot.get(step.id);
+    return (
+      step.action === "import" &&
+      unboundRows.has(step.id) &&
+      bot !== undefined &&
+      !hasMainChat.has(bot)
+    );
+  });
+
   // Environment ids anything still references, with no mapping.
   const found = new Map<string, number>();
   for (const { records } of source.threads) collectEnvIds(records, found);
@@ -342,6 +397,8 @@ export function planMoveIn(input: {
     schedules,
     modeChanges,
     modeQuestions,
+    mainChatModes,
+    orphanedRoutines,
     counts: {
       attachments: attachmentIds.size,
       memoryFiles: source.memoryFiles.length,

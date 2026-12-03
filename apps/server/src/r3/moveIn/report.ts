@@ -40,6 +40,8 @@ export function planSummary(plan: MoveInPlan) {
     },
     modeChanges: plan.modeChanges,
     needsOwnerDecision: plan.modeQuestions,
+    mainChatModes: plan.mainChatModes,
+    routinesTurnedOff: plan.orphanedRoutines.map((step) => `${step.label} (${step.id})`),
     skipped: [
       ...listed(
         plan.threads,
@@ -100,6 +102,16 @@ export function formatPlan(plan: MoveInPlan, header: string): string {
     for (const change of plan.modeChanges) {
       lines.push(`  ${change.kind} ${change.label}: ${change.from} -> full-access. ${change.why}`);
     }
+  }
+  if (plan.mainChatModes.length > 0) {
+    lines.push("", "Main chats still in the mode R3 gave them, taking their bot's mode:");
+    for (const change of plan.mainChatModes) {
+      lines.push(`  ${change.label} [${change.threadId}]: ${change.from} -> ${change.to}`);
+    }
+  }
+  if (plan.orphanedRoutines.length > 0) {
+    lines.push("", "Routines whose bot has no main chat here, arriving turned off:");
+    for (const step of plan.orphanedRoutines) lines.push(`  ${step.label} (${step.id})`);
   }
   if (plan.modeQuestions.length > 0) {
     lines.push("", "Needs owner decision (left as they are; pass --full-access ID to change):");

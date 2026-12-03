@@ -56,6 +56,8 @@ export function moveInThreadEvents(input: {
   readonly worktreePath: string | null;
   readonly keepParent: boolean;
   readonly settle: boolean;
+  /** The mode it arrives in: its own, or its bot's for a main chat R3 left in another. */
+  readonly runtimeMode: OrchestrationV2AppThread["runtimeMode"];
   /** Threads that exist in the target once this move-in is done. */
   readonly landedThreadIds: ReadonlySet<string>;
   readonly attachments: ReadonlyArray<{ readonly id: string; readonly bytes: Uint8Array }>;
@@ -88,7 +90,7 @@ export function moveInThreadEvents(input: {
     label: "R3 Code",
     projectId: input.projectId,
     modelSelection: source.modelSelection,
-    runtimeMode: source.runtimeMode,
+    runtimeMode: input.runtimeMode,
     branch: source.branch,
     worktreePath: input.worktreePath,
     now: input.now,
@@ -100,6 +102,7 @@ export function moveInThreadEvents(input: {
     ...(kept as OrchestrationV2AppThread),
     projectId: input.projectId,
     worktreePath: input.worktreePath,
+    runtimeMode: input.runtimeMode,
     activeProviderThreadId: null,
     historyOrigin: moved.thread.historyOrigin,
     // A subagent child keeps the task it came from; a fork's run stays behind.

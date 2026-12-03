@@ -47,6 +47,8 @@ export interface SourceThread {
   readonly busy: boolean;
   /** R3 tagged it with a bot; the tag is gone from this build's schema, so it is read raw. */
   readonly botTagged: boolean;
+  /** Its mode changed after it was made. R3 never did that to a main chat, so the user did. */
+  readonly modeChanged: boolean;
 }
 
 export type SqlRow = Readonly<Record<string, unknown>>;
@@ -176,6 +178,12 @@ const readThreads = Effect.gen(function* () {
         OR json_extract(payload_json, '$.managedByLinkedBot') IS NOT NULL
     `).map((row) => row.thread_id),
   );
+  const modeChanged = new Set(
+    (yield* sql<{ readonly thread_id: string }>`
+      SELECT DISTINCT stream_id AS thread_id FROM orchestration_events
+      WHERE aggregate_kind = 'thread' AND event_type = 'thread.runtime-mode-updated'
+    `).map((row) => row.thread_id),
+  );
   const threads: Array<SourceThread> = [];
   for (const { thread_id } of ids) {
     const records = yield* projections.getThreadRecords(ThreadId.make(thread_id), [
@@ -190,6 +198,7 @@ const readThreads = Effect.gen(function* () {
       records,
       busy: busyReason(records.runs) !== null,
       botTagged: tagged.has(thread_id),
+      modeChanged: modeChanged.has(thread_id),
     });
   }
   return { projects, threads };

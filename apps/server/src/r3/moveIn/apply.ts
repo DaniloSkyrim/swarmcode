@@ -1,4 +1,4 @@
-import { CommandId, ProjectId } from "@t3tools/contracts";
+import { CommandId, ProjectId, type RuntimeMode } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -185,6 +185,9 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
       .map((step) => step.thread.records.thread.id as string),
   );
   const now = yield* DateTime.now;
+  const mainChatModes = new Map<string, RuntimeMode>(
+    plan.mainChatModes.map((change) => [change.threadId, change.to]),
+  );
   const failedThreads = new Set<string>();
   for (const step of plan.threads) {
     if (step.action !== "import") continue;
@@ -234,6 +237,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
           worktreePath,
           keepParent: step.keepParent,
           settle: step.settle,
+          runtimeMode: mainChatModes.get(record.id) ?? record.runtimeMode,
           landedThreadIds,
           attachments,
           now,
@@ -262,6 +266,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
     if (Option.isNone(landed)) failedThreads.add(record.id);
   }
 
+  const orphanedRoutines = new Set(plan.orphanedRoutines.map((step) => step.id));
   const scheduleModes = new Map(
     plan.modeChanges
       .filter((change) => change.kind === "schedule")
@@ -308,6 +313,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
                   thread_mode: "fresh_session",
                   workspace_strategy_json: '{"type":"root"}',
                 }),
+            ...(orphanedRoutines.has(id) ? { enabled: 0 } : {}),
             project_id: projectId,
             prompt: remapText(String(row.prompt), envMap),
             runtime_mode: scheduleModes.has(id) ? MOVE_IN_RUNTIME_MODE : row.runtime_mode,
@@ -340,6 +346,16 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
       ),
     );
   }
+
+  // Everything the delegate-only step does on a running R3 is done above, from R3's own event
+  // log; the threads land without that log, so the step must not judge them again here.
+  yield* attempt(
+    "bot step",
+    botSql`
+      INSERT OR IGNORE INTO bot_router_cursor (key, last_sequence, updated_at)
+      VALUES ('step:r3:delegate-only-bots', 1, ${DateTime.formatIso(now)})
+    `.pipe(Effect.mapError(moveInError("Could not record it."))),
+  );
 
   return { written, failed } satisfies MoveInResult;
 });
