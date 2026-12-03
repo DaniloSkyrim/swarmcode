@@ -12,8 +12,8 @@ import { BotDatabase } from "../../bots/BotDatabase.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { remapText } from "./envIds.ts";
-import { isLiveApproval, isWithin, MOVE_IN_RUNTIME_MODE, type MoveInPlan } from "./plan.ts";
-import { BOT_TABLES, type BotTable, moveInError, type R3Source, type SqlRow } from "./source.ts";
+import { isWithin, MOVE_IN_RUNTIME_MODE, type MoveInPlan } from "./plan.ts";
+import { CARRIED_BOT_TABLES, moveInError, type R3Source, type SqlRow } from "./source.ts";
 import { type LedgerKind, recordLedger } from "./target.ts";
 import { moveInThreadEvents } from "./threadEvents.ts";
 
@@ -270,19 +270,44 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
   const importedSchedules = new Set(
     plan.schedules.filter((step) => step.action === "import").map((step) => step.id),
   );
-  const landedSchedules = new Set(plan.schedules.filter(landing).map((step) => step.id));
+  // A routine R3 linked to a bot posts into that bot's main chat, as delegate-only bots expect.
+  const landedThreads = new Map(
+    plan.threads
+      .filter((step) => landing(step) && !failedThreads.has(step.thread.records.thread.id))
+      .map(({ thread }) => [thread.records.thread.id as string, thread.records.thread] as const),
+  );
+  const mainChats = new Map(
+    source.bots.flatMap((bot) => {
+      const main = landedThreads.get(String(bot.payload.mainThreadId));
+      return landedBots.has(bot.id) && main !== undefined ? [[bot.id, main] as const] : [];
+    }),
+  );
+  const scheduleMainChat = new Map(
+    source.botTables.bot_schedule_links.flatMap((link) => {
+      const main = mainChats.get(String(link.bot_id));
+      return main === undefined ? [] : [[String(link.scheduled_task_id), main] as const];
+    }),
+  );
   for (const row of source.schedules) {
     const id = String(row.task_id);
     if (!importedSchedules.has(id)) continue;
     yield* attempt(
       `scheduled task ${id}`,
       Effect.gen(function* () {
-        const projectId = projectIds.get(String(row.project_id));
+        const main = row.thread_id === null ? scheduleMainChat.get(id) : undefined;
+        const projectId = projectIds.get(String(main?.projectId ?? row.project_id));
         if (projectId === undefined) return yield* moveInError("Its project could not be added.")();
         yield* claim("schedule", id);
         written.schedule += yield* insertRows(sql, "scheduled_tasks", [
           {
             ...row,
+            ...(main === undefined
+              ? {}
+              : {
+                  thread_id: main.id,
+                  thread_mode: "fresh_session",
+                  workspace_strategy_json: '{"type":"root"}',
+                }),
             project_id: projectId,
             prompt: remapText(String(row.prompt), envMap),
             runtime_mode: scheduleModes.has(id) ? MOVE_IN_RUNTIME_MODE : row.runtime_mode,
@@ -292,29 +317,13 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
     );
   }
 
-  // The rest of bots.sqlite. The router cursor stays: it counts R3's own event log.
-  const rowsOf = (table: BotTable): ReadonlyArray<SqlRow> => {
-    const rows = source.botTables[table];
-    switch (table) {
-      case "bot_inbox_items":
-        return rows.filter((row) => landedBots.has(String(row.bot_id)) && !isLiveApproval(row));
-      case "bot_handoffs":
-        return rows.filter(
-          (row) => landedBots.has(String(row.from_bot_id)) && landedBots.has(String(row.to_bot_id)),
-        );
-      case "bot_schedule_links":
-        return rows.filter(
-          (row) =>
-            landedBots.has(String(row.bot_id)) &&
-            landedSchedules.has(String(row.scheduled_task_id)),
-        );
-      case "bot_factory_creations":
-        return rows.filter((row) => landedBots.has(String(row.bot_id)));
-      default:
-        return rows;
-    }
-  };
-  for (const table of BOT_TABLES) {
+  // The rest of bots.sqlite. The router cursor stays: it counts R3's own event log. The inbox,
+  // handoffs and routine links are retired, so they are not copied.
+  const rowsOf = (table: (typeof CARRIED_BOT_TABLES)[number]) =>
+    table === "bot_factory_creations"
+      ? source.botTables[table].filter((row) => landedBots.has(String(row.bot_id)))
+      : source.botTables[table];
+  for (const table of CARRIED_BOT_TABLES) {
     const rows = rowsOf(table).map((row) =>
       Object.fromEntries(
         Object.entries(row).map(([key, value]) => [

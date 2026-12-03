@@ -59,7 +59,8 @@ export interface MoveInPlan {
     readonly scratchFolders: number;
     readonly r3Worktrees: number;
     readonly busyThreads: number;
-    readonly droppedApprovals: number;
+    readonly retiredInboxItems: number;
+    readonly retiredHandoffs: number;
     readonly droppedRunCount: number;
   };
 }
@@ -72,12 +73,6 @@ export const isWithin = (root: string, file: string) =>
 const MODES = new Set<string>(["approval-required", "auto", "full-access"]);
 const asMode = (value: unknown): RuntimeMode | null =>
   typeof value === "string" && MODES.has(value) ? (value as RuntimeMode) : null;
-
-/** R3's bot-ownership tags, which this move-in drops; their names are gone from newer schemas. */
-const botTag = (thread: SourceThread["records"]["thread"]) => {
-  const tags = thread as unknown as Readonly<Record<string, unknown>>;
-  return tags.managedByBotId !== undefined || tags.managedByLinkedBot !== undefined;
-};
 
 /** Parents before children, so a child always finds its parent already written. */
 function parentsFirst(threads: ReadonlyArray<SourceThread>): ReadonlyArray<SourceThread> {
@@ -176,7 +171,7 @@ export function planMoveIn(input: {
     const parent = record.lineage.parentThreadId;
     const keepParent = parent !== null && landing.has(parent);
     const settle =
-      botTag(record) &&
+      thread.botTagged &&
       !thread.busy &&
       record.settledAt === null &&
       record.archivedAt === null &&
@@ -361,12 +356,9 @@ export function planMoveIn(input: {
         return path !== null && isWithin(source.worktreesDir, path);
       }).length,
       busyThreads: imported.filter((step) => step.thread.busy).length,
-      droppedApprovals: source.botTables.bot_inbox_items.filter(isLiveApproval).length,
+      retiredInboxItems: source.botTables.bot_inbox_items.length,
+      retiredHandoffs: source.botTables.bot_handoffs.length,
       droppedRunCount: imported.reduce((sum, step) => sum + step.thread.records.runs.length, 0),
     },
   };
 }
-
-/** An inbox item that waits on a runtime request; the request stays behind with its run. */
-export const isLiveApproval = (row: SqlRow) =>
-  row.status === "pending" && row.runtime_request_id !== null;

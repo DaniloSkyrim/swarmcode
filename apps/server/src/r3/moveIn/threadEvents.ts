@@ -76,7 +76,6 @@ export function moveInThreadEvents(input: {
       threadId,
     },
     driver,
-    managingBotHandle: null,
     repository: null,
     attachments: input.attachments.map(({ id, bytes }) => ({
       id,
@@ -92,7 +91,6 @@ export function moveInThreadEvents(input: {
     runtimeMode: source.runtimeMode,
     branch: source.branch,
     worktreePath: input.worktreePath,
-    managedByBotId: null,
     now: input.now,
   });
 

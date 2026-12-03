@@ -124,9 +124,9 @@ export function formatPlan(plan: MoveInPlan, header: string): string {
       `  ${counts.busyThreads} threads had a turn running when R3 last wrote them; that turn does not continue.`,
     );
   }
-  if (counts.droppedApprovals > 0) {
+  if (counts.retiredInboxItems + counts.retiredHandoffs > 0) {
     lines.push(
-      `  ${counts.droppedApprovals} pending approvals in bot inboxes: their requests stay with R3's runs.`,
+      `  ${counts.retiredInboxItems} bot inbox items and ${counts.retiredHandoffs} handoffs: bots no longer have an inbox or handoffs; their threads carry the work.`,
     );
   }
   lines.push(

@@ -179,7 +179,8 @@ const addProject = (sequence: number, projectId: string, title: string, workspac
 /**
  * An R3 home: a repo project and its No project; a bot whose main chat delegated a subagent
  * child, a finished routine thread, a scratch thread and an archived one; the bot's routines,
- * inbox and memory.
+ * inbox and memory. Its bots.sqlite predates delegate-only bots, so it still has the inbox and the
+ * routine links.
  */
 const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -204,7 +205,6 @@ const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
     yield* addProject(2, "r3-scratch", "No project", path.join(home, "scratch"));
     const main = thread("thread-main", {
       minute: 1,
-      managedByBotId: BOT,
       delegatedFrom: { environmentId: MAC_OLD, threadId: "mac-thread", title: "Mac main" },
     });
     yield* sink.write({
@@ -247,7 +247,6 @@ const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
     const others = [
       thread("thread-child", {
         minute: 3,
-        managedByBotId: BOT,
         lineage: {
           parentThreadId: "thread-main",
           relationshipToParent: "subagent",
@@ -255,11 +254,17 @@ const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
         },
         forkedFrom: { type: "node", nodeId: "node:subagent-1" },
       }),
-      thread("thread-routine", { minute: 5, managedByBotId: BOT }),
+      thread("thread-routine", { minute: 5 }),
       thread("thread-archived", { minute: 6, archivedAt: at(7) }),
       thread("thread-scratch", { minute: 8, projectId: "r3-scratch", worktreePath: scratchFolder }),
     ];
     for (const other of others) yield* sink.write({ events: threadEvents(other, other.title) });
+    // Early R3 tagged a bot's threads; this build's schema no longer has the field.
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.managedByBotId', ${BOT})
+      WHERE thread_id IN ('thread-main', 'thread-child', 'thread-routine')
+    `;
     for (const [taskId, mode] of [
       [`hatch:${BOT}:health`, "auto"],
       [`bot:${BOT}:digest`, "auto"],
@@ -290,6 +295,19 @@ const makeR3Home = Effect.fn("test.makeR3Home")(function* (root: string) {
       defaultRuntimeMode: "auto",
       mainThreadId: "thread-main",
     };
+    yield* sql`
+      CREATE TABLE bot_inbox_items (
+        id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+        thread_id TEXT NOT NULL, runtime_request_id TEXT, run_id TEXT, handoff_id TEXT,
+        payload_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        resolved_at TEXT
+      )
+    `;
+    yield* sql`
+      CREATE TABLE bot_schedule_links (
+        scheduled_task_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, updated_at TEXT NOT NULL
+      )
+    `;
     yield* sql`
       INSERT INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
       VALUES (${BOT}, 'helper', ${JSON.stringify(payload)}, NULL, ${at(0)}, ${at(0)})
@@ -389,7 +407,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
       assert.deepStrictEqual(preview.counts.threads, "5 import");
       assert.deepStrictEqual(preview.counts.projects, "1 join, 1 create");
       assert.deepStrictEqual(preview.counts.settledOnArrival, 2);
-      assert.deepStrictEqual(preview.counts.droppedApprovals, 1);
+      assert.deepStrictEqual(preview.counts.retiredInboxItems, 2);
+      assert.deepStrictEqual(preview.counts.retiredHandoffs, 0);
       assert.deepStrictEqual(preview.counts.scratchFolders, 1);
       assert.deepStrictEqual(
         preview.environment.unmapped.map(({ id }) => id),
@@ -413,7 +432,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
         thread: 5,
         bot: 1,
         schedule: 2,
-        botRows: 3,
+        botRows: 0,
         memoryFiles: 2,
         attachments: 0,
       });
@@ -429,7 +448,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
           threadId: "mac-thread",
           title: "Mac main",
         });
-        assert.isUndefined((main.thread as unknown as Record<string, unknown>).managedByBotId);
+        const stateSql = yield* SqlClient.SqlClient;
+        assert.lengthOf(
+          yield* stateSql`
+            SELECT 1 FROM orchestration_v2_projection_threads
+            WHERE json_extract(payload_json, '$.managedByBotId') IS NOT NULL
+          `,
+          0,
+        );
         assert.isNull(main.thread.settledAt);
         assert.deepStrictEqual(
           main.messages.map((message) => message.text),
@@ -465,16 +491,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
         const tasks = yield* sql<{
           readonly task_id: string;
           readonly project_id: string;
+          readonly thread_id: string | null;
+          readonly thread_mode: string;
           readonly runtime_mode: string;
           readonly prompt: string;
         }>`
-          SELECT task_id, project_id, runtime_mode, prompt FROM scheduled_tasks ORDER BY task_id
+          SELECT task_id, project_id, thread_id, thread_mode, runtime_mode, prompt
+          FROM scheduled_tasks ORDER BY task_id
         `;
+        // The bot's routines post into its main chat.
         assert.deepStrictEqual(
-          tasks.map((task) => [task.task_id, task.project_id, task.runtime_mode]),
+          tasks.map((task) => [
+            task.task_id,
+            task.project_id,
+            task.thread_id,
+            task.thread_mode,
+            task.runtime_mode,
+          ]),
           [
-            [`bot:${BOT}:digest`, "t3-repo", "auto"],
-            [`hatch:${BOT}:health`, "t3-repo", "full-access"],
+            [`bot:${BOT}:digest`, "t3-repo", "thread-main", "fresh_session", "auto"],
+            [`hatch:${BOT}:health`, "t3-repo", "thread-main", "fresh_session", "full-access"],
           ],
         );
         assert.include(tasks[0]!.prompt, TARGET_ENV);
@@ -496,16 +532,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
         assert.strictEqual(payload.memoryRoot, path.join(target.userdata, "bots", BOT));
         assert.deepStrictEqual(payload.assignedProjectIds, ["t3-repo"]);
         assert.strictEqual(payload.defaultRuntimeMode, "full-access");
-        const inbox = yield* sql<{ readonly id: string; readonly payload_json: string }>`
-          SELECT id, payload_json FROM bot_inbox_items
-        `;
-        assert.deepStrictEqual(
-          inbox.map((row) => row.id),
-          ["inbox-done"],
-        );
-        assert.include(inbox[0]!.payload_json, TARGET_ENV);
         assert.lengthOf(yield* sql`SELECT 1 FROM bot_router_cursor`, 0);
-        assert.lengthOf(yield* sql`SELECT 1 FROM bot_schedule_links`, 2);
+        // The inbox and routine links are retired: nothing recreates them in the target.
+        assert.lengthOf(
+          yield* sql`
+            SELECT 1 FROM sqlite_schema
+            WHERE name IN ('bot_inbox_items', 'bot_handoffs', 'bot_schedule_links')
+          `,
+          0,
+        );
       }).pipe(
         Effect.provide(BotDatabase.layer({ filename: path.join(target.userdata, "bots.sqlite") }), {
           local: true,

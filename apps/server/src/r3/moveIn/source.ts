@@ -45,6 +45,8 @@ export interface SourceThread {
   readonly records: SourceThreadRecords;
   /** A turn was running or queued when R3 last wrote it. */
   readonly busy: boolean;
+  /** R3 tagged it with a bot; the tag is gone from this build's schema, so it is read raw. */
+  readonly botTagged: boolean;
 }
 
 export type SqlRow = Readonly<Record<string, unknown>>;
@@ -83,15 +85,16 @@ export interface MemoryFile {
   readonly text: string | null;
 }
 
-export const BOT_TABLES = [
-  "bot_schedule_links",
-  "bot_inbox_items",
-  "bot_handoffs",
+/** Retired by delegate-only bots: read to plan the move-in, never copied. */
+const LEGACY_BOT_TABLES = ["bot_schedule_links", "bot_inbox_items", "bot_handoffs"] as const;
+/** Carried as they are. */
+export const CARRIED_BOT_TABLES = [
   "bot_factory_creations",
   "bot_settings",
   "r3_thread_moves",
 ] as const;
-export type BotTable = (typeof BOT_TABLES)[number];
+const BOT_TABLES = [...LEGACY_BOT_TABLES, ...CARRIED_BOT_TABLES];
+type BotTable = (typeof BOT_TABLES)[number];
 
 /** Rows of `table` read through a read-only handle; a missing table reads as none. */
 export function readRows(dbPath: string, sql: string): ReadonlyArray<SqlRow> {
@@ -166,6 +169,13 @@ const readThreads = Effect.gen(function* () {
     WHERE deleted_at IS NULL
     ORDER BY created_at, thread_id
   `;
+  const tagged = new Set(
+    (yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE json_extract(payload_json, '$.managedByBotId') IS NOT NULL
+        OR json_extract(payload_json, '$.managedByLinkedBot') IS NOT NULL
+    `).map((row) => row.thread_id),
+  );
   const threads: Array<SourceThread> = [];
   for (const { thread_id } of ids) {
     const records = yield* projections.getThreadRecords(ThreadId.make(thread_id), [
@@ -176,7 +186,11 @@ const readThreads = Effect.gen(function* () {
       "subagents",
       "providerThreads",
     ]);
-    threads.push({ records, busy: busyReason(records.runs) !== null });
+    threads.push({
+      records,
+      busy: busyReason(records.runs) !== null,
+      botTagged: tagged.has(thread_id),
+    });
   }
   return { projects, threads };
 });
