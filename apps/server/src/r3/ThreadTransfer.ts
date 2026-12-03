@@ -22,7 +22,6 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "@t3tools/contracts";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -453,15 +452,12 @@ export function importThreadTransfer(
     deletedAt: null,
   };
 
-  const notice = movedNoticeEvents({
+  const notice = moveNoticeEvent({
     threadId,
+    itemId: TurnItemId.make(`${threadId}:moved-from`),
     runId: null,
-    key: "moved-from",
-    text: `Moved here from **${noticeLabel(transfer.source.label)}**: ${formatThreadLink(
-      { environmentId: transfer.source.environmentId, threadId: transfer.source.threadId },
-      transfer.thread.title,
-    )}. Its earlier turns ran there; the next turn starts a fresh session here with this history.`,
-    now,
+    message: `Moved here from ${noticeLabel(transfer.source.label)}: ${transfer.thread.title}. Its earlier turns ran there; the next turn starts a fresh session here with this history.`,
+    at: now,
   });
 
   return {
@@ -478,87 +474,57 @@ export function importThreadTransfer(
       ...messageEvents,
       ...planMessages,
       ...itemEvents,
-      ...notice,
+      notice,
     ],
     attachments: [...attachments.values()],
   };
 }
 
-const noticeLabel = (label: string) => label.replace(/[*_`[\]\\]/g, "").trim() || "another machine";
+const noticeLabel = (label: string) => label.trim() || "another machine";
 
 /**
- * A notice written as a server message, not a `system_notice` row: notice rows show plain
- * text, and the thread link in it should open the other machine's thread.
+ * Move notices are `system_notice` rows, not replies: a reply after the moved history becomes
+ * that history's answer, and the timeline folds the real last answer into its work. Notice rows
+ * show plain text, so they name the other machine and thread instead of linking to it.
  */
-export function movedNoticeEvents(input: {
+export function moveNoticeEvent(input: {
   readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
   readonly runId: RunId | null;
-  readonly key: string;
-  readonly text: string;
-  readonly now: DateTime.Utc;
-}): ReadonlyArray<OrchestrationV2DomainEvent> {
-  const { threadId, runId, now } = input;
-  const messageId = MessageId.make(`${threadId}:${input.key}`);
-  return [
-    {
-      id: EventId.make(`r3-move:${threadId}:${input.key}:message`),
-      type: "message.updated",
+  readonly message: string;
+  readonly at: DateTime.Utc;
+  /** An existing row's position; EventSink keeps it. A new row goes after the items there. */
+  readonly ordinal?: number;
+}): OrchestrationV2DomainEvent {
+  const { threadId, runId, at } = input;
+  return {
+    id: EventId.make(`r3-move:${input.itemId}:notice`),
+    type: "turn-item.updated",
+    threadId,
+    ...(runId === null ? {} : { runId }),
+    occurredAt: at,
+    payload: {
+      id: input.itemId,
       threadId,
-      occurredAt: now,
-      payload: {
-        createdBy: "system",
-        creationSource: "server",
-        id: messageId,
-        threadId,
-        runId,
-        nodeId: null,
-        role: "assistant",
-        text: input.text,
-        attachments: [],
-        streaming: false,
-        createdAt: now,
-        updatedAt: now,
-      },
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: input.ordinal ?? 0,
+      status: "completed",
+      title: null,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+      type: "system_notice",
+      level: "info",
+      message: input.message,
     },
-    {
-      id: EventId.make(`r3-move:${threadId}:${input.key}:item`),
-      type: "turn-item.updated",
-      threadId,
-      ...(runId === null ? {} : { runId }),
-      occurredAt: now,
-      payload: {
-        id: TurnItemId.make(`${threadId}:${input.key}`),
-        threadId,
-        runId,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        // EventSink places it after the items already there.
-        ordinal: 0,
-        status: "completed",
-        title: null,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-        type: "assistant_message",
-        messageId,
-        text: input.text,
-        streaming: false,
-      },
-    },
-  ];
+  };
 }
 
 /** The notice the source thread gets once the move landed. */
-export const movedAwayText = (input: {
-  readonly label: string;
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly title: string;
-}) =>
-  `Moved to **${noticeLabel(input.label)}**: ${formatThreadLink(
-    { environmentId: input.environmentId, threadId: input.threadId },
-    input.title,
-  )}. This copy is read-only and archived; continue there, or fork it to keep working here.`;
+export const movedAwayText = (input: { readonly label: string; readonly title: string }) =>
+  `Moved to ${noticeLabel(input.label)}: ${input.title}. This copy is read-only and archived; continue there, or fork it to keep working here.`;

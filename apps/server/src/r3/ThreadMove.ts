@@ -11,6 +11,7 @@ import {
   R3ThreadMoveError,
   type R3ThreadMoveResult,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
@@ -54,7 +55,7 @@ import {
   exportThreadTransfer,
   importThreadTransfer,
   movedAwayText,
-  movedNoticeEvents,
+  moveNoticeEvent,
   movedThreadId,
   transferHistory,
 } from "./ThreadTransfer.ts";
@@ -299,18 +300,15 @@ const make = Effect.gen(function* () {
         .withLock(
           threadId,
           eventSink.write({
-            events: movedNoticeEvents({
-              threadId,
-              runId: lastRun?.id ?? null,
-              key: `moved-to:${received.threadId}`,
-              text: movedAwayText({
-                label: link.label,
-                environmentId: input.targetEnvironmentId,
-                threadId: received.threadId,
-                title: thread.title,
+            events: [
+              moveNoticeEvent({
+                threadId,
+                itemId: TurnItemId.make(`${threadId}:moved-to:${received.threadId}`),
+                runId: lastRun?.id ?? null,
+                message: movedAwayText({ label: link.label, title: thread.title }),
+                at: now,
               }),
-              now,
-            }),
+            ],
           }),
         )
         .pipe(
