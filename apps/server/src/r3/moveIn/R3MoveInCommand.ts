@@ -36,6 +36,8 @@ export const r3MoveInCommand = Command.make("r3-move-in", {
     Flag.withDefault(false),
   ),
 }).pipe(
+  // An operator command for the R3 switch runbook, so it stays out of T3's listed commands.
+  Command.unlisted,
   Command.withDescription(
     "Move an R3 Code install's threads, projects, bots and routines into this server's data, once. The server must be stopped for --apply.",
   ),
