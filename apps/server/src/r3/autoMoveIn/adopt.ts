@@ -69,28 +69,39 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 const sqlString = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
-/** A consistent snapshot through a read-only handle: the source is never written. */
+/**
+ * A consistent snapshot through a read-only handle, so the source is never written. It lands under
+ * a temporary name and is renamed into place, so a crash never leaves a cut-off database behind.
+ */
 const snapshotDatabase = Effect.fn("R3AutoMoveIn.snapshotDatabase")(function* (
   from: string,
   to: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+  const partial = `${to}.r3-move-in-partial`;
+  for (const file of [
+    partial,
+    `${partial}-journal`,
+    ...["", "-wal", "-shm", "-journal"].map((suffix) => `${to}${suffix}`),
+  ]) {
     yield* fs
-      .remove(`${to}${suffix}`, { force: true })
-      .pipe(Effect.mapError(moveInError(`Could not clear ${to}${suffix}.`)));
+      .remove(file, { force: true })
+      .pipe(Effect.mapError(moveInError(`Could not clear ${file}.`)));
   }
   yield* Effect.try({
     try: () => {
       const db = new NodeSqlite.DatabaseSync(from, { readOnly: true });
       try {
-        db.exec(`VACUUM INTO ${sqlString(to)}`);
+        db.exec(`VACUUM INTO ${sqlString(partial)}`);
       } finally {
         db.close();
       }
     },
     catch: moveInError(`Could not copy ${from}.`),
   });
+  yield* fs
+    .rename(partial, to)
+    .pipe(Effect.mapError(moveInError(`Could not move ${to} into place.`)));
 });
 
 const rewritePaths = Effect.fn("R3AutoMoveIn.rewritePaths")(function* (input: {

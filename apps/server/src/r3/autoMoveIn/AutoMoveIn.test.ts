@@ -470,12 +470,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("automatic move-i
       assert.isTrue(yield* fs.exists(path.join(stateDir, "keybindings.json")));
       assert.isFalse(yield* fs.exists(path.join(stateDir, "environment-id")));
       assert.isFalse(yield* fs.exists(path.join(stateDir, "statev2.sqlite")));
+      // A database copy the crash cut off mid-write, as a kill during VACUUM INTO leaves it.
+      const cutOff = path.join(stateDir, "statev2.sqlite.r3-move-in-partial");
+      yield* fs.writeFileString(cutOff, "SQLite format 3\0cut off");
 
       yield* run();
       const record = yield* readRecord(stateDir);
       assert.strictEqual(record.status, "done");
       assert.strictEqual(record.mode, "adopt");
       assert.strictEqual(record.attempts, 2);
+      assert.isFalse(yield* fs.exists(cutOff));
       assert.strictEqual(
         (yield* fs.readFileString(path.join(stateDir, "environment-id"))).trim(),
         SOURCE_ENV,
