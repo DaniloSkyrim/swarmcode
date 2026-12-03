@@ -283,16 +283,25 @@ function pinnedRowIds(container: HTMLElement): string[] {
     .map((row) => row.dataset.threadItem!.split(":").at(-1)!);
 }
 
-it("keeps a pinned bot main chat in Pinned in bot mode and in the regular list", async () => {
+it("draws a pinned bot main chat as its bot in bot mode and in Pinned in the regular list", async () => {
   await using screen = await renderSidebar([
     shell("thread-bot-main", 21, { pinnedAt }),
+    shell("pinned-user-thread", 23, { pinnedAt }),
     shell("user-thread", 22),
   ]);
+  const botMode = screen.getByRole("button", { name: "Bot mode" });
+  await expect.element(botMode).toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
-  await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["thread-bot-main"]));
+  await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["pinned-user-thread"]));
 
-  await userEvent.click(screen.getByRole("button", { name: "Bot mode" }));
-  await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["thread-bot-main"]));
+  await userEvent.click(botMode);
+  await expect.element(botMode).toHaveAttribute("aria-pressed", "false");
+  await vi.waitFor(() =>
+    expect(pinnedRowIds(screen.container).toSorted()).toEqual([
+      "pinned-user-thread",
+      "thread-bot-main",
+    ]),
+  );
 });
 
 /** Drags one row down past another's middle with the pointer events the sidebar's sensor reads. */
@@ -373,7 +382,7 @@ it("shows a read-only connection's pin and settle actions disabled, with the rea
   >("../../hooks/useThreadActions");
   const settleThread = vi.fn().mockResolvedValue({ _tag: "Success", value: undefined });
   await using screen = await renderSidebar(
-    [shell("thread-bot-main", 21, { pinnedAt }), shell("user-thread", 22)],
+    [shell("pinned-user-thread", 21, { pinnedAt }), shell("user-thread", 22)],
     () => {
       vi.mocked(useThreadActions).mockImplementation(() => ({ ...actual(), settleThread }));
       vi.mocked(useEnvironmentScope).mockReturnValue(false);

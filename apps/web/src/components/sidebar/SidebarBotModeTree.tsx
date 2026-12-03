@@ -62,12 +62,12 @@ export function filterOutBotOwnedSidebarThreads<T extends PinnableThread>(
   );
 }
 
-/** Bot mode lists every thread but the bots' unpinned main chats, which the bot rows stand for. */
-export function filterOutBotMainThreads<T extends PinnableThread>(
+/** Bot mode lists every thread but the bots' main chats, pinned or not: the bot rows are them. */
+export function filterOutBotMainThreads<T extends BotOwnedThread>(
   threads: readonly T[],
   bots: readonly SidebarBotOwnershipBot[],
 ): T[] {
-  return threads.filter((thread) => thread.pinnedAt != null || !isBotMainThread(thread, bots));
+  return threads.filter((thread) => !isBotMainThread(thread, bots));
 }
 
 /**
@@ -150,8 +150,8 @@ export function sidebarBotModeOtherThreads<T extends SidebarBotTreeThread>(
   bots: readonly SidebarBotOwnershipBot[],
   threads: readonly T[],
 ): T[] {
-  return filterOutBotOwnedSidebarThreads(threads, bots)
-    .filter((thread) => thread.archivedAt === null)
+  return threads
+    .filter((thread) => thread.archivedAt === null && sidebarThreadOwningBot(thread, bots) === null)
     .toSorted((left, right) => botTreeThreadActivityMs(right) - botTreeThreadActivityMs(left));
 }
 

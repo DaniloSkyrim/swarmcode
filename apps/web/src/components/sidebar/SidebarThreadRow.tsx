@@ -1930,11 +1930,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                             aria-disabled={!canTriageThread || undefined}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
-                            className={cn(
-                              "inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground",
-                              !canTriageThread &&
-                                "cursor-not-allowed opacity-50 hover:text-muted-foreground",
-                            )}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground"
                           />
                         }
                         label={canTriageThread ? <T>Settle thread</T> : readOnlyReason}
@@ -2098,11 +2094,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                             aria-disabled={!canTriageThread || undefined}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
-                            className={cn(
-                              "-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground",
-                              !canTriageThread &&
-                                "cursor-not-allowed opacity-50 hover:text-muted-foreground",
-                            )}
+                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground"
                           />
                         }
                         label={canTriageThread ? <T>Settle thread</T> : readOnlyReason}
