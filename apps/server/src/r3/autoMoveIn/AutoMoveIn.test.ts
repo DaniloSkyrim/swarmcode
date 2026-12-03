@@ -591,7 +591,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("automatic move-i
       assert.strictEqual(record.status, "done");
       assert.strictEqual(record.mode, "merge");
       assert.deepStrictEqual(record.summary, {
-        projects: 0,
+        projects: 1,
         threads: 2,
         bots: 1,
         routines: 1,
@@ -634,6 +634,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("automatic move-i
       const settled = yield* snapshotTree(stateDir);
       yield* run();
       assert.deepStrictEqual(yield* snapshotTree(stateDir), settled);
+    }),
+  );
+
+  it.effect("counts what an earlier move-in already brought over", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, stateDir, run } = yield* setup();
+      yield* makeR3Source(home);
+      yield* makeT3Target(stateDir);
+      yield* run();
+
+      // As after `t3 r3-move-in --apply`: the items are in, with no record of the start.
+      yield* fs.remove(path.join(stateDir, "r3-move-in.json"));
+      yield* run();
+
+      const record = yield* readRecord(stateDir);
+      assert.strictEqual(record.status, "done");
+      const moved = { projects: 1, threads: 2, bots: 1, routines: 1 };
+      assert.deepInclude(record.summary, moved);
+
+      // A record an earlier build wrote with only its own writes is recounted on the next start.
+      const zero = { projects: 0, threads: 0, bots: 0, routines: 0 };
+      const stale = { ...record, summary: { ...record.summary!, ...zero } };
+      yield* fs.writeFileString(path.join(stateDir, "r3-move-in.json"), JSON.stringify(stale));
+      yield* run();
+      assert.deepStrictEqual(yield* readRecord(stateDir), {
+        ...stale,
+        summary: { ...stale.summary, ...moved },
+      });
     }),
   );
 
