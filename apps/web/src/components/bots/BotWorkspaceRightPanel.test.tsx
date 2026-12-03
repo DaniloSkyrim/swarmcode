@@ -36,20 +36,27 @@ import {
 
 vi.mock(import("gt-react"), async (importOriginal) => {
   const actual = await importOriginal();
-  const resolve = (source: string, variables?: Record<string, unknown>) => {
-    const decoded = actual.decodeOptions(source);
-    const base = typeof decoded?.$_source === "string" ? decoded.$_source : source;
-    const values = typeof decoded?.$_source === "string" ? decoded : (variables ?? {});
-    return base.replace(/\{(\w+)\}/g, (match, key: string) =>
-      key in values ? String(values[key]) : match,
-    );
+  // GT v12: `useGT()` is a template tag resolving in the current locale, `useMessages()` is
+  // the `m` resolver for `msg()` objects. `mFallback` resolves both in the source locale.
+  const mFallback = actual.mFallback as (message: unknown) => string;
+  const msgTag = actual.msg as unknown as (
+    strings: TemplateStringsArray,
+    ...values: readonly unknown[]
+  ) => unknown;
+  // `gt` is both a template tag and an options curry: gt({ context: ... })`Close`.
+  const tTag = (first: unknown, ...holes: readonly unknown[]): unknown => {
+    if (Array.isArray(first) && "raw" in first) {
+      return mFallback(msgTag(first as TemplateStringsArray, ...holes));
+    }
+    return (strings: TemplateStringsArray, ...nested: readonly unknown[]) =>
+      mFallback(msgTag(strings, ...nested));
   };
   return {
     ...actual,
     T: (({ children }: { readonly children: ReactNode }) => children) as never,
-    useGT: (() => resolve) as never,
+    useGT: (() => tTag) as never,
     useLocale: (() => "en-US") as never,
-    useMessages: (() => resolve) as never,
+    useMessages: (() => actual.mFallback) as never,
   };
 });
 

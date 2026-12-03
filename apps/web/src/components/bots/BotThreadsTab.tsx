@@ -69,9 +69,7 @@ export function BotThreadsTab(props: BotThreadsTabProps) {
     <section className="space-y-2">
       {props.managedThreads.length === 0 ? (
         <EmptyNote>
-          {gt(
-            "Threads this bot's chat delegates show up here. Ask the bot in its chat to start one.",
-          )}
+          {gt`Threads this bot's chat delegates show up here. Ask the bot in its chat to start one.`}
         </EmptyNote>
       ) : (
         <div className="space-y-2">

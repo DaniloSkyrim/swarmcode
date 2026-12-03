@@ -1,4 +1,4 @@
-import { getTranslationsSnapshot } from "gt-react";
+import { getTranslationsSnapshot, msg } from "gt-react";
 import { expect, it } from "vite-plus/test";
 
 import { initializeI18n } from "../../i18n/initializeI18n";
@@ -21,7 +21,7 @@ const previousCopy = {
 
 it("resolves the previous R3 copy through GT in every supported locale", async () => {
   expect(Object.keys(previousCopy)).toEqual(SUPPORTED_LOCALES);
-  initializeI18n(() => {});
+  initializeI18n();
   try {
     // Loading the catalogs one at a time outlasts the test timeout on a busy machine.
     const snapshots = await Promise.all(
@@ -29,13 +29,13 @@ it("resolves the previous R3 copy through GT in every supported locale", async (
     );
     for (const [index, [locale, expected]] of Object.entries(previousCopy).entries()) {
       if (locale !== DEFAULT_LOCALE) {
-        expect(snapshots[index]?.[locale]?.["4bcfa3b976a421cf"]).toBeDefined();
+        expect(snapshots[index]?.[locale]?.["2d00ccadc1254577"]).toBeDefined();
       }
       setActiveLocale(locale);
       expect([
         m("Mention suggestions"),
         m("Restoring R3 Code"),
-        m("Welcome to {app}", { app: "R3 Code" }),
+        m(msg`Welcome to ${{ app: "R3 Code" }}`),
       ]).toEqual(expected);
     }
   } finally {
