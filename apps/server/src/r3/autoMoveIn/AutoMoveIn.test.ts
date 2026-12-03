@@ -32,7 +32,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { planAdopt } from "./adopt.ts";
 import { runAutoMoveIn } from "./AutoMoveIn.ts";
 import { isIdentitySecret, mergeKeybindings, mergeSettings } from "./mergeFiles.ts";
-import { decideMoveIn } from "./record.ts";
+import { decideMoveIn, type MoveInTarget } from "./record.ts";
 
 const SOURCE_ENV = "11111111-1111-4111-8111-111111111111";
 const TARGET_ENV = "22222222-2222-4222-8222-222222222222";
@@ -274,8 +274,8 @@ const setup = Effect.fn("test.setup")(function* () {
 
 describe("move-in decisions", () => {
   it("adopts an unused home, merges into a used one, and re-adopts only its own half-copy", () => {
-    const unused = { environmentId: null, hasContent: false, hasRelayPairing: false };
-    const decide = (record: R3MoveInRecord | null, target: Partial<typeof unused>) =>
+    const unused: MoveInTarget = { environmentId: null, hasContent: false, hasRelayPairing: false };
+    const decide = (record: R3MoveInRecord | null, target: Partial<MoveInTarget>) =>
       decideMoveIn({ record, target: { ...unused, ...target } });
     const mode = (decision: ReturnType<typeof decideMoveIn>) =>
       decision.kind === "run" ? decision.mode : decision.kind;
