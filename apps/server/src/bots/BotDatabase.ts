@@ -91,6 +91,17 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
         moved_at TEXT NOT NULL
       )
     `;
+  // What a move-in from an R3 install wrote here, claimed before each write so a rerun skips it.
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS r3_move_in_items (
+        source_env_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        source_key TEXT NOT NULL,
+        target_key TEXT NOT NULL,
+        imported_at TEXT NOT NULL,
+        PRIMARY KEY (source_env_id, kind, source_key)
+      )
+    `;
 });
 
 const botsDatabaseEmpty = Effect.fn("BotDatabase.empty")(function* (sql: SqlClient.SqlClient) {
