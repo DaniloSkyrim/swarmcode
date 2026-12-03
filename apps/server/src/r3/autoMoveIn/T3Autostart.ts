@@ -17,6 +17,8 @@ import { serviceTaskIsDisabled } from "../../cloud/serviceProtocol.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import { serviceTaskName } from "../../serviceLauncher.ts";
 
+const T3_MAC_APP = /^T3 Code( \((Beta|Nightly|Alpha)\))?\.app$/;
+
 /**
  * Whose server a startup entry runs. R3's `t3 service install` writes T3's unit name, so only the
  * program it runs tells them apart. R3 never turns an `unknown` entry off.
@@ -84,7 +86,6 @@ const findEntries = Effect.fn("R3T3Autostart.findEntries")(function* () {
     (file) => file.length > 0,
   );
   const read = (file: string) => fs.readFileString(file).pipe(Effect.option);
-  const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: Duration.seconds(15), maxOutputBytes: 262_144 });
   const mustRun = (command: string, args: ReadonlyArray<string>) =>
@@ -240,7 +241,8 @@ const findEntries = Effect.fn("R3T3Autostart.findEntries")(function* () {
     // Login Items can't be read without asking for Automation access, so an installed T3 Code is
     // only a "may", and the notice words it that way.
     for (const dir of ["/Applications", path.join(home, "Applications")]) {
-      if (!(yield* exists(path.join(dir, `T3 Code.app`)))) continue; // r3-compat: allow
+      const apps = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+      if (!apps.some((name) => T3_MAC_APP.test(name))) continue;
       entries.push({
         id: "macos-login-item:T3 Code",
         kind: "macos-login-item",

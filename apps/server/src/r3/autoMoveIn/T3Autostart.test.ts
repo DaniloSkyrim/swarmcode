@@ -259,7 +259,9 @@ it.layer(NodeServices.layer)("T3 Code's startup entries", (it) => {
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "r3-autostart-" });
       const agents = path.join(home, "Library", "LaunchAgents");
       yield* fs.makeDirectory(agents, { recursive: true });
-      yield* fs.makeDirectory(path.join(home, "Applications", "T3 Code.app"), { recursive: true }); // r3-compat: allow
+      yield* fs.makeDirectory(path.join(home, "Applications", "T3 Code (Nightly).app"), {
+        recursive: true,
+      }); // r3-compat: allow
       yield* fs.writeFileString(
         path.join(agents, "com.t3tools.t3code.service.plist"), // r3-compat: allow
         `<plist><dict><key>ProgramArguments</key><array><string>${home}/.t3/runtime/versions/0.1.14/t3</string></array></dict></plist>`,
