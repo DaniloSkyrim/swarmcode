@@ -28,7 +28,7 @@ import { applyStepCount } from "../moveIn/apply.ts";
 import { moveInToTarget } from "../moveIn/pipeline.ts";
 import { readR3Source } from "../moveIn/source.ts";
 import { adoptR3Data, adoptStepCount, planAdopt } from "./adopt.ts";
-import { mergeIdentityFiles } from "./mergeFiles.ts";
+import { mergeIdentityFiles, tidyMergedKeybindings } from "./mergeFiles.ts";
 import { decideMoveIn, type MoveInTarget, readMoveInRecord, writeMoveInRecord } from "./record.ts";
 
 type MoveInConfig = ServerConfig.ServerConfig["Service"];
@@ -141,7 +141,7 @@ const recountMergeRecord = Effect.fn("R3AutoMoveIn.recountMergeRecord")(function
   config: MoveInConfig,
   record: R3MoveInRecord,
 ) {
-  if (record.mode !== "merge" || record.summary === null) return;
+  if (record.summary === null) return;
   const counted = countMovedIn(config.stateDir, config.dbPath, record.sourceEnvironmentId);
   if (counted === null) return;
   const { summary } = record;
@@ -262,7 +262,10 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
   const record = Option.getOrNull(yield* readMoveInRecord(stateDir));
   const decision = decideMoveIn({ record, target: yield* readMoveInTarget(config) });
   if (decision.kind === "done") {
-    if (record !== null) yield* recountMergeRecord(config, record);
+    if (record?.mode === "merge") {
+      yield* recountMergeRecord(config, record);
+      yield* tidyMergedKeybindings(stateDir);
+    }
     return yield* Effect.logDebug("R3 move-in: already done", { stateDir });
   }
   const { mode } = decision;

@@ -31,7 +31,12 @@ import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { planAdopt } from "./adopt.ts";
 import { runAutoMoveIn } from "./AutoMoveIn.ts";
-import { isIdentitySecret, mergeKeybindings, mergeSettings } from "./mergeFiles.ts";
+import {
+  dropDuplicateKeybindings,
+  isIdentitySecret,
+  mergeKeybindings,
+  mergeSettings,
+} from "./mergeFiles.ts";
 import { decideMoveIn, type MoveInTarget } from "./record.ts";
 
 const SOURCE_ENV = "11111111-1111-4111-8111-111111111111";
@@ -373,6 +378,47 @@ describe("merge rules", () => {
     );
   });
 
+  it("adds a shortcut T3 binds in another context only as the current default", () => {
+    const oldJump = { key: "mod+1", command: "thread.jump.1" };
+    const oldPick = { key: "mod+1", command: "modelPicker.jump.1", when: "modelPickerOpen" };
+    const jump = { key: "mod+1", command: "thread.jump.1", when: "!modelPickerOpen && isDesktop" };
+    const pick = {
+      key: "mod+1",
+      command: "modelPicker.jump.1",
+      when: "modelPickerOpen && isDesktop",
+    };
+    const mine = { key: "mod+k", command: "r3.palette", when: "!terminalFocus" };
+    const outcome = mergeKeybindings(
+      [oldJump, oldPick, mine, mine],
+      [jump, pick, { key: "mod+k", command: "r3.palette" }],
+    );
+    // The old defaults give way to their current form; the user's binding stays once.
+    assert.deepStrictEqual(outcome.merged, [mine, jump, pick]);
+    assert.strictEqual(outcome.added, 2);
+  });
+
+  it("tidies only repeats and old default forms the current default replaces", () => {
+    const jump = { key: "mod+1", command: "thread.jump.1", when: "!modelPickerOpen && isDesktop" };
+    const kept = [
+      // The user's own context for a default command.
+      { key: "mod+1", command: "thread.jump.1", when: "terminalFocus" },
+      // An old form whose current default isn't in the file.
+      { key: "mod+2", command: "thread.jump.2" },
+      // The old form on another key is the user's.
+      { key: "mod+alt+1", command: "thread.jump.1" },
+    ];
+    assert.deepStrictEqual(
+      dropDuplicateKeybindings([
+        { key: "mod+1", command: "thread.jump.1" },
+        { key: "mod+1", command: "thread.jump.1", when: "isDesktop" },
+        ...kept,
+        jump,
+        jump,
+      ]),
+      [...kept, jump],
+    );
+  });
+
   it("treats link, sign-in and signing secrets as R3's identity", () => {
     for (const name of [
       "cloud-link-ed25519-key-pair.bin",
@@ -664,6 +710,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("automatic move-i
         ...stale,
         summary: { ...stale.summary, ...moved },
       });
+    }),
+  );
+
+  it.effect("takes repeated keybindings out of a home R3 merged into", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, stateDir, run } = yield* setup();
+      yield* makeR3Source(home);
+      yield* makeT3Target(stateDir);
+      yield* run();
+      const file = path.join(stateDir, "keybindings.json");
+      const merged = JSON.parse(yield* fs.readFileString(file)) as ReadonlyArray<unknown>;
+      // What an earlier build's merge wrote: the old default beside the current one.
+      const jump = {
+        key: "mod+1",
+        command: "thread.jump.1",
+        when: "!modelPickerOpen && isDesktop",
+      };
+      const old = { key: "mod+1", command: "thread.jump.1" };
+      yield* fs.writeFileString(file, JSON.stringify([old, ...merged, jump, jump]));
+
+      yield* run();
+      assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(file)), [...merged, jump]);
+      const tidied = yield* fs.readFileString(file);
+      yield* run();
+      assert.strictEqual(yield* fs.readFileString(file), tidied);
     }),
   );
 
