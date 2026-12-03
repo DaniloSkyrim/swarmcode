@@ -353,5 +353,39 @@
       "v": "v"
     },
     "). R3 Code nie może tego tam sprawdzić ani zmienić; usuń go, jeśli nie chcesz, aby T3 Code się uruchamiał."
-  ]
+  ],
+  "65ccf0366cd8a2c1": "Wyłączone. Wpisy autostartu T3 Code są wyłączone. Po włączeniu T3 Code znów będzie uruchamiany przy logowaniu.",
+  "6e0c3934dc5cf2a4": "Kliknięcie linku pull request otwiera go w {app}. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
+  "eaa4016be40ef1d7": "Resetuj otwieranie pull requestów w {app} do wartości domyślnej",
+  "92e1ce7b75e6f52a": "Otwieraj pull requesty w {app}",
+  "aea6614a5a6684ee": [
+    "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    " ",
+    "puli, dodanej w",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Urządzenia"
+    },
+    ". Wersja alfa, która może się zmienić lub zepsuć. ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " nigdy nie instaluje Simlock."
+  ],
+  "4671c5a67d4c1807": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać {app} tylko ze zdalnymi środowiskami.",
+  "92f92454d85822f9": "{app} uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian.",
+  "4eacf5af6fc72d55": "{app} uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
+  "30649869d14801f0": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy {app} jest otwarty.",
+  "1f7e5879f2e6393b": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera {app}.",
+  "ae30fc620e9451db": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez {app}."
 }

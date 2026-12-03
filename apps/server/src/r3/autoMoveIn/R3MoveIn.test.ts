@@ -97,6 +97,21 @@ it.layer(NodeServices.layer)("R3 move-in RPCs", (it) => {
         commands.filter((command) => !command.includes("is-enabled")),
         ["--user disable --now t3code.service", "--user enable t3code.service"],
       );
+
+      // Turned off outside R3, as a switch script does: it reads off, and turning it on works.
+      enabled = false;
+      const offElsewhere = yield* moveIn.get.pipe(host);
+      assert.deepStrictEqual(
+        offElsewhere?.t3Autostart.entries.map((entry) => entry.state),
+        ["off"],
+      );
+      assert.isFalse(offElsewhere?.t3Autostart.stoppedByR3);
+      const turnedOn = yield* moveIn.setT3Autostart({ enabled: true }).pipe(host);
+      assert.deepStrictEqual(
+        turnedOn.entries.map((entry) => entry.state),
+        ["on"],
+      );
+      assert.isTrue(enabled);
     }),
   );
 });

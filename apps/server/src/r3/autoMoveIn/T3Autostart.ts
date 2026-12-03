@@ -340,6 +340,17 @@ export const stopT3Autostart = Effect.fn("R3T3Autostart.stop")(function* () {
   return { turnedOff, failed };
 });
 
+/**
+ * Turns on every T3 startup entry R3 can switch that is off, however it was turned off: the user
+ * asked for T3 to start at login. Returns the ids still off.
+ */
+export const startT3Autostart = Effect.fn("R3T3Autostart.start")(function* () {
+  const off = (yield* findEntries()).filter(
+    (entry) => entry.state === "off" && entry.turnOn !== undefined,
+  );
+  return yield* restoreT3Autostart(off.map((entry) => entry.id));
+});
+
 /** Turns back on exactly the entries in `ids` that are still off. Returns the ids still off. */
 export const restoreT3Autostart = Effect.fn("R3T3Autostart.restore")(function* (
   ids: ReadonlyArray<string>,

@@ -353,5 +353,39 @@
       "v": "v"
     },
     "). R3 Code can't check or change that there; remove it if you don't want T3 Code to start."
-  ]
+  ],
+  "65ccf0366cd8a2c1": "Off. T3 Code's startup entries are turned off. Turning this on lets T3 Code start at login again.",
+  "6e0c3934dc5cf2a4": "Clicking a pull request link opens it in {app}. Turn off to open pull request links like any other link, on your git host.",
+  "eaa4016be40ef1d7": "Reset open pull requests in {app} to default",
+  "92e1ce7b75e6f52a": "Open pull requests in {app}",
+  "aea6614a5a6684ee": [
+    "Let the Device panel lease simulators and emulators from your own",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    " ",
+    "pool, added in",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Devices"
+    },
+    ". An alpha that may change or break. ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " never installs Simlock."
+  ],
+  "4671c5a67d4c1807": "Run agents on this computer. Turn off to use {app} only with remote environments.",
+  "92f92454d85822f9": "{app} will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "4eacf5af6fc72d55": "{app} will restart and start running a server on this computer again.",
+  "30649869d14801f0": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while {app} is open.",
+  "1f7e5879f2e6393b": "How we handle your data, including the pseudonymous product usage data {app} collects.",
+  "ae30fc620e9451db": "Notices for dependencies, assets, and optional tools used by {app}."
 }

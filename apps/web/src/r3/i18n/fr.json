@@ -353,5 +353,40 @@
       "v": "v"
     },
     "). R3 Code ne peut ni le vérifier ni le modifier à cet endroit ; retirez-le si vous ne voulez pas que T3 Code démarre."
-  ]
+  ],
+  "65ccf0366cd8a2c1": "Désactivé. Les entrées de démarrage de T3 Code sont désactivées. Activer cette option permet à T3 Code de redémarrer à l’ouverture de session.",
+  "6e0c3934dc5cf2a4": "Un clic sur un lien de pull request l’ouvre dans {app}. Désactivez cette option pour ouvrir ces liens comme les autres, sur votre hébergeur git.",
+  "eaa4016be40ef1d7": "Réinitialiser l’ouverture des pull requests dans {app} à la valeur par défaut",
+  "92e1ce7b75e6f52a": "Ouvrir les pull requests dans {app}",
+  "aea6614a5a6684ee": [
+    "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    ",",
+    " ",
+    "ajouté dans",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Appareils"
+    },
+    ". Une version alpha susceptible de changer ou de casser. ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " n’installe jamais Simlock."
+  ],
+  "4671c5a67d4c1807": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser {app} uniquement avec des environnements distants.",
+  "92f92454d85822f9": "{app} va redémarrer sans exécuter de serveur sur cet ordinateur. Les agents et terminaux en cours ici s’arrêteront, et les autres appareils ne pourront plus se connecter à cet ordinateur. Vos projets, votre historique et vos environnements distants ne sont pas affectés.",
+  "4eacf5af6fc72d55": "{app} va redémarrer et exécuter à nouveau un serveur sur cet ordinateur.",
+  "30649869d14801f0": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que {app} est ouvert.",
+  "1f7e5879f2e6393b": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par {app}.",
+  "ae30fc620e9451db": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par {app}."
 }

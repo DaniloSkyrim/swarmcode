@@ -9,7 +9,8 @@ import { render } from "../../../test/render";
 const environmentId = EnvironmentId.make("environment:mac");
 
 const { state, setAutostart } = vi.hoisted(() => ({
-  state: { stoppedByR3: true },
+  // T3's startup was turned off outside R3, as a switch script does.
+  state: { stoppedByR3: false, offByHand: true },
   setAutostart: vi.fn<(input: unknown) => void>(),
 }));
 
@@ -45,7 +46,7 @@ vi.mock(import("~/r3/moveIn"), async (original) => {
           id: "launchd:com.t3tools.t3code.service",
           kind: "launchd",
           label: "com.t3tools.t3code.service",
-          state: state.stoppedByR3 ? "off" : "on",
+          state: state.stoppedByR3 || state.offByHand ? "off" : "on",
         },
       ],
       stoppedByR3: state.stoppedByR3,
@@ -65,6 +66,7 @@ vi.mock(import("~/r3/moveIn"), async (original) => {
         Effects.sync(() => {
           setAutostart(value.input);
           state.stoppedByR3 = !value.input.enabled;
+          if (value.input.enabled) state.offByHand = false;
           registry.set(viewAtom, AsyncResult.success(view()));
           return view().t3Autostart;
         }),
@@ -82,16 +84,14 @@ function appStyles(): Disposable {
   return { [Symbol.dispose]: () => style.remove() };
 }
 
-it("lets T3 Code open by itself again, and turns that back off", async () => {
+it("reads T3's startup from the machine, lets it open by itself again, and turns that back off", async () => {
   using _styles = appStyles();
   await using _screen = await render(<R3MoveInSettingsRows />);
   await expect.element(page.getByText("Moved in from R3 Code")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Details" })).toBeVisible();
   const toggle = page.getByRole("switch", { name: "T3 Code opens by itself" });
   await expect.element(toggle).not.toBeChecked();
-  await expect
-    .element(page.getByText(/R3 Code turned off T3 Code's startup entries/))
-    .toBeVisible();
+  await expect.element(page.getByText(/T3 Code's startup entries are turned off/)).toBeVisible();
 
   await userEvent.click(toggle);
   await vi.waitFor(() => expect(setAutostart).toHaveBeenLastCalledWith({ enabled: true }));
@@ -101,4 +101,7 @@ it("lets T3 Code open by itself again, and turns that back off", async () => {
   await userEvent.click(toggle);
   await vi.waitFor(() => expect(setAutostart).toHaveBeenLastCalledWith({ enabled: false }));
   await expect.element(toggle).not.toBeChecked();
+  await expect
+    .element(page.getByText(/R3 Code turned off T3 Code's startup entries/))
+    .toBeVisible();
 });

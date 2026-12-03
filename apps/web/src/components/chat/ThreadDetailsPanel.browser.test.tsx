@@ -356,6 +356,20 @@ it("offers no git controls in a No project thread, but shows its linked pull req
     .not.toBeInTheDocument();
 });
 
+it("offers no project scripts in a No project thread, as a project thread does", async () => {
+  {
+    using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+    await using _screen = await render(<Panel fixture={fixture} withScripts />);
+    await expect.element(page.getByRole("button", { name: "Add project script" })).toBeVisible();
+  }
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: `${SCRATCH_ROOT}/thread` });
+  await using _screen = await render(<Panel fixture={fixture} withScripts />);
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Add project script" }))
+    .not.toBeInTheDocument();
+});
+
 it("shows Current checkout where no worktree can come from, even when New worktree is the default", async () => {
   using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
   await using _screen = await render(<Panel fixture={fixture} draftEnvMode="worktree" />);

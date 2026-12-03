@@ -353,5 +353,39 @@
       "v": "v"
     },
     "). R3 Code kan inte kontrollera eller ändra det där; ta bort det om du inte vill att T3 Code ska starta."
-  ]
+  ],
+  "65ccf0366cd8a2c1": "Av. T3 Codes startposter är avstängda. Om du slår på detta startar T3 Code vid inloggning igen.",
+  "6e0c3934dc5cf2a4": "När du klickar på en länk till en pull request öppnas den i {app}. Stäng av för att öppna länkar till pull requests som vanliga länkar, hos din Git-värd.",
+  "eaa4016be40ef1d7": "Återställ Öppna pull requests i {app} till standard",
+  "92e1ce7b75e6f52a": "Öppna pull requests i {app}",
+  "aea6614a5a6684ee": [
+    "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    "-",
+    "pool, tillagd under",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Enheter"
+    },
+    ". En alfaversion som kan ändras eller sluta fungera. ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " installerar aldrig Simlock."
+  ],
+  "4671c5a67d4c1807": "Kör agenter på den här datorn. Stäng av för att bara använda {app} med fjärrmiljöer.",
+  "92f92454d85822f9": "{app} startar om utan att köra en server på den här datorn. Agenter och terminaler som körs här stoppas, och andra enheter kan inte längre ansluta till den här datorn. Dina projekt, din historik och dina fjärrmiljöer påverkas inte.",
+  "4eacf5af6fc72d55": "{app} startar om och börjar köra en server på den här datorn igen.",
+  "30649869d14801f0": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan {app} är öppen.",
+  "1f7e5879f2e6393b": "Hur vi hanterar dina data, inklusive de pseudonyma produktanvändningsdata som {app} samlar in.",
+  "ae30fc620e9451db": "Meddelanden för beroenden, resurser och valfria verktyg som {app} använder."
 }

@@ -270,7 +270,9 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                           mode: messages(BOT_RUNTIME_MODE_LABELS[task.runtimeMode]),
                         })}
                       </span>
-                      {task.nextRunAt ? (
+                      {!task.enabled ? (
+                        <span>{gt("Paused")}</span>
+                      ) : task.nextRunAt ? (
                         <span>
                           {gt("Next: {time}", { time: formatDateTime(task.nextRunAt, locale) })}
                         </span>
