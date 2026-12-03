@@ -70,7 +70,7 @@ function R3MoveInSettingsRow({
     if (outcome._tag === "Failure") {
       setError(
         thrownErrorMessage(squashAtomCommandFailure(outcome), m) ??
-          gt("T3 Code's startup could not be changed."),
+          gt`T3 Code's startup could not be changed.`,
       );
     }
     refreshR3MoveIn(environmentId);
@@ -80,16 +80,14 @@ function R3MoveInSettingsRow({
     <>
       <SettingsRow
         title={
-          machine === null
-            ? gt("Moved in from R3 Code")
-            : gt("Moved in from R3 Code on {machine}", { machine })
+          machine === null ? gt`Moved in from R3 Code` : gt`Moved in from R3 Code on ${{ machine }}`
         }
         description={
           view.record.status === "done"
-            ? gt("R3 Code's old data now lives in T3 Code's data folder.")
+            ? gt`R3 Code's old data now lives in T3 Code's data folder.`
             : view.record.status === "failed"
-              ? gt("The last move-in stopped early. R3 Code tries again when it next starts.")
-              : gt("R3 Code is moving its old data in.")
+              ? gt`The last move-in stopped early. R3 Code tries again when it next starts.`
+              : gt`R3 Code is moving its old data in.`
         }
         control={
           <Button
@@ -103,25 +101,21 @@ function R3MoveInSettingsRow({
       />
       {switchable.length > 0 ? (
         <SettingsRow
-          title={gt("T3 Code opens by itself")}
+          title={gt`T3 Code opens by itself`}
           description={
             error ??
             (t3StartsAtLogin
-              ? gt("T3 Code starts at login and can take the shared data from R3 Code.")
+              ? gt`T3 Code starts at login and can take the shared data from R3 Code.`
               : view.t3Autostart.stoppedByR3
-                ? gt(
-                    "Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.",
-                  )
-                : gt(
-                    "Off. T3 Code's startup entries are turned off. Turning this on lets T3 Code start at login again.",
-                  ))
+                ? gt`Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.`
+                : gt`Off. T3 Code's startup entries are turned off. Turning this on lets T3 Code start at login again.`)
           }
           control={
             <Switch
               checked={t3StartsAtLogin}
               disabled={!canSwitch || pending}
               onCheckedChange={(checked) => void toggle(checked)}
-              aria-label={gt("T3 Code opens by itself")}
+              aria-label={gt`T3 Code opens by itself`}
             />
           }
         />

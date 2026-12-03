@@ -349,14 +349,14 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     refreshBotSettings(registry, environmentId);
     return true;
   };
-  const defaultModelLoading = () => gt("Bot settings are still loading. Try again in a moment.");
+  const defaultModelLoading = () => gt`Bot settings are still loading. Try again in a moment.`;
 
   const showActionError = (title: string, error: unknown) => {
     toastManager.add({ type: "error", title, description: errorMessage(error) });
   };
   const updateBotFields = (patch: Omit<BotUpdateInput, "id">) =>
     commandPromise(updateBot({ id: bot.id, ...patch })).catch((error: unknown) => {
-      showActionError(gt("Could not update bot"), error);
+      showActionError(gt`Could not update bot`, error);
     });
 
   const openThread = (threadId: ThreadId, threadEnvironmentId = environmentId) => {
@@ -367,10 +367,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   };
   const archiveBot = () => {
     const confirmation = requestConfirmDialog(
-      gt(
-        "Archive @{handle}?\nThis bot will stop receiving new work. Its threads and memory stay available.",
-        { handle: bot.handle },
-      ),
+      gt`Archive @${{ handle: bot.handle }}?\nThis bot will stop receiving new work. Its threads and memory stay available.`,
       { variant: "destructive" },
     );
     if (!confirmation) return;
@@ -378,7 +375,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
       if (!confirmed) return;
       return commandPromise(updateBot({ id: bot.id, archived: true })).then(
         () => navigate({ to: "/" }),
-        (error: unknown) => showActionError(gt("Could not archive bot"), error),
+        (error: unknown) => showActionError(gt`Could not archive bot`, error),
       );
     });
   };
@@ -391,7 +388,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        showActionError(gt("Could not open the browser"), squashAtomCommandFailure(result));
+        showActionError(gt`Could not open the browser`, squashAtomCommandFailure(result));
       }
     });
   };
@@ -410,7 +407,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
       setRecording(botWorkflowRecordingStarted(result));
     } catch (error) {
       setRecording({ status: "idle" });
-      showActionError(gt("Could not start recording"), error);
+      showActionError(gt`Could not start recording`, error);
     }
   };
   const stopShowMeRecording = async () => {
@@ -422,16 +419,16 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
       recordingTabIdRef.current = null;
       setRecording(botWorkflowRecordingStopped(result));
     } catch (error) {
-      showActionError(gt("Could not stop recording"), error);
+      showActionError(gt`Could not stop recording`, error);
     }
   };
   const runPlaybook = (playbook: BotPlaybook) => {
     if (mainThreadId === null) {
-      showActionError(gt("Could not run playbook"), gt("The bot's main thread is not ready."));
+      showActionError(gt`Could not run playbook`, gt`The bot's main thread is not ready.`);
       return;
     }
     if (waitingForDefaultModel()) {
-      showActionError(gt("Could not run playbook"), defaultModelLoading());
+      showActionError(gt`Could not run playbook`, defaultModelLoading());
       return;
     }
     // The run shows up in the main thread, so the sheet steps aside for it.
@@ -446,18 +443,18 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
       threadInteractionMode: mainThreadShell?.interactionMode ?? null,
       modelSelection: modelSelectionForNewWork() ?? null,
     }).catch((error: unknown) => {
-      showActionError(gt("Could not run playbook"), error);
+      showActionError(gt`Could not run playbook`, error);
     });
   };
   const createSchedule = (input: BotScheduleCreateInput) => {
     if (waitingForDefaultModel()) return Promise.reject(new Error(defaultModelLoading()));
     if (mainThreadShell === null) {
-      return Promise.reject(new Error(gt("The bot's main thread is not ready.")));
+      return Promise.reject(new Error(gt`The bot's main thread is not ready.`));
     }
     const modelSelection = modelSelectionForNewWork();
     if (modelSelection === undefined || modelSelection === null) {
       return Promise.reject(
-        new Error(gt("Choose a model for this bot, or a default model for bots in Settings.")),
+        new Error(gt`Choose a model for this bot, or a default model for bots in Settings.`),
       );
     }
     return commandPromise(
@@ -500,13 +497,13 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   const onOpenThread = useStableCallback(openThread);
   const onCreateSchedule = useStableCallback(createSchedule);
   const onToggleSchedule = useStableCallback((id: ScheduledTask["id"], enabled: boolean) =>
-    runScheduleAction(toggleScheduledTask({ id, enabled }), gt("Could not update the schedule")),
+    runScheduleAction(toggleScheduledTask({ id, enabled }), gt`Could not update the schedule`),
   );
   const onRunSchedule = useStableCallback((id: ScheduledTask["id"]) =>
-    runScheduleAction(runScheduledTaskNow({ id }), gt("Could not run the schedule")),
+    runScheduleAction(runScheduledTaskNow({ id }), gt`Could not run the schedule`),
   );
   const onDeleteSchedule = useStableCallback((id: ScheduledTask["id"]) =>
-    runScheduleAction(deleteScheduledTask({ id }), gt("Could not delete the schedule")),
+    runScheduleAction(deleteScheduledTask({ id }), gt`Could not delete the schedule`),
   );
   const onOpenBrowserTab = useStableCallback(openBrowserTab);
   const onOpenEphemeralBrowserTab = useStableCallback(() =>
@@ -595,7 +592,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
             <Menu>
               <MenuTrigger
                 render={
-                  <Button aria-label={gt("Bot actions")} size="icon-xs" variant="ghost">
+                  <Button aria-label={gt`Bot actions`} size="icon-xs" variant="ghost">
                     <MoreHorizontal aria-hidden />
                   </Button>
                 }
@@ -651,7 +648,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
       <Sheet onOpenChange={changeManageOpen} open={manageOpen}>
         <SheetPopup className="max-w-3xl" side="right">
           <SheetHeader className="sr-only">
-            <SheetTitle>{gt("Manage {name}", { name: bot.name })}</SheetTitle>
+            <SheetTitle>{gt`Manage ${{ name: bot.name }}`}</SheetTitle>
           </SheetHeader>
           <BotWorkspaceRightPanel
             environmentId={environmentId}
