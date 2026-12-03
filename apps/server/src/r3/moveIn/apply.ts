@@ -50,6 +50,10 @@ const insertRows = Effect.fn("R3MoveIn.insertRows")(function* (
   return written;
 });
 
+/** The steps `applyMoveIn` reports through `onStep`: four phases and one per imported thread. */
+export const applyStepCount = (plan: MoveInPlan) =>
+  4 + plan.threads.filter((step) => step.action === "import").length;
+
 /**
  * Writes `plan` into the target through its own services: projects through ProjectService and
  * threads as events through the event sink. Each item is claimed in the ledger before it is
@@ -59,8 +63,10 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
   readonly source: R3Source;
   readonly plan: MoveInPlan;
   readonly target: { readonly stateDir: string; readonly attachmentsDir: string };
+  readonly onStep?: ((label: string) => Effect.Effect<void>) | undefined;
 }) {
   const { source, plan } = input;
+  const report = (label: string) => input.onStep?.(label) ?? Effect.void;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const sql = yield* SqlClient.SqlClient;
@@ -95,6 +101,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
     );
 
   const projectIds = new Map<string, ProjectId>();
+  yield* report("projects");
   for (const step of plan.projects) {
     if (step.action !== "create") {
       projectIds.set(step.source.id, ProjectId.make(step.targetId));
@@ -135,6 +142,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
   const fullAccessBots = new Set(
     plan.modeChanges.filter((change) => change.kind === "bot").map((change) => change.id),
   );
+  yield* report("bots");
   for (const bot of source.bots) {
     if (!importedBots.has(bot.id)) continue;
     yield* attempt(
@@ -192,6 +200,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
   for (const step of plan.threads) {
     if (step.action !== "import") continue;
     const record = step.thread.records.thread;
+    yield* report(`thread ${record.id}`);
     const landed = yield* attempt(
       `thread "${record.title}" (${record.id})`,
       Effect.gen(function* () {
@@ -293,6 +302,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
       return main === undefined ? [] : [[String(link.scheduled_task_id), main] as const];
     }),
   );
+  yield* report("scheduled tasks");
   for (const row of source.schedules) {
     const id = String(row.task_id);
     if (!importedSchedules.has(id)) continue;
@@ -329,6 +339,7 @@ export const applyMoveIn = Effect.fn("R3MoveIn.apply")(function* (input: {
     table === "bot_factory_creations"
       ? source.botTables[table].filter((row) => landedBots.has(String(row.bot_id)))
       : source.botTables[table];
+  yield* report("bot settings");
   for (const table of CARRIED_BOT_TABLES) {
     const rows = rowsOf(table).map((row) =>
       Object.fromEntries(
