@@ -446,8 +446,9 @@ const make = Effect.gen(function* () {
         if (main === null || main.deletedAt !== null) continue;
         if (main.runtimeMode === bot.defaultRuntimeMode) continue;
         const changed = yield* stateSql.value<{ readonly found: number }>`
-          SELECT 1 AS found FROM orchestration_v2_events
-          WHERE thread_id = ${main.id} AND event_type = 'thread.runtime-mode-updated'
+          SELECT 1 AS found FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND stream_id = ${main.id}
+            AND event_type = 'thread.runtime-mode-updated'
           LIMIT 1
         `;
         if (changed.length > 0) continue;

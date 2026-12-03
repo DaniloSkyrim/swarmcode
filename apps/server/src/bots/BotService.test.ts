@@ -330,8 +330,8 @@ it.effect("moves R3's bot-tagged work, routines and main chat modes over once", 
       yield* botsSql`INSERT INTO bot_schedule_links VALUES (${routine.id}, ${bot.id}, ${at})`;
       yield* botsSql`INSERT INTO bot_schedule_links VALUES (${orphan.id}, ${chatless.id}, ${at})`;
       // The user moved Picky's main chat to approval-required themselves.
-      yield* stateSql`CREATE TABLE orchestration_v2_events (thread_id TEXT NOT NULL, event_type TEXT NOT NULL)`;
-      yield* stateSql`INSERT INTO orchestration_v2_events VALUES (${threadId("picky-main")}, 'thread.runtime-mode-updated')`;
+      yield* stateSql`CREATE TABLE orchestration_events (aggregate_kind TEXT NOT NULL, stream_id TEXT NOT NULL, event_type TEXT NOT NULL)`;
+      yield* stateSql`INSERT INTO orchestration_events VALUES ('thread', ${threadId("picky-main")}, 'thread.runtime-mode-updated')`;
       yield* stateSql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT, archived_at TEXT, payload_json TEXT NOT NULL)`;
       for (const [id, payload] of [
         ["main", { managedByBotId: bot.id }],
