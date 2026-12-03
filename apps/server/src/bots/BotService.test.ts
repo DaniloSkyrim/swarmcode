@@ -360,6 +360,50 @@ it.effect("moves R3's bot-tagged work onto main chats once", () =>
 );
 
 it.effect(
+  "pins and retitles an archived bot's main chat too, and a rename follows either title",
+  () => {
+    const threads = fakeThreads({});
+    return withService(
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const shelved = yield* service.create({ name: "Shelved" });
+        yield* service.setMainThreadId({ id: shelved.id, threadId: threadId("shelved") });
+        yield* service.archive(shelved.id);
+        const renamed = yield* service.create({ name: "Old Name" });
+        yield* service.setMainThreadId({ id: renamed.id, threadId: threadId("renamed") });
+        for (const [id, title] of [
+          ["shelved", "Shelved main"],
+          ["renamed", "Old Name main"],
+        ] as const) {
+          threads.shells.set(threadId(id), {
+            id: threadId(id),
+            title,
+            pinnedAt: null,
+            deletedAt: null,
+            archivedAt: null,
+          });
+        }
+
+        // A rename before the one-time step still finds the main chat by its old " main" title.
+        yield* service.update({ id: renamed.id, name: "New Name" });
+        assert.equal(threads.shells.get(threadId("renamed"))?.title, "New Name");
+
+        yield* service.pinMainThreadsOnce;
+        assert.equal(threads.shells.get(threadId("shelved"))?.title, "Shelved");
+        assert.isNotNull(threads.shells.get(threadId("shelved"))?.pinnedAt);
+
+        // Unarchiving leaves the pin to the user: an unpinned main chat stays unpinned.
+        threads.shells.get(threadId("shelved"))!.pinnedAt = null;
+        const pins = threads.commands.filter(({ type }) => type === "thread.pin").length;
+        yield* service.archive(shelved.id, false);
+        assert.equal(threads.commands.filter(({ type }) => type === "thread.pin").length, pins);
+      }),
+      threads.layer,
+    );
+  },
+);
+
+it.effect(
   "preserves externally edited or deleted IDENTITY.md on unrelated updates while still syncing when rolePrompt is provided",
   () =>
     withService(

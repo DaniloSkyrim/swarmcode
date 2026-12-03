@@ -294,7 +294,8 @@ const make = Effect.gen(function* () {
     if (
       thread === null ||
       thread.deletedAt !== null ||
-      thread.title !== botMainThreadTitle(previous.name)
+      (thread.title !== botMainThreadTitle(previous.name) &&
+        thread.title !== legacyBotMainThreadTitle(previous.name))
     ) {
       return;
     }
@@ -339,7 +340,7 @@ const make = Effect.gen(function* () {
   const PIN_MAIN_THREADS_STEP = "r3:main-threads-pinned";
   const pinMainThreadsOnce = Effect.gen(function* () {
     if (Option.isNone(threads) || (yield* store.isStepDone(PIN_MAIN_THREADS_STEP))) return;
-    for (const bot of yield* store.listBots()) {
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
       if (bot.mainThreadId === null) continue;
       yield* pinMainThread(bot.mainThreadId);
       const thread = yield* threads.value.getThreadShell(bot.mainThreadId);
