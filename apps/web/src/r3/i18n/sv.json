@@ -387,5 +387,6 @@
   "4eacf5af6fc72d55": "{app} startar om och börjar köra en server på den här datorn igen.",
   "30649869d14801f0": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan {app} är öppen.",
   "1f7e5879f2e6393b": "Hur vi hanterar dina data, inklusive de pseudonyma produktanvändningsdata som {app} samlar in.",
-  "ae30fc620e9451db": "Meddelanden för beroenden, resurser och valfria verktyg som {app} använder."
+  "ae30fc620e9451db": "Meddelanden för beroenden, resurser och valfria verktyg som {app} använder.",
+  "f715c209ad0ee72d": "R3 Code körs nu på T3 Codes data, så T3 Code kan inte också starta vid inloggning."
 }

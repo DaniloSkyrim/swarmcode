@@ -388,5 +388,6 @@
   "4eacf5af6fc72d55": "O {app} vai reiniciar e voltar a executar um servidor neste computador.",
   "30649869d14801f0": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o {app} está aberto.",
   "1f7e5879f2e6393b": "Como tratamos seus dados, incluindo os dados de uso do produto pseudonimizados que o {app} coleta.",
-  "ae30fc620e9451db": "Avisos de dependências, recursos e ferramentas opcionais usados pelo {app}."
+  "ae30fc620e9451db": "Avisos de dependências, recursos e ferramentas opcionais usados pelo {app}.",
+  "f715c209ad0ee72d": "O R3 Code agora roda com os dados do T3 Code, então o T3 Code não pode abrir também ao fazer login."
 }

@@ -387,5 +387,6 @@
   "4eacf5af6fc72d55": "{app} will restart and start running a server on this computer again.",
   "30649869d14801f0": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while {app} is open.",
   "1f7e5879f2e6393b": "How we handle your data, including the pseudonymous product usage data {app} collects.",
-  "ae30fc620e9451db": "Notices for dependencies, assets, and optional tools used by {app}."
+  "ae30fc620e9451db": "Notices for dependencies, assets, and optional tools used by {app}.",
+  "f715c209ad0ee72d": "R3 Code now runs on T3 Code's data, so T3 Code can't also open at login."
 }

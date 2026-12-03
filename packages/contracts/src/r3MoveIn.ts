@@ -90,6 +90,8 @@ export type R3T3Autostart = typeof R3T3Autostart.Type;
 export const R3MoveInView = Schema.Struct({
   record: R3MoveInRecord,
   t3Autostart: R3T3Autostart,
+  /** R3 serves T3 Code's own home, so T3's startup entries can't be turned on. Absent from older servers. */
+  servesT3Home: Schema.optional(Schema.Boolean),
 });
 export type R3MoveInView = typeof R3MoveInView.Type;
 

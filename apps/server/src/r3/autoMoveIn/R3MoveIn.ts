@@ -9,7 +9,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
 import * as ProcessRunner from "../../processRunner.ts";
-import { readMoveInRecord, writeMoveInRecord } from "./record.ts";
+import { readMoveInRecord, servesT3Home, writeMoveInRecord } from "./record.ts";
 import { readT3Autostart, startT3Autostart, stopT3Autostart } from "./T3Autostart.ts";
 
 const isR3MoveInError = Schema.is(R3MoveInError);
@@ -63,7 +63,11 @@ export const make = Effect.gen(function* () {
   const get: Effect.Effect<R3MoveInView | null, R3MoveInError> = Effect.gen(function* () {
     const record = Option.getOrNull(yield* readMoveInRecord(stateDir));
     if (record === null) return null;
-    return { record, t3Autostart: yield* readT3Autostart(record.t3AutostartDisabled) };
+    return {
+      record,
+      t3Autostart: yield* readT3Autostart(record.t3AutostartDisabled),
+      servesT3Home: yield* servesT3Home(stateDir),
+    };
   }).pipe(
     Effect.mapError(toMoveInError("Could not read the move-in.")),
     Effect.provide(context),
@@ -76,7 +80,11 @@ export const make = Effect.gen(function* () {
       if (input.stopT3Autostart) record = yield* stopAndRecord(record);
       record = { ...record, acknowledgedAt: DateTime.formatIso(yield* DateTime.now) };
       yield* writeMoveInRecord(stateDir, record);
-      return { record, t3Autostart: yield* readT3Autostart(record.t3AutostartDisabled) };
+      return {
+        record,
+        t3Autostart: yield* readT3Autostart(record.t3AutostartDisabled),
+        servesT3Home: yield* servesT3Home(stateDir),
+      };
     },
     (effect) =>
       effect.pipe(
@@ -92,6 +100,12 @@ export const make = Effect.gen(function* () {
       if (!input.enabled) {
         record = yield* stopAndRecord(record);
       } else {
+        if (yield* servesT3Home(stateDir)) {
+          return yield* new R3MoveInError({
+            message:
+              "R3 Code now runs on T3 Code's data, so T3 Code can't also open at login: both would start on the same data.",
+          });
+        }
         const { stillOff } = yield* startT3Autostart();
         record = {
           ...record,

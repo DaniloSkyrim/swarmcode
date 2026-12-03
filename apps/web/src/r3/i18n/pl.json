@@ -387,5 +387,6 @@
   "4eacf5af6fc72d55": "{app} uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
   "30649869d14801f0": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy {app} jest otwarty.",
   "1f7e5879f2e6393b": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera {app}.",
-  "ae30fc620e9451db": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez {app}."
+  "ae30fc620e9451db": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez {app}.",
+  "f715c209ad0ee72d": "R3 Code działa teraz na danych T3 Code, więc T3 Code nie może też uruchamiać się przy logowaniu."
 }

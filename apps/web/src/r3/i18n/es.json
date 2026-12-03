@@ -387,5 +387,6 @@
   "4eacf5af6fc72d55": "{app} se reiniciará y volverá a ejecutar un servidor en este equipo.",
   "30649869d14801f0": "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación. Se aplica a este dispositivo mientras {app} está abierto.",
   "1f7e5879f2e6393b": "Cómo tratamos tus datos, incluidos los datos de uso del producto seudonimizados que recopila {app}.",
-  "ae30fc620e9451db": "Avisos de las dependencias, recursos y herramientas opcionales que usa {app}."
+  "ae30fc620e9451db": "Avisos de las dependencias, recursos y herramientas opcionales que usa {app}.",
+  "f715c209ad0ee72d": "R3 Code ahora usa los datos de T3 Code, así que T3 Code no puede abrirse también al iniciar sesión."
 }

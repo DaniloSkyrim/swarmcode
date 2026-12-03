@@ -388,5 +388,6 @@
   "4eacf5af6fc72d55": "{app} va redémarrer et exécuter à nouveau un serveur sur cet ordinateur.",
   "30649869d14801f0": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que {app} est ouvert.",
   "1f7e5879f2e6393b": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par {app}.",
-  "ae30fc620e9451db": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par {app}."
+  "ae30fc620e9451db": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par {app}.",
+  "f715c209ad0ee72d": "R3 Code utilise désormais les données de T3 Code, donc T3 Code ne peut pas aussi s'ouvrir à la connexion."
 }

@@ -387,5 +387,6 @@
   "4eacf5af6fc72d55": "{app} startet neu und führt wieder einen Server auf diesem Computer aus.",
   "30649869d14801f0": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange {app} geöffnet ist.",
   "1f7e5879f2e6393b": "Wie wir mit deinen Daten umgehen, einschließlich der pseudonymen Produktnutzungsdaten, die {app} erfasst.",
-  "ae30fc620e9451db": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die {app} verwendet."
+  "ae30fc620e9451db": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die {app} verwendet.",
+  "f715c209ad0ee72d": "R3 Code läuft jetzt mit den Daten von T3 Code, deshalb kann T3 Code nicht zusätzlich bei der Anmeldung starten."
 }

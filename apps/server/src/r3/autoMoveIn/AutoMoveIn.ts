@@ -29,7 +29,13 @@ import { moveInToTarget } from "../moveIn/pipeline.ts";
 import { readR3Source } from "../moveIn/source.ts";
 import { adoptR3Data, adoptStepCount, planAdopt } from "./adopt.ts";
 import { mergeIdentityFiles, tidyMergedKeybindings } from "./mergeFiles.ts";
-import { decideMoveIn, type MoveInTarget, readMoveInRecord, writeMoveInRecord } from "./record.ts";
+import {
+  decideMoveIn,
+  type MoveInTarget,
+  readMoveInRecord,
+  servesT3Home,
+  writeMoveInRecord,
+} from "./record.ts";
 
 type MoveInConfig = ServerConfig.ServerConfig["Service"];
 
@@ -253,8 +259,8 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
+  if (!(yield* servesT3Home(config.stateDir))) return;
   const stateDir = path.resolve(config.stateDir);
-  if (stateDir !== path.join(home, ".t3", "userdata")) return;
   const sourceDir = path.join(home, R3_HOME_NAME, "userdata");
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
   if (!(yield* exists(path.join(sourceDir, "statev2.sqlite")))) return;
