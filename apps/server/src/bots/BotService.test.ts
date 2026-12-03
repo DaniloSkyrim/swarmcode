@@ -597,6 +597,34 @@ it.effect(
   },
 );
 
+it.effect("moves unarchived bots' main chats to their bots' modes once", () => {
+  const threads = fakeThreads({ main: "Hunter", parked: "Parked", plain: "Plain" });
+  return withService(
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const hunter = yield* service.create({ name: "Hunter", defaultRuntimeMode: "full-access" });
+      yield* service.setMainThreadId({ id: hunter.id, threadId: threadId("main") });
+      const parked = yield* service.create({ name: "Parked", defaultRuntimeMode: "full-access" });
+      yield* service.setMainThreadId({ id: parked.id, threadId: threadId("parked") });
+      yield* service.archive(parked.id);
+      const plain = yield* service.create({ name: "Plain" });
+      yield* service.setMainThreadId({ id: plain.id, threadId: threadId("plain") });
+      assert.equal(threads.shells.get(threadId("main"))?.runtimeMode, "auto");
+
+      yield* service.matchMainChatModesOnce;
+      assert.equal(threads.shells.get(threadId("main"))?.runtimeMode, "full-access");
+      assert.equal(threads.shells.get(threadId("parked"))?.runtimeMode, "auto");
+      assert.equal(threads.shells.get(threadId("plain"))?.runtimeMode, "auto");
+
+      // A mode the user picks for the main chat later is theirs; the step doesn't run again.
+      threads.shells.get(threadId("main"))!.runtimeMode = "auto";
+      yield* service.matchMainChatModesOnce;
+      assert.equal(threads.shells.get(threadId("main"))?.runtimeMode, "auto");
+    }),
+    threads.layer,
+  );
+});
+
 it.effect("unpins and pauses bots archived before archiving did, once", () => {
   const threads = fakeThreads({ main: "Old" });
   const tasks = fakeTasks([{ id: "task:nightly", threadId: threadId("main") }]);

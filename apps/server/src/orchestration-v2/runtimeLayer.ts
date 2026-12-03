@@ -479,6 +479,7 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
         Effect.andThen(bots.moveToDelegateOnlyOnce),
         Effect.andThen(bots.quietArchivedBotsOnce),
         Effect.andThen(bots.matchRoutineModesOnce),
+        Effect.andThen(bots.matchMainChatModesOnce),
         // R3: bot threads and main-chat modes that earlier move-ins got wrong.
         Effect.andThen(
           repairMovedInBotThreads().pipe(

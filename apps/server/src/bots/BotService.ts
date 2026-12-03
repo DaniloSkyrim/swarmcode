@@ -185,6 +185,8 @@ export class BotService extends Context.Service<
     readonly quietArchivedBotsOnce: Effect.Effect<void>;
     /** Once per install: every bot's routines take its mode, archived bots' included. */
     readonly matchRoutineModesOnce: Effect.Effect<void>;
+    /** Once per install: each unarchived bot's main chat takes the bot's mode. */
+    readonly matchMainChatModesOnce: Effect.Effect<void>;
   }
 >()("t3/bots/BotService") {}
 
@@ -426,22 +428,25 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const matchMainChatMode = Effect.fn("BotService.matchMainChatMode")(function* (bot: BotRecord) {
+    const mode = bot.defaultRuntimeMode;
+    if (mode == null || bot.mainThreadId === null || Option.isNone(threads)) return;
+    const main = yield* threads.value.getThreadShell(bot.mainThreadId);
+    if (main === null || main.deletedAt !== null || main.runtimeMode === mode) return;
+    yield* threads.value.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make(`bot-main-mode:${yield* random.uuidV4()}`),
+      threadId: main.id,
+      runtimeMode: mode,
+    });
+  });
+
   // A bound routine runs in its thread's mode, so the main chat moves with the bot too.
   const syncRuntimeMode = (previous: BotRecord, bot: BotRecord) => {
     const mode = bot.defaultRuntimeMode;
     if (mode == null || mode === previous.defaultRuntimeMode) return Effect.void;
     return Effect.gen(function* () {
-      if (bot.mainThreadId !== null && Option.isSome(threads)) {
-        const main = yield* threads.value.getThreadShell(bot.mainThreadId);
-        if (main !== null && main.deletedAt === null && main.runtimeMode !== mode) {
-          yield* threads.value.dispatch({
-            type: "thread.runtime-mode.set",
-            commandId: CommandId.make(`bot-main-mode:${yield* random.uuidV4()}`),
-            threadId: main.id,
-            runtimeMode: mode,
-          });
-        }
-      }
+      yield* matchMainChatMode(bot);
       yield* matchRoutineModes(bot);
     }).pipe(
       Effect.catchCause((cause) =>
@@ -463,6 +468,27 @@ const make = Effect.gen(function* () {
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not move bot routines to their bots' modes", { cause }),
+    ),
+  );
+
+  // Main chats left on another mode before a bot's mode moved them (archived bots stay as they are).
+  const MAIN_CHAT_MODES_STEP = "r3:main-chat-modes";
+  const matchMainChatModesOnce = Effect.gen(function* () {
+    if (Option.isNone(threads) || (yield* store.isStepDone(MAIN_CHAT_MODES_STEP))) return;
+    for (const bot of yield* store.listBots({ includeArchived: false })) {
+      yield* matchMainChatMode(bot).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not move a bot's main chat to the bot's mode", {
+            botId: bot.id,
+            cause,
+          }),
+        ),
+      );
+    }
+    yield* store.markStepDone(MAIN_CHAT_MODES_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not move bots' main chats to their bots' modes", { cause }),
     ),
   );
 
@@ -1001,6 +1027,7 @@ const make = Effect.gen(function* () {
     moveToDelegateOnlyOnce,
     quietArchivedBotsOnce,
     matchRoutineModesOnce,
+    matchMainChatModesOnce,
   });
 });
 
