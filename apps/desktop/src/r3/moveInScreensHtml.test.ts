@@ -2,7 +2,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
-import { isNewerDataRefusal, t3ServiceStopCommand } from "./moveInScreens.ts";
+import { isNewerDataRefusal, newerDataWrittenBy, t3ServiceStopCommand } from "./moveInScreens.ts";
 import {
   buildR3ScreenHtml,
   describeR3UpdateResult,
@@ -54,6 +54,7 @@ describe("R3 startup screens", () => {
       _tag: "NewerData",
       update: update({}),
       updateRequested: false,
+      writtenBy: "t3",
       canOpenT3: true,
     });
     expect(installed).toContain(
@@ -65,9 +66,22 @@ describe("R3 startup screens", () => {
       _tag: "NewerData",
       update: update({}),
       updateRequested: false,
+      writtenBy: "t3",
       canOpenT3: false,
     });
     expect(links(absent)).toEqual(["update", "quit"]);
+
+    // Opening T3 Code would make the home its own, and R3's identity could no longer move in.
+    const source = buildR3ScreenHtml({
+      _tag: "NewerData",
+      update: update({}),
+      updateRequested: false,
+      writtenBy: "r3",
+      canOpenT3: true,
+    });
+    expect(source).toContain("A newer R3 Code wrote your old R3 Code data");
+    expect(source).not.toContain("T3 Code updated your data");
+    expect(links(source)).toEqual(["update", "quit"]);
   });
 
   it("shows what the update check found once asked, and hides the button while it works", () => {
@@ -75,6 +89,7 @@ describe("R3 startup screens", () => {
       _tag: "NewerData",
       update: update({ status: "checking" }),
       updateRequested: true,
+      writtenBy: "t3",
       canOpenT3: true,
     });
     expect(checking).toContain("Checking for a newer R3 Code…");
@@ -84,6 +99,7 @@ describe("R3 startup screens", () => {
       _tag: "NewerData",
       update: update({ status: "up-to-date" }),
       updateRequested: true,
+      writtenBy: "t3",
       canOpenT3: true,
     });
     expect(newest).toContain("This is the newest R3 Code.");
@@ -117,5 +133,13 @@ describe("R3 startup screens", () => {
     expect(
       isNewerDataRefusal({ reason: "exited", managedPolicy: false, output: "EADDRINUSE" }),
     ).toBe(false);
+    expect(newerDataWrittenBy({ reason: "exited", managedPolicy: false, output })).toBe("t3");
+    const source = `R3 Code's old data was written by a newer R3 Code (/home/me/.r3-code/userdata). ${output}`;
+    expect(isNewerDataRefusal({ reason: "exited", managedPolicy: false, output: source })).toBe(
+      true,
+    );
+    expect(newerDataWrittenBy({ reason: "exited", managedPolicy: false, output: source })).toBe(
+      "r3",
+    );
   });
 });

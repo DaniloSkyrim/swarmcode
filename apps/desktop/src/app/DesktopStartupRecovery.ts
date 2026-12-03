@@ -384,7 +384,7 @@ export const listen: Effect.Effect<
         }
         if (startup._tag !== "Failing") return;
         if (r3NewerData !== null && R3MoveInScreens.isNewerDataRefusal(startup)) {
-          return yield* r3NewerData.show;
+          return yield* r3NewerData.show(R3MoveInScreens.newerDataWrittenBy(startup));
         }
         if (Option.isSome(yield* Ref.get(failureRef))) return;
         const { _tag, ...failure } = startup;

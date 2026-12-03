@@ -24,6 +24,8 @@ export type R3Screen =
       readonly update: DesktopUpdateState;
       /** Set once the user asked to update, so the result of that check shows. */
       readonly updateRequested: boolean;
+      /** Whose newer data it is: T3 Code's shared data, or R3's own old folder it can't move in. */
+      readonly writtenBy: "t3" | "r3";
       readonly canOpenT3: boolean;
     };
 
@@ -124,10 +126,24 @@ function body(screen: R3Screen): string {
           screen.update.status,
         );
       const update = busy ? "" : actionLink("update", m(msg("Update R3 now")), true);
-      const openT3 = screen.canOpenT3
-        ? actionLink("open-t3", m(msg("Open T3 Code for now")), !update)
-        : "";
-      return `<p>${escapeHtml(m(msg("T3 Code updated your data to a newer version than this R3 Code. Nothing is lost.")))}</p>
+      // Opening T3 Code would give the home a new identity, so a later move-in can't adopt R3's.
+      const openT3 =
+        screen.canOpenT3 && screen.writtenBy === "t3"
+          ? actionLink("open-t3", m(msg("Open T3 Code for now")), !update)
+          : "";
+      const explain =
+        screen.writtenBy === "t3"
+          ? m(
+              msg(
+                "T3 Code updated your data to a newer version than this R3 Code. Nothing is lost.",
+              ),
+            )
+          : m(
+              msg(
+                "A newer R3 Code wrote your old R3 Code data, so this one can't bring it over yet. Nothing is lost.",
+              ),
+            );
+      return `<p>${escapeHtml(explain)}</p>
 <p class="muted">${escapeHtml(m(msg("R3 Code doesn't open data from a newer version, so it can't damage it. Update R3 Code to keep going.")))}</p>
 ${result}<div class="actions">${update}${openT3}${quitLink()}</div>`;
     }

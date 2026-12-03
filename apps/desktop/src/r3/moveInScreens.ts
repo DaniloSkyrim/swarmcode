@@ -1,5 +1,9 @@
 import { R3MoveInRecord, type DesktopUpdateState } from "@t3tools/contracts";
-import { R3_HOME_NAME, R3_NEWER_DATA_MESSAGE } from "@t3tools/shared/r3StateHome";
+import {
+  R3_HOME_NAME,
+  R3_NEWER_DATA_MESSAGE,
+  R3_NEWER_SOURCE_MESSAGE,
+} from "@t3tools/shared/r3StateHome";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -36,8 +40,15 @@ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("r3-mov
 
 const decodeRecord = Schema.decodeEffect(Schema.fromJsonString(R3MoveInRecord));
 
+const failureSays = (failure: BackendStartupFailure, text: string) =>
+  failure.output.includes(text) || failure.reason.includes(text);
+
 export const isNewerDataRefusal = (failure: BackendStartupFailure) =>
-  failure.output.includes(R3_NEWER_DATA_MESSAGE) || failure.reason.includes(R3_NEWER_DATA_MESSAGE);
+  failureSays(failure, R3_NEWER_DATA_MESSAGE);
+
+/** Whose newer data the backend refused: R3's own old folder, or T3 Code's shared data. */
+export const newerDataWrittenBy = (failure: BackendStartupFailure): "t3" | "r3" =>
+  failureSays(failure, R3_NEWER_SOURCE_MESSAGE) ? "r3" : "t3";
 
 /** The command that stops T3 Code's own background service, which `t3 service install` sets up. */
 export function t3ServiceStopCommand(platform: NodeJS.Platform): string {
@@ -222,6 +233,7 @@ export const makeNewerDataScreen = Effect.gen(function* () {
   const { latest, changes } = yield* updates.subscribe;
   const updateRef = yield* Ref.make<DesktopUpdateState>(latest);
   const requestedRef = yield* Ref.make(false);
+  const writtenByRef = yield* Ref.make<"t3" | "r3">("t3");
   const screenRef = yield* Ref.make(Option.none<OpenScreen>());
 
   const render = Effect.gen(function* () {
@@ -231,6 +243,7 @@ export const makeNewerDataScreen = Effect.gen(function* () {
       _tag: "NewerData",
       update: yield* Ref.get(updateRef),
       updateRequested: yield* Ref.get(requestedRef),
+      writtenBy: yield* Ref.get(writtenByRef),
       canOpenT3: installed !== null,
     });
   });
@@ -253,6 +266,7 @@ export const makeNewerDataScreen = Effect.gen(function* () {
       case "update":
         return yield* update;
       case "open-t3":
+        if ((yield* Ref.get(writtenByRef)) !== "t3") return;
         if (installed !== null && launchInstalledT3(installed, process.env)) {
           yield* electronApp.quit;
         }
@@ -269,25 +283,29 @@ export const makeNewerDataScreen = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  const show = Effect.gen(function* () {
-    const existing = yield* Ref.get(screenRef);
-    if (Option.isSome(existing) && !existing.value.window.isDestroyed()) {
-      yield* (yield* ElectronWindow.ElectronWindow).reveal(existing.value.window);
-      return;
-    }
-    const screen = yield* openScreen(
-      {
-        _tag: "NewerData",
-        update: yield* Ref.get(updateRef),
-        updateRequested: yield* Ref.get(requestedRef),
-        canOpenT3: installed !== null,
-      },
-      (action) => runFork(runAction(action)),
-    );
-    screen.window.once("closed", () => runFork(Ref.set(screenRef, Option.none())));
-    yield* Ref.set(screenRef, Option.some(screen));
-    yield* logWarning("r3 refused data a newer T3 Code wrote", { t3Installed: installed !== null });
-  }).pipe(
+  const show = Effect.fn("r3.moveInScreens.showNewerData")(
+    function* (writtenBy: "t3" | "r3") {
+      yield* Ref.set(writtenByRef, writtenBy);
+      const existing = yield* Ref.get(screenRef);
+      if (Option.isSome(existing) && !existing.value.window.isDestroyed()) {
+        yield* render;
+        yield* (yield* ElectronWindow.ElectronWindow).reveal(existing.value.window);
+        return;
+      }
+      const screen = yield* openScreen(
+        {
+          _tag: "NewerData",
+          update: yield* Ref.get(updateRef),
+          updateRequested: yield* Ref.get(requestedRef),
+          writtenBy,
+          canOpenT3: installed !== null,
+        },
+        (action) => runFork(runAction(action)),
+      );
+      screen.window.once("closed", () => runFork(Ref.set(screenRef, Option.none())));
+      yield* Ref.set(screenRef, Option.some(screen));
+      yield* logWarning("r3 refused newer data", { writtenBy, t3Installed: installed !== null });
+    },
     Effect.catch((error) => logWarning("could not show the R3 newer data screen", { error })),
   );
 

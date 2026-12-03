@@ -84,6 +84,7 @@
   "8e1392749500aced": "R3 jetzt aktualisieren",
   "e9033f5a8f50e52e": "T3 Code vorerst öffnen",
   "a174159f9bb5ebaf": "T3 Code hat deine Daten auf eine neuere Version gebracht als dieser R3 Code. Es geht nichts verloren.",
+  "9dabe75c67ff2707": "Eine neuere Version von R3 Code hat deine alten R3 Code-Daten geschrieben, daher kann diese Version sie noch nicht übernehmen. Nichts geht verloren.",
   "26332dae9af12c5c": "R3 Code öffnet keine Daten aus einer neueren Version und kann sie daher nicht beschädigen. Aktualisiere R3 Code, um weiterzumachen.",
   "61aa0109862ff7ca": "Nightly",
   "f3430cac09a505a0": "Stable",
