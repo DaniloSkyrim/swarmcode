@@ -329,5 +329,152 @@
   "cf9e8f76aff2625c": "Playbooks",
   "218e4d46714659bc": "Schedules",
   "53822e8ec285ab40": "Apps",
-  "8467c978231ab38b": "Auto"
+  "8467c978231ab38b": "Auto",
+  "52d12132b86929d9": "R3 Code ahora usa los datos de T3 Code",
+  "fb77f44c86685d9f": [
+    "R3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ahora usa los datos de T3 Code"
+  ],
+  "31c2ec4637691020": "Todo lo de tu carpeta de R3 Code se trasladó, incluidos sus emparejamientos y su identidad de T3 Connect, así que tu teléfono y otros dispositivos siguen funcionando.",
+  "333fad774ed41606": "T3 Code ya estaba en este equipo, así que conservó su identidad y tu trabajo de R3 Code se añadió junto al suyo.",
+  "0815e0681eb430f1": "Qué se trasladó",
+  "5f2764a9b7b57698": "Qué cambió",
+  "980abfa7173d3423": "R3 Code y T3 Code ahora comparten una carpeta de datos, así que solo uno puede ejecutarse a la vez.",
+  "94952656bb855b29": "Si T3 Code actualiza esos datos a una versión más nueva, R3 Code espera a su propia actualización antes de abrirlos.",
+  "bc7fd56ffef9c868": "Puede que tu teléfono todavía muestre este equipo dos veces. Elimina la entrada marcada con «· R3» y conserva la de T3 Code.",
+  "9e300c347a246eca": "Qué se quedó donde estaba",
+  "e23f66169dac6049": "Los inicios de sesión de proveedores, como Codex y Claude, no forman parte de este traslado.",
+  "36d7dd57920daff3": [
+    "Los worktrees se quedan en ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    " y los hilos los siguen usando."
+  ],
+  "45b615d57bb80265": [
+    "Tu carpeta antigua ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " no se modificó. Para volver atrás, instala el R3 Code anterior, que sigue funcionando desde ella."
+  ],
+  "1dd16971af6694d0": "Evitar que T3 Code se abra solo",
+  "d701dde9d5cc42f3": "Desactiva las entradas de inicio de T3 Code y detiene su servicio en segundo plano, para que no le quite los datos a R3 Code. T3 Code sigue instalado y puedes volver a activarlo en Ajustes.",
+  "4edd71997c13284a": [
+    "Puede que T3 Code también se abra al iniciar sesión desde los ajustes del sistema (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). R3 Code no puede comprobarlo ni cambiarlo ahí; quítalo si no quieres que T3 Code se abra."
+  ],
+  "a28dff6e4d10f8e1": "Entendido",
+  "0d420e0f5790903b": "No se pudo guardar el aviso. Inténtalo de nuevo.",
+  "76b480b8193ba0b7": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 proyecto",
+        "other": [["count"], " proyectos"]
+      }
+    ]
+  ],
+  "88777def0e672001": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 hilo",
+        "other": [["count"], " hilos"]
+      }
+    ]
+  ],
+  "6dc0871abd844b2f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 bot",
+        "other": [["count"], " bots"]
+      }
+    ]
+  ],
+  "b55f88c538b4c044": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 rutina",
+        "other": [["count"], " rutinas"]
+      }
+    ]
+  ],
+  "bce5a3400cbaa449": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 ajuste",
+        "other": [["count"], " ajustes"]
+      }
+    ]
+  ],
+  "80e02f1313c6f82f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 secreto",
+        "other": [["count"], " secretos"]
+      }
+    ]
+  ],
+  "1b1c3b035f55e121": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 atajo de teclado",
+        "other": [["count"], " atajos de teclado"]
+      }
+    ]
+  ],
+  "a68b9b1aa7046e51": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 tema",
+        "other": [["count"], " temas"]
+      }
+    ]
+  ],
+  "bbb1d2213a678775": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 elemento no trasladado",
+        "other": [["count"], " elementos no trasladados"]
+      }
+    ]
+  ],
+  "52c616115ec30ea3": "No se pudo cambiar el inicio de T3 Code.",
+  "7e89bfd66cab88b4": "Trasladado desde R3 Code",
+  "f940ebb7a23485e0": ["Trasladado desde R3 Code en ", ["machine"]],
+  "edbccab386d818e0": "Los datos antiguos de R3 Code ahora están en la carpeta de datos de T3 Code.",
+  "d629a9aebaf2a750": "El último traslado se detuvo antes de tiempo. R3 Code lo intentará de nuevo la próxima vez que se inicie.",
+  "5208827b33588c09": "R3 Code está trasladando sus datos antiguos.",
+  "f9c793f9408886d3": "T3 Code se abre solo",
+  "651897b8e4031026": "Desactivado. R3 Code desactivó las entradas de inicio de T3 Code para conservar los datos compartidos. Si lo activas, T3 Code volverá a abrirse al iniciar sesión.",
+  "80a3312df8d96625": "T3 Code se abre al iniciar sesión y puede quitarle los datos compartidos a R3 Code."
 }

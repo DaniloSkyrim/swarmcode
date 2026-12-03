@@ -264,7 +264,7 @@ describe("previewSidebarBotGroup", () => {
 });
 
 describe("groupSidebarBotThreads", () => {
-  it("groups each bot's non-archived threads under it, newest first, main chat included", () => {
+  it("groups each bot's non-archived threads under it: the main chat, then newest first", () => {
     const atlas = bot({ id: "bot-atlas" as BotId, mainThreadId: "atlas-main" as ThreadId });
     const sentinel = bot({
       id: "bot-sentinel" as BotId,
@@ -303,9 +303,9 @@ describe("groupSidebarBotThreads", () => {
 
     expect(groups.map((group) => group.bot.id)).toEqual(["bot-atlas", "bot-sentinel", "bot-empty"]);
     expect(groups[0]?.threads.map((entry) => entry.id)).toEqual([
+      "atlas-main",
       "atlas-newer",
       "atlas-older",
-      "atlas-main",
     ]);
     expect(groups[1]?.threads.map((entry) => entry.id)).toEqual(["sentinel-child"]);
     expect(groups[2]?.threads).toEqual([]);

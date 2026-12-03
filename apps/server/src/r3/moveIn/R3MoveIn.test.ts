@@ -630,4 +630,67 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
       );
     }).pipe(Effect.scoped),
   );
+
+  it.effect("moves in an R3 home whose delegate-only step already ran", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "r3-move-in-after-b-" });
+      const source = yield* makeR3Home(root);
+      const target = yield* makeTargetHome(root);
+      // What the bot step does on a running R3: routines bound, links and inbox retired.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          UPDATE scheduled_tasks SET thread_id = 'thread-main', thread_mode = 'fresh_session'
+          WHERE task_id IN (${`hatch:${BOT}:health`}, ${`bot:${BOT}:digest`})
+        `;
+        yield* sql`UPDATE scheduled_tasks SET enabled = 0 WHERE task_id = 'bot:chatless:sweep'`;
+      }).pipe(
+        Effect.provide(storeLayer(path.join(source.userdata, "statev2.sqlite")), { local: true }),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* BotDatabase.BotDatabase;
+        yield* sql`DROP TABLE bot_inbox_items`;
+        yield* sql`DROP TABLE bot_schedule_links`;
+        yield* sql`DROP TABLE IF EXISTS bot_handoffs`;
+      }).pipe(
+        Effect.provide(BotDatabase.layer({ filename: path.join(source.userdata, "bots.sqlite") }), {
+          local: true,
+        }),
+      );
+
+      const applied = yield* runCli([
+        "r3-move-in",
+        "--base-dir",
+        target.home,
+        "--from",
+        source.userdata,
+        "--env-map",
+        `${MAC_OLD}=${MAC_NEW}`,
+        "--apply",
+        "--json",
+      ]);
+      assert.deepStrictEqual(applied.result?.failed, []);
+      assert.deepStrictEqual(applied.counts.retiredInboxItems, 0);
+      assert.deepStrictEqual(applied.routinesTurnedOff, []);
+      const tasks = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{
+          readonly task_id: string;
+          readonly thread_id: string | null;
+          readonly enabled: number;
+        }>`
+          SELECT task_id, thread_id, enabled FROM scheduled_tasks ORDER BY task_id
+        `;
+      }).pipe(
+        Effect.provide(storeLayer(path.join(target.userdata, "statev2.sqlite")), { local: true }),
+      );
+      assert.deepStrictEqual(tasks, [
+        { task_id: `bot:${BOT}:digest`, thread_id: "thread-main", enabled: 1 },
+        { task_id: "bot:chatless:sweep", thread_id: null, enabled: 0 },
+        { task_id: `hatch:${BOT}:health`, thread_id: "thread-main", enabled: 1 },
+      ]);
+    }).pipe(Effect.scoped),
+  );
 });

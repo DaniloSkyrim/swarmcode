@@ -448,7 +448,7 @@ export const restore = Effect.fn("r3Update.restore")(function* (input: {
       yield* restoreFile(path.join(directory, name), path.join(paths.state, name), false);
   yield* fs.rename(host.staged, host.app);
   yield* fs.remove(path.join(paths.state, "update-drain.json"), { force: true });
-  yield* host.open(host.app, paths.base);
+  yield* host.open(host.app, paths.t3Home);
   yield* waitFor(
     host.health(paths.state, host.installed(old, path)),
     "120 seconds",
@@ -482,7 +482,7 @@ export const recover = Effect.fn("r3Update.recover")(function* (
   if (journal.phase === "armed") {
     yield* fs.remove(path.join(paths.state, "update-drain.json"), { force: true });
     if (journal.wasRunning && (yield* host.appCount(host.app)) === 0)
-      yield* host.open(host.app, paths.base);
+      yield* host.open(host.app, paths.t3Home);
     yield* cleanSwapFiles(fs, host);
     yield* fs.remove(paths.journal);
     return false;
@@ -552,7 +552,7 @@ export const install = Effect.fn("r3Update.install")(function* (input: {
       yield* fs.rename(host.app, host.previous);
       yield* fs.rename(host.staged, host.app);
       yield* report("verifying");
-      yield* host.open(host.app, paths.base);
+      yield* host.open(host.app, paths.t3Home);
       const installed = yield* host.inspect(host.app);
       if (!sameBuild(installed, next))
         return yield* failure("verify installed build", `${installed.version} ${installed.commit}`);

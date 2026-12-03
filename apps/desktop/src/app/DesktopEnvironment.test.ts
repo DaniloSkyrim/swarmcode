@@ -75,7 +75,7 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it.effect("isolates R3 Code state paths without reading or copying legacy ~/.t3-bots state", () =>
+  it.effect("runs R3 Code on T3 Code's state paths without reading legacy ~/.t3-bots state", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -90,8 +90,8 @@ describe("DesktopEnvironment", () => {
       );
 
       assert.equal(environment.appFlavor, "r3");
-      assert.equal(environment.baseDir, path.join(home, ".r3-code"));
-      assert.equal(environment.stateDir, path.join(home, ".r3-code", "userdata"));
+      assert.equal(environment.baseDir, path.join(home, ".t3"));
+      assert.equal(environment.stateDir, path.join(home, ".t3", "userdata"));
       assert.isFalse(yield* fs.exists(environment.stateDir));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

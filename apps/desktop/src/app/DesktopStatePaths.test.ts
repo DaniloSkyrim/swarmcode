@@ -9,80 +9,34 @@ import {
 
 const joinPath = (first: string, ...segments: string[]) => [first, ...segments].join("/");
 
-it.each([
-  {
-    flavor: undefined,
-    expectedBase: "/home/alice/.t3",
-    expectedDevState: "/home/alice/.t3/dev",
-    expectedProdState: "/home/alice/.t3/userdata",
-  },
-  {
-    flavor: "standard" as const,
-    expectedBase: "/home/alice/.t3",
-    expectedDevState: "/home/alice/.t3/dev",
-    expectedProdState: "/home/alice/.t3/userdata",
-  },
-  {
-    flavor: "r3" as const,
-    expectedBase: "/home/alice/.r3-code",
-    expectedDevState: "/home/alice/.r3-code/dev",
-    expectedProdState: "/home/alice/.r3-code/userdata",
-  },
-])(
-  "resolves isolated state paths for flavor $flavor",
-  ({ flavor, expectedBase, expectedDevState, expectedProdState }) => {
-    const baseDir = resolveDesktopBaseDir({
-      homeDirectory: "/home/alice",
-      joinPath,
-      t3Home: Option.none(),
-      ...(flavor === undefined ? {} : { appFlavor: flavor }),
-    });
+it("resolves T3 Code's home by default, which R3 shares", () => {
+  const baseDir = resolveDesktopBaseDir({
+    homeDirectory: "/home/alice",
+    joinPath,
+    t3Home: Option.none(),
+  });
 
-    assert.equal(baseDir, expectedBase);
-    assert.equal(
-      resolveDesktopStateDir({ baseDir, isDevelopment: true, joinPath, t3Home: Option.none() }),
-      expectedDevState,
-    );
-    assert.equal(
-      resolveDesktopStateDir({ baseDir, isDevelopment: false, joinPath, t3Home: Option.none() }),
-      expectedProdState,
-    );
-  },
-);
+  assert.equal(baseDir, "/home/alice/.t3");
+  assert.equal(
+    resolveDesktopStateDir({ baseDir, isDevelopment: true, joinPath, t3Home: Option.none() }),
+    "/home/alice/.t3/dev",
+  );
+  assert.equal(
+    resolveDesktopStateDir({ baseDir, isDevelopment: false, joinPath, t3Home: Option.none() }),
+    "/home/alice/.t3/userdata",
+  );
+});
 
-it.each(["standard" as const, "r3" as const])(
-  "keeps an explicit T3CODE_HOME override authoritative for %s",
-  (flavor) => {
-    const t3Home = Option.some("/tmp/t3-custom");
-    const baseDir = resolveDesktopBaseDir({
-      homeDirectory: "/home/alice",
-      joinPath,
-      t3Home,
-      appFlavor: flavor,
-    });
+it.each(["/tmp/t3-custom", "/home/alice/.t3"])("keeps T3CODE_HOME=%s authoritative", (home) => {
+  const t3Home = Option.some(home);
+  const baseDir = resolveDesktopBaseDir({ homeDirectory: "/home/alice", joinPath, t3Home });
 
-    assert.equal(baseDir, "/tmp/t3-custom");
-    assert.equal(
-      resolveDesktopStateDir({ baseDir, isDevelopment: true, joinPath, t3Home }),
-      "/tmp/t3-custom/userdata",
-    );
-  },
-);
-
-it.each(["/home/alice/.t3", "/home/alice/.t3/"])(
-  "keeps R3 out of official T3 Code's home when it inherits T3CODE_HOME=%s",
-  (inherited) => {
-    const resolve = (appFlavor: "standard" | "r3") =>
-      resolveDesktopBaseDir({
-        homeDirectory: "/home/alice",
-        joinPath,
-        t3Home: Option.some(inherited),
-        appFlavor,
-      });
-    assert.equal(resolve("r3"), "/home/alice/.r3-code");
-    assert.equal(resolve("standard"), inherited);
-  },
-);
+  assert.equal(baseDir, home);
+  assert.equal(
+    resolveDesktopStateDir({ baseDir, isDevelopment: true, joinPath, t3Home }),
+    `${home}/userdata`,
+  );
+});
 
 it.each([
   { input: "r3", expected: "r3" as const },

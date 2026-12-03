@@ -225,7 +225,6 @@ const make = Effect.fn("desktop.environment.make")(function* (
     homeDirectory,
     joinPath: path.join,
     t3Home: config.t3Home,
-    appFlavor,
   });
   const serverRoot =
     input.isPackaged && input.platform === "win32"

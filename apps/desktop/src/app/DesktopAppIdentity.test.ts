@@ -231,8 +231,8 @@ describe("DesktopAppIdentity", () => {
 
         assert.equal(environment.appFlavor, "r3");
         assert.equal(environment.appProtocol, "r3code");
-        assert.equal(environment.baseDir, "/Users/alice/.r3-code");
-        assert.equal(environment.stateDir, "/Users/alice/.r3-code/userdata");
+        assert.equal(environment.baseDir, "/Users/alice/.t3");
+        assert.equal(environment.stateDir, "/Users/alice/.t3/userdata");
         assert.equal(environment.displayName, "R3 Code (Beta)");
         assert.equal(environment.appUserModelId, "com.rohit3a.r3code");
         assert.equal(
@@ -249,14 +249,14 @@ describe("DesktopAppIdentity", () => {
     );
   });
 
-  it.effect("uses isolated R3 Code paths and protocol in development", () =>
+  it.effect("uses T3 Code's paths and R3's own protocol in development", () =>
     withIdentity(
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
 
         assert.equal(environment.appProtocol, "r3code");
-        assert.equal(environment.stateDir, "/Users/alice/.r3-code/dev");
+        assert.equal(environment.stateDir, "/Users/alice/.t3/dev");
         assert.equal(environment.appUserModelId, "com.rohit3a.r3code.dev");
         assert.equal(
           yield* identity.resolveUserDataPath,
@@ -287,7 +287,7 @@ describe("DesktopAppIdentity", () => {
 
         assert.equal(environment.appFlavor, "r3");
         assert.equal(environment.appProtocol, "r3code");
-        assert.equal(environment.baseDir, "/Users/alice/.r3-code");
+        assert.equal(environment.baseDir, "/Users/alice/.t3");
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {

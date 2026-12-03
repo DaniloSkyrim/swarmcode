@@ -329,5 +329,152 @@
   "cf9e8f76aff2625c": "Playbooks",
   "218e4d46714659bc": "Schedules",
   "53822e8ec285ab40": "Apps",
-  "8467c978231ab38b": "Auto"
+  "8467c978231ab38b": "Auto",
+  "52d12132b86929d9": "O R3 Code agora usa os dados do T3 Code",
+  "fb77f44c86685d9f": [
+    "O R3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " agora usa os dados do T3 Code"
+  ],
+  "31c2ec4637691020": "Tudo da sua pasta do R3 Code foi transferido, incluindo os pareamentos e a identidade do T3 Connect, então seu celular e outros dispositivos continuam funcionando.",
+  "333fad774ed41606": "O T3 Code já estava neste computador, então manteve a identidade dele e seu trabalho do R3 Code foi adicionado ao lado do dele.",
+  "0815e0681eb430f1": "O que foi transferido",
+  "5f2764a9b7b57698": "O que mudou",
+  "980abfa7173d3423": "O R3 Code e o T3 Code agora compartilham uma pasta de dados, então só um pode rodar por vez.",
+  "94952656bb855b29": "Se o T3 Code atualizar esses dados para uma versão mais nova, o R3 Code espera a própria atualização antes de abri-los.",
+  "bc7fd56ffef9c868": "Seu celular ainda pode mostrar este computador duas vezes. Remova a entrada marcada com “· R3” e mantenha a do T3 Code.",
+  "9e300c347a246eca": "O que ficou onde estava",
+  "e23f66169dac6049": "Os logins de provedores, como Codex e Claude, não fazem parte desta transferência.",
+  "36d7dd57920daff3": [
+    "As worktrees ficam em ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    " e os threads continuam usando-as."
+  ],
+  "45b615d57bb80265": [
+    "Sua pasta antiga ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " não foi alterada. Para voltar, instale o R3 Code anterior, que continua rodando a partir dela."
+  ],
+  "1dd16971af6694d0": "Impedir que o T3 Code abra sozinho",
+  "d701dde9d5cc42f3": "Desliga as entradas de inicialização do T3 Code e para o serviço em segundo plano dele, para que ele não tome os dados do R3 Code. O T3 Code continua instalado, e você pode reativar isso nas Configurações.",
+  "4edd71997c13284a": [
+    "O T3 Code também pode abrir ao fazer login pelas configurações do sistema (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). O R3 Code não consegue verificar nem mudar isso lá; remova se não quiser que o T3 Code inicie."
+  ],
+  "a28dff6e4d10f8e1": "Entendi",
+  "0d420e0f5790903b": "Não foi possível salvar o aviso. Tente novamente.",
+  "76b480b8193ba0b7": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 projeto",
+        "other": [["count"], " projetos"]
+      }
+    ]
+  ],
+  "88777def0e672001": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 thread",
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "6dc0871abd844b2f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 bot",
+        "other": [["count"], " bots"]
+      }
+    ]
+  ],
+  "b55f88c538b4c044": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 rotina",
+        "other": [["count"], " rotinas"]
+      }
+    ]
+  ],
+  "bce5a3400cbaa449": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 configuração",
+        "other": [["count"], " configurações"]
+      }
+    ]
+  ],
+  "80e02f1313c6f82f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 segredo",
+        "other": [["count"], " segredos"]
+      }
+    ]
+  ],
+  "1b1c3b035f55e121": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 atalho de teclado",
+        "other": [["count"], " atalhos de teclado"]
+      }
+    ]
+  ],
+  "a68b9b1aa7046e51": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 tema",
+        "other": [["count"], " temas"]
+      }
+    ]
+  ],
+  "bbb1d2213a678775": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 item não transferido",
+        "other": [["count"], " itens não transferidos"]
+      }
+    ]
+  ],
+  "52c616115ec30ea3": "Não foi possível alterar a inicialização do T3 Code.",
+  "7e89bfd66cab88b4": "Transferido do R3 Code",
+  "f940ebb7a23485e0": ["Transferido do R3 Code em ", ["machine"]],
+  "edbccab386d818e0": "Os dados antigos do R3 Code agora ficam na pasta de dados do T3 Code.",
+  "d629a9aebaf2a750": "A última transferência parou antes do fim. O R3 Code tenta de novo na próxima vez que iniciar.",
+  "5208827b33588c09": "O R3 Code está transferindo os dados antigos.",
+  "f9c793f9408886d3": "O T3 Code abre sozinho",
+  "651897b8e4031026": "Desligado. O R3 Code desligou as entradas de inicialização do T3 Code para manter os dados compartilhados. Ligar isso faz o T3 Code voltar a abrir ao fazer login.",
+  "80a3312df8d96625": "O T3 Code abre ao fazer login e pode tomar os dados compartilhados do R3 Code."
 }

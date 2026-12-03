@@ -327,7 +327,7 @@ describe("R3 compatibility checks", () => {
     const header = (file: string) =>
       `diff --git a/${file} b/${file}\nindex 1..2 100644\n--- a/${file}\n+++ b/${file}\n`;
     const migrations = "apps/server/src/persistence/Migrations.ts";
-    const hook = `${header(migrations)}@@ -12,0 +13 @@\n+import { pruneLegacyR3MigrationRows } from "../r3/LegacyMigrationLedger.ts";\n@@ -341,0 +343 @@\n+  yield* pruneLegacyR3MigrationRows(migrationManifest);\n`;
+    const hook = `${header(migrations)}@@ -12,0 +13 @@\n+import { guardR3MigrationLedger } from "../r3/LegacyMigrationLedger.ts";\n@@ -341,0 +343 @@\n+  yield* guardR3MigrationLedger(migrationManifest);\n`;
     assert.deepEqual(persistenceSeamViolations(hook), []);
     assert.deepEqual(persistenceSeamViolations(`${hook}+  [121, "Bots", Migration0121],\n`), [
       migrations,

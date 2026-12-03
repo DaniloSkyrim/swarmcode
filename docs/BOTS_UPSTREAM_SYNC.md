@@ -45,7 +45,7 @@ Run `node scripts/r3-update.ts --dry-run --for-release --tag v0.1.14-nightly.202
 node scripts/r3-release.ts \
   --tag v0.1.14-nightly.20261127.5359.r3.1 \
   --worktree "$HOME/.r3-code/update-worktrees/v0.1.14-nightly.20261127.5359" \
-  --ready-status "$HOME/.r3-code/userdata/update-status.json" \
+  --ready-status "$HOME/.t3/userdata/update-status.json" \
   --output-dir /tmp/r3-signed-0.1.14-nightly-r3.1 \
   --dry-run
 ```
@@ -86,19 +86,19 @@ node scripts/r3-release.ts --draft \
   --output-dir /tmp/r3-linux-0.1.14-nightly-r3.1
 ```
 
-The dry run installs dependencies in the container, runs `bots:compat` on the host, builds `R3-Code-Nightly-x86_64.AppImage` (`R3-Code-x86_64.AppImage` on stable) and `nightly-linux.yml`, and verifies the AppImage's version, source commit, desktop entry, `r3code://` handler and R3 feed. It then starts the AppImage under Xvfb with a temporary home and checks that it serves away from port 3773, keeps its data in that home's `.r3-code`, and never opens `~/.t3`. `--worktree` and `--ready-status` work as on macOS. Either host can run `--publish` from its own verified output.
+The dry run installs dependencies in the container, runs `bots:compat` on the host, builds `R3-Code-Nightly-x86_64.AppImage` (`R3-Code-x86_64.AppImage` on stable) and `nightly-linux.yml`, and verifies the AppImage's version, source commit, desktop entry, `r3code://` handler and R3 feed. It then starts the AppImage under Xvfb with a temporary home and checks that it serves away from port 3773, keeps its data in that home's `.t3`, and never opens the real `~/.t3`. `--worktree` and `--ready-status` work as on macOS. Either host can run `--publish` from its own verified output.
 
-The AppImage has no version in its name, so electron-updater replaces the installed copy in place. Install the first one with `pnpm r3:install-linux /path/to/R3-Code-Nightly-x86_64.AppImage`. It copies the AppImage to `~/Applications/R3-Code.AppImage` and adds an R3 Code launcher to the app menu. R3 keeps its data in `~/.r3-code`, its Electron profile in `~/.config/r3code`, its server compile cache in `~/.cache/r3code` and its update downloads in `~/.cache/r3code-updater`. It starts its port scan at 3774 and registers only `r3code://`, so it runs beside official T3 Code. It also ignores a `T3CODE_HOME` that names `~/.t3`, which T3 Code exports to its terminals and agents, so starting R3 from one of them keeps R3's data separate.
+The AppImage has no version in its name, so electron-updater replaces the installed copy in place. Install the first one with `pnpm r3:install-linux /path/to/R3-Code-Nightly-x86_64.AppImage`. It copies the AppImage to `~/Applications/R3-Code.AppImage` and adds an R3 Code launcher to the app menu. R3 runs on T3 Code's data in `~/.t3` (R3-only state sits beside it in `bots.sqlite` and `bots/`), so it replaces official T3 Code on that machine: stop T3 Code before starting R3. Its Electron profile is `~/.config/r3code`, its server compile cache `~/.cache/r3code` and its update downloads `~/.cache/r3code-updater`. It starts its port scan at 3774 and registers only `r3code://`.
 
-Install the first Developer ID DMG manually over the existing R3 Code app. The bundle ID remains `com.rohit3a.r3code` and the data stays in `~/.r3-code`. macOS prompts again on first access to protected folders after the signing identity changes. Later updates signed by the same team retain those grants.
+Install the first Developer ID DMG manually over the existing R3 Code app. The bundle ID remains `com.rohit3a.r3code`; the data is T3 Code's `~/.t3`. macOS prompts again on first access to protected folders after the signing identity changes. Later updates signed by the same team retain those grants.
 
 ### Windows x64 (unsigned preview)
 
 The Windows set is one unsigned per-user NSIS installer, `R3-Code-<version>-x64.exe`, sealed by `r3-release-windows.json`. It has no updater feed, and R3 on Windows doesn't update itself: its update panel points to the releases page.
 
-The release workflow's Windows job builds it on a hosted `windows-2025` runner with `node scripts/r3-release-windows.ts`. It builds the installer, installs official T3 Code and then R3 silently, and checks R3's install folder (`%LOCALAPPDATA%\Programs\r3code`), NSIS GUID, uninstall and Start-menu entries, and provenance. It opens a terminal through the installed node-pty and has the resource monitor sample a process. It starts R3 with a temporary profile and an inherited `T3CODE_HOME` naming that profile's `.t3`, checks that it serves on port 3774 and keeps its data in the profile's `.r3-code`, then quits and uninstalls it and checks that T3 Code is untouched. It then waits for the draft and attaches its set with `node scripts/r3-release.ts --draft`.
+The release workflow's Windows job builds it on a hosted `windows-2025` runner with `node scripts/r3-release-windows.ts`. It builds the installer, installs official T3 Code and then R3 silently, and checks R3's install folder (`%LOCALAPPDATA%\Programs\r3code`), NSIS GUID, uninstall and Start-menu entries, and provenance. It opens a terminal through the installed node-pty and has the resource monitor sample a process. It starts R3 with a temporary profile and an inherited `T3CODE_HOME` naming that profile's `.t3`, checks that it serves on port 3774 from that `.t3`, then quits and uninstalls it and checks that the real profile's T3 Code data is untouched. It then waits for the draft and attaches its set with `node scripts/r3-release.ts --draft`.
 
-R3 on Windows keeps its data in `%USERPROFILE%\.r3-code` and its Electron profile in `%APPDATA%\r3code`. It installs beside T3 Code and never replaces or removes it. It doesn't add a `t3` command to PATH, so T3 Code's `t3` keeps working, and like T3 Code's installer it doesn't register a URL scheme with Windows. The installer doesn't bundle upstream's WSL runtime. R3's WSL backend is untested and not yet separated from T3 Code's.
+R3 on Windows runs on T3 Code's data in `%USERPROFILE%\.t3` and keeps its Electron profile in `%APPDATA%\r3code`. It installs beside T3 Code's app and never removes it, but only one of them can run on that data at a time. It doesn't add a `t3` command to PATH, so T3 Code's `t3` keeps working, and like T3 Code's installer it doesn't register a URL scheme with Windows. The installer doesn't bundle upstream's WSL runtime. R3's WSL backend is untested and not yet separated from T3 Code's.
 
 ## Local maintainer updater
 
@@ -123,7 +123,7 @@ The updater merges in `~/.r3-code/update-worktrees/<tag>` on `sync/<tag>`. If a 
 
 On Linux x64 the updater builds the AppImage in the release container, installs it at `~/Applications/R3-Code.AppImage` with the previous copy kept beside it until the new one is healthy, and relaunches it as a systemd user unit. `--skip-build` takes an AppImage instead of a DMG.
 
-The install command returns after submitting a launchd job, or a systemd user unit on Linux. See `~/.r3-code/update.log` and `~/.r3-code/userdata/update-status.json` for the result. The job reads the port from the R3 server runtime record, verifies the process and version, and waits for threads, provider work, approvals, and handoffs to settle. Backups are retained in `~/.r3-code/backups/`. A failed startup restores both databases. A manual restore also restores the state database when migration code or the recorded schema changed, so work created after that backup can be lost.
+The install command returns after submitting a launchd job, or a systemd user unit on Linux. See `~/.r3-code/update.log` and `~/.t3/userdata/update-status.json` for the result. The job reads the port from the R3 server runtime record, verifies the process and version, and waits for threads, provider work, approvals, and handoffs to settle. Backups are retained in `~/.r3-code/backups/`. A failed startup restores both databases. A manual restore also restores the state database when migration code or the recorded schema changed, so work created after that backup can be lost.
 
 ### Keep the same signing identity
 

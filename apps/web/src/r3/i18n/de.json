@@ -329,5 +329,152 @@
   "cf9e8f76aff2625c": "Playbooks",
   "218e4d46714659bc": "Schedules",
   "53822e8ec285ab40": "Apps",
-  "8467c978231ab38b": "Auto"
+  "8467c978231ab38b": "Auto",
+  "52d12132b86929d9": "R3 Code nutzt jetzt die Daten von T3 Code",
+  "fb77f44c86685d9f": [
+    "R3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nutzt jetzt die Daten von T3 Code"
+  ],
+  "31c2ec4637691020": "Alles aus deinem R3 Code-Ordner wurde übernommen, auch die Kopplungen und die T3 Connect-Identität, sodass dein Telefon und andere Geräte weiter funktionieren.",
+  "333fad774ed41606": "T3 Code war bereits auf diesem Computer, daher hat es seine Identität behalten, und deine R3 Code-Arbeit wurde neben seiner eigenen hinzugefügt.",
+  "0815e0681eb430f1": "Was übernommen wurde",
+  "5f2764a9b7b57698": "Was sich geändert hat",
+  "980abfa7173d3423": "R3 Code und T3 Code teilen sich jetzt einen Datenordner, daher kann immer nur eines laufen.",
+  "94952656bb855b29": "Wenn T3 Code diese Daten auf eine neuere Version bringt, wartet R3 Code auf sein eigenes Update, bevor es sie öffnet.",
+  "bc7fd56ffef9c868": "Dein Telefon listet diesen Computer eventuell noch doppelt. Entferne den Eintrag mit „· R3“ und behalte den von T3 Code.",
+  "9e300c347a246eca": "Was an seinem Platz geblieben ist",
+  "e23f66169dac6049": "Anmeldungen bei Anbietern wie Codex und Claude gehören nicht zu dieser Übernahme.",
+  "36d7dd57920daff3": [
+    "Worktrees bleiben in ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    ", und Threads verwenden sie weiter."
+  ],
+  "45b615d57bb80265": [
+    "Dein alter Ordner ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " wurde nicht verändert. Um zurückzugehen, installiere das vorherige R3 Code, das weiterhin daraus läuft."
+  ],
+  "1dd16971af6694d0": "T3 Code nicht mehr selbst starten lassen",
+  "d701dde9d5cc42f3": "Schaltet die Autostart-Einträge von T3 Code ab und beendet seinen Hintergrunddienst, damit es R3 Code die Daten nicht wegnimmt. T3 Code bleibt installiert, und du kannst das in den Einstellungen wieder einschalten.",
+  "4edd71997c13284a": [
+    "T3 Code öffnet sich eventuell auch bei der Anmeldung über deine Systemeinstellungen (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). R3 Code kann das dort weder prüfen noch ändern; entferne es, wenn T3 Code nicht starten soll."
+  ],
+  "a28dff6e4d10f8e1": "Verstanden",
+  "0d420e0f5790903b": "Der Hinweis konnte nicht gespeichert werden. Versuche es erneut.",
+  "76b480b8193ba0b7": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Projekt",
+        "other": [["count"], " Projekte"]
+      }
+    ]
+  ],
+  "88777def0e672001": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Thread",
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
+  "6dc0871abd844b2f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Bot",
+        "other": [["count"], " Bots"]
+      }
+    ]
+  ],
+  "b55f88c538b4c044": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Routine",
+        "other": [["count"], " Routinen"]
+      }
+    ]
+  ],
+  "bce5a3400cbaa449": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Einstellung",
+        "other": [["count"], " Einstellungen"]
+      }
+    ]
+  ],
+  "80e02f1313c6f82f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Secret",
+        "other": [["count"], " Secrets"]
+      }
+    ]
+  ],
+  "1b1c3b035f55e121": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Tastenkürzel",
+        "other": [["count"], " Tastenkürzel"]
+      }
+    ]
+  ],
+  "a68b9b1aa7046e51": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Theme",
+        "other": [["count"], " Themes"]
+      }
+    ]
+  ],
+  "bbb1d2213a678775": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Eintrag nicht übernommen",
+        "other": [["count"], " Einträge nicht übernommen"]
+      }
+    ]
+  ],
+  "52c616115ec30ea3": "Der Autostart von T3 Code konnte nicht geändert werden.",
+  "7e89bfd66cab88b4": "Aus R3 Code übernommen",
+  "f940ebb7a23485e0": ["Auf ", ["machine"], " aus R3 Code übernommen"],
+  "edbccab386d818e0": "Die alten Daten von R3 Code liegen jetzt im Datenordner von T3 Code.",
+  "d629a9aebaf2a750": "Die letzte Übernahme wurde vorzeitig beendet. R3 Code versucht es beim nächsten Start erneut.",
+  "5208827b33588c09": "R3 Code übernimmt gerade seine alten Daten.",
+  "f9c793f9408886d3": "T3 Code startet von selbst",
+  "651897b8e4031026": "Aus. R3 Code hat die Autostart-Einträge von T3 Code abgeschaltet, damit es die gemeinsamen Daten behält. Wenn du das einschaltest, startet T3 Code wieder bei der Anmeldung.",
+  "80a3312df8d96625": "T3 Code startet bei der Anmeldung und kann R3 Code die gemeinsamen Daten wegnehmen."
 }

@@ -68,6 +68,8 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as BotDatabase from "./bots/BotDatabase.ts";
 import * as ThreadMove from "./r3/ThreadMove.ts";
 import * as R3UpdaterRoutes from "./r3/UpdaterRoutes.ts";
+import { runAutoMoveIn } from "./r3/autoMoveIn/AutoMoveIn.ts";
+import { acquireR3ServerOwnership } from "./r3/autoMoveIn/ownership.ts";
 import { initializeR3UpdateDrain } from "./r3/UpdateDrain.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
@@ -129,7 +131,6 @@ import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
-import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -1017,7 +1018,8 @@ const layerMakeServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
-    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    const ownership = yield* acquireR3ServerOwnership(config.serverRuntimeStatePath);
+    yield* runAutoMoveIn(config);
     yield* initializeR3UpdateDrain(config.stateDir);
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);

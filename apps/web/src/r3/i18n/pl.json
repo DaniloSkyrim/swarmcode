@@ -329,5 +329,170 @@
   "cf9e8f76aff2625c": "Playbooks",
   "218e4d46714659bc": "Schedules",
   "53822e8ec285ab40": "Apps",
-  "8467c978231ab38b": "Auto"
+  "8467c978231ab38b": "Auto",
+  "52d12132b86929d9": "R3 Code korzysta teraz z danych T3 Code",
+  "fb77f44c86685d9f": [
+    "R3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " korzysta teraz z danych T3 Code"
+  ],
+  "31c2ec4637691020": "Wszystko z folderu R3 Code zostało przeniesione, łącznie z parowaniami i tożsamością T3 Connect, więc telefon i inne urządzenia działają dalej.",
+  "333fad774ed41606": "T3 Code był już na tym komputerze, więc zachował swoją tożsamość, a praca z R3 Code została dodana obok jego własnej.",
+  "0815e0681eb430f1": "Co zostało przeniesione",
+  "5f2764a9b7b57698": "Co się zmieniło",
+  "980abfa7173d3423": "R3 Code i T3 Code współdzielą teraz jeden folder danych, więc naraz może działać tylko jeden z nich.",
+  "94952656bb855b29": "Jeśli T3 Code zaktualizuje te dane do nowszej wersji, R3 Code przed ich otwarciem poczeka na własną aktualizację.",
+  "bc7fd56ffef9c868": "Telefon może nadal pokazywać ten komputer dwa razy. Usuń wpis oznaczony „· R3” i zostaw wpis T3 Code.",
+  "9e300c347a246eca": "Co zostało na miejscu",
+  "e23f66169dac6049": "Logowania do dostawców, takich jak Codex i Claude, nie są częścią tego przeniesienia.",
+  "36d7dd57920daff3": [
+    "Worktree pozostają w ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    ", a wątki nadal z nich korzystają."
+  ],
+  "45b615d57bb80265": [
+    "Stary folder ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " nie został zmieniony. Aby wrócić, zainstaluj poprzednią wersję R3 Code, która nadal z niego działa."
+  ],
+  "1dd16971af6694d0": "Nie pozwalaj T3 Code uruchamiać się samodzielnie",
+  "d701dde9d5cc42f3": "Wyłącza wpisy autostartu T3 Code i zatrzymuje jego usługę w tle, aby nie przejmował danych od R3 Code. T3 Code pozostaje zainstalowany, a w Ustawieniach możesz to z powrotem włączyć.",
+  "4edd71997c13284a": [
+    "T3 Code może też otwierać się przy logowaniu z ustawień systemu (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). R3 Code nie może tego tam sprawdzić ani zmienić; usuń go, jeśli nie chcesz, aby T3 Code się uruchamiał."
+  ],
+  "a28dff6e4d10f8e1": "Rozumiem",
+  "0d420e0f5790903b": "Nie udało się zapisać powiadomienia. Spróbuj ponownie.",
+  "76b480b8193ba0b7": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 projekt",
+        "few": [["count"], " projekty"],
+        "many": [["count"], " projektów"],
+        "other": [["count"], " projektu"]
+      }
+    ]
+  ],
+  "88777def0e672001": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 wątek",
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątku"]
+      }
+    ]
+  ],
+  "6dc0871abd844b2f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 bot",
+        "few": [["count"], " boty"],
+        "many": [["count"], " botów"],
+        "other": [["count"], " bota"]
+      }
+    ]
+  ],
+  "b55f88c538b4c044": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 rutyna",
+        "few": [["count"], " rutyny"],
+        "many": [["count"], " rutyn"],
+        "other": [["count"], " rutyny"]
+      }
+    ]
+  ],
+  "bce5a3400cbaa449": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 ustawienie",
+        "few": [["count"], " ustawienia"],
+        "many": [["count"], " ustawień"],
+        "other": [["count"], " ustawienia"]
+      }
+    ]
+  ],
+  "80e02f1313c6f82f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 sekret",
+        "few": [["count"], " sekrety"],
+        "many": [["count"], " sekretów"],
+        "other": [["count"], " sekretu"]
+      }
+    ]
+  ],
+  "1b1c3b035f55e121": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 skrót klawiszowy",
+        "few": [["count"], " skróty klawiszowe"],
+        "many": [["count"], " skrótów klawiszowych"],
+        "other": [["count"], " skrótu klawiszowego"]
+      }
+    ]
+  ],
+  "a68b9b1aa7046e51": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 motyw",
+        "few": [["count"], " motywy"],
+        "many": [["count"], " motywów"],
+        "other": [["count"], " motywu"]
+      }
+    ]
+  ],
+  "bbb1d2213a678775": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 element nieprzeniesiony",
+        "few": [["count"], " elementy nieprzeniesione"],
+        "many": [["count"], " elementów nieprzeniesionych"],
+        "other": [["count"], " elementu nieprzeniesionego"]
+      }
+    ]
+  ],
+  "52c616115ec30ea3": "Nie udało się zmienić autostartu T3 Code.",
+  "7e89bfd66cab88b4": "Przeniesiono z R3 Code",
+  "f940ebb7a23485e0": ["Przeniesiono z R3 Code na ", ["machine"]],
+  "edbccab386d818e0": "Stare dane R3 Code znajdują się teraz w folderze danych T3 Code.",
+  "d629a9aebaf2a750": "Ostatnie przenoszenie zatrzymało się przedwcześnie. R3 Code spróbuje ponownie przy następnym uruchomieniu.",
+  "5208827b33588c09": "R3 Code przenosi swoje stare dane.",
+  "f9c793f9408886d3": "T3 Code uruchamia się samodzielnie",
+  "651897b8e4031026": "Wyłączone. R3 Code wyłączył wpisy autostartu T3 Code, aby zachować wspólne dane. Po włączeniu T3 Code znów będzie uruchamiany przy logowaniu.",
+  "80a3312df8d96625": "T3 Code uruchamia się przy logowaniu i może przejąć wspólne dane od R3 Code."
 }

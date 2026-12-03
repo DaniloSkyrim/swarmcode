@@ -329,5 +329,152 @@
   "cf9e8f76aff2625c": "Playbooks",
   "218e4d46714659bc": "Schedules",
   "53822e8ec285ab40": "Apps",
-  "8467c978231ab38b": "Auto"
+  "8467c978231ab38b": "Auto",
+  "52d12132b86929d9": "R3 Code utilise désormais les données de T3 Code",
+  "fb77f44c86685d9f": [
+    "R3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " utilise désormais les données de T3 Code"
+  ],
+  "31c2ec4637691020": "Tout le contenu de votre dossier R3 Code a été transféré, y compris ses appairages et son identité T3 Connect : votre téléphone et vos autres appareils continuent de fonctionner.",
+  "333fad774ed41606": "T3 Code était déjà sur cet ordinateur : il a gardé son identité et votre travail R3 Code a été ajouté à côté du sien.",
+  "0815e0681eb430f1": "Ce qui a été transféré",
+  "5f2764a9b7b57698": "Ce qui change",
+  "980abfa7173d3423": "R3 Code et T3 Code partagent désormais un même dossier de données : un seul des deux peut tourner à la fois.",
+  "94952656bb855b29": "Si T3 Code met ces données à jour vers une version plus récente, R3 Code attend sa propre mise à jour avant de les ouvrir.",
+  "bc7fd56ffef9c868": "Votre téléphone affiche peut-être encore cet ordinateur deux fois. Supprimez l’entrée marquée « · R3 » et gardez celle de T3 Code.",
+  "9e300c347a246eca": "Ce qui n’a pas bougé",
+  "e23f66169dac6049": "Les connexions aux fournisseurs, comme Codex et Claude, ne font pas partie de ce transfert.",
+  "36d7dd57920daff3": [
+    "Les worktrees restent dans ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    ", et les fils continuent de les utiliser."
+  ],
+  "45b615d57bb80265": [
+    "Votre ancien dossier ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " n’a pas été modifié. Pour revenir en arrière, installez la version précédente de R3 Code, qui fonctionne toujours depuis ce dossier."
+  ],
+  "1dd16971af6694d0": "Empêcher T3 Code de s’ouvrir tout seul",
+  "d701dde9d5cc42f3": "Désactive les entrées de démarrage de T3 Code et arrête son service d’arrière-plan, pour qu’il ne prenne pas les données à R3 Code. T3 Code reste installé, et vous pouvez réactiver ceci dans les réglages.",
+  "4edd71997c13284a": [
+    "T3 Code peut aussi s’ouvrir à l’ouverture de session depuis vos réglages système (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). R3 Code ne peut ni le vérifier ni le modifier à cet endroit ; retirez-le si vous ne voulez pas que T3 Code démarre."
+  ],
+  "a28dff6e4d10f8e1": "Compris",
+  "0d420e0f5790903b": "Impossible d’enregistrer l’avis. Réessayez.",
+  "76b480b8193ba0b7": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 projet",
+        "other": [["count"], " projets"]
+      }
+    ]
+  ],
+  "88777def0e672001": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 fil",
+        "other": [["count"], " fils"]
+      }
+    ]
+  ],
+  "6dc0871abd844b2f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 bot",
+        "other": [["count"], " bots"]
+      }
+    ]
+  ],
+  "b55f88c538b4c044": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 routine",
+        "other": [["count"], " routines"]
+      }
+    ]
+  ],
+  "bce5a3400cbaa449": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 réglage",
+        "other": [["count"], " réglages"]
+      }
+    ]
+  ],
+  "80e02f1313c6f82f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 secret",
+        "other": [["count"], " secrets"]
+      }
+    ]
+  ],
+  "1b1c3b035f55e121": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 raccourci clavier",
+        "other": [["count"], " raccourcis clavier"]
+      }
+    ]
+  ],
+  "a68b9b1aa7046e51": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 thème",
+        "other": [["count"], " thèmes"]
+      }
+    ]
+  ],
+  "bbb1d2213a678775": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 élément non transféré",
+        "other": [["count"], " éléments non transférés"]
+      }
+    ]
+  ],
+  "52c616115ec30ea3": "Impossible de modifier le démarrage de T3 Code.",
+  "7e89bfd66cab88b4": "Transféré depuis R3 Code",
+  "f940ebb7a23485e0": ["Transféré depuis R3 Code sur ", ["machine"]],
+  "edbccab386d818e0": "Les anciennes données de R3 Code se trouvent désormais dans le dossier de données de T3 Code.",
+  "d629a9aebaf2a750": "Le dernier transfert s’est arrêté en cours de route. R3 Code réessaiera à son prochain démarrage.",
+  "5208827b33588c09": "R3 Code transfère ses anciennes données.",
+  "f9c793f9408886d3": "T3 Code s’ouvre tout seul",
+  "651897b8e4031026": "Désactivé. R3 Code a désactivé les entrées de démarrage de T3 Code pour garder les données partagées. Activer cette option permet à T3 Code de redémarrer à l’ouverture de session.",
+  "80a3312df8d96625": "T3 Code démarre à l’ouverture de session et peut prendre les données partagées à R3 Code."
 }

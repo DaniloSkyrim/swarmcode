@@ -43,7 +43,7 @@ const windowsCommand = (appFlavor: "standard" | "r3") =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped();
-    const baseDir = path.join(home, appFlavor === "r3" ? ".r3-code" : ".t3");
+    const baseDir = path.join(home, ".t3");
     yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
     const powershell = countingPowerShell();
     const environment = DesktopEnvironment.DesktopEnvironment.of({
@@ -105,7 +105,7 @@ const posixCommand = <E = never, R = never>(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped();
-    const baseDir = path.join(home, ".r3-code");
+    const baseDir = path.join(home, ".t3");
     yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
     yield* setup(home, baseDir);
     const environment = DesktopEnvironment.DesktopEnvironment.of({
@@ -151,8 +151,8 @@ it.layer(NodeServices.layer)("R3 CLI command on macOS and Linux", (it) => {
       const links = { r3: "", t3: "", t3Launcher: "", r3Launcher: "" };
       const { command } = yield* posixCommand("darwin", (home, baseDir) =>
         Effect.gen(function* () {
-          links.r3Launcher = path.join(baseDir, "bin", "t3");
-          links.t3Launcher = path.join(home, ".t3", "bin", "t3");
+          links.r3Launcher = path.join(home, ".r3-code", "bin", "t3");
+          links.t3Launcher = path.join(baseDir, "bin", "t3");
           for (const launcher of [links.r3Launcher, links.t3Launcher]) {
             yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
             yield* fs.writeFileString(launcher, "#!/bin/sh\n");
@@ -170,8 +170,8 @@ it.layer(NodeServices.layer)("R3 CLI command on macOS and Linux", (it) => {
       assert.isFalse(yield* fs.exists(links.r3));
       assert.equal(yield* fs.readLink(links.t3), links.t3Launcher);
       assert.isTrue(yield* fs.exists(links.r3Launcher));
-      // Recovery screens can run R3's launcher by path.
-      assert.equal((yield* command.state).launcherPath, links.r3Launcher);
+      // Recovery screens run the launcher in T3 Code's home, which R3 now shares.
+      assert.equal((yield* command.state).launcherPath, links.t3Launcher);
     }),
   );
 
@@ -180,10 +180,10 @@ it.layer(NodeServices.layer)("R3 CLI command on macOS and Linux", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const paths = { link: "", other: "" };
-      yield* posixCommand("linux", (home, baseDir) =>
+      yield* posixCommand("linux", (home) =>
         Effect.gen(function* () {
-          yield* fs.makeDirectory(path.join(baseDir, "bin"), { recursive: true });
-          yield* fs.writeFileString(path.join(baseDir, "bin", "t3"), "#!/bin/sh\n");
+          yield* fs.makeDirectory(path.join(home, ".r3-code", "bin"), { recursive: true });
+          yield* fs.writeFileString(path.join(home, ".r3-code", "bin", "t3"), "#!/bin/sh\n");
           // ~/bin is a symlink to /opt/tools/bin, so ../.r3-code/bin/t3 from it is /opt/tools/...
           const tools = path.join(home, "opt", "tools");
           paths.other = path.join(tools, ".r3-code", "bin", "t3");

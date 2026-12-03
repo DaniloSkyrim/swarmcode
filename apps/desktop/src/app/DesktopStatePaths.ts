@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 
-import { isOfficialT3Home, normalizeAppFlavor } from "../r3/stateHome.ts";
+import { normalizeAppFlavor } from "@t3tools/shared/r3StateHome";
 
 const DESKTOP_APP_FLAVORS = ["standard", "r3"] as const;
 export type DesktopAppFlavor = (typeof DESKTOP_APP_FLAVORS)[number];
@@ -23,17 +23,9 @@ export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
-  readonly appFlavor?: DesktopAppFlavor;
 }): string {
-  const officialHome = input.joinPath(input.homeDirectory, ".t3");
-  // T3 Code exports its T3CODE_HOME to its terminals and agents, so R3 launched from one of them
-  // would inherit T3 Code's data directory. R3 never uses it.
-  const configured = Option.filter(
-    normalizeConfiguredBaseDir(input.t3Home),
-    (dir) => input.appFlavor !== "r3" || !isOfficialT3Home(dir, input.homeDirectory),
-  );
-  return Option.getOrElse(configured, () =>
-    input.appFlavor === "r3" ? input.joinPath(input.homeDirectory, ".r3-code") : officialHome,
+  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
+    input.joinPath(input.homeDirectory, ".t3"),
   );
 }
 

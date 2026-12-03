@@ -192,7 +192,7 @@ it("previews a bot's newest active threads and leaves settled and auto-settled o
   await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
 
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
-  // An unpinned main chat is the bot's newest thread here.
+  // The main chat leads its bot's group.
   expect(botRowTitles(screen.container)[0]).toContain("thread-bot-main");
   expect(botRowTitles(screen.container)[1]).toContain("bot-thread-9");
   expect(screen.getByText("bot-settled").query()).toBeNull();
@@ -242,10 +242,10 @@ it("groups the main chat and the work it delegated under the bot, and leaves for
 
   await vi.waitFor(() =>
     expect(botRowTitles(screen.container)).toEqual([
+      expect.stringContaining("thread-bot-main"),
       expect.stringContaining("subagent-of-subagent"),
       expect.stringContaining("delegated-from-linked"),
       expect.stringContaining("bot-chat-subagent"),
-      expect.stringContaining("thread-bot-main"),
     ]),
   );
   await expect.element(screen.getByText("user-thread", { exact: true })).toBeInTheDocument();
