@@ -81,4 +81,5 @@ export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./r3Update.ts";
+export * from "./r3MoveIn.ts";
 export * from "./r3ThreadMove.ts";
