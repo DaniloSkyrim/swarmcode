@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the decision reads the target database read-only.
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import type { R3MoveInRecord, R3MoveInSkip } from "@t3tools/contracts";
@@ -27,7 +28,7 @@ import { applyStepCount } from "../moveIn/apply.ts";
 import { moveInToTarget } from "../moveIn/pipeline.ts";
 import { readR3Source } from "../moveIn/source.ts";
 import { adoptR3Data, adoptStepCount, planAdopt } from "./adopt.ts";
-import { mergeIdentityFiles } from "./mergeFiles.ts";
+import { mergeIdentityFiles, tidyMergedKeybindings } from "./mergeFiles.ts";
 import { decideMoveIn, type MoveInTarget, readMoveInRecord, writeMoveInRecord } from "./record.ts";
 
 type MoveInConfig = ServerConfig.ServerConfig["Service"];
@@ -80,6 +81,87 @@ const countIn = (dbPath: string, sql: string): number | null => {
     return null;
   }
 };
+
+type MovedInCounts = Pick<
+  NonNullable<R3MoveInRecord["summary"]>,
+  "projects" | "threads" | "bots" | "routines"
+>;
+
+/**
+ * What every move-in from this source brought over and the home still has, read-only from the
+ * move-in ledger: a merge's own writes and those of `t3 r3-move-in` or an earlier attempt. A
+ * project that joined one T3 Code already had counts: R3's work is in it. Null when unreadable.
+ */
+const countMovedIn = (
+  stateDir: string,
+  dbPath: string,
+  sourceEnvironmentId: string,
+): MovedInCounts | null => {
+  try {
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "bots.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      db.prepare("ATTACH DATABASE ? AS state").run(dbPath);
+      const rows = db
+        .prepare(
+          `SELECT kind, COUNT(*) AS n FROM r3_move_in_items i
+           WHERE source_env_id = ? AND CASE kind
+             WHEN 'project' THEN EXISTS (SELECT 1 FROM state.projection_projects p
+               WHERE p.project_id = i.target_key AND p.deleted_at IS NULL)
+             WHEN 'thread' THEN EXISTS (SELECT 1 FROM state.orchestration_v2_projection_threads t
+               WHERE t.thread_id = i.target_key)
+             WHEN 'bot' THEN EXISTS (SELECT 1 FROM bots b WHERE b.id = i.target_key)
+             WHEN 'schedule' THEN EXISTS (SELECT 1 FROM state.scheduled_tasks s
+               WHERE s.task_id = i.target_key)
+             ELSE 0 END
+           GROUP BY kind`,
+        )
+        .all(sourceEnvironmentId);
+      const of = (kind: string) => Number(rows.find((row) => row.kind === kind)?.n ?? 0);
+      return {
+        projects: of("project"),
+        threads: of("thread"),
+        bots: of("bot"),
+        routines: of("schedule"),
+      };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Merges recorded before the summary read the ledger counted only their own writes, so one that
+ * followed `t3 r3-move-in` said nothing moved. Raises those counts; never lowers one.
+ */
+const recountMergeRecord = Effect.fn("R3AutoMoveIn.recountMergeRecord")(function* (
+  config: MoveInConfig,
+  record: R3MoveInRecord,
+) {
+  if (record.summary === null) return;
+  const counted = countMovedIn(config.stateDir, config.dbPath, record.sourceEnvironmentId);
+  if (counted === null) return;
+  const { summary } = record;
+  const next = {
+    ...summary,
+    projects: Math.max(summary.projects, counted.projects),
+    threads: Math.max(summary.threads, counted.threads),
+    bots: Math.max(summary.bots, counted.bots),
+    routines: Math.max(summary.routines, counted.routines),
+  };
+  if (
+    next.projects === summary.projects &&
+    next.threads === summary.threads &&
+    next.bots === summary.bots &&
+    next.routines === summary.routines
+  ) {
+    return;
+  }
+  yield* writeMoveInRecord(config.stateDir, { ...record, summary: next });
+});
 
 const CONTENT_QUERIES = [
   "SELECT count(*) AS n FROM projection_projects",
@@ -180,6 +262,10 @@ export const runAutoMoveIn = Effect.fn("R3AutoMoveIn.run")(function* (
   const record = Option.getOrNull(yield* readMoveInRecord(stateDir));
   const decision = decideMoveIn({ record, target: yield* readMoveInTarget(config) });
   if (decision.kind === "done") {
+    if (record?.mode === "merge") {
+      yield* recountMergeRecord(config, record);
+      yield* tidyMergedKeybindings(stateDir);
+    }
     return yield* Effect.logDebug("R3 move-in: already done", { stateDir });
   }
   const { mode } = decision;
@@ -352,10 +438,12 @@ const mergeR3Data = Effect.fn("R3AutoMoveIn.merge")(function* (input: {
     error: retry ? `${result.failed.length} items could not move in; trying again.` : null,
     skipped,
     summary: {
-      projects: result.written.project,
-      threads: result.written.thread,
-      bots: result.written.bot,
-      routines: result.written.schedule,
+      ...(countMovedIn(config.stateDir, config.dbPath, running.sourceEnvironmentId) ?? {
+        projects: result.written.project,
+        threads: result.written.thread,
+        bots: result.written.bot,
+        routines: result.written.schedule,
+      }),
       settings: files.settings,
       secrets: files.secrets,
       keybindings: files.keybindings,

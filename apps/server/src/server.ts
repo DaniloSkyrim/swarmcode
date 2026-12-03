@@ -71,6 +71,7 @@ import * as R3UpdaterRoutes from "./r3/UpdaterRoutes.ts";
 import { runAutoMoveIn } from "./r3/autoMoveIn/AutoMoveIn.ts";
 import { acquireR3ServerOwnership } from "./r3/autoMoveIn/ownership.ts";
 import { initializeR3UpdateDrain } from "./r3/UpdateDrain.ts";
+import { repairMovedInNotices } from "./r3/moveIn/noticeRepair.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -796,6 +797,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  // R3: notices earlier move-ins wrote as replies.
+  Layer.effectDiscard(repairMovedInNotices).pipe(Layer.provide(RuntimeLayer.layerEventSink)),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.

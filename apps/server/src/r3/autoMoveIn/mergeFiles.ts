@@ -1,5 +1,6 @@
 import type { R3MoveInSkip } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -72,7 +73,48 @@ interface Keybinding {
   readonly when?: unknown;
 }
 
-/** R3's bindings for a key and `when` T3 doesn't bind. */
+/** The `when` each current default had before upstream changed it. */
+const SUPERSEDED_DEFAULT_WHENS: ReadonlyArray<readonly [RegExp, ReadonlyArray<string | null>]> = [
+  [/^thread\.jump\.\d$/, [null, "isDesktop"]],
+  [/^modelPicker\.jump\.\d$/, ["modelPickerOpen"]],
+];
+
+const isCurrentDefault = (binding: Keybinding) =>
+  DEFAULT_KEYBINDINGS.some((rule) => sameBinding(rule, binding));
+
+const sameBinding = (a: Keybinding, b: Keybinding) =>
+  a.key === b.key && a.command === b.command && (a.when ?? null) === (b.when ?? null);
+
+/**
+ * Drops exact repeats, and an old form of a default the list also has in its current form: T3's
+ * startup keeps a file's old copy beside the new one. Nothing else is touched, so a binding the
+ * user wrote stays. The last copy of a repeat stays, as the last match wins.
+ */
+export function dropDuplicateKeybindings(
+  bindings: ReadonlyArray<Keybinding>,
+): ReadonlyArray<Keybinding> {
+  const superseded = (binding: Keybinding) =>
+    SUPERSEDED_DEFAULT_WHENS.some(
+      ([command, whens]) =>
+        typeof binding.command === "string" &&
+        command.test(binding.command) &&
+        whens.includes(typeof binding.when === "string" ? binding.when : null) &&
+        Object.keys(binding).every((field) => ["key", "command", "when"].includes(field)),
+    ) &&
+    bindings.some(
+      (other) =>
+        other.key === binding.key && other.command === binding.command && isCurrentDefault(other),
+    );
+  return bindings.filter(
+    (binding, index) =>
+      !superseded(binding) && !bindings.slice(index + 1).some((later) => sameJson(later, binding)),
+  );
+}
+
+/**
+ * R3's bindings for a key and `when` T3 doesn't bind. One for a key and command T3 already binds
+ * in another context is the same shortcut and stays out, unless it is the current default.
+ */
 export function mergeKeybindings(
   t3: ReadonlyArray<Keybinding>,
   r3: ReadonlyArray<Keybinding>,
@@ -84,6 +126,10 @@ export function mergeKeybindings(
   for (const binding of r3) {
     const existing = taken.get(slot(binding));
     if (existing === undefined) {
+      const bound = t3.some(
+        (other) => other.key === binding.key && other.command === binding.command,
+      );
+      if (bound && !isCurrentDefault(binding)) continue;
       merged.push(binding);
       taken.set(slot(binding), binding);
     } else if (!sameJson(existing, binding)) {
@@ -94,7 +140,12 @@ export function mergeKeybindings(
       });
     }
   }
-  return { merged, added: merged.length - t3.length, skipped };
+  const deduped = dropDuplicateKeybindings(merged);
+  return {
+    merged: deduped,
+    added: deduped.filter((binding) => !t3.some((own) => sameJson(own, binding))).length,
+    skipped,
+  };
 }
 
 /** Secrets tied to R3's own environment, which T3's identity replaces. */
@@ -130,6 +181,24 @@ const readJson = Effect.fn("R3AutoMoveIn.readJson")(function* (file: string) {
 
 const writeJson = (file: string, value: unknown) =>
   writeFileStringAtomically({ filePath: file, contents: `${JSON.stringify(value, null, 2)}\n` });
+
+/** Takes the repeats an earlier merge left out of `keybindings.json`. Idempotent. */
+export const tidyMergedKeybindings = Effect.fn("R3AutoMoveIn.tidyKeybindings")(
+  function* (targetDir: string) {
+    const file = (yield* Path.Path).join(targetDir, "keybindings.json");
+    const current = yield* readJson(file);
+    if (Option.isNone(current) || !Array.isArray(current.value)) return;
+    const tidied = dropDuplicateKeybindings(current.value);
+    if (tidied.length === current.value.length) return;
+    yield* writeJson(file, tidied);
+    yield* Effect.logInfo("R3 move-in: removed repeated keybindings", {
+      removed: current.value.length - tidied.length,
+    });
+  },
+  Effect.catch((cause) =>
+    Effect.logWarning("R3 move-in: could not tidy keybindings.json", { cause }),
+  ),
+);
 
 export interface MergeFilesResult {
   readonly settings: number;
@@ -179,7 +248,7 @@ export const mergeIdentityFiles = Effect.fn("R3AutoMoveIn.mergeFiles")(function*
     const t3List = Option.getOrElse(t3Keys, () => []);
     if (Array.isArray(t3List)) {
       const outcome = mergeKeybindings(t3List, r3Keys.value);
-      if (outcome.added > 0) {
+      if (!sameJson(outcome.merged, t3List)) {
         yield* writeJson(to("keybindings.json"), outcome.merged).pipe(
           Effect.mapError(moveInError("Could not write keybindings.json.")),
         );
