@@ -479,7 +479,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
       yield* Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const records = (id: string) =>
-          projections.getThreadRecords(ThreadId.make(id), ["messages", "subagents"]);
+          projections.getThreadRecords(ThreadId.make(id), ["messages", "subagents", "turnItems"]);
         const main = yield* records("thread-main");
         assert.strictEqual(main.thread.projectId, "t3-repo");
         assert.deepStrictEqual(main.thread.delegatedFrom, {
@@ -498,10 +498,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("r3-move-in", (it
         assert.isNull(main.thread.settledAt);
         assert.deepStrictEqual(
           main.messages.map((message) => message.text),
-          [
-            `See t3-thread://v2/${TARGET_ENV}/thread-child/ and t3-thread://v2/${STRANGER}/far/`,
-            MOVED_IN_NOTICE,
-          ],
+          [`See t3-thread://v2/${TARGET_ENV}/thread-child/ and t3-thread://v2/${STRANGER}/far/`],
+        );
+        // The notice is not a reply, so the moved history keeps its last answer.
+        const last = main.turnItems.at(-1);
+        assert.deepStrictEqual(
+          last?.type === "system_notice" ? [last.message, last.level, last.runId] : last?.type,
+          [MOVED_IN_NOTICE, "info", null],
         );
         assert.deepStrictEqual(
           main.subagents.map((subagent): ReadonlyArray<string | null> => [

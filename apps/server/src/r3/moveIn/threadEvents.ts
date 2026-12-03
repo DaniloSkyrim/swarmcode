@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Subagent,
   type ProjectId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 
@@ -13,7 +14,6 @@ import {
   exportThreadTransfer,
   type ImportedThread,
   importThreadTransfer,
-  movedNoticeEvents,
 } from "../ThreadTransfer.ts";
 import { type EnvMap, remapEnvIds } from "./envIds.ts";
 import type { SourceThreadRecords } from "./source.ts";
@@ -39,7 +39,45 @@ const LEFT_BEHIND = [
 ] as const;
 
 export const MOVED_IN_NOTICE =
-  "Moved in from **R3 Code**. Its earlier turns ran there; the next turn starts a fresh session here with this history.";
+  "Moved in from R3 Code. Its earlier turns ran there; the next turn starts a fresh session here with this history.";
+
+/**
+ * The notice is a `system_notice` row, not an assistant reply: a reply after the moved history
+ * becomes that history's answer, and the timeline folds the real last answer into its work.
+ */
+export function movedInNoticeEvent(input: {
+  readonly threadId: ThreadId;
+  readonly at: DateTime.Utc;
+  /** An existing row's position; EventSink keeps it. A new row goes after the history. */
+  readonly ordinal?: number;
+}): OrchestrationV2DomainEvent {
+  const { threadId, at } = input;
+  return {
+    id: EventId.make(`r3-move:${threadId}:r3-move-in:notice`),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: at,
+    payload: {
+      id: TurnItemId.make(`${threadId}:r3-move-in`),
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: input.ordinal ?? 0,
+      status: "completed",
+      title: null,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+      type: "system_notice",
+      level: "info",
+      message: MOVED_IN_NOTICE,
+    },
+  };
+}
 
 /**
  * An R3 thread as the target writes it: under its own id, its visible history as run-less rows
@@ -151,13 +189,7 @@ export function moveInThreadEvents(input: {
     { ...created!, payload: thread } as OrchestrationV2DomainEvent,
     ...history,
     ...subagents,
-    ...movedNoticeEvents({
-      threadId: ThreadId.make(threadId),
-      runId: null,
-      key: "r3-move-in",
-      text: MOVED_IN_NOTICE,
-      now: input.now,
-    }),
+    movedInNoticeEvent({ threadId: ThreadId.make(threadId), at: input.now }),
   ];
   return {
     thread: remapEnvIds(thread, input.envMap),
