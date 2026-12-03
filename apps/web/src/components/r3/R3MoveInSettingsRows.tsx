@@ -1,0 +1,125 @@
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
+import { useState } from "react";
+
+import { SettingsRow } from "~/components/settings/settingsLayout";
+import { Button } from "~/components/ui/button";
+import { Switch } from "~/components/ui/switch";
+import { m } from "~/i18n/messages";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
+import { useAtomCommand } from "~/state/use-atom-command";
+import {
+  r3MoveInReviewAtom,
+  r3MoveInViewAtom,
+  r3T3AutostartSet,
+  switchableT3Autostart,
+} from "~/r3/moveIn";
+
+import { refreshR3MoveIn } from "./R3MoveInNotice";
+
+/** Settings' way back: reopen the move-in notice, and let T3 Code open by itself again. */
+export function R3MoveInSettingsRows() {
+  const environmentIds = useConnectedEnvironmentIds();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const identities = useEnvironmentIdentities();
+  return environmentIds.map((environmentId) => (
+    <R3MoveInSettingsRow
+      key={environmentId}
+      environmentId={environmentId}
+      machine={
+        environmentId === primaryEnvironmentId
+          ? null
+          : (identities.find((identity) => identity.environmentId === environmentId)?.label ?? null)
+      }
+    />
+  ));
+}
+
+function R3MoveInSettingsRow({
+  environmentId,
+  machine,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly machine: string | null;
+}) {
+  const gt = useGT();
+  const result = useAtomValue(r3MoveInViewAtom({ environmentId, input: {} }));
+  const canSwitch = useAtomValue(r3T3AutostartSet.permissionAtom(environmentId));
+  const setAutostart = useAtomCommand(r3T3AutostartSet, { reportFailure: false });
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (result._tag !== "Success" || result.value === null) return null;
+  const view = result.value;
+  const switchable = switchableT3Autostart(view);
+
+  const toggle = async (enabled: boolean) => {
+    setPending(true);
+    setError(null);
+    const outcome = await setAutostart({ environmentId, input: { enabled } });
+    setPending(false);
+    if (outcome._tag === "Failure") {
+      setError(
+        thrownErrorMessage(squashAtomCommandFailure(outcome), m) ??
+          gt("T3 Code's startup could not be changed."),
+      );
+    }
+    refreshR3MoveIn(environmentId);
+  };
+
+  return (
+    <>
+      <SettingsRow
+        title={
+          machine === null
+            ? gt("Moved in from R3 Code")
+            : gt("Moved in from R3 Code on {machine}", { machine })
+        }
+        description={
+          view.record.status === "done"
+            ? gt("R3 Code's old data now lives in T3 Code's data folder.")
+            : view.record.status === "failed"
+              ? gt("The last move-in stopped early. R3 Code tries again when it next starts.")
+              : gt("R3 Code is moving its old data in.")
+        }
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => appAtomRegistry.set(r3MoveInReviewAtom, environmentId)}
+          >
+            <T>Details</T>
+          </Button>
+        }
+      />
+      {switchable.length > 0 ? (
+        <SettingsRow
+          title={gt("T3 Code opens by itself")}
+          description={
+            error ??
+            (view.t3Autostart.stoppedByR3
+              ? gt(
+                  "Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.",
+                )
+              : gt("T3 Code starts at login and can take the shared data from R3 Code."))
+          }
+          control={
+            <Switch
+              checked={!view.t3Autostart.stoppedByR3}
+              disabled={!canSwitch || pending}
+              onCheckedChange={(checked) => void toggle(checked)}
+              aria-label={gt("T3 Code opens by itself")}
+            />
+          }
+        />
+      ) : null}
+    </>
+  );
+}

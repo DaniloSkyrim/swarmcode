@@ -283,17 +283,20 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
+      // R3 relaunches into its startup check, which waits for T3 Code to quit.
       onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.flatMap((owner) =>
-            electronDialog.showErrorBox(
-              m(msg("This T3 home is unavailable")),
-              DesktopHomeOwner.homeOwnedMessage(owner),
+        environment.appFlavor === "r3"
+          ? electronApp.relaunch({}).pipe(Effect.andThen(electronApp.quit))
+          : DesktopHomeOwner.readLiveHomeOwner().pipe(
+              Effect.flatMap((owner) =>
+                electronDialog.showErrorBox(
+                  m(msg("This T3 home is unavailable")),
+                  DesktopHomeOwner.homeOwnedMessage(owner),
+                ),
+              ),
+              Effect.provideContext(homeOwnerContext),
+              Effect.andThen(electronApp.quit),
             ),
-          ),
-          Effect.provideContext(homeOwnerContext),
-          Effect.andThen(electronApp.quit),
-        ),
     });
 
     const instancesRef = yield* SynchronizedRef.make<

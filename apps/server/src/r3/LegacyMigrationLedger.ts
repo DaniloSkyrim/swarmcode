@@ -1,3 +1,4 @@
+import { R3_NEWER_DATA_MESSAGE } from "@t3tools/shared/r3StateHome";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -12,7 +13,7 @@ type LedgerRow = { readonly id: number; readonly name: string };
 type Manifest = ReadonlyArray<readonly [id: number, name: string]>;
 
 const newerDatabaseMessage = (migrations: ReadonlyArray<string>) =>
-  `This data was written by a newer T3 Code or R3 Code (migrations: ${migrations.join(", ")}). Update R3 Code first. R3 Code did not start, and the database was not changed.`;
+  `${R3_NEWER_DATA_MESSAGE} (migrations: ${migrations.join(", ")}). Update R3 Code first. R3 Code did not start, and the database was not changed.`;
 
 /** Ledger rows written by early R3 builds that no longer belong to this build's manifest. */
 export function legacyR3MigrationRows(

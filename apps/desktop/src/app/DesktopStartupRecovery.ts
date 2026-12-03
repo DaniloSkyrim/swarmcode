@@ -14,6 +14,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
+import * as R3MoveInScreens from "../r3/moveInScreens.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import type { BackendStartupFailure } from "../backend/DesktopBackendManager.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -209,6 +210,8 @@ export const listen: Effect.Effect<
   const renderedHtmlRef = yield* Ref.make("");
   const checkedRef = yield* Ref.make(false);
   let backendHasStarted = false;
+  const r3NewerData =
+    environment.appFlavor === "r3" ? yield* R3MoveInScreens.makeNewerDataScreen : null;
   const { latest, changes: updateChanges } = yield* updates.subscribe;
   const updateStateRef = yield* Ref.make(latest);
 
@@ -380,6 +383,9 @@ export const listen: Effect.Effect<
           return;
         }
         if (startup._tag !== "Failing") return;
+        if (r3NewerData !== null && R3MoveInScreens.isNewerDataRefusal(startup)) {
+          return yield* r3NewerData.show;
+        }
         if (Option.isSome(yield* Ref.get(failureRef))) return;
         const { _tag, ...failure } = startup;
         yield* Ref.set(failureRef, Option.some(failure));

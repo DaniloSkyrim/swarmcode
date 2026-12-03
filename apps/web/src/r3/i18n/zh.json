@@ -285,5 +285,73 @@
   "5cba2c5bf39f6de2": "所有会话",
   "8e8af01c9c87147b": "只读连接：无法在此更改此线程。",
   "f3beb1ba5537b1bf": "已置顶。{reason}",
-  "5384c94ed9a5b306": "此机器人的聊天委派的线程会显示在这里。请在它的聊天中让机器人开始一个。"
+  "5384c94ed9a5b306": "此机器人的聊天委派的线程会显示在这里。请在它的聊天中让机器人开始一个。",
+  "d3624e405c94ac3b": "The notice could not be saved. Try again.",
+  "62d9eed692fa7706": "{count, plural, =1 {1 project} other {{count} projects}}",
+  "c3046d519a81df7d": "{count, plural, =1 {1 thread} other {{count} threads}}",
+  "b5f994d9c495182b": "{count, plural, =1 {1 bot} other {{count} bots}}",
+  "1bda12b69f45cb1b": "{count, plural, =1 {1 routine} other {{count} routines}}",
+  "381a70786b689910": "{count, plural, =1 {1 setting} other {{count} settings}}",
+  "9ec18d7031ac5836": "{count, plural, =1 {1 secret} other {{count} secrets}}",
+  "634df5d588c669b7": "{count, plural, =1 {1 keybinding} other {{count} keybindings}}",
+  "5d16c7dc6a295d89": "{count, plural, =1 {1 theme} other {{count} themes}}",
+  "885aa678e9a6eaec": "{count, plural, =1 {Kept T3 Code's version of 1 item} other {Kept T3 Code's version of {count} items}}",
+  "52d12132b86929d9": "R3 Code now uses T3 Code's data",
+  "f36f5292b0517ef8": [
+    "R3 Code on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " now uses T3 Code's data"
+  ],
+  "31c2ec4637691020": "Everything from your R3 Code folder moved over, including its pairings and T3 Connect identity, so your phone and other devices keep working.",
+  "333fad774ed41606": "T3 Code was already on this computer, so it kept its identity and your R3 Code work was added next to its own.",
+  "0815e0681eb430f1": "What moved",
+  "5f2764a9b7b57698": "What changed",
+  "980abfa7173d3423": "R3 Code and T3 Code now share one data folder, so only one of them can run at a time.",
+  "94952656bb855b29": "If T3 Code updates that data to a newer version, R3 Code waits for its own update before opening it.",
+  "bc7fd56ffef9c868": "Your phone may still list this computer twice. Remove the entry marked “· R3” and keep the T3 Code one.",
+  "9e300c347a246eca": "What stayed where it was",
+  "e23f66169dac6049": "Provider sign-ins, such as Codex and Claude, are not part of this move.",
+  "36d7dd57920daff3": [
+    "Worktrees stay in ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code/worktrees"
+    },
+    ", and threads still use them."
+  ],
+  "45b615d57bb80265": [
+    "Your old ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.r3-code"
+    },
+    " folder was not changed. To go back, install the previous R3 Code, which still runs from it."
+  ],
+  "1dd16971af6694d0": "Stop T3 Code opening by itself",
+  "d701dde9d5cc42f3": "Turns off T3 Code's startup entries and stops its background service, so it doesn't take the data from R3 Code. T3 Code stays installed, and you can turn this back on in Settings.",
+  "04391337cd4630a4": [
+    "T3 Code is also set to open at login in your system settings (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). R3 Code can't change that for you; remove it there if you don't want T3 Code to start."
+  ],
+  "a28dff6e4d10f8e1": "Got it",
+  "bc7aa028a801b329": "T3 Code's startup could not be changed.",
+  "29c63ce3d5d19732": "Moved in from R3 Code",
+  "579ff811bba48833": "Moved in from R3 Code on {machine}",
+  "d9ee67bd917782fa": "R3 Code's old data now lives in T3 Code's data folder.",
+  "5fb5785c0c30a28e": "The last move-in stopped early. R3 Code tries again when it next starts.",
+  "7a10b69548384efc": "R3 Code is moving its old data in.",
+  "0333c72de950ef84": "T3 Code opens by itself",
+  "1c64cc85154366dc": "Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.",
+  "7db71802b25fdc24": "T3 Code starts at login and can take the shared data from R3 Code."
 }

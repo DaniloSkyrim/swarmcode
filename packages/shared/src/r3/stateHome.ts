@@ -9,6 +9,9 @@ import * as NodePath from "node:path";
  */
 export const R3_HOME_NAME = ".r3-code";
 
+/** How the server's refusal to open data a newer build wrote begins; the desktop matches on it. */
+export const R3_NEWER_DATA_MESSAGE = "This data was written by a newer T3 Code or R3 Code";
+
 export function normalizeAppFlavor(value: string | null | undefined): "standard" | "r3" {
   const normalized = value?.trim().toLowerCase();
   return normalized === "r3" || normalized === "bots" ? "r3" : "standard";
