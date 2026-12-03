@@ -192,17 +192,17 @@ it("previews a bot's newest active threads and leaves settled and auto-settled o
   await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
 
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
-  // The main chat leads its bot's group.
-  expect(botRowTitles(screen.container)[0]).toContain("thread-bot-main");
-  expect(botRowTitles(screen.container)[1]).toContain("bot-thread-9");
+  // The bot's own row stands for its main chat; its delegated work follows, newest first.
+  expect(botRowTitles(screen.container)[0]).toContain("bot-thread-9");
+  expect(screen.getByText("thread-bot-main").query()).toBeNull();
   expect(screen.getByText("bot-settled").query()).toBeNull();
   expect(screen.getByText("bot-auto-settled").query()).toBeNull();
   await expect.element(screen.getByText("user-thread")).toBeInTheDocument();
   const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
   expect(shelf?.textContent).toBe("Settled2");
 
-  await userEvent.click(screen.getByRole("button", { name: "Show 5 more", exact: true }));
-  await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(11));
+  await userEvent.click(screen.getByRole("button", { name: "Show 4 more", exact: true }));
+  await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(10));
   await userEvent.click(screen.getByRole("button", { name: "Show less", exact: true }));
   await vi.waitFor(() => expect(botRowTitles(screen.container)).toHaveLength(6));
 
@@ -228,7 +228,7 @@ it("gives bot rows the list's own thread menu, with Settle and Un-settle", async
   expect(ids(contextMenu.mock.lastCall)).toContain("unsettle");
 });
 
-it("groups the main chat and the work it delegated under the bot, and leaves forks to the user", async () => {
+it("groups the work a bot's main chat delegated under the bot, and leaves forks to the user", async () => {
   await using screen = await renderSidebar([
     shell("thread-bot-main", 21),
     shell("fork-of-bot-chat", 30, { lineage: forkOf("thread-bot-main") }),
@@ -242,7 +242,6 @@ it("groups the main chat and the work it delegated under the bot, and leaves for
 
   await vi.waitFor(() =>
     expect(botRowTitles(screen.container)).toEqual([
-      expect.stringContaining("thread-bot-main"),
       expect.stringContaining("subagent-of-subagent"),
       expect.stringContaining("delegated-from-linked"),
       expect.stringContaining("bot-chat-subagent"),
@@ -294,16 +293,21 @@ it("never draws the bot count under the header's actions, even with a mouse-focu
 
 const pinnedAt = "2026-04-25T08:00:00.000Z";
 
-/** Thread ids of the rows above the Pinned section's closing divider, in list order. */
+/** Thread ids of the rows in the Pinned section, between its header and divider, in list order. */
 function pinnedRowIds(container: HTMLElement): string[] {
+  const header = container.querySelector('[data-testid="sidebar-pinned-header"]');
   const divider = container.querySelector('[data-testid="sidebar-pinned-divider"]');
-  if (divider === null) return [];
+  if (header === null || divider === null) return [];
   return Array.from(container.querySelectorAll<HTMLElement>("li[data-thread-item]"))
-    .filter((row) => row.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .filter(
+      (row) =>
+        row.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_PRECEDING &&
+        row.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
+    )
     .map((row) => row.dataset.threadItem!.split(":").at(-1)!);
 }
 
-it("draws a pinned bot main chat under its bot in bot mode and in Pinned in the regular list", async () => {
+it("lists a bot's main chat only as the bot's own row, in bot mode and in the regular list", async () => {
   await using screen = await renderSidebar([
     shell("thread-bot-main", 21, { pinnedAt }),
     shell("pinned-user-thread", 23, { pinnedAt }),
@@ -313,16 +317,35 @@ it("draws a pinned bot main chat under its bot in bot mode and in Pinned in the 
   await expect.element(botMode).toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByText("Repo Engineer")).toBeInTheDocument();
   await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["pinned-user-thread"]));
-  expect(botRowTitles(screen.container)).toEqual([expect.stringContaining("thread-bot-main")]);
+  expect(botRowTitles(screen.container)).toEqual([]);
+  expect(screen.getByText("thread-bot-main").query()).toBeNull();
 
   await userEvent.click(botMode);
   await expect.element(botMode).toHaveAttribute("aria-pressed", "false");
-  await vi.waitFor(() =>
-    expect(pinnedRowIds(screen.container).toSorted()).toEqual([
-      "pinned-user-thread",
-      "thread-bot-main",
-    ]),
-  );
+  await expect.element(screen.getByTestId("sidebar-bot-avatar")).toBeInTheDocument();
+  await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["pinned-user-thread"]));
+  expect(screen.getByText("thread-bot-main").query()).toBeNull();
+});
+
+it("draws the bot groups right under the Bots header, above Pinned", async () => {
+  await using screen = await renderSidebar([
+    shell("thread-bot-main", 21, { pinnedAt }),
+    shell("bot-work", 24, { lineage: subagentOf("thread-bot-main") }),
+    shell("pinned-user-thread", 23, { pinnedAt }),
+    shell("user-thread", 22),
+  ]);
+  await vi.waitFor(() => expect(pinnedRowIds(screen.container)).toEqual(["pinned-user-thread"]));
+  const pinnedHeader = screen.container.querySelector('[data-testid="sidebar-pinned-header"]')!;
+  const above = (element: Element | null) =>
+    element !== null &&
+    (element.compareDocumentPosition(pinnedHeader) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const bots = screen.getByTestId("sidebar-bots-toggle").element();
+  const botGroup = screen.getByTestId("sidebar-bot-mode-bot-group").element();
+  expect(bots.compareDocumentPosition(botGroup) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  expect(above(botGroup)).toBe(true);
+  expect(above(screen.getByText("bot-work").element())).toBe(true);
+  expect(above(screen.getByTestId("sidebar-bot-mode-other-group").element())).toBe(true);
+  expect(above(screen.getByText("user-thread", { exact: true }).element())).toBe(true);
 });
 
 /** Drags one row down past another's middle with the pointer events the sidebar's sensor reads. */

@@ -172,6 +172,7 @@ function connectedApp(
 function panelMarkup(
   activeTab?: Parameters<typeof BotWorkspaceRightPanel>[0]["activeTab"],
   recording: BotShowMeRecordingState = { status: "idle" },
+  schedules: readonly ScheduledTask[] = [schedule],
 ) {
   return renderToStaticMarkup(
     <BotWorkspaceRightPanel
@@ -189,7 +190,7 @@ function panelMarkup(
       playbooks={[playbook]}
       projects={[{ id: projectId, title: "t3code" }]}
       recording={recording}
-      schedules={[schedule]}
+      schedules={schedules}
     />,
   );
 }
@@ -340,6 +341,15 @@ describe("BotWorkspaceRightPanel", () => {
     // The trigger select shows its label, and a routine has no project of its own to pick.
     expect(html).toContain(">Interval<");
     expect(html).not.toContain("Schedule project");
+    expect(html).not.toContain("Paused");
+  });
+
+  it("marks a paused schedule as Settings' Scheduled tasks does", () => {
+    const html = panelMarkup("schedules", undefined, [
+      { ...schedule, enabled: false, nextRunAt: at },
+    ]);
+    expect(html).toContain("<span>Paused</span>");
+    expect(html).not.toContain("Next: ");
   });
 
   it("keeps the runtime mode control out of Apps", () => {

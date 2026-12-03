@@ -353,5 +353,39 @@
       "v": "v"
     },
     "). R3 Code kann das dort weder prüfen noch ändern; entferne es, wenn T3 Code nicht starten soll."
-  ]
+  ],
+  "65ccf0366cd8a2c1": "Aus. Die Autostart-Einträge von T3 Code sind abgeschaltet. Wenn du das einschaltest, startet T3 Code wieder bei der Anmeldung.",
+  "6e0c3934dc5cf2a4": "Ein Klick auf einen Pull-Request-Link öffnet ihn in {app}. Schalte das aus, um Pull-Request-Links wie andere Links bei deinem Git-Host zu öffnen.",
+  "eaa4016be40ef1d7": "Pull Requests in {app} öffnen auf Standard zurücksetzen",
+  "92e1ce7b75e6f52a": "Pull Requests in {app} öffnen",
+  "aea6614a5a6684ee": [
+    "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    "-",
+    "Pool leihen, hinzugefügt unter",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Geräte"
+    },
+    ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " installiert Simlock nie."
+  ],
+  "4671c5a67d4c1807": "Agenten auf diesem Computer ausführen. Ausschalten, um {app} nur mit Remote-Umgebungen zu nutzen.",
+  "92f92454d85822f9": "{app} startet neu, ohne einen Server auf diesem Computer auszuführen. Hier laufende Agenten und Terminals werden beendet, und andere Geräte können sich nicht mehr mit diesem Computer verbinden. Deine Projekte, dein Verlauf und deine Remote-Umgebungen sind nicht betroffen.",
+  "4eacf5af6fc72d55": "{app} startet neu und führt wieder einen Server auf diesem Computer aus.",
+  "30649869d14801f0": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange {app} geöffnet ist.",
+  "1f7e5879f2e6393b": "Wie wir mit deinen Daten umgehen, einschließlich der pseudonymen Produktnutzungsdaten, die {app} erfasst.",
+  "ae30fc620e9451db": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die {app} verwendet."
 }

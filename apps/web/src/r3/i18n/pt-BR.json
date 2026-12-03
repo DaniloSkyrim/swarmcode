@@ -353,5 +353,40 @@
       "v": "v"
     },
     "). O R3 Code não consegue verificar nem mudar isso lá; remova se não quiser que o T3 Code inicie."
-  ]
+  ],
+  "65ccf0366cd8a2c1": "Desligado. As entradas de inicialização do T3 Code estão desligadas. Ligar isso faz o T3 Code voltar a abrir ao fazer login.",
+  "6e0c3934dc5cf2a4": "Clicar em um link de pull request o abre no {app}. Desative para abrir links de pull request como qualquer outro link, no seu host git.",
+  "eaa4016be40ef1d7": "Redefinir \"Abrir pull requests no {app}\" para o padrão",
+  "92e1ce7b75e6f52a": "Abrir pull requests no {app}",
+  "aea6614a5a6684ee": [
+    "Permite que o painel Dispositivo reserve simuladores e emuladores do seu próprio pool",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    ",",
+    " ",
+    "adicionado em",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Dispositivos"
+    },
+    ". Recurso alfa que pode mudar ou quebrar. O ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " nunca instala o Simlock."
+  ],
+  "4671c5a67d4c1807": "Executa agentes neste computador. Desative para usar o {app} só com ambientes remotos.",
+  "92f92454d85822f9": "O {app} vai reiniciar sem executar um servidor neste computador. Agentes e terminais em execução aqui vão parar, e outros dispositivos não poderão mais se conectar a este computador. Seus projetos, histórico e ambientes remotos não são afetados.",
+  "4eacf5af6fc72d55": "O {app} vai reiniciar e voltar a executar um servidor neste computador.",
+  "30649869d14801f0": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o {app} está aberto.",
+  "1f7e5879f2e6393b": "Como tratamos seus dados, incluindo os dados de uso do produto pseudonimizados que o {app} coleta.",
+  "ae30fc620e9451db": "Avisos de dependências, recursos e ferramentas opcionais usados pelo {app}."
 }

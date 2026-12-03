@@ -10,7 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../../config.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import { readMoveInRecord, writeMoveInRecord } from "./record.ts";
-import { readT3Autostart, restoreT3Autostart, stopT3Autostart } from "./T3Autostart.ts";
+import { readT3Autostart, startT3Autostart, stopT3Autostart } from "./T3Autostart.ts";
 
 const isR3MoveInError = Schema.is(R3MoveInError);
 
@@ -92,8 +92,11 @@ export const make = Effect.gen(function* () {
       if (!input.enabled) {
         record = yield* stopAndRecord(record);
       } else {
-        const { stillOff } = yield* restoreT3Autostart(record.t3AutostartDisabled);
-        record = { ...record, t3AutostartDisabled: stillOff };
+        const { stillOff } = yield* startT3Autostart();
+        record = {
+          ...record,
+          t3AutostartDisabled: record.t3AutostartDisabled.filter((id) => stillOff.includes(id)),
+        };
         yield* writeMoveInRecord(stateDir, record);
         if (stillOff.length > 0) {
           return yield* new R3MoveInError({
