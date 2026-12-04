@@ -39,6 +39,25 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
           case "models":
             return { result: yield* swarm.models(threadId, { all: input.all }) };
           case "add": {
+            const planTasks =
+              input.planTasks === undefined
+                ? undefined
+                : Object.fromEntries(input.planTasks.map((entry) => [entry.worker, entry.summary]));
+            const meta = {
+              title: input.title,
+              kind: input.kind,
+              goal: input.goal,
+              planTasks,
+              threads: input.threads,
+              mode: input.mode,
+              integrityMode: input.integrityMode,
+              projectDir: input.projectDir,
+              artifacts: input.artifacts,
+              milestones: input.milestones,
+              rounds: input.rounds,
+              finalAudit: input.finalAudit,
+              wakePolicy: input.wakePolicy,
+            };
             if (input.workers !== undefined) {
               if (
                 input.name !== undefined ||
@@ -58,7 +77,7 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                   "Pass either `workers` (with each worker's own options inside `workers[]`) or top-level single/numbered add fields, not both.",
                 );
               }
-              return { result: yield* swarm.add(threadId, { workers: input.workers }) };
+              return { result: yield* swarm.add(threadId, { workers: input.workers, ...meta }) };
             }
             const tasks = input.workerTasks;
             return {
@@ -75,15 +94,23 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                 owns: input.owns,
                 readOnly: input.readOnly,
                 manager: input.manager,
+                ...meta,
               }),
             };
           }
-          case "kill":
+          case "kill": {
+            const targets =
+              input.names !== undefined && input.names.length > 0
+                ? input.name !== undefined
+                  ? [input.name, ...input.names]
+                  : input.names
+                : yield* required(input.name, "name");
             return {
-              result: yield* swarm.kill(threadId, yield* required(input.name, "name"), {
+              result: yield* swarm.kill(threadId, targets, {
                 force: input.force,
               }),
             };
+          }
           case "model":
             return {
               result: yield* swarm.setModel(threadId, {

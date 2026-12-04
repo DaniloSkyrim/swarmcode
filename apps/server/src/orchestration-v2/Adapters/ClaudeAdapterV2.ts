@@ -2805,7 +2805,7 @@ export function makeClaudeQueryOptions(input: {
                 ? `\n\n${T3_CODE_SWARM_MEMBER_ORCHESTRATION_INSTRUCTIONS}\n`
                 : T3_CODE_ORCHESTRATION_INSTRUCTIONS) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+              (input.isSwarmMember === true ? "" : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),

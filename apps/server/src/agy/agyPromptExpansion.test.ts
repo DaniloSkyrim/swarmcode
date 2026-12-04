@@ -109,3 +109,11 @@ it("active swarm coordinators receive a short reminder on plain messages, not on
   assert.include(teamworkReminded ?? "", "/teamwork");
   assert.include(teamworkReminded ?? "", "Sentinel");
 });
+
+it("includes tool_search + tool_call fallback instructions in /swarm, /boost, and /teamwork preambles", () => {
+  for (const prompt of ["/swarm fix bug", "/boost fix bug", "/teamwork build feature"]) {
+    const expanded = expandAgyCommandText(prompt, cursor) ?? "";
+    assert.include(expanded, "tool_search");
+    assert.include(expanded, "tool_call");
+  }
+});

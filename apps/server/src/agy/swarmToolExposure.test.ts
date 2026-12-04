@@ -1,11 +1,14 @@
-// Fork: swarm tools stay eagerly listed in `deferred-proxy` mode (Antigravity) alongside upstream's direct set.
+// Fork: swarm tools are auto-listed for active/pending swarm threads in both `deferred` and
+// `deferred-proxy` modes, while staying hidden from ordinary non-swarm chats.
+import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import * as McpToolExposure from "../mcp/McpToolExposure.ts";
+import * as AgySwarm from "./swarm/AgySwarm.ts";
 
 describe("swarm tool exposure", () => {
-  it("lists swarm tools directly in deferred-proxy mode without adding them to deferred mode", () => {
+  it("hides swarm tools on non-swarm sessions and auto-lists them for swarm threads in both deferred modes", () => {
     const exposure = McpToolExposure.make(
       () => [],
       () => Effect.void,
@@ -13,8 +16,23 @@ describe("swarm tool exposure", () => {
 
     const swarmTools = ["t3_swarm", "post_message", "read_board", "swarm_wait"] as const;
     for (const tool of swarmTools) {
-      expect(exposure.isListed("session-1", tool, "deferred-proxy"), tool).toBe(true);
+      // Non-swarm threads do not pay the swarm tool schema tax in either deferred mode.
+      expect(exposure.isListed("session-1", tool, "deferred-proxy"), tool).toBe(false);
       expect(exposure.isListed("session-1", tool, "deferred"), tool).toBe(false);
+      expect(
+        exposure.isListed("session-1", tool, "deferred-proxy", { includeSwarmTools: false }),
+        tool,
+      ).toBe(false);
+
+      // Active/pending swarm threads get all 4 swarm tools eagerly in BOTH deferred modes.
+      expect(
+        exposure.isListed("session-1", tool, "deferred-proxy", { includeSwarmTools: true }),
+        tool,
+      ).toBe(true);
+      expect(
+        exposure.isListed("session-1", tool, "deferred", { includeSwarmTools: true }),
+        tool,
+      ).toBe(true);
     }
 
     expect(exposure.isListed("session-1", McpToolExposure.TOOL_CALL, "deferred-proxy")).toBe(true);
@@ -22,5 +40,105 @@ describe("swarm tool exposure", () => {
       true,
     );
     expect(exposure.isListed("session-1", "preview_open", "deferred-proxy")).toBe(false);
+    expect(
+      exposure.isListed("session-1", "preview_open", "deferred", { includeSwarmTools: true }),
+    ).toBe(false);
   });
+
+  it("detects pending /swarm threads via isSwarmThreadOrPending with zero I/O", () => {
+    const stateDir = "test-state-dir-exposure";
+    const threadId = ThreadId.make("thread:pending-swarm");
+    const otherThreadId = ThreadId.make("thread:normal-chat");
+
+    expect(AgySwarm.isSwarmThreadOrPending(stateDir, threadId)).toBe(false);
+    expect(AgySwarm.isSwarmThreadOrPending(stateDir, otherThreadId)).toBe(false);
+
+    AgySwarm.rememberPendingSwarmKind(stateDir, threadId, "swarm");
+    expect(AgySwarm.isSwarmThreadOrPending(stateDir, threadId)).toBe(true);
+    expect(AgySwarm.isSwarmThreadOrPending(stateDir, otherThreadId)).toBe(false);
+  });
+
+  it.effect(
+    "emits list_changed once for tracked deferred threads starting /swarm mid-chat, and never for brand-new Turn 1 /swarm or deferred-proxy",
+    () =>
+      Effect.gen(function* () {
+        let announcements = 0;
+        const exposure = McpToolExposure.make(
+          () => [
+            {
+              name: "t3_swarm",
+              description: "Manage a T3 Code swarm on a shared board.",
+              inputSchema: { type: "object", properties: { action: { type: "string" } } },
+            },
+            {
+              name: "post_message",
+              description: "Post on your swarm's board.",
+              inputSchema: { type: "object", properties: { text: { type: "string" } } },
+            },
+            {
+              name: "read_board",
+              description: "Read your swarm's board.",
+              inputSchema: { type: "object", properties: { since: { type: "number" } } },
+            },
+            {
+              name: "swarm_wait",
+              description: "Wait for board posts.",
+              inputSchema: { type: "object", properties: { timeout: { type: "number" } } },
+            },
+          ],
+          () =>
+            Effect.sync(() => {
+              announcements += 1;
+            }),
+        );
+
+        const stateDir = "test-state-dir-midchat-list-changed";
+        const midChatThreadId = ThreadId.make("thread:midchat-deferred");
+        const turn1ThreadId = ThreadId.make("thread:turn1-swarm");
+        const notifiedThreads: Array<ThreadId> = [];
+        const unsubscribe = AgySwarm.onPendingSwarmKind(stateDir, (tid) => {
+          notifiedThreads.push(tid);
+        });
+        try {
+          // Turn 1 brand-new /swarm: rememberPendingSwarmKind fires BEFORE tools/list, so thread is not tracked.
+          AgySwarm.rememberPendingSwarmKind(stateDir, turn1ThreadId, "swarm");
+          yield* exposure.notifySwarmAvailable(turn1ThreadId);
+          expect(announcements).toBe(0);
+          expect(
+            exposure.isListed("session-turn1", "t3_swarm", "deferred", {
+              includeSwarmTools: AgySwarm.isSwarmThreadOrPending(stateDir, turn1ThreadId),
+            }),
+          ).toBe(true);
+
+          // Turn 2 mid-chat /swarm on an already-open deferred session: tracked on Turn 1, then notified once.
+          exposure.trackDeferredThread(midChatThreadId);
+          AgySwarm.rememberPendingSwarmKind(stateDir, midChatThreadId, "swarm");
+          expect(notifiedThreads).toEqual([turn1ThreadId, midChatThreadId]);
+          yield* exposure.notifySwarmAvailable(midChatThreadId);
+          expect(announcements).toBe(1);
+          // Second notification for the same thread is a no-op once consumed.
+          yield* exposure.notifySwarmAvailable(midChatThreadId);
+          expect(announcements).toBe(1);
+
+          // Turn 2 mid-chat /swarm on deferred-proxy: tool_search returns all 4 swarm tools with schemas.
+          const proxyResults = yield* exposure.search(
+            "session-proxy",
+            "t3_swarm post_message read_board swarm_wait",
+            { mode: "deferred-proxy" },
+          );
+          expect(proxyResults.map((tool) => tool.name).toSorted()).toEqual([
+            "post_message",
+            "read_board",
+            "swarm_wait",
+            "t3_swarm",
+          ]);
+          for (const tool of proxyResults) {
+            expect(tool.inputSchema).toBeDefined();
+          }
+          expect(announcements).toBe(1);
+        } finally {
+          unsubscribe();
+        }
+      }),
+  );
 });

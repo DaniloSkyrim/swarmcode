@@ -12,8 +12,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { type KeyboardEvent, type ReactNode, memo, useEffect, useId, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -27,19 +28,27 @@ import {
   useMemberStateLabel,
 } from "./SwarmAvatar";
 import {
-  memberBee,
+  beeFromMap,
+  buildMemberBeeMap,
   memberSnippet,
   postCue,
   postsSpanMs,
   QUEEN_BEE,
+  type BeeColors,
+  type BeeCue,
   type GraphNode,
+  type SwarmEdge,
 } from "./swarmBoard.logic";
 import {
+  areSwarmGraphTopologyEqual,
   buildGraphDetails,
   computeAdaptiveGraphLayout,
   GRAPH_NODE_HEIGHT,
   graphNodeLabel,
   parsePostSignal,
+  type AdaptiveGraphLayout,
+  type DelegationEdge,
+  type GraphDetails,
   type GraphEdgeDetail,
   type MemberGraphStats,
   type PostSignalTag,
@@ -109,7 +118,7 @@ function GraphSwitch(props: {
 }
 
 function ReplayCaptionBar(props: {
-  swarm: AgySwarmSnapshot;
+  beeByName: ReadonlyMap<string, BeeColors>;
   post: AgySwarmPost | undefined;
   shown: number;
   total: number;
@@ -135,7 +144,7 @@ function ReplayCaptionBar(props: {
   const parsed = parsePostSignal(props.post);
   const signalMeta = parsed.tag ? SIGNAL_BADGE[parsed.tag] : null;
   const excerpt = parsed.body.replace(/\s+/gu, " ").trim();
-  const bee = memberBee(props.swarm.members, props.post.from);
+  const bee = beeFromMap(props.beeByName, props.post.from);
 
   return (
     <div
@@ -203,7 +212,7 @@ function ReplayCaptionBar(props: {
 }
 
 function NodeInspectorCard(props: {
-  swarm: AgySwarmSnapshot;
+  bee: BeeColors;
   member: AgySwarmMember;
   stats: MemberGraphStats | undefined;
   snippet: string;
@@ -224,7 +233,7 @@ function NodeInspectorCard(props: {
     >
       <div className="flex items-center gap-2">
         <SwarmAvatar
-          bee={memberBee(props.swarm.members, member.name)}
+          bee={props.bee}
           size="md"
           working={member.state === "working"}
           sleeping={member.state === "waiting" || member.state === "stopped"}
@@ -399,78 +408,28 @@ function EdgeInspectorCard(props: {
   );
 }
 
-export function SwarmGraph(props: {
-  swarm: AgySwarmSnapshot;
-  focusedMember?: string | null;
-  onNavigateToMember?: (name: string) => void;
-  onNavigateToBoardMember?: (name: string) => void;
-  onNavigateToBoardSeq?: (seq: number, channel?: string) => void;
-  onClearFocus?: () => void;
+const SwarmGraphSvg = memo(function SwarmGraphSvg(props: {
+  markerId: string;
+  activeMarkerId: string;
+  layout: AdaptiveGraphLayout;
+  positions: ReadonlyMap<string, GraphNode>;
+  details: GraphDetails;
+  edges: ReadonlyArray<SwarmEdge>;
+  visibleDelegations: ReadonlyArray<DelegationEdge>;
+  beeByName: ReadonlyMap<string, BeeColors>;
+  expandAll: boolean;
+  live: boolean;
+  latestFrom: string | undefined;
+  latestCue: BeeCue | undefined;
+  selection: GraphSelection | null;
+  onClearSelection: () => void;
+  onToggleNodeSelection: (name: string) => void;
+  onToggleEdgeSelection: (key: string) => void;
 }) {
   const gt = useGT();
-  const resolve = useMessages();
-  const markerId = useId();
-  const activeMarkerId = `${markerId}-active`;
-  // Null follows the board live; a number replays the first `position` posts.
-  const [position, setPosition] = useState<number | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<1 | 2>(1);
-  const [hideInactive, setHideInactive] = useState(false);
-  const [expandAll, setExpandAll] = useState(false);
-  const [showDelegation, setShowDelegation] = useState(true);
-  const [localSelection, setLocalSelection] = useState<GraphSelection | null>(null);
-  const [dismissedFocusMember, setDismissedFocusMember] = useState<string | null>(null);
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
-  const [openedSeq] = useState(props.swarm.head);
-
-  const total = props.swarm.posts.length;
-  const shown = position === null ? total : Math.min(position, total);
-  const live = position === null;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replay steps on a timer only while playing, and stops at the latest post
-  useEffect(() => {
-    if (!playing) return;
-    const stepMs = speed === 2 ? BASE_STEP_MS / 2 : BASE_STEP_MS;
-    const timer = setTimeout(() => {
-      if (shown >= total) {
-        setPlaying(false);
-        setPosition(null);
-      } else {
-        setPosition(shown + 1);
-      }
-    }, stepMs);
-    return () => clearTimeout(timer);
-  }, [playing, shown, total, speed]);
-
-  const posts = props.swarm.posts.slice(0, shown);
-  const details = buildGraphDetails(props.swarm.members, posts, expandAll);
+  const { layout, positions, details, edges, visibleDelegations, selection } = props;
   const { frame } = details;
-  const members = props.swarm.members.filter((member) =>
-    hideInactive
-      ? frame.active.has(member.name) || member.name === props.focusedMember
-      : member.state !== "killed" ||
-        frame.active.has(member.name) ||
-        member.name === props.focusedMember,
-  );
-  const layout = computeAdaptiveGraphLayout(members);
-  const positions = new Map(layout.nodes.map((node) => [node.member.name, node]));
-  const edges = frame.edges.filter((edge) => positions.has(edge.from) && positions.has(edge.to));
-  const visibleDelegations = showDelegation
-    ? details.delegations.filter((edge) => positions.has(edge.from) && positions.has(edge.to))
-    : [];
-  const allPostCount = [...frame.allPosts.values()].reduce((sum, count) => sum + count, 0);
-  const spanMs = postsSpanMs(posts);
-  // The latest post's sender flaps: each replay step, or a live post that landed while open.
-  const latest = posts.at(-1);
-  const latestCue = latest && postCue(latest, live ? openedSeq : -1);
-
-  const selection: GraphSelection | null =
-    localSelection ??
-    (props.focusedMember &&
-    props.focusedMember !== dismissedFocusMember &&
-    positions.has(props.focusedMember)
-      ? { kind: "node", name: props.focusedMember }
-      : null);
 
   const activeFocus: GraphSelection | null =
     selection ?? (hoveredEdgeKey ? { kind: "edge", key: hoveredEdgeKey } : null);
@@ -490,53 +449,336 @@ export function SwarmGraph(props: {
     }
   }
 
-  const clearSelection = () => {
-    setLocalSelection(null);
-    if (props.focusedMember) {
-      setDismissedFocusMember(props.focusedMember);
-      props.onClearFocus?.();
-    }
-  };
-
-  const toggleNodeSelection = (name: string) => {
-    if (selection?.kind === "node" && selection.name === name) {
-      clearSelection();
-      return;
-    }
-    setLocalSelection({ kind: "node", name });
-  };
-
-  const toggleEdgeSelection = (key: string) => {
-    if (selection?.kind === "edge" && selection.key === key) {
-      clearSelection();
-      return;
-    }
-    setLocalSelection({ kind: "edge", key });
-  };
-
   const onNodeKeyDown = (event: KeyboardEvent<SVGGElement>, name: string) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    toggleNodeSelection(name);
+    props.onToggleNodeSelection(name);
   };
 
-  const play = () => {
-    if (playing) {
-      setPlaying(false);
-      return;
-    }
-    if (live || shown >= total) setPosition(0);
-    setPlaying(true);
-  };
+  return (
+    <svg
+      viewBox={`0 0 ${layout.width} ${layout.height}`}
+      role="img"
+      aria-label={gt`Who mentioned whom in this swarm`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) props.onClearSelection();
+      }}
+      className="mx-auto mt-2 w-full max-w-2xl shrink-0 overflow-visible px-4"
+    >
+      <defs>
+        <marker
+          id={props.markerId}
+          viewBox="0 0 8 8"
+          refX="7"
+          refY="4"
+          markerWidth="6.5"
+          markerHeight="6.5"
+          markerUnits="userSpaceOnUse"
+          orient="auto-start-reverse"
+        >
+          <path d="M0 0.75 L8 4 L0 7.25 Z" className="fill-muted-foreground/80" />
+        </marker>
+        <marker
+          id={props.activeMarkerId}
+          viewBox="0 0 8 8"
+          refX="7"
+          refY="4"
+          markerWidth="7.5"
+          markerHeight="7.5"
+          markerUnits="userSpaceOnUse"
+          orient="auto-start-reverse"
+        >
+          <path d="M0 0.5 L8 4 L0 7.5 Z" className="fill-foreground" />
+        </marker>
+      </defs>
 
-  const seek = (next: number) => {
-    setPlaying(false);
-    setPosition(Math.max(0, Math.min(next, total)));
-  };
+      {visibleDelegations.map((delegation) => {
+        const from = positions.get(delegation.from)!;
+        const to = positions.get(delegation.to)!;
+        const fromHalf = layout.halfWidths.get(delegation.from)!;
+        const toHalf = layout.halfWidths.get(delegation.to)!;
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const start = exitPoint(from, fromHalf, dx, dy, 4);
+        const end = exitPoint(to, toHalf, -dx, -dy, 4);
+        const dimmed =
+          activeFocus !== null &&
+          !(
+            activeFocus.kind === "node" &&
+            (delegation.from === activeFocus.name || delegation.to === activeFocus.name)
+          );
+        return (
+          <line
+            key={`del:${delegation.from}>${delegation.to}`}
+            x1={start.x}
+            y1={start.y}
+            x2={end.x}
+            y2={end.y}
+            strokeWidth={1}
+            strokeDasharray="2 3"
+            className={cn("stroke-border/75 transition-opacity", dimmed && "opacity-15")}
+          />
+        );
+      })}
+
+      {edges.map((edge) => {
+        const key = `${edge.from}>${edge.to}`;
+        const from = positions.get(edge.from)!;
+        const to = positions.get(edge.to)!;
+        const fromHalf = layout.halfWidths.get(edge.from)!;
+        const toHalf = layout.halfWidths.get(edge.to)!;
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        // Bend each direction to its own side so a reply does not hide the mention.
+        const cx = (from.x + to.x) / 2 - dy * 0.16;
+        const cy = (from.y + to.y) / 2 + dx * 0.16;
+        const start = exitPoint(from, fromHalf, cx - from.x, cy - from.y, 3);
+        const end = exitPoint(to, toHalf, cx - to.x, cy - to.y, 5);
+        const labelX = 0.25 * start.x + 0.5 * cx + 0.25 * end.x;
+        const labelY = 0.25 * start.y + 0.5 * cy + 0.25 * end.y;
+        const edgeDetail = details.edgeDetails.get(key);
+        const isLatest = edgeDetail?.isLatest === true;
+        const isFocused =
+          (activeFocus?.kind === "edge" && activeFocus.key === key) ||
+          (activeFocus?.kind === "node" &&
+            (edge.from === activeFocus.name || edge.to === activeFocus.name));
+        const dimmed = activeFocus !== null && !isFocused;
+        const senderBee = beeFromMap(props.beeByName, edge.from);
+        const pathData = `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`;
+
+        return (
+          <g
+            key={key}
+            className={cn("cursor-pointer transition-opacity", dimmed && "opacity-20")}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onToggleEdgeSelection(key);
+            }}
+            onMouseEnter={() => setHoveredEdgeKey(key)}
+            onMouseLeave={() => setHoveredEdgeKey((current) => (current === key ? null : current))}
+          >
+            <path d={pathData} fill="none" stroke="transparent" strokeWidth={14} />
+            <path
+              d={pathData}
+              fill="none"
+              strokeWidth={(isFocused || isLatest ? 1.75 : 1.15) + Math.min(edge.count, 6) * 0.45}
+              strokeLinecap="round"
+              strokeDasharray={edge.viaAll ? "4 3" : undefined}
+              markerEnd={`url(#${CSS.escape(isFocused || isLatest ? props.activeMarkerId : props.markerId)})`}
+              className={cn(
+                isFocused ? "stroke-foreground" : senderBee.stroke,
+                !isFocused && !isLatest && "opacity-65",
+              )}
+            />
+            {edge.count > 1 || isFocused ? (
+              <g transform={`translate(${labelX}, ${labelY})`}>
+                <rect
+                  x={-9}
+                  y={-7}
+                  width={18}
+                  height={14}
+                  rx={7}
+                  className={cn(
+                    "fill-background stroke-border",
+                    isFocused && "stroke-foreground/60",
+                  )}
+                  strokeWidth={0.8}
+                />
+                <text
+                  x={0}
+                  y={0.5}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  className={cn(
+                    "font-mono text-3xs tabular-nums",
+                    isFocused ? "fill-foreground font-semibold" : "fill-muted-foreground",
+                  )}
+                >
+                  {edge.count}
+                </text>
+              </g>
+            ) : null}
+          </g>
+        );
+      })}
+
+      {layout.nodes.map((node) => {
+        const { member, x, y } = node;
+        const halfWidth = layout.halfWidths.get(member.name)!;
+        const allCount = props.expandAll ? 0 : (frame.allPosts.get(member.name) ?? 0);
+        const inactive = !frame.active.has(member.name);
+        const isSelected = selection?.kind === "node" && selection.name === member.name;
+        const isDimmed = activeFocus !== null && !connectedNodesForSelection.has(member.name);
+        const isCoordinator = member.role === "coordinator";
+        const pillStroke = isSelected
+          ? "stroke-foreground"
+          : member.state === "needs-input"
+            ? "stroke-warning"
+            : member.state === "working"
+              ? "stroke-info"
+              : member.state === "killed"
+                ? "stroke-muted-foreground/50"
+                : isCoordinator
+                  ? QUEEN_BEE.stroke
+                  : "stroke-border";
+
+        return (
+          <g
+            key={member.name}
+            role="button"
+            tabIndex={0}
+            aria-label={gt`Inspect @${{ member: member.name }} in graph`}
+            aria-pressed={isSelected}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onToggleNodeSelection(member.name);
+            }}
+            onKeyDown={(event) => onNodeKeyDown(event, member.name)}
+            className={cn(
+              "cursor-pointer outline-none transition-opacity",
+              isDimmed ? "opacity-20" : inactive && !isSelected && "opacity-60",
+            )}
+          >
+            {frame.unaddressed.has(member.name) ? (
+              <rect
+                x={x - halfWidth - 3.5}
+                y={y - GRAPH_NODE_HEIGHT / 2 - 3.5}
+                width={halfWidth * 2 + 7}
+                height={GRAPH_NODE_HEIGHT + 7}
+                rx={(GRAPH_NODE_HEIGHT + 7) / 2}
+                fill="none"
+                strokeDasharray="2 2"
+                className="stroke-muted-foreground/65"
+              />
+            ) : null}
+            <rect
+              x={x - halfWidth}
+              y={y - GRAPH_NODE_HEIGHT / 2}
+              width={halfWidth * 2}
+              height={GRAPH_NODE_HEIGHT}
+              rx={GRAPH_NODE_HEIGHT / 2}
+              strokeWidth={isSelected ? 1.8 : 1.15}
+              strokeDasharray={member.state === "killed" ? "3 2" : undefined}
+              className={cn(
+                isSelected ? "fill-accent" : isCoordinator ? "fill-card" : "fill-background",
+                pillStroke,
+              )}
+            />
+            <BeeSprite
+              bee={beeFromMap(props.beeByName, member.name)}
+              cue={props.latestFrom === member.name ? props.latestCue : undefined}
+              working={props.live && member.state === "working"}
+              sleeping={member.state === "waiting" || member.state === "stopped"}
+              x={x - halfWidth + 8}
+              y={y - 5}
+              width={12}
+            />
+            <text
+              x={x - halfWidth + 25}
+              y={y + 0.5}
+              dominantBaseline="central"
+              className={cn(
+                "fill-foreground text-xs",
+                isCoordinator || isSelected ? "font-semibold" : "font-medium",
+              )}
+            >
+              {graphNodeLabel(member.name)}
+            </text>
+            {allCount > 0 ? (
+              <text
+                x={x + halfWidth + 6}
+                y={y + 0.5}
+                dominantBaseline="central"
+                className="fill-muted-foreground font-mono text-3xs"
+              >
+                @all {allCount}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+    </svg>
+  );
+});
+
+function selectionsEqual(left: GraphSelection | null, right: GraphSelection | null): boolean {
+  if (left === right) return true;
+  if (left === null || right === null || left.kind !== right.kind) return false;
+  return left.kind === "node"
+    ? left.name === (right as { readonly kind: "node"; readonly name: string }).name
+    : left.key === (right as { readonly kind: "edge"; readonly key: string }).key;
+}
+
+function SwarmGraphStageView(props: {
+  members: ReadonlyArray<AgySwarmMember>;
+  posts: ReadonlyArray<AgySwarmPost>;
+  shown: number;
+  total: number;
+  live: boolean;
+  playing: boolean;
+  speed: 1 | 2;
+  hideInactive: boolean;
+  expandAll: boolean;
+  showDelegation: boolean;
+  openedSeq: number;
+  focusedMember: string | null | undefined;
+  localSelection: GraphSelection | null;
+  dismissedFocusMember: string | null;
+  selectedMemberActivity: string | null;
+  onSeek: (next: number) => void;
+  onPlay: () => void;
+  onToggleSpeed: () => void;
+  onGoLive: () => void;
+  onSetHideInactive: (checked: boolean) => void;
+  onSetExpandAll: (checked: boolean) => void;
+  onSetShowDelegation: (checked: boolean) => void;
+  onClearSelection: () => void;
+  onToggleNodeSelection: (name: string) => void;
+  onToggleEdgeSelection: (key: string) => void;
+  onNavigateToMember?: ((name: string) => void) | undefined;
+  onNavigateToBoardMember?: ((name: string) => void) | undefined;
+  onNavigateToBoardSeq?: ((seq: number, channel?: string) => void) | undefined;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const markerId = useId();
+  const activeMarkerId = `${markerId}-active`;
+
+  const posts =
+    props.shown === props.posts.length ? props.posts : props.posts.slice(0, props.shown);
+  const details = buildGraphDetails(props.members, posts, props.expandAll);
+  const { frame } = details;
+  const visibleMembers = props.members.filter((member) =>
+    props.hideInactive
+      ? frame.active.has(member.name) || member.name === props.focusedMember
+      : member.state !== "killed" ||
+        frame.active.has(member.name) ||
+        member.name === props.focusedMember,
+  );
+  const layout = computeAdaptiveGraphLayout(visibleMembers);
+  const positions = new Map(layout.nodes.map((node) => [node.member.name, node]));
+  const edges = frame.edges.filter((edge) => positions.has(edge.from) && positions.has(edge.to));
+  const visibleDelegations = props.showDelegation
+    ? details.delegations.filter((edge) => positions.has(edge.from) && positions.has(edge.to))
+    : [];
+  const beeByName = buildMemberBeeMap(props.members);
+  const allPostCount = [...frame.allPosts.values()].reduce((sum, count) => sum + count, 0);
+  const spanMs = postsSpanMs(posts);
+  // The latest post's sender flaps: each replay step, or a live post that landed while open.
+  const latest = posts.at(-1);
+  const latestCue = latest && postCue(latest, props.live ? props.openedSeq : -1);
+
+  const selection: GraphSelection | null =
+    props.localSelection ??
+    (props.focusedMember &&
+    props.focusedMember !== props.dismissedFocusMember &&
+    positions.has(props.focusedMember)
+      ? { kind: "node", name: props.focusedMember }
+      : null);
 
   const selectedMember =
     selection?.kind === "node"
-      ? (props.swarm.members.find((member) => member.name === selection.name) ?? null)
+      ? (props.members.find((member) => member.name === selection.name) ?? null)
       : null;
   const selectedEdgeDetail =
     selection?.kind === "edge" ? (details.edgeDetails.get(selection.key) ?? null) : null;
@@ -549,8 +791,8 @@ export function SwarmGraph(props: {
             variant="ghost"
             size="icon-sm"
             aria-label={gt`Jump to the first post`}
-            disabled={shown === 0}
-            onClick={() => seek(0)}
+            disabled={props.shown === 0}
+            onClick={() => props.onSeek(0)}
           >
             <ChevronFirstIcon />
           </Button>
@@ -558,39 +800,39 @@ export function SwarmGraph(props: {
             variant="ghost"
             size="icon-sm"
             aria-label={gt`Step back`}
-            disabled={shown === 0}
-            onClick={() => seek(shown - 1)}
+            disabled={props.shown === 0}
+            onClick={() => props.onSeek(props.shown - 1)}
           >
             <ChevronLeftIcon />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={playing ? gt`Pause replay` : gt`Replay posts`}
-            disabled={total === 0}
-            onClick={play}
+            aria-label={props.playing ? gt`Pause replay` : gt`Replay posts`}
+            disabled={props.total === 0}
+            onClick={props.onPlay}
           >
-            {playing ? <PauseIcon /> : <PlayIcon />}
+            {props.playing ? <PauseIcon /> : <PlayIcon />}
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label={gt`Step forward`}
-            disabled={live || shown >= total}
-            onClick={() => seek(shown + 1)}
+            disabled={props.live || props.shown >= props.total}
+            onClick={() => props.onSeek(props.shown + 1)}
           >
             <ChevronRightIcon />
           </Button>
           <input
             type="range"
             min={0}
-            max={total}
+            max={props.total}
             step={1}
-            value={shown}
-            disabled={total === 0}
+            value={props.shown}
+            disabled={props.total === 0}
             aria-label={gt`Replay position`}
-            aria-valuetext={gt`Post ${{ shown }} of ${{ total }}`}
-            onChange={(event) => seek(Number(event.currentTarget.value))}
+            aria-valuetext={gt`Post ${{ shown: props.shown }} of ${{ total: props.total }}`}
+            onChange={(event) => props.onSeek(Number(event.currentTarget.value))}
             className="mx-2 h-1.5 min-w-0 flex-1 cursor-pointer accent-foreground disabled:cursor-default"
           />
           <Tooltip>
@@ -599,29 +841,26 @@ export function SwarmGraph(props: {
                 <Button
                   variant="ghost-muted"
                   size="micro"
-                  aria-label={gt`Replay speed ${{ speed }}x`}
-                  onClick={() => setSpeed((current) => (current === 1 ? 2 : 1))}
+                  aria-label={gt`Replay speed ${{ speed: props.speed }}x`}
+                  onClick={props.onToggleSpeed}
                 />
               }
             >
-              <span className="font-mono tabular-nums">{speed}x</span>
+              <span className="font-mono tabular-nums">{props.speed}x</span>
             </TooltipTrigger>
             <TooltipPopup>{gt`Toggle replay speed`}</TooltipPopup>
           </Tooltip>
           <Button
-            variant={live ? "ghost" : "ghost-muted"}
+            variant={props.live ? "ghost" : "ghost-muted"}
             size="xs"
-            aria-pressed={live}
-            onClick={() => {
-              setPlaying(false);
-              setPosition(null);
-            }}
+            aria-pressed={props.live}
+            onClick={props.onGoLive}
           >
             <span
               aria-hidden
               className={cn(
                 "size-1.5 rounded-full",
-                live ? "bg-success" : "border border-muted-foreground/60",
+                props.live ? "bg-success" : "border border-muted-foreground/60",
               )}
             />
             <T>Live</T>
@@ -630,285 +869,59 @@ export function SwarmGraph(props: {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <span className="me-auto text-xs text-muted-foreground">
             {spanMs > 0
-              ? gt`${plural({ count: shown }, { one: part`${{ count: shown }} post`, other: part`${{ count: shown }} posts` })} over ${{ duration: formatDuration(spanMs, resolve) }}`
-              : gt`${plural({ count: shown }, { one: part`${{ count: shown }} post`, other: part`${{ count: shown }} posts` })}`}
+              ? gt`${plural({ count: props.shown }, { one: part`${{ count: props.shown }} post`, other: part`${{ count: props.shown }} posts` })} over ${{ duration: formatDuration(spanMs, resolve) }}`
+              : gt`${plural({ count: props.shown }, { one: part`${{ count: props.shown }} post`, other: part`${{ count: props.shown }} posts` })}`}
           </span>
-          <GraphSwitch checked={hideInactive} onCheckedChange={setHideInactive}>
+          <GraphSwitch checked={props.hideInactive} onCheckedChange={props.onSetHideInactive}>
             <T>Hide inactive</T>
           </GraphSwitch>
-          <GraphSwitch checked={expandAll} onCheckedChange={setExpandAll}>
+          <GraphSwitch checked={props.expandAll} onCheckedChange={props.onSetExpandAll}>
             <T>Expand @all</T>
           </GraphSwitch>
           {details.delegations.length > 0 ? (
-            <GraphSwitch checked={showDelegation} onCheckedChange={setShowDelegation}>
+            <GraphSwitch checked={props.showDelegation} onCheckedChange={props.onSetShowDelegation}>
               <T>Delegation</T>
             </GraphSwitch>
           ) : null}
         </div>
       </div>
 
-      {!live ? (
+      {!props.live ? (
         <ReplayCaptionBar
-          swarm={props.swarm}
+          beeByName={beeByName}
           post={latest}
-          shown={shown}
-          total={total}
+          shown={props.shown}
+          total={props.total}
           onNavigateToBoardSeq={props.onNavigateToBoardSeq}
         />
       ) : null}
 
-      <svg
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        role="img"
-        aria-label={gt`Who mentioned whom in this swarm`}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) clearSelection();
-        }}
-        className="mx-auto mt-2 w-full max-w-2xl shrink-0 overflow-visible px-4"
-      >
-        <defs>
-          <marker
-            id={markerId}
-            viewBox="0 0 8 8"
-            refX="7"
-            refY="4"
-            markerWidth="6.5"
-            markerHeight="6.5"
-            markerUnits="userSpaceOnUse"
-            orient="auto-start-reverse"
-          >
-            <path d="M0 0.75 L8 4 L0 7.25 Z" className="fill-muted-foreground/80" />
-          </marker>
-          <marker
-            id={activeMarkerId}
-            viewBox="0 0 8 8"
-            refX="7"
-            refY="4"
-            markerWidth="7.5"
-            markerHeight="7.5"
-            markerUnits="userSpaceOnUse"
-            orient="auto-start-reverse"
-          >
-            <path d="M0 0.5 L8 4 L0 7.5 Z" className="fill-foreground" />
-          </marker>
-        </defs>
-
-        {visibleDelegations.map((delegation) => {
-          const from = positions.get(delegation.from)!;
-          const to = positions.get(delegation.to)!;
-          const fromHalf = layout.halfWidths.get(delegation.from)!;
-          const toHalf = layout.halfWidths.get(delegation.to)!;
-          const dx = to.x - from.x;
-          const dy = to.y - from.y;
-          const start = exitPoint(from, fromHalf, dx, dy, 4);
-          const end = exitPoint(to, toHalf, -dx, -dy, 4);
-          const dimmed =
-            activeFocus !== null &&
-            !(
-              activeFocus.kind === "node" &&
-              (delegation.from === activeFocus.name || delegation.to === activeFocus.name)
-            );
-          return (
-            <line
-              key={`del:${delegation.from}>${delegation.to}`}
-              x1={start.x}
-              y1={start.y}
-              x2={end.x}
-              y2={end.y}
-              strokeWidth={1}
-              strokeDasharray="2 3"
-              className={cn("stroke-border/75 transition-opacity", dimmed && "opacity-15")}
-            />
-          );
-        })}
-
-        {edges.map((edge) => {
-          const key = `${edge.from}>${edge.to}`;
-          const from = positions.get(edge.from)!;
-          const to = positions.get(edge.to)!;
-          const fromHalf = layout.halfWidths.get(edge.from)!;
-          const toHalf = layout.halfWidths.get(edge.to)!;
-          const dx = to.x - from.x;
-          const dy = to.y - from.y;
-          // Bend each direction to its own side so a reply does not hide the mention.
-          const cx = (from.x + to.x) / 2 - dy * 0.16;
-          const cy = (from.y + to.y) / 2 + dx * 0.16;
-          const start = exitPoint(from, fromHalf, cx - from.x, cy - from.y, 3);
-          const end = exitPoint(to, toHalf, cx - to.x, cy - to.y, 5);
-          const labelX = 0.25 * start.x + 0.5 * cx + 0.25 * end.x;
-          const labelY = 0.25 * start.y + 0.5 * cy + 0.25 * end.y;
-          const edgeDetail = details.edgeDetails.get(key);
-          const isLatest = edgeDetail?.isLatest === true;
-          const isFocused =
-            (activeFocus?.kind === "edge" && activeFocus.key === key) ||
-            (activeFocus?.kind === "node" &&
-              (edge.from === activeFocus.name || edge.to === activeFocus.name));
-          const dimmed = activeFocus !== null && !isFocused;
-          const senderBee = memberBee(props.swarm.members, edge.from);
-          const pathData = `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`;
-
-          return (
-            <g
-              key={key}
-              className={cn("cursor-pointer transition-opacity", dimmed && "opacity-20")}
-              onClick={(event) => {
-                event.stopPropagation();
-                toggleEdgeSelection(key);
-              }}
-              onMouseEnter={() => setHoveredEdgeKey(key)}
-              onMouseLeave={() =>
-                setHoveredEdgeKey((current) => (current === key ? null : current))
-              }
-            >
-              <path d={pathData} fill="none" stroke="transparent" strokeWidth={14} />
-              <path
-                d={pathData}
-                fill="none"
-                strokeWidth={(isFocused || isLatest ? 1.75 : 1.15) + Math.min(edge.count, 6) * 0.45}
-                strokeLinecap="round"
-                strokeDasharray={edge.viaAll ? "4 3" : undefined}
-                markerEnd={`url(#${CSS.escape(isFocused || isLatest ? activeMarkerId : markerId)})`}
-                className={cn(
-                  isFocused ? "stroke-foreground" : senderBee.stroke,
-                  !isFocused && !isLatest && "opacity-65",
-                )}
-              />
-              {edge.count > 1 || isFocused ? (
-                <g transform={`translate(${labelX}, ${labelY})`}>
-                  <rect
-                    x={-9}
-                    y={-7}
-                    width={18}
-                    height={14}
-                    rx={7}
-                    className={cn(
-                      "fill-background stroke-border",
-                      isFocused && "stroke-foreground/60",
-                    )}
-                    strokeWidth={0.8}
-                  />
-                  <text
-                    x={0}
-                    y={0.5}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    className={cn(
-                      "font-mono text-3xs tabular-nums",
-                      isFocused ? "fill-foreground font-semibold" : "fill-muted-foreground",
-                    )}
-                  >
-                    {edge.count}
-                  </text>
-                </g>
-              ) : null}
-            </g>
-          );
-        })}
-
-        {layout.nodes.map((node) => {
-          const { member, x, y } = node;
-          const halfWidth = layout.halfWidths.get(member.name)!;
-          const allCount = expandAll ? 0 : (frame.allPosts.get(member.name) ?? 0);
-          const inactive = !frame.active.has(member.name);
-          const isSelected = selection?.kind === "node" && selection.name === member.name;
-          const isDimmed = activeFocus !== null && !connectedNodesForSelection.has(member.name);
-          const isCoordinator = member.role === "coordinator";
-          const pillStroke = isSelected
-            ? "stroke-foreground"
-            : member.state === "needs-input"
-              ? "stroke-warning"
-              : member.state === "working"
-                ? "stroke-info"
-                : member.state === "killed"
-                  ? "stroke-muted-foreground/50"
-                  : isCoordinator
-                    ? QUEEN_BEE.stroke
-                    : "stroke-border";
-
-          return (
-            <g
-              key={member.name}
-              role="button"
-              tabIndex={0}
-              aria-label={gt`Inspect @${{ member: member.name }} in graph`}
-              aria-pressed={isSelected}
-              onClick={(event) => {
-                event.stopPropagation();
-                toggleNodeSelection(member.name);
-              }}
-              onKeyDown={(event) => onNodeKeyDown(event, member.name)}
-              className={cn(
-                "cursor-pointer outline-none transition-opacity",
-                isDimmed ? "opacity-20" : inactive && !isSelected && "opacity-60",
-              )}
-            >
-              {frame.unaddressed.has(member.name) ? (
-                <rect
-                  x={x - halfWidth - 3.5}
-                  y={y - GRAPH_NODE_HEIGHT / 2 - 3.5}
-                  width={halfWidth * 2 + 7}
-                  height={GRAPH_NODE_HEIGHT + 7}
-                  rx={(GRAPH_NODE_HEIGHT + 7) / 2}
-                  fill="none"
-                  strokeDasharray="2 2"
-                  className="stroke-muted-foreground/65"
-                />
-              ) : null}
-              <rect
-                x={x - halfWidth}
-                y={y - GRAPH_NODE_HEIGHT / 2}
-                width={halfWidth * 2}
-                height={GRAPH_NODE_HEIGHT}
-                rx={GRAPH_NODE_HEIGHT / 2}
-                strokeWidth={isSelected ? 1.8 : 1.15}
-                strokeDasharray={member.state === "killed" ? "3 2" : undefined}
-                className={cn(
-                  isSelected ? "fill-accent" : isCoordinator ? "fill-card" : "fill-background",
-                  pillStroke,
-                )}
-              />
-              <BeeSprite
-                bee={memberBee(props.swarm.members, member.name)}
-                cue={latest?.from === member.name ? latestCue : undefined}
-                working={live && member.state === "working"}
-                sleeping={member.state === "waiting" || member.state === "stopped"}
-                x={x - halfWidth + 8}
-                y={y - 5}
-                width={12}
-              />
-              <text
-                x={x - halfWidth + 25}
-                y={y + 0.5}
-                dominantBaseline="central"
-                className={cn(
-                  "fill-foreground text-xs",
-                  isCoordinator || isSelected ? "font-semibold" : "font-medium",
-                )}
-              >
-                {graphNodeLabel(member.name)}
-              </text>
-              {allCount > 0 ? (
-                <text
-                  x={x + halfWidth + 6}
-                  y={y + 0.5}
-                  dominantBaseline="central"
-                  className="fill-muted-foreground font-mono text-3xs"
-                >
-                  @all {allCount}
-                </text>
-              ) : null}
-            </g>
-          );
-        })}
-      </svg>
+      <SwarmGraphSvg
+        markerId={markerId}
+        activeMarkerId={activeMarkerId}
+        layout={layout}
+        positions={positions}
+        details={details}
+        edges={edges}
+        visibleDelegations={visibleDelegations}
+        beeByName={beeByName}
+        expandAll={props.expandAll}
+        live={props.live}
+        latestFrom={latest?.from}
+        latestCue={latestCue}
+        selection={selection}
+        onClearSelection={props.onClearSelection}
+        onToggleNodeSelection={props.onToggleNodeSelection}
+        onToggleEdgeSelection={props.onToggleEdgeSelection}
+      />
 
       {selectedMember ? (
         <NodeInspectorCard
-          swarm={props.swarm}
+          bee={beeFromMap(beeByName, selectedMember.name)}
           member={selectedMember}
           stats={details.memberStats.get(selectedMember.name)}
           snippet={memberSnippet(selectedMember, posts)}
-          onClose={clearSelection}
+          onClose={props.onClearSelection}
           onNavigateToMember={props.onNavigateToMember}
           onNavigateToBoardMember={props.onNavigateToBoardMember}
           onNavigateToBoardSeq={props.onNavigateToBoardSeq}
@@ -916,7 +929,7 @@ export function SwarmGraph(props: {
       ) : selectedEdgeDetail ? (
         <EdgeInspectorCard
           detail={selectedEdgeDetail}
-          onClose={clearSelection}
+          onClose={props.onClearSelection}
           onNavigateToBoardSeq={props.onNavigateToBoardSeq}
         />
       ) : null}
@@ -980,7 +993,7 @@ export function SwarmGraph(props: {
         >
           <T>posted with no mention</T>
         </LegendItem>
-        {allPostCount > 0 && !expandAll ? (
+        {allPostCount > 0 && !props.expandAll ? (
           <span className="flex items-center gap-1.5">
             <span className="rounded-sm bg-muted px-1 font-mono text-3xs tabular-nums">
               @all {allPostCount}
@@ -992,3 +1005,186 @@ export function SwarmGraph(props: {
     </div>
   );
 }
+
+const SwarmGraphStage = memo(
+  SwarmGraphStageView,
+  (previous, next) =>
+    areSwarmGraphTopologyEqual(previous.members, previous.posts, next.members, next.posts) &&
+    previous.shown === next.shown &&
+    previous.total === next.total &&
+    previous.live === next.live &&
+    previous.playing === next.playing &&
+    previous.speed === next.speed &&
+    previous.hideInactive === next.hideInactive &&
+    previous.expandAll === next.expandAll &&
+    previous.showDelegation === next.showDelegation &&
+    previous.openedSeq === next.openedSeq &&
+    previous.focusedMember === next.focusedMember &&
+    selectionsEqual(previous.localSelection, next.localSelection) &&
+    previous.dismissedFocusMember === next.dismissedFocusMember &&
+    previous.selectedMemberActivity === next.selectedMemberActivity &&
+    previous.onNavigateToMember === next.onNavigateToMember &&
+    previous.onNavigateToBoardMember === next.onNavigateToBoardMember &&
+    previous.onNavigateToBoardSeq === next.onNavigateToBoardSeq,
+);
+
+function SwarmGraphView(props: {
+  swarm: AgySwarmSnapshot;
+  focusedMember?: string | null;
+  onNavigateToMember?: (name: string) => void;
+  onNavigateToBoardMember?: (name: string) => void;
+  onNavigateToBoardSeq?: (seq: number, channel?: string) => void;
+  onClearFocus?: () => void;
+}) {
+  // Null follows the board live; a number replays the first `position` posts.
+  const [position, setPosition] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<1 | 2>(1);
+  const [hideInactive, setHideInactive] = useState(false);
+  const [expandAll, setExpandAll] = useState(false);
+  const [showDelegation, setShowDelegation] = useState(true);
+  const [localSelection, setLocalSelection] = useState<GraphSelection | null>(null);
+  const [dismissedFocusMember, setDismissedFocusMember] = useState<string | null>(null);
+  const [openedSeq] = useState(props.swarm.head);
+
+  const total = props.swarm.posts.length;
+  const shown = position === null ? total : Math.min(position, total);
+  const live = position === null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replay steps on a timer only while playing, and stops at the latest post
+  useEffect(() => {
+    if (!playing) return;
+    const stepMs = speed === 2 ? BASE_STEP_MS / 2 : BASE_STEP_MS;
+    const timer = setTimeout(() => {
+      if (shown >= total) {
+        setPlaying(false);
+        setPosition(null);
+      } else {
+        setPosition(shown + 1);
+      }
+    }, stepMs);
+    return () => clearTimeout(timer);
+  }, [playing, shown, total, speed]);
+
+  const activeNodeName =
+    localSelection?.kind === "node"
+      ? localSelection.name
+      : localSelection === null &&
+          props.focusedMember &&
+          props.focusedMember !== dismissedFocusMember
+        ? props.focusedMember
+        : null;
+  const selectedMemberActivity =
+    activeNodeName !== null
+      ? (props.swarm.members.find((member) => member.name === activeNodeName)?.activity ?? null)
+      : null;
+
+  const clearSelection = useStableCallback(() => {
+    setLocalSelection(null);
+    if (props.focusedMember) {
+      setDismissedFocusMember(props.focusedMember);
+      props.onClearFocus?.();
+    }
+  });
+
+  const toggleNodeSelection = useStableCallback((name: string) => {
+    if (activeNodeName === name) {
+      clearSelection();
+      return;
+    }
+    setLocalSelection({ kind: "node", name });
+  });
+
+  const toggleEdgeSelection = useStableCallback((key: string) => {
+    if (localSelection?.kind === "edge" && localSelection.key === key) {
+      clearSelection();
+      return;
+    }
+    setLocalSelection({ kind: "edge", key });
+  });
+
+  const play = useStableCallback(() => {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (live || shown >= total) setPosition(0);
+    setPlaying(true);
+  });
+
+  const seek = useStableCallback((next: number) => {
+    setPlaying(false);
+    setPosition(Math.max(0, Math.min(next, total)));
+  });
+
+  const toggleSpeed = useStableCallback(() => {
+    setSpeed((current) => (current === 1 ? 2 : 1));
+  });
+
+  const goLive = useStableCallback(() => {
+    setPlaying(false);
+    setPosition(null);
+  });
+
+  return (
+    <SwarmGraphStage
+      members={props.swarm.members}
+      posts={props.swarm.posts}
+      shown={shown}
+      total={total}
+      live={live}
+      playing={playing}
+      speed={speed}
+      hideInactive={hideInactive}
+      expandAll={expandAll}
+      showDelegation={showDelegation}
+      openedSeq={openedSeq}
+      focusedMember={props.focusedMember}
+      localSelection={localSelection}
+      dismissedFocusMember={dismissedFocusMember}
+      selectedMemberActivity={selectedMemberActivity}
+      onSeek={seek}
+      onPlay={play}
+      onToggleSpeed={toggleSpeed}
+      onGoLive={goLive}
+      onSetHideInactive={setHideInactive}
+      onSetExpandAll={setExpandAll}
+      onSetShowDelegation={setShowDelegation}
+      onClearSelection={clearSelection}
+      onToggleNodeSelection={toggleNodeSelection}
+      onToggleEdgeSelection={toggleEdgeSelection}
+      onNavigateToMember={props.onNavigateToMember}
+      onNavigateToBoardMember={props.onNavigateToBoardMember}
+      onNavigateToBoardSeq={props.onNavigateToBoardSeq}
+    />
+  );
+}
+
+function membersActivitiesEqual(
+  left: ReadonlyArray<AgySwarmMember>,
+  right: ReadonlyArray<AgySwarmMember>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i]!.activity !== right[i]!.activity) return false;
+  }
+  return true;
+}
+
+export const SwarmGraph = memo(
+  SwarmGraphView,
+  (previous, next) =>
+    areSwarmGraphTopologyEqual(
+      previous.swarm.members,
+      previous.swarm.posts,
+      next.swarm.members,
+      next.swarm.posts,
+    ) &&
+    membersActivitiesEqual(previous.swarm.members, next.swarm.members) &&
+    previous.focusedMember === next.focusedMember &&
+    previous.onNavigateToMember === next.onNavigateToMember &&
+    previous.onNavigateToBoardMember === next.onNavigateToBoardMember &&
+    previous.onNavigateToBoardSeq === next.onNavigateToBoardSeq &&
+    previous.onClearFocus === next.onClearFocus,
+);

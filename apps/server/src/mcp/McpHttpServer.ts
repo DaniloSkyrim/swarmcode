@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -55,6 +56,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpThreadApprovals from "../agy/McpThreadApprovals.ts";
+import * as AgySwarm from "../agy/swarm/AgySwarm.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1692,7 +1694,10 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    return McpToolExposure.make(
+    const serverConfig = Option.getOrUndefined(
+      yield* Effect.serviceOption(ServerConfig.ServerConfig),
+    );
+    const exposure = McpToolExposure.make(
       () =>
         server.tools.map(({ tool, annotations }) => ({
           name: tool.name,
@@ -1702,6 +1707,20 @@ const layerToolExposure = Layer.effect(
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
+    if (serverConfig !== undefined) {
+      const pendingSwarmQueue = yield* Queue.unbounded<ThreadId>();
+      const unsubscribe = AgySwarm.onPendingSwarmKind(serverConfig.stateDir, (threadId) => {
+        Queue.offerUnsafe(pendingSwarmQueue, threadId);
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* Queue.take(pendingSwarmQueue).pipe(
+        Effect.flatMap((threadId) => exposure.notifySwarmAvailable(threadId)),
+        Effect.ignoreCause,
+        Effect.forever,
+        Effect.forkScoped,
+      );
+    }
+    return exposure;
   }),
 );
 
@@ -1844,16 +1863,27 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
+    const serverConfig = Option.getOrUndefined(
+      yield* Effect.serviceOption(ServerConfig.ServerConfig),
+    );
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const thread = Option.getOrUndefined(scope)?.thread;
+      const providerSessionId = thread?.providerSessionId;
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
-      return exposure.isListed(providerSessionId, target, mode);
+      const includeSwarmTools =
+        serverConfig !== undefined &&
+        thread !== undefined &&
+        AgySwarm.isSwarmThreadOrPending(serverConfig.stateDir, thread.threadId);
+      if (mode === "deferred" && thread !== undefined && !includeSwarmTools) {
+        exposure.trackDeferredThread(thread.threadId);
+      }
+      return exposure.isListed(providerSessionId, target, mode, { includeSwarmTools });
     });
   }),
   { global: true },

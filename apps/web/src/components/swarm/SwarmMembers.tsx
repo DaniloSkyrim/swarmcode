@@ -31,8 +31,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, memo, useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { agySwarmEnvironment } from "~/state/agySwarm";
@@ -63,15 +64,18 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MEMBER_STATE_TEXT, SwarmAvatar, SwarmStateDot, useMemberStateLabel } from "./SwarmAvatar";
 import { SwarmMemberModelControls } from "./SwarmMemberModelControls";
 import {
+  beeFromMap,
+  buildMemberBeeMap,
+  buildPostBySeqMap,
   formatTokenCount,
   isDirtyWorktreeKillError,
-  memberBee,
   memberCue,
   memberSnippet,
   type BeeColors,
   type BeeCue,
 } from "./swarmBoard.logic";
 import {
+  areSwarmMembersEqualForCard,
   groupMembersByPriority,
   memberContextUsage,
   memberUnreadCount,
@@ -468,7 +472,7 @@ function MemberInspector(props: {
   );
 }
 
-function MemberCard(props: {
+function MemberCardView(props: {
   member: AgySwarmMember;
   head: number;
   providers: ReadonlyArray<ServerProvider>;
@@ -482,7 +486,7 @@ function MemberCard(props: {
   canRetry: boolean;
   canKill: boolean;
   retrying: boolean;
-  onToggleExpanded: () => void;
+  onToggleExpanded: (name: string) => void;
   onRetry: (member: AgySwarmMember) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
@@ -618,7 +622,7 @@ function MemberCard(props: {
                             ? gt`Collapse details for ${{ member: member.name }}`
                             : gt`Inspect ${{ member: member.name }}`
                         }
-                        onClick={props.onToggleExpanded}
+                        onClick={() => props.onToggleExpanded(member.name)}
                       />
                     }
                   >
@@ -688,6 +692,33 @@ function MemberCard(props: {
   );
 }
 
+const MemberCard = memo(
+  MemberCardView,
+  (previous, next) =>
+    areSwarmMembersEqualForCard(previous.member, next.member) &&
+    memberUnreadCount(previous.member, previous.head) ===
+      memberUnreadCount(next.member, next.head) &&
+    previous.providers === next.providers &&
+    previous.bee === next.bee &&
+    previous.cue?.key === next.cue?.key &&
+    previous.cue?.kind === next.cue?.kind &&
+    previous.snippet === next.snippet &&
+    previous.current === next.current &&
+    previous.focused === next.focused &&
+    previous.expanded === next.expanded &&
+    previous.threadRef.environmentId === next.threadRef.environmentId &&
+    previous.threadRef.threadId === next.threadRef.threadId &&
+    previous.canRetry === next.canRetry &&
+    previous.canKill === next.canKill &&
+    previous.retrying === next.retrying &&
+    previous.onToggleExpanded === next.onToggleExpanded &&
+    previous.onRetry === next.onRetry &&
+    previous.onRequestKill === next.onRequestKill &&
+    previous.onOpen === next.onOpen &&
+    previous.onNavigateToBoardMember === next.onNavigateToBoardMember &&
+    previous.onNavigateToGraphMember === next.onNavigateToGraphMember,
+);
+
 function MemberSection(props: {
   label: ReactNode;
   count: number;
@@ -725,7 +756,6 @@ export function SwarmMembers(props: {
   onClearFocus?: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const resolve = useMessages();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
@@ -763,33 +793,45 @@ export function SwarmMembers(props: {
     names: new Set(props.swarm.members.map((member) => member.name)),
   }));
 
+  let allLiveCount = 0;
+  let needsInputCount = 0;
+  let workingCount = 0;
+  let standingByCount = 0;
+  for (const member of props.swarm.members) {
+    if (member.state === "killed") continue;
+    allLiveCount += 1;
+    if (member.state === "needs-input") needsInputCount += 1;
+    else if (member.state === "working") workingCount += 1;
+    else standingByCount += 1;
+  }
   const counts = {
-    all: props.swarm.members.filter((member) => member.state !== "killed").length,
-    "needs-input": props.swarm.members.filter((member) => member.state === "needs-input").length,
-    working: props.swarm.members.filter((member) => member.state === "working").length,
-    "standing-by": props.swarm.members.filter(
-      (member) => member.state === "waiting" || member.state === "stopped",
-    ).length,
+    all: allLiveCount,
+    "needs-input": needsInputCount,
+    working: workingCount,
+    "standing-by": standingByCount,
   };
 
   const groups = groupMembersByPriority(props.swarm.members, query, stateFilter);
+  const beeByName = buildMemberBeeMap(props.swarm.members);
+  const postBySeq = buildPostBySeqMap(props.swarm.posts);
   const focusedIsRetired =
     props.focusedMember != null &&
     groups.retired.some((member) => member.name === props.focusedMember);
 
-  const openMember = (member: AgySwarmMember, intent: "primary" | "alternate") =>
+  const openMember = useStableCallback((member: AgySwarmMember, intent: "primary" | "alternate") =>
     openSideThread({
       threadRef: scopeThreadRef(props.threadRef.environmentId, member.threadId),
       panelRef: props.threadRef,
       intent,
       navigate: (target) =>
         void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) }),
-    });
+    }),
+  );
 
   const isExpanded = (name: string) =>
     expandedNames.has(name) || (props.focusedMember === name && !dismissedFocusNames.has(name));
 
-  const toggleExpanded = (name: string) => {
+  const toggleExpanded = useStableCallback((name: string) => {
     const currentlyOpen = isExpanded(name);
     if (currentlyOpen) {
       setExpandedNames((current) => {
@@ -809,9 +851,9 @@ export function SwarmMembers(props: {
       next.delete(name);
       return next;
     });
-  };
+  });
 
-  const handleRetry = async (member: AgySwarmMember) => {
+  const handleRetry = useStableCallback(async (member: AgySwarmMember) => {
     if (retryingNames.has(member.name)) return;
     setRetryingNames((current) => new Set(current).add(member.name));
     const result = await retryMember({
@@ -829,7 +871,8 @@ export function SwarmMembers(props: {
       toastManager.add({
         type: "error",
         title: gt`Couldn't wake @${{ member: member.name }}`,
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
       });
       return;
     }
@@ -838,7 +881,15 @@ export function SwarmMembers(props: {
       title: gt`Woke @${{ member: member.name }}`,
       description: result.value.message,
     });
-  };
+  });
+
+  const onRetryMember = useStableCallback((target: AgySwarmMember) => {
+    void handleRetry(target);
+  });
+
+  const onRequestKillMember = useStableCallback((target: AgySwarmMember) => {
+    setKillPrompt({ member: target, dirtyReason: null, pending: false });
+  });
 
   const handleConfirmKill = async (force: boolean) => {
     if (killPrompt === null || killPrompt.pending) return;
@@ -857,7 +908,7 @@ export function SwarmMembers(props: {
         setKillPrompt(null);
         return;
       }
-      const message = thrownErrorMessage(squashAtomCommandFailure(result), m);
+      const message = thrownErrorMessage(squashAtomCommandFailure(result), resolve);
       if (!force && isDirtyWorktreeKillError(message)) {
         setKillPrompt({
           member: target,
@@ -890,9 +941,9 @@ export function SwarmMembers(props: {
         member={member}
         head={props.swarm.head}
         providers={providers}
-        bee={memberBee(props.swarm.members, member.name)}
-        cue={memberCue(member, props.swarm.posts, opened)}
-        snippet={memberSnippet(member, props.swarm.posts)}
+        bee={beeFromMap(beeByName, member.name)}
+        cue={memberCue(member, props.swarm.posts, opened, postBySeq)}
+        snippet={memberSnippet(member, props.swarm.posts, postBySeq)}
         current={member.threadId === props.threadRef.threadId}
         focused={focused}
         expanded={isExpanded(member.name)}
@@ -900,11 +951,9 @@ export function SwarmMembers(props: {
         canRetry={canRetry}
         canKill={canKill}
         retrying={retryingNames.has(member.name)}
-        onToggleExpanded={() => toggleExpanded(member.name)}
-        onRetry={(target) => void handleRetry(target)}
-        onRequestKill={(target) =>
-          setKillPrompt({ member: target, dirtyReason: null, pending: false })
-        }
+        onToggleExpanded={toggleExpanded}
+        onRetry={onRetryMember}
+        onRequestKill={onRequestKillMember}
         onOpen={openMember}
         onNavigateToBoardMember={props.onNavigateToBoardMember}
         onNavigateToGraphMember={props.onNavigateToGraphMember}

@@ -220,3 +220,84 @@ it.effect("rejects top-level per-worker options when batch workers array is supp
     assert.include((entry?.result as { message?: string } | undefined)?.message ?? "", "workers[]");
   });
 });
+
+it.effect("forwards one-shot add metadata (title/plan/wakePolicy) and batch kill names[]", () => {
+  const addCalls: Array<AgySwarm.AddInput> = [];
+  const killCalls: Array<{
+    readonly targets: string | ReadonlyArray<string>;
+    readonly force?: boolean | undefined;
+  }> = [];
+  const dependencies = Layer.mergeAll(
+    Layer.succeed(McpInvocationContext.McpInvocationContext, {
+      environmentId: EnvironmentId.make("env:test"),
+      requestNamespace: "thread:test",
+      thread: {
+        threadId: ThreadId.make("thread:coord"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerSessionId: "session:1",
+      },
+      client: undefined,
+      issuedAt: 0,
+      capabilities: new Set(["orchestration" as const]),
+    }),
+    Layer.mock(AgySwarm.AgySwarm)({
+      add: (_threadId, input) => {
+        addCalls.push(input);
+        return Effect.succeed("Added api, ui.");
+      },
+      kill: (_threadId, targets, options) => {
+        killCalls.push({ targets, force: options?.force });
+        return Effect.succeed("Killed api, ui.");
+      },
+    }),
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadShell: (threadId) =>
+        Effect.succeed({
+          id: threadId,
+          archivedAt: null,
+          deletedAt: null,
+          activeRunId: RunId.make("run:coord"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          linkOrigin: null,
+        } as never),
+    }),
+  );
+  return Effect.gen(function* () {
+    const toolkit = yield* SwarmToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const addRes = yield* toolkit
+      .handle("t3_swarm", {
+        action: "add",
+        title: "One-shot Launch",
+        kind: "swarm",
+        goal: { title: "Ship optimizations", line: "Backend + tests in one turn" },
+        planTasks: [{ worker: "api", summary: "backend" }],
+        wakePolicy: "batch_done",
+        workers: [
+          { name: "api", brief: "build api" },
+          { name: "ui", brief: "build ui" },
+        ],
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    assert.isFalse(addRes.at(-1)?.isFailure);
+    assert.lengthOf(addCalls, 1);
+    assert.strictEqual(addCalls[0]?.title, "One-shot Launch");
+    assert.strictEqual(addCalls[0]?.wakePolicy, "batch_done");
+    assert.deepStrictEqual(addCalls[0]?.planTasks, { api: "backend" });
+
+    const killRes = yield* toolkit
+      .handle("t3_swarm", {
+        action: "kill",
+        names: ["api", "ui"],
+        force: true,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    assert.isFalse(killRes.at(-1)?.isFailure);
+    assert.deepStrictEqual(killCalls, [{ targets: ["api", "ui"], force: true }]);
+  });
+});

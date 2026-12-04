@@ -1183,6 +1183,12 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      // Fork: record pending /swarm, /boost, or /teamwork before opening the provider session so
+      // Turn 1 MCP tools/list exposes swarm tools eagerly and open deferred sessions get list_changed.
+      const pendingBoardKind = detectAgyBoardCommandKind(providerMessage.text);
+      if (pendingBoardKind !== null) {
+        rememberPendingSwarmKind(serverConfig.stateDir, projection.thread.id, pendingBoardKind);
+      }
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -1380,10 +1386,6 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       // Fork: Antigravity-style commands the provider lacks become instructions.
-      const pendingBoardKind = detectAgyBoardCommandKind(providerMessage.text);
-      if (pendingBoardKind !== null) {
-        rememberPendingSwarmKind(serverConfig.stateDir, projection.thread.id, pendingBoardKind);
-      }
       const turnMessage = expandAgyMessage(providerMessage, {
         driver: session.driver,
         nativeGoals: goalDriver,

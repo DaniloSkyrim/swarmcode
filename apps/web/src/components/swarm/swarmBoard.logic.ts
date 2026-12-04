@@ -1,5 +1,6 @@
 import type {
   AgySwarmMember,
+  AgySwarmMetrics,
   AgySwarmPlan,
   AgySwarmPost,
   AgySwarmSnapshot,
@@ -162,6 +163,65 @@ function nameHash(name: string): number {
 }
 
 /**
+ * Precomputes every member's bee colour in a single O(M) pass so list/graph renders avoid O(M^2).
+ */
+export function buildMemberBeeMap(
+  members: ReadonlyArray<AgySwarmMember>,
+): ReadonlyMap<string, BeeColors> {
+  const map = new Map<string, BeeColors>();
+  const taken = new Set<number>();
+  for (const member of members) {
+    if (member.role === "coordinator" || member.name === COORDINATOR) {
+      map.set(member.name, QUEEN_BEE);
+      continue;
+    }
+    let hue = nameHash(member.name) % WORKER_BEES.length;
+    while (taken.size < WORKER_BEES.length && taken.has(hue)) {
+      hue = (hue + 1) % WORKER_BEES.length;
+    }
+    map.set(member.name, WORKER_BEES[hue]!);
+    taken.add(hue);
+  }
+  return map;
+}
+
+/** Looks up a member's bee from a precomputed map, falling back to its name hash. */
+export function beeFromMap(beeByName: ReadonlyMap<string, BeeColors>, name: string): BeeColors {
+  if (name === COORDINATOR) return QUEEN_BEE;
+  return beeByName.get(name) ?? WORKER_BEES[nameHash(name) % WORKER_BEES.length]!;
+}
+
+/** Precomputes a seq -> post index in a single O(P) pass for O(1) member snippet/status lookups. */
+export function buildPostBySeqMap(
+  posts: ReadonlyArray<AgySwarmPost>,
+): ReadonlyMap<number, AgySwarmPost> {
+  const map = new Map<number, AgySwarmPost>();
+  for (const post of posts) {
+    map.set(post.seq, post);
+  }
+  return map;
+}
+
+/** Structural equality for aggregate or per-member token metrics. */
+export function areSwarmMetricsEqual(
+  left: AgySwarmMetrics | undefined,
+  right: AgySwarmMetrics | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return (
+    left.turns === right.turns &&
+    left.inputTokens === right.inputTokens &&
+    left.outputTokens === right.outputTokens &&
+    left.cachedInputTokens === right.cachedInputTokens &&
+    left.reasoningTokens === right.reasoningTokens &&
+    left.totalTokens === right.totalTokens &&
+    left.lastContextTokens === right.lastContextTokens &&
+    left.maxContextTokens === right.maxContextTokens
+  );
+}
+
+/**
  * A member's bee: the queen for the coordinator, else a hue hashed from the name. A clash moves
  * to the next free hue in join order, and members only ever join, so a bee never changes colour.
  */
@@ -202,9 +262,13 @@ export function memberCue(
   member: AgySwarmMember,
   posts: ReadonlyArray<AgySwarmPost>,
   since: { readonly seq: number; readonly names: ReadonlySet<string> },
+  postBySeq?: ReadonlyMap<number, AgySwarmPost>,
 ): BeeCue | undefined {
   if (member.lastPostSeq !== null && member.lastPostSeq > since.seq) {
-    const last = posts.findLast((post) => post.seq === member.lastPostSeq);
+    const last =
+      postBySeq !== undefined
+        ? postBySeq.get(member.lastPostSeq)
+        : posts.findLast((post) => post.seq === member.lastPostSeq);
     return last ? postCue(last, since.seq) : { kind: "flap", key: `post-${member.lastPostSeq}` };
   }
   return since.names.has(member.name) ? undefined : { kind: "flap", key: "joined" };
@@ -350,12 +414,19 @@ export function groupMembers(members: ReadonlyArray<AgySwarmMember>, query: stri
 }
 
 /** What a member is on: its live activity while it works or after it stopped, else its last post. */
-export function memberSnippet(member: AgySwarmMember, posts: ReadonlyArray<AgySwarmPost>): string {
+export function memberSnippet(
+  member: AgySwarmMember,
+  posts: ReadonlyArray<AgySwarmPost>,
+  postBySeq?: ReadonlyMap<number, AgySwarmPost>,
+): string {
   if ((member.state === "working" || member.state === "stopped") && member.activity) {
     return member.activity.replace(/\s+/gu, " ").trim();
   }
   if (member.lastPostSeq === null) return "";
-  const last = posts.findLast((post) => post.seq === member.lastPostSeq);
+  const last =
+    postBySeq !== undefined
+      ? postBySeq.get(member.lastPostSeq)
+      : posts.findLast((post) => post.seq === member.lastPostSeq);
   if (last === undefined) return "";
   // One line of plain text: Markdown emphasis, code ticks and list markers would read as noise.
   return postBody(last)
@@ -368,9 +439,6 @@ export function memberSnippet(member: AgySwarmMember, posts: ReadonlyArray<AgySw
     .replace(/\s+/gu, " ")
     .trim();
 }
-
-export const liveMemberCount = (members: ReadonlyArray<AgySwarmMember>): number =>
-  members.filter((member) => member.state !== "killed").length;
 
 export interface SwarmEdge {
   readonly from: string;
@@ -608,6 +676,7 @@ export type MemberTaskStatus = "running" | "needs-input" | "done" | "stopped" | 
 export function memberTaskStatus(
   member: AgySwarmMember | undefined,
   posts: ReadonlyArray<AgySwarmPost>,
+  postBySeq?: ReadonlyMap<number, AgySwarmPost>,
 ): MemberTaskStatus {
   if (member === undefined) return "queued";
   if (member.state === "needs-input") return "needs-input";
@@ -616,7 +685,9 @@ export function memberTaskStatus(
   if (member.state === "stopped") return "stopped";
   const lastPost =
     member.lastPostSeq !== null
-      ? posts.findLast((post) => post.seq === member.lastPostSeq)
+      ? postBySeq !== undefined
+        ? postBySeq.get(member.lastPostSeq)
+        : posts.findLast((post) => post.seq === member.lastPostSeq)
       : posts.findLast((post) => post.from === member.name && post.kind === "post");
   if (lastPost !== undefined && isDone(lastPost)) return "done";
   return "queued";
@@ -641,6 +712,7 @@ export function threadProgress(
   thread: AgySwarmPlan["threads"][number],
   members: ReadonlyArray<AgySwarmMember>,
   posts: ReadonlyArray<AgySwarmPost>,
+  postBySeq?: ReadonlyMap<number, AgySwarmPost>,
 ): ThreadProgress {
   const byName = new Map(members.map((entry) => [entry.name, entry]));
   let done = 0;
@@ -653,7 +725,7 @@ export function threadProgress(
 
   for (const workerName of thread.tasks) {
     const entry = byName.get(workerName);
-    const status = memberTaskStatus(entry, posts);
+    const status = memberTaskStatus(entry, posts, postBySeq);
     if (status === "done") done += 1;
     else if (status === "running") {
       running += 1;
@@ -675,7 +747,7 @@ export function threadProgress(
           ? "done"
           : "queued";
   const activeMember = firstNeedsInput ?? firstRunning;
-  const activeCue = activeMember ? memberSnippet(activeMember, posts) : "";
+  const activeCue = activeMember ? memberSnippet(activeMember, posts, postBySeq) : "";
 
   return {
     total,
@@ -705,6 +777,7 @@ export interface SwarmTaskSummary {
 /** Unified task and thread counts across the swarm for Overview's progress summary strip. */
 export function swarmTaskSummary(swarm: AgySwarmSnapshot): SwarmTaskSummary {
   const byName = new Map(swarm.members.map((entry) => [entry.name, entry]));
+  const postBySeq = buildPostBySeqMap(swarm.posts);
   const taskNames = new Set<string>();
   if (swarm.plan) {
     for (const workerName of Object.keys(swarm.plan.tasks)) taskNames.add(workerName);
@@ -722,7 +795,7 @@ export function swarmTaskSummary(swarm: AgySwarmSnapshot): SwarmTaskSummary {
   let stopped = 0;
   let queued = 0;
   for (const name of taskNames) {
-    const status = memberTaskStatus(byName.get(name), swarm.posts);
+    const status = memberTaskStatus(byName.get(name), swarm.posts, postBySeq);
     if (status === "done") done += 1;
     else if (status === "running") running += 1;
     else if (status === "needs-input") needsInput += 1;
@@ -733,7 +806,9 @@ export function swarmTaskSummary(swarm: AgySwarmSnapshot): SwarmTaskSummary {
   const threads = swarm.plan?.threads ?? [];
   let doneThreads = 0;
   for (const thread of threads) {
-    if (threadProgress(thread, swarm.members, swarm.posts).status === "done") doneThreads += 1;
+    if (threadProgress(thread, swarm.members, swarm.posts, postBySeq).status === "done") {
+      doneThreads += 1;
+    }
   }
 
   return {

@@ -1,5 +1,6 @@
 // Fork: static per-member pixel bee avatar, ported from the web SwarmAvatar (no wing animation).
 import type { AgySwarmMember, AgySwarmMemberState } from "@t3tools/contracts";
+import { memo } from "react";
 import { View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
@@ -77,7 +78,7 @@ const SPRITES = {
   sleepingQueen: spritePaths([...SLEEPING_QUEEN_TOP, ...SLEEPING_WORKER_SPRITE.slice(3)]),
 };
 
-interface BeeColors {
+export interface BeeColors {
   readonly head: string;
   readonly body: string;
   readonly outline: string;
@@ -105,6 +106,32 @@ function nameHash(name: string): number {
   return hash;
 }
 
+/** Precomputes every member's bee colour in a single O(M) pass. */
+export function buildMemberBeeMap(
+  members: ReadonlyArray<AgySwarmMember>,
+): ReadonlyMap<string, BeeColors> {
+  const map = new Map<string, BeeColors>();
+  const taken = new Set<number>();
+  for (const member of members) {
+    if (member.role === "coordinator") {
+      map.set(member.name, QUEEN_BEE);
+      continue;
+    }
+    let hue = nameHash(member.name) % WORKER_BEES.length;
+    while (taken.size < WORKER_BEES.length && taken.has(hue)) {
+      hue = (hue + 1) % WORKER_BEES.length;
+    }
+    map.set(member.name, WORKER_BEES[hue]!);
+    taken.add(hue);
+  }
+  return map;
+}
+
+/** Looks up a member's bee from a precomputed map, falling back to its name hash. */
+export function beeFromMap(beeByName: ReadonlyMap<string, BeeColors>, name: string): BeeColors {
+  return beeByName.get(name) ?? WORKER_BEES[nameHash(name) % WORKER_BEES.length]!;
+}
+
 /** The queen for the coordinator, else a hue hashed from the name, moving to the next free hue on a clash. */
 export function memberBee(members: ReadonlyArray<AgySwarmMember>, name: string): BeeColors {
   const taken = new Set<number>();
@@ -123,14 +150,15 @@ export function memberBee(members: ReadonlyArray<AgySwarmMember>, name: string):
   return WORKER_BEES[nameHash(name) % WORKER_BEES.length]!;
 }
 
-export function SwarmBeeAvatar(props: {
+function SwarmBeeAvatarView(props: {
   readonly members: ReadonlyArray<AgySwarmMember>;
   readonly member: AgySwarmMember;
+  readonly bee?: BeeColors | undefined;
   readonly size?: number;
 }) {
   const size = props.size ?? 44;
   const { member } = props;
-  const bee = memberBee(props.members, member.name);
+  const bee = props.bee ?? memberBee(props.members, member.name);
   const queen = member.role === "coordinator";
   const state: AgySwarmMemberState = member.state;
   const sleeping = state === "waiting" || state === "stopped";
@@ -174,3 +202,15 @@ export function SwarmBeeAvatar(props: {
     </View>
   );
 }
+
+export const SwarmBeeAvatar = memo(
+  SwarmBeeAvatarView,
+  (previous, next) =>
+    previous.size === next.size &&
+    previous.member.name === next.member.name &&
+    previous.member.role === next.member.role &&
+    previous.member.state === next.member.state &&
+    (previous.bee !== undefined && next.bee !== undefined
+      ? previous.bee === next.bee
+      : previous.members === next.members),
+);

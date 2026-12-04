@@ -1,6 +1,11 @@
 // Fork: the swarm board tools. Registered outside layerTools so upstream's tool budget test
 // measures only upstream tools.
-import { AgySwarmKind, AgySwarmPlan, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  AgySwarmKind,
+  AgySwarmPlan,
+  AgySwarmWakePolicy,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -34,11 +39,9 @@ const SwarmPlanTaskEntry = Schema.Struct({
 
 const SwarmTool = Tool.make("t3_swarm", {
   description:
-    "Run a T3 Code swarm of named worker threads on a shared board (always use this tool, never a provider's native swarm tool). " +
-    "Keep coordinator turns short: delegate exploration and edits to workers. First caller becomes coordinator. " +
-    "Actions: status, models (all:true for legacy), add (name+brief, pool via n/workerTasks, or batch via workers), " +
-    "kill (force:true for dirty worktree), model (omit name for self; resume:true wakes idle), title (optional kind), " +
-    "plan (goal required first; omitted fields kept), channel (op: create|join|leave|archive|list).",
+    "Manage a T3 Code swarm on a shared board (never use native swarm). Delegate work; keep coordinator turns short. " +
+    "Actions: status, models (all:true for legacy), add (name+brief, pool n/workerTasks, or batch workers; optional title/goal/planTasks/wakePolicy), " +
+    "kill (name or names[]; force:true), model (omit name for self; resume:true), title, plan (goal first; omitted kept), channel (create|join|leave|archive|list).",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "status",
@@ -51,49 +54,54 @@ const SwarmTool = Tool.make("t3_swarm", {
       "channel",
     ]),
     name: Schema.optional(Schema.String).annotate({
-      description:
-        "Worker name (add/kill/model; omit on model for self) or channel join/leave member.",
+      description: "Worker name (add/kill/model; omit on model for self) or channel member.",
+    }),
+    names: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "kill: multiple worker names.",
     }),
     brief: Schema.optional(Schema.String).annotate({
-      description: "add: worker's first prompt (goal, owned scope, constraints, done criteria).",
+      description: "add: worker prompt (goal, scope, constraints, done).",
     }),
     model: Schema.optional(Schema.String).annotate({
-      description: 'add/model: "<instance>/<model>" or "<model>"; omit on add to inherit.',
+      description: 'add/model: "<instance>/<model>" or "<model>"; omit to inherit.',
     }),
     reasoningEffort: Schema.optional(Schema.String).annotate({
-      description: 'add/model: reasoning effort (e.g. "low", "medium", "high").',
+      description: 'add/model: effort ("low", "medium", "high").',
     }),
     n: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))).annotate({
-      description: "add: numbered pool size (name-1..name-n).",
+      description: "add: pool size (name-1..name-n).",
     }),
     workerTasks: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "add: per-worker task slices for a numbered pool.",
+      description: "add: per-worker slices for a pool.",
     }),
     workers: Schema.optional(Schema.Array(SwarmWorkerSpec)).annotate({
-      description: "add: launch multiple distinct workers in parallel.",
+      description: "add: parallel distinct workers.",
     }),
     fork: Schema.optional(Schema.String).annotate({
-      description: "add: member name to fork conversation from.",
+      description: "add: member name to fork from.",
     }),
     workspace: Schema.optional(Schema.Literals(["inherit", "worktree"])),
     channels: Schema.optional(Schema.Array(Schema.String)),
     owns: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "add: owned paths (warns on shared-workspace overlap).",
+      description: "add: owned paths (warns on overlap).",
     }),
     readOnly: Schema.optional(Schema.Boolean).annotate({
-      description: "add: read-only worker (explorers, critics, auditors).",
+      description: "add: read-only worker.",
     }),
     manager: Schema.optional(Schema.Boolean).annotate({
-      description: "add: delegated swarm manager privileges.",
+      description: "add: delegated manager.",
+    }),
+    wakePolicy: Schema.optional(AgySwarmWakePolicy).annotate({
+      description: 'add: "batch_done" holds coordinator wake until batch finishes.',
     }),
     force: Schema.optional(Schema.Boolean).annotate({
-      description: "kill: discard uncommitted worktree changes.",
+      description: "kill: discard dirty worktree.",
     }),
     resume: Schema.optional(Schema.Boolean).annotate({
-      description: "model: nudge idle worker after switching.",
+      description: "model: nudge idle worker.",
     }),
     all: Schema.optional(Schema.Boolean).annotate({
-      description: "models: include legacy models.",
+      description: "models: include legacy.",
     }),
     title: Schema.optional(Schema.String),
     kind: Schema.optional(AgySwarmKind),

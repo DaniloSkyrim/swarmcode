@@ -2,7 +2,11 @@ import type { AgySwarmMember, AgySwarmPost, AgySwarmSnapshot } from "@t3tools/co
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  areSwarmMetricsEqual,
+  beeFromMap,
   boostRoundProgress,
+  buildMemberBeeMap,
+  buildPostBySeqMap,
   draftWakeTargets,
   filterPosts,
   firstUnreadSeq,
@@ -519,5 +523,49 @@ describe("swarm board logic", () => {
         member("beta", { state: "waiting" }),
       ]).map((m) => m.name),
     ).toEqual(["coordinator"]);
+  });
+
+  it("precomputes bee maps, post indices, and metric equality consistently", () => {
+    const workers = [
+      member("coordinator"),
+      ...Array.from({ length: 10 }, (_, index) => member(`worker-${index}`)),
+    ];
+    const beeMap = buildMemberBeeMap(workers);
+    for (const entry of workers) {
+      expect(beeFromMap(beeMap, entry.name)).toBe(memberBee(workers, entry.name));
+    }
+    expect(beeFromMap(beeMap, "coordinator")).toBe(QUEEN_BEE);
+    expect(beeFromMap(beeMap, "ghost")).toBe(memberBee(workers, "ghost"));
+
+    const posts = [
+      post(1, {
+        from: "worker-0",
+        text: "@coordinator [done] finished",
+        mentions: ["coordinator"],
+      }),
+      post(2, { from: "worker-1", text: "still running" }),
+    ];
+    const postBySeq = buildPostBySeqMap(posts);
+    const doneWorker = member("worker-0", { state: "waiting", lastPostSeq: 1 });
+    expect(memberSnippet(doneWorker, posts, postBySeq)).toBe(memberSnippet(doneWorker, posts));
+    expect(
+      memberCue(doneWorker, posts, { seq: 0, names: new Set(["worker-0"]) }, postBySeq),
+    ).toEqual(memberCue(doneWorker, posts, { seq: 0, names: new Set(["worker-0"]) }));
+    expect(memberTaskStatus(doneWorker, posts, postBySeq)).toBe("done");
+
+    const baseMetrics = {
+      turns: 2,
+      inputTokens: 1_000,
+      outputTokens: 200,
+      cachedInputTokens: 400,
+      reasoningTokens: 50,
+      totalTokens: 1_200,
+      lastContextTokens: 12_000,
+      maxContextTokens: 200_000,
+    };
+    expect(areSwarmMetricsEqual(baseMetrics, { ...baseMetrics })).toBe(true);
+    expect(areSwarmMetricsEqual(baseMetrics, { ...baseMetrics, outputTokens: 201 })).toBe(false);
+    expect(areSwarmMetricsEqual(undefined, undefined)).toBe(true);
+    expect(areSwarmMetricsEqual(baseMetrics, undefined)).toBe(false);
   });
 });

@@ -29,6 +29,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-reac
 import { type KeyboardEvent, memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { agySwarmEnvironment } from "~/state/agySwarm";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -55,10 +56,11 @@ import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SwarmAvatar } from "./SwarmAvatar";
 import {
+  beeFromMap,
+  buildMemberBeeMap,
   filterPosts,
   firstUnreadSeq,
   MAIN_CHANNEL,
-  memberBee,
   mergePosts,
   NO_POST_FILTER,
   postCue,
@@ -69,6 +71,7 @@ import {
   type PostFilter,
 } from "./swarmBoard.logic";
 import {
+  areSwarmBoardSnapshotsEqual,
   channelSummaries,
   composerWakeTargets,
   extractSeqRefs,
@@ -538,11 +541,13 @@ const PostRow = memo(
     previous.maxSeq === next.maxSeq &&
     previous.canNavigateMember === next.canNavigateMember &&
     previous.timestampFormat === next.timestampFormat &&
-    previous.threadRef === next.threadRef,
+    previous.threadRef.environmentId === next.threadRef.environmentId &&
+    previous.threadRef.threadId === next.threadRef.threadId,
 );
 
 function BoardFilterMenu(props: {
   swarm: AgySwarmSnapshot;
+  beeByName: ReadonlyMap<string, BeeColors>;
   filter: PostFilter;
   onFilterChange: (filter: PostFilter) => void;
 }) {
@@ -594,7 +599,7 @@ function BoardFilterMenu(props: {
           {props.swarm.members.map((member) => (
             <MenuRadioItem key={member.name} value={member.name}>
               <span className="flex min-w-0 items-center gap-2">
-                <SwarmAvatar bee={memberBee(props.swarm.members, member.name)} size="sm" />
+                <SwarmAvatar bee={beeFromMap(props.beeByName, member.name)} size="sm" />
                 <span className="min-w-0 flex-1 truncate">{member.name}</span>
                 <MenuRadioItemIndicator />
               </span>
@@ -642,6 +647,7 @@ function BoardFilterMenu(props: {
 
 function BoardComposer(props: {
   swarm: AgySwarmSnapshot;
+  beeByName: ReadonlyMap<string, BeeColors>;
   threadRef: ScopedThreadRef;
   defaultChannel: string;
   draft: string;
@@ -789,7 +795,7 @@ function BoardComposer(props: {
           @all
         </button>
         {quickWorkers.map((worker) => {
-          const bee = memberBee(props.swarm.members, worker.name);
+          const bee = beeFromMap(props.beeByName, worker.name);
           return (
             <button
               key={worker.name}
@@ -863,7 +869,7 @@ function BoardComposer(props: {
   );
 }
 
-export function SwarmBoard(props: {
+function SwarmBoardView(props: {
   swarm: AgySwarmSnapshot;
   threadRef: ScopedThreadRef;
   filter: PostFilter;
@@ -919,13 +925,14 @@ export function SwarmBoard(props: {
   const remainingCount = Math.max(0, totalPostCount - allPosts.length);
   const canLoadEarlier = historyHasMore && earliestSeq > 1 && remainingCount > 0;
 
+  const beeByName = buildMemberBeeMap(props.swarm.members);
   const baseFilteredPosts = filterPosts(props.swarm, effectiveFilter, allPosts);
-  const signalCount = baseFilteredPosts.filter((post) =>
-    matchesBoardQuickFilter(post, "signals"),
-  ).length;
-  const mentionCount = baseFilteredPosts.filter((post) =>
-    matchesBoardQuickFilter(post, "mentions"),
-  ).length;
+  let signalCount = 0;
+  let mentionCount = 0;
+  for (const post of baseFilteredPosts) {
+    if (matchesBoardQuickFilter(post, "signals")) signalCount += 1;
+    if (matchesBoardQuickFilter(post, "mentions")) mentionCount += 1;
+  }
   const posts =
     quickFilter === "all"
       ? baseFilteredPosts
@@ -965,12 +972,13 @@ export function SwarmBoard(props: {
     scrollToFocused(focusedPostIndex);
   }, [highlightedSeq, focusedPostIndex]);
 
-  const toggleExpanded = (seq: number) =>
+  const toggleExpanded = useStableCallback((seq: number) =>
     setExpanded((current) => {
       const next = new Set(current);
       if (!next.delete(seq)) next.add(seq);
       return next;
-    });
+    }),
+  );
 
   const setFollow = (follow: boolean) => {
     props.onFollowChange(follow);
@@ -987,7 +995,7 @@ export function SwarmBoard(props: {
     props.onClearFocus?.();
   };
 
-  const handleJumpToSeq = (seq: number) => {
+  const handleJumpToSeq = useStableCallback((seq: number) => {
     props.onFollowChange(false);
     setUnfollowHead(props.swarm.head);
     setLocalHighlightSeq(seq);
@@ -1012,27 +1020,27 @@ export function SwarmBoard(props: {
       title: gt`Post #${{ seq }} is earlier in history`,
       description: gt`Load earlier posts to jump to it.`,
     });
-  };
+  });
 
-  const handleFilterMember = (memberName: string) => {
+  const handleFilterMember = useStableCallback((memberName: string) => {
     const nextMember = filter.member === memberName ? null : memberName;
     onFilterChange({ ...filter, member: nextMember });
-  };
+  });
 
-  const handleMentionMember = (memberName: string) => {
+  const handleMentionMember = useStableCallback((memberName: string) => {
     if (props.onNavigateToMember) {
       props.onNavigateToMember(memberName);
       return;
     }
     handleFilterMember(memberName);
-  };
+  });
 
-  const handleSelectChannel = (channelName: string | null) => {
+  const handleSelectChannel = useStableCallback((channelName: string | null) => {
     if (props.focusedChannel) props.onClearFocus?.();
     onFilterChange({ ...filter, channel: channelName });
-  };
+  });
 
-  const handleReply = (post: AgySwarmPost) => {
+  const handleReply = useStableCallback((post: AgySwarmPost) => {
     const prefix = `@${post.from} `;
     if (!composerDraft.includes(`@${post.from}`)) {
       const trimmed = composerDraft.trimStart();
@@ -1040,18 +1048,18 @@ export function SwarmBoard(props: {
     }
     setComposerChannelOverride({ swarmId: props.swarm.id, channel: post.channel });
     setComposerFocusSignal((count) => count + 1);
-  };
+  });
 
-  const handleCite = (seq: number) => {
+  const handleCite = useStableCallback((seq: number) => {
     const token = `#${seq}`;
     if (!composerDraft.includes(token)) {
       const suffix = composerDraft.length === 0 || composerDraft.endsWith(" ") ? "" : " ";
       setComposerDraft(`${composerDraft}${suffix}${token} `);
     }
     setComposerFocusSignal((count) => count + 1);
-  };
+  });
 
-  const handleCopy = (post: AgySwarmPost) => {
+  const handleCopy = useStableCallback((post: AgySwarmPost) => {
     if (typeof navigator === "undefined" || !navigator.clipboard) return;
     void navigator.clipboard.writeText(post.text).then(
       () => {
@@ -1067,7 +1075,7 @@ export function SwarmBoard(props: {
         });
       },
     );
-  };
+  });
 
   const handleLoadEarlier = async () => {
     if (!canLoadEarlier || loadingOlder) return;
@@ -1141,6 +1149,7 @@ export function SwarmBoard(props: {
           </InputGroup>
           <BoardFilterMenu
             swarm={props.swarm}
+            beeByName={beeByName}
             filter={effectiveFilter}
             onFilterChange={onFilterChange}
           />
@@ -1359,7 +1368,7 @@ export function SwarmBoard(props: {
           renderItem={({ item }) => (
             <PostRow
               post={item}
-              bee={memberBee(props.swarm.members, item.from)}
+              bee={beeFromMap(beeByName, item.from)}
               cue={postCue(item, openedSeq)}
               unreadDivider={item.seq === unreadSeq}
               expanded={expanded.has(item.seq)}
@@ -1370,7 +1379,7 @@ export function SwarmBoard(props: {
               onToggleExpanded={toggleExpanded}
               onFilterMember={handleFilterMember}
               onMentionMember={handleMentionMember}
-              onMentionChannel={(channelName) => handleSelectChannel(channelName)}
+              onMentionChannel={handleSelectChannel}
               onJumpToSeq={handleJumpToSeq}
               onReply={handleReply}
               onCite={handleCite}
@@ -1408,6 +1417,7 @@ export function SwarmBoard(props: {
       {canPost ? (
         <BoardComposer
           swarm={props.swarm}
+          beeByName={beeByName}
           threadRef={props.threadRef}
           defaultChannel={effectiveChannel ?? MAIN_CHANNEL}
           draft={composerDraft}
@@ -1421,3 +1431,21 @@ export function SwarmBoard(props: {
     </div>
   );
 }
+
+export const SwarmBoard = memo(
+  SwarmBoardView,
+  (previous, next) =>
+    areSwarmBoardSnapshotsEqual(previous.swarm, next.swarm) &&
+    previous.threadRef.environmentId === next.threadRef.environmentId &&
+    previous.threadRef.threadId === next.threadRef.threadId &&
+    previous.filter.member === next.filter.member &&
+    previous.filter.channel === next.filter.channel &&
+    previous.filter.query === next.filter.query &&
+    previous.follow === next.follow &&
+    previous.focusedSeq === next.focusedSeq &&
+    previous.focusedChannel === next.focusedChannel &&
+    previous.onFilterChange === next.onFilterChange &&
+    previous.onFollowChange === next.onFollowChange &&
+    previous.onNavigateToMember === next.onNavigateToMember &&
+    previous.onClearFocus === next.onClearFocus,
+);

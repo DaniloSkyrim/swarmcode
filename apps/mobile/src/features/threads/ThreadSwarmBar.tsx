@@ -21,9 +21,15 @@ export function ThreadSwarmBar(props: {
   const { swarm } = useAgySwarm(props.environmentId, props.threadId);
   if (swarm === null) return null;
 
-  const live = swarm.members.filter((member) => member.state !== "killed");
-  const working = live.filter((member) => member.state === "working").length;
-  const needsInput = live.filter((member) => member.state === "needs-input").length;
+  let liveCount = 0;
+  let working = 0;
+  let needsInput = 0;
+  for (const member of swarm.members) {
+    if (member.state === "killed") continue;
+    liveCount += 1;
+    if (member.state === "working") working += 1;
+    else if (member.state === "needs-input") needsInput += 1;
+  }
   const milestones = swarm.plan?.milestones ?? [];
   const passedMilestones = milestones.filter((milestone) => milestone.status === "passed").length;
   const rounds = swarm.plan?.rounds ?? [];
@@ -76,7 +82,7 @@ export function ThreadSwarmBar(props: {
               <Var>{working}</Var> working
             </T>
           ) : (
-            gt`${plural({ count: live.length }, { one: part`${{ count: live.length }} member`, other: part`${{ count: live.length }} members` })}`
+            gt`${plural({ count: liveCount }, { one: part`${{ count: liveCount }} member`, other: part`${{ count: liveCount }} members` })}`
           )}
         </Text>
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-muted" />

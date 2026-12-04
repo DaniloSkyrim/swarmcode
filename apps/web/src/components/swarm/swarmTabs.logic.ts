@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 
 import {
-  graphFrame,
+  areSwarmMetricsEqual,
   postBody,
   visibleChannels,
   type GraphFrame,
@@ -481,62 +481,96 @@ export function buildGraphDetails(
   posts: ReadonlyArray<AgySwarmPost>,
   expandAll: boolean,
 ): GraphDetails {
-  const frame = graphFrame(members, posts, expandAll);
   const memberSet = new Set(members.map((member) => member.name));
+  const hasRetired = members.some((member) => member.killedAt !== null);
+  const edges = new Map<string, { from: string; to: string; count: number; viaAll: boolean }>();
+  const allPosts = new Map<string, number>();
+  const unaddressed = new Set<string>();
+  const active = new Set<string>();
   const postsByEdge = new Map<string, AgySwarmPost[]>();
   const latestPostByMember = new Map<string, AgySwarmPost>();
   const latestSeq = posts.at(-1)?.seq ?? null;
   const latestEdgeKeys = new Set<string>();
 
-  for (const post of posts) {
-    if (memberSet.has(post.from)) {
-      latestPostByMember.set(post.from, post);
+  const recordEdge = (from: string, to: string, viaAll: boolean, post: AgySwarmPost) => {
+    const key = `${from}>${to}`;
+    const existing = edges.get(key);
+    if (existing === undefined) {
+      edges.set(key, { from, to, count: 1, viaAll });
+    } else {
+      existing.count += 1;
+      existing.viaAll &&= viaAll;
     }
-    if (post.kind === "system" || post.kind === "stall" || post.kind === "brief") continue;
-    if (!memberSet.has(post.from)) continue;
+    const bucket = postsByEdge.get(key);
+    if (bucket === undefined) {
+      postsByEdge.set(key, [post]);
+    } else {
+      bucket.push(post);
+    }
+    if (latestSeq !== null && post.seq === latestSeq) {
+      latestEdgeKeys.add(key);
+    }
+  };
 
-    const reachable = members.filter(
-      (member) => member.killedAt === null || member.killedAt > post.createdAt,
-    );
-    const targets = new Set<string>();
+  for (const post of posts) {
+    if (!memberSet.has(post.from)) continue;
+    latestPostByMember.set(post.from, post);
+    if (post.kind === "system" || post.kind === "stall") continue;
+    active.add(post.from);
+    if (post.kind === "brief") continue;
+
+    // A retired member is drawn only for what reached it before it left.
+    const reachable = hasRetired
+      ? members.filter((member) => member.killedAt === null || member.killedAt > post.createdAt)
+      : members;
+
+    if (post.mentions.length === 0) {
+      unaddressed.add(post.from);
+      continue;
+    }
+
+    const direct = new Set<string>();
+    let mentionsAll = false;
     for (const token of post.mentions) {
-      if (token === "all") continue;
+      if (token === "all") {
+        mentionsAll = true;
+        allPosts.set(post.from, (allPosts.get(post.from) ?? 0) + 1);
+        continue;
+      }
       if (token.startsWith("#")) {
         const channel = token.slice(1);
         for (const member of reachable) {
           if (member.role === "coordinator" || member.channels.includes(channel)) {
-            targets.add(member.name);
+            direct.add(member.name);
           }
         }
       } else {
         for (const member of reachable) {
-          if (matchesMemberOrGroup(member, token)) targets.add(member.name);
+          if (matchesMemberOrGroup(member, token)) direct.add(member.name);
         }
       }
     }
-    if (expandAll && post.mentions.includes("all")) {
-      for (const member of reachable) {
-        targets.add(member.name);
-      }
+    direct.delete(post.from);
+    for (const to of direct) {
+      recordEdge(post.from, to, false, post);
+      active.add(to);
     }
-    targets.delete(post.from);
-
-    for (const to of targets) {
-      const key = `${post.from}>${to}`;
-      const bucket = postsByEdge.get(key) ?? [];
-      bucket.push(post);
-      postsByEdge.set(key, bucket);
-      if (latestSeq !== null && post.seq === latestSeq) {
-        latestEdgeKeys.add(key);
+    if (expandAll && mentionsAll) {
+      for (const member of reachable) {
+        if (member.name === post.from || direct.has(member.name)) continue;
+        recordEdge(post.from, member.name, true, post);
+        active.add(member.name);
       }
     }
   }
 
+  const edgeList: SwarmEdge[] = [...edges.values()];
+  const frame: GraphFrame = { edges: edgeList, allPosts, unaddressed, active };
   const edgeDetails = new Map<string, GraphEdgeDetail>();
   const sentCounts = new Map<string, number>();
   const receivedCounts = new Map<string, number>();
 
-  for (const edge of frame.edges) {
+  for (const edge of edgeList) {
     const key = `${edge.from}>${edge.to}`;
     const matchedPosts = postsByEdge.get(key) ?? [];
     edgeDetails.set(key, {
@@ -573,4 +607,135 @@ export function buildGraphDetails(
   }
 
   return { frame, edgeDetails, latestEdgeKeys, delegations, memberStats };
+}
+
+function stringArraysEqual(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function postWindowsEqual(
+  left: ReadonlyArray<AgySwarmPost>,
+  right: ReadonlyArray<AgySwarmPost>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  if (left.length === 0) return true;
+  const leftFirst = left[0]!;
+  const rightFirst = right[0]!;
+  const leftLast = left[left.length - 1]!;
+  const rightLast = right[right.length - 1]!;
+  return (
+    leftFirst.seq === rightFirst.seq &&
+    leftLast.seq === rightLast.seq &&
+    leftLast.text === rightLast.text
+  );
+}
+
+/**
+ * Compares only the snapshot fields SwarmBoard renders, ignoring high-frequency activity,
+ * token metrics, plan, title, and doneAt ticks so the board skips O(P) re-filtering.
+ */
+export function areSwarmBoardSnapshotsEqual(
+  left: AgySwarmSnapshot,
+  right: AgySwarmSnapshot,
+): boolean {
+  if (left === right) return true;
+  if (
+    left.id !== right.id ||
+    left.head !== right.head ||
+    left.oldestIncludedSeq !== right.oldestIncludedSeq ||
+    left.totalPostCount !== right.totalPostCount
+  ) {
+    return false;
+  }
+  if (!postWindowsEqual(left.posts, right.posts)) return false;
+  if (left.channels.length !== right.channels.length) return false;
+  for (let i = 0; i < left.channels.length; i += 1) {
+    const a = left.channels[i]!;
+    const b = right.channels[i]!;
+    if (a.name !== b.name || a.topic !== b.topic || a.archived !== b.archived) return false;
+  }
+  if (left.members.length !== right.members.length) return false;
+  for (let i = 0; i < left.members.length; i += 1) {
+    const a = left.members[i]!;
+    const b = right.members[i]!;
+    if (
+      a.name !== b.name ||
+      a.role !== b.role ||
+      a.threadId !== b.threadId ||
+      a.state !== b.state ||
+      a.lastReadSeq !== b.lastReadSeq ||
+      !stringArraysEqual(a.channels, b.channels)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Compares only the posts and member topology fields SwarmGraph uses for layout and edges,
+ * ignoring high-frequency activity strings, token metrics, and read cursors.
+ */
+export function areSwarmGraphTopologyEqual(
+  leftMembers: ReadonlyArray<AgySwarmMember>,
+  leftPosts: ReadonlyArray<AgySwarmPost>,
+  rightMembers: ReadonlyArray<AgySwarmMember>,
+  rightPosts: ReadonlyArray<AgySwarmPost>,
+): boolean {
+  if (!postWindowsEqual(leftPosts, rightPosts)) return false;
+  if (leftMembers === rightMembers) return true;
+  if (leftMembers.length !== rightMembers.length) return false;
+  for (let i = 0; i < leftMembers.length; i += 1) {
+    const a = leftMembers[i]!;
+    const b = rightMembers[i]!;
+    if (
+      a.name !== b.name ||
+      a.role !== b.role ||
+      a.state !== b.state ||
+      a.killedAt !== b.killedAt ||
+      a.addedBy !== b.addedBy ||
+      a.lastPostSeq !== b.lastPostSeq ||
+      !stringArraysEqual(a.channels, b.channels)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Compares every member field displayed by SwarmMembers's MemberCard and MemberInspector. */
+export function areSwarmMembersEqualForCard(left: AgySwarmMember, right: AgySwarmMember): boolean {
+  if (left === right) return true;
+  return (
+    left.name === right.name &&
+    left.threadId === right.threadId &&
+    left.role === right.role &&
+    left.state === right.state &&
+    left.activity === right.activity &&
+    left.model === right.model &&
+    left.instanceId === right.instanceId &&
+    left.workspace === right.workspace &&
+    left.worktreePath === right.worktreePath &&
+    left.branch === right.branch &&
+    left.scratchDir === right.scratchDir &&
+    left.canManage === right.canManage &&
+    left.readOnly === right.readOnly &&
+    left.lastPostSeq === right.lastPostSeq &&
+    left.lastReadSeq === right.lastReadSeq &&
+    left.brief === right.brief &&
+    left.addedBy === right.addedBy &&
+    left.killedAt === right.killedAt &&
+    stringArraysEqual(left.owns, right.owns) &&
+    stringArraysEqual(left.channels, right.channels) &&
+    areSwarmMetricsEqual(left.metrics, right.metrics)
+  );
 }

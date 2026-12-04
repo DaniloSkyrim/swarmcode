@@ -10,7 +10,9 @@ const SWARM_TOOLS = `Your swarm tools come from the T3 Code MCP server (always u
 | \`t3_swarm\` | \`status\`, \`models\`, \`add\`, \`model\`, \`kill\`, \`title\`, \`plan\`, \`channel\` |
 | \`post_message\` | say something on the board; this is how work is assigned |
 | \`read_board\` | read what has been said |
-| \`swarm_wait\` | short in-turn wait (≤45s); prefer ending your turn to sleep for free |`;
+| \`swarm_wait\` | short in-turn wait (≤45s); prefer ending your turn to sleep for free |
+
+If \`t3_swarm\` is not directly listed (e.g. mid-chat \`/swarm\`), call \`tool_search({ query: "t3_swarm post_message read_board swarm_wait" })\` and invoke them via \`tool_call\`.`;
 
 export function swarmCoordinatorReminder(kind: AgySwarmKind = "swarm"): string {
   if (kind === "boost") {

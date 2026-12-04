@@ -2,6 +2,9 @@ import type { AgySwarmMember, AgySwarmPost, AgySwarmSnapshot } from "@t3tools/co
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  areSwarmBoardSnapshotsEqual,
+  areSwarmGraphTopologyEqual,
+  areSwarmMembersEqualForCard,
   buildGraphDetails,
   channelSummaries,
   composerWakeTargets,
@@ -273,5 +276,135 @@ describe("swarmTabs.logic", () => {
     expect(details.edgeDetails.get("alpha>helper")?.isLatest).toBe(true);
     expect(details.edgeDetails.get("coordinator>alpha")?.isLatest).toBe(false);
     expect(details.memberStats.get("alpha")).toMatchObject({ sent: 1, received: 1 });
+  });
+
+  it("handles retired cutoffs and @all expansion in single-pass buildGraphDetails", () => {
+    const roster = [
+      member("coordinator", { addedBy: "user" }),
+      member("alpha", { addedBy: "coordinator" }),
+      member("old", {
+        addedBy: "coordinator",
+        state: "killed",
+        killedAt: "2026-01-01T00:01:00.000Z",
+      }),
+    ];
+    const posts = [
+      post(1, {
+        from: "coordinator",
+        mentions: ["all"],
+        text: "@all kickoff",
+        createdAt: "2026-01-01T00:00:30.000Z",
+      }),
+      post(2, {
+        from: "coordinator",
+        mentions: ["all"],
+        text: "@all update after old left",
+        createdAt: "2026-01-01T00:02:00.000Z",
+      }),
+    ];
+    const collapsed = buildGraphDetails(roster, posts, false);
+    expect(collapsed.frame.edges).toEqual([]);
+    expect(collapsed.frame.allPosts.get("coordinator")).toBe(2);
+
+    const expanded = buildGraphDetails(roster, posts, true);
+    expect(expanded.edgeDetails.get("coordinator>alpha")?.edge).toMatchObject({
+      count: 2,
+      viaAll: true,
+    });
+    expect(expanded.edgeDetails.get("coordinator>old")?.edge).toMatchObject({
+      count: 1,
+      viaAll: true,
+    });
+    expect([...expanded.latestEdgeKeys]).toEqual(["coordinator>alpha"]);
+  });
+
+  it("isolates activity and token ticks from board and graph structural comparators", () => {
+    const baseMetrics = {
+      turns: 1,
+      inputTokens: 500,
+      outputTokens: 100,
+      cachedInputTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 600,
+      lastContextTokens: 5_000,
+      maxContextTokens: 200_000,
+    };
+    const makeSnap = (
+      memberOverrides: Partial<AgySwarmMember> = {},
+      snapOverrides: Partial<AgySwarmSnapshot> = {},
+    ): AgySwarmSnapshot =>
+      ({
+        id: "swarm-1",
+        title: "Opt",
+        kind: "swarm",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        doneAt: null,
+        head: 1,
+        oldestIncludedSeq: 1,
+        totalPostCount: 1,
+        channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
+        members: [
+          member("coordinator", { metrics: baseMetrics }),
+          member("alpha", { activity: "Reading file", metrics: baseMetrics, ...memberOverrides }),
+        ],
+        posts: [post(1, { from: "coordinator", mentions: ["alpha"], text: "@alpha go" })],
+        plan: null,
+        metrics: baseMetrics,
+        ...snapOverrides,
+      }) as unknown as AgySwarmSnapshot;
+
+    const a = makeSnap();
+    const activityAndMetricTick = makeSnap(
+      {
+        activity: "Running tests",
+        metrics: { ...baseMetrics, turns: 2, totalTokens: 1_500, lastContextTokens: 20_000 },
+      },
+      {
+        metrics: { ...baseMetrics, turns: 2, totalTokens: 1_500 },
+      },
+    );
+    expect(areSwarmBoardSnapshotsEqual(a, activityAndMetricTick)).toBe(true);
+    expect(
+      areSwarmGraphTopologyEqual(
+        a.members,
+        a.posts,
+        activityAndMetricTick.members,
+        activityAndMetricTick.posts,
+      ),
+    ).toBe(true);
+    expect(areSwarmMembersEqualForCard(a.members[0]!, activityAndMetricTick.members[0]!)).toBe(
+      true,
+    );
+    expect(areSwarmMembersEqualForCard(a.members[1]!, activityAndMetricTick.members[1]!)).toBe(
+      false,
+    );
+
+    const newPost = makeSnap(
+      {},
+      {
+        head: 2,
+        totalPostCount: 2,
+        posts: [
+          post(1, { from: "coordinator", mentions: ["alpha"], text: "@alpha go" }),
+          post(2, { from: "alpha", mentions: ["coordinator"], text: "@coordinator [done]" }),
+        ],
+      },
+    );
+    expect(areSwarmBoardSnapshotsEqual(a, newPost)).toBe(false);
+    expect(areSwarmGraphTopologyEqual(a.members, a.posts, newPost.members, newPost.posts)).toBe(
+      false,
+    );
+
+    const stateChange = makeSnap({ state: "waiting" });
+    expect(areSwarmBoardSnapshotsEqual(a, stateChange)).toBe(false);
+    expect(
+      areSwarmGraphTopologyEqual(a.members, a.posts, stateChange.members, stateChange.posts),
+    ).toBe(false);
+
+    const worktreePopulated = makeSnap({ worktreePath: "/repo-wt/alpha" });
+    expect(areSwarmMembersEqualForCard(a.members[1]!, worktreePopulated.members[1]!)).toBe(false);
+
+    const scratchPopulated = makeSnap({ scratchDir: "/tmp/swarm/scratch/alpha" });
+    expect(areSwarmMembersEqualForCard(a.members[1]!, scratchPopulated.members[1]!)).toBe(false);
   });
 });

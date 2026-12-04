@@ -164,17 +164,81 @@ function playCue(svg: SVGSVGElement | null, kind: BeeCue["kind"]) {
 const flap = (svg: SVGSVGElement | null) => playCue(svg, "flap");
 const settle = (svg: SVGSVGElement | null) => playCue(svg, "settle");
 
+interface ObservedWingLoop {
+  readonly animation: Animation;
+  intersecting: boolean;
+}
+
+const wingLoops = new Map<Element, ObservedWingLoop>();
+let wingObserver: IntersectionObserver | null = null;
+let wingReducedMotion: MediaQueryList | null = null;
+
+function syncWingLoop(entry: ObservedWingLoop) {
+  const shouldPlay =
+    entry.intersecting && document.visibilityState === "visible" && !wingReducedMotion?.matches;
+  if (shouldPlay) {
+    if (entry.animation.playState !== "running") entry.animation.play();
+  } else if (entry.animation.playState === "running") {
+    entry.animation.pause();
+  }
+}
+
+function syncAllWingLoops() {
+  for (const entry of wingLoops.values()) syncWingLoop(entry);
+}
+
 // The one loop, as Antigravity's working bees flap: user-approved exception to the no-repaint
-// rule, held to a 2-frame step about 4 times a second and cancelled when the member stops.
+// rule, held to a 2-frame step about 4 times a second and paused whenever offscreen or hidden.
 function workingWings(wing: SVGPathElement | null) {
-  if (!wing || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const loop = wing.animate([{ transform: "translateY(0)" }, { transform: "translateY(-1px)" }], {
-    duration: 500,
-    iterations: Infinity,
-    direction: "alternate",
-    easing: STEP(2),
-  });
-  return () => loop.cancel();
+  if (!wing || typeof wing.animate !== "function") return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const animation = wing.animate(
+    [{ transform: "translateY(0)" }, { transform: "translateY(-1px)" }],
+    {
+      duration: 500,
+      iterations: Infinity,
+      direction: "alternate",
+      easing: STEP(2),
+    },
+  );
+  if (typeof IntersectionObserver === "undefined") {
+    return () => animation.cancel();
+  }
+  animation.pause();
+
+  if (wingObserver === null) {
+    wingReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    wingReducedMotion.addEventListener("change", syncAllWingLoops);
+    document.addEventListener("visibilitychange", syncAllWingLoops);
+    wingObserver = new IntersectionObserver((entries, source) => {
+      if (source !== wingObserver) return;
+      for (const item of entries) {
+        const loop = wingLoops.get(item.target);
+        if (!loop) continue;
+        loop.intersecting = item.isIntersecting;
+        syncWingLoop(loop);
+      }
+    });
+  }
+
+  const entry: ObservedWingLoop = { animation, intersecting: false };
+  wingLoops.set(wing, entry);
+  wingObserver.observe(wing);
+
+  return () => {
+    if (wingLoops.get(wing) === entry) {
+      wingLoops.delete(wing);
+      wingObserver?.unobserve(wing);
+    }
+    animation.cancel();
+    if (wingLoops.size === 0) {
+      wingObserver?.disconnect();
+      wingObserver = null;
+      wingReducedMotion?.removeEventListener("change", syncAllWingLoops);
+      wingReducedMotion = null;
+      document.removeEventListener("visibilitychange", syncAllWingLoops);
+    }
+  };
 }
 
 /**

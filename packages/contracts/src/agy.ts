@@ -167,6 +167,9 @@ export type AgySwarmPlan = typeof AgySwarmPlan.Type;
 export const AgySwarmKind = Schema.Literals(["swarm", "boost", "teamwork"]);
 export type AgySwarmKind = typeof AgySwarmKind.Type;
 
+export const AgySwarmWakePolicy = Schema.Literals(["each", "batch_done"]);
+export type AgySwarmWakePolicy = typeof AgySwarmWakePolicy.Type;
+
 export const AgySwarmSnapshot = Schema.Struct({
   id: Schema.String,
   kind: AgySwarmKind,

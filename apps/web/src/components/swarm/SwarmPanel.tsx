@@ -11,9 +11,10 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, UserPlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { type KeyboardEvent, useId, useState } from "react";
+import { type KeyboardEvent, memo, useId, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
@@ -33,14 +34,13 @@ import { SwarmMembers } from "./SwarmMembers";
 import { SwarmOverview } from "./SwarmOverview";
 import { SwarmcodeBeeIcon } from "./SwarmcodeMascotBee";
 import {
+  areSwarmMetricsEqual,
   boostRoundProgress,
   firstUnreadSeq,
   formatElapsedShort,
   formatTokenCount,
   latestSwarmTimestamp,
-  liveMemberCount,
   milestoneProgress,
-  needsInputMembers,
   nextNeedsInputMember,
   NO_POST_FILTER,
   type PostFilter,
@@ -81,7 +81,7 @@ interface PanelFocusState {
   readonly focusedChannel: string | null;
 }
 
-function SwarmStatusPill(props: {
+const SwarmStatusPill = memo(function SwarmStatusPill(props: {
   done: boolean;
   createdAt: string;
   elapsed: string;
@@ -126,81 +126,85 @@ function SwarmStatusPill(props: {
       </TooltipPopup>
     </Tooltip>
   );
-}
+});
 
-function SwarmMetricsSummary(props: { metrics: AgySwarmMetrics | undefined; elapsed: string }) {
-  const gt = useGT();
-  const { metrics, elapsed } = props;
-  const hasMetrics = metrics !== undefined && (metrics.turns > 0 || metrics.totalTokens > 0);
-  if (!hasMetrics && !elapsed) return null;
-  const tokensText = metrics ? formatTokenCount(metrics.totalTokens) : "";
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/85" />
-        }
-      >
-        {hasMetrics ? (
-          metrics.totalTokens > 0 ? (
-            <T>
-              <Var>{metrics.turns}</Var>t · <Var>{tokensText}</Var>
-            </T>
-          ) : (
-            <T>
-              <Var>{metrics.turns}</Var>t
-            </T>
-          )
-        ) : (
-          elapsed
-        )}
-      </TooltipTrigger>
-      <TooltipPopup>
-        <div className="flex flex-col gap-0.5 text-xs tabular-nums">
+const SwarmMetricsSummary = memo(
+  function SwarmMetricsSummary(props: { metrics: AgySwarmMetrics | undefined; elapsed: string }) {
+    const gt = useGT();
+    const { metrics, elapsed } = props;
+    const hasMetrics = metrics !== undefined && (metrics.turns > 0 || metrics.totalTokens > 0);
+    if (!hasMetrics && !elapsed) return null;
+    const tokensText = metrics ? formatTokenCount(metrics.totalTokens) : "";
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/85" />
+          }
+        >
           {hasMetrics ? (
-            <>
-              <span>
-                {gt`${plural({ count: metrics.turns }, { one: part`${{ count: metrics.turns }} turn`, other: part`${{ count: metrics.turns }} turns` })}`}
-              </span>
-              {metrics.totalTokens > 0 ? (
-                <>
-                  <span>
-                    {gt`Total: ${{ tokens: metrics.totalTokens.toLocaleString() }} tokens`}
-                  </span>
-                  <span>
-                    {gt`Input: ${{ input: formatTokenCount(metrics.inputTokens) }} · Output: ${{ output: formatTokenCount(metrics.outputTokens) }}`}
-                  </span>
-                  {metrics.cachedInputTokens > 0 && metrics.inputTokens > 0 ? (
+            metrics.totalTokens > 0 ? (
+              <T>
+                <Var>{metrics.turns}</Var>t · <Var>{tokensText}</Var>
+              </T>
+            ) : (
+              <T>
+                <Var>{metrics.turns}</Var>t
+              </T>
+            )
+          ) : (
+            elapsed
+          )}
+        </TooltipTrigger>
+        <TooltipPopup>
+          <div className="flex flex-col gap-0.5 text-xs tabular-nums">
+            {hasMetrics ? (
+              <>
+                <span>
+                  {gt`${plural({ count: metrics.turns }, { one: part`${{ count: metrics.turns }} turn`, other: part`${{ count: metrics.turns }} turns` })}`}
+                </span>
+                {metrics.totalTokens > 0 ? (
+                  <>
                     <span>
-                      {gt`Uncached input: ${{
-                        uncached: formatTokenCount(
-                          Math.max(0, metrics.inputTokens - metrics.cachedInputTokens),
-                        ),
-                      }} · Cached: ${{ cached: formatTokenCount(metrics.cachedInputTokens) }} (${{
-                        percent: Math.min(
-                          100,
-                          Math.round((metrics.cachedInputTokens / metrics.inputTokens) * 100),
-                        ),
-                      }}%)`}
+                      {gt`Total: ${{ tokens: metrics.totalTokens.toLocaleString() }} tokens`}
                     </span>
-                  ) : null}
-                  {metrics.reasoningTokens > 0 ? (
                     <span>
-                      {gt`Reasoning: ${{ reasoning: formatTokenCount(metrics.reasoningTokens) }} (included in output)`}
+                      {gt`Input: ${{ input: formatTokenCount(metrics.inputTokens) }} · Output: ${{ output: formatTokenCount(metrics.outputTokens) }}`}
                     </span>
-                  ) : null}
-                </>
-              ) : null}
-            </>
-          ) : null}
-          {elapsed ? (
-            <span className="text-muted-foreground">{gt`Elapsed: ${{ elapsed }}`}</span>
-          ) : null}
-        </div>
-      </TooltipPopup>
-    </Tooltip>
-  );
-}
+                    {metrics.cachedInputTokens > 0 && metrics.inputTokens > 0 ? (
+                      <span>
+                        {gt`Uncached input: ${{
+                          uncached: formatTokenCount(
+                            Math.max(0, metrics.inputTokens - metrics.cachedInputTokens),
+                          ),
+                        }} · Cached: ${{ cached: formatTokenCount(metrics.cachedInputTokens) }} (${{
+                          percent: Math.min(
+                            100,
+                            Math.round((metrics.cachedInputTokens / metrics.inputTokens) * 100),
+                          ),
+                        }}%)`}
+                      </span>
+                    ) : null}
+                    {metrics.reasoningTokens > 0 ? (
+                      <span>
+                        {gt`Reasoning: ${{ reasoning: formatTokenCount(metrics.reasoningTokens) }} (included in output)`}
+                      </span>
+                    ) : null}
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {elapsed ? (
+              <span className="text-muted-foreground">{gt`Elapsed: ${{ elapsed }}`}</span>
+            ) : null}
+          </div>
+        </TooltipPopup>
+      </Tooltip>
+    );
+  },
+  (previous, next) =>
+    previous.elapsed === next.elapsed && areSwarmMetricsEqual(previous.metrics, next.metrics),
+);
 
 export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -221,6 +225,93 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const canAddWorker = useAtomValue(agySwarmEnvironment.add.permissionAtom(props.environmentId));
   const { swarm, loaded, error } = useAgySwarm(props.environmentId, props.threadRef.threadId);
+
+  const setView = (next: SwarmView) => {
+    if (swarm !== null && (next === "board" || selectedView === "board")) {
+      setBoardSeenState({ key: viewKey, head: swarm.head });
+    }
+    rememberView(viewKey, next);
+    setViewState({ key: viewKey, view: next });
+  };
+
+  const clearFocus = useStableCallback(() => {
+    setFocusState({
+      key: viewKey,
+      focusedMember: null,
+      focusedSeq: null,
+      focusedChannel: null,
+    });
+  });
+
+  const navigateToMember = useStableCallback((memberName: string) => {
+    setFocusState({
+      key: viewKey,
+      focusedMember: memberName,
+      focusedSeq: null,
+      focusedChannel: null,
+    });
+    setView("members");
+  });
+
+  const navigateToBoardMember = useStableCallback((memberName: string) => {
+    setFilter({ ...NO_POST_FILTER, member: memberName });
+    setFocusState({
+      key: viewKey,
+      focusedMember: null,
+      focusedSeq: null,
+      focusedChannel: null,
+    });
+    setView("board");
+  });
+
+  const navigateToBoardSeq = useStableCallback((seq: number, channel?: string) => {
+    setFilter(channel ? { ...NO_POST_FILTER, channel } : NO_POST_FILTER);
+    setFollow(false);
+    setFocusState({
+      key: viewKey,
+      focusedMember: null,
+      focusedSeq: seq,
+      focusedChannel: channel ?? null,
+    });
+    setView("board");
+  });
+
+  const navigateToBoardChannel = useStableCallback((channel: string) => {
+    setFilter({ ...NO_POST_FILTER, channel });
+    setFocusState({
+      key: viewKey,
+      focusedMember: null,
+      focusedSeq: null,
+      focusedChannel: channel,
+    });
+    setView("board");
+  });
+
+  const navigateToGraph = useStableCallback((memberName?: string) => {
+    setFocusState({
+      key: viewKey,
+      focusedMember: memberName ?? null,
+      focusedSeq: null,
+      focusedChannel: null,
+    });
+    setView("graph");
+  });
+
+  const navigateToGraphMember = useStableCallback((memberName: string) => {
+    navigateToGraph(memberName);
+  });
+
+  const openMember = useStableCallback(
+    (member: AgySwarmMember, intent: "primary" | "alternate" = "primary") => {
+      openSideThread({
+        threadRef: scopeThreadRef(props.environmentId, member.threadId),
+        panelRef: props.threadRef,
+        intent,
+        navigate: (next) =>
+          void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(next) }),
+      });
+    },
+  );
 
   if (swarm === null) {
     if (!loaded && error === null) return null;
@@ -246,85 +337,10 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
     );
   }
 
-  const setView = (next: SwarmView) => {
-    if (next === "board" || selectedView === "board") {
-      setBoardSeenState({ key: viewKey, head: swarm.head });
-    }
-    rememberView(viewKey, next);
-    setViewState({ key: viewKey, view: next });
-  };
-
   const activeFocus = focusState?.key === viewKey ? focusState : null;
   const focusedMember = activeFocus?.focusedMember ?? null;
   const focusedSeq = activeFocus?.focusedSeq ?? null;
   const focusedChannel = activeFocus?.focusedChannel ?? null;
-
-  const clearFocus = () => {
-    setFocusState({
-      key: viewKey,
-      focusedMember: null,
-      focusedSeq: null,
-      focusedChannel: null,
-    });
-  };
-
-  const navigateToMember = (memberName: string) => {
-    setFocusState({
-      key: viewKey,
-      focusedMember: memberName,
-      focusedSeq: null,
-      focusedChannel: null,
-    });
-    setView("members");
-  };
-
-  const navigateToBoardMember = (memberName: string) => {
-    setFilter({ ...NO_POST_FILTER, member: memberName });
-    setFocusState({
-      key: viewKey,
-      focusedMember: null,
-      focusedSeq: null,
-      focusedChannel: null,
-    });
-    setView("board");
-  };
-
-  const navigateToBoardSeq = (seq: number, channel?: string) => {
-    setFilter(channel ? { ...NO_POST_FILTER, channel } : NO_POST_FILTER);
-    setFollow(false);
-    setFocusState({
-      key: viewKey,
-      focusedMember: null,
-      focusedSeq: seq,
-      focusedChannel: channel ?? null,
-    });
-    setView("board");
-  };
-
-  const navigateToBoardChannel = (channel: string) => {
-    setFilter({ ...NO_POST_FILTER, channel });
-    setFocusState({
-      key: viewKey,
-      focusedMember: null,
-      focusedSeq: null,
-      focusedChannel: channel,
-    });
-    setView("board");
-  };
-
-  const navigateToGraph = (memberName?: string) => {
-    setFocusState({
-      key: viewKey,
-      focusedMember: memberName ?? null,
-      focusedSeq: null,
-      focusedChannel: null,
-    });
-    setView("graph");
-  };
-
-  const navigateToGraphMember = (memberName: string) => {
-    navigateToGraph(memberName);
-  };
 
   const milestones = milestoneProgress(swarm.plan);
   const rounds = boostRoundProgress(swarm.plan);
@@ -334,20 +350,17 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
       : rounds !== null
         ? String(rounds.total)
         : null;
-  const waitingInput = needsInputMembers(swarm.members);
-  const workingCount = swarm.members.filter((member) => member.state === "working").length;
+  const waitingInput: AgySwarmMember[] = [];
+  let workingCount = 0;
+  let liveCount = 0;
+  for (const member of swarm.members) {
+    if (member.state !== "killed") liveCount += 1;
+    if (member.state === "working") workingCount += 1;
+    else if (member.state === "needs-input") waitingInput.push(member);
+  }
   const elapsed = formatElapsedShort(swarm.createdAt, latestSwarmTimestamp(swarm));
   const jumpShortcut = shortcutLabelForCommand(keybindings, "swarm.jumpNeedsInput");
   const kindLabel = KIND_LABELS[swarm.kind];
-  const openMember = (member: AgySwarmMember, intent: "primary" | "alternate" = "primary") => {
-    openSideThread({
-      threadRef: scopeThreadRef(props.environmentId, member.threadId),
-      panelRef: props.threadRef,
-      intent,
-      navigate: (next) =>
-        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(next) }),
-    });
-  };
   const handleJumpNeedsInput = () => {
     const target =
       nextNeedsInputMember(swarm.members, props.threadRef.threadId) ?? waitingInput[0] ?? null;
@@ -358,7 +371,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
   const views: ReadonlyArray<{ key: SwarmView; count: string | number | null }> = [
     { key: "overview", count: overviewCount },
     { key: "board", count: swarm.head },
-    { key: "members", count: liveMemberCount(swarm.members) },
+    { key: "members", count: liveCount },
     { key: "graph", count: null },
   ];
   const view = views.some((entry) => entry.key === selectedView) ? selectedView : "overview";
@@ -553,7 +566,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
         ) : null}
       </div>
 
-      {canAddWorker ? (
+      {canAddWorker && addWorkerOpen ? (
         <SwarmAddWorkerDialog
           key={swarm.id}
           open={addWorkerOpen}

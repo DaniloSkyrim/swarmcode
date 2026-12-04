@@ -1010,7 +1010,7 @@ function SwarmEntranceRunner(props: { readonly entrance: ActiveSwarmEntrance }) 
         let cardPres = computeSwarmDetailsCardPresentation(elapsed, tuckOffset);
         if (detailsEl?.isConnected) {
           if (pres.widthPx >= targetWidth) {
-            strandedAtMs ??= elapsed;
+            if (strandedAtMs == null) strandedAtMs = elapsed;
             cardPres = recoverStrandedDetailsCard(cardPres, elapsed - strandedAtMs);
           }
           applyDetailsCardPresentation(detailsEl, cardPres);

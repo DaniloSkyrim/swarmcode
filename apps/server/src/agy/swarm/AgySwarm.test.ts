@@ -2342,7 +2342,7 @@ it.effect(
 
         for (const testCase of cases) {
           yield* emitTurnItem(workerId, testCase.item);
-          yield* TestClock.adjust("300 millis");
+          yield* TestClock.adjust("1100 millis");
           const next = yield* Queue.take(snapshots);
           const worker = next?.members.find((member) => member.name === "worker");
           assert.strictEqual(worker?.state, "working");
@@ -2359,13 +2359,13 @@ it.effect(
             { id: "2", text: "Track live tool activity", status: "completed" },
           ],
         });
-        yield* TestClock.adjust("500 millis");
+        yield* TestClock.adjust("1200 millis");
         assert.strictEqual(yield* Queue.size(snapshots), 0);
 
         // Very long command inputs are truncated cleanly so snapshots stay bounded.
         const longCommand = `vp test run ${"very-long-segment/".repeat(12)}AgySwarm.test.ts`;
         yield* emitTurnItem(workerId, { type: "command_execution", input: longCommand });
-        yield* TestClock.adjust("300 millis");
+        yield* TestClock.adjust("1100 millis");
         const truncatedSnap = yield* Queue.take(snapshots);
         const truncatedActivity = truncatedSnap?.members.find(
           (member) => member.name === "worker",
@@ -2411,7 +2411,7 @@ it.effect(
             type: "file_change",
             fileName: "apps/web/src/components/swarm/SwarmPanel.tsx",
           });
-          yield* TestClock.adjust("300 millis");
+          yield* TestClock.adjust("1100 millis");
           const afterTool = yield* Queue.take(snapshots);
           assert.strictEqual(
             afterTool?.members.find((member) => member.name === "worker")?.activity,
@@ -2561,4 +2561,1279 @@ it.live("clears member.activity when a turn ends, fails, or the member is killed
         yield* Fiber.interrupt(watcher);
       }),
   ),
+);
+
+it.effect(
+  "debounces metric-only disk writes without waking swarm_wait and batches @all saves into one write",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* realFs.makeTempDirectoryScoped({ prefix: "agy-swarm-io-" });
+        let renameCount = 0;
+        let onRename: Deferred.Deferred<void> | undefined;
+        const countingFs = {
+          ...realFs,
+          rename: (from: string, to: string) =>
+            realFs.rename(from, to).pipe(
+              Effect.tap(() =>
+                Effect.gen(function* () {
+                  if (to.endsWith(".json")) {
+                    renameCount += 1;
+                    if (onRename !== undefined) {
+                      yield* Deferred.succeed(onRename, undefined);
+                    }
+                  }
+                }),
+              ),
+            ),
+        } as unknown as FileSystem.FileSystem;
+
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const sent: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: (input: { readonly threadId: ThreadId; readonly text: string }) =>
+            Effect.sync(() => {
+              sent.push({ threadId: input.threadId, text: input.text });
+            }),
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const launches = {
+          launch: (input: { readonly threadId: ThreadId }) =>
+            Effect.sync(() => {
+              shells.set(input.threadId, makeShell(input.threadId, "completed"));
+              return { projection: { thread: shells.get(input.threadId) } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          metricsFlushMs: 2_000,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(FileSystem.FileSystem, countingFs),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed([]),
+              } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+              Layer.succeed(
+                GitWorkflowService.GitWorkflowService,
+                {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+              ),
+              Layer.succeed(
+                ProjectService.ProjectService,
+                {} as unknown as ProjectService.ProjectService["Service"],
+              ),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        yield* swarm.add(coordinatorId, {
+          workers: [
+            { name: "w1", brief: "task 1" },
+            { name: "w2", brief: "task 2" },
+            { name: "w3", brief: "task 3" },
+          ],
+        });
+        const snap = yield* swarm.snapshot(coordinatorId);
+        const w1Id = snap!.members.find((m) => m.name === "w1")!.threadId;
+
+        // @all waking 3 idle workers performs 1 batched disk save instead of 1 + 3.
+        const renamesBeforeAll = renameCount;
+        yield* swarm.post(coordinatorId, { text: "@all sync checkpoint" });
+        assert.strictEqual(renameCount - renamesBeforeAll, 1);
+        assert.lengthOf(sent, 3);
+
+        // Park w1 in swarm_wait and emit high-frequency metric ticks: zero immediate disk writes and no wake.
+        const waiter = yield* Effect.forkChild(
+          swarm.wait(w1Id, { mentionsOnly: true, timeoutSeconds: 10 }),
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        const renamesBeforeMetrics = renameCount;
+        for (let i = 1; i <= 5; i++) {
+          yield* PubSub.publish(events, {
+            id: EventId.make(`evt:metric:${i}`),
+            type: "provider-thread.updated",
+            threadId: w1Id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: w1Id,
+              appThreadId: w1Id,
+              contextUsage: { usedTokens: i * 10_000, maxTokens: 200_000 },
+            },
+          } as unknown as OrchestrationV2DomainEvent);
+        }
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        // In-memory metrics reflect the latest tick immediately without rewriting disk.
+        assert.strictEqual(renameCount, renamesBeforeMetrics);
+        const statusNow = yield* swarm.status(coordinatorId);
+        assert.include(statusNow, "ctx ~50k/200k");
+
+        // Debounced flush writes once after 2s without waking parked swarm_wait.
+        const flushed = yield* Deferred.make<void>();
+        onRename = flushed;
+        yield* TestClock.adjust("2100 millis");
+        yield* Deferred.await(flushed);
+        onRename = undefined;
+        assert.strictEqual(renameCount, renamesBeforeMetrics + 1);
+
+        // Stored JSON on disk has the flushed context metrics.
+        const swarmFile = path.join(stateDir, "agy", "swarms", `${snap!.id}.json`);
+        const raw = yield* realFs.readFileString(swarmFile);
+        assert.include(raw, '"lastContextTokens":50000');
+
+        // Confirm waiter is still parked until a real mention arrives.
+        yield* swarm.post(coordinatorId, { text: "@w1 wake now" });
+        const waited = yield* Fiber.join(waiter);
+        assert.isFalse(waited.timedOut);
+        assert.include(waited.posts, "wake now");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "scopes non-coordinator worker wakes to mentions/owned channels, auto-spills oversized posts, and warns saturated workers",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, setStatus, emitProviderThreadContext, nextWake }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* swarm.channel(coordinatorId, { op: "create", channel: "backend" });
+          yield* swarm.add(coordinatorId, {
+            workers: [
+              { name: "api", brief: "own backend", channels: ["backend"] },
+              { name: "ui", brief: "own frontend" },
+            ],
+          });
+          const snap = yield* swarm.snapshot(coordinatorId);
+          const apiId = snap!.members.find((m) => m.name === "api")!.threadId;
+          const uiId = snap!.members.find((m) => m.name === "ui")!.threadId;
+          setStatus(apiId, "completed");
+
+          // Unrelated #main chatter + owned #backend post + direct @api mention.
+          yield* swarm.post(uiId, { text: "unrelated frontend CSS chatter in main" });
+          yield* swarm.post(workerId, { text: "another unrelated main note" });
+          yield* swarm.post(coordinatorId, { text: "backend schema updated", channel: "backend" });
+
+          const apiWake = nextWake();
+          yield* swarm.post(coordinatorId, { text: "@api please verify handler" });
+          yield* apiWake;
+
+          const wakeMsg = sent.find((item) => item.threadId === apiId);
+          assert.isDefined(wakeMsg);
+          assert.include(wakeMsg!.text, "please verify handler");
+          assert.include(wakeMsg!.text, "backend schema updated");
+          assert.notInclude(wakeMsg!.text, "unrelated frontend CSS chatter in main");
+          assert.notInclude(wakeMsg!.text, "another unrelated main note");
+          assert.include(wakeMsg!.text, "+2 other #main posts; read_board if needed");
+
+          // Skipped #main posts remain readable via explicit read_board.
+          const afterRead = yield* swarm.read(apiId, {});
+          assert.include(afterRead.posts, "unrelated frontend CSS chatter in main");
+
+          // Oversized >4KB post auto-spills to sharedDir, truncates in cursor read/wake, and stays full via seqs.
+          const oversizedText = `@api ${"Z".repeat(5_000)}`;
+          setStatus(apiId, "completed");
+          // Put api near compaction to verify worker self-compaction nudge too.
+          yield* emitProviderThreadContext(apiId, { usedTokens: 150_000, maxTokens: 200_000 });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          const spillWake = nextWake();
+          const posted = yield* swarm.post(coordinatorId, { text: oversizedText });
+          yield* spillWake;
+
+          assert.include(posted.note ?? "", "Saved full text to ");
+          assert.include(posted.note ?? "", `post-${posted.seq}.md`);
+
+          const lastApiWake = sent.filter((item) => item.threadId === apiId).at(-1)!;
+          assert.include(lastApiWake.text, "[truncated ");
+          assert.include(lastApiWake.text, `post-${posted.seq}.md`);
+          assert.include(
+            lastApiWake.text,
+            "Context pressure (ctx ~150k/200k [near compaction]): keep reply concise",
+          );
+          assert.notInclude(lastApiWake.text, "Z".repeat(5_000));
+
+          const cursorRead = yield* swarm.read(uiId, {});
+          assert.include(cursorRead.posts, "[truncated ");
+          assert.notInclude(cursorRead.posts, "Z".repeat(5_000));
+
+          const targetedRead = yield* swarm.read(uiId, { seqs: [posted.seq] });
+          assert.include(targetedRead.posts, "Z".repeat(5_000));
+
+          // Verify the spilled markdown file actually exists with full text.
+          const match = /full text at ([^\s]+post-\d+\.md)/u.exec(lastApiWake.text);
+          assert.isNotNull(match);
+          const spilledContent = yield* fs.readFileString(match![1]!);
+          assert.strictEqual(spilledContent, oversizedText);
+        }),
+    ),
+);
+
+it.effect(
+  "one-shot add sets title/plan/wakePolicy, batch_done holds until all workers finish, and batch kill runs worktree cleanup outside lock",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-swarm-batch-opt-" });
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const sent: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+        const launchedTitles: Array<string> = [];
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+        const removeStarted = yield* Deferred.make<void>();
+        const releaseRemove = yield* Deferred.make<void>();
+        let getProvidersCalls = 0;
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: (input: { readonly threadId: ThreadId; readonly text: string }) =>
+            Effect.sync(() => {
+              sent.push({ threadId: input.threadId, text: input.text });
+            }),
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        let wtCounter = 0;
+        const launches = {
+          launch: (input: {
+            readonly threadId: ThreadId;
+            readonly title: string;
+            readonly workspaceStrategy: { readonly type: string };
+          }) =>
+            Effect.sync(() => {
+              launchedTitles.push(input.title);
+              const wtPath =
+                input.workspaceStrategy.type === "worktree" ? `/tmp/wt-${++wtCounter}` : null;
+              const shell = {
+                ...makeShell(input.threadId, "running"),
+                worktreePath: wtPath,
+                branch: wtPath === null ? null : `swarm/branch-${wtCounter}`,
+              } as OrchestrationV2ThreadShell;
+              shells.set(input.threadId, shell);
+              return { projection: { thread: shell } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const providers = {
+          getProviders: Effect.sync(() => {
+            getProvidersCalls += 1;
+            return [
+              {
+                instanceId: ProviderInstanceId.make("codex"),
+                driver: "codex",
+                enabled: true,
+                installed: true,
+                models: [{ slug: "gpt-5", name: "GPT-5" }],
+              },
+            ];
+          }),
+        } as unknown as ProviderRegistry.ProviderRegistry["Service"];
+
+        const removedPaths: Array<string> = [];
+        const gitWorkflow = {
+          localStatus: () => Effect.succeed({ isRepo: true, hasWorkingTreeChanges: false }),
+          removeWorktree: (input: { readonly path: string }) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(removeStarted, undefined);
+              yield* Deferred.await(releaseRemove);
+              removedPaths.push(input.path);
+            }),
+          deleteLocalBranch: () => Effect.void,
+        } as unknown as GitWorkflowService.GitWorkflowService["Service"];
+
+        const projects = {
+          getById: () => Effect.succeed({ _tag: "Some", value: { workspaceRoot: "/tmp/repo" } }),
+        } as unknown as ProjectService.ProjectService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 1_000,
+          wakeCoalesceMaxMs: 2_000,
+          batchWarmupStaggerMs: 0,
+          batchWakeMaxMs: 30_000,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, providers),
+              Layer.succeed(GitWorkflowService.GitWorkflowService, gitWorkflow),
+              Layer.succeed(ProjectService.ProjectService, projects),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        // One-shot add sets title, kind, plan, wakePolicy, and fetches providers at most once.
+        yield* swarm.add(coordinatorId, {
+          title: "Turbo Sync",
+          kind: "swarm",
+          goal: { title: "Ship 10x swarm", line: "Single-call launch and batch fan-in" },
+          planTasks: { b1: "part 1", b2: "part 2" },
+          wakePolicy: "batch_done",
+          workers: [
+            { name: "b1", brief: "do part 1", model: "codex/gpt-5", workspace: "worktree" },
+            { name: "b2", brief: "do part 2", model: "codex/gpt-5", workspace: "worktree" },
+          ],
+        });
+        assert.strictEqual(getProvidersCalls, 1);
+        assert.deepStrictEqual(launchedTitles.toSorted(), ["Turbo Sync · b1", "Turbo Sync · b2"]);
+
+        const snap = yield* swarm.snapshot(coordinatorId);
+        assert.strictEqual(snap?.title, "Turbo Sync");
+        assert.strictEqual(snap?.plan?.goal.title, "Ship 10x swarm");
+        assert.deepStrictEqual(snap?.plan?.tasks, { b1: "part 1", b2: "part 2" });
+        const b1Id = snap!.members.find((m) => m.name === "b1")!.threadId;
+        const b2Id = snap!.members.find((m) => m.name === "b2")!.threadId;
+
+        // b1 posts [done]: held past normal wakeCoalesceMs (1s) because b2 is not done yet.
+        yield* swarm.post(b1Id, { text: "@coordinator [done] b1 finished" });
+        yield* TestClock.adjust("5 seconds");
+        yield* Effect.yieldNow;
+        assert.lengthOf(sent, 0);
+
+        // b2 posts [done]: batch completes and coordinator wakes IMMEDIATELY with both reports.
+        yield* swarm.post(b2Id, { text: "@coordinator [done] b2 finished" });
+        assert.lengthOf(sent, 1);
+        assert.include(sent[0]!.text, "b1 finished");
+        assert.include(sent[0]!.text, "b2 finished");
+
+        // Batch kill removes both worktrees outside the swarm lock so concurrent post() succeeds immediately.
+        const killFiber = yield* Effect.forkChild(
+          swarm.kill(coordinatorId, ["b1", "b2"], { force: true }),
+        );
+        yield* Deferred.await(removeStarted);
+
+        // While removeWorktree is blocked, post() must acquire the lock immediately without deadlocking.
+        const concurrentPost = yield* swarm.post(coordinatorId, { text: "[done] shipped" });
+        assert.isAbove(concurrentPost.seq, 0);
+
+        yield* Deferred.succeed(releaseRemove, undefined);
+        const killResult = yield* Fiber.join(killFiber);
+        assert.include(killResult, "Killed b1, b2.");
+        assert.lengthOf(removedPaths, 2);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "wave-2 follower launches immediately on leader warmup even while another wave-1 worker is still launching",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-swarm-wave-" });
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+        const slowStarted = yield* Deferred.make<void>();
+        const releaseSlow = yield* Deferred.make<void>();
+        const leaderLaunched = yield* Deferred.make<ThreadId>();
+        const followerLaunched = yield* Deferred.make<void>();
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: () => Effect.void,
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const launches = {
+          launch: (input: { readonly threadId: ThreadId; readonly title: string }) =>
+            Effect.gen(function* () {
+              if (input.title.endsWith("slow-wave1")) {
+                yield* Deferred.succeed(slowStarted, undefined);
+                yield* Deferred.await(releaseSlow);
+              }
+              if (input.title.endsWith("fast-leader")) {
+                yield* Deferred.succeed(leaderLaunched, input.threadId);
+              }
+              if (input.title.endsWith("fast-follower")) {
+                yield* Deferred.succeed(followerLaunched, undefined);
+              }
+              const shell = makeShell(input.threadId, "running");
+              shells.set(input.threadId, shell);
+              return { projection: { thread: shell } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const providers = {
+          getProviders: Effect.succeed([
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: "codex",
+              enabled: true,
+              installed: true,
+              models: [
+                { slug: "gpt-5", name: "GPT-5" },
+                { slug: "gpt-5-mini", name: "GPT-5 Mini" },
+              ],
+            },
+          ]),
+        } as unknown as ProviderRegistry.ProviderRegistry["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 5_000,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, providers),
+              Layer.succeed(
+                GitWorkflowService.GitWorkflowService,
+                {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+              ),
+              Layer.succeed(
+                ProjectService.ProjectService,
+                {} as unknown as ProjectService.ProjectService["Service"],
+              ),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        const addFiber = yield* Effect.forkChild(
+          swarm.add(coordinatorId, {
+            workers: [
+              { name: "slow-wave1", brief: "slow", model: "codex/gpt-5-mini" },
+              { name: "fast-leader", brief: "leader", model: "codex/gpt-5" },
+              { name: "fast-follower", brief: "follower", model: "codex/gpt-5" },
+            ],
+          }),
+        );
+        yield* Deferred.await(slowStarted);
+        const leaderId = yield* Deferred.await(leaderLaunched);
+
+        // Release leader's warmup while slow-wave1 is STILL blocked: fast-follower MUST start right away!
+        yield* PubSub.publish(events, {
+          id: EventId.make("evt:warmup-leader"),
+          type: "provider-thread.updated",
+          threadId: leaderId,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            id: leaderId,
+            appThreadId: leaderId,
+            contextUsage: { usedTokens: 500, maxTokens: 200_000 },
+          },
+        } as unknown as OrchestrationV2DomainEvent);
+
+        yield* Deferred.await(followerLaunched);
+        yield* Deferred.succeed(releaseSlow, undefined);
+        yield* Fiber.join(addFiber);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "throttles rapid activity-only snapshots to ~1s while keeping board updates fast and skips stale swarms in activeSnapshot",
+  () =>
+    withSwarmHarness(
+      ({
+        swarm,
+        coordinatorId,
+        workerId,
+        emitTurnItem,
+        emitProviderThreadContext,
+        getThreadShellCalls,
+        awaitDomainSubscription,
+      }) =>
+        Effect.gen(function* () {
+          const snapshots = yield* Queue.unbounded<AgySwarmSnapshot | null>();
+          const subscribed = awaitDomainSubscription();
+          const watcher = yield* Effect.forkChild(
+            Stream.runForEach(swarm.changes(coordinatorId), (snap) =>
+              Queue.offer(snapshots, snap).pipe(Effect.asVoid),
+            ),
+          );
+          yield* Queue.take(snapshots);
+          yield* subscribed;
+
+          // First activity update emits after leading micro-debounce (250ms).
+          yield* emitTurnItem(workerId, { type: "command_execution", input: "step 1" });
+          yield* TestClock.adjust("300 millis");
+          const firstSnap = yield* Queue.take(snapshots);
+          assert.strictEqual(
+            firstSnap?.members.find((m) => m.name === "worker")?.activity,
+            "Run step 1",
+          );
+
+          // Burst of rapid activity ticks within 1s is coalesced into ONE throttled update.
+          yield* emitTurnItem(workerId, { type: "command_execution", input: "step 2" });
+          yield* TestClock.adjust("300 millis");
+          assert.strictEqual(yield* Queue.size(snapshots), 0);
+          yield* emitTurnItem(workerId, { type: "command_execution", input: "step 3" });
+          yield* TestClock.adjust("300 millis");
+          assert.strictEqual(yield* Queue.size(snapshots), 0);
+
+          // Meanwhile a board post still delivers immediately (~250ms) without waiting for the 1s activity throttle.
+          yield* swarm.post(workerId, { text: "important board update" });
+          yield* TestClock.adjust("260 millis");
+          const boardSnap = yield* Queue.take(snapshots);
+          assert.isTrue(boardSnap?.posts.some((p) => p.text === "important board update"));
+
+          // Stop board watcher before isolating activeChanges and stale activeSnapshot scanning.
+          yield* Fiber.interrupt(watcher);
+
+          // Pure metric ticks do NOT trigger activeChanges scans.
+          const activeQueue = yield* Queue.unbounded<AgyActiveSwarmsSnapshot>();
+          const activeSub = awaitDomainSubscription();
+          const activeWatcher = yield* Effect.forkChild(
+            Stream.runForEach(swarm.activeChanges, (snap) =>
+              Queue.offer(activeQueue, snap).pipe(Effect.asVoid),
+            ),
+          );
+          yield* Queue.take(activeQueue);
+          yield* activeSub;
+
+          const shellCallsBefore = getThreadShellCalls();
+          yield* emitProviderThreadContext(workerId, { usedTokens: 25_000, maxTokens: 200_000 });
+          yield* TestClock.adjust("500 millis");
+          assert.strictEqual(getThreadShellCalls(), shellCallsBefore);
+          assert.strictEqual(yield* Queue.size(activeQueue), 0);
+
+          yield* Fiber.interrupt(activeWatcher);
+        }),
+    ),
+);
+
+it.effect(
+  "does not re-deliver past mentions or replay them after restart when skipped #main posts freeze lastReadSeq",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-swarm-wake-replay-" });
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const sent: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+
+        const makeEnvLayer = () => {
+          const threads = {
+            getThreadShell: (threadId: ThreadId) =>
+              Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+            sendToThread: (input: { readonly threadId: ThreadId; readonly text: string }) =>
+              Effect.sync(() => {
+                sent.push({ threadId: input.threadId, text: input.text });
+              }),
+            dispatch: () => Effect.void,
+            streamDomainEvents: Stream.unwrap(
+              Effect.gen(function* () {
+                const sub = yield* PubSub.subscribe(events);
+                yield* Deferred.succeed(eventsSubscribed, undefined).pipe(Effect.ignore);
+                return Stream.fromSubscription(sub);
+              }),
+            ),
+          } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+          const launches = {
+            launch: (input: { readonly threadId: ThreadId }) =>
+              Effect.sync(() => {
+                shells.set(input.threadId, makeShell(input.threadId, "completed"));
+                return { projection: { thread: shells.get(input.threadId) } };
+              }),
+          } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+          return AgySwarm.makeLayer({
+            wakeCoalesceMs: 0,
+            batchWarmupStaggerMs: 0,
+          }).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ServerConfig.ServerConfig, {
+                  stateDir,
+                } as ServerConfig.ServerConfig["Service"]),
+                Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+                Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+                Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                  getProviders: Effect.succeed([]),
+                } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+                Layer.succeed(
+                  GitWorkflowService.GitWorkflowService,
+                  {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+                ),
+                Layer.succeed(
+                  ProjectService.ProjectService,
+                  {} as unknown as ProjectService.ProjectService["Service"],
+                ),
+              ),
+            ),
+          );
+        };
+
+        // First server instance: deliver Wake 1 and Wake 2 while skipped #main posts keep lastReadSeq frozen.
+        const instance1 = yield* Layer.build(makeEnvLayer());
+        const swarm1 = Context.get(instance1, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        yield* swarm1.channel(coordinatorId, { op: "create", channel: "backend" });
+        yield* swarm1.add(coordinatorId, {
+          workers: [
+            { name: "api", brief: "backend owner", channels: ["backend"] },
+            { name: "ui", brief: "frontend owner" },
+          ],
+        });
+        const snap = yield* swarm1.snapshot(coordinatorId);
+        const apiId = snap!.members.find((m) => m.name === "api")!.threadId;
+        const uiId = snap!.members.find((m) => m.name === "ui")!.threadId;
+
+        yield* swarm1.post(uiId, { text: "unrelated main chatter #1" });
+        yield* swarm1.post(coordinatorId, { text: "backend update one", channel: "backend" });
+        yield* swarm1.post(coordinatorId, { text: "@api first mention task" });
+
+        const apiWakesAfter1 = sent.filter((item) => item.threadId === apiId);
+        assert.lengthOf(apiWakesAfter1, 1);
+        assert.include(apiWakesAfter1[0]!.text, "first mention task");
+        assert.include(apiWakesAfter1[0]!.text, "backend update one");
+        assert.notInclude(apiWakesAfter1[0]!.text, "unrelated main chatter #1");
+
+        // Worker replies (non-contiguous so lastReadSeq stays frozen) and receives a second mention.
+        yield* swarm1.post(apiId, { text: "working on first task", channel: "backend" });
+        yield* swarm1.post(coordinatorId, { text: "@api second mention task" });
+
+        const apiWakesAfter2 = sent.filter((item) => item.threadId === apiId);
+        assert.lengthOf(apiWakesAfter2, 2);
+        assert.include(apiWakesAfter2[1]!.text, "second mention task");
+        assert.notInclude(apiWakesAfter2[1]!.text, "first mention task");
+        assert.notInclude(apiWakesAfter2[1]!.text, "backend update one");
+
+        // Second server instance (simulates restart with fresh empty in-memory rungSeq): must NOT replay old wakes.
+        const instance2 = yield* Layer.build(makeEnvLayer());
+        const swarm2 = Context.get(instance2, AgySwarm.AgySwarm);
+        const sentBeforeRestartEvent = sent.length;
+        yield* PubSub.publish(events, {
+          id: EventId.make("evt:restart-complete"),
+          type: "run.updated",
+          threadId: apiId,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: { id: "run:after-restart", status: "completed" },
+        } as unknown as OrchestrationV2DomainEvent);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.strictEqual(sent.length, sentBeforeRestartEvent);
+
+        // Explicit read_board without since still lets api catch up on the skipped #main post.
+        const caughtUp = yield* swarm2.read(apiId, {});
+        assert.include(caughtUp.posts, "unrelated main chatter #1");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "saveAndDeliver wakes parked swarm_wait immediately and persists post on mid-delivery interruption",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-swarm-atomic-" });
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const sendBlocked = yield* Deferred.make<void>();
+        const releaseSend = yield* Deferred.make<void>();
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: (input: { readonly threadId: ThreadId; readonly text: string }) =>
+            Effect.gen(function* () {
+              if (input.text.includes("atomic broadcast")) {
+                yield* Deferred.succeed(sendBlocked, undefined);
+                yield* Deferred.await(releaseSend);
+              }
+            }),
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const launches = {
+          launch: (input: { readonly threadId: ThreadId }) =>
+            Effect.sync(() => {
+              shells.set(input.threadId, makeShell(input.threadId, "completed"));
+              return { projection: { thread: shells.get(input.threadId) } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed([]),
+              } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+              Layer.succeed(
+                GitWorkflowService.GitWorkflowService,
+                {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+              ),
+              Layer.succeed(
+                ProjectService.ProjectService,
+                {} as unknown as ProjectService.ProjectService["Service"],
+              ),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        yield* swarm.add(coordinatorId, {
+          workers: [
+            { name: "parked-w", brief: "wait on board" },
+            { name: "slow-w", brief: "slow send target" },
+          ],
+        });
+        const snap = yield* swarm.snapshot(coordinatorId);
+        const parkedId = snap!.members.find((m) => m.name === "parked-w")!.threadId;
+
+        const waiter = yield* Effect.forkChild(
+          swarm.wait(parkedId, { mentionsOnly: true, timeoutSeconds: 10 }),
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        // Post targeting both parked-w and slow-w; slow-w blocks inside sendToThread.
+        const postFiber = yield* Effect.forkChild(
+          swarm.post(coordinatorId, { text: "@parked-w @slow-w atomic broadcast" }),
+        );
+        yield* Deferred.await(sendBlocked);
+
+        // Interrupt mid-delivery while slow-w is blocked: ensuring(save) must persist and release lock.
+        yield* Fiber.interrupt(postFiber);
+
+        // Disk JSON contains the post despite interruption.
+        const raw = yield* fs.readFileString(
+          path.join(stateDir, "agy", "swarms", `${snap!.id}.json`),
+        );
+        assert.include(raw, "atomic broadcast");
+
+        // Parked waiter receives the post without timing out.
+        const waited = yield* Fiber.join(waiter);
+        assert.isFalse(waited.timedOut);
+        assert.include(waited.posts, "atomic broadcast");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "batch_done handles Phase 2 fast-worker race, cross-peer [done], killing last batch member, and backticked [done]",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-swarm-batch-edges-" });
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const sent: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+        const slowLaunchStarted = yield* Deferred.make<void>();
+        const releaseSlowLaunch = yield* Deferred.make<void>();
+        const fastLaunched = yield* Deferred.make<ThreadId>();
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: (input: { readonly threadId: ThreadId; readonly text: string }) =>
+            Effect.sync(() => {
+              sent.push({ threadId: input.threadId, text: input.text });
+            }),
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const launches = {
+          launch: (input: { readonly threadId: ThreadId; readonly title: string }) =>
+            Effect.gen(function* () {
+              if (input.title.endsWith("slow-p2")) {
+                yield* Deferred.succeed(slowLaunchStarted, undefined);
+                yield* Deferred.await(releaseSlowLaunch);
+              }
+              const shell = makeShell(input.threadId, "running");
+              shells.set(input.threadId, shell);
+              if (input.title.endsWith("fast-p2")) {
+                yield* Deferred.succeed(fastLaunched, input.threadId);
+              }
+              return { projection: { thread: shell } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 1_000,
+          wakeCoalesceMaxMs: 2_000,
+          batchWarmupStaggerMs: 0,
+          batchWakeMaxMs: 30_000,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed([]),
+              } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+              Layer.succeed(
+                GitWorkflowService.GitWorkflowService,
+                {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+              ),
+              Layer.succeed(ProjectService.ProjectService, {
+                getById: () => Effect.succeed({ _tag: "None" }),
+              } as unknown as ProjectService.ProjectService["Service"]),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        // (a) Fast worker posts [done] during Phase 2 while slow-p2 is still launching.
+        const addFiber = yield* Effect.forkChild(
+          swarm.add(coordinatorId, {
+            wakePolicy: "batch_done",
+            workers: [
+              { name: "fast-p2", brief: "fast task" },
+              { name: "slow-p2", brief: "slow task" },
+            ],
+          }),
+        );
+        yield* Deferred.await(slowLaunchStarted);
+        const fastId = yield* Deferred.await(fastLaunched);
+
+        yield* swarm.post(fastId, { text: "@coordinator [done] fast-p2 done in phase 2" });
+        // Coordinator wake is held because slow-p2 is still spawning.
+        assert.lengthOf(sent, 0);
+
+        yield* Deferred.succeed(releaseSlowLaunch, undefined);
+        yield* Fiber.join(addFiber);
+
+        const snap1 = yield* swarm.snapshot(coordinatorId);
+        const slowId = snap1!.members.find((m) => m.name === "slow-p2")!.threadId;
+        // Now slow-p2 finishes: batch completes immediately with BOTH reports (fast-p2 was not missed).
+        yield* swarm.post(slowId, { text: "@coordinator [done] slow-p2 done" });
+        const coordWakes1 = sent.filter((item) => item.threadId === coordinatorId);
+        assert.lengthOf(coordWakes1, 1);
+        assert.include(coordWakes1[0]!.text, "fast-p2 done in phase 2");
+        assert.include(coordWakes1[0]!.text, "slow-p2 done");
+
+        // (b) Cross-peer [done] completes batch and flushes pending coordinator wake even without @coordinator.
+        yield* swarm.add(coordinatorId, { name: "reviewer", brief: "review outputs" });
+        yield* swarm.add(coordinatorId, {
+          wakePolicy: "batch_done",
+          workers: [
+            { name: "peer-a", brief: "part a" },
+            { name: "peer-b", brief: "part b" },
+          ],
+        });
+        const snap2 = yield* swarm.snapshot(coordinatorId);
+        const reviewerId = snap2!.members.find((m) => m.name === "reviewer")!.threadId;
+        const peerAId = snap2!.members.find((m) => m.name === "peer-a")!.threadId;
+        const peerBId = snap2!.members.find((m) => m.name === "peer-b")!.threadId;
+        shells.set(reviewerId, makeShell(reviewerId, "completed"));
+
+        yield* swarm.post(peerAId, { text: "@coordinator [done] peer-a done" });
+        assert.lengthOf(
+          sent.filter((item) => item.threadId === coordinatorId),
+          1,
+        );
+        // peer-b finishes by mentioning @reviewer (not @coordinator): coordinator wake must flush immediately.
+        yield* swarm.post(peerBId, { text: "@reviewer [done] peer-b ready for review" });
+        const coordWakes2 = sent.filter((item) => item.threadId === coordinatorId);
+        assert.lengthOf(coordWakes2, 2);
+        assert.include(coordWakes2[1]!.text, "peer-a done");
+        assert.isTrue(sent.some((item) => item.threadId === reviewerId));
+
+        // (d) Backticked `[done]` must NOT mark a batch member done prematurely.
+        yield* swarm.add(coordinatorId, {
+          wakePolicy: "batch_done",
+          workers: [
+            { name: "quote-a", brief: "part a" },
+            { name: "quote-b", brief: "part b" },
+          ],
+        });
+        const snap3 = yield* swarm.snapshot(coordinatorId);
+        const quoteAId = snap3!.members.find((m) => m.name === "quote-a")!.threadId;
+        const quoteBId = snap3!.members.find((m) => m.name === "quote-b")!.threadId;
+
+        yield* swarm.post(quoteAId, { text: "@coordinator will post `[done]` once tests pass" });
+        yield* swarm.post(quoteBId, { text: "@coordinator [done] quote-b finished" });
+        // Still held because quote-a only quoted `[done]` inside inline backticks.
+        assert.lengthOf(
+          sent.filter((item) => item.threadId === coordinatorId),
+          2,
+        );
+        yield* swarm.post(quoteAId, { text: "@coordinator [done] quote-a really finished" });
+        assert.lengthOf(
+          sent.filter((item) => item.threadId === coordinatorId),
+          3,
+        );
+
+        // (c) Killing the last member of a batch flushes a held coordinator wake even when another worker is busy.
+        yield* swarm.add(coordinatorId, {
+          wakePolicy: "batch_done",
+          workers: [
+            { name: "kill-a", brief: "a" },
+            { name: "kill-b", brief: "b" },
+          ],
+        });
+        const snap4 = yield* swarm.snapshot(coordinatorId);
+        const killAId = snap4!.members.find((m) => m.name === "kill-a")!.threadId;
+        yield* swarm.post(killAId, { text: "@coordinator [done] kill-a done" });
+        assert.lengthOf(
+          sent.filter((item) => item.threadId === coordinatorId),
+          3,
+        );
+        // Kill both batch members (dropping batch size to 0) while reviewer/other workers remain live.
+        yield* swarm.kill(coordinatorId, ["kill-a", "kill-b"]);
+        const coordWakes4 = sent.filter((item) => item.threadId === coordinatorId);
+        assert.lengthOf(coordWakes4, 4);
+        assert.include(coordWakes4[3]!.text, "kill-a done");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "kill recomputes shared worktrees under lock in Phase 3 so helpers spawned during Phase 2 keep their worktree",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-swarm-kill-toctou-" });
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+        const statusStarted = yield* Deferred.make<void>();
+        const releaseStatus = yield* Deferred.make<void>();
+        const removedPaths: Array<string> = [];
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: () => Effect.void,
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const launches = {
+          launch: (input: {
+            readonly threadId: ThreadId;
+            readonly workspaceStrategy:
+              | { readonly type: "worktree" }
+              | { readonly type: "existing_worktree"; readonly worktreePath: string }
+              | { readonly type: "project" };
+          }) =>
+            Effect.sync(() => {
+              const wtPath =
+                input.workspaceStrategy.type === "worktree"
+                  ? "/tmp/wt-lead"
+                  : input.workspaceStrategy.type === "existing_worktree"
+                    ? input.workspaceStrategy.worktreePath
+                    : null;
+              const shell = {
+                ...makeShell(input.threadId, "running"),
+                worktreePath: wtPath,
+                branch: wtPath === null ? null : "swarm/lead",
+              } as OrchestrationV2ThreadShell;
+              shells.set(input.threadId, shell);
+              return { projection: { thread: shell } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const gitWorkflow = {
+          localStatus: () =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(statusStarted, undefined);
+              yield* Deferred.await(releaseStatus);
+              return { isRepo: true, hasWorkingTreeChanges: false, workingTree: { files: [] } };
+            }),
+          removeWorktree: (input: { readonly path: string }) =>
+            Effect.sync(() => {
+              removedPaths.push(input.path);
+            }),
+          deleteLocalBranch: () => Effect.void,
+        } as unknown as GitWorkflowService.GitWorkflowService["Service"];
+
+        const projects = {
+          getById: () => Effect.succeed({ _tag: "Some", value: { workspaceRoot: "/tmp/repo" } }),
+        } as unknown as ProjectService.ProjectService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed([]),
+              } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+              Layer.succeed(GitWorkflowService.GitWorkflowService, gitWorkflow),
+              Layer.succeed(ProjectService.ProjectService, projects),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        yield* swarm.add(coordinatorId, {
+          name: "lead",
+          brief: "own worktree",
+          workspace: "worktree",
+        });
+        const snap = yield* swarm.snapshot(coordinatorId);
+        const leadId = snap!.members.find((m) => m.name === "lead")!.threadId;
+
+        // Start killing lead; Phase 2 pauses in gitWorkflow.localStatus while swarmLock is released.
+        const killFiber = yield* Effect.forkChild(swarm.kill(coordinatorId, "lead"));
+        yield* Deferred.await(statusStarted);
+
+        // During Phase 2, lead spawns a workspace:"inherit" helper sharing /tmp/wt-lead.
+        yield* swarm.add(leadId, { name: "wt-helper", brief: "share lead worktree" });
+
+        // Release Phase 2: Phase 3 must see wt-helper under lock and keep /tmp/wt-lead intact.
+        yield* Deferred.succeed(releaseStatus, undefined);
+        const killOutput = yield* Fiber.join(killFiber);
+        assert.include(killOutput, "Kept shared worktree");
+        assert.deepStrictEqual(removedPaths, []);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "preserves dirtyMetricsSwarms when persistToDisk fails under metricsFlushMs=0 so finalizer flushes on shutdown",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* realFs.makeTempDirectoryScoped({
+          prefix: "agy-swarm-dirty-retry-",
+        });
+        let failNextMetricRename = false;
+        const failedRenameSeen = yield* Deferred.make<void>();
+        const flakyFs = {
+          ...realFs,
+          rename: (from: string, to: string) =>
+            Effect.suspend(() => {
+              if (failNextMetricRename && to.endsWith(".json")) {
+                failNextMetricRename = false;
+                return Deferred.succeed(failedRenameSeen, undefined).pipe(
+                  Effect.andThen(realFs.rename(path.join(stateDir, "nonexistent-ebusy.tmp"), to)),
+                );
+              }
+              return realFs.rename(from, to);
+            }),
+        } as unknown as FileSystem.FileSystem;
+
+        const coordinatorId = ThreadId.make("thread:coordinator");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: () => Effect.void,
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const launches = {
+          launch: (input: { readonly threadId: ThreadId }) =>
+            Effect.sync(() => {
+              shells.set(input.threadId, makeShell(input.threadId, "completed"));
+              return { projection: { thread: shells.get(input.threadId) } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          metricsFlushMs: 0,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(FileSystem.FileSystem, flakyFs),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed([]),
+              } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+              Layer.succeed(
+                GitWorkflowService.GitWorkflowService,
+                {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+              ),
+              Layer.succeed(
+                ProjectService.ProjectService,
+                {} as unknown as ProjectService.ProjectService["Service"],
+              ),
+            ),
+          ),
+        );
+
+        let swarmId = "";
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const built = yield* Layer.build(layer);
+            const swarm = Context.get(built, AgySwarm.AgySwarm);
+            yield* Deferred.await(eventsSubscribed);
+
+            yield* swarm.add(coordinatorId, { name: "w1", brief: "work" });
+            const snap = yield* swarm.snapshot(coordinatorId);
+            swarmId = snap!.id;
+            const w1Id = snap!.members.find((m) => m.name === "w1")!.threadId;
+
+            // Fail the immediate metricsFlushMs=0 rename; dirty flag must stay set for shutdown flush.
+            failNextMetricRename = true;
+            yield* PubSub.publish(events, {
+              id: EventId.make("evt:metric-retry"),
+              type: "provider-thread.updated",
+              threadId: w1Id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: w1Id,
+                appThreadId: w1Id,
+                contextUsage: { usedTokens: 77_777, maxTokens: 200_000 },
+              },
+            } as unknown as OrchestrationV2DomainEvent);
+            yield* Deferred.await(failedRenameSeen);
+            yield* Effect.yieldNow;
+          }),
+        );
+
+        // After scope finalizer runs, the dirty swarm was retried and persisted to disk.
+        const raw = yield* realFs.readFileString(
+          path.join(stateDir, "agy", "swarms", `${swarmId}.json`),
+        );
+        assert.include(raw, '"lastContextTokens":77777');
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );

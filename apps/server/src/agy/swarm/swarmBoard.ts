@@ -63,6 +63,8 @@ export interface StoredMember {
   lastReadSeq: number;
   /** Highest seq already handed to the member's thread as a wake message. */
   lastWakeSeq: number;
+  /** Highest seq already delivered to the member in a wake message (persisted across restarts). */
+  lastDeliveredWakeSeq?: number;
   /** `swarm_wait{mentions_only:false}` parks the member on any post in its channels. */
   wakeOnAny: boolean;
   metrics?: StoredMemberMetrics;
@@ -76,6 +78,7 @@ export interface StoredPost {
   readonly channel: string;
   readonly kind: AgySwarmPostKind;
   readonly createdAt: string;
+  spillPath?: string | undefined;
 }
 
 export interface StoredChannel {
@@ -246,10 +249,100 @@ export function findOwnershipOverlaps(
 
 const MENTION_PATTERN = /(^|[^\w@])@(#?[a-z0-9][a-z0-9_-]*)/gu;
 
+function matchFencePrefix(
+  line: string,
+): { readonly char: "`" | "~"; readonly len: number; readonly rest: string } | null {
+  let i = 0;
+  while (i < line.length && i < 3 && line[i] === " ") i++;
+  const ch = line[i];
+  if (ch !== "`" && ch !== "~") return null;
+  let j = i;
+  while (j < line.length && line[j] === ch) j++;
+  const len = j - i;
+  if (len < 3) return null;
+  return { char: ch, len, rest: line.slice(j) };
+}
+
+function stripFencedCodeBlocks(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let fence: { readonly char: "`" | "~"; readonly len: number } | null = null;
+  for (const rawLine of lines) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const matched = matchFencePrefix(line);
+    if (fence === null) {
+      if (matched !== null && (matched.char === "~" || !matched.rest.includes("`"))) {
+        fence = { char: matched.char, len: matched.len };
+        out.push(" ");
+        continue;
+      }
+      out.push(rawLine);
+    } else if (
+      matched !== null &&
+      matched.char === fence.char &&
+      matched.len >= fence.len &&
+      /^[ \t]*$/u.test(matched.rest)
+    ) {
+      fence = null;
+      out.push(" ");
+    } else {
+      out.push(" ");
+    }
+  }
+  return out.join("\n");
+}
+
+function stripInlineCodeSpans(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "`") {
+      const nextTick = text.indexOf("`", i);
+      if (nextTick === -1) {
+        out += text.slice(i);
+        break;
+      }
+      out += text.slice(i, nextTick);
+      i = nextTick;
+      continue;
+    }
+    let openEnd = i;
+    while (openEnd < text.length && text[openEnd] === "`") openEnd++;
+    const openLen = openEnd - i;
+    let closeEnd = -1;
+    let scan = openEnd;
+    while (scan < text.length) {
+      const tick = text.indexOf("`", scan);
+      if (tick === -1) break;
+      let runEnd = tick;
+      while (runEnd < text.length && text[runEnd] === "`") runEnd++;
+      if (runEnd - tick === openLen) {
+        closeEnd = runEnd;
+        break;
+      }
+      scan = runEnd;
+    }
+    if (closeEnd !== -1) {
+      out += " ";
+      i = closeEnd;
+    } else {
+      out += text.slice(i, openEnd);
+      i = openEnd;
+    }
+  }
+  return out;
+}
+
+/** Strips fenced code blocks and inline backtick spans so code snippets never trigger mentions or markers. */
+export function stripCodeSpans(text: string): string {
+  return stripInlineCodeSpans(stripFencedCodeBlocks(text));
+}
+
 /** Resolved mention targets as written: member names, group prefixes, `all`, `#channel`. */
 function parseMentions(swarm: StoredSwarm, text: string): string[] {
   const found: string[] = [];
-  for (const match of text.matchAll(MENTION_PATTERN)) {
+  const searchable = stripCodeSpans(text);
+  for (const match of searchable.matchAll(MENTION_PATTERN)) {
     const token = match[2];
     if (token === undefined) continue;
     const known =
@@ -321,10 +414,11 @@ export function unreadWakePosts(
   member: StoredMember,
   rungSeq: number,
 ): StoredPost[] {
-  if (!isLive(member) || member.lastWakeSeq <= Math.max(member.lastReadSeq, rungSeq)) return [];
+  const deliveredFloor = Math.max(member.lastReadSeq, member.lastDeliveredWakeSeq ?? 0, rungSeq);
+  if (!isLive(member) || member.lastWakeSeq <= deliveredFloor) return [];
   return swarm.posts.filter(
     (post) =>
-      post.seq > member.lastReadSeq &&
+      post.seq > deliveredFloor &&
       post.seq <= member.lastWakeSeq &&
       wakeTargets({ ...swarm, members: [member] }, post).length > 0,
   );
@@ -372,7 +466,7 @@ export function appendPost(
   const target = swarm.channels.find((candidate) => candidate.name === channel);
   if (target === undefined) return { refused: `Channel #${channel} does not exist.` };
   if (target.archived) return { refused: `Channel #${channel} is archived.` };
-  if (/(^|[^\w@])@#main\b/u.test(input.text)) {
+  if (/(^|[^\w@])@#main\b/u.test(stripCodeSpans(input.text))) {
     return { refused: "@#main is refused: use @all to address everyone." };
   }
   const kind = input.kind ?? "post";
@@ -444,9 +538,30 @@ export function readPosts(
     .slice(0, input.limit);
 }
 
-export function formatPost(post: StoredPost): string {
+export const MAX_INLINE_POST_CHARS = 2_400;
+
+export interface FormatPostOptions {
+  readonly maxChars?: number | undefined;
+}
+
+function formatCompactTimestamp(iso: string): string {
+  return iso.length >= 19 && iso[10] === "T" ? iso.slice(11, 19) : iso;
+}
+
+export function formatPost(post: StoredPost, options?: FormatPostOptions): string {
   const channel = post.channel === MAIN_CHANNEL ? "" : ` #${post.channel}`;
-  return `#${post.seq} ${post.from}${channel} (${post.createdAt}): ${post.text}`;
+  const prefix = `#${post.seq} ${post.from}${channel} (${formatCompactTimestamp(post.createdAt)}): `;
+  const maxChars = options?.maxChars;
+  if (maxChars !== undefined && post.text.length > maxChars) {
+    const truncated = post.text.slice(0, Math.max(1, maxChars)).trimEnd();
+    const omitted = post.text.length - truncated.length;
+    const hint =
+      post.spillPath !== undefined
+        ? `full text at ${post.spillPath} or read_board{seqs:[${post.seq}]}`
+        : `read_board{seqs:[${post.seq}]} for full text`;
+    return `${prefix}${truncated}… [truncated ${omitted} chars; ${hint}]`;
+  }
+  return `${prefix}${post.text}`;
 }
 
 /**
@@ -456,11 +571,12 @@ export function formatPost(post: StoredPost): string {
 export function takePostsWithinChars(
   posts: ReadonlyArray<StoredPost>,
   maxChars: number,
+  formatOptions?: FormatPostOptions,
 ): StoredPost[] {
   const taken: StoredPost[] = [];
   let chars = 0;
   for (const post of posts) {
-    const len = formatPost(post).length + 1;
+    const len = formatPost(post, formatOptions).length + 1;
     if (taken.length > 0 && chars + len > maxChars) break;
     taken.push(post);
     chars += len;

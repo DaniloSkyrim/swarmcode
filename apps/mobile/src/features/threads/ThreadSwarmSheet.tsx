@@ -9,18 +9,21 @@ import type {
   AgySwarmBoostRoundStatus,
   AgySwarmGateStatus,
   AgySwarmIntegrityMode,
+  AgySwarmKind,
   AgySwarmMember,
   AgySwarmMemberState,
+  AgySwarmMetrics,
   AgySwarmMilestoneStatus,
   AgySwarmPost,
   AgySwarmSnapshot,
   EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
+import { LegendList } from "@legendapp/list/react-native";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react-native";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -35,10 +38,11 @@ import { KeyboardSheetBody } from "../../components/ui/KeyboardSheetBody";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { agySwarmEnvironment, useAgySwarm } from "../../state/agySwarm";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
-import { SwarmBeeAvatar } from "./SwarmBeeAvatar";
+import { beeFromMap, buildMemberBeeMap, SwarmBeeAvatar, type BeeColors } from "./SwarmBeeAvatar";
 import { SwarmcodeBeeIcon } from "./SwarmcodeBeeIcon";
 
 type SwarmTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -134,12 +138,117 @@ function parseOwnedPaths(raw: string): string[] {
   return items;
 }
 
-function mobileMemberSnippet(member: AgySwarmMember, posts: ReadonlyArray<AgySwarmPost>): string {
+function buildPostBySeqMap(posts: ReadonlyArray<AgySwarmPost>): ReadonlyMap<number, AgySwarmPost> {
+  const map = new Map<number, AgySwarmPost>();
+  for (const post of posts) {
+    map.set(post.seq, post);
+  }
+  return map;
+}
+
+function mobileMetricsEqual(
+  left: AgySwarmMetrics | undefined,
+  right: AgySwarmMetrics | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return (
+    left.turns === right.turns &&
+    left.totalTokens === right.totalTokens &&
+    left.inputTokens === right.inputTokens &&
+    left.outputTokens === right.outputTokens &&
+    left.lastContextTokens === right.lastContextTokens &&
+    left.maxContextTokens === right.maxContextTokens
+  );
+}
+
+function mobileStringArraysEqual(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function mobilePostWindowsEqual(
+  left: ReadonlyArray<AgySwarmPost>,
+  right: ReadonlyArray<AgySwarmPost>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  if (left.length === 0) return true;
+  const leftFirst = left[0]!;
+  const rightFirst = right[0]!;
+  const leftLast = left[left.length - 1]!;
+  const rightLast = right[right.length - 1]!;
+  return (
+    leftFirst.seq === rightFirst.seq &&
+    leftLast.seq === rightLast.seq &&
+    leftLast.text === rightLast.text
+  );
+}
+
+function mobileBoardSnapshotsEqual(left: AgySwarmSnapshot, right: AgySwarmSnapshot): boolean {
+  if (left === right) return true;
+  if (
+    left.id !== right.id ||
+    left.head !== right.head ||
+    left.oldestIncludedSeq !== right.oldestIncludedSeq ||
+    left.totalPostCount !== right.totalPostCount
+  ) {
+    return false;
+  }
+  if (!mobilePostWindowsEqual(left.posts, right.posts)) return false;
+  if (left.members.length !== right.members.length) return false;
+  for (let i = 0; i < left.members.length; i += 1) {
+    const a = left.members[i]!;
+    const b = right.members[i]!;
+    if (a.name !== b.name || a.role !== b.role || a.state !== b.state) return false;
+  }
+  return true;
+}
+
+function mobileMemberEqualForRow(left: AgySwarmMember, right: AgySwarmMember): boolean {
+  if (left === right) return true;
+  return (
+    left.name === right.name &&
+    left.threadId === right.threadId &&
+    left.role === right.role &&
+    left.state === right.state &&
+    left.model === right.model &&
+    left.activity === right.activity &&
+    left.branch === right.branch &&
+    left.workspace === right.workspace &&
+    left.canManage === right.canManage &&
+    left.readOnly === right.readOnly &&
+    mobileStringArraysEqual(left.owns, right.owns) &&
+    mobileMetricsEqual(left.metrics, right.metrics)
+  );
+}
+
+const mobilePostKeyExtractor = (post: AgySwarmPost) => String(post.seq);
+
+function MobilePostSeparator() {
+  return <View className="h-2.5" />;
+}
+
+function mobileMemberSnippet(
+  member: AgySwarmMember,
+  posts: ReadonlyArray<AgySwarmPost>,
+  postBySeq?: ReadonlyMap<number, AgySwarmPost>,
+): string {
   if ((member.state === "working" || member.state === "stopped") && member.activity) {
     return member.activity.replace(/\s+/gu, " ").trim();
   }
   if (member.lastPostSeq === null) return "";
-  const last = posts.findLast((post) => post.seq === member.lastPostSeq);
+  const last =
+    postBySeq !== undefined
+      ? postBySeq.get(member.lastPostSeq)
+      : posts.findLast((post) => post.seq === member.lastPostSeq);
   if (last === undefined) return "";
   return stripLeadingMentions(last).replace(/\s+/gu, " ").trim();
 }
@@ -164,7 +273,6 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
   const gt = useGT();
-  const resolve = useMessages();
   const { swarm, loaded, error } = useAgySwarm(target.environmentId, target.threadId);
   const [selectedTab, setSelectedTab] = useState<SwarmTab>("overview");
   const [addingWorker, setAddingWorker] = useState(false);
@@ -174,7 +282,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const canKill = useAtomValue(agySwarmEnvironment.kill.permissionAtom(target.environmentId));
   const canAdd = useAtomValue(agySwarmEnvironment.add.permissionAtom(target.environmentId));
 
-  const openMemberThread = (member: AgySwarmMember) => {
+  const openMemberThread = useStableCallback((member: AgySwarmMember) => {
     void Haptics.selectionAsync();
     if (
       openInspector(target, {
@@ -191,7 +299,11 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
         threadId: member.threadId,
       }),
     );
-  };
+  });
+
+  const openBoardTab = useStableCallback(() => {
+    setSelectedTab("board");
+  });
 
   const title = swarm?.title.trim() ? swarm.title : gt`Swarm`;
 
@@ -210,6 +322,15 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
         </ScreenContent>
       </View>
     );
+  }
+
+  let liveMemberCount = 0;
+  let needsInputCount = 0;
+  if (swarm !== null) {
+    for (const member of swarm.members) {
+      if (member.state !== "killed") liveMemberCount += 1;
+      if (member.state === "needs-input") needsInputCount += 1;
+    }
   }
 
   const overviewProgress = (() => {
@@ -234,9 +355,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
     },
     {
       value: "members",
-      label: swarm
-        ? `${gt`Members`} (${swarm.members.filter((m) => m.state !== "killed").length})`
-        : gt`Members`,
+      label: swarm ? `${gt`Members`} (${liveMemberCount})` : gt`Members`,
     },
   ];
   const activeTab: SwarmTab = tabOptions.some((option) => option.value === selectedTab)
@@ -273,7 +392,13 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
           </View>
         ) : (
           <View className="flex-1">
-            <SwarmHeader swarm={swarm} title={title} />
+            <SwarmHeader
+              title={title}
+              kind={swarm.kind}
+              done={swarm.doneAt !== null}
+              metrics={swarm.metrics}
+              needsInput={needsInputCount}
+            />
             <View className="px-5 pb-2">
               <SegmentedControl
                 options={tabOptions}
@@ -292,16 +417,14 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
                 swarm={swarm}
                 canRetry={canRetry}
                 canKill={canKill}
-                resolveStateLabel={(state) => resolve(MEMBER_STATE_LABELS[state])}
                 onOpenMember={openMemberThread}
               />
             ) : (
               <MobileSwarmOverview
                 swarm={swarm}
                 currentThreadId={target.threadId}
-                resolveStateLabel={(state) => resolve(MEMBER_STATE_LABELS[state])}
                 onOpenMember={openMemberThread}
-                onOpenBoard={() => setSelectedTab("board")}
+                onOpenBoard={openBoardTab}
               />
             )}
           </View>
@@ -312,67 +435,249 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
 }
 
 /** Mirrors the web SwarmPanel header: bee, title, kind, Live or Done, metrics, needs-input count. */
-function SwarmHeader(props: { readonly swarm: AgySwarmSnapshot; readonly title: string }) {
-  const gt = useGT();
-  const { swarm } = props;
-  const needsInput = swarm.members.filter((member) => member.state === "needs-input").length;
-  const metrics = swarm.metrics;
-  const kindLabel =
-    swarm.kind === "boost" ? gt`Boost` : swarm.kind === "teamwork" ? gt`Teamwork` : null;
-  return (
-    <View className="flex-row items-center gap-2.5 px-5 pb-3 pt-1">
-      <View className="size-9 items-center justify-center rounded-lg border border-border bg-warning">
-        <SwarmcodeBeeIcon size={22} />
-      </View>
-      <View className="min-w-0 flex-1 gap-0.5">
-        <View className="flex-row items-center gap-1.5">
-          <Text numberOfLines={1} className="shrink text-base font-t3-bold text-foreground">
-            {props.title}
-          </Text>
-          {kindLabel ? (
-            <View className="rounded-md bg-subtle px-1.5 py-0.5">
-              <Text className="text-[11px] font-t3-medium text-foreground-muted">{kindLabel}</Text>
-            </View>
-          ) : null}
+const SwarmHeader = memo(
+  function SwarmHeader(props: {
+    readonly title: string;
+    readonly kind: AgySwarmKind;
+    readonly done: boolean;
+    readonly metrics: AgySwarmMetrics | undefined;
+    readonly needsInput: number;
+  }) {
+    const gt = useGT();
+    const { metrics, needsInput } = props;
+    const kindLabel =
+      props.kind === "boost" ? gt`Boost` : props.kind === "teamwork" ? gt`Teamwork` : null;
+    return (
+      <View className="flex-row items-center gap-2.5 px-5 pb-3 pt-1">
+        <View className="size-9 items-center justify-center rounded-lg border border-border bg-warning">
+          <SwarmcodeBeeIcon size={22} />
         </View>
-        <View className="flex-row flex-wrap items-center gap-x-2.5 gap-y-0.5">
-          {swarm.doneAt !== null ? (
-            <View className="flex-row items-center gap-1">
-              <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground-muted" />
-              <Text className="text-xs text-adaptive-emerald-700-300">
-                <T>Done</T>
+        <View className="min-w-0 flex-1 gap-0.5">
+          <View className="flex-row items-center gap-1.5">
+            <Text numberOfLines={1} className="shrink text-base font-t3-bold text-foreground">
+              {props.title}
+            </Text>
+            {kindLabel ? (
+              <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                  {kindLabel}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <View className="flex-row flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            {props.done ? (
+              <View className="flex-row items-center gap-1">
+                <SymbolView
+                  name="checkmark"
+                  size={11}
+                  tintColorClassName="accent-foreground-muted"
+                />
+                <Text className="text-xs text-adaptive-emerald-700-300">
+                  <T>Done</T>
+                </Text>
+              </View>
+            ) : (
+              <View className="flex-row items-center gap-1.5">
+                <View className="size-1.5 rounded-full bg-adaptive-emerald-600-400" />
+                <Text className="text-xs text-foreground-muted">
+                  <T>Live</T>
+                </Text>
+              </View>
+            )}
+            {metrics && (metrics.turns > 0 || metrics.totalTokens > 0) ? (
+              <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+                {metrics.totalTokens > 0
+                  ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
+                  : `${metrics.turns}t`}
               </Text>
-            </View>
-          ) : (
-            <View className="flex-row items-center gap-1.5">
-              <View className="size-1.5 rounded-full bg-adaptive-emerald-600-400" />
-              <Text className="text-xs text-foreground-muted">
-                <T>Live</T>
+            ) : null}
+            {needsInput > 0 ? (
+              <View className="flex-row items-center gap-1 rounded-md bg-warning px-1.5 py-0.5">
+                <View className="size-1.5 rounded-full bg-warning-foreground" />
+                <Text className="text-[11px] font-t3-medium text-warning-foreground">
+                  {gt`${plural({ count: needsInput }, { one: part`${{ count: needsInput }} needs input`, other: part`${{ count: needsInput }} need input` })}`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    );
+  },
+  (previous, next) =>
+    previous.title === next.title &&
+    previous.kind === next.kind &&
+    previous.done === next.done &&
+    previous.needsInput === next.needsInput &&
+    mobileMetricsEqual(previous.metrics, next.metrics),
+);
+
+const MobilePostRow = memo(
+  function MobilePostRow(props: {
+    readonly post: AgySwarmPost;
+    readonly members: ReadonlyArray<AgySwarmMember>;
+    readonly sender: AgySwarmMember | undefined;
+    readonly bee: BeeColors;
+  }) {
+    const gt = useGT();
+    const { post, sender } = props;
+    const body = stripLeadingMentions(post);
+    const isNotice = post.kind === "system" || post.kind === "stall";
+    if (isNotice) {
+      return (
+        <View className="flex-row items-start gap-2 rounded-xl bg-subtle/60 px-3 py-2">
+          <SymbolView
+            name={post.kind === "stall" ? "exclamationmark.triangle" : "info.circle"}
+            size={14}
+            tintColorClassName={
+              post.kind === "stall" ? "accent-warning-foreground" : "accent-foreground-muted"
+            }
+          />
+          <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
+            {post.mentions.length > 0
+              ? `${post.mentions.map((token) => `@${token}`).join(" ")} `
+              : ""}
+            {body}
+          </Text>
+          <Text className="shrink-0 font-mono text-xs tabular-nums text-foreground-muted">
+            #{post.seq}
+          </Text>
+        </View>
+      );
+    }
+    return (
+      <View className="flex-row items-start gap-2.5 rounded-2xl bg-subtle px-3 py-2.5">
+        {sender ? (
+          <SwarmBeeAvatar members={props.members} member={sender} bee={props.bee} size={32} />
+        ) : (
+          <View className="size-8 items-center justify-center rounded-xl border border-border bg-screen">
+            <SymbolView
+              name="person.crop.circle"
+              size={14}
+              tintColorClassName="accent-foreground"
+            />
+          </View>
+        )}
+        <View className="min-w-0 flex-1 gap-1">
+          <View className="flex-row items-center gap-1.5">
+            <Text className="text-xs font-t3-bold text-foreground">
+              {post.from === "user" ? gt`You` : `@${post.from}`}
+            </Text>
+            {post.mentions.length > 0 ? (
+              <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
+                → {post.mentions.map((token) => `@${token}`).join(" ")}
               </Text>
-            </View>
-          )}
-          {metrics && (metrics.turns > 0 || metrics.totalTokens > 0) ? (
+            ) : (
+              <View className="flex-1" />
+            )}
+            {post.channel !== "main" ? (
+              <Text className="text-xs text-foreground-muted">#{post.channel}</Text>
+            ) : null}
             <Text className="font-mono text-xs tabular-nums text-foreground-muted">
-              {metrics.totalTokens > 0
-                ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
-                : `${metrics.turns}t`}
+              #{post.seq}
+            </Text>
+          </View>
+          {body ? (
+            <Text selectable className="text-sm text-foreground">
+              {body}
             </Text>
           ) : null}
-          {needsInput > 0 ? (
-            <View className="flex-row items-center gap-1 rounded-md bg-warning px-1.5 py-0.5">
-              <View className="size-1.5 rounded-full bg-warning-foreground" />
-              <Text className="text-[11px] font-t3-medium text-warning-foreground">
-                {gt`${plural({ count: needsInput }, { one: part`${{ count: needsInput }} needs input`, other: part`${{ count: needsInput }} need input` })}`}
-              </Text>
-            </View>
-          ) : null}
         </View>
       </View>
-    </View>
-  );
-}
+    );
+  },
+  (previous, next) =>
+    previous.post.seq === next.post.seq &&
+    previous.post.text === next.post.text &&
+    previous.post.kind === next.post.kind &&
+    previous.post.channel === next.post.channel &&
+    previous.post.from === next.post.from &&
+    previous.bee === next.bee &&
+    previous.sender?.name === next.sender?.name &&
+    previous.sender?.role === next.sender?.role &&
+    previous.sender?.state === next.sender?.state,
+);
 
-function MobileSwarmBoard(props: {
+const MobileSwarmBoardList = memo(
+  function MobileSwarmBoardList(props: {
+    readonly posts: ReadonlyArray<AgySwarmPost>;
+    readonly members: ReadonlyArray<AgySwarmMember>;
+    readonly canLoadEarlier: boolean;
+    readonly loadingOlder: boolean;
+    readonly remainingCount: number;
+    readonly onLoadEarlier: () => void;
+  }) {
+    const gt = useGT();
+    const memberByName = new Map(props.members.map((member) => [member.name, member]));
+    const beeByName = buildMemberBeeMap(props.members);
+
+    return (
+      /* oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling. */
+      <LegendList
+        data={props.posts}
+        keyExtractor={mobilePostKeyExtractor}
+        extraData={memberByName}
+        estimatedItemSize={84}
+        drawDistance={400}
+        recycleItems
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 16 }}
+        ItemSeparatorComponent={MobilePostSeparator}
+        ListHeaderComponent={
+          props.canLoadEarlier ? (
+            <View className="items-center pb-2.5">
+              <Button
+                size="compact"
+                tone="text"
+                loading={props.loadingOlder}
+                label={
+                  props.loadingOlder
+                    ? gt`Loading earlier posts…`
+                    : gt`Load earlier posts (${{ count: props.remainingCount }})`
+                }
+                onPress={props.onLoadEarlier}
+              />
+            </View>
+          ) : null
+        }
+        ListEmptyComponent={
+          <Text className="pt-8 text-center text-sm text-foreground-muted">
+            <T>No posts yet. Posts appear here as members coordinate.</T>
+          </Text>
+        }
+        renderItem={({ item }) => (
+          <MobilePostRow
+            post={item}
+            members={props.members}
+            sender={memberByName.get(item.from)}
+            bee={beeFromMap(beeByName, item.from)}
+          />
+        )}
+      />
+    );
+  },
+  (previous, next) =>
+    mobilePostWindowsEqual(previous.posts, next.posts) &&
+    previous.canLoadEarlier === next.canLoadEarlier &&
+    previous.loadingOlder === next.loadingOlder &&
+    previous.remainingCount === next.remainingCount &&
+    previous.onLoadEarlier === next.onLoadEarlier &&
+    previous.members.length === next.members.length &&
+    previous.members.every((member, index) => {
+      const other = next.members[index];
+      return (
+        other !== undefined &&
+        member.name === other.name &&
+        member.role === other.role &&
+        member.state === other.state
+      );
+    }),
+);
+
+function MobileSwarmBoardView(props: {
   readonly target: SwarmTarget;
   readonly swarm: AgySwarmSnapshot;
   readonly canPost: boolean;
@@ -417,7 +722,7 @@ function MobileSwarmBoard(props: {
     });
   };
 
-  const handleLoadEarlier = async () => {
+  const handleLoadEarlier = useStableCallback(() => {
     if (!canLoadEarlier || loadingOlder) return;
     const swarmId = props.swarm.id;
     setHistory((current) => ({
@@ -426,36 +731,37 @@ function MobileSwarmBoard(props: {
       hasMore: current.swarmId === swarmId ? current.hasMore : true,
       loading: true,
     }));
-    const result = await loadOlderCommand({
+    void loadOlderCommand({
       environmentId: props.target.environmentId,
       input: {
         threadId: props.target.threadId,
         beforeSeq: earliestSeq,
         limit: 100,
       },
-    });
-    if (result._tag === "Failure") {
+    }).then((result) => {
+      if (result._tag === "Failure") {
+        setHistory((current) =>
+          current.swarmId === swarmId ? { ...current, loading: false } : current,
+        );
+        if (isAtomCommandInterrupted(result)) return;
+        Dialog.alert(
+          gt`Couldn't load earlier posts`,
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+        );
+        return;
+      }
       setHistory((current) =>
-        current.swarmId === swarmId ? { ...current, loading: false } : current,
+        current.swarmId !== swarmId
+          ? current
+          : {
+              swarmId,
+              posts: mergePosts(result.value.posts, current.posts),
+              hasMore: result.value.hasMore,
+              loading: false,
+            },
       );
-      if (isAtomCommandInterrupted(result)) return;
-      Dialog.alert(
-        gt`Couldn't load earlier posts`,
-        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
-      );
-      return;
-    }
-    setHistory((current) =>
-      current.swarmId !== swarmId
-        ? current
-        : {
-            swarmId,
-            posts: mergePosts(result.value.posts, current.posts),
-            hasMore: result.value.hasMore,
-            loading: false,
-          },
-    );
-  };
+    });
+  });
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -517,219 +823,44 @@ function MobileSwarmBoard(props: {
 
   return (
     <KeyboardSheetBody toolbar={toolbar}>
-      <ScrollView
-        nestedScrollEnabled
-        keyboardShouldPersistTaps="handled"
-        className="flex-1"
-        contentContainerClassName="gap-2.5 pb-4"
-      >
-        {canLoadEarlier ? (
-          <View className="items-center pb-1">
-            <Button
-              size="compact"
-              tone="text"
-              loading={loadingOlder}
-              label={
-                loadingOlder
-                  ? gt`Loading earlier posts…`
-                  : gt`Load earlier posts (${{ count: remainingCount }})`
-              }
-              onPress={() => void handleLoadEarlier()}
-            />
-          </View>
-        ) : null}
-        {allPosts.length === 0 ? (
-          <Text className="pt-8 text-center text-sm text-foreground-muted">
-            <T>No posts yet. Posts appear here as members coordinate.</T>
-          </Text>
-        ) : (
-          allPosts.map((post) => {
-            const body = stripLeadingMentions(post);
-            const isNotice = post.kind === "system" || post.kind === "stall";
-            const sender = props.swarm.members.find((member) => member.name === post.from);
-            if (isNotice) {
-              return (
-                <View
-                  key={post.seq}
-                  className="flex-row items-start gap-2 rounded-xl bg-subtle/60 px-3 py-2"
-                >
-                  <SymbolView
-                    name={post.kind === "stall" ? "exclamationmark.triangle" : "info.circle"}
-                    size={14}
-                    tintColorClassName={
-                      post.kind === "stall"
-                        ? "accent-warning-foreground"
-                        : "accent-foreground-muted"
-                    }
-                  />
-                  <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-                    {post.mentions.length > 0
-                      ? `${post.mentions.map((token) => `@${token}`).join(" ")} `
-                      : ""}
-                    {body}
-                  </Text>
-                  <Text className="shrink-0 font-mono text-xs tabular-nums text-foreground-muted">
-                    #{post.seq}
-                  </Text>
-                </View>
-              );
-            }
-            return (
-              <View
-                key={post.seq}
-                className="flex-row items-start gap-2.5 rounded-2xl bg-subtle px-3 py-2.5"
-              >
-                {sender ? (
-                  <SwarmBeeAvatar members={props.swarm.members} member={sender} size={32} />
-                ) : (
-                  <View className="size-8 items-center justify-center rounded-xl border border-border bg-screen">
-                    <SymbolView
-                      name="person.crop.circle"
-                      size={14}
-                      tintColorClassName="accent-foreground"
-                    />
-                  </View>
-                )}
-                <View className="min-w-0 flex-1 gap-1">
-                  <View className="flex-row items-center gap-1.5">
-                    <Text className="text-xs font-t3-bold text-foreground">
-                      {post.from === "user" ? gt`You` : `@${post.from}`}
-                    </Text>
-                    {post.mentions.length > 0 ? (
-                      <Text
-                        numberOfLines={1}
-                        className="min-w-0 flex-1 text-xs text-foreground-muted"
-                      >
-                        → {post.mentions.map((token) => `@${token}`).join(" ")}
-                      </Text>
-                    ) : (
-                      <View className="flex-1" />
-                    )}
-                    {post.channel !== "main" ? (
-                      <Text className="text-xs text-foreground-muted">#{post.channel}</Text>
-                    ) : null}
-                    <Text className="font-mono text-xs tabular-nums text-foreground-muted">
-                      #{post.seq}
-                    </Text>
-                  </View>
-                  {body ? (
-                    <Text selectable className="text-sm text-foreground">
-                      {body}
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
-            );
-          })
-        )}
-      </ScrollView>
+      <MobileSwarmBoardList
+        posts={allPosts}
+        members={props.swarm.members}
+        canLoadEarlier={canLoadEarlier}
+        loadingOlder={loadingOlder}
+        remainingCount={remainingCount}
+        onLoadEarlier={handleLoadEarlier}
+      />
     </KeyboardSheetBody>
   );
 }
 
-function MobileSwarmMembers(props: {
-  readonly target: SwarmTarget;
-  readonly swarm: AgySwarmSnapshot;
-  readonly canRetry: boolean;
-  readonly canKill: boolean;
-  readonly resolveStateLabel: (state: AgySwarmMemberState) => string;
-  readonly onOpenMember: (member: AgySwarmMember) => void;
-}) {
-  const gt = useGT();
-  const resolve = useMessages();
-  const insets = useSafeAreaInsets();
-  const [busyNames, setBusyNames] = useState<ReadonlySet<string>>(() => new Set());
-  const busyNamesRef = useRef<Set<string>>(new Set());
-  const [retiredExpanded, setRetiredExpanded] = useState(false);
+const MobileSwarmBoard = memo(
+  MobileSwarmBoardView,
+  (previous, next) =>
+    mobileBoardSnapshotsEqual(previous.swarm, next.swarm) &&
+    previous.canPost === next.canPost &&
+    previous.target.environmentId === next.target.environmentId &&
+    previous.target.threadId === next.target.threadId,
+);
 
-  const retryMember = useAtomCommand(agySwarmEnvironment.retry, {
-    label: "retry swarm member",
-    reportFailure: false,
-  });
-  const killMember = useAtomCommand(agySwarmEnvironment.kill, {
-    label: "retire swarm worker",
-    reportFailure: false,
-  });
-
-  const live = props.swarm.members.filter((member) => member.state !== "killed");
-  const retired = props.swarm.members.filter((member) => member.state === "killed");
-
-  const acquireBusy = (name: string): boolean => {
-    if (busyNamesRef.current.has(name)) return false;
-    busyNamesRef.current.add(name);
-    setBusyNames(new Set(busyNamesRef.current));
-    return true;
-  };
-  const releaseBusy = (name: string) => {
-    if (!busyNamesRef.current.delete(name)) return;
-    setBusyNames(new Set(busyNamesRef.current));
-  };
-
-  const handleRetry = async (member: AgySwarmMember) => {
-    if (!acquireBusy(member.name)) return;
-    const result = await retryMember({
-      environmentId: props.target.environmentId,
-      input: { threadId: props.target.threadId, name: member.name },
-    });
-    releaseBusy(member.name);
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
-      Dialog.alert(
-        gt`Couldn't wake @${{ member: member.name }}`,
-        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
-      );
-      return;
-    }
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-  };
-
-  const executeKill = async (member: AgySwarmMember, force: boolean) => {
-    if (!acquireBusy(member.name)) return;
-    const result = await killMember({
-      environmentId: props.target.environmentId,
-      input: {
-        threadId: props.target.threadId,
-        name: member.name,
-        ...(force ? { force: true } : {}),
-      },
-    });
-    releaseBusy(member.name);
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
-      const message = thrownErrorMessage(squashAtomCommandFailure(result), resolve);
-      if (!force && isDirtyWorktreeError(message)) {
-        Dialog.confirm({
-          title: gt`Discard uncommitted changes for @${{ member: member.name }}?`,
-          message: message ?? gt`This worktree has uncommitted changes.`,
-          confirmText: gt`Force retire`,
-          destructive: true,
-          onConfirm: () => void executeKill(member, true),
-        });
-        return;
-      }
-      Dialog.alert(gt`Couldn't retire @${{ member: member.name }}`, message ?? gt`Try again.`);
-      return;
-    }
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-  };
-
-  const confirmKill = (member: AgySwarmMember) => {
-    if (busyNamesRef.current.has(member.name)) return;
-    Dialog.confirm({
-      title: gt`Retire @${{ member: member.name }}?`,
-      message:
-        member.workspace === "worktree"
-          ? gt`This stops the worker permanently and removes its isolated worktree if clean.`
-          : gt`This stops the worker permanently. Its conversation history stays readable.`,
-      confirmText: gt`Retire`,
-      destructive: true,
-      onConfirm: () => void executeKill(member, false),
-    });
-  };
-
-  const renderMember = (member: AgySwarmMember) => {
+const MobileMemberRow = memo(
+  function MobileMemberRow(props: {
+    readonly members: ReadonlyArray<AgySwarmMember>;
+    readonly member: AgySwarmMember;
+    readonly bee: BeeColors;
+    readonly isCurrent: boolean;
+    readonly canRetry: boolean;
+    readonly canKill: boolean;
+    readonly busy: boolean;
+    readonly onOpenMember: (member: AgySwarmMember) => void;
+    readonly onRetry: (member: AgySwarmMember) => void;
+    readonly onConfirmKill: (member: AgySwarmMember) => void;
+  }) {
+    const gt = useGT();
+    const resolve = useMessages();
+    const { member, isCurrent } = props;
     const isLive = member.state !== "killed";
-    const isCurrent = member.threadId === props.target.threadId;
     const showRetry =
       isLive && props.canRetry && (member.state === "stopped" || member.state === "waiting");
     const showKill = isLive && props.canKill && member.role !== "coordinator";
@@ -740,7 +871,6 @@ function MobileSwarmMembers(props: {
 
     return (
       <View
-        key={member.name}
         className={cn(
           "flex-row items-center gap-2 border-b border-border py-3",
           !isLive && "opacity-65",
@@ -752,7 +882,7 @@ function MobileSwarmMembers(props: {
           onPress={() => props.onOpenMember(member)}
           className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-70"
         >
-          <SwarmBeeAvatar members={props.swarm.members} member={member} size={40} />
+          <SwarmBeeAvatar members={props.members} member={member} bee={props.bee} size={40} />
           <View className="min-w-0 flex-1 gap-1">
             <View className="flex-row flex-wrap items-center gap-1.5">
               <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
@@ -780,7 +910,7 @@ function MobileSwarmMembers(props: {
                     : "text-foreground-muted",
                 )}
               >
-                {props.resolveStateLabel(member.state)}
+                {resolve(MEMBER_STATE_LABELS[member.state])}
               </Text>
               {isCurrent ? (
                 <Text className="shrink-0 text-xs text-foreground-muted">
@@ -836,16 +966,16 @@ function MobileSwarmMembers(props: {
           <IconButton
             icon="arrow.clockwise"
             accessibilityLabel={gt`Wake @${{ member: member.name }}`}
-            disabled={busyNames.has(member.name)}
-            onPress={() => void handleRetry(member)}
+            disabled={props.busy}
+            onPress={() => props.onRetry(member)}
           />
         ) : null}
         {showKill ? (
           <IconButton
             icon="trash"
             accessibilityLabel={gt`Retire @${{ member: member.name }}`}
-            disabled={busyNames.has(member.name)}
-            onPress={() => confirmKill(member)}
+            disabled={props.busy}
+            onPress={() => props.onConfirmKill(member)}
           />
         ) : null}
         {!isCurrent ? (
@@ -853,7 +983,139 @@ function MobileSwarmMembers(props: {
         ) : null}
       </View>
     );
+  },
+  (previous, next) =>
+    mobileMemberEqualForRow(previous.member, next.member) &&
+    previous.bee === next.bee &&
+    previous.isCurrent === next.isCurrent &&
+    previous.canRetry === next.canRetry &&
+    previous.canKill === next.canKill &&
+    previous.busy === next.busy &&
+    previous.onOpenMember === next.onOpenMember &&
+    previous.onRetry === next.onRetry &&
+    previous.onConfirmKill === next.onConfirmKill,
+);
+
+function MobileSwarmMembers(props: {
+  readonly target: SwarmTarget;
+  readonly swarm: AgySwarmSnapshot;
+  readonly canRetry: boolean;
+  readonly canKill: boolean;
+  readonly onOpenMember: (member: AgySwarmMember) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const insets = useSafeAreaInsets();
+  const [busyNames, setBusyNames] = useState<ReadonlySet<string>>(() => new Set());
+  const busyNamesRef = useRef<Set<string>>(new Set());
+  const [retiredExpanded, setRetiredExpanded] = useState(false);
+
+  const retryMember = useAtomCommand(agySwarmEnvironment.retry, {
+    label: "retry swarm member",
+    reportFailure: false,
+  });
+  const killMember = useAtomCommand(agySwarmEnvironment.kill, {
+    label: "retire swarm worker",
+    reportFailure: false,
+  });
+
+  const live: AgySwarmMember[] = [];
+  const retired: AgySwarmMember[] = [];
+  for (const member of props.swarm.members) {
+    if (member.state === "killed") retired.push(member);
+    else live.push(member);
+  }
+  const beeByName = buildMemberBeeMap(props.swarm.members);
+
+  const acquireBusy = (name: string): boolean => {
+    if (busyNamesRef.current.has(name)) return false;
+    busyNamesRef.current.add(name);
+    setBusyNames(new Set(busyNamesRef.current));
+    return true;
   };
+  const releaseBusy = (name: string) => {
+    if (!busyNamesRef.current.delete(name)) return;
+    setBusyNames(new Set(busyNamesRef.current));
+  };
+
+  const handleRetry = useStableCallback((member: AgySwarmMember) => {
+    if (!acquireBusy(member.name)) return;
+    void retryMember({
+      environmentId: props.target.environmentId,
+      input: { threadId: props.target.threadId, name: member.name },
+    }).then((result) => {
+      releaseBusy(member.name);
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        Dialog.alert(
+          gt`Couldn't wake @${{ member: member.name }}`,
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+        );
+        return;
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    });
+  });
+
+  const executeKill = async (member: AgySwarmMember, force: boolean) => {
+    if (!acquireBusy(member.name)) return;
+    const result = await killMember({
+      environmentId: props.target.environmentId,
+      input: {
+        threadId: props.target.threadId,
+        name: member.name,
+        ...(force ? { force: true } : {}),
+      },
+    });
+    releaseBusy(member.name);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const message = thrownErrorMessage(squashAtomCommandFailure(result), resolve);
+      if (!force && isDirtyWorktreeError(message)) {
+        Dialog.confirm({
+          title: gt`Discard uncommitted changes for @${{ member: member.name }}?`,
+          message: message ?? gt`This worktree has uncommitted changes.`,
+          confirmText: gt`Force retire`,
+          destructive: true,
+          onConfirm: () => void executeKill(member, true),
+        });
+        return;
+      }
+      Dialog.alert(gt`Couldn't retire @${{ member: member.name }}`, message ?? gt`Try again.`);
+      return;
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  const confirmKill = useStableCallback((member: AgySwarmMember) => {
+    if (busyNamesRef.current.has(member.name)) return;
+    Dialog.confirm({
+      title: gt`Retire @${{ member: member.name }}?`,
+      message:
+        member.workspace === "worktree"
+          ? gt`This stops the worker permanently and removes its isolated worktree if clean.`
+          : gt`This stops the worker permanently. Its conversation history stays readable.`,
+      confirmText: gt`Retire`,
+      destructive: true,
+      onConfirm: () => void executeKill(member, false),
+    });
+  });
+
+  const renderMember = (member: AgySwarmMember) => (
+    <MobileMemberRow
+      key={member.name}
+      members={props.swarm.members}
+      member={member}
+      bee={beeFromMap(beeByName, member.name)}
+      isCurrent={member.threadId === props.target.threadId}
+      canRetry={props.canRetry}
+      canKill={props.canKill}
+      busy={busyNames.has(member.name)}
+      onOpenMember={props.onOpenMember}
+      onRetry={handleRetry}
+      onConfirmKill={confirmKill}
+    />
+  );
 
   return (
     <ScrollView
@@ -892,7 +1154,6 @@ function MobileSwarmMembers(props: {
 function MobileSwarmOverview(props: {
   readonly swarm: AgySwarmSnapshot;
   readonly currentThreadId: ThreadId;
-  readonly resolveStateLabel: (state: AgySwarmMemberState) => string;
   readonly onOpenMember: (member: AgySwarmMember) => void;
   readonly onOpenBoard: () => void;
 }) {
@@ -909,8 +1170,17 @@ function MobileSwarmOverview(props: {
   });
 
   const plan = props.swarm.plan;
-  const coordinator = props.swarm.members.find((member) => member.role === "coordinator");
+  let coordinator: AgySwarmMember | undefined;
+  let workingCount = 0;
+  let liveCount = 0;
+  for (const member of props.swarm.members) {
+    if (member.role === "coordinator") coordinator = member;
+    if (member.state !== "killed") liveCount += 1;
+    if (member.state === "working") workingCount += 1;
+  }
   const workers = mobileOverviewWorkers(props.swarm.members);
+  const beeByName = buildMemberBeeMap(props.swarm.members);
+  const postBySeq = buildPostBySeqMap(props.swarm.posts);
   const selectedName = selection.swarmId === props.swarm.id ? selection.name : null;
   const selectedWorker =
     selectedName === null ? null : (workers.find((worker) => worker.name === selectedName) ?? null);
@@ -925,11 +1195,8 @@ function MobileSwarmOverview(props: {
     expanded || !hasOverflow ? workers : workers.slice(0, MOBILE_VISIBLE_WORKERS);
   const hiddenCount = workers.length - visibleWorkers.length;
 
-  const workingCount = props.swarm.members.filter((member) => member.state === "working").length;
-  const liveCount = props.swarm.members.filter((member) => member.state !== "killed").length;
-
   const coordinatorSnippet = coordinator
-    ? mobileMemberSnippet(coordinator, props.swarm.posts) ||
+    ? mobileMemberSnippet(coordinator, props.swarm.posts, postBySeq) ||
       (coordinator.state === "working"
         ? gt`Planning and delegating tasks`
         : gt`Waiting for worker updates`)
@@ -959,7 +1226,7 @@ function MobileSwarmOverview(props: {
 
   const selectedTask = selectedWorker ? plan?.tasks[selectedWorker.name] : undefined;
   const selectedSnippet = selectedWorker
-    ? mobileMemberSnippet(selectedWorker, props.swarm.posts)
+    ? mobileMemberSnippet(selectedWorker, props.swarm.posts, postBySeq)
     : "";
 
   return (
@@ -1118,7 +1385,12 @@ function MobileSwarmOverview(props: {
             onPress={() => props.onOpenMember(coordinator)}
             className="flex-row items-center gap-3 rounded-2xl border border-border bg-subtle/70 p-3 active:opacity-80"
           >
-            <SwarmBeeAvatar members={props.swarm.members} member={coordinator} size={56} />
+            <SwarmBeeAvatar
+              members={props.swarm.members}
+              member={coordinator}
+              bee={beeFromMap(beeByName, coordinator.name)}
+              size={56}
+            />
             <View className="min-w-0 flex-1 gap-0.5">
               <View className="flex-row items-center gap-2">
                 <Text className="text-sm font-t3-bold text-foreground">
@@ -1133,7 +1405,7 @@ function MobileSwarmOverview(props: {
                         : "text-foreground-muted",
                     )}
                   >
-                    {props.resolveStateLabel(coordinator.state)}
+                    {resolve(MEMBER_STATE_LABELS[coordinator.state])}
                   </Text>
                 ) : null}
               </View>
@@ -1204,7 +1476,12 @@ function MobileSwarmOverview(props: {
                       selected ? "border-foreground" : "border-transparent",
                     )}
                   >
-                    <SwarmBeeAvatar members={props.swarm.members} member={worker} size={48} />
+                    <SwarmBeeAvatar
+                      members={props.swarm.members}
+                      member={worker}
+                      bee={beeFromMap(beeByName, worker.name)}
+                      size={48}
+                    />
                   </View>
                   <Text
                     numberOfLines={1}
@@ -1298,7 +1575,7 @@ function MobileSwarmOverview(props: {
                       : "text-foreground-muted",
                   )}
                 >
-                  {props.resolveStateLabel(selectedWorker.state)}
+                  {resolve(MEMBER_STATE_LABELS[selectedWorker.state])}
                 </Text>
               </View>
               <IconButton

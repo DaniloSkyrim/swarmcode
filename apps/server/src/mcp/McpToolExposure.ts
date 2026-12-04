@@ -13,14 +13,14 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   TOOL_SEARCH,
 ]);
 
-const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
-  ...DIRECT_TOOLS,
+const SWARM_TOOLS: ReadonlySet<string> = new Set([
   "t3_swarm",
   "post_message",
   "read_board",
   "swarm_wait",
-  TOOL_CALL,
 ]);
+
+const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
@@ -54,7 +54,12 @@ export class McpToolExposure extends Context.Service<
       providerSessionId: string,
       tool: string,
       mode?: McpToolExposureMode,
+      options?: { readonly includeSwarmTools?: boolean | undefined },
     ) => boolean;
+    /** Records a thread whose `deferred` session listed tools without swarm tools yet. */
+    readonly trackDeferredThread: (threadId: string) => void;
+    /** Emits `notifications/tools/list_changed` when a tracked `deferred` thread starts a swarm mid-chat. */
+    readonly notifySwarmAvailable: (threadId: string) => Effect.Effect<void>;
   }
 >()("t3/mcp/McpToolExposure") {}
 
@@ -86,6 +91,7 @@ export const make = (
   announceListChanged: () => Effect.Effect<void>,
 ) => {
   const loaded = new Map<string, Set<string>>();
+  const deferredThreads = new Set<string>();
   const load = (providerSessionId: string, names: ReadonlyArray<string>) => {
     const listed = loaded.get(providerSessionId) ?? new Set<string>();
     loaded.delete(providerSessionId);
@@ -94,6 +100,14 @@ export const make = (
     for (const oldest of loaded.keys()) {
       if (loaded.size <= MAX_SESSIONS) break;
       loaded.delete(oldest);
+    }
+  };
+  const trackDeferredThread = (threadId: string) => {
+    deferredThreads.delete(threadId);
+    deferredThreads.add(threadId);
+    for (const oldest of deferredThreads) {
+      if (deferredThreads.size <= MAX_SESSIONS) break;
+      deferredThreads.delete(oldest);
     }
   };
   return McpToolExposure.of({
@@ -156,9 +170,18 @@ export const make = (
       }
       return found.map(({ name, description }) => ({ name, description }));
     }),
-    isListed: (providerSessionId, tool, mode = "deferred") =>
-      mode === "deferred-proxy"
+    isListed: (providerSessionId, tool, mode = "deferred", options) => {
+      if (options?.includeSwarmTools === true && SWARM_TOOLS.has(tool)) {
+        return true;
+      }
+      return mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
-        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true,
+        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true;
+    },
+    trackDeferredThread,
+    notifySwarmAvailable: Effect.fn("McpToolExposure.notifySwarmAvailable")(function* (threadId) {
+      if (!deferredThreads.delete(threadId)) return;
+      yield* announceListChanged();
+    }),
   });
 };

@@ -577,3 +577,132 @@ it("isStoredSwarm validates persisted swarm files and rejects malformed JSON sha
     }),
   );
 });
+
+it("ignores mentions and @#main inside inline backticks and fenced code blocks", () => {
+  const swarm = swarmWith(["api", "ui"]);
+  const inlineOnly = Board.appendPost(swarm, {
+    from: "api",
+    text: "Never write `@all` or `` `@ui` `` or `@#main` in prose explanations.",
+    now: at(1),
+  });
+  assert.isFalse("refused" in inlineOnly);
+  if ("refused" in inlineOnly) return;
+  assert.deepStrictEqual(inlineOnly.mentions, []);
+  assert.deepStrictEqual(Board.wakeTargets(swarm, inlineOnly), []);
+
+  const fenced = Board.appendPost(swarm, {
+    from: "api",
+    text: "Example:\n```\n@all\n@coordinator\n@#main\n```\nAlso ~~~\n@ui\n~~~\nPing @ui outside code.",
+    now: at(2),
+  });
+  assert.isFalse("refused" in fenced);
+  if ("refused" in fenced) return;
+  assert.deepStrictEqual(fenced.mentions, ["ui"]);
+  assert.deepStrictEqual(
+    Board.wakeTargets(swarm, fenced).map((member) => member.name),
+    ["ui"],
+  );
+});
+
+it("formats posts with compact HH:MM:SS timestamps and optional inline truncation", () => {
+  const swarm = swarmWith(["api"]);
+  const created = post(swarm, "api", "A".repeat(3_000), 7);
+  const full = Board.formatPost(created);
+  assert.isTrue(full.startsWith("#1 api (10:07:00): "));
+  assert.notInclude(full, "2026-11-24T");
+  assert.include(full, "A".repeat(3_000));
+
+  const capped = Board.formatPost(created, { maxChars: 100 });
+  assert.isTrue(capped.startsWith(`#1 api (10:07:00): ${"A".repeat(100)}`));
+  assert.include(capped, "[truncated 2900 chars; read_board{seqs:[1]} for full text]");
+
+  created.spillPath = "/tmp/shared/post-1.md";
+  const spilled = Board.formatPost(created, { maxChars: 100 });
+  assert.include(spilled, "full text at /tmp/shared/post-1.md or read_board{seqs:[1]}");
+});
+
+it("stripCodeSpans follows CommonMark fences and exact-length inline backtick spans without eating mentions", () => {
+  const swarm = swarmWith(["api", "ui"]);
+
+  // Empty fenced code block must not swallow trailing mentions.
+  const afterEmptyFence = Board.appendPost(swarm, {
+    from: "api",
+    text: "```\n```\n@coordinator [done] finished",
+    now: at(1),
+  });
+  assert.isFalse("refused" in afterEmptyFence);
+  if ("refused" in afterEmptyFence) return;
+  assert.deepStrictEqual(afterEmptyFence.mentions, ["coordinator"]);
+
+  // Closing fence with different indentation and extra fence chars closes properly.
+  const afterLongerFence = Board.appendPost(swarm, {
+    from: "api",
+    text: "  ```ts\n@all\n````   \n@coordinator [done] ok",
+    now: at(2),
+  });
+  assert.isFalse("refused" in afterLongerFence);
+  if ("refused" in afterLongerFence) return;
+  assert.deepStrictEqual(afterLongerFence.mentions, ["coordinator"]);
+
+  // Unmatched double backtick before a single-backtick span must not pair across prose.
+  const afterUnmatchedTicks = Board.appendPost(swarm, {
+    from: "api",
+    text: "Use `` then @coordinator [done] `bar`",
+    now: at(3),
+  });
+  assert.isFalse("refused" in afterUnmatchedTicks);
+  if ("refused" in afterUnmatchedTicks) return;
+  assert.deepStrictEqual(afterUnmatchedTicks.mentions, ["coordinator"]);
+
+  // Inline triple-backtick span on line start is not treated as an unclosed fence.
+  const inlineTriple = Board.appendPost(swarm, {
+    from: "api",
+    text: "```@all``` ping @ui",
+    now: at(4),
+  });
+  assert.isFalse("refused" in inlineTriple);
+  if ("refused" in inlineTriple) return;
+  assert.deepStrictEqual(inlineTriple.mentions, ["ui"]);
+
+  // stripCodeSpans strips [done] inside inline code and fences while preserving real [done].
+  assert.notInclude(Board.stripCodeSpans("Wait before posting `[done]`"), "[done]");
+  assert.notInclude(Board.stripCodeSpans("~~~\n[done]\n~~~~"), "[done]");
+  assert.include(Board.stripCodeSpans("```\n```\n@coordinator [done]"), "[done]");
+});
+
+it("unreadWakePosts respects rungSeq and persisted lastDeliveredWakeSeq when lastReadSeq stays behind", () => {
+  const swarm = swarmWith(["api", "ui"]);
+  const api = Board.memberByName(swarm, "api")!;
+
+  const mainSkip = post(swarm, "ui", "unrelated main chatter", 1);
+  const wake1 = post(swarm, "coordinator", "@api first task", 2);
+  api.lastWakeSeq = wake1.seq;
+
+  // Before delivery, wake1 is pending.
+  assert.deepStrictEqual(
+    Board.unreadWakePosts(swarm, api, 0).map((item) => item.seq),
+    [wake1.seq],
+  );
+
+  // After wake1 is delivered (with lastReadSeq still 0 because mainSkip was skipped):
+  api.lastDeliveredWakeSeq = wake1.seq;
+  assert.strictEqual(api.lastReadSeq, 0);
+  assert.isAbove(mainSkip.seq, 0);
+
+  // After simulated restart (rungSeq = 0), wake1 is NOT replayed.
+  assert.deepStrictEqual(Board.unreadWakePosts(swarm, api, 0), []);
+
+  // When wake2 arrives later, ONLY wake2 is returned (never wake1).
+  const wake2 = post(swarm, "coordinator", "@api second task", 3);
+  api.lastWakeSeq = wake2.seq;
+  assert.deepStrictEqual(
+    Board.unreadWakePosts(swarm, api, 0).map((item) => item.seq),
+    [wake2.seq],
+  );
+  // Also respects in-memory rungSeq even if lastDeliveredWakeSeq were unset.
+  delete api.lastDeliveredWakeSeq;
+  assert.deepStrictEqual(
+    Board.unreadWakePosts(swarm, api, wake1.seq).map((item) => item.seq),
+    [wake2.seq],
+  );
+});
