@@ -540,5 +540,6 @@
     "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par ",
     ["app"],
     "."
-  ]
+  ],
+  "03154adabf5b3ddb": "R3 Code utilise désormais les données de T3 Code, donc T3 Code ne peut pas aussi s'ouvrir à la connexion."
 }

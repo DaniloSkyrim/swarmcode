@@ -710,6 +710,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("automatic move-i
         ...stale,
         summary: { ...stale.summary, ...moved },
       });
+
+      // A moved thread deleted since is no longer in the home, so it doesn't count.
+      const db = new NodeSqlite.DatabaseSync(path.join(stateDir, "statev2.sqlite"));
+      db.exec(
+        `UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-04T00:00:00.000Z'
+         WHERE rowid = (SELECT min(rowid) FROM orchestration_v2_projection_threads)`,
+      );
+      db.close();
+      yield* fs.writeFileString(path.join(stateDir, "r3-move-in.json"), JSON.stringify(stale));
+      yield* run();
+      assert.strictEqual((yield* readRecord(stateDir)).summary?.threads, 1);
     }),
   );
 

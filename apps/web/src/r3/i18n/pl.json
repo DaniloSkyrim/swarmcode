@@ -553,5 +553,6 @@
     "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez ",
     ["app"],
     "."
-  ]
+  ],
+  "03154adabf5b3ddb": "R3 Code działa teraz na danych T3 Code, więc T3 Code nie może też uruchamiać się przy logowaniu."
 }

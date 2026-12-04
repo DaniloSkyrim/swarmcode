@@ -1,11 +1,10 @@
 /**
- * Platforms one R3 release tag carries. Publishing requires a sealed, complete set for each
- * required platform. Windows is unsigned and optional: a release publishes with or without its
- * set, but never with part of one.
+ * Platforms one R3 release tag carries. Publishing requires a sealed, complete set for each one:
+ * Windows builds read their update feed from the newest R3 release, so a release without the
+ * Windows set breaks Windows update checks.
  */
 export const R3_PLATFORMS = ["mac", "linux", "windows"] as const;
 export type R3Platform = (typeof R3_PLATFORMS)[number];
-export const isOptionalR3Platform = (platform: R3Platform) => platform === "windows";
 
 /**
  * electron-builder's name template for R3's AppImage. electron-updater replaces an installed

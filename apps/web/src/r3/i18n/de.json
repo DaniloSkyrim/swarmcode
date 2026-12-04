@@ -535,5 +535,6 @@
     "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die ",
     ["app"],
     " verwendet."
-  ]
+  ],
+  "03154adabf5b3ddb": "R3 Code läuft jetzt mit den Daten von T3 Code, deshalb kann T3 Code nicht zusätzlich bei der Anmeldung starten."
 }

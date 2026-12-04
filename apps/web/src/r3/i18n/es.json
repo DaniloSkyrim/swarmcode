@@ -532,5 +532,6 @@
     "Avisos de las dependencias, recursos y herramientas opcionales que usa ",
     ["app"],
     "."
-  ]
+  ],
+  "03154adabf5b3ddb": "R3 Code ahora usa los datos de T3 Code, así que T3 Code no puede abrirse también al iniciar sesión."
 }

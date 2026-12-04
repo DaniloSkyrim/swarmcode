@@ -150,6 +150,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("repairMovedInBot
           }) as never,
         });
 
+        // Another writer renames run-friction while holding its lock, right before the repair's turn.
+        const renameFirst = Layer.effect(
+          ThreadCommandExecutor.ThreadCommandExecutor,
+          Effect.gen(function* () {
+            const executor = yield* ThreadCommandExecutor.make;
+            const sink = yield* EventSink.EventSinkV2;
+            const projections = yield* ProjectionStore.ProjectionStoreV2;
+            let renamed = false;
+            const rename = Effect.gen(function* () {
+              const thread = yield* projections.findThread(ThreadId.make("run-friction"));
+              if (renamed || thread === null) return;
+              renamed = true;
+              yield* sink.write({
+                events: [
+                  {
+                    id: EventId.make("run-friction:renamed"),
+                    type: "thread.metadata-updated",
+                    threadId: thread.id,
+                    occurredAt: thread.createdAt,
+                    payload: { ...thread, title: "Renamed meanwhile" },
+                  },
+                ],
+              });
+            }).pipe(Effect.orDie);
+            return ThreadCommandExecutor.ThreadCommandExecutor.of({
+              ...executor,
+              withLock: (key, effect) =>
+                executor.withLock(
+                  key,
+                  key === "run-friction" ? Effect.andThen(rename, effect) : effect,
+                ),
+            });
+          }),
+        );
+
         yield* Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
           yield* fs.makeDirectory(config.stateDir, { recursive: true });
@@ -250,6 +285,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("repairMovedInBot
           // Picky's mode was the user's choice in R3, and Local's here; Hatch's was the move-in's.
           assert.deepStrictEqual(dispatched, [["main-hatch", "full-access"]]);
 
+          // A rename that took the thread's lock just before the repair is kept.
+          assert.strictEqual(
+            (yield* projections.findThread(ThreadId.make("run-friction")))?.title,
+            "Renamed meanwhile",
+          );
+
           // A rerun, and one after the step record is lost, change nothing.
           const sql = yield* SqlClient.SqlClient;
           const events = () =>
@@ -265,7 +306,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("repairMovedInBot
             Layer.mergeAll(
               stateLayer,
               BotStore.layerTest(path.join(root, "bots.sqlite")),
-              ThreadCommandExecutor.layer,
+              renameFirst.pipe(Layer.provide(stateLayer)),
               threadsLayer,
               configLayer,
             ),

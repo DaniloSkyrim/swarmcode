@@ -538,5 +538,6 @@
     "Avisos de dependências, recursos e ferramentas opcionais usados pelo ",
     ["app"],
     "."
-  ]
+  ],
+  "03154adabf5b3ddb": "O R3 Code agora roda com os dados do T3 Code, então o T3 Code não pode abrir também ao fazer login."
 }

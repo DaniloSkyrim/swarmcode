@@ -532,5 +532,6 @@
     "Notices for dependencies, assets, and optional tools used by ",
     ["app"],
     "."
-  ]
+  ],
+  "03154adabf5b3ddb": "R3 Code now runs on T3 Code's data, so T3 Code can't also open at login."
 }

@@ -532,5 +532,6 @@
     "Meddelanden för beroenden, resurser och valfria verktyg som ",
     ["app"],
     " använder."
-  ]
+  ],
+  "03154adabf5b3ddb": "R3 Code körs nu på T3 Codes data, så T3 Code kan inte också starta vid inloggning."
 }
