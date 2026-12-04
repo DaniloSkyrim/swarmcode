@@ -1,19 +1,18 @@
 // Fork: Swarm Bot's reads across every connected environment, on R3 Code's shared bot atoms.
 import { useAtomValue } from "@effect/atom-react";
 import { createBotEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
-import type { BotInboxItem, BotListResult, BotSummary, EnvironmentId } from "@t3tools/contracts";
+import type { BotListResult, BotSummary, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { mobileBotThreadOwners, mobileThreadOwnerKey } from "../features/swarm-bot/swarm-bot-logic";
+import { resolveThreadListV2Status } from "../features/threads/threadListV2";
+import { useThreadShells } from "./entities";
 import { useEnvironments, type EnvironmentPresentation } from "./environments";
 
 export const swarmBotEnvironment = createBotEnvironmentAtoms(connectionAtomRuntime);
 
-/** Requests a bot holds up its work on; the rest of its inbox is news. */
-export const WAITING_KINDS: ReadonlyArray<BotInboxItem["kind"]> = [
-  "permission_approval",
-  "user_question",
-];
+export type WaitingRequestKind = "permission_approval" | "user_question";
 
 export interface EnvironmentBots {
   readonly environmentId: EnvironmentId;
@@ -23,7 +22,11 @@ export interface EnvironmentBots {
 export interface WaitingRequest {
   readonly environmentId: EnvironmentId;
   readonly bot: BotSummary;
-  readonly item: BotInboxItem;
+  readonly threadEnvironmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly kind: WaitingRequestKind;
+  readonly title: string;
+  readonly timestamp: string;
 }
 
 const botsAcross = Atom.family((environmentIdsKey: string) => {
@@ -35,31 +38,6 @@ const botsAcross = Atom.family((environmentIdsKey: string) => {
   return Atom.make((get): ReadonlyArray<EnvironmentBots> =>
     sources.map(({ environmentId, atom }) => ({ environmentId, result: get(atom) })),
   ).pipe(Atom.withLabel(`mobile-swarm-bot:bots-across:${environmentIdsKey}`));
-});
-
-/** Pending approvals and questions of every bot that reports one, oldest first. */
-const waitingAcross = Atom.family((environmentIdsKey: string) => {
-  const bots = botsAcross(environmentIdsKey);
-  return Atom.make((get): ReadonlyArray<WaitingRequest> => {
-    const waiting: WaitingRequest[] = [];
-    for (const { environmentId, result } of get(bots)) {
-      if (result._tag !== "Success") continue;
-      for (const bot of result.value.bots) {
-        if (bot.pendingApprovalsCount + bot.pendingQuestionsCount === 0) continue;
-        const inbox = get(
-          swarmBotEnvironment.inbox({
-            environmentId,
-            input: { botId: bot.id, status: "pending" },
-          }),
-        );
-        if (inbox._tag !== "Success") continue;
-        for (const item of inbox.value.items) {
-          if (WAITING_KINDS.includes(item.kind)) waiting.push({ environmentId, bot, item });
-        }
-      }
-    }
-    return waiting.sort((left, right) => left.item.createdAt.localeCompare(right.item.createdAt));
-  }).pipe(Atom.withLabel(`mobile-swarm-bot:waiting-across:${environmentIdsKey}`));
 });
 
 /** Connected environments whose server has bots. */
@@ -85,8 +63,39 @@ export function useBotsAcross(environments: ReadonlyArray<EnvironmentPresentatio
   return useAtomValue(botsAcross(environmentIdsKey(environments)));
 }
 
-export function useWaitingAcross(environments: ReadonlyArray<EnvironmentPresentation>) {
-  return useAtomValue(waitingAcross(environmentIdsKey(environments)));
+/** Pending approvals and questions derived from each bot's owned threads, oldest first. */
+export function useWaitingAcross(
+  environments: ReadonlyArray<EnvironmentPresentation>,
+): ReadonlyArray<WaitingRequest> {
+  const across = useBotsAcross(environments);
+  const shells = useThreadShells();
+  const botOwners: Array<BotSummary & { readonly environmentId: EnvironmentId }> = [];
+  for (const { environmentId, result } of across) {
+    if (result._tag !== "Success") continue;
+    for (const bot of result.value.bots) {
+      if (bot.archivedAt === null) botOwners.push({ ...bot, environmentId });
+    }
+  }
+  if (botOwners.length === 0) return [];
+  const owners = mobileBotThreadOwners(botOwners, shells);
+  const waiting: WaitingRequest[] = [];
+  for (const thread of shells) {
+    if (thread.archivedAt !== null) continue;
+    const owner = owners.get(mobileThreadOwnerKey(thread));
+    if (owner === undefined) continue;
+    const status = resolveThreadListV2Status({ ...thread, pendingGuestMessageCount: 0 });
+    if (status !== "approval" && status !== "input") continue;
+    waiting.push({
+      environmentId: owner.environmentId,
+      bot: owner,
+      threadEnvironmentId: thread.environmentId,
+      threadId: thread.id,
+      kind: status === "approval" ? "permission_approval" : "user_question",
+      title: thread.title,
+      timestamp: thread.pendingUserInputAt ?? thread.updatedAt,
+    });
+  }
+  return waiting.sort((left, right) => left.timestamp.localeCompare(right.timestamp));
 }
 
 /** One bot, read again whenever the live list moves. */

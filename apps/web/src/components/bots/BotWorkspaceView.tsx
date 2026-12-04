@@ -510,7 +510,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   const createSchedule = (input: BotScheduleCreateInput) => {
     if (waitingForDefaultModel()) return Promise.reject(new Error(defaultModelLoading()));
     if (mainThreadShell === null) {
-      return Promise.reject(new Error(gt("The bot's main thread is not ready.")));
+      return Promise.reject(new Error(gt`The bot's main thread is not ready.`));
     }
     const modelSelection = modelSelectionForNewWork();
     if (modelSelection === undefined || modelSelection === null) {
@@ -572,7 +572,6 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   const onOpenBrowserManageTab = useStableCallback(() => openManageAtTab("browser"));
   const onOpenManage = useStableCallback(() => changeManageOpen(true));
   const onPlaybooksPopoverOpenChange = useStableCallback(changePlaybooksPopoverOpen);
-  const onOpenHandoff = useStableCallback(() => {});
   const onOpenEditor = useStableCallback(() => setEditorOpen(true));
   const onArchiveBot = useStableCallback(archiveBot);
   const onStopRecordingClick = useStableCallback(() => {
@@ -641,14 +640,12 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     <BotWorkspaceHeaderActions
       actionableCount={pendingCount}
       bot={bot}
-      canHandoff={false}
       effectiveModelSelection={effectiveModelSelection}
       effectiveRuntimeMode={effectiveRuntimeMode}
       manageOpen={manageOpen}
       onArchiveBot={onArchiveBot}
       onOpenAccessTab={onOpenAccessTab}
       onOpenEditor={onOpenEditor}
-      onOpenHandoff={onOpenHandoff}
       onOpenManage={onOpenManage}
       onOpenPlaybooksTab={onOpenPlaybooksTab}
       onPlaybooksPopoverOpenChange={onPlaybooksPopoverOpenChange}

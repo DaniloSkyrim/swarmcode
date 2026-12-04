@@ -1,13 +1,13 @@
 import { BotId, EnvironmentId, type BotWithLiveState } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { EnvironmentBot } from "~/state/bots";
+import type { HiveBot } from "./bots/botHive.logic";
 import { buildCommandPaletteBotItems } from "./CommandPaletteBotItems";
 
 const ENV_PRIMARY = EnvironmentId.make("env-primary");
 const ENV_REMOTE = EnvironmentId.make("env-remote");
 
-function makeBot(overrides: Partial<EnvironmentBot> = {}): EnvironmentBot {
+function makeBot(overrides: Partial<HiveBot> = {}): HiveBot {
   const base: BotWithLiveState = {
     id: BotId.make("bot-1"),
     name: "Ada",
@@ -27,14 +27,16 @@ function makeBot(overrides: Partial<EnvironmentBot> = {}): EnvironmentBot {
     createdAt: "2026-04-25T00:00:00.000Z",
     updatedAt: "2026-04-25T00:00:00.000Z",
     archivedAt: null,
+    identityDrift: false,
+  };
+  return {
+    ...base,
+    environmentId: ENV_PRIMARY,
     activity: "idle",
     pendingApprovalsCount: 0,
     pendingQuestionsCount: 0,
-    activeThreadsCount: 0,
-    unreadCount: 0,
-    identityDrift: false,
+    ...overrides,
   };
-  return { ...base, environmentId: ENV_PRIMARY, ...overrides };
 }
 
 describe("buildCommandPaletteBotItems", () => {

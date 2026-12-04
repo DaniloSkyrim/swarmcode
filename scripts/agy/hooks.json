@@ -1,7 +1,10 @@
 {
   "forkFiles": [
     ".github/README.md",
+    ".github/workflows/agy-release.yml",
+    ".github/workflows/agy-sync.yml",
     "apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/t3_bots.xml",
+    "apps/mobile/src/features/settings/AntigravityOrchestratorMobileSection.tsx",
     "apps/mobile/src/features/swarm-bot/BotCell.test.tsx",
     "apps/mobile/src/features/swarm-bot/BotCell.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotButton.tsx",
@@ -18,6 +21,7 @@
     "apps/mobile/src/features/swarm-bot/swarm-bot-logic.ts",
     "apps/mobile/src/features/swarm-bot/swarm-bot-motion.ts",
     "apps/mobile/src/features/swarm-bot/swarm-bot-palette.ts",
+    "apps/mobile/src/features/threads/SwarmBeeAvatar.tsx",
     "apps/mobile/src/features/threads/SwarmcodeBeeIcon.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmBar.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmSheet.tsx",
@@ -44,7 +48,10 @@
     "apps/server/src/mcp/toolkits/swarm/handlers.ts",
     "apps/server/src/mcp/toolkits/swarm/tools.test.ts",
     "apps/server/src/mcp/toolkits/swarm/tools.ts",
+    "apps/server/src/provider/acp/AntigravityOrchestratorRuntime.test.ts",
+    "apps/server/src/provider/acp/AntigravityOrchestratorRuntime.ts",
     "apps/web/src/agy/ProceedPlanButton.tsx",
+    "apps/web/src/agy/agyMenuItems.test.ts",
     "apps/web/src/agy/agyMenuItems.ts",
     "apps/web/src/agy/agyOrchestratorEffort.tsx",
     "apps/web/src/agy/useAgyOrchestratorPicker.tsx",
@@ -68,11 +75,20 @@
     "apps/web/src/components/bots/bee/BotBeeStudioSection.tsx",
     "apps/web/src/components/bots/bee/prefersReducedMotion.ts",
     "apps/web/src/components/bots/botHive.logic.ts",
+    "apps/web/src/components/chat/AntigravityOrchestratorPicker.browser.test.tsx",
+    "apps/web/src/components/chat/AntigravityOrchestratorPickerFlow.tsx",
+    "apps/web/src/components/settings/AntigravityOrchestratorSettingsSection.browser.test.tsx",
+    "apps/web/src/components/settings/AntigravityOrchestratorSettingsSection.tsx",
     "apps/web/src/components/swarm/SwarmAddWorkerDialog.tsx",
+    "apps/web/src/components/swarm/SwarmAvatar.tsx",
+    "apps/web/src/components/swarm/SwarmBoard.tsx",
     "apps/web/src/components/swarm/SwarmEntranceAnimation.browser.test.tsx",
     "apps/web/src/components/swarm/SwarmEntranceAnimation.tsx",
+    "apps/web/src/components/swarm/SwarmGraph.tsx",
     "apps/web/src/components/swarm/SwarmMemberModelControls.tsx",
+    "apps/web/src/components/swarm/SwarmMembers.tsx",
     "apps/web/src/components/swarm/SwarmOverview.browser.test.tsx",
+    "apps/web/src/components/swarm/SwarmOverview.tsx",
     "apps/web/src/components/swarm/SwarmPanel.tsx",
     "apps/web/src/components/swarm/SwarmTabs.browser.test.tsx",
     "apps/web/src/components/swarm/SwarmcodeBrandMark.browser.test.tsx",
@@ -80,6 +96,8 @@
     "apps/web/src/components/swarm/SwarmcodeMascotBee.tsx",
     "apps/web/src/components/swarm/ThreadSwarmSection.tsx",
     "apps/web/src/components/swarm/openSwarmSurface.ts",
+    "apps/web/src/components/swarm/swarmBoard.logic.test.ts",
+    "apps/web/src/components/swarm/swarmBoard.logic.ts",
     "apps/web/src/components/swarm/swarmCommandHighlight.test.ts",
     "apps/web/src/components/swarm/swarmCommandHighlight.ts",
     "apps/web/src/components/swarm/swarmEntranceStore.ts",
@@ -89,13 +107,30 @@
     "apps/web/src/components/swarm/useSwarmSurface.ts",
     "apps/web/src/routes/_chat.bots.index.tsx",
     "apps/web/src/state/agySwarm.ts",
+    "docs/agy-fork.md",
+    "packages/client-runtime/src/agyComposerCommands.test.ts",
     "packages/client-runtime/src/agyComposerCommands.ts",
+    "packages/client-runtime/src/antigravityOrchestrator.test.ts",
+    "packages/client-runtime/src/antigravityOrchestrator.ts",
     "packages/client-runtime/src/state/agySwarm.ts",
     "packages/contracts/src/agy.ts",
+    "packages/contracts/src/antigravityOrchestrator.test.ts",
+    "packages/contracts/src/antigravityOrchestrator.ts",
     "packages/shared/src/beePersonality.test.ts",
     "packages/shared/src/beePersonality.ts",
     "scripts/agy/apply-brand.ts",
+    "scripts/agy/brand/swarmcode-1024.png",
+    "scripts/agy/brand/swarmcode-192.png",
+    "scripts/agy/brand/swarmcode-512.png",
+    "scripts/agy/brand/swarmcode-apple-touch-180.png",
+    "scripts/agy/brand/swarmcode-bee.svg",
+    "scripts/agy/brand/swarmcode-favicon-16.png",
+    "scripts/agy/brand/swarmcode-favicon-32.png",
+    "scripts/agy/brand/swarmcode-favicon.ico",
+    "scripts/agy/brand/swarmcode-ios-1024.png",
     "scripts/agy/brand/swarmcode-windows.ico",
+    "scripts/agy/check-hooks.ts",
+    "scripts/agy/hooks.json",
     "scripts/agy/sync-repair.md",
     "scripts/agy/sync.sh"
   ],
@@ -210,7 +245,7 @@
       "file": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
       "snippets": [
         "const botStore = yield* Effect.serviceOption(BotStore.BotStore);",
-        "bots.some((bot) => bot.mainThreadId === threadId)"
+        "threadOwningBot("
       ]
     },
     {
@@ -229,7 +264,6 @@
       "snippets": [
         "mainThreadId: Schema.NullOr(ThreadId),",
         "const BotOpenTool = Tool.make(\"bot_open\", {",
-        "isMainThread: Schema.Boolean,",
         "BotOpenTool,"
       ]
     },
@@ -249,13 +283,9 @@
       ]
     },
     {
-      "file": "apps/server/src/bots/BotStore.ts",
-      "snippets": ["item.runtimeRequestId !== null"]
-    },
-    {
       "file": "apps/server/src/bots/BotDesignGuide.ts",
       "snippets": [
-        "use bot_open, bot_list_threads, and bot_spawn_thread to work with a bot's threads.",
+        "A bot works in its main chat (use bot_open to open it if needed).",
         "Only a regular live thread or an explicitly granted bot can use them.",
         "Leave it unset unless the user explicitly asks for a specific model for this bot"
       ]
@@ -378,7 +408,6 @@
       "file": "apps/server/src/orchestration-v2/ThreadForkService.ts",
       "snippets": [
         "readonly swarmMember?: boolean;",
-        "...(!input.swarmMember && managedByBotId !== undefined ? { managedByBotId } : {}),",
         "...(input.swarmMember ? { swarmMember: true } : {}),"
       ]
     },
@@ -428,7 +457,8 @@
       "snippets": [
         "appendAntigravitySessionInstructions(",
         "extractUpstreamAntigravityElicitationForm(request),",
-        "} from \"../../agy/antigravityElicitation.ts\";"
+        "} from \"../../agy/antigravityElicitation.ts\";",
+        "Predicate.isObject(agyMeta?.swarm) &&"
       ]
     },
     {
@@ -491,8 +521,7 @@
         "SwarmBot: createNativeStackScreen({",
         "SwarmBotEditor: createNativeStackScreen({",
         "SwarmBotFile: createNativeStackScreen({",
-        "SwarmBotTask: createNativeStackScreen({",
-        "SwarmBotHandoff: createNativeStackScreen({"
+        "SwarmBotTask: createNativeStackScreen({"
       ]
     },
     {
@@ -724,6 +753,43 @@
     {
       "file": "apps/web/src/state/bots.ts",
       "snippets": ["export const archivedBotsListAtom =", "export function openCreateBotDialog()"]
+    },
+    {
+      "file": "packages/contracts/src/settings.ts",
+      "snippets": ["orchestrator: AntigravityOrchestratorSettings.pipe("]
+    },
+    {
+      "file": "packages/client-runtime/src/state/threadExecution.ts",
+      "snippets": [
+        "if (isAntigravityOrchestratorModel(selection.model)) {",
+        "formatAntigravityOrchestratorEffortSummary(pair)"
+      ]
+    },
+    {
+      "file": "apps/server/src/provider/Drivers/AntigravityDriver.ts",
+      "snippets": [
+        "!isAntigravityLegacyOrchestratorModel(model.value)",
+        "orchestratorDefaults: settings.orchestrator,"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
+      "snippets": ["<AntigravityOrchestratorSettingsSection"]
+    },
+    {
+      "file": "apps/mobile/src/features/settings/SettingsProviderAccountsRouteScreen.tsx",
+      "snippets": ["<AntigravityOrchestratorMobileSection", "<AntigravityOrchestratorMobileSection"]
+    },
+    {
+      "file": "apps/mobile/src/features/threads/new-task-flow-provider.tsx",
+      "snippets": ["interactionMode: agyInteractionModeForText(text),"]
+    },
+    {
+      "file": "apps/mobile/src/state/use-thread-composer-state.ts",
+      "snippets": [
+        "interactionMode: agyInteractionModeForText(text),",
+        "interactionMode: agyInteractionModeForText(text),"
+      ]
     }
   ]
 }

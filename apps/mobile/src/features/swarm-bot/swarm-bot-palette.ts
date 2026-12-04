@@ -1,11 +1,12 @@
 // Fork: Swarm Bot's own colours, taken from the Swarmcode bee: a hive at night, wing glass by day.
-import type { BotActivityStatus, BotAvatar } from "@t3tools/contracts";
+import type { BotAvatar } from "@t3tools/contracts";
 import {
   BEE_HIVE_PALETTE,
   BEE_WING_PALETTE,
   BOT_BEE_CELL_COLOR_KEYS,
   resolveBotBeeCellColor,
   resolveBotBeeCellColorKey,
+  type BotActivityStatus,
   type BotBeeCellColorKey,
   type BotBeeSurfacePalette,
 } from "@t3tools/shared/beePersonality";

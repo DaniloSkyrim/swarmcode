@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { EnvironmentBot } from "~/state/bots";
 import { BotAvatarBadge } from "./BotAvatarBadge";
 import { BotHiveCard } from "./BotHiveCard";
 import {
@@ -12,6 +11,7 @@ import {
   sortHiveBots,
   summarizeHiveFleet,
   botHiveStatusLine,
+  type HiveBot,
 } from "./botHive.logic";
 
 vi.mock("gt-react", async (importOriginal) => {
@@ -30,7 +30,12 @@ vi.mock("gt-react", async (importOriginal) => {
 const ENV_PRIMARY = EnvironmentId.make("env-primary");
 const ENV_REMOTE = EnvironmentId.make("env-remote");
 
-function makeBot(overrides: Partial<EnvironmentBot> = {}): EnvironmentBot {
+type TestHiveBot = HiveBot & {
+  readonly activeThreadsCount?: number;
+  readonly unreadCount?: number;
+};
+
+function makeBot(overrides: Partial<TestHiveBot> = {}): TestHiveBot {
   const base: BotWithLiveState = {
     id: BotId.make("bot-1"),
     name: "Repo Engineer",
@@ -51,16 +56,14 @@ function makeBot(overrides: Partial<EnvironmentBot> = {}): EnvironmentBot {
     createdAt: "2026-04-25T00:00:00.000Z",
     updatedAt: "2026-04-25T00:00:00.000Z",
     archivedAt: null,
-    activity: "idle",
-    pendingApprovalsCount: 0,
-    pendingQuestionsCount: 0,
-    activeThreadsCount: 0,
-    unreadCount: 0,
     identityDrift: false,
   };
   return {
     ...base,
     environmentId: ENV_PRIMARY,
+    activity: "idle",
+    pendingApprovalsCount: 0,
+    pendingQuestionsCount: 0,
     ...overrides,
   };
 }

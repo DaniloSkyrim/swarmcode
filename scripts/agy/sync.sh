@@ -136,7 +136,7 @@ check_hooks() { node scripts/agy/check-hooks.ts; }
 check_brand() { node scripts/agy/apply-brand.ts --check; }
 
 check_typecheck() {
-  local packages=(@t3tools/contracts @t3tools/client-runtime t3 @t3tools/web)
+  local packages=(@t3tools/contracts @t3tools/client-runtime t3 @t3tools/web @t3tools/desktop)
   if [[ -n "$(find apps/mobile/src -iname '*agy*' -o -iname '*swarm*' 2>/dev/null | head -n 1)" ]]; then
     packages+=(@t3tools/mobile)
   fi

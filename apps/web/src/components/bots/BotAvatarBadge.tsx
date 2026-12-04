@@ -1,5 +1,5 @@
-import type { BotActivityStatus, BotAvatar } from "@t3tools/contracts";
-import type { BotBeeIdentitySource } from "@t3tools/shared/beePersonality";
+import type { BotAvatar } from "@t3tools/contracts";
+import type { BotActivityStatus, BotBeeIdentitySource } from "@t3tools/shared/beePersonality";
 import { msg, type Msg } from "gt-react";
 
 import { cn } from "~/lib/utils";

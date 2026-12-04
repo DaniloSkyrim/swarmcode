@@ -152,12 +152,14 @@ it.effect("guides regular threads to use bot_open even when the bot has no main 
         projectId,
         title: "Regular thread",
         deletedAt: null,
-        managedByBotId: undefined,
       } as never),
   });
   const dependencies = Layer.mergeAll(
     projectionLayer,
-    Layer.mock(BotService.BotService)({ list: () => Effect.succeed([botWithoutMain]) }),
+    Layer.mock(BotService.BotService)({
+      list: () => Effect.succeed([botWithoutMain]),
+      threadOwner: () => Effect.succeed(null),
+    }),
     Layer.mock(ProjectStore.ProjectStoreV2)({
       getShell: () => Effect.succeedSome({ title: "R3 Code" } as never),
     }),

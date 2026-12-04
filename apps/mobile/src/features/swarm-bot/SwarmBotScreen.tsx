@@ -13,6 +13,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { useThreadShells } from "../../state/entities";
 import { formatEnvironmentQueryError } from "../../state/query";
 import {
   swarmBotEnvironment,
@@ -26,7 +27,11 @@ import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { BotCell } from "./BotCell";
 import { SwarmBotButton } from "./SwarmBotButton";
 import { WaitingForYou } from "./WaitingForYou";
-import { botStatusLine } from "./swarm-bot-logic";
+import {
+  botStatusLine,
+  withEffectiveMobileBotActivity,
+  type MobileBotWithActivity,
+} from "./swarm-bot-logic";
 import { swarmBotActivityColor, useSwarmBotPalette } from "./swarm-bot-palette";
 
 export function SwarmBotScreen() {
@@ -59,6 +64,7 @@ function SwarmBotHive() {
   const openThread = useOpenLinkedThread();
   const { isReady, connected, withBots } = useSwarmBotEnvironments();
   const across = useBotsAcross(withBots);
+  const shells = useThreadShells();
   const waiting = useWaitingAcross(withBots);
   const [showArchived, setShowArchived] = useState(false);
 
@@ -91,7 +97,16 @@ function SwarmBotHive() {
     )?.result;
     return {
       environment,
-      bots: result?._tag === "Success" ? result.value.bots : null,
+      bots:
+        result?._tag === "Success"
+          ? withEffectiveMobileBotActivity(
+              result.value.bots.map((bot) => ({
+                ...bot,
+                environmentId: environment.environmentId,
+              })),
+              shells,
+            )
+          : null,
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
   });
@@ -124,8 +139,8 @@ function SwarmBotHive() {
         requests={waiting}
         onOpen={(request) =>
           openThread({
-            environmentId: String(request.environmentId),
-            threadId: String(request.item.threadId),
+            environmentId: String(request.threadEnvironmentId),
+            threadId: String(request.threadId),
           })
         }
       />
@@ -276,7 +291,13 @@ function ArchivedBots(props: {
   const gt = useGT();
   const m = useMessages();
   const palette = useSwarmBotPalette();
-  const archived = useArchivedBots(props.environmentId);
+  const archived = withEffectiveMobileBotActivity(
+    useArchivedBots(props.environmentId).map((bot) => ({
+      ...bot,
+      environmentId: props.environmentId,
+    })),
+    [],
+  );
   if (archived.length === 0) {
     return (
       <Text className="py-2 text-sm" style={{ color: palette.inkMuted }}>
@@ -295,7 +316,7 @@ function ArchivedBots(props: {
 }
 
 export function BotRow(props: {
-  readonly bot: BotSummary;
+  readonly bot: MobileBotWithActivity;
   readonly statusLine: string;
   readonly onPress: () => void;
 }) {

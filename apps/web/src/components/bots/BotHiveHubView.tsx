@@ -1,11 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  type BotId,
-  type BotInboxItem,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type BotId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var, plural, part } from "gt-react";
 import { ArchiveIcon, HexagonIcon, PlusIcon, SearchIcon } from "lucide-react";
@@ -71,6 +66,7 @@ import {
   HATCH_BOT_CREATE_INPUT,
   sortHiveBots,
   summarizeHiveFleet,
+  type HiveBot,
 } from "./botHive.logic";
 import { BotHiveCard } from "./BotHiveCard";
 import {
@@ -110,11 +106,11 @@ function ConnectedBotHiveCard({
   onOpenChat,
   onRequestDelete,
 }: {
-  readonly bot: EnvironmentBot;
+  readonly bot: HiveBot;
   readonly machineLabel: string | null;
   readonly archived: boolean;
-  readonly onOpenChat: (bot: EnvironmentBot) => void;
-  readonly onRequestDelete?: (bot: EnvironmentBot) => void;
+  readonly onOpenChat: (bot: HiveBot) => void;
+  readonly onRequestDelete?: (bot: HiveBot) => void;
 }) {
   const gt = useGT();
   const updateBot = useUpdateBot(bot.environmentId);
@@ -240,10 +236,10 @@ function ArchivedBotsGrid({
   readonly query: string;
   readonly environmentFilter: EnvironmentId | null;
   readonly machineLabelFor: (environmentId: EnvironmentId) => string | null;
-  readonly onOpenChat: (bot: EnvironmentBot) => void;
-  readonly onRequestDelete: (bot: EnvironmentBot) => void;
+  readonly onOpenChat: (bot: HiveBot) => void;
+  readonly onRequestDelete: (bot: HiveBot) => void;
 }) {
-  const archivedBots = useAtomValue(archivedBotsListAtom);
+  const archivedBots = withEffectiveBotActivity(useAtomValue(archivedBotsListAtom), []);
   const archivedStatus = useAtomValue(botsWithArchivedListStatusAtom);
   const filtered = sortHiveBots(
     filterHiveBots(archivedBots, { query, environmentId: environmentFilter }),
@@ -459,10 +455,10 @@ export function BotHiveHubView() {
     void navigate({ to: "/bots/$botId", params: { botId } });
   };
 
-  const openInboxThread = (environmentId: EnvironmentId, item: BotInboxItem) => {
+  const openWaitingThread = (environmentId: EnvironmentId, threadId: ThreadId) => {
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams({ environmentId, threadId: item.threadId }),
+      params: buildThreadRouteParams({ environmentId, threadId }),
     });
   };
 
@@ -623,9 +619,10 @@ export function BotHiveHubView() {
                 <>
                   <BotWaitingDeck
                     bots={activeBots}
+                    threads={threads}
                     threadContextByKey={threadContextByKey}
                     onOpenBot={openBotWorkspace}
-                    onOpenThread={openInboxThread}
+                    onOpenThread={openWaitingThread}
                   />
                   {listStatus === "loading" && activeBots.length === 0 ? (
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">

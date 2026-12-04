@@ -1,4 +1,6 @@
 // Fork: Swarm Bot's pure rules, kept apart from the screens so they can be tested.
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   BOT_HANDLE_PATTERN,
   type BotBeeArchetype,
@@ -7,14 +9,162 @@ import {
   type BotConnectedAppScopeContract,
   type BotConnectedAppStatusContract,
   type BotSummary,
+  type EnvironmentId,
   type ModelSelection,
   type RuntimeMode,
   type ServerConfig,
+  type ThreadId,
 } from "@t3tools/contracts";
+import type { BotActivityStatus } from "@t3tools/shared/beePersonality";
 import { msg, plural, part, type Msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
+import { resolveThreadListV2Status } from "../threads/threadListV2";
+
+export interface MobileBotActivity {
+  readonly activity: BotActivityStatus;
+  readonly pendingApprovalsCount: number;
+  readonly pendingQuestionsCount: number;
+  readonly activeThreadsCount: number;
+}
+
+export type MobileBotOwner = Pick<BotSummary, "id" | "mainThreadId"> & {
+  readonly environmentId: EnvironmentId;
+};
+
+export type MobileBotWithActivity = BotSummary & MobileBotActivity;
+
+export type MobileBotOwnedThread = Pick<
+  EnvironmentThreadShell,
+  "id" | "environmentId" | "lineage"
+> & {
+  readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | null;
+};
+
+type MobileBotActivityThread = MobileBotOwnedThread &
+  Parameters<typeof resolveThreadListV2Status>[0] &
+  Pick<EnvironmentThreadShell, "archivedAt">;
+
+const MAX_DELEGATION_DEPTH = 32;
+
+const threadKeyOf = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  scopedThreadKey(scopeThreadRef(environmentId, threadId));
+
+function ownedParentKey(thread: MobileBotOwnedThread): string | null {
+  if (
+    thread.lineage.relationshipToParent === "subagent" &&
+    thread.lineage.parentThreadId !== null
+  ) {
+    return threadKeyOf(thread.environmentId, thread.lineage.parentThreadId);
+  }
+  const from = thread.delegatedFrom;
+  return from == null ? null : threadKeyOf(from.environmentId, from.threadId);
+}
+
+/** Which bot owns each thread: its main chat and everything delegated from it across linked servers. */
+export function mobileBotThreadOwners<B extends MobileBotOwner, T extends MobileBotOwnedThread>(
+  bots: readonly B[],
+  threads: readonly T[],
+): ReadonlyMap<string, B> {
+  const owners = new Map<string, B | null>();
+  for (const bot of bots) {
+    if (bot.mainThreadId !== null)
+      owners.set(threadKeyOf(bot.environmentId, bot.mainThreadId), bot);
+  }
+  const byKey = new Map(
+    threads.map((thread) => [threadKeyOf(thread.environmentId, thread.id), thread]),
+  );
+  const resolve = (key: string, depth: number): B | null => {
+    const known = owners.get(key);
+    if (known !== undefined) return known;
+    const thread = byKey.get(key);
+    const parent =
+      thread === undefined || depth >= MAX_DELEGATION_DEPTH ? null : ownedParentKey(thread);
+    const owner = parent === null ? null : resolve(parent, depth + 1);
+    owners.set(key, owner);
+    return owner;
+  };
+  const result = new Map<string, B>();
+  for (const key of byKey.keys()) {
+    const owner = resolve(key, 0);
+    if (owner !== null) result.set(key, owner);
+  }
+  return result;
+}
+
+export function mobileThreadOwnerKey(
+  thread: Pick<MobileBotOwnedThread, "environmentId" | "id">,
+): string {
+  return threadKeyOf(thread.environmentId, thread.id);
+}
+
+export function threadsOwnedByMobileBot<T extends MobileBotOwnedThread>(
+  bot: MobileBotOwner,
+  threads: readonly T[],
+): T[] {
+  const owners = mobileBotThreadOwners([bot], threads);
+  return threads.filter((thread) => owners.has(mobileThreadOwnerKey(thread)));
+}
+
+export function resolveMobileBotActivity(
+  threads: readonly MobileBotActivityThread[],
+): MobileBotActivity {
+  let approvals = 0;
+  let questions = 0;
+  let activeThreadsCount = 0;
+  let failed = false;
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const status = resolveThreadListV2Status({ ...thread, pendingGuestMessageCount: 0 });
+    if (status === "approval") {
+      approvals += 1;
+      activeThreadsCount += 1;
+    } else if (status === "input") {
+      questions += 1;
+      activeThreadsCount += 1;
+    } else if (
+      status === "working" ||
+      (status === "waiting" && thread.runtime?.status === "running")
+    ) {
+      activeThreadsCount += 1;
+    } else if (status === "failed") {
+      failed = true;
+    }
+  }
+  const activity: BotActivityStatus =
+    approvals > 0
+      ? "needs_approval"
+      : questions > 0
+        ? "needs_input"
+        : activeThreadsCount > 0
+          ? "working"
+          : failed
+            ? "error"
+            : "idle";
+  return {
+    activity,
+    pendingApprovalsCount: approvals,
+    pendingQuestionsCount: questions,
+    activeThreadsCount,
+  };
+}
+
+export function withEffectiveMobileBotActivity<
+  B extends MobileBotOwner,
+  T extends MobileBotActivityThread,
+>(bots: readonly B[], threads: readonly T[]): (B & MobileBotActivity)[] {
+  const owners = mobileBotThreadOwners(bots, threads);
+  const byBot = new Map<B, T[]>();
+  for (const thread of threads) {
+    const owner = owners.get(mobileThreadOwnerKey(thread));
+    if (owner === undefined) continue;
+    const owned = byBot.get(owner);
+    if (owned === undefined) byBot.set(owner, [thread]);
+    else owned.push(thread);
+  }
+  return bots.map((bot) => ({ ...bot, ...resolveMobileBotActivity(byBot.get(bot) ?? []) }));
+}
 
 /** The handle a name suggests: lowercase, dashes for gaps, at most 32 characters. */
 export function slugifyBotHandle(name: string): string {
@@ -42,18 +192,16 @@ export function botMonogram(name: string): string {
 
 /** What the bot is up to, in a few words for its row. */
 export function botStatusLine(
-  bot: Pick<
-    BotSummary,
-    | "activity"
-    | "activeThreadsCount"
-    | "unreadCount"
-    | "pendingApprovalsCount"
-    | "pendingQuestionsCount"
-    | "archivedAt"
-  >,
+  bot: Pick<BotSummary, "archivedAt"> &
+    Pick<MobileBotActivity, "activity" | "pendingApprovalsCount" | "pendingQuestionsCount"> & {
+      readonly activeThreadsCount?: number;
+      readonly unreadCount?: number;
+    },
   resolve: MessageResolver = m,
 ): string {
   if (bot.archivedAt !== null) return resolve(msg({ context: "bot state" })`Archived`);
+  const activeThreadsCount = bot.activeThreadsCount ?? 0;
+  const unreadCount = bot.unreadCount ?? 0;
   switch (bot.activity) {
     case "needs_approval":
       return resolve(
@@ -64,15 +212,15 @@ export function botStatusLine(
         msg`${plural({ count: Math.max(1, bot.pendingQuestionsCount) }, { "=1": "Has a question for you", other: part`Has ${{ count: Math.max(1, bot.pendingQuestionsCount) }} questions for you` })}`,
       );
     case "working":
-      return bot.activeThreadsCount > 1
-        ? resolve(msg`Working in ${{ count: bot.activeThreadsCount }} threads`)
+      return activeThreadsCount > 1
+        ? resolve(msg`Working in ${{ count: activeThreadsCount }} threads`)
         : resolve(msg({ context: "bot state" })`Working`);
     case "error":
       return resolve(msg({ context: "bot state" })`Stopped on an error`);
     case "idle":
-      return bot.unreadCount > 0
+      return unreadCount > 0
         ? resolve(
-            msg`${plural({ count: bot.unreadCount }, { one: part`${{ count: bot.unreadCount }} update`, other: part`${{ count: bot.unreadCount }} updates` })}`,
+            msg`${plural({ count: unreadCount }, { one: part`${{ count: unreadCount }} update`, other: part`${{ count: unreadCount }} updates` })}`,
           )
         : resolve(msg({ context: "bot state, nothing to do" })`Resting`);
   }

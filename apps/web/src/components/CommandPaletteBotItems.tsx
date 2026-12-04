@@ -11,7 +11,6 @@ import {
   closeCreateBotDialog,
   createBotDialogOpenAtom,
   openCreateBotDialog,
-  type EnvironmentBot,
   useBotsSupported,
   usePrimaryBotsSupported,
 } from "../state/bots";
@@ -24,6 +23,7 @@ import {
   botHiveStatusLine,
   sortHiveBots,
   summarizeHiveFleet,
+  type HiveBot,
 } from "./bots/botHive.logic";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import { SidebarBotEditor } from "./sidebar/SidebarBotEditor";
@@ -33,7 +33,7 @@ export function buildCommandPaletteBotItems(
   input: {
     readonly supported: boolean;
     readonly canCreate: boolean;
-    readonly bots: readonly EnvironmentBot[];
+    readonly bots: readonly HiveBot[];
     readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
     readonly primaryEnvironmentId: EnvironmentId | null;
     readonly onOpenHive: () => Promise<void>;

@@ -1,13 +1,14 @@
 import {
   BOT_BEE_ARCHETYPES,
   BOT_BEE_WING_TINTS,
-  type BotActivityStatus,
   type BotAvatar,
   type BotBeeArchetype,
   type BotBeePersonality,
   type BotBeeWingTint,
   type BotTemplate,
 } from "@t3tools/contracts";
+
+export type BotActivityStatus = "idle" | "working" | "needs_approval" | "needs_input" | "error";
 
 export {
   BOT_BEE_ARCHETYPES,

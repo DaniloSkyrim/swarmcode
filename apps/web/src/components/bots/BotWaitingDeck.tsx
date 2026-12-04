@@ -1,5 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
-import type { BotId, BotInboxItem, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, Var, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
@@ -9,39 +9,52 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { botInboxAtom, type EnvironmentBot } from "~/state/bots";
+import { resolveSidebarRowStatus } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { BotBeeAvatar } from "./bee/BotBeeAvatar";
-import { BotInboxApprovalActions } from "./BotInboxApprovalActions";
-import type { BotInboxThreadContext } from "./BotInboxStrip";
-import { botHivePendingCount } from "./botHive.logic";
+import { botThreadOwners, threadOwnerKey } from "./botActivity";
+import { botHivePendingCount, type HiveBot } from "./botHive.logic";
+
+export interface BotWaitingThreadContext {
+  readonly title: string;
+  readonly projectTitle?: string | undefined;
+}
+
+interface WaitingThreadItem {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly kind: "approval" | "input";
+  readonly updatedAt: string;
+}
 
 export interface BotWaitingDeckProps {
-  readonly bots: readonly EnvironmentBot[];
+  readonly bots: readonly HiveBot[];
+  readonly threads: readonly EnvironmentThreadShell[];
   readonly threadContextByKey?: (
     environmentId: EnvironmentId,
     threadId: ThreadId,
-  ) => BotInboxThreadContext | undefined;
-  readonly onOpenThread: (environmentId: EnvironmentId, item: BotInboxItem) => void;
+  ) => BotWaitingThreadContext | undefined;
+  readonly onOpenThread: (environmentId: EnvironmentId, threadId: ThreadId) => void;
   readonly onOpenBot: (botId: BotId) => void;
 }
 
-function WaitingItemRow({
+function WaitingThreadRow({
   bot,
   item,
   context,
   onOpenBot,
   onOpenThread,
 }: {
-  readonly bot: EnvironmentBot;
-  readonly item: BotInboxItem;
-  readonly context: BotInboxThreadContext | undefined;
+  readonly bot: HiveBot;
+  readonly item: WaitingThreadItem;
+  readonly context: BotWaitingThreadContext | undefined;
   readonly onOpenBot: (botId: BotId) => void;
-  readonly onOpenThread: (environmentId: EnvironmentId, item: BotInboxItem) => void;
+  readonly onOpenThread: (environmentId: EnvironmentId, threadId: ThreadId) => void;
 }) {
   const gt = useGT();
-  const isApproval = item.kind === "permission_approval";
+  const isApproval = item.kind === "approval";
   const activity = isApproval ? "needs_approval" : "needs_input";
 
   return (
@@ -80,24 +93,22 @@ function WaitingItemRow({
             )}
           </Badge>
         </div>
-        <p className="mt-1 truncate text-sm font-medium text-foreground">{item.title}</p>
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="truncate">{context?.title ?? item.threadId}</span>
-          {context?.projectTitle ? (
+        <p className="mt-1 truncate text-sm font-medium text-foreground">
+          {context?.title ?? item.title}
+        </p>
+        {context?.projectTitle ? (
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             <Badge size="sm" variant="outline">
               {context.projectTitle}
             </Badge>
-          ) : null}
-        </div>
-        {isApproval ? (
-          <BotInboxApprovalActions environmentId={bot.environmentId} item={item} />
+          </div>
         ) : null}
       </div>
       <Button
         size="xs"
         variant="ghost-muted"
         aria-label={gt`Open thread for ${{ name: bot.name }}`}
-        onClick={() => onOpenThread(bot.environmentId, item)}
+        onClick={() => onOpenThread(item.environmentId, item.threadId)}
       >
         <T>Open thread</T>
         <ChevronRightIcon aria-hidden />
@@ -107,30 +118,21 @@ function WaitingItemRow({
 }
 
 /**
- * Queries `bots.inbox.list` only for a bot that actually reports waiting approvals or questions,
- * matching mobile's bounded waiting deck so idle bots generate zero inbox traffic.
+ * Surfaces waiting approvals and input requests derived directly from each bot's owned threads.
  */
 function BotWaitingDeckBotSection({
   bot,
+  items,
   threadContextByKey,
   onOpenBot,
   onOpenThread,
 }: {
-  readonly bot: EnvironmentBot;
+  readonly bot: HiveBot;
+  readonly items: readonly WaitingThreadItem[];
   readonly threadContextByKey?: BotWaitingDeckProps["threadContextByKey"];
   readonly onOpenBot: (botId: BotId) => void;
-  readonly onOpenThread: (environmentId: EnvironmentId, item: BotInboxItem) => void;
+  readonly onOpenThread: (environmentId: EnvironmentId, threadId: ThreadId) => void;
 }) {
-  const inboxResult = useAtomValue(botInboxAtom(bot.id));
-  const items =
-    inboxResult._tag === "Success"
-      ? inboxResult.value.items.filter(
-          (item) =>
-            item.status === "pending" &&
-            (item.kind === "permission_approval" || item.kind === "user_question"),
-        )
-      : [];
-
   if (items.length === 0) {
     const count = Math.max(1, botHivePendingCount(bot));
     const approval = bot.pendingApprovalsCount > 0 || bot.activity === "needs_approval";
@@ -171,18 +173,18 @@ function BotWaitingDeckBotSection({
   }
 
   const ordered = [
-    ...items.filter((item) => item.kind === "permission_approval"),
-    ...items.filter((item) => item.kind === "user_question"),
+    ...items.filter((item) => item.kind === "approval"),
+    ...items.filter((item) => item.kind === "input"),
   ];
 
   return (
     <>
       {ordered.map((item) => (
-        <WaitingItemRow
-          key={item.id}
+        <WaitingThreadRow
+          key={`${item.environmentId}:${item.threadId}`}
           bot={bot}
           item={item}
-          context={threadContextByKey?.(bot.environmentId, item.threadId)}
+          context={threadContextByKey?.(item.environmentId, item.threadId)}
           onOpenBot={onOpenBot}
           onOpenThread={onOpenThread}
         />
@@ -194,6 +196,7 @@ function BotWaitingDeckBotSection({
 /** Fleet-wide triage deck surfacing bots waiting on approvals or user input. */
 export function BotWaitingDeck({
   bots,
+  threads,
   threadContextByKey,
   onOpenThread,
   onOpenBot,
@@ -209,6 +212,26 @@ export function BotWaitingDeck({
   );
 
   if (waitingBots.length === 0) return null;
+
+  const owners = botThreadOwners(waitingBots, threads);
+  const waitingItemsByBot = new Map<HiveBot, WaitingThreadItem[]>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const owner = owners.get(threadOwnerKey(thread));
+    if (owner === undefined) continue;
+    const status = resolveSidebarRowStatus({ ...thread, pendingGuestMessageCount: 0 });
+    if (status !== "approval" && status !== "input") continue;
+    const item: WaitingThreadItem = {
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      title: thread.title,
+      kind: status,
+      updatedAt: thread.updatedAt,
+    };
+    const list = waitingItemsByBot.get(owner);
+    if (list === undefined) waitingItemsByBot.set(owner, [item]);
+    else list.push(item);
+  }
 
   const totalPending = waitingBots.reduce(
     (sum, bot) => sum + Math.max(1, botHivePendingCount(bot)),
@@ -260,6 +283,7 @@ export function BotWaitingDeck({
             <BotWaitingDeckBotSection
               key={bot.id}
               bot={bot}
+              items={waitingItemsByBot.get(bot) ?? []}
               threadContextByKey={threadContextByKey}
               onOpenBot={onOpenBot}
               onOpenThread={onOpenThread}

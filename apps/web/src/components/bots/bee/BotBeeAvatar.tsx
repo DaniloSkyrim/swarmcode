@@ -1,9 +1,9 @@
-import type { BotActivityStatus } from "@t3tools/contracts";
 import {
   resolveBotBeeAlertKind,
   resolveBotBeeCellColor,
   resolveBotBeeMood,
   resolveBotBeePersonality,
+  type BotActivityStatus,
   type BotBeeAlertKind,
   type BotBeeArchetype,
   type BotBeeIdentitySource,

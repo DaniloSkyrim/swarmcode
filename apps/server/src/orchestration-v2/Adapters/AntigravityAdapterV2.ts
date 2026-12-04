@@ -17,6 +17,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
@@ -282,7 +283,7 @@ export function makeAntigravityAcpAdapterFlavor(
           ),
       } satisfies typeof runtime;
       const orchestrated = wrapAntigravityOrchestratorRuntime(baseRuntime, {
-        initialPlanOnly: input.runtimePolicy.interactionMode === "plan",
+        initialPlanOnly: input.runtimePolicy?.interactionMode === "plan",
       });
       orchestratorControllers.set(orchestrated.runtime, orchestrated.controller);
       return orchestrated.runtime;
@@ -397,7 +398,29 @@ export function makeAntigravityAcpAdapterFlavor(
     extractElicitationForm: (request) =>
       extractAntigravityElicitationForm(request) ??
       extractUpstreamAntigravityElicitationForm(request),
-    normalizeToolCall: normalizeAntigravityToolCall,
+    normalizeToolCall: (toolCall) => {
+      const normalized = normalizeAntigravityToolCall(toolCall);
+      // Native Antigravity swarm tools share names with T3 MCP board tools; align `data.title`
+      // after normalization tags `meta.antigravity.swarm` so `extractMcpToolCallIdentity` does
+      // not misclassify them as MCP calls and skip outliving-subagent reconciliation.
+      const meta = Predicate.isObject(normalized.data.meta) ? normalized.data.meta : undefined;
+      const agyMeta = Predicate.isObject(meta?.antigravity) ? meta.antigravity : undefined;
+      if (
+        meta?.is_mcp_tool_call !== true &&
+        Predicate.isObject(agyMeta?.swarm) &&
+        normalized.title !== undefined &&
+        normalized.data.title !== normalized.title
+      ) {
+        return {
+          ...normalized,
+          data: {
+            ...normalized.data,
+            title: normalized.title,
+          },
+        };
+      }
+      return normalized;
+    },
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,

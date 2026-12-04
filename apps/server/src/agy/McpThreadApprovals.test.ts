@@ -48,7 +48,6 @@ import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
-import * as BotHandoffService from "../bots/BotHandoffService.ts";
 import * as BotMemoryService from "../bots/BotMemoryService.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotStore from "../bots/BotStore.ts";
@@ -334,6 +333,7 @@ const makeHarness = (options?: {
             }),
             list: () => Effect.succeed([]),
             get: () => Effect.succeed(null),
+            threadOwner: () => Effect.succeed(null),
             setMainThreadId: () => Effect.succeed(makeCreatedBot("Publicador")),
             create: (input) =>
               Ref.update(createdBots, (names) => [...names, input.name]).pipe(
@@ -341,9 +341,12 @@ const makeHarness = (options?: {
               ),
           }),
         ),
-        Layer.provide(Layer.mock(BotStore.BotStore)({ listInboxItems: () => Effect.succeed([]) })),
+        Layer.provide(
+          Layer.mock(BotStore.BotStore)({
+            countFactoryCreations: () => Effect.succeed({ fleet: 0, daily: 0, burst: 0 }),
+          }),
+        ),
         Layer.provide(Layer.mock(BotMemoryService.BotMemoryService)({})),
-        Layer.provide(Layer.mock(BotHandoffService.BotHandoffService)({})),
         Layer.provide(
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: () => Effect.succeed({ threadId: ThreadId.make("thread:bot-main") } as never),
@@ -894,6 +897,7 @@ it.effect(
               }),
               list: () => Effect.succeed([]),
               get: () => Effect.succeed(null),
+              threadOwner: () => Effect.succeed(null),
               setMainThreadId: () => Effect.succeed(makeCreatedBot("Publicador")),
               create: (input) =>
                 Ref.update(h.createdBots, (names) => [...names, input.name]).pipe(
@@ -902,10 +906,11 @@ it.effect(
             }),
           ),
           Layer.provide(
-            Layer.mock(BotStore.BotStore)({ listInboxItems: () => Effect.succeed([]) }),
+            Layer.mock(BotStore.BotStore)({
+              countFactoryCreations: () => Effect.succeed({ fleet: 0, daily: 0, burst: 0 }),
+            }),
           ),
           Layer.provide(Layer.mock(BotMemoryService.BotMemoryService)({})),
-          Layer.provide(Layer.mock(BotHandoffService.BotHandoffService)({})),
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               launch: () => Effect.succeed({ threadId: ThreadId.make("thread:bot-main") } as never),

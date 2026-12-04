@@ -3,6 +3,10 @@ import { resolveBotBeePersonality, type BotBeeArchetype } from "@t3tools/shared/
 import { msg, plural, part, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import type { EnvironmentBot } from "~/state/bots";
+import type { BotActivity } from "./botActivity";
+
+export type HiveBot = EnvironmentBot & BotActivity;
 
 export const BOT_FLEET_LIMIT = 50;
 
@@ -27,18 +31,16 @@ export function botHiveArchetypeLabel(
   return resolve(BOT_HIVE_ARCHETYPE_LABELS[archetype]);
 }
 
-export type BotHiveStatusSubject = Pick<
-  BotWithLiveState,
-  | "activity"
-  | "activeThreadsCount"
-  | "unreadCount"
-  | "pendingApprovalsCount"
-  | "pendingQuestionsCount"
-  | "archivedAt"
->;
+export type BotHiveStatusSubject = Pick<BotWithLiveState, "archivedAt"> &
+  BotActivity & {
+    readonly activeThreadsCount?: number;
+    readonly unreadCount?: number;
+  };
 
 export function botHiveStatusLine(bot: BotHiveStatusSubject, resolve: MessageResolver = m): string {
   if (bot.archivedAt !== null) return resolve(msg({ context: "bot state" })`Archived`);
+  const activeThreadsCount = bot.activeThreadsCount ?? 0;
+  const unreadCount = bot.unreadCount ?? 0;
   switch (bot.activity) {
     case "needs_approval":
       return resolve(
@@ -49,22 +51,22 @@ export function botHiveStatusLine(bot: BotHiveStatusSubject, resolve: MessageRes
         msg`${plural({ count: Math.max(1, bot.pendingQuestionsCount) }, { "=1": "Has a question for you", other: part`Has ${{ count: Math.max(1, bot.pendingQuestionsCount) }} questions for you` })}`,
       );
     case "working":
-      return bot.activeThreadsCount > 1
-        ? resolve(msg`Working in ${{ count: bot.activeThreadsCount }} threads`)
+      return activeThreadsCount > 1
+        ? resolve(msg`Working in ${{ count: activeThreadsCount }} threads`)
         : resolve(msg({ context: "bot state" })`Working`);
     case "error":
       return resolve(msg({ context: "bot state" })`Stopped on an error`);
     case "idle":
-      return bot.unreadCount > 0
+      return unreadCount > 0
         ? resolve(
-            msg`${plural({ count: bot.unreadCount }, { one: part`${{ count: bot.unreadCount }} update`, other: part`${{ count: bot.unreadCount }} updates` })}`,
+            msg`${plural({ count: unreadCount }, { one: part`${{ count: unreadCount }} update`, other: part`${{ count: unreadCount }} updates` })}`,
           )
         : resolve(msg({ context: "bot state, nothing to do" })`Resting`);
   }
 }
 
 export function botHiveStatusBadgeVariant(
-  bot: Pick<BotWithLiveState, "activity" | "archivedAt">,
+  bot: Pick<BotWithLiveState, "archivedAt"> & Pick<BotActivity, "activity">,
 ): "warning" | "info" | "error" | "secondary" {
   if (bot.archivedAt !== null) return "secondary";
   switch (bot.activity) {
@@ -81,36 +83,27 @@ export function botHiveStatusBadgeVariant(
 }
 
 export function botHivePendingCount(
-  bot: Pick<BotWithLiveState, "pendingApprovalsCount" | "pendingQuestionsCount">,
+  bot: Pick<BotActivity, "pendingApprovalsCount" | "pendingQuestionsCount">,
 ): number {
   return bot.pendingApprovalsCount + bot.pendingQuestionsCount;
 }
 
 function botHiveSortRank(
-  bot: Pick<
-    BotWithLiveState,
-    "activity" | "pendingApprovalsCount" | "pendingQuestionsCount" | "unreadCount"
-  >,
+  bot: Pick<BotActivity, "activity" | "pendingApprovalsCount" | "pendingQuestionsCount"> & {
+    readonly unreadCount?: number;
+  },
 ): number {
   if (bot.activity === "needs_approval" || bot.pendingApprovalsCount > 0) return 0;
   if (bot.activity === "needs_input" || bot.pendingQuestionsCount > 0) return 1;
   if (bot.activity === "error") return 2;
   if (bot.activity === "working") return 3;
-  if (bot.unreadCount > 0) return 4;
+  if ((bot.unreadCount ?? 0) > 0) return 4;
   return 5;
 }
 
 export function sortHiveBots<
-  B extends Pick<
-    BotWithLiveState,
-    | "name"
-    | "activity"
-    | "pendingApprovalsCount"
-    | "pendingQuestionsCount"
-    | "unreadCount"
-    | "updatedAt"
-    | "archivedAt"
-  >,
+  B extends Pick<BotWithLiveState, "name" | "updatedAt" | "archivedAt"> &
+    BotActivity & { readonly unreadCount?: number },
 >(bots: readonly B[]): B[] {
   return bots.toSorted((left, right) => {
     const leftArchived = left.archivedAt !== null;
@@ -178,10 +171,7 @@ export interface HiveFleetSummary {
 }
 
 export function summarizeHiveFleet(
-  bots: readonly Pick<
-    BotWithLiveState,
-    "archivedAt" | "activity" | "pendingApprovalsCount" | "pendingQuestionsCount" | "template"
-  >[],
+  bots: readonly (Pick<BotWithLiveState, "archivedAt" | "template"> & BotActivity)[],
 ): HiveFleetSummary {
   let active = 0;
   let working = 0;

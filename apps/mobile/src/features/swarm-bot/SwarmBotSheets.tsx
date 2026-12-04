@@ -1,20 +1,28 @@
-// Fork: the two quick sheets of a bot: give it a task in a project, or hand its work to another bot.
+// Fork: quick sheet to give a bot a task in its main chat, optionally scoping a project.
 import { useAtomValue } from "@effect/atom-react";
-import type { BotSummary, ProjectId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  MessageId,
+  type BotSummary,
+  type ProjectId,
+} from "@t3tools/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
-import * as Dialog from "../../components/ui/Dialog";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useProjects } from "../../state/entities";
+import { uuidv4 } from "../../lib/uuid";
+import { useProjects, useThreadShells } from "../../state/entities";
+import { useEnvironmentScope } from "../../state/session";
 import { swarmBotEnvironment, useSwarmBot } from "../../state/swarmBot";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
-import { BotCell } from "./BotCell";
 import { SwarmBotChip } from "./SwarmBotButton";
 import { settleSwarmBotCommand } from "./swarm-bot-commands";
 import { useSwarmBotPalette } from "./swarm-bot-palette";
@@ -66,7 +74,7 @@ function Label(props: { readonly children: string }) {
   );
 }
 
-/** Starts a new thread in which the bot works on one task. */
+/** Sends a task prompt into the bot's main chat so the bot can work or delegate it. */
 export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>) {
   const { environmentId, botId } = route.params;
   const gt = useGT();
@@ -74,8 +82,17 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
   const openThread = useOpenLinkedThread();
   const palette = useSwarmBotPalette();
   const { bot } = useSwarmBot(environmentId, botId);
-  const launch = useAtomCommand(swarmBotEnvironment.launchThread, { reportFailure: false });
-  const canLaunch = useAtomValue(swarmBotEnvironment.launchThread.permissionAtom(environmentId));
+  const shells = useThreadShells();
+  const ensureMainThread = useAtomCommand(swarmBotEnvironment.ensureMainThread, {
+    reportFailure: false,
+  });
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const canStartTurn = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canEnsureMainThread = useAtomValue(
+    swarmBotEnvironment.ensureMainThread.permissionAtom(environmentId),
+  );
+  const canSend =
+    bot !== null && canStartTurn && (bot.mainThreadId !== null || canEnsureMainThread);
   const projects = useProjects().filter(
     (project) => project.environmentId === environmentId && project.archivedAt == null,
   );
@@ -86,20 +103,55 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
   );
   const [projectId, setProjectId] = useState<ProjectId | null>(null);
   const chosen = projectId ?? ordered[0]?.id ?? null;
+  const chosenProject = ordered.find((project) => project.id === chosen) ?? null;
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
   const start = async () => {
-    if (busy || !canLaunch || chosen === null || message.trim() === "") return;
+    if (busy || !canSend || bot === null || message.trim() === "") return;
     setBusy(true);
-    const launched = await settleSwarmBotCommand(
-      launch({ environmentId, input: { botId, projectId: chosen, message: message.trim() } }),
+    const threadId =
+      bot.mainThreadId ??
+      (
+        await settleSwarmBotCommand(
+          ensureMainThread({ environmentId, input: { botId } }),
+          gt`Could not open the bot's chat`,
+        )
+      )?.threadId ??
+      null;
+    if (threadId === null) {
+      setBusy(false);
+      return;
+    }
+    const shell = shells.find(
+      (candidate) => candidate.environmentId === environmentId && candidate.id === threadId,
+    );
+    const trimmed = message.trim();
+    const promptText =
+      chosenProject === null ? trimmed : `Project: ${chosenProject.title}\n\n${trimmed}`;
+    const started = await settleSwarmBotCommand(
+      startTurn({
+        environmentId,
+        input: {
+          threadId,
+          message: {
+            messageId: MessageId.make(uuidv4()),
+            role: "user",
+            text: promptText,
+            attachments: [],
+          },
+          runtimeMode: shell?.runtimeMode ?? bot.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+          interactionMode: shell?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+          dispatchMode: "queue",
+          createdAt: new Date().toISOString(),
+        },
+      }),
       gt`Could not start the task`,
     );
     setBusy(false);
-    if (launched === null) return;
+    if (started === null) return;
     navigation.goBack();
-    openThread({ environmentId: String(environmentId), threadId: String(launched.threadId) });
+    openThread({ environmentId: String(environmentId), threadId: String(threadId) });
   };
 
   return (
@@ -107,7 +159,7 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
       bot={bot}
       title={gt`Give a task`}
       confirmLabel={gt`Start`}
-      canConfirm={canLaunch && chosen !== null && message.trim() !== ""}
+      canConfirm={canSend && message.trim() !== ""}
       busy={busy}
       onConfirm={() => void start()}
     >
@@ -142,116 +194,6 @@ export function SwarmBotTaskRouteScreen({ route }: StaticScreenProps<SwarmBotTar
           placeholder={gt`Fix the flaky login test and open a pull request.`}
           accessibilityLabel={gt`Task`}
         />
-      </View>
-    </BotSheet>
-  );
-}
-
-/** Passes the bot's main chat on to another bot, with a note on what to do next. */
-export function SwarmBotHandoffRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>) {
-  const { environmentId, botId } = route.params;
-  const gt = useGT();
-  const navigation = useNavigation();
-  const palette = useSwarmBotPalette();
-  const { bot } = useSwarmBot(environmentId, botId);
-  const ensureMainThread = useAtomCommand(swarmBotEnvironment.ensureMainThread, {
-    reportFailure: false,
-  });
-  const createHandoff = useAtomCommand(swarmBotEnvironment.createHandoff, {
-    reportFailure: false,
-  });
-  const canHandoff = useAtomValue(swarmBotEnvironment.createHandoff.permissionAtom(environmentId));
-  const canEnsureMainThread = useAtomValue(
-    swarmBotEnvironment.ensureMainThread.permissionAtom(environmentId),
-  );
-  const canConfirmHandoff = canHandoff && (bot?.mainThreadId !== null || canEnsureMainThread);
-  const list = useAtomValue(swarmBotEnvironment.live({ environmentId, input: {} }));
-  const others =
-    list._tag === "Success"
-      ? list.value.bots.filter((other) => other.id !== botId && other.archivedAt === null)
-      : [];
-  const [toBotId, setToBotId] = useState<BotSummary["id"] | null>(null);
-  const target = others.find((other) => other.id === toBotId) ?? null;
-  const [prompt, setPrompt] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const handOff = async () => {
-    if (busy || !canConfirmHandoff || bot === null || target === null || prompt.trim() === "")
-      return;
-    setBusy(true);
-    const sourceThreadId =
-      bot.mainThreadId ??
-      (
-        await settleSwarmBotCommand(
-          ensureMainThread({ environmentId, input: { botId } }),
-          gt`Could not open the bot's chat`,
-        )
-      )?.threadId ??
-      null;
-    const created =
-      sourceThreadId === null
-        ? null
-        : await settleSwarmBotCommand(
-            createHandoff({
-              environmentId,
-              input: {
-                fromBotId: botId,
-                toBotId: target.id,
-                sourceThreadId,
-                prompt: prompt.trim(),
-              },
-            }),
-            gt`Could not hand off the work`,
-          );
-    setBusy(false);
-    if (created === null) return;
-    navigation.goBack();
-    Dialog.alert(gt`Handed to @${{ handle: target.handle }}`);
-  };
-
-  return (
-    <BotSheet
-      bot={bot}
-      title={gt`Hand off`}
-      confirmLabel={gt`Hand off`}
-      canConfirm={canConfirmHandoff && bot !== null && target !== null && prompt.trim() !== ""}
-      busy={busy}
-      onConfirm={() => void handOff()}
-    >
-      {others.length === 0 ? (
-        <Text className="text-sm" style={{ color: palette.inkMuted }}>
-          {gt`There is no other bot to take this work. Create one first.`}
-        </Text>
-      ) : (
-        <View style={{ gap: 8 }}>
-          <Label>{gt({ context: "the bot that takes over the work" })`To`}</Label>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {others.map((other) => (
-              <SwarmBotChip
-                key={other.id}
-                label={`@${other.handle}`}
-                selected={other.id === toBotId}
-                onPress={() => setToBotId(other.id)}
-                leading={<BotCell avatar={other.avatar} bot={other} size={18} />}
-              />
-            ))}
-          </View>
-        </View>
-      )}
-      <View style={{ gap: 8 }}>
-        <Label>{gt`What to do next`}</Label>
-        <TextInput
-          value={prompt}
-          onChangeText={setPrompt}
-          multiline
-          textAlignVertical="top"
-          style={{ minHeight: 110 }}
-          placeholder={gt`Review the changes and ship them if the tests pass.`}
-          accessibilityLabel={gt`What to do next`}
-        />
-        <Text className="text-xs" style={{ color: palette.inkMuted }}>
-          {gt`The other bot reads this bot's chat and picks up from there.`}
-        </Text>
       </View>
     </BotSheet>
   );

@@ -184,9 +184,7 @@ it.effect("agent context matches the committed budget", () =>
       "bot_create",
       "bot_design_guide",
       "bot_list",
-      "bot_list_threads",
       "bot_open",
-      "bot_spawn_thread",
       "bot_update",
     ]);
     const botTools = mcp.tools.filter(({ tool }) => tool.name.startsWith("bot_"));

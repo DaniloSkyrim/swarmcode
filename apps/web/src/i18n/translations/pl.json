@@ -23872,5 +23872,558 @@
         "v": "v"
       }
     }
+  ],
+  "a6269901f1add607": "Explore, clarify, and draft a reviewable implementation plan before editing",
+  "9a7c1e15a85dfd23": "Get interviewed one question at a time, with a recommended answer each",
+  "88904239e2f5d88a": "Multi-agent deep reasoning: solve, challenge, fix, and verify in rounds",
+  "dbcd7fffc97f6a04": "Named workers and a verifier coordinating on a shared message board",
+  "4ae96d1e7a556343": "Scoping interview, then a team with milestone review gates",
+  "26e2976526eb85c5": "Work autonomously until the goal is verified complete",
+  "5398051be8557217": "Turn this session's corrections into a rule or skill you approve",
+  "365da9defaab28d0": "Hand browsing, UI checks, and screenshots to a browser subagent",
+  "13f0110ee855be9c": "Wake the agent later in this thread, once or on a schedule",
+  "d0ff62a90f31aad3": "Write and run a workflow that orchestrates many agents",
+  "ce5683647e9e9782": "Open the live swarm board",
+  "6050c552f9b8a46d": "Open the diff viewer",
+  "296b1a38e61a57c8": "Rename this thread",
+  "67a0c5dc6825061e": "Roll the conversation back to an earlier message",
+  "aae1c3710abaef9b": "Edit keyboard shortcuts",
+  "5e9c35f11c5fc13a": "Manage MCP servers",
+  "2927d057c29c0313": "Browse skills",
+  "6c2bc4955bc6f6e2": "Show model usage limits",
+  "6191aead8fc2c3c9": "Show context window usage",
+  "e3762869978906e2": "Set reasoning effort",
+  "f2eb3f208fea4be1": "Start a new thread",
+  "f1e265a8cb220ab9": "Find and reopen a thread",
+  "99fff9c66867ede0": "Copy the last response",
+  "ed87a44cb13e9d90": "List the available commands",
+  "864a3c4e018e6a72": "Low",
+  "1385dbf1d12edecf": "Medium",
+  "b8a476b047eed214": "High",
+  "97bb53772dff870c": "Extra",
+  "e8b800a2f9213c47": "Deepest reasoning for multi-file architecture and complex trade-offs",
+  "bd55a590322e5011": "Catches subtle edge cases during planning and final code review",
+  "d4a2a0dafa7c5b74": "Large refactors, tricky bugs, and architectural design",
+  "35e91ad0fb399f4d": "Fast, balanced planning with lower latency and token overhead",
+  "44f9d2ee43ad8875": "Clear step-by-step plans for well-scoped changes",
+  "ede7037c5cd56d8b": "Feature additions, daily iterations, and focused fixes",
+  "854e37b317d9fc7d": "Fastest execution and lowest token cost for edits, searches, and tests",
+  "3a4845dc612e9ee4": "Ideal speed-to-cost pairing when guided by a top-tier planner",
+  "a00d1bd2a0c7bd58": "Most coding tasks, routine edits, and fast test loops",
+  "3b6030095b6e5304": "Strong balance of coding reliability and execution speed",
+  "c34fc9ae549dbbb1": "Handles multi-file edits cleanly with fewer review cycles",
+  "de8fc68485afe2ea": "Medium-to-complex implementations and structured refactors",
+  "c466abe5ca2ee79f": "Maximum coding precision for delicate logic and strict invariants",
+  "c03922ed050fd38b": "Minimizes mistakes on complex type systems or tricky algorithms",
+  "f0039a8daea003b3": "High-risk changes, complex types, and subtle bug fixes",
+  "126cbf095a74fc95": "Orchestrator",
+  "1fe61c85220bc057": ["Orchestrator ", ["plannerEffort"], " · Executor ", ["executorEffort"]],
+  "365a324562fb5a8a": "Thinking Level",
+  "337ce59798e84656": "Orchestrator thinking level",
+  "8f2c8f215e05b860": "Executor thinking level",
+  "63fcae4eeba2dd95": "Executor",
+  "005cdde91fe2bc50": "Could not send the follow-up",
+  "ad47df037d23d45a": "Proceed",
+  "f555309470d46ae2": ["Use default (", ["pair"], ")"],
+  "6934f0081f49eb71": "Default",
+  "4a0be67446d24617": "Copied the last response",
+  "26b69c48877a208e": "Failed to copy the last response",
+  "dc14e99ddad3b4a2": "Slash commands",
+  "80467a703e426fe6": "Failed to fork this thread",
+  "6f3eaf65fc5197c6": "Show swarm board",
+  "ea395d919203b00b": "Jump to swarm member needing input",
+  "dc39e2e7c5eda147": "Open Bots Hive",
+  "29a3a38717a472a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active bot"],
+        "other": [["count"], " active bots"]
+      }
+    ]
+  ],
+  "21f436988f6792c0": "Manage bots, approvals, and archived slots",
+  "93d7b2cfe2f6c5dd": "Create new bot",
+  "0f3571be7db14fbc": "Hatch a new specialist bee bot",
+  "4f6ed1c3997f447a": "The swarm board is only available from a server thread.",
+  "688289d5f07fa111": "Available from a server thread.",
+  "879e4616c9c496c7": "Swarm",
+  "5e04e07807b12557": "Watch agents talk on a shared board.",
+  "85dce58cc95211df": "Show",
+  "66b99601cdb632c0": "Choose Orchestrator",
+  "33a980bf54b86433": "Choose Executor",
+  "0caae0fd2a37cf58": "Plans the work, makes architectural decisions, and reviews edits.",
+  "69eb7b467f7d355d": "Carries out the plan: searches files, applies edits, and runs tests.",
+  "9964fc3ddeaadf19": ["Orchestrator (", ["model"], ")"],
+  "e575da8d02f733ad": "Ideal for:",
+  "2398ffa1b6242853": "Ideal as executor for:",
+  "80574a438950eaa2": "Mention suggestions",
+  "2d00ccadc1254577": ["Welcome to ", ["app"]],
+  "26969678665bc307": "Orchestrator Settings",
+  "e7505241d3cc0a72": "Orchestrator Model",
+  "cd44fe933b795f9e": "Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.",
+  "9dbe9fabc3c167ce": "Executor Model",
+  "2d830e8b7a592a18": "Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.",
+  "3c2433b8d07c0cde": "Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.",
+  "a1b366e2588e474c": "Swarm: Toggle",
+  "c95dbb3a22f8d14d": "Swarm: Jump to Member Needing Input",
+  "fb3991d9b611327a": "Reset to the machine’s name",
+  "c38378fbc757b5ae": "R3 Code follows its own Nightly releases.",
+  "03027d58fe8e299a": "Bots",
+  "4d79db3c7b1b580c": "Fork notice",
+  "32383871cd82f2a2": "Unofficial fork based on T3 Code source code.",
+  "a55a3578b8a7dd43": "Default model for bots",
+  "a4f5ddcfd76fb001": "bot model effort reasoning automation agent default",
+  "4fc669231106756c": "R3 Code home",
+  "29be2ccc73cc422e": "Read-only connection: this thread can't be changed here.",
+  "262074b9816727a1": "Swarming",
+  "52162eff414b0f70": ["Pinned. ", ["reason"]],
+  "30756b92c490a463": "Could not add worker. Try again.",
+  "08686da7c663babb": ["Added @", ["name"]],
+  "e7b7705fa2f2def7": "e.g. reviewer, api-fix",
+  "e6a9e5eb64948d91": "What this worker owns and what done looks like",
+  "b418a4577b07ed61": "Inherit coordinator",
+  "ce74213daa002e85": "src/api/, tests/",
+  "727e53eb39e3910b": "Add worker",
+  "d28af59d7036e323": "Spawn a new member on this swarm board with its own brief.",
+  "3b44181e59c42a72": "Use lowercase letters, digits, hyphens, or underscores.",
+  "e7a6d2021d64fce6": "A member with that name already exists.",
+  "87d0b7005cf0bc62": "Brief",
+  "2f574d35aa75abef": "Shared workspace",
+  "9d1f16eb5fc3032d": "Isolated worktree",
+  "669c426fe145f72f": "Role options",
+  "3ef28efea0c77933": "Delegated manager",
+  "7f0e3e5080c57cba": "Read-only workers share the workspace and cannot edit repository files.",
+  "caf92721748cf4ab": "Model (optional)",
+  "dc9f8eeaaeb6103a": "Owned paths (optional)",
+  "844d0b58acce190d": "Adding…",
+  "d9bfcf8a59e2dc3f": "Working",
+  "2e4a54d2432e3ac1": "Waiting",
+  "3fd4d11a8482acb7": "Needs input",
+  "bff88fc8da8fa942": "Stopped",
+  "44907c4c645bd364": "Retired",
+  "1e0ce2638a3a7e5d": "Done",
+  "aae4eb374491f595": "Blocked",
+  "e094e2be1de2aea8": "Error",
+  "d83e92fda6a6906b": "WIP",
+  "a065026926a1b081": "Review",
+  "477fdf168f0bbff8": "Decision",
+  "b8693090cd506945": "Stall",
+  "f02ac72d98531647": "All",
+  "5d2df04f06efb5de": "Signals",
+  "72a9a5815115de14": "Mentions",
+  "f0edfa4ef9cf1e21": ["Filter to #", ["channel"]],
+  "2cb3c8d1ce8bd032": ["Inspect @", ["member"]],
+  "57f71026345a621b": ["Filter by @", ["member"]],
+  "d5285795e0e1ee5b": ["Jump to post #", ["seq"]],
+  "6517d5dbedcdcb24": ["Reply to @", ["member"]],
+  "09fe298e9152df8f": ["Cite #", ["seq"]],
+  "5c661a2bb6638225": ["Copy post #", ["seq"]],
+  "b8979488024f11b6": "Stall alert",
+  "7923ca876208ea61": "Notice",
+  "37864e0758d6b0e1": ["Filter board by @", ["member"]],
+  "bb2e98a66a34787e": "Filter posts",
+  "0e91480dc01a5bb2": "Couldn't post to board",
+  "09427ee9e4a7024c": ["Posted #", ["seq"]],
+  "ed5db73933085a38": "Target channel",
+  "6c329eda0568ac1a": "Message the board… (@coordinator, @all)",
+  "0b0b8787baa5be34": "Message the board",
+  "d330f91f631adf3f": "Send board message",
+  "1f819a580b999439": "Send (Enter)",
+  "e90ddc5091b091d3": [
+    "Wakes: all ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " live member"],
+        "other": [["count"], " live members"]
+      }
+    ]
+  ],
+  "ff31f2ff135b2c18": ["Wakes: ", ["names"], " +", ["extra"]],
+  "5a8e11a232b52e38": ["Wakes: ", ["names"]],
+  "0a757b63ad6d8ac7": "Silent note (add @name to wake a member)",
+  "f6d019b36dda8a18": ["Post #", ["seq"], " is earlier in history"],
+  "2773373abd66a4bb": "Load earlier posts to jump to it.",
+  "e679caffbcb81a0a": ["Copied post #", ["seq"]],
+  "4e997833811dc1fd": "Couldn't copy post",
+  "500ce1946edc412c": "Couldn't load earlier posts",
+  "2ecfcdf8f771a9f5": "Search board",
+  "1c346da947b98fba": "Search posts",
+  "d0d7a8499e44b116": "Follow new posts",
+  "c7f8b86c987fe590": "Following new posts",
+  "8c59a8d5b5f57f8a": "Clear member filter",
+  "ab70122e91426f66": "Clear focused post",
+  "738bb80171b2afb2": ["Post #", ["seq"], " is hidden by current filters."],
+  "22ae4f2abacbd8d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new post"],
+        "other": [["count"], " new posts"]
+      }
+    ]
+  ],
+  "2769ade1e5eccf30": "New",
+  "e2f5a3551c85ac34": "You",
+  "58a56cb3f0905132": "Show more",
+  "1512a01e0aa8b7d6": "From or to",
+  "4edb542f7a9a946d": "Everyone",
+  "c0beddfa1f2c9a0b": "Channel",
+  "ed329d3bdeb863e3": "All channels",
+  "71b44975254c7bfd": "Post in channel",
+  "a65ad03dda72be9a": "All",
+  "69c4d1cb556c5904": "Loading earlier posts…",
+  "b4fe1b194df0ecfa": [
+    "Load earlier posts (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "ffb4689cc6f7cb20": "No posts yet",
+  "0857e8b257bbc046": "No matching posts",
+  "80ff903430e30db8": "Posts show up here as the agents write them.",
+  "e4e869b465d2226c": "Try another search or filter.",
+  "8b9687bf66f98bba": ["Open post #", ["seq"], " on board"],
+  "8ba27e5609e2ef19": "No activity recorded yet.",
+  "bb48cde32e9806cb": "Close inspector",
+  "44813a022b1956e5": ["Sent: ", ["count"]],
+  "a685641908c71cf5": ["Received: ", ["count"]],
+  "51c90cc137ef7ff5": ["@all broadcasts: ", ["count"]],
+  "b25e1c7ff0e3e678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exchange"],
+        "other": [["count"], " exchanges"]
+      }
+    ]
+  ],
+  "4c8440cadeb90b0a": "Who mentioned whom in this swarm",
+  "7d2c1e1f9c4dc485": ["Inspect @", ["member"], " in graph"],
+  "befb878727f38f32": "Jump to the first post",
+  "4d956aa98d341041": "Step back",
+  "6c73949f088402b7": "Pause replay",
+  "adec40c99586ef7a": "Replay posts",
+  "ba3495d258acfdc9": "Step forward",
+  "ef874014ac1e92fd": "Replay position",
+  "62a5e02cd8135743": ["Post ", ["shown"], " of ", ["total"]],
+  "b9ca37b4c44c72da": ["Replay speed ", ["speed"], "x"],
+  "e384126cc2dcdd58": "Toggle replay speed",
+  "ade0a3bcf2c7f16c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " post"],
+        "other": [["count"], " posts"]
+      }
+    ],
+    " over ",
+    ["duration"]
+  ],
+  "da0bdab17f2259aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " post"],
+        "other": [["count"], " posts"]
+      }
+    ]
+  ],
+  "ca596ccd40ac8770": "Start of swarm. Step forward or press Play to replay posts.",
+  "cf5e9714b6d6c62e": [
+    "Added by ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c254cad139382a3d": "Inspect member",
+  "f47b87a64b1068c1": "Filter board",
+  "b469e9c02be9e430": [
+    "Latest post #",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4c613c5139ec3e2d": "via @all",
+  "9a06fd459ce858b9": "Live",
+  "84847411d9d45523": "Hide inactive",
+  "b3476d3c0da6b0fb": "Expand @all",
+  "51f5a1cdb8df297e": "Delegation",
+  "0d052744ff32d280": "@mention, width = count",
+  "ac20d3d6c4246e88": "delegation",
+  "779df623de673e65": "posted with no mention",
+  "48a7cc3422dbf306": "@all posts, drawn by Expand @all",
+  "6357fa55adc5e3d6": [["member"], " is working"],
+  "fcba48808fb6c679": "Switch its provider after this turn ends. A model from the same provider can change now.",
+  "85b75f804a86d48a": "Could not change this member's model",
+  "2c4ae0a24f17a30e": ["Model for ", ["member"]],
+  "41ed1b6c4941bc74": "All",
+  "2235be3b18651528": "Needs input",
+  "e00a803916046f19": "Working",
+  "65886a417d7080dc": "Standing by",
+  "bce73750c917f452": ["Context: ", ["used"], " / ", ["max"], " (", ["percent"], "%)"],
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn"],
+        "other": [["count"], " turns"]
+      }
+    ]
+  ],
+  "f55788997df725a3": ["Input: ", ["input"], " · Output: ", ["output"]],
+  "19cdfa6d5ed96972": ["In ", ["input"], " · Out ", ["output"]],
+  "4379b8ba7a1986b1": ["Cached ", ["percent"], "%"],
+  "a097bf8b0e05294c": ["Reasoning ", ["tokens"]],
+  "57afc8cfdb6ecf86": ["Last read #", ["seq"]],
+  "c8b7c948c370fc22": ["(", ["count"], " behind)"],
+  "541f0d21280a5f0d": "Copy worktree path",
+  "c8348f007fb26047": "Copied worktree path",
+  "54444bdc95e5632e": "Couldn't copy path",
+  "38d27d073bba1d1d": "Copy scratch directory",
+  "242e6698190ce4ad": "Copied scratch directory",
+  "b7fee118aec6c17f": ["View @", ["member"], " posts on board"],
+  "8f2f8ed99fa7b090": ["Collapse details for ", ["member"]],
+  "08121b0461a9e44b": ["Inspect ", ["member"]],
+  "ca788ce546a635e2": "Inspect details",
+  "179c9c1f56fe85a8": [["count"], " unread on board"],
+  "9b6508414d225974": "Standing by",
+  "4cded8e3ef64c0ed": ["Couldn't wake @", ["member"]],
+  "e03e787dee33b9d3": ["Woke @", ["member"]],
+  "05810b278c195dce": "This worktree has uncommitted changes.",
+  "39cf7b6e3ef40dbd": ["Couldn't retire @", ["member"]],
+  "e7a9b297ee077779": ["Retired @", ["member"]],
+  "f90889f537722b19": "Search members, models, paths",
+  "bceb283e5f665bcf": "Search members",
+  "5c828b4621e414af": "Clear focused member",
+  "f1f55521bea76543": "Board",
+  "185e29153da33222": "Graph",
+  "eadd6ea202faf39f": "Retire",
+  "865207be4b43ffca": "Show full brief",
+  "82db242f36c41f16": "Context window",
+  "8799fbff360e99a1": "Owned paths",
+  "769deddaeb10fe0d": "Manager",
+  "d1c751f4ebde4dc8": "Worktree",
+  "21a392236b8f4581": "This thread",
+  "d11c275db94d506c": "No matching members",
+  "6e72b92e66f4b7a5": "Coordinator",
+  "8a2e151cb9d41617": "Needs input",
+  "ff1728d6a7065373": "Working",
+  "b9b1a8d23fa7a91a": "Standing by",
+  "cd1f767c01a2e404": "Retired",
+  "cd797d0806355f84": [
+    "Discard uncommitted changes for @",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "758b5ee83957b7a3": [
+    "Retire @",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "5ed9a8b872c56cac": "This stops the worker permanently and removes its isolated worktree if clean.",
+  "9fc4afb489987671": "This stops the worker permanently. Its conversation history stays readable.",
+  "ee7dea2fd6c4d68d": "Retiring…",
+  "d938697812076574": "Force retire & discard",
+  "49f2fe9ca2f6b449": "Retire worker",
+  "7b9d681a216ee9b4": "Development",
+  "a7c506fc5606549f": "Demo",
+  "5817e471fd03d3f1": "Benchmark",
+  "1c044a5eff61b925": "Pending",
+  "fd92b947b2ad3c99": "In progress",
+  "b1e6c5c1c3a66af4": "Verifying",
+  "37b43936953e9aed": "Passed",
+  "36db8d2b45dd45e3": "Blocked",
+  "f78c0fed5dcdcf1b": "pending",
+  "29f3a446aef16c38": "running",
+  "0e0db69c7b2f309f": "passed",
+  "8eed1467f0d4670c": "failed",
+  "d8d9cec381db8110": "Critic",
+  "b561f67af9f9479e": "Challenger",
+  "8b6c51bc0c355b5f": "Auditor",
+  "77efa9b44667781e": "Running",
+  "681be70e433cc77c": "Fixed",
+  "ec1553f6da0739fe": "Clean",
+  "d9e58c571e6b7c41": "Blocked",
+  "f83141641c43f555": "Needs input",
+  "c09b890e2d0905f5": "Moving",
+  "c1b744c27e40d63b": "Done",
+  "69cf48e34361d679": "Queued",
+  "7a0c7ca6cf304aff": "Copy project path",
+  "cbc5f9c1b861e044": ["Inspect ", ["member"], " in Members"],
+  "c671e96e63b7f0eb": ["View ", ["member"], " on board"],
+  "0c94dd4682c3b3db": "View on board",
+  "d1bd69a5bfa7946a": "worktree",
+  "ebbbb15319c01e1c": [["first"], " +", ["rest"]],
+  "870b70896845f218": [["percent"], "% ctx"],
+  "763e0a02c348f31a": "Show all workers",
+  "a26df1a04f039dc6": "Planning and delegating tasks",
+  "f61449873f523642": "Waiting for worker updates",
+  "20558c5b34f21ff6": "Team filter",
+  "070994cea0149dca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more worker"],
+        "other": ["Show ", ["count"], " more workers"]
+      }
+    ]
+  ],
+  "30d58c61fc3b6969": "Show fewer workers",
+  "730a281331a5b5af": [["gate"], ": ", ["status"]],
+  "5d4a9a79493eb94c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs input"],
+        "other": [["count"], " need input"]
+      }
+    ]
+  ],
+  "68f24e40be989f95": "Task completion",
+  "ec2635bc2b88b7ba": [["done"], " of ", ["total"], " tasks done"],
+  "ee57560051a64670": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " workstream open"],
+        "other": [["count"], " workstreams open"]
+      }
+    ]
+  ],
+  "40b66acc12247f8c": "All workstreams done",
+  "11b160ddf0e9adb7": "Open mention graph",
+  "3ae27bc1d9e08ad8": [["open"], " open · ", ["done"], " done"],
+  "14553b1ed5d29e15": [["count"], " open"],
+  "d766116256ebd1bf": "Swarm finished",
+  "c49c2a001ecc7a27": "Your swarm is starting",
+  "c1a1e7d862fbbb85": "One goal",
+  "0779976ce7ad5f6e": "The coordinator splits it into tasks.",
+  "cd5e3c79c101390a": "Many workers",
+  "e91d0d9c43f59ac3": "Each takes a task, and they run in parallel.",
+  "68d7d4454c426288": "One board",
+  "377f58ffbae844c2": "Updates land here. You step in only when asked.",
+  "7ff8d8b551adc335": "Waiting for the first update",
+  "6db6491ad27026c9": "Goal",
+  "f4fa4dc7fc6a8201": "Awaiting your input",
+  "4ded69266072369e": "Working…",
+  "06d3c1e158cbeb47": "No updates posted yet.",
+  "c5f4bfb270012211": "View on board",
+  "5f6f945bcbdb9943": "Inspect",
+  "1e0d899464ed8550": "Less",
+  "622a159ad0eabdcb": "Running",
+  "d744cc4844d953ca": [
+    "Showing work for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6bc7d41e095831d3": "Show all",
+  "2984f2fc750478b4": "Workstreams",
+  "d19e0dda0828003c": "Now",
+  "fb976abe5b22bbe6": "Tasks",
+  "598f3a01302edaf4": "Milestones",
+  "f60dbb05d3b45d41": "Boost rounds",
+  "5ffb2bf73fb3af3d": "Final audit",
+  "44a5c1af509d586c": "Success Auditor",
+  "34747f291bdc0d6f": "Artifacts",
+  "1ba3e61e8a2e76b7": "Overview",
+  "6c7852dea7a6a4cc": "Board",
+  "a5423e52a1c15b5b": "Members",
+  "d3dd4c4cd2740e28": "Graph",
+  "26074b8d80694179": "Boost",
+  "b7cad20e373fd185": "Teamwork",
+  "153dca26049e2574": "Finished",
+  "7afd3cce7d8e23bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worker active"],
+        "other": [["count"], " workers active"]
+      }
+    ]
+  ],
+  "eb1ccb4f50694724": "Swarm live",
+  "11fa54fea9d81885": ["Started ", ["time"]],
+  "973b3568c97fe234": ["Elapsed: ", ["elapsed"]],
+  "7c43462876801787": ["Total: ", ["tokens"], " tokens"],
+  "e8a783fb26ccb6da": [
+    "Uncached input: ",
+    ["uncached"],
+    " · Cached: ",
+    ["cached"],
+    " (",
+    ["percent"],
+    "%)"
+  ],
+  "f72884a3a2150f3f": ["Reasoning: ", ["reasoning"], " (included in output)"],
+  "2153ba57b95798fa": "No swarm in this conversation",
+  "b0c68dd5dbcbc504": "Couldn't load the swarm",
+  "a16717734f0f768b": ["Jump to member awaiting input (", ["shortcut"], ")"],
+  "c8c9fd9f71a184e6": "Jump to member awaiting input",
+  "92a918ce2fd1fbeb": "Add worker",
+  "61b5461c9ce727f0": "Swarm views",
+  "c85162f58793f220": "Unread posts",
+  "a15c7a4881eadd03": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "t · ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "72a745775b22e8a3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "t"
+  ],
+  "a1be36c11d9143ee": "Start one with /swarm, /boost or /teamwork. The board appears here once the coordinator creates it.",
+  "5d8a6b9207e4f481": "Boost",
+  "57a3ff8dc2df7977": "Teamwork",
+  "e9476900a798567a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " member"],
+        "other": [["count"], " members"]
+      }
+    ]
+  ],
+  "6f2641216206b161": "Swarm board",
+  "96e533d1e8319bf6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " working"
   ]
 }

@@ -74,10 +74,7 @@ import { ThreadSwarmSheet } from "./features/threads/ThreadSwarmSheet";
 import { SwarmBotEditorRouteScreen } from "./features/swarm-bot/SwarmBotEditorRouteScreen";
 import { SwarmBotFileRouteScreen } from "./features/swarm-bot/SwarmBotFileRouteScreen";
 import { SwarmBotRouteScreen } from "./features/swarm-bot/SwarmBotRouteScreen";
-import {
-  SwarmBotHandoffRouteScreen,
-  SwarmBotTaskRouteScreen,
-} from "./features/swarm-bot/SwarmBotSheets";
+import { SwarmBotTaskRouteScreen } from "./features/swarm-bot/SwarmBotSheets";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
@@ -843,10 +840,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     SwarmBotTask: createNativeStackScreen({
       screen: SwarmBotTaskRouteScreen,
-      options: sheetRoute({ detent: 0.75, androidFit: true }),
-    }),
-    SwarmBotHandoff: createNativeStackScreen({
-      screen: SwarmBotHandoffRouteScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     LinkedThread: createNativeStackScreen({

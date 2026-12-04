@@ -39,7 +39,7 @@ const escapeHtml = (value: string) =>
 const actionLink = (action: R3ScreenAction, label: string, primary = false) =>
   `<a class="button${primary ? " primary" : ""}" href="${R3_SCREEN_ACTION_ORIGIN}/${action}">${escapeHtml(label)}</a>`;
 
-const quitLink = () => actionLink("quit", m(msg("Quit", { $context: "button, quits the app" })));
+const quitLink = () => actionLink("quit", m(msg({ context: "button, quits the app" })`Quit`));
 
 export function r3ScreenTitle(screen: R3Screen): string {
   switch (screen._tag) {
@@ -61,21 +61,20 @@ export function describeR3UpdateResult(update: DesktopUpdateState): string {
     case "available":
     case "downloading":
       return update.downloadPercent === null
-        ? m(msg("Downloading R3 Code {version}…"), { version: update.availableVersion ?? "" })
-        : m(msg("Downloading R3 Code {version} ({percent}%)…"), {
-            version: update.availableVersion ?? "",
-            percent: String(Math.floor(update.downloadPercent)),
-          });
+        ? m(msg`Downloading R3 Code ${{ version: update.availableVersion ?? "" }}…`)
+        : m(
+            msg`Downloading R3 Code ${{ version: update.availableVersion ?? "" }} (${{ percent: String(Math.floor(update.downloadPercent)) }}%)…`,
+          );
     case "downloaded":
-      return m(msg("Installing R3 Code {version}. R3 Code restarts by itself."), {
-        version: update.downloadedVersion ?? "",
-      });
+      return m(
+        msg`Installing R3 Code ${{ version: update.downloadedVersion ?? "" }}. R3 Code restarts by itself.`,
+      );
     case "up-to-date":
       return m(msg("This is the newest R3 Code. A newer one isn't out yet, so try again later."));
     case "disabled":
       return update.message ?? m(msg("R3 Code can't update itself on this computer."));
     case "error":
-      return m(msg("Could not update R3 Code: {message}"), { message: update.message ?? "" });
+      return m(msg`Could not update R3 Code: ${{ message: update.message ?? "" }}`);
   }
 }
 
@@ -89,10 +88,9 @@ function body(screen: R3Screen): string {
       const step =
         screen.progress === null
           ? m(msg("Getting started…"))
-          : m(msg("Step {current} of {total}"), {
-              current: String(screen.progress.current),
-              total: String(screen.progress.total),
-            });
+          : m(
+              msg`Step ${{ current: String(screen.progress.current) }} of ${{ total: String(screen.progress.total) }}`,
+            );
       return `<p>${escapeHtml(m(msg("R3 Code now keeps its data in T3 Code's folder, so this computer has one identity for your phone and other devices. This happens once and can take a few minutes.")))}</p>
 <div class="bar" role="progressbar" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><div style="width:${percent}%"></div></div>
 <p class="muted">${escapeHtml(step)}</p>
@@ -114,7 +112,7 @@ function body(screen: R3Screen): string {
         ? `<p class="muted">${escapeHtml(m(msg("T3 Code is still open.")))}</p>`
         : "";
       return `<p>${explain}</p>${service}${still}
-<div class="actions">${actionLink("retry", m(msg("Retry", { $context: "button, checks again" })), true)}${quitLink()}</div>`;
+<div class="actions">${actionLink("retry", m(msg({ context: "button, checks again" })`Retry`), true)}${quitLink()}</div>`;
     }
     case "NewerData": {
       const result = screen.updateRequested

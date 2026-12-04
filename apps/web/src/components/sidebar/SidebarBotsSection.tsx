@@ -150,7 +150,7 @@ function SidebarBotPreviewBody({
   machine,
   onOpen,
 }: {
-  readonly bot: EnvironmentBot;
+  readonly bot: SidebarBot;
   readonly machine: string | null;
   readonly onOpen: () => void;
 }) {

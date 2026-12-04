@@ -1,10 +1,11 @@
 // Fork: a bot drawn as a honeycomb cell in its colour, wearing its emoji, its initials, or two eyes,
 // accented with Swarmcode's shared bee personality (archetype crest + wing tint) and a bounded one-shot spring.
-import type { BotActivityStatus, BotAvatar, BotBeePersonality } from "@t3tools/contracts";
+import type { BotAvatar, BotBeePersonality } from "@t3tools/contracts";
 import {
   SWARMCODE_BEE_DNA,
   resolveBotBeeMood,
   resolveBotBeePersonality,
+  type BotActivityStatus,
   type BotBeeArchetype,
   type BotBeeIdentitySource,
   type BotBeeMood,

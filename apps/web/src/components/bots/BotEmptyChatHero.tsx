@@ -23,6 +23,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 
 import { BotBeeAvatar } from "./bee/BotBeeAvatar";
+import type { BotActivity } from "./botActivity";
 import { BOT_RUNTIME_MODE_LABELS } from "./botRuntimeModes";
 import { BOT_BEE_ARCHETYPE_LABELS, compactModelLabel } from "./BotWorkspaceHeader";
 import type { BotConnectedAppItem, BotWorkspaceProject } from "./BotWorkspaceRightPanel";
@@ -264,7 +265,7 @@ function botStarterPromptsFor(
 }
 
 export interface BotEmptyChatHeroProps {
-  readonly bot: BotSummary;
+  readonly bot: BotSummary & Pick<BotActivity, "activity">;
   readonly projects: readonly BotWorkspaceProject[];
   readonly connectedApps: readonly BotConnectedAppItem[];
   readonly playbooks: readonly BotPlaybook[];

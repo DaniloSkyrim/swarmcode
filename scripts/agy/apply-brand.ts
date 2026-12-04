@@ -38,7 +38,7 @@ const CATALOGS = [
     generator: ["node_modules/gt/bin/main.js", "generate"],
     overlay: "src/r3/i18n",
   },
-  { app: "apps/desktop", generator: ["scripts/i18n-generate.mjs"] },
+  { app: "apps/desktop", generator: ["node_modules/gt/bin/main.js", "generate"] },
   { app: "apps/mobile", generator: ["node_modules/gt/bin/main.js", "generate"] },
 ];
 const Catalog = Schema.Record(Schema.String, Schema.Unknown);
@@ -541,6 +541,11 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
   for (const file of [
     ...COPY_ROOTS,
     ...CATALOGS.map(({ app }) => `${app}/src/i18n/translations/en.json`),
+    ...CATALOGS.flatMap(({ app, generator }) =>
+      generator[0] !== undefined && !generator[0].startsWith("node_modules/")
+        ? [`${app}/${generator[0]}`]
+        : [],
+    ),
   ]) {
     if (!(yield* fs.exists(path.join(root, file)))) problems.push(`missing: ${file}`);
   }

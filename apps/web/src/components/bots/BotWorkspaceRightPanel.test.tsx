@@ -379,11 +379,9 @@ describe("BotWorkspaceRightPanel", () => {
           connectedApp({ id: "github", name: "GitHub", description: "Read repositories." }),
         ]}
         environmentId={EnvironmentId.make("environment:a")}
-        handoffs={[]}
         managedThreads={[]}
         memoryFiles={[]}
         onConfigureApp={vi.fn()}
-        onLaunchThread={vi.fn()}
         onOpenThread={vi.fn()}
         playbooks={[]}
         projects={[{ id: projectId, title: "t3code" }]}

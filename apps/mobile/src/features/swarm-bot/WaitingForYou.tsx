@@ -112,7 +112,7 @@ export function WaitingForYou(props: {
       {open
         ? props.requests.map((request, index) => (
             <Animated.View
-              key={`${request.environmentId}:${request.item.id}`}
+              key={`${request.threadEnvironmentId}:${request.threadId}`}
               entering={rowEntering(index)}
               exiting={ROW_EXITING}
               layout={MOVE}
@@ -128,15 +128,15 @@ export function WaitingForYou(props: {
 function WaitingRow(props: { readonly request: WaitingRequest; readonly onOpen: () => void }) {
   const gt = useGT();
   const palette = useSwarmBotPalette();
-  const { bot, item } = props.request;
+  const { bot, kind, title, timestamp } = props.request;
   const asks =
-    item.kind === "permission_approval"
+    kind === "permission_approval"
       ? gt`@${{ handle: bot.handle }} wants your approval`
       : gt`@${{ handle: bot.handle }} has a question`;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${asks}: ${item.title}`}
+      accessibilityLabel={`${asks}: ${title}`}
       accessibilityHint={gt`Opens the thread that asked`}
       onPress={props.onOpen}
       style={({ pressed }) => ({
@@ -153,14 +153,14 @@ function WaitingRow(props: { readonly request: WaitingRequest; readonly onOpen: 
       <BotCell avatar={bot.avatar} bot={bot} size={30} surface={palette.cell} />
       <View className="min-w-0 flex-1">
         <Text className="font-t3-medium text-sm" style={{ color: palette.ink }} numberOfLines={2}>
-          {item.title}
+          {title}
         </Text>
         <Text className="text-xs" style={{ color: palette.honeyInk }} numberOfLines={1}>
           {asks}
         </Text>
       </View>
       <Text className="text-xs" style={{ color: palette.inkMuted }}>
-        <RelativeTime timestamp={item.createdAt} />
+        <RelativeTime timestamp={timestamp} />
       </Text>
     </Pressable>
   );

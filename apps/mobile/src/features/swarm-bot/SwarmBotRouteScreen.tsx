@@ -4,9 +4,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   MessageId,
-  type BotHandoff,
   type BotId,
-  type BotInboxItem,
   type BotPlaybook,
   type BotSummary,
   type EnvironmentId,
@@ -35,19 +33,14 @@ import { useEnvironmentServerConfig, useThreadShells } from "../../state/entitie
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
-import {
-  swarmBotEnvironment,
-  useBotsAcross,
-  useSwarmBot,
-  WAITING_KINDS,
-} from "../../state/swarmBot";
+import { swarmBotEnvironment, useSwarmBot } from "../../state/swarmBot";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useEnvironments } from "../../state/environments";
 import {
   RUNTIME_MODE_CHOICES,
   withManagedRuntimeModeLimits,
 } from "../threads/thread-settings-options";
+import { resolveThreadListV2Status } from "../threads/threadListV2";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { BotCell } from "./BotCell";
 import { SwarmBotButton, SwarmBotChip } from "./SwarmBotButton";
@@ -60,6 +53,8 @@ import {
   formatBotRuntimeMode,
   orderBotConnectedApps,
   resolveBotModelSummary,
+  resolveMobileBotActivity,
+  threadsOwnedByMobileBot,
   toggleBotConnectedAppId,
 } from "./swarm-bot-logic";
 import { swarmBotActivityColor, useSwarmBotPalette } from "./swarm-bot-palette";
@@ -81,24 +76,6 @@ const SECTIONS = [
     label: msg({ context: "tab, a bot's model, mode and connected apps" })`Access`,
   },
 ] as const satisfies ReadonlyArray<{ readonly value: Section; readonly label: string | Msg }>;
-
-const INBOX_KIND_LABELS = {
-  permission_approval: msg("Wants your approval"),
-  user_question: msg("Has a question"),
-  pr_update: msg("Pull request update"),
-  run_completed: msg("Finished a run"),
-  run_failed: msg("A run failed"),
-  handoff: msg({ context: "noun, work passed between bots" })`Handoff`,
-  mention: msg("Mentioned in a thread"),
-} as const satisfies Record<BotInboxItem["kind"], string | Msg>;
-
-const HANDOFF_STATUS_LABELS = {
-  pending: msg({ context: "handoff state" })`Waiting`,
-  working: msg({ context: "handoff state" })`Working`,
-  completed: msg({ context: "handoff state" })`Done`,
-  failed: msg({ context: "handoff state" })`Failed`,
-  cancelled: msg({ context: "handoff state" })`Cancelled`,
-} as const satisfies Record<BotHandoff["status"], string | Msg>;
 
 export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>) {
   const { environmentId, botId } = route.params;
@@ -125,12 +102,8 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   const canEnsureMainThread = useAtomValue(
     swarmBotEnvironment.ensureMainThread.permissionAtom(environmentId),
   );
-  const canLaunchThread = useAtomValue(
-    swarmBotEnvironment.launchThread.permissionAtom(environmentId),
-  );
-  const canCreateHandoff = useAtomValue(
-    swarmBotEnvironment.createHandoff.permissionAtom(environmentId),
-  );
+  const canStartTurn = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const shells = useThreadShells();
 
   if (bot === null) {
     return (
@@ -215,6 +188,13 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   ];
 
   const personality = resolveBotBeePersonality(bot);
+  const ownedThreads = threadsOwnedByMobileBot(
+    { id: bot.id, mainThreadId: bot.mainThreadId, environmentId },
+    shells,
+  );
+  const liveActivity = resolveMobileBotActivity(ownedThreads);
+  const liveBot = { ...bot, ...liveActivity };
+  const canGiveTask = canStartTurn && (bot.mainThreadId !== null || canEnsureMainThread);
   const modelSummary = resolveBotModelSummary(
     {
       preferredModelSelection: bot.preferredModelSelection,
@@ -265,7 +245,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
               avatar={bot.avatar}
               bot={bot}
               size={76}
-              activity={bot.activity}
+              activity={liveActivity.activity}
               archivedAt={bot.archivedAt}
             />
             {bot.title ? (
@@ -283,9 +263,9 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
             ) : null}
             <Text
               className="text-center font-t3-medium text-sm"
-              style={{ color: swarmBotActivityColor(bot.activity, palette) }}
+              style={{ color: swarmBotActivityColor(liveActivity.activity, palette) }}
             >
-              {botStatusLine(bot, m)}
+              {botStatusLine(liveBot, m)}
             </Text>
             <Pressable
               accessibilityRole="button"
@@ -327,27 +307,12 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                   onPress={() => void openChat()}
                 />
               ) : null}
-              {canLaunchThread || canCreateHandoff ? (
-                <View style={{ flexDirection: "row", gap: 10 }}>
-                  {canLaunchThread ? (
-                    <SwarmBotButton
-                      flex
-                      tone="quiet"
-                      label={gt`Give a task`}
-                      onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
-                    />
-                  ) : null}
-                  {canCreateHandoff ? (
-                    <SwarmBotButton
-                      flex
-                      tone="quiet"
-                      label={gt`Hand off`}
-                      onPress={() =>
-                        navigation.navigate("SwarmBotHandoff", { environmentId, botId })
-                      }
-                    />
-                  ) : null}
-                </View>
+              {canGiveTask ? (
+                <SwarmBotButton
+                  tone="quiet"
+                  label={gt`Give a task`}
+                  onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
+                />
               ) : null}
             </View>
           )}
@@ -490,121 +455,81 @@ function ContextPill(props: { readonly label: string; readonly dotColor?: string
 
 function BotActivity(props: SectionProps) {
   const gt = useGT();
-  const m = useMessages();
   const palette = useSwarmBotPalette();
   const openThread = useOpenLinkedThread();
-  const { environments } = useEnvironments();
-  const environment = environments.filter((entry) => entry.environmentId === props.environmentId);
-  const bots = useBotsAcross(environment)[0]?.result;
-  const inbox = useEnvironmentQuery(
-    swarmBotEnvironment.inbox({
-      environmentId: props.environmentId,
-      input: { botId: props.bot.id, status: "pending" },
-    }),
-  );
-  const handoffs = useEnvironmentQuery(
-    swarmBotEnvironment.handoffs({
-      environmentId: props.environmentId,
-      input: { botId: props.bot.id },
-    }),
-  );
-  const dismiss = useAtomCommand(swarmBotEnvironment.dismissInbox, { reportFailure: false });
-  const canDismiss = useAtomValue(
-    swarmBotEnvironment.dismissInbox.permissionAtom(props.environmentId),
-  );
-  const [dismissingIds, setDismissingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const dismissingRef = useRef<Set<string>>(new Set());
-  const handleDismiss = async (item: BotInboxItem) => {
-    const id = String(item.id);
-    if (dismissingRef.current.has(id)) return;
-    dismissingRef.current.add(id);
-    setDismissingIds(new Set(dismissingRef.current));
-    await settleSwarmBotCommand(
-      dismiss({
-        environmentId: props.environmentId,
-        input: { botId: props.bot.id, itemId: item.id },
-      }),
-      gt`Could not dismiss the update`,
-    );
-    dismissingRef.current.delete(id);
-    setDismissingIds(new Set(dismissingRef.current));
-  };
-  const handleOf = (botId: BotId) =>
-    bots?._tag === "Success"
-      ? (bots.value.bots.find((candidate) => candidate.id === botId)?.handle ?? null)
-      : null;
-  const open = (threadId: string) =>
-    openThread({ environmentId: String(props.environmentId), threadId });
-  const items = inbox.data?.items ?? [];
-  const asks = items.filter((item) => WAITING_KINDS.includes(item.kind));
-  const news = items.filter((item) => !WAITING_KINDS.includes(item.kind));
-  const handoffList = handoffs.data?.handoffs ?? [];
+  const shells = useThreadShells();
+  const ownedThreads = threadsOwnedByMobileBot(
+    { id: props.bot.id, mainThreadId: props.bot.mainThreadId, environmentId: props.environmentId },
+    shells,
+  ).filter((shell) => shell.archivedAt === null);
+
+  const waitingThreads = ownedThreads
+    .flatMap((thread) => {
+      const status = resolveThreadListV2Status({ ...thread, pendingGuestMessageCount: 0 });
+      if (status !== "approval" && status !== "input") return [];
+      return [{ thread, status }];
+    })
+    .sort((left, right) => {
+      if (left.status !== right.status) return left.status === "approval" ? -1 : 1;
+      const leftAt = left.thread.pendingUserInputAt ?? left.thread.updatedAt;
+      const rightAt = right.thread.pendingUserInputAt ?? right.thread.updatedAt;
+      return leftAt.localeCompare(rightAt);
+    });
+
+  const activeThreads = ownedThreads
+    .flatMap((thread) => {
+      const status = resolveThreadListV2Status({ ...thread, pendingGuestMessageCount: 0 });
+      if (status === "approval" || status === "input") return [];
+      if (
+        status === "working" ||
+        status === "failed" ||
+        (status === "waiting" && thread.runtime?.status === "running")
+      ) {
+        return [{ thread, status }];
+      }
+      return [];
+    })
+    .sort((left, right) => right.thread.updatedAt.localeCompare(left.thread.updatedAt));
+
   return (
     <View style={{ gap: 8 }}>
-      {inbox.error ? <Quiet>{inbox.error}</Quiet> : null}
-      {asks.length + news.length === 0 && inbox.isSuccess ? (
+      {waitingThreads.length === 0 && activeThreads.length === 0 ? (
         <Quiet>{gt`Nothing waits on you.`}</Quiet>
       ) : null}
-      {asks.map((item) => (
+      {waitingThreads.map(({ thread, status }) => (
         <Row
-          key={item.id}
-          title={item.title}
-          detail={m(INBOX_KIND_LABELS[item.kind])}
+          key={`${thread.environmentId}:${thread.id}`}
+          title={thread.title}
+          detail={status === "approval" ? gt`Wants your approval` : gt`Has a question`}
           detailColor={palette.honeyInk}
-          timestamp={item.createdAt}
-          onPress={() => open(String(item.threadId))}
-        />
-      ))}
-      {news.map((item) => (
-        <Row
-          key={item.id}
-          title={item.title}
-          detail={item.summary ?? m(INBOX_KIND_LABELS[item.kind])}
-          timestamp={item.createdAt}
-          onPress={() => open(String(item.threadId))}
-          trailing={
-            canDismiss ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Dismiss ${{ title: item.title }}`}
-                disabled={dismissingIds.has(String(item.id))}
-                hitSlop={8}
-                onPress={() => void handleDismiss(item)}
-              >
-                <Text className="font-t3-medium text-xs" style={{ color: palette.inkMuted }}>
-                  {gt`Dismiss`}
-                </Text>
-              </Pressable>
-            ) : undefined
+          timestamp={thread.pendingUserInputAt ?? thread.updatedAt}
+          onPress={() =>
+            openThread({
+              environmentId: String(thread.environmentId),
+              threadId: String(thread.id),
+            })
           }
         />
       ))}
-      {handoffList.length === 0 ? null : (
-        <>
-          <Heading>{gt`Handoffs`}</Heading>
-          {handoffList.map((handoff) => {
-            const outgoing = handoff.fromBotId === props.bot.id;
-            const other = handleOf(outgoing ? handoff.toBotId : handoff.fromBotId);
-            const direction = outgoing
-              ? other === null
-                ? gt`Handed to another bot`
-                : gt`Handed to @${{ handle: other }}`
-              : other === null
-                ? gt`From another bot`
-                : gt`From @${{ handle: other }}`;
-            const target = handoff.targetThreadId ?? handoff.sourceThreadId;
-            return (
-              <Row
-                key={handoff.id}
-                title={handoff.prompt}
-                detail={`${direction}, ${m(HANDOFF_STATUS_LABELS[handoff.status])}`}
-                timestamp={handoff.updatedAt}
-                onPress={() => open(String(target))}
-              />
-            );
-          })}
-        </>
-      )}
+      {activeThreads.map(({ thread, status }) => (
+        <Row
+          key={`${thread.environmentId}:${thread.id}`}
+          title={thread.title}
+          detail={
+            status === "failed"
+              ? gt({ context: "bot state" })`Stopped on an error`
+              : gt({ context: "thread state" })`Working`
+          }
+          detailColor={status === "failed" ? palette.nectar : palette.wing}
+          timestamp={thread.updatedAt}
+          onPress={() =>
+            openThread({
+              environmentId: String(thread.environmentId),
+              threadId: String(thread.id),
+            })
+          }
+        />
+      ))}
     </View>
   );
 }
@@ -613,32 +538,22 @@ function BotThreads(props: SectionProps) {
   const gt = useGT();
   const palette = useSwarmBotPalette();
   const openThread = useOpenLinkedThread();
-  const managed = useEnvironmentQuery(
-    swarmBotEnvironment.managedThreads({
-      environmentId: props.environmentId,
-      input: { botId: props.bot.id },
-    }),
-  );
   const shells = useThreadShells();
-  const ids = new Set<string>([
-    ...(props.bot.mainThreadId === null ? [] : [String(props.bot.mainThreadId)]),
-    ...(managed.data?.threadIds ?? []).map(String),
-  ]);
-  const threads = shells
-    .filter(
-      (shell) =>
-        shell.environmentId === props.environmentId &&
-        shell.archivedAt === null &&
-        (ids.has(String(shell.id)) || shell.source.managedByBotId === props.bot.id),
-    )
-    .sort((left, right) =>
-      String(left.id) === String(props.bot.mainThreadId)
-        ? -1
-        : String(right.id) === String(props.bot.mainThreadId)
-          ? 1
-          : right.updatedAt.localeCompare(left.updatedAt),
-    );
-  if (managed.error) return <Quiet>{managed.error}</Quiet>;
+  const threads = threadsOwnedByMobileBot(
+    { id: props.bot.id, mainThreadId: props.bot.mainThreadId, environmentId: props.environmentId },
+    shells,
+  )
+    .filter((shell) => shell.archivedAt === null)
+    .sort((left, right) => {
+      const leftMain =
+        left.environmentId === props.environmentId &&
+        String(left.id) === String(props.bot.mainThreadId);
+      const rightMain =
+        right.environmentId === props.environmentId &&
+        String(right.id) === String(props.bot.mainThreadId);
+      if (leftMain !== rightMain) return leftMain ? -1 : 1;
+      return right.updatedAt.localeCompare(left.updatedAt);
+    });
   if (threads.length === 0) return <Quiet>{gt`No threads yet. Give the bot a task.`}</Quiet>;
   return (
     <View style={{ gap: 8 }}>
@@ -648,12 +563,15 @@ function BotThreads(props: SectionProps) {
           thread.runtime?.status === "starting" ||
           thread.runtime?.status === "preparing";
         const waiting = thread.hasPendingApprovals || thread.hasPendingUserInput;
+        const isMain =
+          thread.environmentId === props.environmentId &&
+          String(thread.id) === String(props.bot.mainThreadId);
         return (
           <Row
-            key={thread.id}
+            key={`${thread.environmentId}:${thread.id}`}
             title={thread.title}
             detail={
-              String(thread.id) === String(props.bot.mainThreadId)
+              isMain
                 ? gt`Main chat`
                 : waiting
                   ? gt`Waiting for you`
@@ -665,7 +583,7 @@ function BotThreads(props: SectionProps) {
             timestamp={thread.updatedAt}
             onPress={() =>
               openThread({
-                environmentId: String(props.environmentId),
+                environmentId: String(thread.environmentId),
                 threadId: String(thread.id),
               })
             }
@@ -770,7 +688,9 @@ function BotPlaybooks(
     () => new Set(),
   );
   const runningPlaybooksRef = useRef<Set<string>>(new Set());
-  const routines = (tasks.data?.tasks ?? []).filter((task) => task.managedByBotId === props.bot.id);
+  const routines = (tasks.data?.tasks ?? []).filter(
+    (task) => props.bot.mainThreadId !== null && task.threadId === props.bot.mainThreadId,
+  );
   const run = async (playbook: BotPlaybook) => {
     const id = String(playbook.id);
     if (!canRunPlaybook || runningPlaybooksRef.current.has(id)) return;

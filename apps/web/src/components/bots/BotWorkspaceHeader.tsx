@@ -9,7 +9,6 @@ import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   Archive,
-  ArrowRightLeft,
   BookOpen,
   CircleAlert,
   CircleStop,
@@ -27,6 +26,7 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/component
 import { Skeleton } from "~/components/ui/skeleton";
 
 import { BotBeeAvatar } from "./bee/BotBeeAvatar";
+import type { BotActivity, BotActivityStatus } from "./botActivity";
 import { BOT_RUNTIME_MODE_LABELS } from "./botRuntimeModes";
 import { BotStatusDot, botActivityLabel } from "./BotStatusDot";
 import type { BotShowMeRecordingState } from "./BotWorkspaceRightPanel";
@@ -40,7 +40,7 @@ export const BOT_BEE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string |
   pollinator: msg({ context: "bot bee archetype" })`Pollinator`,
 };
 
-export function botActivityBadgeVariant(activity: BotSummary["activity"]) {
+export function botActivityBadgeVariant(activity: BotActivityStatus) {
   switch (activity) {
     case "working":
       return "info" as const;
@@ -63,7 +63,7 @@ export function compactModelLabel(selection: ModelSelection | null | undefined):
 }
 
 export interface BotWorkspaceHeaderLeadingProps {
-  readonly bot: BotSummary;
+  readonly bot: BotSummary & Pick<BotActivity, "activity">;
   readonly recording: BotShowMeRecordingState;
   readonly onOpenIdentityDrift: () => void;
 }
@@ -138,14 +138,12 @@ export interface BotWorkspaceHeaderActionsProps {
   readonly playbooks: readonly BotPlaybook[];
   readonly playbooksLoading: boolean;
   readonly playbooksPopoverOpen: boolean;
-  readonly canHandoff: boolean;
   readonly onPlaybooksPopoverOpenChange: (open: boolean) => void;
   readonly onRunPlaybook: (playbook: BotPlaybook) => void;
   readonly onOpenPlaybooksTab: () => void;
   readonly onOpenAccessTab: () => void;
   readonly onOpenManage: () => void;
   readonly onStopRecording: () => void;
-  readonly onOpenHandoff: () => void;
   readonly onOpenEditor: () => void;
   readonly onArchiveBot: () => void;
 }
@@ -160,14 +158,12 @@ export function BotWorkspaceHeaderActions({
   playbooks,
   playbooksLoading,
   playbooksPopoverOpen,
-  canHandoff,
   onPlaybooksPopoverOpenChange,
   onRunPlaybook,
   onOpenPlaybooksTab,
   onOpenAccessTab,
   onOpenManage,
   onStopRecording,
-  onOpenHandoff,
   onOpenEditor,
   onArchiveBot,
 }: BotWorkspaceHeaderActionsProps) {
@@ -320,10 +316,6 @@ export function BotWorkspaceHeaderActions({
           }
         />
         <MenuPopup align="end">
-          <MenuItem disabled={!canHandoff} onClick={onOpenHandoff}>
-            <ArrowRightLeft aria-hidden />
-            <T>Hand off to another bot…</T>
-          </MenuItem>
           <MenuItem onClick={onOpenEditor}>
             <Pencil aria-hidden />
             <T>Edit bot…</T>

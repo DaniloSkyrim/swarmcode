@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import type { EnvironmentBot } from "~/state/bots";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { BotBeeAvatar } from "./bee/BotBeeAvatar";
@@ -22,18 +21,19 @@ import {
   botHivePendingCount,
   botHiveStatusBadgeVariant,
   botHiveStatusLine,
+  type HiveBot,
 } from "./botHive.logic";
 
 export interface BotHiveCardProps {
-  readonly bot: EnvironmentBot;
+  readonly bot: HiveBot;
   readonly modelLabel: string | null;
   readonly machineLabel?: string | null | undefined;
   readonly archived?: boolean | undefined;
   readonly busy?: boolean | undefined;
-  readonly onOpenChat: (bot: EnvironmentBot) => void;
-  readonly onArchive?: ((bot: EnvironmentBot) => void) | undefined;
-  readonly onRestore?: ((bot: EnvironmentBot) => void) | undefined;
-  readonly onRequestDelete?: ((bot: EnvironmentBot) => void) | undefined;
+  readonly onOpenChat: (bot: HiveBot) => void;
+  readonly onArchive?: ((bot: HiveBot) => void) | undefined;
+  readonly onRestore?: ((bot: HiveBot) => void) | undefined;
+  readonly onRequestDelete?: ((bot: HiveBot) => void) | undefined;
 }
 
 export function BotHiveCard({
