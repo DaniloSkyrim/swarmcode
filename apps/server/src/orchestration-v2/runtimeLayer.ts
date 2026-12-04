@@ -72,7 +72,6 @@ import * as BotStore from "../bots/BotStore.ts";
 import * as BotMemoryService from "../bots/BotMemoryService.ts";
 import * as BotMemoryUpkeepService from "../bots/BotMemoryUpkeepService.ts";
 import * as BotService from "../bots/BotService.ts";
-import * as BotHandoffService from "../bots/BotHandoffService.ts";
 import * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
 import * as ConnectedAppMcpClient from "../bots/ConnectedAppMcpClient.ts";
 import * as BotEventRouter from "../bots/BotEventRouter.ts";
@@ -206,12 +205,8 @@ const layerBotServiceProvided = BotService.layer.pipe(
   Layer.provideMerge(layerBotStoreProvided),
   Layer.provideMerge(layerBotMemoryProvided),
 );
-const layerBotHandoffServiceProvided = BotHandoffService.layer.pipe(
-  Layer.provideMerge(layerBotStoreProvided),
-);
 export const layerBotsCore = Layer.mergeAll(
   layerBotServiceProvided,
-  layerBotHandoffServiceProvided,
   layerBotMemoryUpkeepProvided,
   BotConnectedAppsService.layer,
   ConnectedAppMcpClient.layer,
@@ -487,7 +482,11 @@ export const layer = Layer.mergeAll(
 );
 
 const layerBotEventRouterStarted = Layer.effectDiscard(
-  BotEventRouter.BotEventRouter.pipe(Effect.flatMap((router) => router.start())),
+  Effect.gen(function* () {
+    yield* (yield* BotEventRouter.BotEventRouter).start();
+    const bots = yield* BotService.BotService;
+    yield* Effect.forkScoped(Effect.andThen(bots.pinMainThreadsOnce, bots.moveToDelegateOnlyOnce));
+  }),
 ).pipe(
   Layer.provideMerge(BotEventRouter.layer),
   Layer.provideMerge(layerBotsCore),

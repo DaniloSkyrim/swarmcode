@@ -15,8 +15,8 @@ import {
 /**
  * Bot reads are environment-scoped like every other server domain. `bots.subscribe`
  * is the live list; detail collections re-read when that live list changes, which
- * covers inbox counts, memory drift, ownership, and lifecycle updates without
- * subscribing every component to every collection.
+ * covers memory drift and lifecycle updates without subscribing every component to
+ * every collection.
  */
 export function createBotEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -45,12 +45,6 @@ export function createBotEnvironmentAtoms<R, E>(
     staleTimeMs: 30_000,
     refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
   });
-  const managedThreads = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-    label: "environment-data:bots:managed-threads",
-    tag: WS_METHODS.botsThreadsList,
-    staleTimeMs: 5_000,
-    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
-  });
   const memory = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:memory",
     tag: WS_METHODS.botsMemoryList,
@@ -60,12 +54,6 @@ export function createBotEnvironmentAtoms<R, E>(
   const playbooks = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:playbooks",
     tag: WS_METHODS.botsPlaybooksList,
-    staleTimeMs: 5_000,
-    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
-  });
-  const handoffs = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-    label: "environment-data:bots:handoffs",
-    tag: WS_METHODS.botsHandoffsList,
     staleTimeMs: 5_000,
     refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
   });
@@ -94,13 +82,6 @@ export function createBotEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
       refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
     }),
-    inbox: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "environment-data:bots:inbox",
-      tag: WS_METHODS.botsInboxList,
-      staleTimeMs: 0,
-      refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
-    }),
-    managedThreads,
     memory,
     memoryFile: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:memory-file",
@@ -109,7 +90,6 @@ export function createBotEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
     }),
     playbooks,
-    handoffs,
     connectedAppsCatalog,
     connectedAppSetupRecipe: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:connected-app-setup-recipe",
@@ -142,45 +122,6 @@ export function createBotEnvironmentAtoms<R, E>(
         mode: "singleFlight",
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.botId]),
       },
-    }),
-    respondToInbox: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:bots:inbox-respond",
-      tag: WS_METHODS.botsInboxRespond,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.id]),
-      },
-    }),
-    dismissInbox: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:bots:inbox-dismiss",
-      tag: WS_METHODS.botsInboxDismiss,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
-      },
-    }),
-    launchThread: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:bots:threads-launch",
-      tag: WS_METHODS.botsThreadsLaunch,
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-      onSuccess: ({ environmentId, input }, registry) =>
-        Effect.sync(() =>
-          registry.refresh(managedThreads({ environmentId, input: { botId: input.botId } })),
-        ),
-    }),
-    moveThread: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:bots:threads-move",
-      tag: WS_METHODS.botsThreadsMove,
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-      onSuccess: ({ environmentId }, registry, result) =>
-        Effect.sync(() => {
-          for (const botId of [result.fromBotId, result.toBotId]) {
-            if (botId !== null)
-              registry.refresh(managedThreads({ environmentId, input: { botId } }));
-          }
-        }),
     }),
     writeMemoryFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:memory-write",
@@ -226,16 +167,6 @@ export function createBotEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSuccess: ({ environmentId }, registry) =>
         Effect.sync(() => registry.refresh(settings({ environmentId, input: {} }))),
-    }),
-    createHandoff: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:bots:handoff-create",
-      tag: WS_METHODS.botsHandoffsCreate,
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-      onSuccess: ({ environmentId, input }, registry) =>
-        Effect.sync(() =>
-          registry.refresh(handoffs({ environmentId, input: { botId: input.fromBotId } })),
-        ),
     }),
     moveThreadToMachine: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:r3:thread-move",

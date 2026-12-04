@@ -709,7 +709,6 @@ function makeLocalCommandHarness(input: {
     readonly id: BotId;
     readonly memoryContext: string;
     readonly connectedAppInstructions: string;
-    readonly mainThread?: boolean;
   };
   /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
@@ -756,7 +755,7 @@ function makeLocalCommandHarness(input: {
           skillNames: [],
           connectedAppIds: ["github"],
           browserProfileId: null,
-          mainThreadId: input.bot.mainThread === true ? threadId : null,
+          mainThreadId: threadId,
           memoryRoot: "/tmp/relay-bot-memory",
           createdAt: "2026-01-01T00:00:00.000Z",
           updatedAt: "2026-01-02T00:00:00.000Z",
@@ -823,9 +822,6 @@ function makeLocalCommandHarness(input: {
       projectId: ProjectId.make("project-native-account-command"),
       runtimeMode: "full-access",
       interactionMode: "default",
-      ...(input.bot === undefined || input.bot.mainThread === true
-        ? {}
-        : { managedByBotId: input.bot.id }),
       branch: input.worktreePath === undefined ? null : "feature/restore",
       worktreePath: input.worktreePath ?? null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
@@ -1635,6 +1631,8 @@ function makeLocalCommandHarness(input: {
           get: ({ id }: { readonly id: BotId }) =>
             Effect.succeed(botRecord?.id === id ? botRecord : null),
           list: () => Effect.succeed(botRecord === undefined ? [] : [botRecord]),
+          threadOwner: (id: ThreadId) =>
+            Effect.succeed(botRecord?.mainThreadId === id ? botRecord : null),
         } as unknown as BotService.BotService["Service"]),
         Layer.succeed(BotMemoryService.BotMemoryService, {
           buildBotPromptContext: () => Effect.succeed(input.bot?.memoryContext ?? ""),
@@ -2894,32 +2892,6 @@ effectIt.effect("adds bot persona memory and connected-app context to the provid
     expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain(`id="${botId}"`);
     expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain("t3_thread_send");
     expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain("bot_handoff");
-  }),
-);
-
-effectIt.effect("adds bot context for a bot main thread without stored thread ownership", () =>
-  Effect.gen(function* () {
-    const botId = BotId.make("bot-main-thread-provider-turn");
-    const harness = makeLocalCommandHarness({
-      text: "Continue the main bot thread",
-      manualContinuation: true,
-      steeringRestart: true,
-      nativeResumeUnsupported: true,
-      sideChat: { contextRun: "delivered" },
-      bot: {
-        id: botId,
-        memoryContext: "## Bot identity\nMain relay identity",
-        connectedAppInstructions: "",
-        mainThread: true,
-      },
-    });
-    yield* harness.start;
-    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]).toEqual(
-      expect.objectContaining({
-        key: `bot_persona_${botId}`,
-        text: expect.stringContaining("Main relay identity"),
-      }),
-    );
   }),
 );
 

@@ -2,27 +2,17 @@ import * as Schema from "effect/Schema";
 
 import { BotBeePersonality } from "./agy.ts";
 import {
-  BotHandoffId,
   BotId,
-  BotInboxItemId,
   BotPlaybookId,
-  EnvironmentId,
   ForwardCompatibleArray,
   IsoDateTime,
-  MessageId,
-  NonNegativeInt,
   ProjectId,
-  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2LinkOrigin } from "./orchestrationV2.ts";
-import {
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
-  RuntimeMode,
-} from "./providerPolicy.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 import { PreviewTabId } from "./preview.ts";
 import { PreviewAutomationWorkflowStep } from "./previewAutomation.ts";
 
@@ -43,15 +33,6 @@ export const BotAvatar = Schema.Struct({
   color: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
 });
 export type BotAvatar = typeof BotAvatar.Type;
-
-export const BotActivityStatus = Schema.Literals([
-  "idle",
-  "working",
-  "needs_approval",
-  "needs_input",
-  "error",
-]);
-export type BotActivityStatus = typeof BotActivityStatus.Type;
 
 export const BotProvenance = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user"), createdAt: IsoDateTime }),
@@ -105,11 +86,6 @@ export const BotRecord = Schema.Struct({
 export type BotRecord = typeof BotRecord.Type;
 
 export const BotLiveState = Schema.Struct({
-  activity: BotActivityStatus,
-  pendingApprovalsCount: NonNegativeInt,
-  pendingQuestionsCount: NonNegativeInt,
-  activeThreadsCount: NonNegativeInt,
-  unreadCount: NonNegativeInt,
   identityDrift: Schema.Boolean,
 });
 export type BotLiveState = typeof BotLiveState.Type;
@@ -122,67 +98,6 @@ export type BotSummary = typeof BotSummary.Type;
 
 export const BotWithLiveState = BotSummary;
 export type BotWithLiveState = BotSummary;
-
-export const BotInboxItemKind = Schema.Literals([
-  "permission_approval",
-  "user_question",
-  "pr_update",
-  "run_completed",
-  "run_failed",
-  "handoff",
-  "mention",
-]);
-export type BotInboxItemKind = typeof BotInboxItemKind.Type;
-
-export const BotInboxItemStatus = Schema.Literals(["pending", "resolved", "dismissed", "expired"]);
-export type BotInboxItemStatus = typeof BotInboxItemStatus.Type;
-
-export const BotInboxItem = Schema.Struct({
-  id: BotInboxItemId,
-  botId: BotId,
-  kind: BotInboxItemKind,
-  status: BotInboxItemStatus,
-  threadId: ThreadId,
-  projectId: Schema.NullOr(ProjectId),
-  runtimeRequestId: Schema.NullOr(Schema.String),
-  runId: Schema.NullOr(Schema.String),
-  turnItemId: Schema.NullOr(Schema.String),
-  handoffId: Schema.NullOr(BotHandoffId),
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(300)),
-  summary: Schema.NullOr(Schema.String),
-  payloadJson: Schema.NullOr(Schema.String),
-  createdAt: IsoDateTime,
-  updatedAt: IsoDateTime,
-  resolvedAt: Schema.NullOr(IsoDateTime),
-});
-export type BotInboxItem = typeof BotInboxItem.Type;
-
-export const BotHandoffStatus = Schema.Literals([
-  "pending",
-  "working",
-  "completed",
-  "failed",
-  "cancelled",
-]);
-export type BotHandoffStatus = typeof BotHandoffStatus.Type;
-
-export const BotHandoff = Schema.Struct({
-  id: BotHandoffId,
-  fromBotId: BotId,
-  toBotId: BotId,
-  sourceThreadId: ThreadId,
-  targetThreadId: Schema.NullOr(ThreadId),
-  targetMessageId: Schema.optional(Schema.NullOr(MessageId)),
-  targetRunId: Schema.optional(Schema.NullOr(RunId)),
-  prompt: TrimmedNonEmptyString,
-  summary: Schema.NullOr(Schema.String),
-  status: BotHandoffStatus,
-  depth: NonNegativeInt,
-  createdAt: IsoDateTime,
-  updatedAt: IsoDateTime,
-  completedAt: Schema.NullOr(IsoDateTime),
-});
-export type BotHandoff = typeof BotHandoff.Type;
 
 export const BotMemoryFileKind = Schema.Literals(["identity", "memory", "topic", "playbook"]);
 export type BotMemoryFileKind = typeof BotMemoryFileKind.Type;
@@ -389,8 +304,6 @@ export const BotFactoryCreateInput = Schema.Struct({
     Schema.Struct({
       // Short enough that the approval card shows all of it.
       message: TrimmedNonEmptyString.check(Schema.isMaxLength(4_000)),
-      title: Schema.optional(TrimmedNonEmptyString),
-      projectId: Schema.optional(ProjectId),
     }),
   ),
   routines: Schema.optional(Schema.Array(BotFactoryRoutine).check(Schema.isMaxLength(4))),
@@ -412,66 +325,6 @@ export const BotPlaybookSaveResult = Schema.Struct({
 });
 export type BotPlaybookSaveResult = typeof BotPlaybookSaveResult.Type;
 
-export const BotInboxListInput = Schema.Struct({
-  botId: BotId,
-  status: Schema.optional(BotInboxItemStatus),
-});
-export type BotInboxListInput = typeof BotInboxListInput.Type;
-
-export const BotInboxListResult = Schema.Struct({
-  items: ForwardCompatibleArray(BotInboxItem),
-});
-export type BotInboxListResult = typeof BotInboxListResult.Type;
-
-export const BotInboxRespondInput = Schema.Struct({
-  id: BotInboxItemId,
-  botId: Schema.optional(BotId),
-  status: Schema.Literals(["resolved", "dismissed"]),
-  decision: Schema.optional(ProviderApprovalDecision),
-  answers: Schema.optional(ProviderUserInputAnswers),
-  feedback: Schema.optional(Schema.String),
-  response: Schema.optional(Schema.String),
-});
-export type BotInboxRespondInput = typeof BotInboxRespondInput.Type;
-
-export const BotInboxRespondResult = Schema.Struct({
-  item: BotInboxItem,
-});
-export type BotInboxRespondResult = typeof BotInboxRespondResult.Type;
-
-export const BotHandoffCreateInput = Schema.Struct({
-  fromBotId: BotId,
-  toBotId: Schema.optional(BotId),
-  toHandle: Schema.optional(TrimmedNonEmptyString),
-  sourceThreadId: ThreadId,
-  targetThreadId: Schema.optional(Schema.NullOr(ThreadId)),
-  prompt: TrimmedNonEmptyString,
-  summary: Schema.optional(Schema.NullOr(Schema.String)),
-}).check(
-  Schema.makeFilter(
-    (input) =>
-      (input.toBotId !== undefined) !== (input.toHandle !== undefined) ||
-      "Exactly one of toBotId or toHandle is required.",
-  ),
-);
-export type BotHandoffCreateInput = typeof BotHandoffCreateInput.Type;
-
-export const BotHandoffMutationResult = Schema.Struct({
-  handoff: BotHandoff,
-});
-export type BotHandoffMutationResult = typeof BotHandoffMutationResult.Type;
-
-export const BotHandoffListInput = Schema.Struct({
-  botId: BotId,
-  activeOnly: Schema.optional(Schema.Boolean),
-});
-export type BotHandoffListInput = typeof BotHandoffListInput.Type;
-
-export const BotHandoffListResult = Schema.Struct({
-  handoffs: ForwardCompatibleArray(BotHandoff),
-});
-export type BotHandoffListResult = typeof BotHandoffListResult.Type;
-
 export const BotEnsureMainThreadInput = Schema.Struct({
   botId: BotId,
 });
@@ -482,54 +335,6 @@ export const BotEnsureMainThreadResult = Schema.Struct({
   threadId: ThreadId,
 });
 export type BotEnsureMainThreadResult = typeof BotEnsureMainThreadResult.Type;
-
-export const BotInboxDismissInput = Schema.Struct({
-  botId: BotId,
-  itemId: BotInboxItemId,
-});
-export type BotInboxDismissInput = typeof BotInboxDismissInput.Type;
-
-export const BotThreadsListInput = Schema.Struct({
-  botId: BotId,
-  includeArchived: Schema.optional(Schema.Boolean),
-});
-export type BotThreadsListInput = typeof BotThreadsListInput.Type;
-
-export const BotThreadsListResult = Schema.Struct({
-  threadIds: Schema.Array(ThreadId),
-});
-export type BotThreadsListResult = typeof BotThreadsListResult.Type;
-
-export const BotThreadsLaunchInput = Schema.Struct({
-  botId: BotId,
-  projectId: ProjectId,
-  title: Schema.optional(TrimmedNonEmptyString),
-  message: Schema.String,
-  modelSelection: Schema.optional(ModelSelection),
-});
-export type BotThreadsLaunchInput = typeof BotThreadsLaunchInput.Type;
-
-export const BotThreadsLaunchResult = Schema.Struct({
-  threadId: ThreadId,
-});
-export type BotThreadsLaunchResult = typeof BotThreadsLaunchResult.Type;
-
-/** Hands a thread to a bot, from its current bot or from none, without touching its run or session. */
-export const BotThreadsMoveInput = Schema.Struct({
-  threadId: ThreadId,
-  toBotId: BotId,
-  /** The bot's server, when it is a linked one rather than the thread's own. */
-  toBotEnvironmentId: Schema.optional(EnvironmentId),
-});
-export type BotThreadsMoveInput = typeof BotThreadsMoveInput.Type;
-
-export const BotThreadsMoveResult = Schema.Struct({
-  threadId: ThreadId,
-  /** Null when no bot managed the thread before. */
-  fromBotId: Schema.NullOr(BotId),
-  toBotId: BotId,
-});
-export type BotThreadsMoveResult = typeof BotThreadsMoveResult.Type;
 
 export const BotPlaybookListInput = Schema.Struct({
   botId: BotId,

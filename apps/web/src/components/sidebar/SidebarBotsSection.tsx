@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { BotWithLiveState } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { BotWithLiveState, ScopedThreadRef } from "@t3tools/contracts";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -33,7 +34,13 @@ import {
   resolveBotInheritedModelSelection,
 } from "../bots/BotModelPicker.logic";
 import { BotStatusDot, botActivityLabel } from "../bots/BotStatusDot";
-import { withEffectiveBotActivity } from "../bots/botActivity";
+import {
+  type BotActivity,
+  type BotOwnedThread,
+  botThreadOwners,
+  threadOwnerKey,
+  withEffectiveBotActivity,
+} from "../bots/botActivity";
 import {
   botHiveArchetypeLabel,
   botHiveStatusBadgeVariant,
@@ -49,20 +56,14 @@ import { SidebarGroup, useSidebar } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SidebarBotEditor } from "./SidebarBotEditor";
 import {
-  botMainChatChildKeys,
-  filterOutBotMainThreads,
-  filterOutBotOwnedSidebarThreads,
   type SidebarBotTree,
   useOpenBotWorkspace,
   useSelectedSidebarBotId,
 } from "./SidebarBotModeTree";
 
-const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
-
 /** Everything the upstream sidebar needs from the bots layer, in one call. */
-export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
+export function useSidebarBots(input: {
   readonly threads: readonly EnvironmentThreadShell[];
-  readonly listedThreads: readonly T[];
   readonly searching: boolean;
 }) {
   const supported = useBotsSupported();
@@ -75,23 +76,35 @@ export function useSidebarBots<T extends EnvironmentThreadShell>(input: {
   const toggleBotMode = useStableCallback(() => setBotModeStored((current) => !current));
   const botMode = supported && botModeStored;
   const treeShown = botMode && !input.searching;
+  const { threads } = input;
+  const owners = treeShown ? botThreadOwners(bots, threads) : null;
+  const mainKeys = new Set(
+    bots.flatMap((bot) =>
+      bot.mainThreadId === null
+        ? []
+        : [threadOwnerKey({ environmentId: bot.environmentId, id: bot.mainThreadId })],
+    ),
+  );
   return {
     supported,
     botMode,
     treeShown,
     toggleBotMode,
-    // Unread finished runs are not work; a turn running in a bot thread is, before the server says so.
-    bots: withEffectiveBotActivity(bots, input.threads),
-    /** The threads the list partitions: bot mode groups bot threads itself, the regular list leaves them out. */
-    userThreads: treeShown
-      ? filterOutBotMainThreads(input.listedThreads, bots)
-      : filterOutBotOwnedSidebarThreads(input.listedThreads, bots),
-    /** Threads the list would hide under a bot's main chat, which only bot mode lists. */
-    listedChildKeys: treeShown ? botMainChatChildKeys(input.threads, bots) : NO_THREAD_KEYS,
+    threads,
+    bots: withEffectiveBotActivity(bots, threads),
+    /** Bot mode draws each bot's main chat under its bot, so the list leaves it out. */
+    listThreads: <T extends BotOwnedThread>(listed: readonly T[]): readonly T[] =>
+      treeShown ? listed.filter((thread) => !mainKeys.has(threadOwnerKey(thread))) : listed,
+    /** Bot mode gives a bot's delegated work its own row; the list folds it into its parent. */
+    ownRowKey: (ref: ScopedThreadRef): string | null => {
+      const key = scopedThreadKey(ref);
+      return owners?.has(key) === true ? key : null;
+    },
   };
 }
 
 export type SidebarBotsState = ReturnType<typeof useSidebarBots>;
+type SidebarBot = EnvironmentBot & BotActivity;
 
 export function visibleSidebarBots<B extends Pick<BotWithLiveState, "archivedAt">>(
   bots: readonly B[],
@@ -100,19 +113,19 @@ export function visibleSidebarBots<B extends Pick<BotWithLiveState, "archivedAt"
 }
 
 export function pendingBotRequestCount(
-  bot: Pick<BotWithLiveState, "pendingApprovalsCount" | "pendingQuestionsCount">,
+  bot: Pick<BotActivity, "pendingApprovalsCount" | "pendingQuestionsCount">,
 ): number {
   return bot.pendingApprovalsCount + bot.pendingQuestionsCount;
 }
 
 /** The second line of a bot row: its status while it is busy, otherwise its role. */
 export function sidebarBotDetailKind(
-  bot: Pick<BotWithLiveState, "activity" | "title" | "handle">,
-): BotWithLiveState["activity"] | "title" | "handle" {
+  bot: Pick<BotActivity, "activity"> & Pick<BotWithLiveState, "title" | "handle">,
+): BotActivity["activity"] | "title" | "handle" {
   return bot.activity === "idle" ? (bot.title === undefined ? "handle" : "title") : bot.activity;
 }
 
-function BotAvatarWithStatus({ bot, size }: { bot: BotWithLiveState; size: "sm" | "md" }) {
+function BotAvatarWithStatus({ bot, size }: { bot: SidebarBot; size: "sm" | "md" }) {
   return (
     <span className="relative inline-flex shrink-0">
       <BotAvatarBadge avatar={bot.avatar} bot={bot} activity={bot.activity} size={size} />
@@ -215,7 +228,7 @@ function SidebarBotRow({
   selected,
   onSelect,
 }: {
-  readonly bot: EnvironmentBot;
+  readonly bot: SidebarBot;
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
@@ -286,7 +299,7 @@ function SidebarBotAvatarButton({
   selected,
   onSelect,
 }: {
-  readonly bot: EnvironmentBot;
+  readonly bot: SidebarBot;
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
@@ -369,7 +382,7 @@ function SidebarBotsSectionBody({
   tree,
   onToggleBotMode,
 }: {
-  readonly bots: readonly EnvironmentBot[];
+  readonly bots: readonly SidebarBot[];
   readonly botMode: boolean;
   readonly tree: SidebarBotTree | null;
   readonly onToggleBotMode: () => void;

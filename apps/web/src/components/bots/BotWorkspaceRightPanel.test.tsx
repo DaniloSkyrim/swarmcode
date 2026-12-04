@@ -1,15 +1,11 @@
 import {
-  BotHandoffId,
   BotId,
-  BotInboxItemId,
   BotPlaybookId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
-  type BotHandoff,
-  type BotInboxItem,
   type BotMemoryFile,
   type BotPlaybook,
   type BotSummary,
@@ -56,7 +52,7 @@ const projectId = ProjectId.make("project:a");
 const threadId = ThreadId.make("thread:a");
 const sha = "a".repeat(64);
 
-const bot: BotSummary = {
+const bot: BotSummary & { readonly activity: "idle" } = {
   id: BotId.make("bot:a"),
   name: "Ada",
   handle: "ada",
@@ -76,10 +72,6 @@ const bot: BotSummary = {
   updatedAt: at,
   archivedAt: null,
   activity: "idle",
-  pendingApprovalsCount: 0,
-  pendingQuestionsCount: 0,
-  activeThreadsCount: 1,
-  unreadCount: 0,
   identityDrift: true,
 };
 
@@ -89,40 +81,6 @@ const managedThread: BotManagedThread = {
   projectTitle: "t3code",
   status: null,
   updatedAt: at,
-};
-
-const handoff: BotHandoff = {
-  id: BotHandoffId.make("handoff:a"),
-  fromBotId: bot.id,
-  toBotId: BotId.make("bot:b"),
-  sourceThreadId: threadId,
-  targetThreadId: threadId,
-  prompt: "Continue the fix",
-  summary: null,
-  status: "pending",
-  depth: 1,
-  createdAt: at,
-  updatedAt: at,
-  completedAt: null,
-};
-
-const activityItem: BotInboxItem = {
-  id: BotInboxItemId.make("inbox:run-complete"),
-  botId: bot.id,
-  kind: "run_completed",
-  status: "pending",
-  threadId,
-  projectId,
-  runtimeRequestId: null,
-  runId: null,
-  turnItemId: null,
-  handoffId: null,
-  title: "Run completed",
-  summary: "The repository audit finished cleanly.",
-  payloadJson: null,
-  createdAt: at,
-  updatedAt: at,
-  resolvedAt: null,
 };
 
 const memoryFile: BotMemoryFile = {
@@ -218,14 +176,9 @@ function panelMarkup(
       connectedApps={[
         connectedApp({ id: "github", name: "GitHub", description: "Read repositories." }),
       ]}
-      activityItems={[activityItem]}
-      activityThreadContextByThreadId={() => ({ title: "Fix flaky tests" })}
-      handoffs={[handoff]}
       managedThreads={[managedThread]}
       memoryFiles={[memoryFile]}
       onConfigureApp={vi.fn()}
-      onDismissActivityItem={vi.fn()}
-      onLaunchThread={vi.fn()}
       onOpenThread={vi.fn()}
       playbooks={[playbook]}
       projects={[{ id: projectId, title: "t3code" }]}
@@ -321,17 +274,6 @@ describe("BotWorkspaceRightPanel", () => {
     // Only the selected tab is a tab stop.
     expect(html.match(/role="tab"[^>]*tabindex="0"/g)).toHaveLength(1);
     expect(html).toContain("Fix flaky tests");
-    expect(html).toContain("Continue the fix");
-    expect(html).toContain("Start thread");
-  });
-
-  it("renders informational inbox updates in the Threads tab", () => {
-    const html = panelMarkup();
-    expect(html).toContain("Updates");
-    expect(html).toContain("Run completed");
-    expect(html).toContain("The repository audit finished cleanly.");
-    expect(html).toContain("Open thread");
-    expect(html).toContain("Dismiss");
   });
 
   it("renders identity drift and memory editing state", () => {
@@ -399,10 +341,9 @@ describe("BotWorkspaceRightPanel", () => {
     expect(html).toContain("Runs in: Full access");
     expect(html).toContain("Run now");
     expect(html).toContain("New schedule");
-    // The selects show labels, not the raw project id or trigger value.
-    expect(html).toContain(">t3code<");
+    // The trigger select shows its label, and a routine has no project of its own to pick.
     expect(html).toContain(">Interval<");
-    expect(html).not.toContain(">project:a<");
+    expect(html).not.toContain("Schedule project");
   });
 
   it("keeps the runtime mode control out of Apps", () => {

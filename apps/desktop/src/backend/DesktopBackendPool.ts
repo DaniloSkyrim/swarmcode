@@ -27,6 +27,7 @@ import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
+import { whenHomeLocked } from "../r3/homeOwned.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -283,8 +284,8 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
+      onStateDirOwned: () => {
+        const homeOwned = DesktopHomeOwner.readLiveHomeOwner().pipe(
           Effect.flatMap((owner) =>
             electronDialog.showErrorBox(
               m(msg("This T3 home is unavailable")),
@@ -293,7 +294,15 @@ export const layer = Layer.effect(
           ),
           Effect.provideContext(homeOwnerContext),
           Effect.andThen(electronApp.quit),
-        ),
+        );
+        // R3 relaunches into its startup check, which waits for T3 Code to quit.
+        return environment.appFlavor === "r3"
+          ? whenHomeLocked(
+              electronApp.relaunch({}).pipe(Effect.andThen(electronApp.quit)),
+              homeOwned,
+            ).pipe(Effect.provideContext(homeOwnerContext))
+          : homeOwned;
+      },
     });
 
     const instancesRef = yield* SynchronizedRef.make<

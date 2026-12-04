@@ -67,11 +67,11 @@ export function seamBudget(numstat: string, upstreamFiles: ReadonlySet<string>) 
   return { files, added, removed };
 }
 
-/** The one sanctioned R3 hook in upstream persistence: drop early R3 builds' ledger rows. */
+/** The one sanctioned R3 hook in upstream persistence: refuse newer data, drop early R3 ledger rows. */
 const PERSISTENCE_HOOK: Readonly<Record<string, ReadonlyArray<string>>> = {
   "apps/server/src/persistence/Migrations.ts": [
-    'import { pruneLegacyR3MigrationRows } from "../r3/LegacyMigrationLedger.ts";',
-    "yield* pruneLegacyR3MigrationRows(migrationManifest);",
+    'import { guardR3MigrationLedger } from "../r3/LegacyMigrationLedger.ts";',
+    "yield* guardR3MigrationLedger(migrationManifest);",
   ],
 };
 

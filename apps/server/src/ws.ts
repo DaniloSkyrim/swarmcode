@@ -147,11 +147,10 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as AgySwarm from "./agy/swarm/AgySwarm.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotMemoryService from "./bots/BotMemoryService.ts";
-import * as BotHandoffService from "./bots/BotHandoffService.ts";
 import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
-import * as BotEventRouter from "./bots/BotEventRouter.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import { makeBotsRpcHandlers } from "./ws/botsRpcHandlers.ts";
+import { makeR3MoveInRpcHandlers } from "./r3/autoMoveIn/rpcHandlers.ts";
 import * as ThreadMove from "./r3/ThreadMove.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -1656,9 +1655,7 @@ export const layerWsRpc = (
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const bots = yield* BotService.BotService;
       const botMemory = yield* BotMemoryService.BotMemoryService;
-      const botHandoffs = yield* BotHandoffService.BotHandoffService;
       const botConnectedApps = yield* BotConnectedAppsService.BotConnectedAppsService;
-      const botEventRouter = yield* BotEventRouter.BotEventRouter;
       const botStore = yield* BotStore.BotStore;
       const threadMove = yield* ThreadMove.ThreadMove;
       const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -2129,9 +2126,7 @@ export const layerWsRpc = (
       const botsRpcHandlers = makeBotsRpcHandlers({
         bots,
         botMemory,
-        botHandoffs,
         botConnectedApps,
-        botEventRouter,
         botStore,
         projections,
         threadLaunch,
@@ -2149,6 +2144,7 @@ export const layerWsRpc = (
 
       const handlers = ServerWsRpcGroup.of({
         ...botsRpcHandlers,
+        ...(yield* makeR3MoveInRpcHandlers),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -2385,9 +2381,6 @@ export const layerWsRpc = (
                         modelSelection: input.modelSelection,
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
-                        ...(input.managedByBotId === undefined
-                          ? {}
-                          : { managedByBotId: input.managedByBotId }),
                         workspaceStrategy,
                         ...(input.initialMessage === undefined
                           ? {}

@@ -13,7 +13,6 @@ import {
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import {
-  BotId,
   GitRefName,
   CheckpointId,
   CheckpointRef,
@@ -153,16 +152,6 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
   title: Schema.String,
 });
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
-
-/**
- * R3: a bot on a linked environment that manages this thread. It only names the owner; a bot
- * here stays in `managedByBotId`, so nothing here mistakes a remote bot for a local one.
- */
-export const OrchestrationV2LinkedBot = Schema.Struct({
-  botId: BotId,
-  environmentId: EnvironmentId,
-});
-export type OrchestrationV2LinkedBot = typeof OrchestrationV2LinkedBot.Type;
 
 /**
  * The thread in a linked environment whose agent sent this message here, and its title
@@ -597,8 +586,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
-  managedByBotId: Schema.optional(BotId),
-  managedByLinkedBot: Schema.optional(OrchestrationV2LinkedBot),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
@@ -2562,8 +2549,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
-  managedByBotId: Schema.optional(BotId),
-  managedByLinkedBot: Schema.optional(OrchestrationV2LinkedBot),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3488,10 +3473,6 @@ export const OrchestrationV2Command = Schema.Union([
     swarmLineage: Schema.optional(
       Schema.Struct({ parentThreadId: ThreadId, rootThreadId: ThreadId }),
     ),
-    /** The bot that manages this thread. Optional for older clients and ordinary threads. */
-    managedByBotId: Schema.optional(BotId),
-    /** Only the server sets this, with `linkOrigin`, for a linked environment's bot. */
-    managedByLinkedBot: Schema.optional(OrchestrationV2LinkedBot),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3966,11 +3947,11 @@ export const OrchestrationV2Command = Schema.Union([
     parentNodeId: NodeId,
     task: TrimmedNonEmptyString,
     title: Schema.optional(TrimmedNonEmptyString),
+    /** Runs the child in another project on this server; defaults to the parent's. */
+    projectId: Schema.optional(ProjectId),
     modelSelection: ModelSelection,
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
-    /** Inherits the parent thread's bot manager when omitted. */
-    managedByBotId: Schema.optional(BotId),
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
@@ -4049,15 +4030,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     guestMessageId: GuestMessageId,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
-  }),
-  /** R3: sets the bot that manages a thread. It never touches the thread's run or session. */
-  Schema.Struct({
-    type: Schema.Literal("thread.bot-manager.set"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    managedByBotId: BotId,
-    /** Set when the bot lives on a linked environment rather than here. */
-    botEnvironmentId: Schema.optional(EnvironmentId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.workspace.move"),
@@ -4412,7 +4384,6 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
-  managedByBotId: Schema.optional(BotId),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   initialMessage: Schema.optional(
     Schema.Struct({

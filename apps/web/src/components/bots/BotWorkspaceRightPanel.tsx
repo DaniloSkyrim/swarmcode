@@ -1,8 +1,6 @@
 import type {
   BotConnectedAppCatalogEntryContract,
   BotConnectedAppConfigureInput,
-  BotHandoff,
-  BotInboxItem,
   BotMemoryFile,
   BotPlaybook,
   BotSummary,
@@ -38,8 +36,9 @@ import { BotMemoryTab } from "./BotMemoryTab";
 import { BotPlaybooksTab } from "./BotPlaybooksTab";
 import { BotSchedulesTab } from "./BotSchedulesTab";
 import { BotStatusDot, botActivityLabel } from "./BotStatusDot";
-import { BotThreadsTab, type BotActivityThreadContext } from "./BotThreadsTab";
+import { BotThreadsTab } from "./BotThreadsTab";
 import { BOT_BEE_ARCHETYPE_LABELS, botActivityBadgeVariant } from "./BotWorkspaceHeader";
+import type { BotActivity } from "./botActivity";
 import { rovingIndexForKey } from "./rovingIndex";
 
 export type BotWorkspaceTabId =
@@ -104,7 +103,6 @@ export interface BotPlaybookDraftInput {
 export interface BotScheduleCreateInput {
   readonly title: string;
   readonly prompt: string;
-  readonly projectId: ProjectId;
   readonly schedule: ScheduledTaskUpsertSchedule;
   readonly playbook?: {
     readonly id: BotPlaybook["id"];
@@ -116,21 +114,12 @@ export interface BotScheduleCreateInput {
 export type BotConnectedAppItem = BotConnectedAppCatalogEntryContract;
 
 export interface BotWorkspaceRightPanelProps {
-  readonly bot: BotSummary;
+  readonly bot: BotSummary & Pick<BotActivity, "activity">;
   /** The server that runs the bot. */
   readonly environmentId: EnvironmentId;
   /** Every project, for assigning them to the bot. */
   readonly projects: readonly BotWorkspaceProject[];
-  /** The projects the bot may start threads in; all of `projects` when omitted. */
-  readonly launchProjects?: readonly BotWorkspaceProject[] | undefined;
   readonly managedThreads: readonly BotManagedThread[];
-  readonly handoffs: readonly BotHandoff[];
-  readonly activityItems?: readonly BotInboxItem[] | undefined;
-  readonly activityThreadContextByThreadId?:
-    | ((threadId: ThreadId) => BotActivityThreadContext | undefined)
-    | undefined;
-  readonly activityRespondingItemIds?: ReadonlySet<string> | undefined;
-  readonly onDismissActivityItem?: ((item: BotInboxItem) => void) | undefined;
   readonly memoryFiles: readonly BotMemoryFile[];
   readonly playbooks: readonly BotPlaybook[];
   readonly schedules: readonly ScheduledTask[];
@@ -147,7 +136,6 @@ export interface BotWorkspaceRightPanelProps {
   readonly defaultActiveTab?: BotWorkspaceTabId | undefined;
   readonly onActiveTabChange?: ((tab: BotWorkspaceTabId) => void) | undefined;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
-  readonly onLaunchThread: (projectId: ProjectId, message: string) => BotWorkspaceActionResult;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
   readonly onSaveMemoryFile?: (input: BotMemoryFileSaveInput) => BotWorkspaceActionResult;
   /** Makes the IDENTITY.md on disk the bot's role. */
@@ -226,7 +214,6 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
   );
   const [schedulePrefill, setSchedulePrefill] = useState<BotPlaybook | null>(null);
   const activeTab = props.activeTab ?? uncontrolledTab;
-  const activityItems = props.activityItems ?? [];
   const loading = props.loading ?? {};
 
   const selectTab = (tab: BotWorkspaceTabId) => {
@@ -316,8 +303,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const selected = tab.id === activeTab;
-            // Only updates or issues that want a look get a badge; the other tabs speak for themselves.
-            const count = tab.id === "threads" ? activityItems.length : 0;
+            // Only issues that want a look get a badge; the other tabs speak for themselves.
             const showDriftWarning = tab.id === "memory" && props.bot.identityDrift;
             const showEcosystemWarning = tab.id === "ecosystem" && grantedNeedsSetupCount > 0;
             return (
@@ -340,11 +326,6 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               >
                 <Icon aria-hidden className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 leading-snug">{messages(tab.label)}</span>
-                {count > 0 ? (
-                  <Badge size="sm" variant="info">
-                    {count}
-                  </Badge>
-                ) : null}
                 {showDriftWarning ? (
                   <CircleAlert
                     aria-label={gt`IDENTITY.md drifted`}
@@ -385,18 +366,8 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               ) : null}
               {activeTab === "threads" ? (
                 <BotThreadsTab
-                  activityItems={activityItems}
-                  botId={props.bot.id}
-                  environmentId={props.environmentId}
-                  activityRespondingItemIds={props.activityRespondingItemIds}
-                  activityThreadContextByThreadId={props.activityThreadContextByThreadId}
-                  handoffs={props.handoffs}
-                  loading={loading.threads}
                   managedThreads={props.managedThreads}
-                  onDismissActivityItem={props.onDismissActivityItem}
-                  onLaunchThread={props.onLaunchThread}
                   onOpenThread={props.onOpenThread}
-                  projects={props.launchProjects ?? props.projects}
                 />
               ) : null}
               {activeTab === "memory" ? (
@@ -444,7 +415,6 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                   onRunSchedule={props.onRunSchedule}
                   onToggleSchedule={props.onToggleSchedule}
                   prefillPlaybook={schedulePrefill}
-                  projects={props.launchProjects ?? props.projects}
                   schedules={props.schedules}
                 />
               ) : null}

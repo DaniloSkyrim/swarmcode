@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isR3UpdatePlatform } from "@t3tools/shared/r3ReleaseFeed";
+import { R3_HOME_NAME } from "@t3tools/shared/r3StateHome";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,7 +22,6 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { deriveAuthClientMetadata } from "../auth/utils.ts";
-import { BotDatabase } from "../bots/BotDatabase.ts";
 import * as ServerConfig from "../config.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { isProcessAlive } from "../serverRuntimeState.ts";
@@ -35,14 +35,15 @@ const isR3Desktop = (flavor: string | undefined) => flavor === "r3";
 const getContext = Effect.gen(function* () {
   const state = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
-  const root = path.join(yield* HostProcess.HomeDirectory, ".r3-code");
+  const home = yield* HostProcess.HomeDirectory;
+  const root = path.join(home, R3_HOME_NAME);
   const env = yield* HostProcess.Environment;
   const request = yield* HttpServerRequest.HttpServerRequest;
   const ip = deriveAuthClientMetadata({ request }).ipAddress;
   const enabled =
     isR3UpdatePlatform(yield* HostProcess.Platform) &&
     isR3Desktop(env.T3CODE_APP_FLAVOR) &&
-    state.stateDir === path.join(root, "userdata") &&
+    state.stateDir === path.join(home, ".t3", "userdata") &&
     (ip === "127.0.0.1" || ip === "::1");
   return {
     enabled,
@@ -85,15 +86,6 @@ const getDrainToken = Effect.gen(function* () {
 });
 
 const hasIdleThreads = Effect.gen(function* () {
-  const bots = yield* BotDatabase;
-  const [{ busy } = { busy: 1 }] = yield* bots<{ busy: number }>`
-    SELECT EXISTS(
-      SELECT 1 FROM bot_handoffs WHERE status IN ('pending', 'working')
-      UNION ALL SELECT 1 FROM bot_inbox_items
-      WHERE status = 'pending' AND kind IN ('permission_approval', 'user_question')
-    ) AS busy
-  `;
-  if (busy) return false;
   const orchestrator = yield* OrchestratorV2;
   const { threads, archivedThreads } = yield* orchestrator.getShellSnapshot();
   return !threads.some(isLiveSubagentShell) && !archivedThreads.some(isLiveSubagentShell);

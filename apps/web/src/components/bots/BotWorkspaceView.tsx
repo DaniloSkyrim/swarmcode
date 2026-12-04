@@ -10,8 +10,6 @@ import {
   resolveBrowserProfiles,
   type BotConnectedAppCatalogEntryContract,
   type BotCreateInput,
-  type BotHandoff,
-  type BotInboxItem,
   type BotMemoryFile,
   type BotPlaybook,
   type BotRecord,
@@ -62,9 +60,6 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import {
   botConnectedAppsCatalogAtom,
-  botHandoffsAtom,
-  botInboxAtom,
-  botManagedThreadsAtom,
   botMemoryAtom,
   botPlaybooksAtom,
   botsDefaultModelSelectionAtom,
@@ -76,13 +71,9 @@ import {
   botsListAtom,
   botsListStatusAtom,
   useBotsSupported,
-  useCreateBotHandoff,
   useCreateBrowserProfileForBot,
   useDeleteBotScheduledTask,
-  useDismissBotInbox,
   useEnsureBotMainThread,
-  useLaunchBotThread,
-  useRespondToBotInbox,
   useRunBotScheduledTaskNow,
   useSaveBotPlaybook,
   useStartBotWorkflow,
@@ -94,16 +85,10 @@ import {
 } from "~/state/bots";
 import { useEnvironmentQuery } from "~/state/query";
 
-import { withEffectiveBotActivity } from "./botActivity";
+import { type BotActivity, withEffectiveBotActivity } from "./botActivity";
 import { BotEmptyChatHero } from "./BotEmptyChatHero";
 import { BotPreferredModelPicker } from "./BotModelPicker";
 import { BotEditorDialog } from "./BotEditorDialog";
-import {
-  BotHandoffDialog,
-  botHandoffTargetBots,
-  type BotHandoffSubmitInput,
-} from "./BotHandoffDialog";
-import { BotInboxStrip } from "./BotInboxStrip";
 import { botProjectChoices } from "./botProjectChoices";
 import { BotWorkspaceHeaderActions, BotWorkspaceHeaderLeading } from "./BotWorkspaceHeader";
 import {
@@ -116,15 +101,12 @@ import {
   type BotWorkspaceTabId,
 } from "./BotWorkspaceRightPanel";
 import {
+  botDelegatedThreads,
   botSchedulesForBot,
   botScheduleUpsertInput,
   botWorkflowRecordingStarted,
   botWorkflowRecordingStopped,
   isBotMainThreadEmpty,
-  listedBotActivityItems,
-  linkedBotThreads,
-  listedBotManagedThreadIds,
-  respondToBotInboxItem,
   runBotPlaybookNow,
   sendBotPromptNow,
   unwrapBotCommandResult,
@@ -218,16 +200,10 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       </BotWorkspaceMessage>
     );
   }
-  return <BotWorkspace bot={bot} bots={bots} />;
+  return <BotWorkspace bot={bot} />;
 }
 
-function BotWorkspace({
-  bot,
-  bots,
-}: {
-  readonly bot: EnvironmentBot;
-  readonly bots: readonly EnvironmentBot[];
-}) {
+function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   const gt = useGT();
   const navigate = useNavigate();
   const { environmentId } = bot;
@@ -241,10 +217,6 @@ function BotWorkspace({
   );
   const ensureMainThread = useEnsureBotMainThread(environmentId);
   const updateBot = useUpdateBot(environmentId);
-  const respondToInbox = useRespondToBotInbox(environmentId);
-  const dismissInbox = useDismissBotInbox(environmentId);
-  const launchThread = useLaunchBotThread(environmentId);
-  const createHandoff = useCreateBotHandoff(environmentId);
   const writeMemoryFile = useWriteBotMemoryFile(environmentId);
   const savePlaybook = useSaveBotPlaybook(environmentId);
   const startWorkflow = useStartBotWorkflow(environmentId);
@@ -259,8 +231,6 @@ function BotWorkspace({
     reportFailure: false,
   });
   const [editorOpen, setEditorOpen] = useState(false);
-  const [handoffOpen, setHandoffOpen] = useState(false);
-  const [handoffDialogVersion, setHandoffDialogVersion] = useState(0);
   const [manageOpen, setManageOpen] = useState(false);
   const [manageTab, setManageTab] = useState<BotWorkspaceTabId>("threads");
   const [playbooksPopoverOpen, setPlaybooksPopoverOpen] = useState(false);
@@ -268,15 +238,13 @@ function BotWorkspace({
   // A closed tab's lists skip live refreshes, so a copy cached seconds ago would still count as
   // fresh. Showing the tab again re-reads the lists the previous tab didn't already keep live.
   const manageTabLists = (tab: BotWorkspaceTabId): ReadonlyArray<BotManageList> =>
-    tab === "threads"
-      ? ["handoffs", "managedThreads"]
-      : tab === "memory"
-        ? ["memory"]
-        : tab === "playbooks"
-          ? ["memory", "playbooks"]
-          : tab === "browser"
-            ? ["playbooks"]
-            : [];
+    tab === "memory"
+      ? ["memory"]
+      : tab === "playbooks"
+        ? ["memory", "playbooks"]
+        : tab === "browser"
+          ? ["playbooks"]
+          : [];
   const changeManageOpen = (open: boolean) => {
     if (open && !manageOpen) refreshBotManageLists(registry, bot.id, manageTabLists(manageTab));
     setManageOpen(open);
@@ -307,7 +275,6 @@ function BotWorkspace({
     setPlaybooksPopoverOpen(open);
   };
   const [recording, setRecording] = useState<BotShowMeRecordingState>({ status: "idle" });
-  const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(new Set());
   const [ensuredMainThreadId, setEnsuredMainThreadId] = useState<ThreadId | null>(null);
   const [mainThreadError, setMainThreadError] = useState<string | null>(null);
   const ensuringRef = useRef(false);
@@ -328,8 +295,6 @@ function BotWorkspace({
   );
   const previewState = useThreadPreviewState(mainThreadRef);
 
-  const inboxQuery = useEnvironmentQuery(botInboxAtom(bot.id));
-  const threadsTabActive = manageOpen && manageTab === "threads";
   // Playbooks tab reads memoryFiles for fileSha256ByPath; Browser tab reads playbooks for playbookSlugs.
   const memoryNeeded = manageOpen && (manageTab === "memory" || manageTab === "playbooks");
   const playbooksNeeded =
@@ -343,49 +308,18 @@ function BotWorkspace({
     (mainThreadEmpty && bot.connectedAppIds.length > 0);
   const memoryQuery = useEnvironmentQuery(memoryNeeded ? botMemoryAtom(bot.id) : null);
   const playbooksQuery = useEnvironmentQuery(playbooksNeeded ? botPlaybooksAtom(bot.id) : null);
-  const handoffsQuery = useEnvironmentQuery(threadsTabActive ? botHandoffsAtom(bot.id) : null);
-  const managedThreadsQuery = useEnvironmentQuery(
-    threadsTabActive ? botManagedThreadsAtom(bot.id) : null,
-  );
   const connectedAppsQuery = useEnvironmentQuery(
     connectedAppsNeeded ? botConnectedAppsCatalogAtom(environmentId) : null,
   );
   const scheduledTasksQuery = useEnvironmentQuery(
     schedulesNeeded ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
-  const manageQueries = [
-    inboxQuery,
-    memoryQuery,
-    playbooksQuery,
-    handoffsQuery,
-    managedThreadsQuery,
-    connectedAppsQuery,
-    scheduledTasksQuery,
-  ];
+  const manageQueries = [memoryQuery, playbooksQuery, connectedAppsQuery, scheduledTasksQuery];
   const manageLoadFailed = manageQueries.some((query) => query.error !== null);
-  const inboxItems = queryData(inboxQuery, { items: [] as readonly BotInboxItem[] }).items;
-  const pendingInboxItems = inboxItems.filter((item) => item.status === "pending");
-  const actionableInboxItems = pendingInboxItems.filter(
-    (item) => item.kind === "permission_approval" || item.kind === "user_question",
-  );
-  // The main thread's composer, on this page, already holds its own approvals and questions.
-  const stripInboxItems = actionableInboxItems.filter((item) => item.threadId !== mainThreadId);
-  const activityInboxItems = listedBotActivityItems(
-    pendingInboxItems.filter(
-      (item) => item.kind !== "permission_approval" && item.kind !== "user_question",
-    ),
-    threadShells,
-  ).toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   const memoryFiles = queryData(memoryQuery, { files: [] as readonly BotMemoryFile[] }).files;
   const playbooks = queryData(playbooksQuery, {
     playbooks: [] as readonly BotPlaybook[],
   }).playbooks;
-  const handoffs = queryData(handoffsQuery, { handoffs: [] as readonly BotHandoff[] }).handoffs;
-  const managedThreadIds = listedBotManagedThreadIds(
-    queryData(managedThreadsQuery, { threadIds: [] as readonly ThreadId[] }).threadIds,
-    mainThreadId,
-    threadShells,
-  );
   const connectedApps = queryData(connectedAppsQuery, {
     apps: [] as readonly BotConnectedAppCatalogEntryContract[],
   }).apps;
@@ -414,42 +348,24 @@ function BotWorkspace({
   const projectTitle = (projectId: ProjectId | null | undefined) =>
     projects.find((project) => project.id === projectId)?.title;
   const workspaceProjects = botProjectChoices(projects, environmentId);
-  // A bot with assigned projects launches work only there; without any it can use them all.
-  const launchProjects =
-    bot.assignedProjectIds.length === 0
-      ? workspaceProjects
-      : workspaceProjects.filter((project) => bot.assignedProjectIds.includes(project.id));
-  const managedThreads: BotManagedThread[] = [
-    ...managedThreadIds.map((threadId) => {
-      const shell = threadShells.find(
-        (thread) => thread.id === threadId && thread.environmentId === environmentId,
-      );
-      return {
-        threadId,
-        title: shell?.title ?? gt`Untitled thread`,
-        projectTitle: projectTitle(shell?.projectId),
-        status: shell === undefined ? null : resolveThreadStatusPill({ thread: shell }),
-        updatedAt: shell?.updatedAt ?? bot.updatedAt,
-      };
-    }),
-    // Its server lists only its own threads; the client sees the bot's threads elsewhere.
-    ...linkedBotThreads(bot, threadShells).map((shell) => ({
+  const managedThreads: BotManagedThread[] = botDelegatedThreads(bot, threadShells).map(
+    (shell) => ({
       threadId: shell.id,
       title: shell.title,
+      projectTitle: projectTitle(shell.projectId),
       status: resolveThreadStatusPill({ thread: shell }),
       updatedAt: shell.updatedAt,
-      linked: {
-        environmentId: shell.environmentId,
-        machine: readEnvironment(shell.environmentId)?.label ?? null,
-      },
-    })),
-  ];
-  // A handoff is delivered by the bot's own server, which only knows its own bots.
-  const handoffTargets = botHandoffTargetBots(
-    bots.filter((candidate) => candidate.environmentId === environmentId),
-    bot.id,
+      ...(shell.environmentId === environmentId
+        ? {}
+        : {
+            linked: {
+              environmentId: shell.environmentId,
+              machine: readEnvironment(shell.environmentId)?.label ?? null,
+            },
+          }),
+    }),
   );
-  const botSchedules = botSchedulesForBot(scheduledTasks, bot.id);
+  const botSchedules = botSchedulesForBot(scheduledTasks, mainThreadId);
   const modelSelectionForNewWork = () =>
     bot.preferredModelSelection ?? botsDefaultModelSelection ?? mainThreadShell?.modelSelection;
   // Until settings arrive, a missing bots default could just be one that hasn't loaded yet.
@@ -475,38 +391,6 @@ function BotWorkspace({
       params: { environmentId: threadEnvironmentId, threadId },
     });
   };
-  const inboxThreadContext = (threadId: ThreadId) => {
-    const shell = threadShells.find((thread) => thread.id === threadId);
-    if (!shell) return undefined;
-    return { title: shell.title, projectTitle: projectTitle(shell.projectId) };
-  };
-  const openHandoff = () => {
-    setHandoffDialogVersion((version) => version + 1);
-    setHandoffOpen(true);
-  };
-  const submitHandoff = (input: BotHandoffSubmitInput): Promise<void> => {
-    const target = handoffTargets.find((candidate) => candidate.id === input.toBotId);
-    if (mainThreadId === null) {
-      return Promise.reject(new Error(gt`The bot's main thread is not ready.`));
-    }
-    if (!target) {
-      return Promise.reject(new Error(gt`Choose an active bot to hand off to.`));
-    }
-    return commandPromise(
-      createHandoff({
-        fromBotId: bot.id,
-        toBotId: input.toBotId,
-        sourceThreadId: mainThreadId,
-        prompt: input.prompt,
-      }),
-    ).then(() => {
-      toastManager.add({
-        type: "success",
-        title: gt`Handoff sent`,
-        description: gt`@${{ handle: target.handle }} will report back to this bot's inbox.`,
-      });
-    });
-  };
   const archiveBot = () => {
     const confirmation = requestConfirmDialog(
       gt`Archive @${{ handle: bot.handle }}?\nThis bot will stop receiving new work. Its threads and memory stay available.`,
@@ -520,25 +404,6 @@ function BotWorkspace({
         (error: unknown) => showActionError(gt`Could not archive bot`, error),
       );
     });
-  };
-  const dismissInboxItem = (item: BotInboxItem) => {
-    setRespondingIds((current) => new Set([...current, item.id]));
-    void respondToBotInboxItem({
-      item,
-      response: { status: "dismissed" },
-      respond: respondToInbox,
-      dismiss: dismissInbox,
-    })
-      .catch((error: unknown) => {
-        showActionError(gt`Could not respond`, error);
-      })
-      .finally(() => {
-        setRespondingIds((current) => {
-          const next = new Set(current);
-          next.delete(item.id);
-          return next;
-        });
-      });
   };
   const openBrowserTab = (profileId: BrowserProfile["id"]) => {
     if (mainThreadRef === null) {
@@ -644,6 +509,9 @@ function BotWorkspace({
   };
   const createSchedule = (input: BotScheduleCreateInput) => {
     if (waitingForDefaultModel()) return Promise.reject(new Error(defaultModelLoading()));
+    if (mainThreadShell === null) {
+      return Promise.reject(new Error(gt("The bot's main thread is not ready.")));
+    }
     const modelSelection = modelSelectionForNewWork();
     if (modelSelection === undefined || modelSelection === null) {
       return Promise.reject(
@@ -653,10 +521,9 @@ function BotWorkspace({
     return commandPromise(
       upsertScheduledTask(
         botScheduleUpsertInput({
-          bot,
+          mainThread: mainThreadShell,
           title: input.title,
           prompt: input.prompt,
-          projectId: input.projectId,
           schedule: input.schedule,
           modelSelection,
         }),
@@ -669,8 +536,6 @@ function BotWorkspace({
   ) => {
     void commandPromise(action).catch((error: unknown) => showActionError(failure, error));
   };
-  const launchBotThread = (projectId: ProjectId, message: string) =>
-    commandPromise(launchThread({ botId: bot.id, projectId, message }));
   const saveMemoryFile = (input: BotMemoryFileSaveInput) =>
     // IDENTITY.md is the bot's role; saving it through the bot keeps the two from drifting apart.
     input.relativePath === "IDENTITY.md"
@@ -682,10 +547,6 @@ function BotWorkspace({
 
   // Handlers that leave this long-lived component; see docs/internals/10_web-ui.md.
   const onOpenThread = useStableCallback(openThread);
-  const onOpenInboxThread = useStableCallback((item: BotInboxItem) => openThread(item.threadId));
-  const onInboxThreadContext = useStableCallback(inboxThreadContext);
-  const onDismissActivityItem = useStableCallback(dismissInboxItem);
-  const onLaunchThread = useStableCallback(launchBotThread);
   const onCreateSchedule = useStableCallback(createSchedule);
   const onToggleSchedule = useStableCallback((id: ScheduledTask["id"], enabled: boolean) =>
     runScheduleAction(toggleScheduledTask({ id, enabled }), gt`Could not update the schedule`),
@@ -711,7 +572,7 @@ function BotWorkspace({
   const onOpenBrowserManageTab = useStableCallback(() => openManageAtTab("browser"));
   const onOpenManage = useStableCallback(() => changeManageOpen(true));
   const onPlaybooksPopoverOpenChange = useStableCallback(changePlaybooksPopoverOpen);
-  const onOpenHandoff = useStableCallback(openHandoff);
+  const onOpenHandoff = useStableCallback(() => {});
   const onOpenEditor = useStableCallback(() => setEditorOpen(true));
   const onArchiveBot = useStableCallback(archiveBot);
   const onStopRecordingClick = useStableCallback(() => {
@@ -766,7 +627,7 @@ function BotWorkspace({
   const onEditBot = useStableCallback(editBot);
   const onCreateEditorBrowserProfile = useStableCallback(createBrowserProfile);
 
-  const pendingCount = actionableInboxItems.length + activityInboxItems.length;
+  const pendingCount = bot.pendingApprovalsCount + bot.pendingQuestionsCount;
   const effectiveModelSelection = modelSelectionForNewWork();
   const effectiveRuntimeMode = bot.defaultRuntimeMode ?? mainThreadShell?.runtimeMode ?? null;
   const botHeaderLeading = (
@@ -778,9 +639,9 @@ function BotWorkspace({
   );
   const botHeaderActions = (
     <BotWorkspaceHeaderActions
-      actionableCount={actionableInboxItems.length}
+      actionableCount={pendingCount}
       bot={bot}
-      canHandoff={handoffTargets.length > 0}
+      canHandoff={false}
       effectiveModelSelection={effectiveModelSelection}
       effectiveRuntimeMode={effectiveRuntimeMode}
       manageOpen={manageOpen}
@@ -800,17 +661,6 @@ function BotWorkspace({
       recording={recording}
     />
   );
-  const botInboxStrip =
-    stripInboxItems.length > 0 ? (
-      <div className="shrink-0 border-b border-border bg-background px-4 py-3">
-        <BotInboxStrip
-          environmentId={environmentId}
-          items={stripInboxItems}
-          onOpenThread={onOpenInboxThread}
-          threadContextByThreadId={onInboxThreadContext}
-        />
-      </div>
-    ) : null;
   const chatReady = mainThreadError === null && mainThreadRef !== null && mainThreadHydrated;
   const botEmptyHero =
     chatReady && mainThreadEmpty ? (
@@ -827,14 +677,7 @@ function BotWorkspace({
         projects={workspaceProjects}
       />
     ) : null;
-  const botHeaderBelow =
-    botInboxStrip !== null || botEmptyHero !== null ? (
-      <>
-        {botInboxStrip}
-        {botEmptyHero}
-      </>
-    ) : null;
-
+  const botHeaderBelow = botEmptyHero;
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
       {mainThreadRef === null ? null : <BotPreviewSessionSync threadRef={mainThreadRef} />}
@@ -862,7 +705,6 @@ function BotWorkspace({
                 {botHeaderActions}
               </div>
             </WorkspacePageHeader>
-            {botInboxStrip}
             {mainThreadError !== null ? (
               <Empty className="flex-1">
                 <EmptyHeader>
@@ -892,17 +734,11 @@ function BotWorkspace({
           <BotWorkspaceRightPanel
             environmentId={environmentId}
             activeTab={manageTab}
-            activityItems={activityInboxItems}
-            activityRespondingItemIds={respondingIds}
-            activityThreadContextByThreadId={onInboxThreadContext}
             bot={bot}
             browserProfiles={browserProfiles}
             connectedApps={connectedApps}
-            handoffs={handoffs}
-            launchProjects={launchProjects}
             loadFailed={manageLoadFailed}
             loading={{
-              threads: firstLoad(managedThreadsQuery) || firstLoad(handoffsQuery),
               memory: firstLoad(memoryQuery),
               playbooks: firstLoad(playbooksQuery) || firstLoad(memoryQuery),
               schedules: firstLoad(scheduledTasksQuery),
@@ -915,9 +751,7 @@ function BotWorkspace({
             onCreateDedicatedBrowserProfile={onCreateDedicatedBrowserProfile}
             onCreateSchedule={onCreateSchedule}
             onDeleteSchedule={onDeleteSchedule}
-            onDismissActivityItem={onDismissActivityItem}
             onEditBot={onOpenEditor}
-            onLaunchThread={onLaunchThread}
             onOpenBrowserTab={onOpenBrowserTab}
             onOpenEphemeralBrowserTab={onOpenEphemeralBrowserTab}
             onOpenIntegrationsSettings={onOpenIntegrationsSettings}
@@ -949,16 +783,6 @@ function BotWorkspace({
           />
         </SheetPopup>
       </Sheet>
-      <BotHandoffDialog
-        initialTargetBotId={null}
-        key={handoffDialogVersion}
-        onClose={() => setHandoffOpen(false)}
-        onSubmit={submitHandoff}
-        open={handoffOpen}
-        sourceBot={bot}
-        sourceThreadId={mainThreadId}
-        targetBots={handoffTargets}
-      />
       <BotEditorDialog
         browserProfiles={browserProfiles}
         connectedApps={connectedApps}

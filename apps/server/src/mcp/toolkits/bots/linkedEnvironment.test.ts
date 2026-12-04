@@ -23,7 +23,6 @@ import * as Ref from "effect/Ref";
 
 import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
 import type { BotFactoryCaller } from "../../../bots/BotFactoryPolicy.ts";
-import * as BotHandoffService from "../../../bots/BotHandoffService.ts";
 import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
@@ -94,11 +93,9 @@ interface Created {
 const quietServices = (prefix: string) =>
   Layer.mergeAll(
     Layer.mock(BotStore.BotStore)({
-      listInboxItems: () => Effect.succeed([]),
       countFactoryCreations: () => Effect.succeed({ fleet: 0, burst: 0, daily: 0 }),
     }),
     Layer.mock(BotMemoryService.BotMemoryService)({}),
-    Layer.mock(BotHandoffService.BotHandoffService)({}),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
     Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -133,6 +130,7 @@ const serveBox = (created: Ref.Ref<ReadonlyArray<Created>>) => {
           }),
           setMainThreadId: () => Effect.succeed(boxBot("scout")),
           list: () => Effect.succeed(bots),
+          threadOwner: () => Effect.succeed(null),
           get: ({ id }) => Effect.succeed(bots.find((bot) => bot.id === id) ?? null),
           create: (input, factory) =>
             Ref.update(created, (seen) => [...seen, { input, caller: factory?.caller }]).pipe(
@@ -189,6 +187,7 @@ const makeLaptop = (createdBy: "user" | "agent", extra: Partial<OrchestrationV2T
         Layer.provide(
           Layer.mock(BotService.BotService)({
             list: () => Effect.succeed([]),
+            threadOwner: () => Effect.succeed(null),
             create: () => Effect.die("a linked environment's bot is created there"),
           }),
         ),

@@ -1,6 +1,5 @@
 import {
   BotFactoryCreateInput,
-  ThreadId,
   type BotFactoryRoutine,
   type BotFactoryUpdateInput,
   type BotId,
@@ -19,7 +18,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { hatchRoutineId, hatchRoutines } from "../../../bots/BotHatch.ts";
-import { botRoutineTitlePrefix } from "../../../bots/BotIdentity.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "../../../bots/BotFactoryPolicy.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import { resolveBotDefaultModelSelection } from "../../../bots/BotModelSelection.ts";
@@ -28,7 +26,7 @@ import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import { makeBotThreadLauncher } from "../../../bots/BotThreadLauncher.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -43,28 +41,17 @@ const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
 const botForThread = Effect.fn("mcp.bots.factoryBotForThread")(function* (
-  thread: Pick<OrchestrationV2ThreadShell, "id" | "managedByBotId">,
+  thread: Pick<OrchestrationV2ThreadShell, "id">,
 ) {
-  const bots = yield* BotService.BotService;
-  if (thread.managedByBotId !== undefined) {
-    return {
-      botId: thread.managedByBotId,
-      bot: yield* bots.get({ id: thread.managedByBotId }).pipe(Effect.mapError(unavailable)),
-    };
-  }
-  const records = yield* bots.list({ includeArchived: true }).pipe(Effect.mapError(unavailable));
-  const bot =
-    records.find(
-      (candidate) => candidate.mainThreadId === thread.id && candidate.archivedAt === null,
-    ) ??
-    records.find((candidate) => candidate.mainThreadId === thread.id) ??
-    null;
+  const bot = yield* (yield* BotService.BotService)
+    .threadOwner(thread.id)
+    .pipe(Effect.mapError(unavailable));
   return { botId: bot?.id, bot };
 });
 
 /**
- * The bot a calling thread acts for: a thread it manages or its main thread. Undefined for a
- * user's own thread or an outside client, which act for the user.
+ * The bot a calling thread acts for: its main chat or a thread that chat delegated. Undefined
+ * for a user's own thread or an outside client, which act for the user.
  */
 export const callingBot = Effect.fn("mcp.bots.callingBot")(function* () {
   const { caller } = yield* loadCaller();
@@ -79,28 +66,6 @@ const isAllowedRegularThread = (thread: OrchestrationV2ThreadShell) =>
   thread.lineage?.swarmMember !== true &&
   thread.delegatedFrom == null &&
   thread.workflowRun == null;
-
-/**
- * The bot a thread launched from `caller` belongs to, as if the bot had called
- * `bot_spawn_thread`: the calling bot while it is active and the project is one it may work in.
- * Otherwise, or when the lookup fails, the thread is a top-level thread, as before bots.
- */
-export const launchingBotId = Effect.fn("mcp.bots.launchingBotId")(function* (
-  caller: Pick<OrchestrationV2ThreadShell, "id" | "managedByBotId"> | undefined,
-  projectId: ProjectId,
-) {
-  const bots = yield* Effect.serviceOption(BotService.BotService);
-  if (caller === undefined || Option.isNone(bots)) return undefined;
-  const { bot } = yield* botForThread(caller).pipe(
-    Effect.provideService(BotService.BotService, bots.value),
-    Effect.orElseSucceed(() => ({ bot: null })),
-  );
-  return bot !== null &&
-    bot.archivedAt === null &&
-    (bot.assignedProjectIds.length === 0 || bot.assignedProjectIds.includes(projectId))
-    ? bot.id
-    : undefined;
-});
 
 const isAllowedCaller = (
   thread: OrchestrationV2ThreadShell,
@@ -120,13 +85,10 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateI
   }
   const { botId, bot } = yield* botForThread(thread);
   const selfUpdate = selfUpdateId !== undefined && selfUpdateId === botId;
-  if (
-    selfUpdate &&
-    (thread.managedByBotId !== selfUpdateId ||
-      bot?.archivedAt !== null ||
-      callerLinkOrigin(context) !== undefined)
-  ) {
-    return yield* denied("A bot can edit itself from an active thread it manages.");
+  if (selfUpdate && (bot?.archivedAt !== null || callerLinkOrigin(context) !== undefined)) {
+    return yield* denied(
+      "A bot can edit itself from its main chat or a thread that chat delegated.",
+    );
   }
   if (!selfUpdate && !isAllowedCaller(thread, botId, bot)) {
     return yield* denied(
@@ -176,7 +138,7 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateI
     }
   }
   // Past the burst limit only the user, in their own thread or a factory bot's main thread,
-  // can still approve a creation: not a bot's work thread and not a message from another thread.
+  // can still approve a creation: not a thread the bot delegated and not a message from another thread.
   const mayPassBurst = !sentByThread && (botId === undefined || bot?.mainThreadId === thread.id);
   return { thread, botId, bot, mayPassBurst };
 });
@@ -355,23 +317,20 @@ const createApprovalMessage = (
     modelLine,
     `Projects: ${input.assignedProjectIds?.length ?? 0} · Apps: ${
       input.connectedAppIds?.length ? input.connectedAppIds.join(", ") : "none"
-    } · Runs in: ${input.defaultRuntimeMode ?? "the launch default"}`,
+    } · Runs in: ${input.defaultRuntimeMode ?? "the environment default"}`,
   ];
   if (playbooks.length > 0)
     lines.push(`Playbooks: ${playbooks.map(({ slug }) => slug).join(", ")}`);
+  const mode = input.defaultRuntimeMode ?? "the environment default";
   lines.push(
     input.routines?.length
       ? `Schedule: ${input.routines
           .map((routine) => `${routine.playbook} ${describeSchedule(routine.schedule)}`)
-          .join("; ")}, in ${input.defaultRuntimeMode ?? "approval-required"} mode`
+          .join("; ")}, in its main chat, in ${mode} mode`
       : "Schedule: none",
   );
   if (input.firstTask !== undefined) {
-    const { message, title, projectId } = input.firstTask;
-    lines.push(
-      `First task${title === undefined ? "" : ` (${title})`} · Project: ${projectId ?? input.assignedProjectIds?.[0] ?? "bot scratch project"} · Runs in: ${input.defaultRuntimeMode ?? "approval-required"}`,
-      message,
-    );
+    lines.push(`First task, sent to its main chat in ${mode} mode:`, input.firstTask.message);
   }
   return lines.join("\n");
 };
@@ -436,29 +395,6 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       message: "Give each playbook at most one routine.",
     });
   }
-  const projectId = input.assignedProjectIds?.find((id) => caller.existingProjectIds.has(id));
-  if (routines.length > 0 && projectId === undefined) {
-    return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
-      message: "A scheduled bot needs an assigned project for its routine threads.",
-    });
-  }
-
-  if (firstTask?.projectId !== undefined) {
-    const projects = yield* ProjectService.ProjectService;
-    const project = yield* projects.getById(firstTask.projectId).pipe(Effect.mapError(unavailable));
-    const assigned = input.assignedProjectIds ?? [];
-    if (
-      Option.isNone(project) ||
-      (assigned.length > 0 && !assigned.includes(firstTask.projectId))
-    ) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: "The first task needs an existing project within the bot's project grants.",
-      });
-    }
-  }
-
   // Creating a bot is the user's decision whatever the thread's runtime mode.
   // The answer covers this exact design: a changed design is asked about again.
   // An approval given under the limit does not cover a creation past it.
@@ -509,34 +445,25 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       code: "orchestration_error",
       message: `Created @${bot.handle} (${result(bot).link}), but could not ${operation}: ${error.message}`,
     });
-  const routineRuntimeMode = bot.defaultRuntimeMode ?? "approval-required";
-  const mainThreadId = yield* launcher
-    .createMainThread(bot, callerModel, routines.length > 0 ? routineRuntimeMode : undefined)
+  const main = yield* launcher
+    .createMainThread(
+      bot,
+      callerModel,
+      firstTask === undefined
+        ? undefined
+        : {
+            text: firstTask.message,
+            // A linked caller's thread is not one here, so its message names no sender.
+            ...(caller.linkOrigin === undefined ? { senderThreadId: caller.threadId } : {}),
+          },
+    )
     .pipe(Effect.mapError(createdBotFailure("create its main thread")));
-  const created = { ...result(bot), mainThreadId };
-  const startFirstTask = Effect.gen(function* () {
-    if (firstTask === undefined) return created;
-    const commandId = yield* newCommandId();
-    const threadId = yield* launcher
-      .launchBotThread({
-        ...firstTask,
-        bot,
-        // Like routines, agent-started work stays supervised unless the bot says otherwise.
-        runtimeMode: bot.defaultRuntimeMode ?? "approval-required",
-        commandId,
-        threadId: ThreadId.make(commandId),
-        senderThreadId: caller.threadId,
-        fallbackModel: callerModel,
-        createdBy: "agent",
-      })
-      .pipe(Effect.mapError(createdBotFailure("start its first task")));
-    return { ...created, threadId };
-  });
-  if (routines.length === 0 || projectId === undefined) return yield* startFirstTask;
+  const created = { ...result(bot), mainThreadId: main.threadId };
+  if (routines.length === 0) return created;
 
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
   // Only a linked caller brings no thread model here to fall back on.
-  const modelSelection = yield* botModel(bot, projectId, callerModel);
+  const modelSelection = yield* botModel(bot, main.projectId, callerModel);
   if (modelSelection === null) {
     return yield* new OrchestratorMcpFailure({
       code: "orchestration_error",
@@ -550,15 +477,16 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
       return scheduler
         .upsert({
           id: factoryRoutineId(bot.id, playbook.slug),
-          title: botRoutineTitlePrefix(bot.name) + playbook.title,
+          title: playbook.title,
           prompt: playbook.content,
           schedule: routine.schedule,
           enabled: true,
-          managedByBotId: bot.id,
-          projectId,
+          projectId: main.projectId,
+          threadId: main.threadId,
+          threadMode: "fresh_session",
           workspaceStrategy: { type: "root" },
           modelSelection,
-          runtimeMode: routineRuntimeMode,
+          runtimeMode: main.runtimeMode,
           interactionMode: "default",
           createdBy: "agent",
           creationSource: "mcp",
@@ -575,7 +503,7 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
     },
     { discard: true },
   );
-  return yield* startFirstTask;
+  return created;
 });
 
 export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryUpdateInput) {
@@ -588,7 +516,7 @@ export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryU
     updated.mainThreadId !== null
   ) {
     yield* Effect.gen(function* () {
-      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
       const shell = yield* threads.getThreadShell(updated.mainThreadId!);
       if (
         shell === null ||
@@ -627,62 +555,37 @@ export const setupHatch = Effect.fn("mcp.bots.setupHatch")(function* (input: {
   if (input.botId !== undefined && input.botId !== bot.id) {
     return yield* denied("Hatch can only set up its own healthchecks.");
   }
+  if (bot.mainThreadId === null)
+    return yield* denied("Open Hatch's main chat to set up its healthchecks.");
+  const main = yield* (yield* ThreadManagement.ThreadManagementService)
+    .getThreadShell(bot.mainThreadId)
+    .pipe(Effect.mapError(unavailable));
+  if (main === null || main.deletedAt !== null) {
+    return yield* denied("Open Hatch's main chat to set up its healthchecks.");
+  }
   const scheduler = yield* ScheduledTasks.ScheduledTaskService;
   const store = yield* BotStore.BotStore;
   const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-  const modelSelection = (yield* botModel(bot, thread.projectId, thread.modelSelection))!;
+  const modelSelection = (yield* botModel(bot, main.projectId, thread.modelSelection))!;
   const routines = yield* Effect.forEach(
     hatchRoutines,
     Effect.fnUntraced(function* ({ playbook, schedule }) {
       const id = hatchRoutineId(bot.id, playbook.slug);
-      const existing = tasks.find((task) => task.id === id);
-      if (existing?.managedByBotId === bot.id) {
-        // Setup installed these in approval-required before healthchecks ran in auto. Any
-        // other mode was chosen since, so it stays.
-        if (existing.runtimeMode === "approval-required") {
-          yield* scheduler
-            .upsert({
-              id,
-              requireExisting: true,
-              title: existing.title,
-              prompt: existing.prompt,
-              enabled: existing.enabled,
-              schedule: existing.schedule,
-              projectId: existing.projectId,
-              managedByBotId: bot.id,
-              workspaceStrategy: existing.workspaceStrategy,
-              modelSelection: existing.modelSelection,
-              runtimeMode: "auto",
-              interactionMode: existing.interactionMode,
-            })
-            .pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: `Could not move Hatch's ${playbook.title} to auto: ${error.message}`,
-                  }),
-              ),
-            );
-        }
-        return { id, created: false };
-      }
-      if (existing !== undefined)
-        return yield* denied("A scheduled task conflicts with a Hatch healthcheck ID.");
+      // The ID is Hatch's own, so a task with it is a healthcheck installed before.
+      if (tasks.some((task) => task.id === id)) return { id, created: false };
       yield* scheduler
         .upsert({
           id,
-          title: botRoutineTitlePrefix(bot.name) + playbook.title,
+          title: playbook.title,
           prompt: playbook.content,
           schedule,
           enabled: true,
-          managedByBotId: bot.id,
-          projectId: thread.projectId,
+          projectId: main.projectId,
+          threadId: main.id,
+          threadMode: "fresh_session",
           workspaceStrategy: { type: "root" },
           modelSelection,
-          // Healthchecks only read, and factory writes are refused in scheduled runs, so they
-          // run unattended instead of waiting on each read for an approval.
-          runtimeMode: "auto",
+          runtimeMode: main.runtimeMode,
           interactionMode: "default",
           createdBy: "agent",
           creationSource: "mcp",

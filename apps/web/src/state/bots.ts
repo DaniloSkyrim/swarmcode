@@ -9,13 +9,7 @@ import {
   type BotDeleteInput,
   type BotDeleteResult,
   type BotEnsureMainThreadResult,
-  type BotHandoffCreateInput,
-  type BotHandoffListInput,
-  type BotHandoffMutationResult,
   type BotId,
-  type BotInboxItemId,
-  type BotInboxListInput,
-  type BotInboxRespondInput,
   type BotListResult,
   type BotWithLiveState,
   type BotMemoryListInput,
@@ -24,9 +18,6 @@ import {
   type BotPlaybookSaveInput,
   type BotSettingsResult,
   type BotSettingsUpdateInput,
-  type BotThreadsLaunchInput,
-  type BotThreadsMoveInput,
-  type BotThreadsListInput,
   type BotUpdateInput,
   type BotWorkflowStartInput,
   type BotWorkflowStartResult,
@@ -175,15 +166,6 @@ function emptyResult<A>(value: A) {
   return AsyncResult.success(value);
 }
 
-export const botInboxAtom = Atom.family((botId: BotId) =>
-  Atom.make((get) => {
-    const environmentId = get(botEnvironmentIdAtom(botId));
-    if (environmentId === null) return emptyResult({ items: [] });
-    const input: BotInboxListInput = { botId };
-    return get(botEnvironment.inbox({ environmentId, input }));
-  }).pipe(Atom.withLabel(`web-bot-inbox:${botId}`)),
-);
-
 export const botMemoryAtom = Atom.family((botId: BotId) =>
   Atom.make((get) => {
     const environmentId = get(botEnvironmentIdAtom(botId));
@@ -200,24 +182,6 @@ export const botPlaybooksAtom = Atom.family((botId: BotId) =>
     const input: BotPlaybookListInput = { botId };
     return get(botEnvironment.playbooks({ environmentId, input }));
   }).pipe(Atom.withLabel(`web-bot-playbooks:${botId}`)),
-);
-
-export const botHandoffsAtom = Atom.family((botId: BotId) =>
-  Atom.make((get) => {
-    const environmentId = get(botEnvironmentIdAtom(botId));
-    if (environmentId === null) return emptyResult({ handoffs: [] });
-    const input: BotHandoffListInput = { botId };
-    return get(botEnvironment.handoffs({ environmentId, input }));
-  }).pipe(Atom.withLabel(`web-bot-handoffs:${botId}`)),
-);
-
-export const botManagedThreadsAtom = Atom.family((botId: BotId) =>
-  Atom.make((get) => {
-    const environmentId = get(botEnvironmentIdAtom(botId));
-    if (environmentId === null) return emptyResult({ threadIds: [] });
-    const input: BotThreadsListInput = { botId };
-    return get(botEnvironment.managedThreads({ environmentId, input }));
-  }).pipe(Atom.withLabel(`web-bot-managed-threads:${botId}`)),
 );
 
 export const botConnectedAppsCatalogAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -266,7 +230,7 @@ export function refreshBotSettings(
   registry.refresh(botEnvironment.settings({ environmentId, input: {} }));
 }
 
-export type BotManageList = "memory" | "playbooks" | "handoffs" | "managedThreads";
+export type BotManageList = "memory" | "playbooks";
 
 /**
  * Re-reads a bot's Manage lists from the server. Refreshing the atoms above only re-runs their
@@ -282,8 +246,6 @@ export function refreshBotManageLists(
   const queries: Record<BotManageList, Atom.Atom<unknown>> = {
     memory: botEnvironment.memory({ environmentId, input: { botId } }),
     playbooks: botEnvironment.playbooks({ environmentId, input: { botId } }),
-    handoffs: botEnvironment.handoffs({ environmentId, input: { botId } }),
-    managedThreads: botEnvironment.managedThreads({ environmentId, input: { botId } }),
   };
   for (const list of lists) registry.refresh(queries[list]);
 }
@@ -347,36 +309,6 @@ export function useUpdateBotSettings() {
 export function useEnsureBotMainThread(environmentId: EnvironmentId | null) {
   return useBotCommand<{ botId: BotId }, BotEnsureMainThreadResult, unknown>(
     botEnvironment.ensureMainThread,
-    environmentId,
-  );
-}
-export function useRespondToBotInbox(environmentId: EnvironmentId | null) {
-  return useBotCommand<BotInboxRespondInput, unknown, unknown>(
-    botEnvironment.respondToInbox,
-    environmentId,
-  );
-}
-export function useDismissBotInbox(environmentId: EnvironmentId | null) {
-  return useBotCommand<{ botId: BotId; itemId: BotInboxItemId }, unknown, unknown>(
-    botEnvironment.dismissInbox,
-    environmentId,
-  );
-}
-export function useLaunchBotThread(environmentId: EnvironmentId | null) {
-  return useBotCommand<BotThreadsLaunchInput, unknown, unknown>(
-    botEnvironment.launchThread,
-    environmentId,
-  );
-}
-/** Moves a thread between bots on the server named in each call, since bots come from every server. */
-export function useMoveBotThread() {
-  const run = useAtomCommand(botEnvironment.moveThread, { reportFailure: false });
-  return (environmentId: EnvironmentId, input: BotThreadsMoveInput) =>
-    run({ environmentId, input });
-}
-export function useCreateBotHandoff(environmentId: EnvironmentId | null) {
-  return useBotCommand<BotHandoffCreateInput, BotHandoffMutationResult, unknown>(
-    botEnvironment.createHandoff,
     environmentId,
   );
 }

@@ -15,15 +15,6 @@ import {
   BotEnsureMainThreadResult,
   BotGetInput,
   BotGetResult,
-  BotHandoffCreateInput,
-  BotHandoffListInput,
-  BotHandoffListResult,
-  BotHandoffMutationResult,
-  BotInboxDismissInput,
-  BotInboxListInput,
-  BotInboxListResult,
-  BotInboxRespondInput,
-  BotInboxRespondResult,
   BotListInput,
   BotListResult,
   BotMemoryListInput,
@@ -38,12 +29,6 @@ import {
   BotPlaybookListResult,
   BotPlaybookSaveInput,
   BotPlaybookSaveResult,
-  BotThreadsLaunchInput,
-  BotThreadsLaunchResult,
-  BotThreadsListInput,
-  BotThreadsListResult,
-  BotThreadsMoveInput,
-  BotThreadsMoveResult,
   BotUpdateInput,
   BotWorkflowStartInput,
   BotWorkflowStartResult,
@@ -53,6 +38,15 @@ import {
   BotSettingsUpdateInput,
   BotSettingsResult,
 } from "./bots.ts";
+import {
+  R3MoveInAcknowledgeInput,
+  R3MoveInError,
+  R3MoveInGetInput,
+  R3MoveInGetResult,
+  R3MoveInView,
+  R3T3Autostart,
+  R3T3AutostartSetInput,
+} from "./r3MoveIn.ts";
 import { R3ThreadMoveError, R3ThreadMoveInput, R3ThreadMoveResult } from "./r3ThreadMove.ts";
 
 export const BOT_WS_METHODS = {
@@ -63,19 +57,11 @@ export const BOT_WS_METHODS = {
   botsUpdate: "bots.update",
   botsDelete: "bots.delete",
   botsEnsureMainThread: "bots.ensureMainThread",
-  botsInboxList: "bots.inbox.list",
-  botsInboxRespond: "bots.inbox.respond",
-  botsInboxDismiss: "bots.inbox.dismiss",
-  botsThreadsList: "bots.threads.list",
-  botsThreadsLaunch: "bots.threads.launch",
-  botsThreadsMove: "bots.threads.move",
   botsMemoryList: "bots.memory.list",
   botsMemoryRead: "bots.memory.read",
   botsMemoryWrite: "bots.memory.write",
   botsPlaybooksList: "bots.playbooks.list",
   botsPlaybooksSave: "bots.playbooks.save",
-  botsHandoffsList: "bots.handoffs.list",
-  botsHandoffsCreate: "bots.handoffs.create",
   botsConnectedAppsCatalog: "bots.connectedApps.catalog",
   botsConnectedAppsSetupRecipe: "bots.connectedApps.setupRecipe",
   botsConnectedAppsConfigure: "bots.connectedApps.configure",
@@ -84,6 +70,9 @@ export const BOT_WS_METHODS = {
   botsSettingsGet: "bots.settings.get",
   botsSettingsUpdate: "bots.settings.update",
   r3ThreadsMove: "r3.threads.move",
+  r3MoveInGet: "r3.moveIn.get",
+  r3MoveInAcknowledge: "r3.moveIn.acknowledge",
+  r3T3AutostartSet: "r3.t3Autostart.set",
 } as const;
 
 const BotRpcError = Schema.Union([BotOperationError, EnvironmentAuthorizationError]);
@@ -131,42 +120,6 @@ const WsBotsEnsureMainThreadRpc = Rpc.make(BOT_WS_METHODS.botsEnsureMainThread, 
   error: BotRpcError,
 });
 
-const WsBotsInboxListRpc = Rpc.make(BOT_WS_METHODS.botsInboxList, {
-  payload: BotInboxListInput,
-  success: BotInboxListResult,
-  error: BotRpcError,
-});
-
-const WsBotsInboxRespondRpc = Rpc.make(BOT_WS_METHODS.botsInboxRespond, {
-  payload: BotInboxRespondInput,
-  success: BotInboxRespondResult,
-  error: BotRpcError,
-});
-
-const WsBotsInboxDismissRpc = Rpc.make(BOT_WS_METHODS.botsInboxDismiss, {
-  payload: BotInboxDismissInput,
-  success: BotInboxRespondResult,
-  error: BotRpcError,
-});
-
-const WsBotsThreadsListRpc = Rpc.make(BOT_WS_METHODS.botsThreadsList, {
-  payload: BotThreadsListInput,
-  success: BotThreadsListResult,
-  error: BotRpcError,
-});
-
-const WsBotsThreadsLaunchRpc = Rpc.make(BOT_WS_METHODS.botsThreadsLaunch, {
-  payload: BotThreadsLaunchInput,
-  success: BotThreadsLaunchResult,
-  error: BotRpcError,
-});
-
-const WsBotsThreadsMoveRpc = Rpc.make(BOT_WS_METHODS.botsThreadsMove, {
-  payload: BotThreadsMoveInput,
-  success: BotThreadsMoveResult,
-  error: BotRpcError,
-});
-
 const WsBotsMemoryListRpc = Rpc.make(BOT_WS_METHODS.botsMemoryList, {
   payload: BotMemoryListInput,
   success: BotMemoryListResult,
@@ -194,18 +147,6 @@ const WsBotsPlaybooksListRpc = Rpc.make(BOT_WS_METHODS.botsPlaybooksList, {
 const WsBotsPlaybooksSaveRpc = Rpc.make(BOT_WS_METHODS.botsPlaybooksSave, {
   payload: BotPlaybookSaveInput,
   success: BotPlaybookSaveResult,
-  error: BotRpcError,
-});
-
-const WsBotsHandoffsListRpc = Rpc.make(BOT_WS_METHODS.botsHandoffsList, {
-  payload: BotHandoffListInput,
-  success: BotHandoffListResult,
-  error: BotRpcError,
-});
-
-const WsBotsHandoffsCreateRpc = Rpc.make(BOT_WS_METHODS.botsHandoffsCreate, {
-  payload: BotHandoffCreateInput,
-  success: BotHandoffMutationResult,
   error: BotRpcError,
 });
 
@@ -257,6 +198,26 @@ const WsR3ThreadsMoveRpc = Rpc.make(BOT_WS_METHODS.r3ThreadsMove, {
   error: Schema.Union([R3ThreadMoveError, EnvironmentAuthorizationError]),
 });
 
+const R3MoveInRpcError = Schema.Union([R3MoveInError, EnvironmentAuthorizationError]);
+
+const WsR3MoveInGetRpc = Rpc.make(BOT_WS_METHODS.r3MoveInGet, {
+  payload: R3MoveInGetInput,
+  success: R3MoveInGetResult,
+  error: R3MoveInRpcError,
+});
+
+const WsR3MoveInAcknowledgeRpc = Rpc.make(BOT_WS_METHODS.r3MoveInAcknowledge, {
+  payload: R3MoveInAcknowledgeInput,
+  success: R3MoveInView,
+  error: R3MoveInRpcError,
+});
+
+const WsR3T3AutostartSetRpc = Rpc.make(BOT_WS_METHODS.r3T3AutostartSet, {
+  payload: R3T3AutostartSetInput,
+  success: R3T3Autostart,
+  error: R3MoveInRpcError,
+});
+
 export const BOT_RPCS = [
   WsBotsSubscribeRpc,
   WsBotsListRpc,
@@ -265,19 +226,11 @@ export const BOT_RPCS = [
   WsBotsUpdateRpc,
   WsBotsDeleteRpc,
   WsBotsEnsureMainThreadRpc,
-  WsBotsInboxListRpc,
-  WsBotsInboxRespondRpc,
-  WsBotsInboxDismissRpc,
-  WsBotsThreadsListRpc,
-  WsBotsThreadsLaunchRpc,
-  WsBotsThreadsMoveRpc,
   WsBotsMemoryListRpc,
   WsBotsMemoryReadRpc,
   WsBotsMemoryWriteRpc,
   WsBotsPlaybooksListRpc,
   WsBotsPlaybooksSaveRpc,
-  WsBotsHandoffsListRpc,
-  WsBotsHandoffsCreateRpc,
   WsBotsConnectedAppsCatalogRpc,
   WsBotsConnectedAppsSetupRecipeRpc,
   WsBotsConnectedAppsConfigureRpc,
@@ -286,4 +239,7 @@ export const BOT_RPCS = [
   WsBotsSettingsGetRpc,
   WsBotsSettingsUpdateRpc,
   WsR3ThreadsMoveRpc,
+  WsR3MoveInGetRpc,
+  WsR3MoveInAcknowledgeRpc,
+  WsR3T3AutostartSetRpc,
 ] as const;

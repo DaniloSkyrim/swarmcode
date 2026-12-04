@@ -1,4 +1,4 @@
-import type { BotActivityStatus } from "@t3tools/contracts";
+import type { BotActivityStatus } from "./botActivity";
 import { msg, useMessages, type Msg } from "gt-react";
 
 import { cn } from "~/lib/utils";

@@ -69,6 +69,8 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as BotDatabase from "./bots/BotDatabase.ts";
 import * as ThreadMove from "./r3/ThreadMove.ts";
 import * as R3UpdaterRoutes from "./r3/UpdaterRoutes.ts";
+import { runAutoMoveIn } from "./r3/autoMoveIn/AutoMoveIn.ts";
+import { acquireR3ServerOwnership } from "./r3/autoMoveIn/ownership.ts";
 import { initializeR3UpdateDrain } from "./r3/UpdateDrain.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
@@ -1028,7 +1030,13 @@ const layerMakeServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
-    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    const isR3Flavor = (yield* HostProcess.Environment).T3CODE_APP_FLAVOR === "r3";
+    const ownership = isR3Flavor
+      ? yield* acquireR3ServerOwnership(config.serverRuntimeStatePath)
+      : yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    if (isR3Flavor) {
+      yield* runAutoMoveIn(config);
+    }
     yield* initializeR3UpdateDrain(config.stateDir);
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);

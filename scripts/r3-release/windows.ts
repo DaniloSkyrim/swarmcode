@@ -244,10 +244,9 @@ export interface WindowsCheck {
 }
 
 /**
- * Installs R3 silently (after official T3 Code, if given) and checks its installed identity, then
- * runs it with a fresh profile and an inherited T3CODE_HOME spelling that profile's `.t3` oddly,
- * checks its port and data, quits and uninstalls it. T3 Code must stay untouched throughout, and
- * any failed check fails the verification.
+ * Installs R3 (after official T3 Code, if given), runs it in a fresh profile whose inherited
+ * T3CODE_HOME spells that profile's `.t3` oddly, checks it serves from that home on R3's port,
+ * then quits and uninstalls it. The real profile's T3 Code must stay untouched.
  */
 export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSmokeTest")(
   function* (input: {
@@ -447,7 +446,7 @@ export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSm
         TMP: temp,
         T3CODE_HOME: inheritedT3Home,
       });
-      const state = path.join(profile, ".r3-code", "userdata");
+      const state = path.join(profile, ".t3", "userdata");
       const exe = r3.exe;
       evidence.launch = { executable: exe, profile, inheritedT3Home, state };
       yield* Effect.logInfo(`Starting ${exe} with USERPROFILE=${profile}`);
@@ -524,16 +523,10 @@ export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSm
             samePath(server?.ExecutablePath, exe),
             `${server?.ExecutablePath ?? "unknown"} (parent ${server?.ParentProcessId ?? "unknown"}, app ${main})`,
           );
-          const leakedT3 = yield* fs.exists(path.join(profile, ".t3"));
-          yield* check(
-            "inherited T3CODE_HOME is ignored",
-            !leakedT3,
-            leakedT3 ? `R3 created ${inheritedT3Home}` : `nothing at ${inheritedT3Home}`,
-          );
           const stateEntries = yield* listing(state);
           evidence.stateEntries = stateEntries;
           yield* check(
-            "data lives in the temporary profile's .r3-code",
+            "data lives in the inherited T3 home",
             stateEntries !== undefined && stateEntries.includes("server-runtime.json"),
             `${state}: ${stateEntries?.join(", ") ?? "missing"}`,
           );
@@ -545,7 +538,7 @@ export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSm
               !roamingEntries.some((name) => /^(?:t3code|T3 Code)/i.test(name)),
             `${roaming}: ${roamingEntries.join(", ") || "empty"}`,
           );
-          evidence.launcherEntries = yield* listing(path.join(profile, ".r3-code", "bin"));
+          evidence.launcherEntries = yield* listing(path.join(profile, ".t3", "bin"));
 
           yield* Effect.logInfo(`Quitting R3 Code (pid ${main})`);
           const request = yield* run("taskkill.exe", ["/PID", String(main)]);
