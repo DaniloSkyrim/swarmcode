@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, R3MoveInSkip, R3MoveInView } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -126,7 +126,7 @@ export function R3MoveInDialog({
       if (!isAtomCommandInterrupted(result)) {
         setError(
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-            gt("The notice could not be saved. Try again."),
+            gt`The notice could not be saved. Try again.`,
         );
       }
       return;
@@ -136,27 +136,65 @@ export function R3MoveInDialog({
 
   const counts = summary
     ? [
-        gt("{count, plural, =1 {1 project} other {{count} projects}}", { count: summary.projects }),
-        gt("{count, plural, =1 {1 thread} other {{count} threads}}", { count: summary.threads }),
-        gt("{count, plural, =1 {1 bot} other {{count} bots}}", { count: summary.bots }),
-        gt("{count, plural, =1 {1 routine} other {{count} routines}}", {
-          count: summary.routines,
-        }),
+        gt`${plural(
+          { count: summary.projects },
+          {
+            "=1": "1 project",
+            other: part`${{ count: summary.projects }} projects`,
+          },
+        )}`,
+        gt`${plural(
+          { count: summary.threads },
+          {
+            "=1": "1 thread",
+            other: part`${{ count: summary.threads }} threads`,
+          },
+        )}`,
+        gt`${plural(
+          { count: summary.bots },
+          {
+            "=1": "1 bot",
+            other: part`${{ count: summary.bots }} bots`,
+          },
+        )}`,
+        gt`${plural(
+          { count: summary.routines },
+          {
+            "=1": "1 routine",
+            other: part`${{ count: summary.routines }} routines`,
+          },
+        )}`,
         ...(adopted
           ? []
           : [
-              gt("{count, plural, =1 {1 setting} other {{count} settings}}", {
-                count: summary.settings,
-              }),
-              gt("{count, plural, =1 {1 secret} other {{count} secrets}}", {
-                count: summary.secrets,
-              }),
-              gt("{count, plural, =1 {1 keybinding} other {{count} keybindings}}", {
-                count: summary.keybindings,
-              }),
-              gt("{count, plural, =1 {1 theme} other {{count} themes}}", {
-                count: summary.themes,
-              }),
+              gt`${plural(
+                { count: summary.settings },
+                {
+                  "=1": "1 setting",
+                  other: part`${{ count: summary.settings }} settings`,
+                },
+              )}`,
+              gt`${plural(
+                { count: summary.secrets },
+                {
+                  "=1": "1 secret",
+                  other: part`${{ count: summary.secrets }} secrets`,
+                },
+              )}`,
+              gt`${plural(
+                { count: summary.keybindings },
+                {
+                  "=1": "1 keybinding",
+                  other: part`${{ count: summary.keybindings }} keybindings`,
+                },
+              )}`,
+              gt`${plural(
+                { count: summary.themes },
+                {
+                  "=1": "1 theme",
+                  other: part`${{ count: summary.themes }} themes`,
+                },
+              )}`,
             ]),
       ]
     : [];
@@ -307,9 +345,13 @@ function SkippedList({ skipped }: { readonly skipped: ReadonlyArray<R3MoveInSkip
   return (
     <details className="rounded-lg border p-3">
       <summary className="cursor-pointer font-medium">
-        {gt("{count, plural, =1 {1 item not moved} other {{count} items not moved}}", {
-          count: skipped.length,
-        })}
+        {gt`${plural(
+          { count: skipped.length },
+          {
+            "=1": "1 item not moved",
+            other: part`${{ count: skipped.length }} items not moved`,
+          },
+        )}`}
       </summary>
       <ul className="mt-2 space-y-1 text-muted-foreground text-xs">
         {skipped.map((item) => (

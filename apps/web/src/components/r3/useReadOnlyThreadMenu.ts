@@ -23,7 +23,7 @@ export function useReadOnlyThreadMenu() {
       if (!readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)) {
         return contextMenu.show(items, position, source);
       }
-      const reason = gt("Read-only");
+      const reason = gt`Read-only`;
       return contextMenu.show(
         items.map((item) =>
           item.disabled === true && threadActionRequiresOperate(item.id as ThreadActionMenuId)
