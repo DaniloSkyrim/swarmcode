@@ -764,10 +764,7 @@ it.effect.each([
                 Ref.get(sent),
                 (userMessageId) =>
                   ({
-                    runs: [
-                      { id: "run:1", status: "completed", userMessageId: "message:earlier" },
-                      { ...run, userMessageId },
-                    ],
+                    runs: [{ ...run, userMessageId }],
                     messages: [
                       {
                         id: userMessageId,
