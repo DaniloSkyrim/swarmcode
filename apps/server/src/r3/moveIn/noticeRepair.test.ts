@@ -22,8 +22,7 @@ import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { movedNoticeEvents } from "../ThreadTransfer.ts";
-import { repairMovedInNotices } from "./noticeRepair.ts";
+import { repairMoveNotices } from "./noticeRepair.ts";
 import { MOVED_IN_NOTICE } from "./threadEvents.ts";
 
 const decodeThread = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2AppThread));
@@ -68,7 +67,48 @@ const historyItem = (
     },
   }) as OrchestrationV2DomainEvent;
 
-/** A thread as an earlier move-in wrote it: run-less history, then the notice as a reply. */
+/** A notice as earlier moves wrote it: a server-written reply and its turn item. */
+const oldNoticeReply = (
+  itemId: string,
+  text: string,
+  at: DateTime.Utc,
+): ReadonlyArray<OrchestrationV2DomainEvent> => {
+  const messageId = MessageId.make(`${itemId}:message`);
+  return [
+    {
+      id: EventId.make(`seed:${itemId}:message`),
+      type: "message.updated",
+      threadId,
+      occurredAt: at,
+      payload: {
+        createdBy: "system",
+        creationSource: "server",
+        id: messageId,
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "assistant",
+        text,
+        attachments: [],
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+      },
+    },
+    historyItem(itemId, at, {
+      id: TurnItemId.make(itemId),
+      type: "assistant_message",
+      messageId,
+      text,
+      streaming: false,
+    }),
+  ];
+};
+
+/**
+ * A thread moved Mac → ROG and then moved in, as earlier code wrote it: run-less history whose
+ * "Moved here from" reply moved along under a history item id, then the move-in reply.
+ */
 const movedInBeforeTheFix: ReadonlyArray<OrchestrationV2DomainEvent> = [
   {
     id: EventId.make("seed:created"),
@@ -121,17 +161,26 @@ const movedInBeforeTheFix: ReadonlyArray<OrchestrationV2DomainEvent> = [
     text: "The build is green.",
     streaming: false,
   }),
-  ...movedNoticeEvents({
-    threadId,
-    runId: null,
-    key: "r3-move-in",
-    text: "Moved in",
-    now: movedAt,
+  ...oldNoticeReply(
+    `${threadId}:moved-item:3`,
+    "Moved here from **MacBook Air**: [Bot main](t3-thread://v2/mac-env/bot-main). Its earlier turns ran there; the next turn starts a fresh session here with this history.",
+    answered,
+  ),
+  historyItem("later-answer", answered, {
+    type: "assistant_message",
+    messageId: MessageId.make("later-answer"),
+    text: "Still green.",
+    streaming: false,
   }),
+  ...oldNoticeReply(
+    `${threadId}:r3-move-in`,
+    "Moved in from **R3 Code**. Its earlier turns ran there; the next turn starts a fresh session here with this history.",
+    movedAt,
+  ),
 ];
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("repairMovedInNotices", (it) => {
-  it.effect("turns old moved-in replies into notices in place, once", () =>
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("repairMoveNotices", (it) => {
+  it.effect("turns old move replies into notices in place, once", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -149,31 +198,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("repairMovedInNot
                 item.type,
                 item.ordinal,
                 DateTime.formatIso(item.updatedAt),
+                item.type === "system_notice"
+                  ? item.message
+                  : item.type === "assistant_message"
+                    ? item.text
+                    : null,
               ]),
             ),
           );
         const before = yield* shape;
-        assert.deepStrictEqual(before.at(-1)?.[0], "assistant_message");
+        const notice = (row: (typeof before)[number], message: string) => [
+          "system_notice",
+          row[1],
+          row[2],
+          message,
+        ];
 
-        yield* repairMovedInNotices;
+        yield* repairMoveNotices;
         const after = yield* shape;
         assert.deepStrictEqual(after, [
-          ...before.slice(0, -1),
-          ["system_notice", before.at(-1)![1], before.at(-1)![2]],
+          ...before.slice(0, 2),
+          notice(
+            before[2]!,
+            "Moved here from MacBook Air: Bot main. Its earlier turns ran there; the next turn starts a fresh session here with this history.",
+          ),
+          before[3]!,
+          notice(before[4]!, MOVED_IN_NOTICE),
         ]);
-        const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"]);
-        const notice = turnItems.at(-1);
-        assert.deepStrictEqual(
-          notice?.type === "system_notice" ? [notice.message, notice.level] : null,
-          [MOVED_IN_NOTICE, "info"],
-        );
 
         const events = sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count FROM orchestration_events
         `;
         const written = yield* events;
         assert.isAbove(written[0]!.count, 0);
-        yield* repairMovedInNotices;
+        yield* repairMoveNotices;
         assert.deepStrictEqual(yield* events, written);
         assert.deepStrictEqual(yield* shape, after);
       }).pipe(Effect.provide(storeLayer(path.join(dir, "statev2.sqlite"))));

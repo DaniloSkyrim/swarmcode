@@ -347,7 +347,7 @@ it("the main agent's replies on their own provider nodes move, and subagent work
   expect(exported.messages.map((entry) => entry.text)).toContain("Fixed it.");
 });
 
-it("imports as a run-less v1 import under new ids, with its files and a link back", () => {
+it("imports as a run-less v1 import under new ids, with its files and a note naming its source", () => {
   const imported = importThreadTransfer(exported, target);
 
   expect(imported.thread).toMatchObject({
@@ -416,9 +416,10 @@ it("imports as a run-less v1 import under new ids, with its files and a link bac
     file!.attachment.id,
   );
 
+  // A notice, not a reply, so the moved history's last answer stays its answer.
   const notice = items.at(-1)!;
-  expect(notice.type === "assistant_message" && notice.text).toContain(
-    "t3-thread://v2/environment-laptop/thread-source",
+  expect(notice.type === "system_notice" && notice.message).toMatch(
+    /^Moved here from Laptop: Fix the build\./,
   );
 });
 

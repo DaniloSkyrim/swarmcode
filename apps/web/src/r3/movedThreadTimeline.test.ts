@@ -1,19 +1,24 @@
-import { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveMessagesTimelineRows } from "../components/chat/MessagesTimeline.logic";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../session-logic";
 
-// A thread R3's move-in wrote: run-less history, then its "Moved in" notice.
-describe("a moved-in thread", () => {
+// The notes R3's moves write: "Moved in" and "Moved here from" after the run-less history they
+// brought, and "Moved to" in the source thread's last run.
+describe.each([
+  { note: "r3-move-in", runId: null },
+  { note: "moved-from", runId: null },
+  { note: "moved-to:target", runId: RunId.make("run-1") },
+])("a thread with its $note note", ({ note, runId }) => {
   const threadId = ThreadId.make("bot-main");
   const at = (minute: number) =>
     DateTime.makeUnsafe(new Date(Date.UTC(2026, 11, 1, 13, minute)).toISOString());
   const base = (id: string, ordinal: number, minute: number) => ({
     id: TurnItemId.make(id),
     threadId,
-    runId: null,
+    runId,
     nodeId: null,
     providerThreadId: null,
     providerTurnId: null,
@@ -46,10 +51,12 @@ describe("a moved-in thread", () => {
       streaming: false,
     },
   ];
-  const shape = (notice: (typeof history)[number] | ReturnType<typeof systemNotice>) =>
+  const id = `${threadId}:${note}`;
+  const text = "Moved here from **ROG**: ROG (bot-main).";
+  const rows = (notice: Record<string, unknown>) =>
     deriveMessagesTimelineRows({
       timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
-        visibleTurnItems: [...history, notice].map((item, position) => ({
+        visibleTurnItems: [...history, notice as never].map((item, position) => ({
           position,
           visibility: "local" as const,
           sourceThreadId: threadId,
@@ -64,25 +71,22 @@ describe("a moved-in thread", () => {
       turnDiffSummaries: [],
       supportsConversationRollback: false,
     }).map((row) => (row.kind === "message" ? `${row.message.role}:${row.message.id}` : row.kind));
-  const systemNotice = () => ({
-    ...base("bot-main:r3-move-in", 4, 60 * 42),
-    type: "system_notice" as const,
-    level: "info" as const,
-    message: "Moved in from R3 Code.",
+
+  it("keeps the last answer in view after a notice", () => {
+    expect(
+      rows({ ...base(id, 4, 60 * 42), type: "system_notice", level: "info", message: text }),
+    ).toEqual(["user:prompt", "turn-fold", "assistant:answer", "work"]);
   });
 
-  it("keeps its last answer in view after the notice", () => {
-    expect(shape(systemNotice())).toEqual(["user:prompt", "turn-fold", "assistant:answer", "work"]);
-  });
-
-  it("hid that answer when the notice was a reply", () => {
-    const reply = {
-      ...base("bot-main:r3-move-in", 4, 60 * 42),
-      type: "assistant_message" as const,
-      messageId: MessageId.make("bot-main:r3-move-in"),
-      text: "Moved in from R3 Code.",
-      streaming: false,
-    };
-    expect(shape(reply)).not.toContain("assistant:answer");
+  it("hid that answer when the note was a reply", () => {
+    expect(
+      rows({
+        ...base(id, 4, 60 * 42),
+        type: "assistant_message",
+        messageId: MessageId.make(id),
+        text,
+        streaming: false,
+      }),
+    ).not.toContain("assistant:answer");
   });
 });
