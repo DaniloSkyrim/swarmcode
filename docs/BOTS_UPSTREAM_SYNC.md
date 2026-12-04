@@ -24,7 +24,7 @@ gh workflow run release.yml -R rohit3a/r3-code-releases \
 
 - **Linux** (`ubuntu-24.04`) runs the compatibility gate, builds and smoke-tests the AppImage, and creates the draft.
 - **macOS** (`macos-26`, for Xcode 26) runs the same gate and builds, signs, notarizes and smoke-tests the app. It then adds its set to that draft.
-- **Windows** (`windows-2025`) builds and smoke-tests the preview installer beside official T3 Code, then adds its set.
+- **Windows** (`windows-2025`) builds and smoke-tests the unsigned installer beside official T3 Code, then adds its set.
 - **Publish** runs only with `publish=true` and only after all three sets are sealed on the draft. With `publish=false` the draft waits for `node scripts/r3-release.ts --publish`, or for a dispatch with `publish=true`.
 - **Full test suite** runs alongside for information and never blocks a release.
 
@@ -66,7 +66,7 @@ node scripts/r3-release.ts --publish \
 
 Run `--publish` after approving the exact draft. Omitting all three mode flags builds and creates a draft in one command. Keep the verified output through approval so the publisher can match it to the uploaded assets.
 
-One tag carries a macOS set, a Linux set and, optionally, a Windows set. Each host builds and drafts its own set from the same source commit. A draft step uploads its set's seal, `r3-release-mac.json`, `r3-release-linux.json` or `r3-release-windows.json`, only after every asset in the set is uploaded and verified. `--publish` refuses the draft until the macOS and Linux seals are present and every sealed asset matches. It accepts a draft with no Windows assets, but refuses one with part of a Windows set. It also refuses any asset that is not part of a set, so an interrupted upload can never be published. Rerun the same `--draft` command to finish an interrupted set. If an asset of an unsealed set must be replaced, delete it on GitHub first.
+One tag carries a macOS set, a Linux set and a Windows set. Each host builds and drafts its own set from the same source commit. A draft step uploads its set's seal, `r3-release-mac.json`, `r3-release-linux.json` or `r3-release-windows.json`, only after every asset in the set is uploaded and verified. `--publish` refuses the draft until the macOS, Linux and Windows seals are present and every sealed asset matches; Windows builds read their update feed from the newest R3 release, so a release without the Windows set would break them. It also refuses any asset that is not part of a set, so an interrupted upload can never be published. Rerun the same `--draft` command to finish an interrupted set. If an asset of an unsealed set must be replaced, delete it on GitHub first.
 
 ### Linux x64
 
@@ -92,11 +92,11 @@ The AppImage has no version in its name, so electron-updater replaces the instal
 
 Install the first Developer ID DMG manually over the existing R3 Code app. The bundle ID remains `com.rohit3a.r3code`; the data is T3 Code's `~/.t3`. macOS prompts again on first access to protected folders after the signing identity changes. Later updates signed by the same team retain those grants.
 
-### Windows x64 (unsigned preview)
+### Windows x64 (unsigned)
 
-The Windows set is one unsigned per-user NSIS installer, `R3-Code-<version>-x64.exe`, sealed by `r3-release-windows.json`. It has no updater feed, and R3 on Windows doesn't update itself: its update panel points to the releases page.
+The Windows set is an unsigned per-user NSIS installer, `R3-Code-<version>-x64.exe`, its blockmap, and electron-updater's Windows channel file, `nightly.yml` (or `latest.yml` on stable), sealed by `r3-release-windows.json`. R3 on Windows updates itself from that channel file like macOS and Linux. The installer is unsigned, so its `app-update.yml` pins no publisher: electron-updater checks the download's sha512 from the channel file but not an Authenticode signature. Windows SmartScreen may still warn on a first manual install. Builds before the channel file existed never update and need one manual install. `--publish` refuses a release without the Windows set, because Windows installs read that channel file from the newest release.
 
-The release workflow's Windows job builds it on a hosted `windows-2025` runner with `node scripts/r3-release-windows.ts`. It builds the installer, installs official T3 Code and then R3 silently, and checks R3's install folder (`%LOCALAPPDATA%\Programs\r3code`), NSIS GUID, uninstall and Start-menu entries, and provenance. It opens a terminal through the installed node-pty and has the resource monitor sample a process. It starts R3 with a temporary profile and an inherited `T3CODE_HOME` naming that profile's `.t3`, checks that it serves on port 3774 from that `.t3`, then quits and uninstalls it and checks that the real profile's T3 Code data is untouched. It then waits for the draft and attaches its set with `node scripts/r3-release.ts --draft`.
+The release workflow's Windows job builds it on a hosted `windows-2025` runner with `node scripts/r3-release-windows.ts`. It builds the installer, installs official T3 Code and then R3 silently, and checks R3's install folder (`%LOCALAPPDATA%\Programs\r3code`), NSIS GUID, uninstall and Start-menu entries, and provenance. It checks the packaged `app-update.yml` is R3's feed on the release channel with no pinned publisher, and runs the build's electron-updater against that file with a stand-in GitHub that serves only this tag on `rohit3a/r3-code-releases`, so the update check must resolve the channel file to this installer's URL, sha512 and size before anything is published. It opens a terminal through the installed node-pty and has the resource monitor sample a process. It starts R3 with a temporary profile and an inherited `T3CODE_HOME` naming that profile's `.t3`, checks that it serves on port 3774 from that `.t3`, then quits and uninstalls it and checks that the real profile's T3 Code data is untouched. It then waits for the draft and attaches its set with `node scripts/r3-release.ts --draft`.
 
 R3 on Windows runs on T3 Code's data in `%USERPROFILE%\.t3` and keeps its Electron profile in `%APPDATA%\r3code`. It installs beside T3 Code's app and never removes it, but only one of them can run on that data at a time. It doesn't add a `t3` command to PATH, so T3 Code's `t3` keeps working, and like T3 Code's installer it doesn't register a URL scheme with Windows. The installer doesn't bundle upstream's WSL runtime. R3's WSL backend is untested and not yet separated from T3 Code's.
 

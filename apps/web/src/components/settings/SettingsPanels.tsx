@@ -149,6 +149,7 @@ import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverythi
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 import { BotsDefaultModelPicker } from "../bots/BotModelPicker";
 import { usePrimaryBotsSupported } from "../../state/bots";
+import { APP_BASE_NAME } from "~/branding";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -2577,7 +2578,7 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? gt`How we handle your data, including the pseudonymous product usage data ${{ app: APP_BASE_NAME }} collects.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2592,7 +2593,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by ${{ app: APP_BASE_NAME }}.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

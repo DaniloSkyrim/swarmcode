@@ -607,10 +607,11 @@ it.effect("Hatch installs both healthchecks once and scheduled runs cannot use t
       ],
     );
     for (const routine of routines.values()) {
-      // Hatch's healthchecks post into its main chat in the chat's own mode, never a forced one.
+      // Hatch's healthchecks post into its main chat in Hatch's own mode, not the chat's.
       assert.equal(routine.threadId, mainThreadId);
       assert.equal(routine.threadMode, "fresh_session");
-      assert.equal(routine.runtimeMode, "full-access");
+      assert.equal(routine.runtimeMode, hatch.defaultRuntimeMode);
+      assert.notEqual(routine.runtimeMode, shell(mainThreadId).runtimeMode);
       assert.deepStrictEqual(routine.modelSelection, modelSelection);
       assert.include(routine.prompt, "Use read tools only");
     }

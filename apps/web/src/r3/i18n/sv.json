@@ -476,5 +476,62 @@
   "5208827b33588c09": "R3 Code flyttar in sina gamla data.",
   "f9c793f9408886d3": "T3 Code öppnas av sig självt",
   "651897b8e4031026": "Av. R3 Code stängde av T3 Codes startposter så att det behåller de delade data. Om du slår på detta startar T3 Code vid inloggning igen.",
-  "80a3312df8d96625": "T3 Code startar vid inloggning och kan ta de delade data från R3 Code."
+  "80a3312df8d96625": "T3 Code startar vid inloggning och kan ta de delade data från R3 Code.",
+  "b5fee16c5a98ef80": "Av. T3 Codes startposter är avstängda. Om du slår på detta startar T3 Code vid inloggning igen.",
+  "71b4aff0e6c10d6f": [
+    "När du klickar på en länk till en pull request öppnas den i ",
+    ["app"],
+    ". Stäng av för att öppna länkar till pull requests som vanliga länkar, hos din Git-värd."
+  ],
+  "79b285a9f594b2b7": ["Återställ Öppna pull requests i ", ["app"], " till standard"],
+  "b1fd95a1de9cb753": ["Öppna pull requests i ", ["app"]],
+  "706dc80c474529e7": [
+    "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    "-",
+    "pool, tillagd under",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Enheter"
+    },
+    ". En alfaversion som kan ändras eller sluta fungera. ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " installerar aldrig Simlock."
+  ],
+  "e3ce125e2b163783": [
+    "Kör agenter på den här datorn. Stäng av för att bara använda ",
+    ["app"],
+    " med fjärrmiljöer."
+  ],
+  "2ae8642a5540cda6": [
+    ["app"],
+    " startar om utan att köra en server på den här datorn. Agenter och terminaler som körs här stoppas, och andra enheter kan inte längre ansluta till den här datorn. Dina projekt, din historik och dina fjärrmiljöer påverkas inte."
+  ],
+  "d831725571f2ab8d": [["app"], " startar om och börjar köra en server på den här datorn igen."],
+  "a68df2eecaa3c599": [
+    "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan ",
+    ["app"],
+    " är öppen."
+  ],
+  "45d944fd72c4d123": [
+    "Hur vi hanterar dina data, inklusive de pseudonyma produktanvändningsdata som ",
+    ["app"],
+    " samlar in."
+  ],
+  "909059948b8512e8": [
+    "Meddelanden för beroenden, resurser och valfria verktyg som ",
+    ["app"],
+    " använder."
+  ],
+  "03154adabf5b3ddb": "R3 Code körs nu på T3 Codes data, så T3 Code kan inte också starta vid inloggning."
 }

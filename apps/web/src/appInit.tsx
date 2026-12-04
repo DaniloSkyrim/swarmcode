@@ -57,6 +57,8 @@ import {
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { botRouteMainThreadRef } from "./r3/botRouteThread";
+import { botsListAtom } from "./state/bots";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
@@ -134,12 +136,17 @@ function startClientAppearance(): void {
 }
 
 function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
-  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  const params = router.state.matches.at(-1)?.params ?? {};
+  const target = resolveThreadRouteTarget(params);
   const draft =
     target?.kind === "draft"
       ? useComposerDraftStore.getState().getDraftSession(target.draftId)
       : null;
-  return resolveActiveThreadRouteRef(target, draft);
+  return (
+    resolveActiveThreadRouteRef(target, draft) ??
+    // R3: a bot's page shows its main chat.
+    botRouteMainThreadRef(params, appAtomRegistry.get(botsListAtom))
+  );
 }
 
 function windowTitleThreadStatus(
@@ -225,6 +232,7 @@ function startDocumentTitle(router: AppRouter): void {
   onCurrentMessagesChange(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
+  appAtomRegistry.subscribe(botsListAtom, updateOpenThread);
 }
 
 /**

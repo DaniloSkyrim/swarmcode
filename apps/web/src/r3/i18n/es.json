@@ -476,5 +476,62 @@
   "5208827b33588c09": "R3 Code está trasladando sus datos antiguos.",
   "f9c793f9408886d3": "T3 Code se abre solo",
   "651897b8e4031026": "Desactivado. R3 Code desactivó las entradas de inicio de T3 Code para conservar los datos compartidos. Si lo activas, T3 Code volverá a abrirse al iniciar sesión.",
-  "80a3312df8d96625": "T3 Code se abre al iniciar sesión y puede quitarle los datos compartidos a R3 Code."
+  "80a3312df8d96625": "T3 Code se abre al iniciar sesión y puede quitarle los datos compartidos a R3 Code.",
+  "b5fee16c5a98ef80": "Desactivado. Las entradas de inicio de T3 Code están desactivadas. Si lo activas, T3 Code volverá a abrirse al iniciar sesión.",
+  "71b4aff0e6c10d6f": [
+    "Al hacer clic en un enlace de pull request se abre en ",
+    ["app"],
+    ". Desactívalo para abrir los enlaces de pull requests como cualquier otro enlace, en tu host de git."
+  ],
+  "79b285a9f594b2b7": ["Restablecer abrir pull requests en ", ["app"], " al valor predeterminado"],
+  "b1fd95a1de9cb753": ["Abrir pull requests en ", ["app"]],
+  "706dc80c474529e7": [
+    "Permite que el panel Dispositivo alquile simuladores y emuladores de tu propio",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    " ",
+    "pool, añadido en",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Dispositivos"
+    },
+    ". Es una versión alfa que puede cambiar o fallar. ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " nunca instala Simlock."
+  ],
+  "e3ce125e2b163783": [
+    "Ejecuta agentes en este equipo. Desactívalo para usar ",
+    ["app"],
+    " solo con entornos remotos."
+  ],
+  "2ae8642a5540cda6": [
+    ["app"],
+    " se reiniciará sin ejecutar un servidor en este equipo. Se detendrán los agentes y terminales que se ejecuten aquí, y otros dispositivos ya no podrán conectarse a este equipo. Tus proyectos, el historial y los entornos remotos no se ven afectados."
+  ],
+  "d831725571f2ab8d": [["app"], " se reiniciará y volverá a ejecutar un servidor en este equipo."],
+  "a68df2eecaa3c599": [
+    "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación. Se aplica a este dispositivo mientras ",
+    ["app"],
+    " está abierto."
+  ],
+  "45d944fd72c4d123": [
+    "Cómo tratamos tus datos, incluidos los datos de uso del producto seudonimizados que recopila ",
+    ["app"],
+    "."
+  ],
+  "909059948b8512e8": [
+    "Avisos de las dependencias, recursos y herramientas opcionales que usa ",
+    ["app"],
+    "."
+  ],
+  "03154adabf5b3ddb": "R3 Code ahora usa los datos de T3 Code, así que T3 Code no puede abrirse también al iniciar sesión."
 }

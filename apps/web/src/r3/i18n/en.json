@@ -476,5 +476,62 @@
   "5208827b33588c09": "R3 Code is moving its old data in.",
   "f9c793f9408886d3": "T3 Code opens by itself",
   "651897b8e4031026": "Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.",
-  "80a3312df8d96625": "T3 Code starts at login and can take the shared data from R3 Code."
+  "80a3312df8d96625": "T3 Code starts at login and can take the shared data from R3 Code.",
+  "b5fee16c5a98ef80": "Off. T3 Code's startup entries are turned off. Turning this on lets T3 Code start at login again.",
+  "71b4aff0e6c10d6f": [
+    "Clicking a pull request link opens it in ",
+    ["app"],
+    ". Turn off to open pull request links like any other link, on your git host."
+  ],
+  "79b285a9f594b2b7": ["Reset open pull requests in ", ["app"], " to default"],
+  "b1fd95a1de9cb753": ["Open pull requests in ", ["app"]],
+  "706dc80c474529e7": [
+    "Let the Device panel lease simulators and emulators from your own",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    " ",
+    "pool, added in",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Devices"
+    },
+    ". An alpha that may change or break. ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " never installs Simlock."
+  ],
+  "e3ce125e2b163783": [
+    "Run agents on this computer. Turn off to use ",
+    ["app"],
+    " only with remote environments."
+  ],
+  "2ae8642a5540cda6": [
+    ["app"],
+    " will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected."
+  ],
+  "d831725571f2ab8d": [["app"], " will restart and start running a server on this computer again."],
+  "a68df2eecaa3c599": [
+    "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while ",
+    ["app"],
+    " is open."
+  ],
+  "45d944fd72c4d123": [
+    "How we handle your data, including the pseudonymous product usage data ",
+    ["app"],
+    " collects."
+  ],
+  "909059948b8512e8": [
+    "Notices for dependencies, assets, and optional tools used by ",
+    ["app"],
+    "."
+  ],
+  "03154adabf5b3ddb": "R3 Code now runs on T3 Code's data, so T3 Code can't also open at login."
 }

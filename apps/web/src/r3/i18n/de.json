@@ -476,5 +476,65 @@
   "5208827b33588c09": "R3 Code übernimmt gerade seine alten Daten.",
   "f9c793f9408886d3": "T3 Code startet von selbst",
   "651897b8e4031026": "Aus. R3 Code hat die Autostart-Einträge von T3 Code abgeschaltet, damit es die gemeinsamen Daten behält. Wenn du das einschaltest, startet T3 Code wieder bei der Anmeldung.",
-  "80a3312df8d96625": "T3 Code startet bei der Anmeldung und kann R3 Code die gemeinsamen Daten wegnehmen."
+  "80a3312df8d96625": "T3 Code startet bei der Anmeldung und kann R3 Code die gemeinsamen Daten wegnehmen.",
+  "b5fee16c5a98ef80": "Aus. Die Autostart-Einträge von T3 Code sind abgeschaltet. Wenn du das einschaltest, startet T3 Code wieder bei der Anmeldung.",
+  "71b4aff0e6c10d6f": [
+    "Ein Klick auf einen Pull-Request-Link öffnet ihn in ",
+    ["app"],
+    ". Schalte das aus, um Pull-Request-Links wie andere Links bei deinem Git-Host zu öffnen."
+  ],
+  "79b285a9f594b2b7": ["Pull Requests in ", ["app"], " öffnen auf Standard zurücksetzen"],
+  "b1fd95a1de9cb753": ["Pull Requests in ", ["app"], " öffnen"],
+  "706dc80c474529e7": [
+    "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    "-",
+    "Pool leihen, hinzugefügt unter",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Geräte"
+    },
+    ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " installiert Simlock nie."
+  ],
+  "e3ce125e2b163783": [
+    "Agenten auf diesem Computer ausführen. Ausschalten, um ",
+    ["app"],
+    " nur mit Remote-Umgebungen zu nutzen."
+  ],
+  "2ae8642a5540cda6": [
+    ["app"],
+    " startet neu, ohne einen Server auf diesem Computer auszuführen. Hier laufende Agenten und Terminals werden beendet, und andere Geräte können sich nicht mehr mit diesem Computer verbinden. Deine Projekte, dein Verlauf und deine Remote-Umgebungen sind nicht betroffen."
+  ],
+  "d831725571f2ab8d": [
+    ["app"],
+    " startet neu und führt wieder einen Server auf diesem Computer aus."
+  ],
+  "a68df2eecaa3c599": [
+    "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange ",
+    ["app"],
+    " geöffnet ist."
+  ],
+  "45d944fd72c4d123": [
+    "Wie wir mit deinen Daten umgehen, einschließlich der pseudonymen Produktnutzungsdaten, die ",
+    ["app"],
+    " erfasst."
+  ],
+  "909059948b8512e8": [
+    "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die ",
+    ["app"],
+    " verwendet."
+  ],
+  "03154adabf5b3ddb": "R3 Code läuft jetzt mit den Daten von T3 Code, deshalb kann T3 Code nicht zusätzlich bei der Anmeldung starten."
 }

@@ -1538,7 +1538,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = botTree?.rowKeys(orderedThreadKeys, pinnedThreads.length) ?? [
+  const orderedRowKeys = botTree?.rowKeys(orderedThreadKeys) ?? [
     ...draftIdByRowKey.keys(),
     ...orderedThreadKeys,
   ];
@@ -2104,7 +2104,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(activeThreads, "active");
+    // R3: bot mode draws the active threads as its tree above Pinned, outside the sortable list.
+    const activeRows = botTree === null ? rowsOf(activeThreads, "active") : [];
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
     if (workingThreads.length > 0) {
@@ -2138,11 +2139,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => {
     if (
       dragState !== null &&
-      !sidebarListItems.some((item) => item.kind === "thread" && item.key === dragState.activeKey)
+      !sidebarListItems.some(
+        (item) => item.kind === "thread" && item.key === dragState.activeKey,
+      ) &&
+      botTree?.drawsRow(dragState.activeKey) !== true
     ) {
       cancelThreadDrag();
     }
-  }, [cancelThreadDrag, dragState, sidebarListItems]);
+  }, [botTree, cancelThreadDrag, dragState, sidebarListItems]);
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
@@ -3764,6 +3768,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      botTree === null ? null : (
+                        <SidebarBotModeGroups
+                          key="bot-mode-groups"
+                          tree={botTree}
+                          revealRowClassName={REVEAL_ROW_CLASS_NAME}
+                          renderThreadRow={(thread, parentRowId) =>
+                            renderThreadRow(thread, "active", parentRowId)
+                          }
+                        />
+                      ),
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
@@ -3781,25 +3795,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
-                        if (
-                          (projectFolders !== null || botTree !== null) &&
-                          item.section === "active"
-                        )
-                          continue;
+                        if (projectFolders !== null && item.section === "active") continue;
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
-                        continue;
-                      }
-                      if (botTree !== null && item.marker === "active-placeholder") {
-                        items.push(
-                          <SidebarBotModeGroups
-                            key="bot-mode-groups"
-                            tree={botTree}
-                            revealRowClassName={REVEAL_ROW_CLASS_NAME}
-                            renderThreadRow={(thread, parentRowId) =>
-                              renderThreadRow(thread, "active", parentRowId)
-                            }
-                          />,
-                        );
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -3886,6 +3883,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Active`}
                               showHint={
                                 from !== null &&
+                                botTree === null &&
                                 (activeThreads.length === 0 ||
                                   (from === "active" &&
                                     activeThreads.length === 1 &&
@@ -3953,6 +3951,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Settled`}
                               showHint={
                                 from !== null &&
+                                botTree === null &&
                                 (renderedSettledThreads.length === 0 ||
                                   (from === "settled" &&
                                     renderedSettledThreads.length === 1 &&

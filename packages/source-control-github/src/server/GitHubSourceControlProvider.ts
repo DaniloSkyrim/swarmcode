@@ -121,9 +121,17 @@ function authAccounts(accounts: ReadonlyArray<GitHubAuthStatusAccount>) {
   }));
 }
 
+// R3: `brew` only fits macOS; elsewhere the upgrade goes through the system's package manager.
+function ghUpgradeExample(platform: NodeJS.Platform | undefined): string {
+  if (platform === "darwin") return "`brew upgrade gh`";
+  if (platform === "win32") return "`winget upgrade GitHub.cli`";
+  return "your package manager, see https://github.com/cli/cli#installation";
+}
+
 export function parseGitHubAuth(
   input: SourceControlAuthProbeInput,
   settings: GitHubClient.GitHubSettings = readSourceControlHostSettings(GitHubClient.settings, {}),
+  platform?: NodeJS.Platform,
 ) {
   const output = combinedAuthOutput(input);
   const authStatus = parseGitHubAuthStatus(input.stdout);
@@ -182,8 +190,7 @@ export function parseGitHubAuth(
   if (input.exitCode !== 0 && output.includes("unknown flag: --json")) {
     return providerAuth({
       status: "unknown",
-      detail:
-        "GitHub CLI is too old to report sign-in status. Update `gh` to 2.81.0 or newer (for example `brew upgrade gh`) and rescan.",
+      detail: `GitHub CLI is too old to report sign-in status. Update \`gh\` to 2.81.0 or newer (for example ${ghUpgradeExample(platform)}) and rescan.`,
     });
   }
 
@@ -226,6 +233,7 @@ export const makeDiscovery = Effect.gen(function* () {
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
   const process = yield* makeGhProcess;
   const environment = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
   const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
   const offerAppSignIn = <A extends SourceControlProviderDiscoveryItem>(item: A): A =>
     appSignIn.enabled ? { ...item, appSignIn: true } : item;
@@ -248,7 +256,7 @@ export const makeDiscovery = Effect.gen(function* () {
         process: {
           run: (input) => process.run({ ...input, concurrency: GH_PROCESS_CONCURRENCY }),
         },
-        spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings) },
+        spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings, platform) },
       });
       const saved = yield* Effect.result(
         requireSettingsSecretLiteral(settings.tokens["github.com"], current?.secretProviders ?? {}),

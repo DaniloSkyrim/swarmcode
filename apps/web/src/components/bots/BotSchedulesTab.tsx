@@ -268,7 +268,9 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                       <span>
                         {gt`Runs in: ${{ mode: messages(BOT_RUNTIME_MODE_LABELS[task.runtimeMode]) }}`}
                       </span>
-                      {task.nextRunAt ? (
+                      {!task.enabled ? (
+                        <span>{gt`Paused`}</span>
+                      ) : task.nextRunAt ? (
                         <span>{gt`Next: ${{ time: formatDateTime(task.nextRunAt, locale) }}`}</span>
                       ) : null}
                       {task.lastRunAt ? (

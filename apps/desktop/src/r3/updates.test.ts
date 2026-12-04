@@ -8,22 +8,41 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "../updates/DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { makeHarness } from "../updates/updatesTestHarness.ts";
-import { R3_RELEASES_PAGE, r3UpdatesUnavailableReason } from "./updates.ts";
 
 const r3Feed = (channel: "latest" | "nightly") =>
   `provider: github\nowner: rohit3a\nrepo: r3-code-releases\nchannel: ${channel}\nupdaterCacheDirName: r3code-updater\n`;
 const officialFeed = "provider: github\nowner: pingdotgg\nrepo: t3code\n";
+const r3Version = "1.2.3-nightly.20261127.5.r3.1";
 
 describe("R3 updates on Windows", () => {
-  it("names the releases page only where R3 has no feed", () => {
-    assert.include(r3UpdatesUnavailableReason("win32") ?? "", R3_RELEASES_PAGE);
-    assert.isNull(r3UpdatesUnavailableReason("darwin"));
-    assert.isNull(r3UpdatesUnavailableReason("linux"));
+  it.effect("updates from the packaged R3 feed with the standard updater", () => {
+    const harness = makeHarness({
+      platform: "win32",
+      env: { T3CODE_APP_FLAVOR: "r3" },
+      appVersion: r3Version,
+      appUpdateYml: r3Feed("nightly"),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktopState = yield* DesktopState.DesktopState;
+        yield* updates.configure;
+        const state = yield* updates.getState;
+        assert.equal(state.status, "idle");
+        assert.equal(state.channel, "nightly");
+        assert.isTrue(state.enabled);
+        assert.isTrue(yield* Ref.get(desktopState.canInstallUpdates));
+        // The packaged feed answers; nothing points the updater anywhere else.
+        assert.deepEqual(harness.feedUrls(), []);
+        assert.isTrue((yield* updates.check("menu")).checked);
+        assert.equal(harness.checkCount(), 1);
+      }),
+    ).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("never follows a feed, T3 Code's or R3's, and never checks", () =>
+  it.effect("never follows T3 Code's feed, an altered R3 feed, or a mirror", () =>
     Effect.gen(function* () {
-      const feeds = [undefined, officialFeed, r3Feed("nightly"), r3Feed("latest")];
+      const feeds = [undefined, officialFeed, `${r3Feed("nightly")}host: example.com\n`];
       const policies = [
         DesktopUpdatePolicy.unmanagedUpdatePolicy,
         {
@@ -37,7 +56,7 @@ describe("R3 updates on Windows", () => {
             platform: "win32",
             // The harness turns mock updates on; R3 must ignore them too.
             env: { T3CODE_APP_FLAVOR: "r3" },
-            appVersion: "1.2.3-nightly.20261127.5.r3.1",
+            appVersion: r3Version,
             policy,
             ...(appUpdateYml === undefined ? {} : { appUpdateYml }),
           });
@@ -50,7 +69,6 @@ describe("R3 updates on Windows", () => {
               const state = yield* updates.getState;
               assert.equal(state.status, "disabled");
               assert.isFalse(state.enabled);
-              assert.include(state.message ?? "", R3_RELEASES_PAGE);
               assert.isFalse((yield* updates.check("menu")).checked);
               assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
               assert.equal(harness.checkCount(), 0);

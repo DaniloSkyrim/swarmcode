@@ -494,5 +494,65 @@
   "5208827b33588c09": "R3 Code przenosi swoje stare dane.",
   "f9c793f9408886d3": "T3 Code uruchamia się samodzielnie",
   "651897b8e4031026": "Wyłączone. R3 Code wyłączył wpisy autostartu T3 Code, aby zachować wspólne dane. Po włączeniu T3 Code znów będzie uruchamiany przy logowaniu.",
-  "80a3312df8d96625": "T3 Code uruchamia się przy logowaniu i może przejąć wspólne dane od R3 Code."
+  "80a3312df8d96625": "T3 Code uruchamia się przy logowaniu i może przejąć wspólne dane od R3 Code.",
+  "b5fee16c5a98ef80": "Wyłączone. Wpisy autostartu T3 Code są wyłączone. Po włączeniu T3 Code znów będzie uruchamiany przy logowaniu.",
+  "71b4aff0e6c10d6f": [
+    "Kliknięcie linku pull request otwiera go w ",
+    ["app"],
+    ". Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita."
+  ],
+  "79b285a9f594b2b7": ["Resetuj otwieranie pull requestów w ", ["app"], " do wartości domyślnej"],
+  "b1fd95a1de9cb753": ["Otwieraj pull requesty w ", ["app"]],
+  "706dc80c474529e7": [
+    "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    " ",
+    "puli, dodanej w",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Urządzenia"
+    },
+    ". Wersja alfa, która może się zmienić lub zepsuć. ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " nigdy nie instaluje Simlock."
+  ],
+  "e3ce125e2b163783": [
+    "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać ",
+    ["app"],
+    " tylko ze zdalnymi środowiskami."
+  ],
+  "2ae8642a5540cda6": [
+    ["app"],
+    " uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian."
+  ],
+  "d831725571f2ab8d": [
+    ["app"],
+    " uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze."
+  ],
+  "a68df2eecaa3c599": [
+    "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy ",
+    ["app"],
+    " jest otwarty."
+  ],
+  "45d944fd72c4d123": [
+    "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera ",
+    ["app"],
+    "."
+  ],
+  "909059948b8512e8": [
+    "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez ",
+    ["app"],
+    "."
+  ],
+  "03154adabf5b3ddb": "R3 Code działa teraz na danych T3 Code, więc T3 Code nie może też uruchamiać się przy logowaniu."
 }

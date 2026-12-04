@@ -40,14 +40,13 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
-import { r3UpdatesUnavailableReason } from "../r3/updates.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
 import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { isR3UpdatePlatform, readR3ReleaseFeed } from "@t3tools/shared/r3ReleaseFeed";
+import { readR3ReleaseFeed } from "@t3tools/shared/r3ReleaseFeed";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -466,11 +465,7 @@ export const make = Effect.gen(function* () {
 
   const readPackagedFeed = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
     Effect.flatMap((raw) =>
-      isR3
-        ? isR3UpdatePlatform(environment.platform)
-          ? readR3ReleaseFeed(raw)
-          : Effect.succeed(false)
-        : parseAppUpdateYml(raw).pipe(Effect.map(Option.isSome)),
+      isR3 ? readR3ReleaseFeed(raw) : parseAppUpdateYml(raw).pipe(Effect.map(Option.isSome)),
     ),
     Effect.orElseSucceed(() => false),
   );
@@ -488,8 +483,6 @@ export const make = Effect.gen(function* () {
 
   const resolveDisabledReason = Effect.gen(function* () {
     const hasFeed = yield* Ref.get(hasPackagedFeed);
-    const r3Reason = isR3 ? r3UpdatesUnavailableReason(environment.platform) : null;
-    if (r3Reason !== null) return Option.some(r3Reason);
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,

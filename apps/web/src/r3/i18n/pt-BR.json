@@ -476,5 +476,68 @@
   "5208827b33588c09": "O R3 Code está transferindo os dados antigos.",
   "f9c793f9408886d3": "O T3 Code abre sozinho",
   "651897b8e4031026": "Desligado. O R3 Code desligou as entradas de inicialização do T3 Code para manter os dados compartilhados. Ligar isso faz o T3 Code voltar a abrir ao fazer login.",
-  "80a3312df8d96625": "O T3 Code abre ao fazer login e pode tomar os dados compartilhados do R3 Code."
+  "80a3312df8d96625": "O T3 Code abre ao fazer login e pode tomar os dados compartilhados do R3 Code.",
+  "b5fee16c5a98ef80": "Desligado. As entradas de inicialização do T3 Code estão desligadas. Ligar isso faz o T3 Code voltar a abrir ao fazer login.",
+  "71b4aff0e6c10d6f": [
+    "Clicar em um link de pull request o abre no ",
+    ["app"],
+    ". Desative para abrir links de pull request como qualquer outro link, no seu host git."
+  ],
+  "79b285a9f594b2b7": ["Redefinir \"Abrir pull requests no ", ["app"], "\" para o padrão"],
+  "b1fd95a1de9cb753": ["Abrir pull requests no ", ["app"]],
+  "706dc80c474529e7": [
+    "Permite que o painel Dispositivo reserve simuladores e emuladores do seu próprio pool",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    ",",
+    " ",
+    "adicionado em",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Dispositivos"
+    },
+    ". Recurso alfa que pode mudar ou quebrar. O ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " nunca instala o Simlock."
+  ],
+  "e3ce125e2b163783": [
+    "Executa agentes neste computador. Desative para usar o ",
+    ["app"],
+    " só com ambientes remotos."
+  ],
+  "2ae8642a5540cda6": [
+    "O ",
+    ["app"],
+    " vai reiniciar sem executar um servidor neste computador. Agentes e terminais em execução aqui vão parar, e outros dispositivos não poderão mais se conectar a este computador. Seus projetos, histórico e ambientes remotos não são afetados."
+  ],
+  "d831725571f2ab8d": [
+    "O ",
+    ["app"],
+    " vai reiniciar e voltar a executar um servidor neste computador."
+  ],
+  "a68df2eecaa3c599": [
+    "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o ",
+    ["app"],
+    " está aberto."
+  ],
+  "45d944fd72c4d123": [
+    "Como tratamos seus dados, incluindo os dados de uso do produto pseudonimizados que o ",
+    ["app"],
+    " coleta."
+  ],
+  "909059948b8512e8": [
+    "Avisos de dependências, recursos e ferramentas opcionais usados pelo ",
+    ["app"],
+    "."
+  ],
+  "03154adabf5b3ddb": "O R3 Code agora roda com os dados do T3 Code, então o T3 Code não pode abrir também ao fazer login."
 }

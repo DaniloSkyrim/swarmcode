@@ -476,5 +476,70 @@
   "5208827b33588c09": "R3 Code transfère ses anciennes données.",
   "f9c793f9408886d3": "T3 Code s’ouvre tout seul",
   "651897b8e4031026": "Désactivé. R3 Code a désactivé les entrées de démarrage de T3 Code pour garder les données partagées. Activer cette option permet à T3 Code de redémarrer à l’ouverture de session.",
-  "80a3312df8d96625": "T3 Code démarre à l’ouverture de session et peut prendre les données partagées à R3 Code."
+  "80a3312df8d96625": "T3 Code démarre à l’ouverture de session et peut prendre les données partagées à R3 Code.",
+  "b5fee16c5a98ef80": "Désactivé. Les entrées de démarrage de T3 Code sont désactivées. Activer cette option permet à T3 Code de redémarrer à l’ouverture de session.",
+  "71b4aff0e6c10d6f": [
+    "Un clic sur un lien de pull request l’ouvre dans ",
+    ["app"],
+    ". Désactivez cette option pour ouvrir ces liens comme les autres, sur votre hébergeur git."
+  ],
+  "79b285a9f594b2b7": [
+    "Réinitialiser l’ouverture des pull requests dans ",
+    ["app"],
+    " à la valeur par défaut"
+  ],
+  "b1fd95a1de9cb753": ["Ouvrir les pull requests dans ", ["app"]],
+  "706dc80c474529e7": [
+    "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    ",",
+    " ",
+    "ajouté dans",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Appareils"
+    },
+    ". Une version alpha susceptible de changer ou de casser. ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " n’installe jamais Simlock."
+  ],
+  "e3ce125e2b163783": [
+    "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser ",
+    ["app"],
+    " uniquement avec des environnements distants."
+  ],
+  "2ae8642a5540cda6": [
+    ["app"],
+    " va redémarrer sans exécuter de serveur sur cet ordinateur. Les agents et terminaux en cours ici s’arrêteront, et les autres appareils ne pourront plus se connecter à cet ordinateur. Vos projets, votre historique et vos environnements distants ne sont pas affectés."
+  ],
+  "d831725571f2ab8d": [
+    ["app"],
+    " va redémarrer et exécuter à nouveau un serveur sur cet ordinateur."
+  ],
+  "a68df2eecaa3c599": [
+    "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que ",
+    ["app"],
+    " est ouvert."
+  ],
+  "45d944fd72c4d123": [
+    "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par ",
+    ["app"],
+    "."
+  ],
+  "909059948b8512e8": [
+    "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par ",
+    ["app"],
+    "."
+  ],
+  "03154adabf5b3ddb": "R3 Code utilise désormais les données de T3 Code, donc T3 Code ne peut pas aussi s'ouvrir à la connexion."
 }

@@ -52,6 +52,7 @@ const windows = manifestFor("windows");
 const seals = new Map<R3Platform, Manifest>([
   ["mac", mac],
   ["linux", linux],
+  ["windows", windows],
 ]);
 
 describe("platform-sealed R3 releases", () => {
@@ -90,14 +91,23 @@ describe("platform-sealed R3 releases", () => {
   });
 
   it("publishes only when every platform's sealed set is uploaded", () => {
-    const complete = draft([...uploaded(mac), ...uploaded(linux)]);
+    const complete = draft([...uploaded(mac), ...uploaded(linux), ...uploaded(windows)]);
     assert.isUndefined(unpublishableReason(complete, seals, plan, sourceCommit));
     assert.match(
-      unpublishableReason(complete, new Map([["mac", mac]]), plan, sourceCommit) ?? "",
+      unpublishableReason(
+        complete,
+        new Map([
+          ["mac", mac],
+          ["windows", windows],
+        ]),
+        plan,
+        sourceCommit,
+      ) ?? "",
       /linux set is not sealed/,
     );
     const partial = draft([
       ...uploaded(mac),
+      ...uploaded(windows),
       ...uploaded(linux).filter(({ name }) => name !== plan.linuxMetadata),
     ]);
     assert.match(
@@ -107,20 +117,21 @@ describe("platform-sealed R3 releases", () => {
     assert.match(unpublishableReason(complete, seals, plan, "d".repeat(40)) ?? "", /another build/);
   });
 
-  it("publishes with or without a complete Windows set, never with part of one", () => {
+  it("requires a complete Windows set to publish", () => {
     const required = [...uploaded(mac), ...uploaded(linux)];
-    const withWindows = new Map([...seals, ["windows", windows] as const]);
+    const withoutWindows = new Map([...seals].filter(([platform]) => platform !== "windows"));
     assert.deepEqual(releaseAssetNames(plan, "windows"), [
       "R3-Code-0.1.14-nightly.20261127.5359.r3.1-x64.exe",
+      "R3-Code-0.1.14-nightly.20261127.5359.r3.1-x64.exe.blockmap",
+      "nightly.yml",
     ]);
-    assert.isUndefined(unpublishableReason(draft(required), seals, plan, sourceCommit));
+    // Windows builds read their feed from the newest release, so one without it breaks them.
+    assert.match(
+      unpublishableReason(draft(required), withoutWindows, plan, sourceCommit) ?? "",
+      /windows set is not sealed/,
+    );
     assert.isUndefined(
-      unpublishableReason(
-        draft([...required, ...uploaded(windows)]),
-        withWindows,
-        plan,
-        sourceCommit,
-      ),
+      unpublishableReason(draft([...required, ...uploaded(windows)]), seals, plan, sourceCommit),
     );
     // The installer without its seal: an interrupted Windows draft step.
     assert.match(
@@ -129,7 +140,7 @@ describe("platform-sealed R3 releases", () => {
           ...required,
           ...uploaded(windows).filter(({ name }) => name === plan.windowsInstaller),
         ]),
-        seals,
+        withoutWindows,
         plan,
         sourceCommit,
       ) ?? "",
@@ -142,7 +153,7 @@ describe("platform-sealed R3 releases", () => {
           ...required,
           ...uploaded(windows).filter(({ name }) => name !== plan.windowsInstaller),
         ]),
-        withWindows,
+        seals,
         plan,
         sourceCommit,
       ) ?? "",
@@ -151,24 +162,55 @@ describe("platform-sealed R3 releases", () => {
     assert.match(
       unpublishableReason(
         draft([...required, ...uploaded(windows)]),
-        new Map([...seals, ["windows", { ...windows, sourceCommit: "d".repeat(40) }] as const]),
+        new Map([
+          ...withoutWindows,
+          ["windows", { ...windows, sourceCommit: "d".repeat(40) }] as const,
+        ]),
         plan,
         sourceCommit,
       ) ?? "",
       /windows seal belongs to another build/,
     );
-    // Windows never updates itself, so no Windows feed is a release asset.
-    for (const feed of ["nightly.yml", "latest.yml", `${plan.windowsInstaller}.blockmap`]) {
+    // Windows updates from its channel file, so the feed alone is part of an unsealed set.
+    for (const feed of [plan.windowsMetadata, plan.windowsBlockmap]) {
       assert.match(
         unpublishableReason(
           draft([...required, { name: feed, size: 1, digest: sha256(feed), state: "uploaded" }]),
-          seals,
+          withoutWindows,
           plan,
           sourceCommit,
         ) ?? "",
-        /not an R3 release asset/,
+        /windows set is not sealed/,
       );
     }
+    // The other channel's file is no asset of this release.
+    assert.match(
+      unpublishableReason(
+        draft([
+          ...required,
+          ...uploaded(windows),
+          { name: "latest.yml", size: 1, digest: sha256("latest.yml"), state: "uploaded" },
+        ]),
+        seals,
+        plan,
+        sourceCommit,
+      ) ?? "",
+      /not an R3 release asset/,
+    );
+    // A set sealed without its channel file, as the feedless preview drafts were, never updates.
+    const feedless: Manifest = {
+      ...windows,
+      assets: windows.assets.filter(({ name }) => name === plan.windowsInstaller),
+    };
+    assert.match(
+      unpublishableReason(
+        draft([...required, ...uploaded(feedless)]),
+        new Map([...withoutWindows, ["windows", feedless] as const]),
+        plan,
+        sourceCommit,
+      ) ?? "",
+      /windows seal lists unexpected assets/,
+    );
     // Still required: Windows never stands in for macOS or Linux.
     assert.match(
       unpublishableReason(
@@ -225,7 +267,7 @@ if (group === "release" && action === "view") {
 }
 `;
 
-it.effect("a draft interrupted mid-upload cannot be published until both platforms seal", () =>
+it.effect("a draft interrupted mid-upload cannot be published until every platform seals", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -293,6 +335,10 @@ it.effect("a draft interrupted mid-upload cannot be published until both platfor
       const before = (yield* uploads()).length;
       yield* draftFor(linux);
       assert.equal((yield* uploads()).length, before);
+      const noWindows = yield* Effect.result(publishRelease(plan, linux, env));
+      assert.isTrue(Result.isFailure(noWindows));
+      if (Result.isFailure(noWindows))
+        assert.include(String(noWindows.failure), "windows set is not sealed");
 
       // An interrupted Windows step blocks publishing until it is finished.
       const partialWindows = yield* Effect.result(
