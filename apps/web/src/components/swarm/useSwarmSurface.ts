@@ -50,14 +50,14 @@ export function useSwarmSurface(
   const inSwarm = swarm !== null;
   const sawNoSwarmKeyRef = useRef<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels in-flight entrance overlay and deferred jump if the user switches away from this thread
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels in-flight entrance overlay and deferred jump if this surface is disabled or switches away from this thread
   useEffect(() => {
-    if (!threadKey) return;
+    if (!enabled || !threadKey) return;
     return () => {
       cancelSwarmEntrance(threadKey);
       cancelPendingSwarmJump(threadKey);
     };
-  }, [threadKey]);
+  }, [enabled, threadKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the panel when the server reports a swarm, animating only on a live null -> swarm transition
   useEffect(() => {

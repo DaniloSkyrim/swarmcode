@@ -264,8 +264,9 @@ describe("useSwarmSurface entrance trigger", () => {
       let mainSurface: ReturnType<typeof useSwarmSurface> | null = null;
       await using screen = await render(
         <>
-          <Harness threadRef={mainRef} tick={0} onSurface={(s) => (mainSurface = s)} />
-          <Harness threadRef={sideRef} tick={0} enabled={false} />
+          <Harness key="main" threadRef={mainRef} tick={0} onSurface={(s) => (mainSurface = s)} />
+          <Harness key="side-other" threadRef={sideRef} tick={0} enabled={false} />
+          <Harness key="side-same" threadRef={mainRef} tick={0} enabled={false} />
         </>,
       );
 
@@ -273,17 +274,44 @@ describe("useSwarmSurface entrance trigger", () => {
       expect(subscribeSpy).toHaveBeenCalledTimes(1);
       expect(unsubscribeSpy).not.toHaveBeenCalled();
 
-      // Closing the embedded side pane must not cancel the main thread's pending jump.
+      // Closing embedded side panes (other thread or same thread) must not cancel the main jump.
       await screen.rerender(
-        <Harness threadRef={mainRef} tick={1} onSurface={(s) => (mainSurface = s)} />,
+        <>
+          <Harness key="main" threadRef={mainRef} tick={1} onSurface={(s) => (mainSurface = s)} />
+        </>,
       );
       expect(unsubscribeSpy).not.toHaveBeenCalled();
 
-      // Switching away from the main thread cancels its pending jump.
+      // Disabling the owning surface cancels its pending jump.
       await screen.rerender(
-        <Harness threadRef={nextRef} tick={2} onSurface={(s) => (mainSurface = s)} />,
+        <>
+          <Harness
+            key="main"
+            threadRef={mainRef}
+            tick={2}
+            enabled={false}
+            onSurface={(s) => (mainSurface = s)}
+          />
+        </>,
       );
       expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+
+      // Re-enabling and switching away from the main thread cancels its pending jump.
+      await screen.rerender(
+        <>
+          <Harness key="main" threadRef={mainRef} tick={3} onSurface={(s) => (mainSurface = s)} />
+        </>,
+      );
+      mainSurface!.shortcuts["swarm.jumpNeedsInput"]();
+      expect(subscribeSpy).toHaveBeenCalledTimes(2);
+      expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+
+      await screen.rerender(
+        <>
+          <Harness key="main" threadRef={nextRef} tick={4} onSurface={(s) => (mainSurface = s)} />
+        </>,
+      );
+      expect(unsubscribeSpy).toHaveBeenCalledTimes(2);
       expect(onNext).not.toBeNull();
     } finally {
       getSpy.mockRestore();
