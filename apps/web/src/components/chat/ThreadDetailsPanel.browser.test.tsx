@@ -346,7 +346,6 @@ it("offers no project scripts in a No project thread, as a project thread does",
     .not.toBeInTheDocument();
 });
 
-
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";
   const draftId = DraftId.make("multi-model-draft");

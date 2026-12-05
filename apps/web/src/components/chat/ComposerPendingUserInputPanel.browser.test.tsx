@@ -46,9 +46,12 @@ function panel(
 
 it("keeps multi-select options checked while a custom answer is typed", async () => {
   await using screen = await render(
-    panel(vi.fn(() => true), {
-      question: { selectedOptionValues: ["Incremental"], customAnswer: "Docs too" },
-    }),
+    panel(
+      vi.fn(() => true),
+      {
+        question: { selectedOptionValues: ["Incremental"], customAnswer: "Docs too" },
+      },
+    ),
   );
 
   await expect
