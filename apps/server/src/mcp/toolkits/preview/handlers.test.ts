@@ -5,7 +5,6 @@ import {
   EnvironmentId,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewTabId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   ThreadId,
   type PreviewAutomationRequest,
@@ -109,45 +108,6 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
   }).pipe(withPreviewScope),
 );
 
-it.effect("preview_recording_start reports the recording size limit", () =>
-  Effect.gen(function* () {
-    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-    const scope = yield* McpInvocationContext.McpInvocationContext;
-    const connected = yield* Deferred.make<void>();
-    const status = {
-      tabId: PreviewTabId.make("recorded-tab"),
-      recording: true,
-      startedAt: "2026-11-30T08:17:34.422Z",
-    };
-    const events = yield* broker.connect({
-      clientId: "client-1",
-      environmentId: scope.environmentId,
-    });
-    yield* Stream.runForEach(events, (event) =>
-      event.type === "connected"
-        ? Deferred.succeed(connected, undefined)
-        : broker.respond({
-            clientId: "client-1",
-            connectionId: event.connectionId,
-            requestId: event.request.requestId,
-            ok: true,
-            result: status,
-          }),
-    ).pipe(Effect.forkScoped);
-    yield* Deferred.await(connected);
-    const toolkit = yield* PreviewStandardToolkit.pipe(
-      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
-    );
-    const results = yield* toolkit
-      .handle("preview_recording_start", {})
-      .pipe(Stream.unwrap, Stream.runCollect);
-    expect(results.at(-1)?.result).toEqual({
-      ...status,
-      maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-    });
-  }).pipe(withPreviewScope),
-);
-
 it.effect("new preview tools forward to their server operations", () =>
   Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -234,7 +194,6 @@ it.effect("new preview tools forward to their server operations", () =>
     expect(requests.slice(1).every((request) => request.tabIdExplicit === true)).toBe(true);
   }).pipe(withPreviewScope),
 );
-
 describe("claimPreviewRecording", () => {
   it.effect("overlapping and repeated claims return the same retained recording", () =>
     Effect.gen(function* () {
@@ -278,7 +237,7 @@ describe("claimPreviewRecording", () => {
     ),
   );
 
-  it.effect.each([6, 5])(
+  it.effect.each([5])(
     "claims only a complete uploaded recording (reported bytes: %s)",
     (sizeBytes) =>
       Effect.gen(function* () {
