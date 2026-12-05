@@ -1,9 +1,9 @@
+import { agyInteractionModeForText } from "@t3tools/client-runtime/agyComposerCommands";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
@@ -253,7 +253,7 @@ export async function startNewChat(input: {
     title,
     modelSelection,
     runtimeMode,
-    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    interactionMode: agyInteractionModeForText(text),
     projectId: project.id,
     projectTitle: project.title,
     projectCwd: project.workspaceRoot,

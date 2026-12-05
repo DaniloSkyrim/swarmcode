@@ -6,6 +6,7 @@ import { FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
@@ -163,7 +164,7 @@ export function WorkflowsPage() {
       })
       .then((picked) => {
         if (picked === null) return;
-        if (picked === COPY_PATH) return void navigator.clipboard.writeText(path);
+        if (picked === COPY_PATH) return void writeTextToClipboard(path).catch(() => undefined);
         return fileMenu.activate(picked as FileContextMenuAction, target);
       });
   };

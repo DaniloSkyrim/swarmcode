@@ -7,7 +7,7 @@ import {
   TextGeneratorConfig,
   type TextGeneratorModel,
 } from "@t3tools/contracts";
-import { pickModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -602,6 +602,7 @@ function TextGenerationTaskPicker({
           environmentId={environmentId}
           activeInstanceId={selection.instanceId}
           model={selection.model}
+          activeModelOptions={selection.options ?? null}
           lockedProvider={null}
           instanceEntries={targets.entries}
           modelOptionsByInstance={getTextGenerationModelOptionsByInstance(
@@ -611,8 +612,13 @@ function TextGenerationTaskPicker({
             selection.model,
           )}
           triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-          onInstanceModelChange={(instanceId, model) =>
-            updateSettings({ [settingKey]: pickModelSelection(selection, instanceId, model) })
+          onInstanceModelChange={(instanceId, model, nextModelOptions) =>
+            updateSettings({
+              [settingKey]:
+                nextModelOptions !== undefined
+                  ? createModelSelection(instanceId, model, nextModelOptions)
+                  : pickModelSelection(selection, instanceId, model),
+            })
           }
         />
       </div>

@@ -1,3 +1,4 @@
+import { agyInteractionModeForText } from "@t3tools/client-runtime/agyComposerCommands";
 import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
@@ -176,7 +177,8 @@ export function sendMessage(
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
-  const interactionMode = thread.projection.thread.interactionMode;
+  const compactionInteractionMode = thread.projection.thread.interactionMode;
+  const interactionMode = agyInteractionModeForText(input.text);
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,
@@ -191,7 +193,7 @@ export function sendMessage(
           },
           ...(modelSelection ? { modelSelection } : {}),
           runtimeMode,
-          interactionMode,
+          interactionMode: compactionInteractionMode,
           dispatchMode: "queue",
         },
       })

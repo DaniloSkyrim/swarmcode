@@ -14,7 +14,7 @@ export function FileToolResultPath(props: {
   readonly className?: string;
   readonly keepFileName?: boolean;
 }) {
-  const slash = props.path.lastIndexOf("/");
+  const slash = Math.max(props.path.lastIndexOf("/"), props.path.lastIndexOf("\\"));
   return (
     <span
       className={cn(

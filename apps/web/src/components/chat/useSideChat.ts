@@ -7,6 +7,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { agyInteractionModeForText } from "@t3tools/client-runtime/agyComposerCommands";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
@@ -147,7 +148,7 @@ export function useSideChat(input: {
           ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed,
           runtimeMode,
-          interactionMode: "default",
+          interactionMode: agyInteractionModeForText(content.text),
           createdAt: new Date().toISOString(),
           // The server confirms a resent command id from its receipt, so a lost reply cannot
           // restore a question it already accepted.

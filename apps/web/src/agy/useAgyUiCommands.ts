@@ -2,7 +2,7 @@
 // onto an action the app already has. The composer that owns a thread registers its runner so
 // the send path can run a typed `/diff` without new props.
 import { msg } from "gt-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   scopedThreadKey,
@@ -25,8 +25,10 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import { openSwarmSurface } from "~/components/swarm/openSwarmSurface";
 import { toastManager } from "~/components/ui/toast";
 import { useDiffPanelStore } from "~/diffPanelStore";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
@@ -63,6 +65,8 @@ export function useAgyUiCommands(input: {
   readonly openEffortControl: () => void;
 }) {
   const { environmentId, routeThreadRef, activeThread, activeThreadRuns } = input;
+  const threadKey = scopedThreadKey(routeThreadRef);
+  const currentThreadKeyRef = useRef<string | null>(threadKey);
   const isServerThread = input.routeKind === "server" && activeThread !== undefined;
   const canOpenRightPanel = isServerThread && input.isEmbedded !== true;
   const navigate = useNavigate();
@@ -122,7 +126,7 @@ export function useAgyUiCommands(input: {
         return;
       case "swarm board":
         if (!canOpenRightPanel) return;
-        useRightPanelStore.getState().open(routeThreadRef, "swarm");
+        openSwarmSurface(routeThreadRef);
         return;
       case "settings":
         await navigate({ to: "/settings" });
@@ -158,7 +162,7 @@ export function useAgyUiCommands(input: {
             ?.trim() ?? "";
         if (lastAssistantText.length === 0) return;
         try {
-          await navigator.clipboard.writeText(lastAssistantText);
+          await writeTextToClipboard(lastAssistantText);
           toastManager.add({ type: "success", title: m(msg("Copied the last response")) });
         } catch (error) {
           fail(m(msg("Failed to copy the last response")), error);
@@ -185,6 +189,7 @@ export function useAgyUiCommands(input: {
       }
       case "fork": {
         if (!isServerThread || !input.canOperateThread || lastRun === undefined) return;
+        const startingThreadKey = threadKey;
         const targetThreadId = newThreadId();
         const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
         const result = await forkThreadFromRun({
@@ -202,7 +207,10 @@ export function useAgyUiCommands(input: {
           }
           return;
         }
-        if (await waitForThreadShell(targetThreadRef)) {
+        if (
+          (await waitForThreadShell(targetThreadRef)) &&
+          currentThreadKeyRef.current === startingThreadKey
+        ) {
           await navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(targetThreadRef),
@@ -225,11 +233,12 @@ export function useAgyUiCommands(input: {
     runText(`/${name}`);
   };
 
-  const threadKey = scopedThreadKey(routeThreadRef);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer's runner in a module registry that the send path reads
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer's runner in a module registry that the send path reads and tracks the active route thread for async /fork
   useEffect(() => {
+    currentThreadKeyRef.current = threadKey;
     runnersByThreadKey.set(threadKey, runText);
     return () => {
+      if (currentThreadKeyRef.current === threadKey) currentThreadKeyRef.current = null;
       if (runnersByThreadKey.get(threadKey) === runText) runnersByThreadKey.delete(threadKey);
     };
   }, [threadKey, runText]);

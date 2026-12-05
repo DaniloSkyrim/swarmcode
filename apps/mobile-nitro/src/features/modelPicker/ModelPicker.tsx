@@ -1,8 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  formatAntigravityOrchestratorEffortSummary,
+  formatAntigravityOrchestratorTriggerLabel,
+  readAntigravityOrchestratorDefaultsFromModels,
+  resolveAntigravityOrchestratorPair,
+} from "@t3tools/client-runtime/antigravity-orchestrator";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_SERVER_SETTINGS,
+  isAntigravityOrchestratorModel,
   managedRuntimeModeDenial,
   type EnvironmentId,
   type ModelSelection,
@@ -62,11 +69,11 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
 import {
+  applyModelOption,
   buildModelOptions,
   groupByProvider,
   type ModelOption,
   optionDescriptors,
-  withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 
@@ -107,6 +114,7 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
 export function useThreadPicks(ref: ThreadRef | null) {
+  const m = useMessages();
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
@@ -127,7 +135,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     settings.modelSelection ??
     shell?.modelSelection ??
     (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
-  const options = buildModelOptions(config, selection, projectId);
+  const options = buildModelOptions(config, selection, projectId, m);
   const current =
     options.find(
       (option) =>
@@ -157,8 +165,27 @@ function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: st
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
-  const { current, selection } = useThreadPicks(ref);
-  const effort = descriptor(optionDescriptors(current, selection), "effort");
+  const { config, current, selection } = useThreadPicks(ref);
+  if (
+    current?.driver === "antigravity" &&
+    selection &&
+    isAntigravityOrchestratorModel(selection.model)
+  ) {
+    const providerModels = config?.providers.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    )?.models;
+    const pair = resolveAntigravityOrchestratorPair(
+      selection,
+      readAntigravityOrchestratorDefaultsFromModels(providerModels),
+      providerModels,
+    );
+    return {
+      driver: current.driver,
+      label: formatAntigravityOrchestratorTriggerLabel(pair, m),
+      effortLabel: formatAntigravityOrchestratorEffortSummary(pair, m),
+    };
+  }
+  const effort = descriptor(optionDescriptors(current, selection, config), "effort");
   const effortValue = getProviderOptionCurrentValue(effort, selection);
   const effortLabel =
     effort?.type === "select"
@@ -615,7 +642,7 @@ function ModelPickerContent() {
     serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
   );
   const draftOptions = draftTarget
-    ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
+    ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId, m)
     : [];
   const draftCurrent = draftTarget
     ? (draftOptions.find(
@@ -673,7 +700,7 @@ function ModelPickerContent() {
       }))
     : filtered;
 
-  const descriptors = optionDescriptors(current, selection);
+  const descriptors = optionDescriptors(current, selection, config);
   const runtimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
       (current?.supportedRuntimeModes === undefined ||
@@ -732,7 +759,7 @@ function ModelPickerContent() {
       },
       setOption: (id, value) => {
         if (target === null || !selection) return;
-        const nextSelection = withOption(selection, id, value);
+        const nextSelection = applyModelOption(current, selection, id, value, config);
         if (isDraftTarget(target)) {
           appAtomRegistry.set(targetAtom, { ...target, selection: nextSelection });
           target.onSelectModel(nextSelection);

@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import type {
   EditorId,
   EnvironmentId,
@@ -12,24 +12,41 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
-import {
-  PersistentThreadTerminalPanel,
-  type PersistentThreadTerminalPanelProps,
-} from "../PersistentThreadTerminals";
-import { IssueDetailPanel } from "../issue/IssueDetailPanel";
+import type { PersistentThreadTerminalPanelProps } from "../PersistentThreadTerminals";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
-import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { Button } from "../ui/button";
+
+const PersistentThreadTerminalPanel = lazy(() =>
+  import("../PersistentThreadTerminals").then((module) => ({
+    default: module.PersistentThreadTerminalPanel,
+  })),
+);
+const PullRequestDetailPanel = lazy(() =>
+  import("../pullRequest/PullRequestDetailPanel").then((module) => ({
+    default: module.PullRequestDetailPanel,
+  })),
+);
+const IssueDetailPanel = lazy(() =>
+  import("../issue/IssueDetailPanel").then((module) => ({
+    default: module.IssueDetailPanel,
+  })),
+);
+const ThreadPullRequestsPanel = lazy(() =>
+  import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
+    default: module.ThreadPullRequestsPanel,
+  })),
+);
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -69,7 +86,7 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
-export function RightPanelSurfaceContent(props: {
+interface RightPanelSurfaceContentProps {
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -92,10 +109,52 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
-}) {
+}
+
+export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
+  const { surface, threadRef, onCloseSurface } = props;
+  const [retryNonce, setRetryNonce] = useState(0);
+  if (surface === null) return null;
+  return (
+    <RenderErrorBoundary
+      resetKeys={[scopedThreadKey(threadRef), surface.id, retryNonce]}
+      fallback={
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              <T>Something went wrong in this tab</T>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              <T>Your chat and other tabs are unaffected.</T>
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setRetryNonce((current) => current + 1)}
+            >
+              <T>Retry</T>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onCloseSurface(surface)}>
+              <T>Close tab</T>
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <RightPanelSurfaceBody {...props} surface={surface} />
+    </RenderErrorBoundary>
+  );
+}
+
+function RightPanelSurfaceBody(
+  props: Omit<RightPanelSurfaceContentProps, "surface"> & {
+    readonly surface: RightPanelSurface;
+  },
+) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
-  if (surface === null) return null;
   switch (surface.kind) {
     case "preview":
       return (
@@ -112,12 +171,14 @@ export function RightPanelSurfaceContent(props: {
       );
     case "terminal":
       return (
-        <PersistentThreadTerminalPanel
-          {...props.terminal}
-          visible={visible}
-          threadRef={threadRef}
-          surface={surface}
-        />
+        <Suspense fallback={null}>
+          <PersistentThreadTerminalPanel
+            {...props.terminal}
+            visible={visible}
+            threadRef={threadRef}
+            surface={surface}
+          />
+        </Suspense>
       );
     case "diff":
       return (
@@ -143,51 +204,55 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <PullRequestDetailPanel
-          getShortcutContext={props.getShortcutContext}
-          shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
-          key={`${scopedThreadKey(threadRef)}:${surface.id}`}
-          environmentId={
-            (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
-          }
-          onSelectPullRequest={(reference) => {
-            useRightPanelStore.getState().openPullRequest(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              ...(reference.host ? { host: reference.host } : {}),
-            });
-          }}
-          threadRef={threadRef}
-          reference={{
-            projectId: surface.projectId as ProjectId,
-            ...(surface.host ? { host: surface.host } : {}),
-            repository: surface.repository,
-            number: surface.number,
-          }}
-          initialTab={surface.detailTab ?? "summary"}
-          revealUrl={surface.revealUrl}
-          onRevealSettled={(revealUrl) => {
-            useRightPanelStore.getState().settlePullRequestReveal(threadRef, surface.id, revealUrl);
-          }}
-          onTabChange={(tab) => {
-            useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
-          }}
-          context={pullRequestPanelContext(
-            {
-              projectId: pullRequest.projectId,
-              pullRequests: pullRequest.pullRequests,
-              linkedPullRequest: pullRequest.linkedPullRequest,
-              branchPullRequest: pullRequest.branchPullRequest,
-            },
-            surface,
-          )}
-          composerDraftTarget={props.composerDraftTarget}
-          onBack={pullRequest.onBack}
-        />
+        <Suspense fallback={<PullRequestDetailGhost />}>
+          <PullRequestDetailPanel
+            getShortcutContext={props.getShortcutContext}
+            shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
+            key={`${scopedThreadKey(threadRef)}:${surface.id}`}
+            environmentId={
+              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
+            }
+            onSelectPullRequest={(reference) => {
+              useRightPanelStore.getState().openPullRequest(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
+                projectId: reference.projectId,
+                repository: reference.repository,
+                number: reference.number,
+                ...(reference.host ? { host: reference.host } : {}),
+              });
+            }}
+            threadRef={threadRef}
+            reference={{
+              projectId: surface.projectId as ProjectId,
+              ...(surface.host ? { host: surface.host } : {}),
+              repository: surface.repository,
+              number: surface.number,
+            }}
+            initialTab={surface.detailTab ?? "summary"}
+            revealUrl={surface.revealUrl}
+            onRevealSettled={(revealUrl) => {
+              useRightPanelStore
+                .getState()
+                .settlePullRequestReveal(threadRef, surface.id, revealUrl);
+            }}
+            onTabChange={(tab) => {
+              useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
+            }}
+            context={pullRequestPanelContext(
+              {
+                projectId: pullRequest.projectId,
+                pullRequests: pullRequest.pullRequests,
+                linkedPullRequest: pullRequest.linkedPullRequest,
+                branchPullRequest: pullRequest.branchPullRequest,
+              },
+              surface,
+            )}
+            composerDraftTarget={props.composerDraftTarget}
+            onBack={pullRequest.onBack}
+          />
+        </Suspense>
       );
     }
     case "issue":
@@ -201,43 +266,49 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <IssueDetailPanel
-          key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
-          environmentId={
-            (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
-          }
-          reference={{
-            projectId: surface.projectId as ProjectId,
-            tracker: surface.tracker as IssueTrackerKind,
-            ...(surface.host ? { host: surface.host } : {}),
-            scope: surface.scope,
-            key: surface.key,
-          }}
-          threadRef={threadRef}
-          onSelectPullRequest={(reference) => {
-            useRightPanelStore.getState().openPullRequest(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              ...(reference.host ? { host: reference.host } : {}),
-            });
-          }}
-          onSelectIssue={({ host, ...reference }) => {
-            useRightPanelStore.getState().openIssue(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              ...reference,
-              ...(host ? { host } : {}),
-            });
-          }}
-        />
+        <Suspense fallback={<PullRequestDetailGhost />}>
+          <IssueDetailPanel
+            key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
+            environmentId={
+              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
+            }
+            reference={{
+              projectId: surface.projectId as ProjectId,
+              tracker: surface.tracker as IssueTrackerKind,
+              ...(surface.host ? { host: surface.host } : {}),
+              scope: surface.scope,
+              key: surface.key,
+            }}
+            threadRef={threadRef}
+            onSelectPullRequest={(reference) => {
+              useRightPanelStore.getState().openPullRequest(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
+                projectId: reference.projectId,
+                repository: reference.repository,
+                number: reference.number,
+                ...(reference.host ? { host: reference.host } : {}),
+              });
+            }}
+            onSelectIssue={({ host, ...reference }) => {
+              useRightPanelStore.getState().openIssue(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
+                ...reference,
+                ...(host ? { host } : {}),
+              });
+            }}
+          />
+        </Suspense>
       );
     case "pull-requests":
-      return <ThreadPullRequestsPanel threadRef={threadRef} />;
+      return (
+        <Suspense fallback={null}>
+          <ThreadPullRequestsPanel threadRef={threadRef} />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

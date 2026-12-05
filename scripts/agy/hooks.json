@@ -3,6 +3,7 @@
     ".github/README.md",
     ".github/workflows/agy-release.yml",
     ".github/workflows/agy-sync.yml",
+    "apps/mobile-nitro/src/state/agySwarm.ts",
     "apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/t3_bots.xml",
     "apps/mobile/src/features/settings/AntigravityOrchestratorMobileSection.tsx",
     "apps/mobile/src/features/swarm-bot/BotCell.test.tsx",
@@ -448,8 +449,8 @@
     {
       "file": "packages/shared/src/keybindings.ts",
       "snippets": [
-        "{ key: \"alt+s\", command: \"swarm.toggle\", when: \"!terminalFocus\" },",
-        "{ key: \"alt+j\", command: \"swarm.jumpNeedsInput\", when: \"!terminalFocus\" },"
+        "{ key: \"alt+s\", command: \"swarm.toggle\", when: \"!terminalFocus && !editableFocus\" },",
+        "{ key: \"alt+j\", command: \"swarm.jumpNeedsInput\", when: \"!terminalFocus && !editableFocus\" },"
       ]
     },
     {
@@ -801,6 +802,42 @@
         "interactionMode: agyInteractionModeForText(text),",
         "interactionMode: agyInteractionModeForText(text),"
       ]
+    },
+    {
+      "file": "apps/web/src/components/chat/useMultipleModelSend.ts",
+      "snippets": ["agyInteractionModeForText(target.text)"]
+    },
+    {
+      "file": "apps/web/src/components/chat/useSideChat.ts",
+      "snippets": ["interactionMode: agyInteractionModeForText(content.text),"]
+    },
+    {
+      "file": "apps/mobile/src/features/threads/useStartSideChat.ts",
+      "snippets": ["interactionMode: agyInteractionModeForText(content.text),"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/home/ThreadListRow.tsx",
+      "snippets": ["useActiveSwarmStartedAt(thread.environmentId, thread.id)"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/state/newChat.ts",
+      "snippets": ["interactionMode: agyInteractionModeForText(text),"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/state/threads.ts",
+      "snippets": ["const interactionMode = agyInteractionModeForText(input.text);"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/thread/composerLocalCommands.ts",
+      "snippets": ["interactionMode: agyInteractionModeForText(input.prompt),"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/modelPicker/modelOptions.ts",
+      "snippets": ["isAntigravityOrchestratorModel("]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/modelPicker/ModelPicker.tsx",
+      "snippets": ["formatAntigravityOrchestratorTriggerLabel("]
     }
   ]
 }

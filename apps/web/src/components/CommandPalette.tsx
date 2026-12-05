@@ -850,6 +850,14 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
+  const activeThreadSwarmOpen = useRightPanelStore(
+    (state) =>
+      activeThread !== null &&
+      selectActiveRightPanel(
+        state.byThreadKey,
+        scopeThreadRef(activeThread.environmentId, activeThread.id),
+      ) === "swarm",
+  );
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
       ?.serverConfig?.threadFind === true;
@@ -1678,11 +1686,15 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:open-thread-swarm",
       searchTerms: ["swarm", "boost", "teamwork", "agents", "board", "members"],
-      title: gt`Show swarm board`,
+      title: activeThreadSwarmOpen ? gt`Hide swarm board` : gt`Show swarm board`,
       icon: <SwarmcodeBeeIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "swarm.toggle",
       run: async () => {
-        openSwarmSurface(threadRef);
+        if (activeThreadSwarmOpen) {
+          useRightPanelStore.getState().toggle(threadRef, "swarm");
+        } else {
+          openSwarmSurface(threadRef);
+        }
       },
     });
     actionItems.push({

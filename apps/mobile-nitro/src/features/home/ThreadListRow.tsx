@@ -24,9 +24,9 @@ import {
   threadListV2ListItemsAreEqual,
   type ThreadListMenuAction,
   type ThreadListMenuGroup,
-  type ThreadListV2Status,
   type ThreadListV2ThreadListItem,
 } from "@t3tools/client-runtime/state/thread-list";
+import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   providerInstanceNameLabel,
@@ -53,6 +53,7 @@ import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useActiveSwarmStartedAt } from "../../state/agySwarm.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -260,7 +261,7 @@ type StatusEntry = {
   readonly color: (theme: Theme) => string;
 };
 
-const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
+const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
     icon: "exclamationmark.shield",
@@ -275,6 +276,11 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
     icon: "person.crop.circle",
     color: (theme) => theme.request,
+  },
+  swarming: {
+    label: msg({ context: "thread status" })`Swarming`,
+    icon: "hexagon",
+    color: (theme) => theme.working,
   },
   working: { label: null, icon: "circle.dashed", color: (theme) => theme.working },
   waiting: { label: null, icon: "circle.dashed.inset.filled", color: (theme) => theme.muted },
@@ -410,8 +416,19 @@ function ThreadListRowView(props: ThreadRowData) {
   // Until the host answers, only settle, snooze and their undo are offered: they can queue.
   const triageOnly = !denied && !canOperate;
 
+  const activeSwarmStartedAt = useActiveSwarmStartedAt(thread.environmentId, thread.id);
   const rawStatus = resolveThreadListV2Status(thread);
-  const status = resolveThreadListV2RowStatus(thread);
+  const baseRowStatus = resolveThreadListV2RowStatus(thread);
+  const status: ThreadListStatus =
+    activeSwarmStartedAt !== null &&
+    baseRowStatus !== "approval" &&
+    baseRowStatus !== "input" &&
+    baseRowStatus !== "request" &&
+    baseRowStatus !== "connecting" &&
+    baseRowStatus !== "reconnecting" &&
+    baseRowStatus !== "offline"
+      ? "swarming"
+      : baseRowStatus;
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && item.item.wokeAt !== null;
   const baseStatus = STATUS_BY_STATUS[status];
@@ -419,7 +436,7 @@ function ThreadListRowView(props: ThreadRowData) {
     (status === "working" && baseStatus !== undefined && thread.goal?.status === "active"
       ? { ...baseStatus, label: msg({ context: "thread status, working toward a goal" })`Goal` }
       : baseStatus) ?? (isUnread ? DONE_STATUS : undefined);
-  const recede = status === "working" || status === "waiting";
+  const recede = status === "working" || status === "waiting" || status === "swarming";
   const regenerating = thread.titleRegeneration != null;
 
   // The snooze gate only changes at the queued-turn grace expiry, so wake just past it.
@@ -710,14 +727,16 @@ function ThreadListRowView(props: ThreadRowData) {
               : m(statusEntry!.label!)}
           </Text>
         ) : null}
-        {!showsWoke && (status === "working" || status === "waiting") ? (
+        {!showsWoke && (status === "working" || status === "waiting" || status === "swarming") ? (
           <View layout={MARGIN_LEFT_4_LAYOUT}>
             <Duration
               environmentId={thread.environmentId}
               startedAt={
-                status === "working"
-                  ? resolveThreadWorkingStartedAt(thread)
-                  : (thread.latestRun?.completedAt ?? null)
+                status === "swarming"
+                  ? activeSwarmStartedAt
+                  : status === "working"
+                    ? resolveThreadWorkingStartedAt(thread)
+                    : (thread.latestRun?.completedAt ?? null)
               }
               color={statusEntry!.color(theme)}
               style={recedeStyle}
@@ -896,14 +915,17 @@ function ThreadListRowView(props: ThreadRowData) {
                       : m(statusEntry.label!)}
                 </Text>
               ) : null}
-              {!showsWoke && (status === "working" || status === "waiting") ? (
+              {!showsWoke &&
+              (status === "working" || status === "waiting" || status === "swarming") ? (
                 <View layout={MARGIN_LEFT_4_LAYOUT}>
                   <Duration
                     environmentId={thread.environmentId}
                     startedAt={
-                      status === "working"
-                        ? resolveThreadWorkingStartedAt(thread)
-                        : (thread.latestRun?.completedAt ?? null)
+                      status === "swarming"
+                        ? activeSwarmStartedAt
+                        : status === "working"
+                          ? resolveThreadWorkingStartedAt(thread)
+                          : (thread.latestRun?.completedAt ?? null)
                     }
                     color={statusEntry!.color(theme)}
                     style={recedeStyle}

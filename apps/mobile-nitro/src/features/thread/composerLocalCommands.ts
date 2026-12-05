@@ -1,3 +1,4 @@
+import { agyInteractionModeForText } from "@t3tools/client-runtime/agyComposerCommands";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -248,7 +249,7 @@ export async function startSideChat(
           })),
         }),
         runtimeMode: input.runtimeMode,
-        interactionMode: "default",
+        interactionMode: agyInteractionModeForText(input.prompt),
         createdAt: new Date().toISOString(),
       },
     },

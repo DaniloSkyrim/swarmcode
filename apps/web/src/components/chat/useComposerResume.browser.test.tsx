@@ -43,13 +43,19 @@ function composerShowing(selectedModelSelection: typeof threadAModel) {
 
 function ResumeButton(props: {
   readonly composerRef: ComposerHandleRef;
-  readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
+  readonly interactionMode?: "default" | "plan";
+  readonly persistSettings: (input: {
+    readonly interactionMode: "default" | "plan";
+  }) => Promise<AtomCommandResult<void, unknown>>;
 }) {
   const { onResume } = useComposerResume({
     environmentId: EnvironmentId.make("environment:test"),
     routeThreadKey: "environment:test:thread:a",
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
-    activeThread: { id: threadA } as never,
+    activeThread: {
+      id: threadA,
+      interactionMode: props.interactionMode ?? "default",
+    } as never,
     resumableRunId: RunId.make("run:interrupted"),
     hasHeldQueuedRuns: false,
     canResume: true,
@@ -89,5 +95,29 @@ it("continues on the resumed thread's model after the composer moves to another 
     threadId: threadA,
     manualContinuationOfRunId: "run:interrupted",
     modelSelection: threadAModel,
+  });
+});
+
+it("preserves plan interactionMode when resuming an interrupted /plan thread", async () => {
+  const { startedTurn } = setup();
+  const persistedModes: string[] = [];
+  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
+  await using screen = await render(
+    <ResumeButton
+      composerRef={composerRef}
+      interactionMode="plan"
+      persistSettings={async ({ interactionMode }) => {
+        persistedModes.push(interactionMode);
+        return AsyncResult.success(undefined);
+      }}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Resume" }).click();
+
+  expect(persistedModes).toEqual(["plan"]);
+  expect(await startedTurn.promise).toMatchObject({
+    threadId: threadA,
+    interactionMode: "plan",
   });
 });

@@ -1,6 +1,19 @@
+import {
+  buildAntigravityOrchestratorSelection,
+  formatAntigravityOrchestratorTriggerLabel,
+  readAntigravityOrchestratorDefaultsFromModels,
+  resolveAntigravityOrchestratorPair,
+  thinkingLevelsForAntigravityModel,
+  updateAntigravityOrchestratorSelection,
+} from "@t3tools/client-runtime/antigravity-orchestrator";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS,
+  isAntigravityOrchestratorExecutorModel,
+  isAntigravityOrchestratorModel,
+  isAntigravityOrchestratorPlannerModel,
+  isAntigravityThinkingLevel,
   isManagedDriverAllowed,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
@@ -12,6 +25,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import { mFallback, type M } from "gt-i18n";
 
 export type ModelOption = {
   readonly key: string;
@@ -45,17 +59,29 @@ export function buildModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
+  resolve: M = mFallback,
 ): ReadonlyArray<ModelOption> {
-  if (config === null) return computeModelOptions(config, current, projectId);
+  if (config === null || resolve !== mFallback) {
+    return computeModelOptions(config, current, projectId, resolve);
+  }
   let byArguments = modelOptionsCache.get(config);
   if (!byArguments) {
     byArguments = new Map();
     modelOptionsCache.set(config, byArguments);
   }
-  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  const orchestratorOptionsKey =
+    current && isAntigravityOrchestratorModel(current.model)
+      ? (current.options ?? []).map((entry) => `${entry.id}=${String(entry.value)}`).join("|")
+      : "";
+  const key = JSON.stringify([
+    current?.instanceId ?? null,
+    current?.model ?? null,
+    projectId,
+    orchestratorOptionsKey,
+  ]);
   let options = byArguments.get(key);
   if (!options) {
-    options = computeModelOptions(config, current, projectId);
+    options = computeModelOptions(config, current, projectId, resolve);
     byArguments.set(key, options);
   }
   return options;
@@ -70,6 +96,7 @@ function computeModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
+  resolve: M,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const usable = (provider: Provider) =>
@@ -103,14 +130,30 @@ function computeModelOptions(
     }
     for (const model of models) {
       const key = `${provider.instanceId}:${model.slug}`;
+      const isOrchestrator =
+        provider.driver === "antigravity" && isAntigravityOrchestratorModel(model.slug);
+      const orchestratorPair = isOrchestrator
+        ? resolveAntigravityOrchestratorPair(
+            current?.instanceId === provider.instanceId && current.model === model.slug
+              ? current
+              : null,
+            readAntigravityOrchestratorDefaultsFromModels(provider.models),
+            provider.models,
+          )
+        : null;
+      const orchestratorLabel = orchestratorPair
+        ? formatAntigravityOrchestratorTriggerLabel(orchestratorPair, resolve)
+        : null;
       options.set(key, {
         key,
-        label: model.name,
+        label: orchestratorLabel ?? model.name,
         shortName:
+          orchestratorLabel ??
           resolveModelShortName(
             model,
             isProviderDriverKind(provider.driver) ? provider.driver : null,
-          ) ?? model.name,
+          ) ??
+          model.name,
         providerKey: provider.instanceId,
         providerLabel,
         driver: provider.driver,
@@ -118,7 +161,9 @@ function computeModelOptions(
         isLegacy: model.isLegacy === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
-        selection: { instanceId: provider.instanceId, model: model.slug },
+        selection: orchestratorPair
+          ? buildAntigravityOrchestratorSelection(provider.instanceId, orchestratorPair)
+          : { instanceId: provider.instanceId, model: model.slug },
       });
     }
   }
@@ -142,10 +187,126 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
 }
 
 /** The model's option descriptors (effort, fast mode, ultracode…) with the selection's values. */
-export function optionDescriptors(option: ModelOption | null, selection: ModelSelection | null) {
-  return option?.capabilities
-    ? getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options })
-    : [];
+export function optionDescriptors(
+  option: ModelOption | null,
+  selection: ModelSelection | null,
+  config?: ServerConfig | null,
+) {
+  if (!option?.capabilities) return [];
+  const raw = getProviderOptionDescriptors({
+    caps: option.capabilities,
+    selections: selection?.options,
+  });
+  if (
+    option.driver !== "antigravity" ||
+    !selection ||
+    !isAntigravityOrchestratorModel(selection.model)
+  ) {
+    return raw;
+  }
+  const providerModels = config?.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  )?.models;
+  const pair = resolveAntigravityOrchestratorPair(
+    selection,
+    readAntigravityOrchestratorDefaultsFromModels(providerModels),
+    providerModels,
+  );
+  const plannerEfforts = new Set<string>(
+    thinkingLevelsForAntigravityModel(pair.plannerModel, providerModels),
+  );
+  const executorEfforts = new Set<string>(
+    thinkingLevelsForAntigravityModel(pair.executorModel, providerModels),
+  );
+  return raw.map((descriptor) => {
+    if (descriptor.type !== "select") return descriptor;
+    if (descriptor.id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerEffort) {
+      return {
+        ...descriptor,
+        currentValue: pair.plannerEffort,
+        options: descriptor.options.filter((choice) => plannerEfforts.has(choice.id)),
+      };
+    }
+    if (descriptor.id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorEffort) {
+      return {
+        ...descriptor,
+        currentValue: pair.executorEffort,
+        options: descriptor.options.filter((choice) => executorEfforts.has(choice.id)),
+      };
+    }
+    if (descriptor.id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerModel) {
+      return { ...descriptor, currentValue: pair.plannerModel };
+    }
+    if (descriptor.id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorModel) {
+      return { ...descriptor, currentValue: pair.executorModel };
+    }
+    return descriptor;
+  });
+}
+
+/** `selection` with option `id` set to `value`, clamping Antigravity Orchestrator pairs when needed. */
+export function applyModelOption(
+  option: ModelOption | null,
+  selection: ModelSelection,
+  id: string,
+  value: ProviderOptionSelection["value"],
+  config?: ServerConfig | null,
+): ModelSelection {
+  if (
+    option?.driver === "antigravity" &&
+    isAntigravityOrchestratorModel(selection.model) &&
+    typeof value === "string"
+  ) {
+    const providerModels = config?.providers.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    )?.models;
+    const defaults = readAntigravityOrchestratorDefaultsFromModels(providerModels);
+    if (
+      id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerModel &&
+      isAntigravityOrchestratorPlannerModel(value)
+    ) {
+      return updateAntigravityOrchestratorSelection(
+        selection,
+        { plannerModel: value },
+        defaults,
+        providerModels,
+      );
+    }
+    if (
+      id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorModel &&
+      isAntigravityOrchestratorExecutorModel(value)
+    ) {
+      return updateAntigravityOrchestratorSelection(
+        selection,
+        { executorModel: value },
+        defaults,
+        providerModels,
+      );
+    }
+    if (
+      id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.plannerEffort &&
+      isAntigravityThinkingLevel(value)
+    ) {
+      return updateAntigravityOrchestratorSelection(
+        selection,
+        { plannerEffort: value },
+        defaults,
+        providerModels,
+      );
+    }
+    if (
+      id === ANTIGRAVITY_ORCHESTRATOR_OPTION_IDS.executorEffort &&
+      isAntigravityThinkingLevel(value)
+    ) {
+      return updateAntigravityOrchestratorSelection(
+        selection,
+        { executorEffort: value },
+        defaults,
+        providerModels,
+      );
+    }
+  }
+  return withOption(selection, id, value);
 }
 
 /** `selection` with option `id` set to `value`, replacing any earlier value. */

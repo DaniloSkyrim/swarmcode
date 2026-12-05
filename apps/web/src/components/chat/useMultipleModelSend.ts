@@ -1,9 +1,11 @@
 import { msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
+import { agyInteractionModeForText } from "@t3tools/client-runtime/agyComposerCommands";
 import {
   type EnvironmentId,
   type ModelSelection,
+  type ProviderInteractionMode,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -95,6 +97,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     branch,
     selections,
     targets,
+    interactionMode,
     sendSnapshot,
     createdAt,
     attachmentsPromise,
@@ -109,6 +112,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly branch: string;
     readonly selections: ReadonlyArray<ModelSelection>;
     readonly targets: ReadonlyArray<MultipleModelTarget>;
+    readonly interactionMode?: ProviderInteractionMode;
     readonly sendSnapshot: ComposerSendSnapshot;
     readonly createdAt: string;
     readonly attachmentsPromise: ReturnType<typeof prepareTurnAttachments>;
@@ -160,6 +164,10 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       setThreadError(threadId, null);
       const starts = Promise.all(
         targets.map(async (target) => {
+          const targetInteractionMode =
+            agyInteractionModeForText(target.text) === "plan"
+              ? "plan"
+              : (interactionMode ?? DEFAULT_INTERACTION_MODE);
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
@@ -188,14 +196,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   modelSelection: target.selection,
                   titleSeed: title,
                   runtimeMode,
-                  interactionMode: DEFAULT_INTERACTION_MODE,
+                  interactionMode: targetInteractionMode,
                   bootstrap: {
                     createThread: {
                       projectId: project.id,
                       title,
                       modelSelection: target.selection,
                       runtimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
+                      interactionMode: targetInteractionMode,
                       branch,
                       worktreePath: null,
                       createdAt: createdAt,

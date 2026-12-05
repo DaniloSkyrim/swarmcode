@@ -371,11 +371,52 @@ function awaitHeldUpload(imageId: string): Effect.Effect<void> {
   return fiber === undefined ? Effect.void : Effect.asVoid(Fiber.await(fiber));
 }
 
+function watchConnectionForRetry(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly image: ComposerImageAttachment | ComposerFileAttachment;
+    readonly draftTarget?: ComposerThreadTarget;
+  },
+  job: UploadJob,
+): () => void {
+  const connectionAtom = environmentCatalog.stateAtom(job.environmentId);
+  const isConnected = () =>
+    Option.exists(
+      AsyncResult.value(appAtomRegistry.get(connectionAtom)),
+      (state) => state.phase === "connected",
+    );
+  const ownsImage = () => heldUploads.get(input.image.id)?.job === job;
+  let wasConnected = isConnected();
+  return appAtomRegistry.subscribe(connectionAtom, () => {
+    const connected = isConnected();
+    const reconnected = connected && !wasConnected;
+    wasConnected = connected;
+    if (!reconnected) return;
+    // HTTP failures can follow reconnection; await the attempt and retry only if this job still owns the file.
+    Effect.runFork(
+      awaitHeldUpload(input.image.id).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (
+              ownsImage() &&
+              readAttachmentUpload(input.image.id)?.status === "failed" &&
+              isConnected()
+            ) {
+              retryAttachmentUpload(input);
+            }
+          }),
+        ),
+      ),
+    );
+  });
+}
+
 export function startAttachmentUpload(input: {
   readonly environmentId: EnvironmentId;
   readonly image: ComposerImageAttachment | ComposerFileAttachment;
   readonly draftTarget?: ComposerThreadTarget;
   readonly force?: boolean;
+  readonly persistedAttachmentId?: string;
 }): void {
   if (!canOperate(input.environmentId)) return;
   const existingHold = heldUploads.get(input.image.id);
@@ -415,18 +456,25 @@ export function startAttachmentUpload(input: {
   if (existingHold) {
     cancelAttachmentUpload(input.image.id);
   }
-  const previous = existing?.status === "ready" ? existing : existing?.previous;
+  const candidatePrevious = existing?.status === "ready" ? existing : existing?.previous;
+  const previous =
+    candidatePrevious && candidatePrevious.environmentId !== input.environmentId
+      ? candidatePrevious
+      : undefined;
+  const persistedAttachmentId = !input.force
+    ? (input.persistedAttachmentId ??
+      (input.image.type === "file" &&
+      input.image.uploadEnvironmentId === input.environmentId &&
+      input.image.uploadedAttachmentId
+        ? input.image.uploadedAttachmentId
+        : undefined))
+    : undefined;
   const job: UploadJob = {
     image: input.image,
     environmentId: input.environmentId,
     ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
     ...(previous ? { previous } : {}),
-    ...(!input.force &&
-    input.image.type === "file" &&
-    input.image.uploadEnvironmentId === input.environmentId &&
-    input.image.uploadedAttachmentId
-      ? { persistedAttachmentId: input.image.uploadedAttachmentId }
-      : {}),
+    ...(persistedAttachmentId !== undefined ? { persistedAttachmentId } : {}),
   };
 
   setUploadState(input.image.id, {
@@ -435,36 +483,8 @@ export function startAttachmentUpload(input: {
     progress: 0,
     ...(previous ? { previous } : {}),
   });
-  const connectionAtom = environmentCatalog.stateAtom(job.environmentId);
-  const isConnected = () =>
-    Option.exists(
-      AsyncResult.value(appAtomRegistry.get(connectionAtom)),
-      (state) => state.phase === "connected",
-    );
   const ownsImage = () => heldUploads.get(input.image.id)?.job === job;
-  let wasConnected = isConnected();
-  const stopWatchingConnection = appAtomRegistry.subscribe(connectionAtom, () => {
-    const connected = isConnected();
-    const reconnected = connected && !wasConnected;
-    wasConnected = connected;
-    if (!reconnected) return;
-    // HTTP failures can follow reconnection; await the attempt and retry only if this job still owns the file.
-    Effect.runFork(
-      awaitHeldUpload(input.image.id).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            if (
-              ownsImage() &&
-              readAttachmentUpload(input.image.id)?.status === "failed" &&
-              isConnected()
-            ) {
-              retryAttachmentUpload(input);
-            }
-          }),
-        ),
-      ),
-    );
-  });
+  const stopWatchingConnection = watchConnectionForRetry(input, job);
   heldUploads.set(input.image.id, {
     job,
     release: uploads.hold(job),
@@ -545,12 +565,26 @@ export function retryAttachmentUpload(input: {
   if (previous?.status === "failed" && previous.attachmentId) {
     deletePendingUpload(previous.environmentId, previous.attachmentId);
   }
-  if (previous && "previous" in previous && previous.previous) {
+  if (
+    previous &&
+    "previous" in previous &&
+    previous.previous &&
+    previous.previous.environmentId !== input.environmentId
+  ) {
     setUploadState(input.image.id, previous.previous);
-  } else {
-    clearUploadState(input.image.id);
+    startAttachmentUpload(input);
+    return;
   }
-  startAttachmentUpload(input);
+  clearUploadState(input.image.id);
+  startAttachmentUpload({
+    ...input,
+    ...(input.image.file ? { force: true } : {}),
+    ...(!input.image.file &&
+    held?.job.environmentId === input.environmentId &&
+    held.job.persistedAttachmentId
+      ? { persistedAttachmentId: held.job.persistedAttachmentId }
+      : {}),
+  });
 }
 
 /** Verifies uploads before stash restore; pending uploads expire after 24 hours. */
@@ -588,6 +622,7 @@ export async function refreshExpiredAttachmentUploads(input: {
       if (upload?.status !== "ready" || upload.environmentId !== input.environmentId) return;
       if (!canVerify) {
         if (image.file) {
+          clearUploadState(image.id);
           startAttachmentUpload({
             environmentId: input.environmentId,
             image,
@@ -598,10 +633,24 @@ export async function refreshExpiredAttachmentUploads(input: {
           setUploadState(image.id, {
             status: "failed",
             environmentId: input.environmentId,
-            previous: upload,
             ...uploadFailureReason(
               msg("Uploaded attachment could not be verified. Attach the file again."),
             ),
+          });
+          cancelAttachmentUpload(image.id);
+          const retryInput = {
+            environmentId: input.environmentId,
+            image,
+            ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
+          };
+          const retryJob: UploadJob = {
+            ...retryInput,
+            persistedAttachmentId: upload.attachmentId,
+          };
+          heldUploads.set(image.id, {
+            job: retryJob,
+            release: () => {},
+            stopWatchingConnection: watchConnectionForRetry(retryInput, retryJob),
           });
         }
         return;
@@ -626,13 +675,29 @@ export async function refreshExpiredAttachmentUploads(input: {
       setUploadState(image.id, {
         status: "failed",
         environmentId: input.environmentId,
-        previous: upload,
         ...uploadFailureReason(
           verification.status === "missing"
             ? msg("Uploaded attachment expired. Remove it and attach it again.")
             : msg("Uploaded attachment could not be verified. Retry when the server reconnects."),
         ),
       });
+      if (verification.status === "failed") {
+        cancelAttachmentUpload(image.id);
+        const retryInput = {
+          environmentId: input.environmentId,
+          image,
+          ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
+        };
+        const retryJob: UploadJob = {
+          ...retryInput,
+          ...(!image.file ? { persistedAttachmentId: upload.attachmentId } : {}),
+        };
+        heldUploads.set(image.id, {
+          job: retryJob,
+          release: () => {},
+          stopWatchingConnection: watchConnectionForRetry(retryInput, retryJob),
+        });
+      }
     }),
   );
   await awaitAttachmentUploads(input.images.map((image) => image.id));

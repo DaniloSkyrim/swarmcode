@@ -172,6 +172,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               environmentId={representative?.environmentId ?? null}
               activeInstanceId={selection.instanceId}
               model={selection.model}
+              activeModelOptions={mixedModel ? null : (selection.options ?? null)}
               lockedProvider={null}
               instanceEntries={entries}
               modelOptionsByInstance={modelOptions}
@@ -191,8 +192,12 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                     search: { environmentId: representative.environmentId, instanceId },
                   });
               }}
-              onInstanceModelChange={(instanceId, model) =>
-                setModel(pickModelSelection(mixedModel ? null : selection, instanceId, model))
+              onInstanceModelChange={(instanceId, model, nextModelOptions) =>
+                setModel(
+                  nextModelOptions !== undefined
+                    ? createModelSelection(instanceId, model, nextModelOptions)
+                    : pickModelSelection(mixedModel ? null : selection, instanceId, model),
+                )
               }
             />
             {!mixedModel && !presentation.providerNote && !effortDisabledReason && activeEntry ? (
@@ -289,6 +294,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               environmentId={representative?.environmentId ?? null}
               activeInstanceId={fallbackSelection.instanceId}
               model={fallbackSelection.model}
+              activeModelOptions={mixedFallback ? null : (fallbackSelection.options ?? null)}
               lockedProvider={null}
               instanceEntries={entries}
               modelOptionsByInstance={fallbackModelOptions}
@@ -300,7 +306,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                   ? { triggerLabel: gt({ context: "no fallback model" })`None` }
                   : {})}
               getModelDisabledReason={modelDisabledReason}
-              onInstanceModelChange={(instanceId, model) => {
+              onInstanceModelChange={(instanceId, model, nextModelOptions) => {
                 const reason = modelDisabledReason(instanceId, model);
                 if (reason) {
                   toastManager.add({
@@ -311,11 +317,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                   return;
                 }
                 updateSettings({
-                  fallbackModelSelection: pickModelSelection(
-                    mixedFallback ? null : settings.fallbackModelSelection,
-                    instanceId,
-                    model,
-                  ),
+                  fallbackModelSelection:
+                    nextModelOptions !== undefined
+                      ? createModelSelection(instanceId, model, nextModelOptions)
+                      : pickModelSelection(
+                          mixedFallback ? null : settings.fallbackModelSelection,
+                          instanceId,
+                          model,
+                        ),
                 });
               }}
             />

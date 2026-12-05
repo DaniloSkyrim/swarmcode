@@ -569,4 +569,122 @@ describe("attachmentUploadQueue", () => {
       environmentId: firstEnvironment,
     });
   });
+
+  it("does not resurrect an expired upload without original file bytes on retry", async () => {
+    const file: ComposerFileAttachment = {
+      ...makeFile("expired-no-file"),
+      file: null,
+      uploadedAttachmentId: "pending-expired-no-file",
+      uploadEnvironmentId: firstEnvironment,
+    };
+    startAttachmentUpload({ environmentId: firstEnvironment, image: file });
+    await awaitAttachmentUploads([file.id]);
+    expect(readAttachmentUpload(file.id)).toEqual({
+      status: "ready",
+      environmentId: firstEnvironment,
+      attachmentId: "pending-expired-no-file",
+    });
+
+    mocks.executeAtomQuery.mockResolvedValue({
+      _tag: "Failure",
+      error: { _tag: "AssetAttachmentNotFoundError" },
+    });
+    await refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images: [file] });
+    expect(readAttachmentUpload(file.id)).toMatchObject({
+      status: "failed",
+      environmentId: firstEnvironment,
+    });
+    expect(readAttachmentUpload(file.id)).not.toHaveProperty("previous");
+
+    retryAttachmentUpload({ environmentId: firstEnvironment, image: file });
+    await awaitAttachmentUploads([file.id]);
+    expect(readAttachmentUpload(file.id)).toMatchObject({
+      status: "failed",
+      environmentId: firstEnvironment,
+    });
+  });
+
+  it("re-verifies an unverified upload automatically after reconnect instead of resurrecting it ready", async () => {
+    const file: ComposerFileAttachment = {
+      ...makeFile("offline-verify"),
+      file: null,
+      uploadedAttachmentId: "pending-offline-verify",
+      uploadEnvironmentId: firstEnvironment,
+    };
+    startAttachmentUpload({ environmentId: firstEnvironment, image: file });
+    await awaitAttachmentUploads([file.id]);
+    expect(readAttachmentUpload(file.id)?.status).toBe("ready");
+
+    // Simulate going offline so read verification scope is unavailable at send time.
+    setConnected(firstEnvironment, false);
+    mocks.readEnvironmentScope.mockImplementation((_envId: EnvironmentId, scope: unknown) => {
+      return scope !== "orchestration:read";
+    });
+    await refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images: [file] });
+    expect(readAttachmentUpload(file.id)).toMatchObject({
+      status: "failed",
+      environmentId: firstEnvironment,
+    });
+    expect(readAttachmentUpload(file.id)).not.toHaveProperty("previous");
+
+    // Manual retry while verification fails must re-verify, not skip back to ready.
+    mocks.readEnvironmentScope.mockReturnValue(true);
+    mocks.executeAtomQuery.mockResolvedValueOnce({
+      _tag: "Failure",
+      error: new Error("temporary network error"),
+    });
+    retryAttachmentUpload({ environmentId: firstEnvironment, image: file });
+    await awaitAttachmentUploads([file.id]);
+    expect(readAttachmentUpload(file.id)?.status).toBe("failed");
+
+    // Reconnecting re-verifies automatically and transitions cleanly to ready.
+    mocks.executeAtomQuery.mockResolvedValueOnce({ _tag: "Success", value: {} });
+    setConnected(firstEnvironment, true);
+    await vi.waitFor(() =>
+      expect(readAttachmentUpload(file.id)).toEqual({
+        status: "ready",
+        environmentId: firstEnvironment,
+        attachmentId: "pending-offline-verify",
+      }),
+    );
+  });
+
+  it("preserves cross-environment ready fallback on failed retry", async () => {
+    const image = makeImage("cross-env");
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await Promise.resolve();
+    const firstSettled = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[0]!.complete();
+    await firstSettled;
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "ready",
+      environmentId: firstEnvironment,
+    });
+
+    startAttachmentUpload({ environmentId: secondEnvironment, image });
+    await Promise.resolve();
+    const secondSettled = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[1]!.fail();
+    await secondSettled;
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "failed",
+      environmentId: secondEnvironment,
+      previous: { status: "ready", environmentId: firstEnvironment },
+    });
+
+    retryAttachmentUpload({ environmentId: secondEnvironment, image });
+    await Promise.resolve();
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "uploading",
+      environmentId: secondEnvironment,
+      previous: { status: "ready", environmentId: firstEnvironment },
+    });
+    const retrySettled = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[2]!.complete();
+    await retrySettled;
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "ready",
+      environmentId: secondEnvironment,
+    });
+  });
 });

@@ -23158,5 +23158,9 @@
   "d59c995a7c68f520": ["resets ", ["reset"]],
   "f68f25780c155a43": "Switch & resume",
   "976b0391a9e0013a": "all live members",
-  "36bd7faa75472cd8": "channel mention"
+  "36bd7faa75472cd8": "channel mention",
+  "08158e8de5808007": "Hide swarm board",
+  "fa60fbf93a6e8294": "Something went wrong in this tab",
+  "60c46d5eed7948b4": "Your chat and other tabs are unaffected.",
+  "8f4518fc40bd4111": "Close tab"
 }

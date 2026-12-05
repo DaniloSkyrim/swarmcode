@@ -640,13 +640,18 @@ function CleanupModelRow() {
                   environmentId={environment?.environmentId ?? null}
                   activeInstanceId={selection.instanceId}
                   model={selection.model}
+                  activeModelOptions={selection.options ?? null}
                   lockedProvider={null}
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                   getModelDisabledReason={modelDisabledReason}
-                  onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
+                  onInstanceModelChange={(instanceId, model, nextModelOptions) =>
+                    setModel(
+                      nextModelOptions !== undefined
+                        ? createModelSelection(instanceId, model, nextModelOptions)
+                        : pickModelSelection(selection, instanceId, model),
+                    )
                   }
                 />
                 <TraitsPicker

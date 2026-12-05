@@ -2241,6 +2241,9 @@ export function ThreadsSettingsPanel() {
                   environmentId={environmentId}
                   activeInstanceId={textGenInstanceId}
                   model={textGenModel}
+                  activeModelOptions={
+                    mixedTextGenerationModel ? null : (textGenModelOptions ?? null)
+                  }
                   lockedProvider={null}
                   instanceEntries={textGenerationModelInstanceEntries}
                   modelOptionsByInstance={textGenerationModelOptionsByInstance}
@@ -2257,7 +2260,7 @@ export function ThreadsSettingsPanel() {
                         },
                       }
                     : {})}
-                  onInstanceModelChange={(instanceId, model) => {
+                  onInstanceModelChange={(instanceId, model, nextModelOptions) => {
                     const reason = textGenerationModelDisabledReason(instanceId, model);
                     if (reason) {
                       toastManager.add({
@@ -2271,11 +2274,10 @@ export function ThreadsSettingsPanel() {
                       textGenerationModelSelection: resolveAppModelSelectionState(
                         {
                           ...settings,
-                          textGenerationModelSelection: pickModelSelection(
-                            textGenerationModelSelection,
-                            instanceId,
-                            model,
-                          ),
+                          textGenerationModelSelection:
+                            nextModelOptions !== undefined
+                              ? createModelSelection(instanceId, model, nextModelOptions)
+                              : pickModelSelection(textGenerationModelSelection, instanceId, model),
                         },
                         textGenerationProviders,
                         textGenerationTargets.entries,

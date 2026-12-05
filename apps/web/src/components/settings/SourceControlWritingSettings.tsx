@@ -355,6 +355,9 @@ export function SourceControlWritingSettingsSection() {
                       environmentId={environmentId}
                       activeInstanceId={reviewGuideSelection.instanceId}
                       model={reviewGuideSelection.model}
+                      activeModelOptions={
+                        mixedReviewGuideModel ? null : (reviewGuideSelection.options ?? null)
+                      }
                       lockedProvider={null}
                       instanceEntries={instanceEntries}
                       modelOptionsByInstance={reviewGuideModelOptionsByInstance}
@@ -362,7 +365,7 @@ export function SourceControlWritingSettingsSection() {
                       triggerAriaLabel={gt`Review guide model`}
                       {...(mixedReviewGuideModel ? { triggerLabel: gt`Mixed` } : {})}
                       getModelDisabledReason={writerModelDisabledReason}
-                      onInstanceModelChange={(instanceId, model) => {
+                      onInstanceModelChange={(instanceId, model, nextModelOptions) => {
                         const reason = writerModelDisabledReason(instanceId, model);
                         if (reason) {
                           toastManager.add({
@@ -373,11 +376,14 @@ export function SourceControlWritingSettingsSection() {
                           return;
                         }
                         updateSettings({
-                          reviewGuideModelSelection: pickModelSelection(
-                            mixedReviewGuideModel ? null : reviewGuideSelection,
-                            instanceId,
-                            model,
-                          ),
+                          reviewGuideModelSelection:
+                            nextModelOptions !== undefined
+                              ? createModelSelection(instanceId, model, nextModelOptions)
+                              : pickModelSelection(
+                                  mixedReviewGuideModel ? null : reviewGuideSelection,
+                                  instanceId,
+                                  model,
+                                ),
                         });
                       }}
                     />
@@ -548,6 +554,7 @@ export function SourceControlWritingSettingsSection() {
                     environmentId={environmentId}
                     activeInstanceId={activeSelection.instanceId}
                     model={activeSelection.model}
+                    activeModelOptions={mixedWriterModel ? null : (activeSelection.options ?? null)}
                     lockedProvider={null}
                     instanceEntries={writerEntries}
                     modelOptionsByInstance={modelOptionsByInstance}
@@ -565,7 +572,7 @@ export function SourceControlWritingSettingsSection() {
                         }
                       : {})}
                     getModelDisabledReason={writerModelDisabledReason}
-                    onInstanceModelChange={(instanceId, model) => {
+                    onInstanceModelChange={(instanceId, model, nextModelOptions) => {
                       const reason = writerModelDisabledReason(instanceId, model);
                       if (reason) {
                         toastManager.add({
@@ -576,11 +583,14 @@ export function SourceControlWritingSettingsSection() {
                         return;
                       }
                       updateSettings({
-                        sourceControlWriterModelSelection: pickModelSelection(
-                          mixedWriterModel ? null : activeSelection,
-                          instanceId,
-                          model,
-                        ),
+                        sourceControlWriterModelSelection:
+                          nextModelOptions !== undefined
+                            ? createModelSelection(instanceId, model, nextModelOptions)
+                            : pickModelSelection(
+                                mixedWriterModel ? null : activeSelection,
+                                instanceId,
+                                model,
+                              ),
                       });
                     }}
                   />

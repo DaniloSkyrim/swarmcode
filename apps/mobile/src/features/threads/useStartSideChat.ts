@@ -1,3 +1,4 @@
+import { agyInteractionModeForText } from "@t3tools/client-runtime/agyComposerCommands";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
@@ -153,7 +154,7 @@ export function useStartSideChat() {
         modelSelection: settings.modelSelection,
         titleSeed,
         runtimeMode: settings.runtimeMode,
-        interactionMode: "default",
+        interactionMode: agyInteractionModeForText(content.text),
         createdAt: new Date().toISOString(),
         // The server confirms a resent command id from its receipt, so a lost reply cannot
         // restore a question it already accepted.
