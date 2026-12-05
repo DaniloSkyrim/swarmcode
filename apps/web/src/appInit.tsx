@@ -9,6 +9,7 @@ import { createBrowserHistory, createHashHistory } from "@tanstack/react-router"
 import * as Schema from "effect/Schema";
 import { onCurrentMessagesChange } from "gt-react";
 
+import { SAFE_THEME, startSafeThemeToast } from "./agy/safeTheme";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -97,6 +98,13 @@ function startClientAppearance(): void {
     }
     if (previous?.htmlPreviewWidth !== settings.htmlPreviewWidth) {
       root.dataset.htmlPreviewWidth = settings.htmlPreviewWidth;
+    }
+    if (previous?.accentPreset !== settings.accentPreset) {
+      if (SAFE_THEME || settings.accentPreset === "default") {
+        delete root.dataset.accentPreset;
+      } else {
+        root.dataset.accentPreset = settings.accentPreset;
+      }
     }
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
@@ -286,6 +294,7 @@ export function startAppServices(): AppRouter {
 
   startClientAppearance();
   startI18n();
+  startSafeThemeToast();
   startDocumentTitle(router);
   startHostEnvironmentLookup();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {

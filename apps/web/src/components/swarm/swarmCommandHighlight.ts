@@ -6,7 +6,7 @@ export interface SwarmCommandRange {
 const SWARM_COMMAND_RE = /(^|[\s([{"'])\/swarm(?=$|[\s.,!?;:)\]}"'])/gi;
 
 export const SWARM_COMMAND_HIGHLIGHT_CLASS =
-  "inline rounded-[5px] bg-violet-500/12 px-1 py-px -mx-0.5 font-medium text-violet-600 ring-1 ring-inset ring-violet-500/20 dark:bg-violet-500/18 dark:text-violet-300 dark:ring-violet-400/25";
+  "inline rounded-[5px] bg-(--swarm-chip-surface) px-1 py-px -mx-0.5 font-medium text-(--swarm-chip-ink) ring-1 ring-inset ring-(--swarm-chip-ring)";
 
 /**
  * Matches standalone `/swarm` slash commands in user prompt text while skipping

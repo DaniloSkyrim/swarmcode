@@ -52,6 +52,28 @@
         // Keep this small boot-time copy in sync with the built-in palettes so
         // the selected theme is visible before the app has mounted.
         const BUILT_IN_THEME_PALETTES = {
+          swarmcode: {
+            dark: {
+              background: "oklch(0.175 0.018 286)",
+              foreground: "oklch(0.945 0.008 286)",
+              accent: "oklch(0.71 0.16 293)",
+              chrome: "oklch(0.175 0.018 286)",
+            },
+            light: {
+              background: "oklch(0.986 0.004 286)",
+              foreground: "oklch(0.255 0.035 288)",
+              accent: "oklch(0.52 0.19 291)",
+              chrome: "oklch(0.986 0.004 286)",
+            },
+          },
+          "swarmcode-hive": {
+            dark: {
+              background: "oklch(0.189 0.013 78)",
+              foreground: "oklch(0.953 0.025 89)",
+              accent: "oklch(0.8 0.075 244)",
+              chrome: "oklch(0.189 0.013 78)",
+            },
+          },
           "t3-chat": {
             light: {
               background: "oklch(0.982446 0.010114 325.653)",
@@ -133,6 +155,8 @@
           "system",
           "light",
           "dark",
+          "swarmcode",
+          "swarmcode-hive",
           "t3-chat",
           "grove",
           "ocean",
@@ -248,7 +272,9 @@
             themeModes !== null;
           const theme = isKnownTheme && storedTheme ? storedTheme : "system";
           const isThemed = isKnownTheme && themeModes !== null;
-          const baseAppearance = customTheme ? customTheme.appearance : "light";
+          const baseAppearance = customTheme
+            ? customTheme.appearance
+            : (builtInModes?.[0] ?? "light");
           const systemMode = prefersDark ? "dark" : "light";
           const storedAppearanceMode = window.localStorage.getItem(
             THEME_APPEARANCE_MODE_STORAGE_KEY,

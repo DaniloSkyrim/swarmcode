@@ -31,6 +31,7 @@ import {
   type ContextChipAccentKind,
 } from "./lib/contextChipAccents";
 
+import { SAFE_THEME } from "./agy/safeTheme";
 import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
@@ -1020,6 +1021,16 @@ function themeContrastRatio(first: ThemeRgbColor, second: ThemeRgbColor): number
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+export function measureThemeColorContrast(first: string, second: string): number | null {
+  const firstParsed = parseThemeColor(first);
+  const secondParsed = parseThemeColor(second);
+  if (!firstParsed || !secondParsed) return null;
+  return themeContrastRatio(
+    themeOklchToRgb(firstParsed.color),
+    themeOklchToRgb(secondParsed.color),
+  );
+}
+
 function readableThemeForeground(background: ThemeRgbColor): ThemeRgbColor {
   const lightContrast = themeContrastRatio(background, THEME_LIGHT_FOREGROUND);
   const darkContrast = themeContrastRatio(background, THEME_DARK_FOREGROUND);
@@ -1785,7 +1796,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   if (!root?.style) return;
 
   setThemePreviewAppearance(null);
-  const palette = getThemeDefinition(theme);
+  const palette = SAFE_THEME ? null : getThemeDefinition(theme);
   setAppliedThemeSyntax(palette?.syntax);
   applyThemeCss(palette?.css);
   applyThemeBackground(palette?.id);

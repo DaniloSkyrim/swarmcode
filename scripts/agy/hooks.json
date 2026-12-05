@@ -55,10 +55,13 @@
     "apps/web/src/agy/agyMenuItems.test.ts",
     "apps/web/src/agy/agyMenuItems.ts",
     "apps/web/src/agy/agyOrchestratorEffort.tsx",
+    "apps/web/src/agy/safeTheme.ts",
+    "apps/web/src/agy/swarmTokens.css",
     "apps/web/src/agy/useAgyOrchestratorPicker.tsx",
     "apps/web/src/agy/useAgyUiCommands.ts",
     "apps/web/src/components/CommandPaletteBotItems.test.tsx",
     "apps/web/src/components/CommandPaletteBotItems.tsx",
+    "apps/web/src/components/CommandPaletteSwarmAppearanceItems.tsx",
     "apps/web/src/components/bots/BotEditorDialog.test.tsx",
     "apps/web/src/components/bots/BotEditorSections.tsx",
     "apps/web/src/components/bots/BotEmptyChatHero.tsx",
@@ -81,11 +84,13 @@
     "apps/web/src/components/settings/AntigravityOrchestratorSettingsSection.browser.test.tsx",
     "apps/web/src/components/settings/AntigravityOrchestratorSettingsSection.tsx",
     "apps/web/src/components/swarm/SwarmAddWorkerDialog.tsx",
+    "apps/web/src/components/swarm/SwarmAppearanceControls.tsx",
     "apps/web/src/components/swarm/SwarmAvatar.tsx",
     "apps/web/src/components/swarm/SwarmBoard.tsx",
     "apps/web/src/components/swarm/SwarmEntranceAnimation.browser.test.tsx",
     "apps/web/src/components/swarm/SwarmEntranceAnimation.tsx",
     "apps/web/src/components/swarm/SwarmGraph.tsx",
+    "apps/web/src/components/swarm/SwarmHoneycombArt.tsx",
     "apps/web/src/components/swarm/SwarmMemberModelControls.tsx",
     "apps/web/src/components/swarm/SwarmMembers.tsx",
     "apps/web/src/components/swarm/SwarmOverview.browser.test.tsx",
@@ -119,6 +124,7 @@
     "packages/contracts/src/antigravityOrchestrator.ts",
     "packages/shared/src/beePersonality.test.ts",
     "packages/shared/src/beePersonality.ts",
+    "packages/shared/src/swarmcodeThemes.ts",
     "scripts/agy/apply-brand.ts",
     "scripts/agy/brand/swarmcode-1024.png",
     "scripts/agy/brand/swarmcode-192.png",
@@ -359,6 +365,7 @@
         "jumpToNextNeedsInputMember(threadRef,",
         "SwarmcodeBeeIcon",
         "useCommandPaletteBotItems",
+        "useCommandPaletteSwarmAppearanceItems",
         "<BotCreateDialogHost />"
       ]
     },
@@ -558,7 +565,10 @@
     },
     {
       "file": "apps/web/src/index.css",
-      "snippets": [".composer-tiptap .composer-swarm-command {"]
+      "snippets": [
+        "@import \"./agy/swarmTokens.css\";",
+        ".composer-tiptap .composer-swarm-command {"
+      ]
     },
     {
       "file": "apps/mobile/src/features/threads/ThreadFeed.tsx",
@@ -768,7 +778,11 @@
     },
     {
       "file": "packages/contracts/src/settings.ts",
-      "snippets": ["orchestrator: AntigravityOrchestratorSettings.pipe("]
+      "snippets": [
+        "orchestrator: AntigravityOrchestratorSettings.pipe(",
+        "accentPreset:",
+        "accentPreset:"
+      ]
     },
     {
       "file": "packages/client-runtime/src/state/threadExecution.ts",
@@ -838,6 +852,46 @@
     {
       "file": "apps/mobile-nitro/src/features/modelPicker/ModelPicker.tsx",
       "snippets": ["formatAntigravityOrchestratorTriggerLabel("]
+    },
+    {
+      "file": "packages/shared/src/themePalettes.ts",
+      "snippets": ["...SWARMCODE_THEME_IDS", "...SWARMCODE_THEMES"]
+    },
+    {
+      "file": "apps/web/index.html",
+      "snippets": ["swarmcode: {", "\"swarmcode-hive\""]
+    },
+    {
+      "file": "apps/web/src/components/settings/ThemeSettings.tsx",
+      "snippets": ["...SWARMCODE_THEMES,"]
+    },
+    {
+      "file": "apps/web/src/components/settings/AppearanceSettingsPanel.tsx",
+      "snippets": ["<AccentPresetRow />", "<ResetAppearanceButton />"]
+    },
+    {
+      "file": "apps/web/src/components/settings/settingsSearch.ts",
+      "snippets": ["id: \"interface-density\""]
+    },
+    {
+      "file": "apps/web/src/appInit.tsx",
+      "snippets": ["dataset.accentPreset", "startSafeThemeToast()"]
+    },
+    {
+      "file": "apps/web/src/themePalette.ts",
+      "snippets": ["SAFE_THEME", "measureThemeColorContrast("]
+    },
+    {
+      "file": "apps/desktop/src/window/DesktopApplicationMenu.ts",
+      "snippets": ["safeTheme"]
+    },
+    {
+      "file": "apps/web/src/components/settings/ThemeEditorPanel.tsx",
+      "snippets": ["<ThemeContrastReadout"]
+    },
+    {
+      "file": "apps/mobile/src/lib/mobileTheme.test.ts",
+      "snippets": ["(getThemeColorsForAppearance(theme, appearance) ?? theme.colors)"]
     }
   ]
 }

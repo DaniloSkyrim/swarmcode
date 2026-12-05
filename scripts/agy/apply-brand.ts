@@ -170,11 +170,11 @@ const SPLASH_STYLE = `    <style>
         letter-spacing: -0.02em;
       }
       .sc-swarm {
-        background: linear-gradient(180deg, #fff7cc 0%, #ffd447 52%, #f59e0b 100%);
+        background: linear-gradient(180deg, #fff7cc 0%, #f7c532 52%, #d99b08 100%);
         -webkit-background-clip: text;
         background-clip: text;
         color: transparent;
-        filter: drop-shadow(0 0 10px rgba(255, 206, 46, 0.3));
+        filter: drop-shadow(0 0 10px rgba(247, 197, 50, 0.3));
       }
       .sc-code {
         margin-left: 2px;
@@ -182,7 +182,7 @@ const SPLASH_STYLE = `    <style>
         color: #d6f0ff;
       }
       html:not(.dark) .sc-swarm {
-        background-image: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
+        background-image: linear-gradient(180deg, #8e5d00 0%, #7b4f00 100%);
         filter: none;
       }
       html:not(.dark) .sc-code {
@@ -360,7 +360,10 @@ const edits = (
   },
   {
     file: "apps/web/src/branding.ts",
-    replace: [[`?.baseName ?? "T3 Code";`, `?.baseName ?? "${NAME}";`]],
+    replace: [
+      [`?.baseName ?? "T3 Code";`, `?.baseName ?? "${NAME}";`],
+      [`: "https://t3.codes/download";`, `: "https://github.com/${repository}/releases";`],
+    ],
   },
   {
     file: "apps/web/index.html",
@@ -371,6 +374,93 @@ const edits = (
       [
         `    <!-- vite.config.ts stamps the web build's channel into this title. -->`,
         `${SPLASH_STYLE}\n    <!-- vite.config.ts stamps the web build's channel into this title. -->`,
+      ],
+      [
+        `          const themeId =\n            storedTheme === null ? "" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);`,
+        `          const themeId =\n            storedTheme === null ? "swarmcode" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);`,
+      ],
+      [
+        `          const theme = isKnownTheme && storedTheme ? storedTheme : "system";`,
+        `          const theme = isKnownTheme && storedTheme ? storedTheme : "swarmcode";`,
+      ],
+      [
+        `                : theme === "system"\n                  ? "system"`,
+        `                : theme === "system" || (storedTheme === null && theme === "swarmcode")\n                  ? "system"`,
+      ],
+      [
+        `          const hasSelection = halfThemeId !== null || (isKnownTheme && storedTheme !== null);`,
+        `          const hasSelection = halfThemeId !== null || effectiveIsThemed || (isKnownTheme && storedTheme !== null);`,
+      ],
+    ],
+  },
+  {
+    file: "apps/web/src/hooks/useTheme.ts",
+    replace: [
+      [
+        `const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {\n  theme: "system",`,
+        `const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {\n  theme: "swarmcode",`,
+      ],
+      [
+        `function readStoredFollowSystem(theme: Theme): boolean {\n  if (typeof window === "undefined") return theme === "system";`,
+        `function readStoredFollowSystem(theme: Theme): boolean {\n  if (typeof window === "undefined") return theme === "system" || theme === DEFAULT_THEME_SNAPSHOT.theme;`,
+      ],
+      [
+        `  return theme === "system";\n}`,
+        `  return theme === "system" || theme === DEFAULT_THEME_SNAPSHOT.theme;\n}`,
+      ],
+    ],
+  },
+  {
+    file: "apps/web/src/components/settings/ThemePreviewCircles.tsx",
+    replace: [[`label: "T3 Code",`, `label: "Neutral",`]],
+  },
+  {
+    file: "apps/web/src/components/SidebarStageBackdrop.tsx",
+    replace: [
+      [
+        `import { primaryServerConfigAtom } from "../state/server";`,
+        `import { primaryServerConfigAtom } from "../state/server";\nimport { SwarmHoneycombArt } from "./swarm/SwarmHoneycombArt";`,
+      ],
+      [`<NightlySkyArt />`, `<SwarmHoneycombArt />`],
+      [`<NightlySkyArt compact />`, `<SwarmHoneycombArt compact />`],
+    ],
+  },
+  {
+    file: "apps/web/src/components/NoProjectsHero.tsx",
+    replace: [
+      [
+        `import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";`,
+        `import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./ui/empty";\nimport { SwarmcodeEmblem } from "./swarm/SwarmcodeBrandMark";`,
+      ],
+      [
+        `<EmptyHeader className="max-w-none">\n              <EmptyTitle>`,
+        `<EmptyHeader className="max-w-none">\n              <EmptyMedia>\n                <SwarmcodeEmblem className="size-14" />\n              </EmptyMedia>\n              <EmptyTitle>`,
+      ],
+    ],
+  },
+  {
+    file: "apps/web/src/components/HostedEmptyState.tsx",
+    replace: [
+      [
+        `import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";`,
+        `import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./ui/empty";\nimport { SwarmcodeEmblem } from "./swarm/SwarmcodeBrandMark";`,
+      ],
+      [
+        `<EmptyHeader>\n            <EmptyTitle>`,
+        `<EmptyHeader>\n            <EmptyMedia>\n              <SwarmcodeEmblem className="size-14" />\n            </EmptyMedia>\n            <EmptyTitle>`,
+      ],
+    ],
+  },
+  {
+    file: "apps/desktop/src/window/DesktopWindow.ts",
+    replace: [
+      [
+        `return shouldUseDarkColors ? "#000000" : "#ffffff";`,
+        `return shouldUseDarkColors ? "#100f18" : "#fafafd";`,
+      ],
+      [
+        `const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";`,
+        `const accent = shouldUseDarkColors ? "#f7c532" : "#8e5d00";`,
       ],
     ],
   },

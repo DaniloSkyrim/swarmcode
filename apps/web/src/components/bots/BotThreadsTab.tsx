@@ -41,15 +41,14 @@ function ManagedThreadRow(props: {
       <span className="min-w-0 truncate text-sm font-medium text-foreground">{thread.title}</span>
       <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
         {thread.status ? (
-          <span className={cn("inline-flex shrink-0 items-center gap-1", thread.status.colorClass)}>
-            <span
-              aria-hidden
-              className={cn(
-                "size-1.5 rounded-full",
-                thread.status.dotClass,
-                thread.status.pulse && "animate-pulse",
-              )}
-            />
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1",
+              thread.status.colorClass,
+              thread.status.pulse && "font-medium",
+            )}
+          >
+            <span aria-hidden className={cn("size-1.5 rounded-full", thread.status.dotClass)} />
             {m(thread.status.label)}
           </span>
         ) : null}

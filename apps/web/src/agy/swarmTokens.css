@@ -1,0 +1,92 @@
+/* Fork tokens are fixed per appearance, so light-dark() is enough: no variant blocks, no .dark selectors.
+   light-dark() follows the color-scheme that index.css already sets on :root. */
+:root {
+  --swarm-violet: light-dark(oklch(0.5 0.19 291), oklch(0.8 0.13 295));
+  --swarm-violet-tint: oklch(0.6 0.2 292);
+  --swarm-chip-ink: color-mix(in oklab, var(--swarm-violet) 50%, currentColor);
+  --swarm-chip-surface: light-dark(
+    color-mix(in oklab, var(--swarm-violet-tint) 12%, transparent),
+    color-mix(in oklab, var(--swarm-violet-tint) 18%, transparent)
+  );
+  --swarm-chip-ring: light-dark(
+    color-mix(in oklab, var(--swarm-violet-tint) 26%, transparent),
+    color-mix(in oklab, var(--swarm-violet-tint) 34%, transparent)
+  );
+  --swarm-wordmark: light-dark(oklch(0.505 0.112 74), oklch(0.845 0.16 88));
+}
+
+/* Sidebar stage pigments. The stage is a night scene in both appearances. */
+html[data-theme-id="swarmcode"] {
+  --stage-art-top: oklch(0.339 0.129 292);
+  --stage-night-top: oklch(0.339 0.129 292);
+  --stage-art-mid: oklch(0.253 0.092 291);
+  --stage-night-mid: oklch(0.253 0.092 291);
+  --stage-art-bottom: oklch(0.188 0.058 290);
+  --stage-night-bottom: oklch(0.188 0.058 290);
+  --stage-art-highlight: oklch(0.942 0.12 99.7);
+  --stage-night-highlight: oklch(0.942 0.12 99.7);
+  --stage-art-secondary: oklch(0.709 0.159 293.5);
+  --stage-night-secondary: oklch(0.709 0.159 293.5);
+  --stage-art-tertiary: oklch(0.87 0.168 90);
+  --stage-night-tertiary: oklch(0.87 0.168 90);
+  --stage-art-line: oklch(0.942 0.12 99.7);
+  --stage-night-line: oklch(0.942 0.12 99.7);
+}
+
+html[data-theme-id="swarmcode-hive"] {
+  --stage-art-top: oklch(0.36 0.06 75);
+  --stage-night-top: oklch(0.36 0.06 75);
+  --stage-art-mid: oklch(0.27 0.04 76);
+  --stage-night-mid: oklch(0.27 0.04 76);
+  --stage-art-bottom: oklch(0.189 0.013 78);
+  --stage-night-bottom: oklch(0.189 0.013 78);
+  --stage-art-highlight: oklch(0.942 0.12 99.7);
+  --stage-night-highlight: oklch(0.942 0.12 99.7);
+  --stage-art-secondary: oklch(0.8 0.075 244);
+  --stage-night-secondary: oklch(0.8 0.075 244);
+  --stage-art-tertiary: oklch(0.87 0.168 90);
+  --stage-night-tertiary: oklch(0.87 0.168 90);
+  --stage-art-line: oklch(0.942 0.12 99.7);
+  --stage-night-line: oklch(0.942 0.12 99.7);
+}
+
+:is(html[data-theme-id="swarmcode"], html[data-theme-id="swarmcode-hive"]) {
+  --stage-art-celeste-highlight: var(--stage-art-highlight);
+  --stage-art-celeste-secondary: var(--stage-art-secondary);
+  --stage-art-violet-highlight: var(--stage-art-highlight);
+  --stage-art-grid-line: var(--stage-art-line);
+  --stage-night-glow-highlight: var(--stage-night-highlight);
+  --stage-night-glow-secondary: var(--stage-night-secondary);
+  --stage-night-sparkle: var(--stage-night-line);
+}
+
+/* Accent presets repaint only the Neutral theme (no data-theme-id). Named themes own their accent. */
+html[data-accent-preset="honey"]:is(:not([data-theme-id]), [data-theme-id=""]) {
+  --primary: light-dark(oklch(0.52 0.112 74), oklch(0.845 0.16 88));
+  --primary-foreground: light-dark(oklch(0.995 0.012 95), oklch(0.19 0.035 290));
+  --update-foreground: var(--primary);
+}
+
+html[data-accent-preset="violet"]:is(:not([data-theme-id]), [data-theme-id=""]) {
+  --primary: light-dark(oklch(0.5 0.19 291), oklch(0.74 0.15 292));
+  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.17 0.03 290));
+  --update-foreground: var(--primary);
+}
+
+html[data-accent-preset="frost"]:is(:not([data-theme-id]), [data-theme-id=""]) {
+  --primary: light-dark(oklch(0.52 0.115 246), oklch(0.8 0.075 244));
+  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.2 0.03 250));
+  --update-foreground: var(--primary);
+}
+
+html[data-accent-preset="emerald"]:is(:not([data-theme-id]), [data-theme-id=""]) {
+  --primary: light-dark(oklch(0.5 0.115 160), oklch(0.8 0.13 160));
+  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.19 0.03 165));
+  --update-foreground: var(--primary);
+}
+
+html[data-accent-preset="rose"]:is(:not([data-theme-id]), [data-theme-id=""]) {
+  --primary: light-dark(oklch(0.53 0.185 14), oklch(0.76 0.15 12));
+  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.2 0.035 10));
+  --update-foreground: var(--primary);
+}

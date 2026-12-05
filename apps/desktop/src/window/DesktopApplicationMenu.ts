@@ -338,6 +338,27 @@ export const make = Effect.gen(function* () {
             click: mainContentsClick("forceReload"),
           },
           {
+            label: m(msg("Reload in Safe Theme")),
+            click: () => {
+              const target =
+                Electron.BrowserWindow?.getFocusedWindow()?.webContents ??
+                Electron.BrowserWindow?.getAllWindows()[0]?.webContents ??
+                Electron.webContents
+                  .getAllWebContents()
+                  .find((contents) => !contents.isDestroyed() && contents.getType() === "window");
+              if (!target || target.isDestroyed()) return;
+              const currentUrl = target.getURL();
+              if (!currentUrl) return;
+              try {
+                const url = new URL(currentUrl);
+                url.searchParams.set("safeTheme", "1");
+                void target.loadURL(url.toString());
+              } catch {
+                // Ignore non-parseable URLs such as empty initial windows.
+              }
+            },
+          },
+          {
             label: m(msg("Toggle Developer Tools")),
             accelerator: environment.platform === "darwin" ? "Alt+Command+I" : "Ctrl+Shift+I",
             click: mainContentsClick("toggleDevTools"),

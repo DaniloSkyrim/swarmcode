@@ -26,6 +26,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { AccentPresetRow, ResetAppearanceButton } from "../swarm/SwarmAppearanceControls";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -157,7 +158,12 @@ export function AppearanceSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
+      <SettingsSection
+        id="appearance"
+        title={gt`Colors & themes`}
+        variant="plain"
+        headerAction={<ResetAppearanceButton />}
+      >
         <div id={searchableSetting("theme").id}>
           <ThemeLibrary
             appearanceMode={appearanceMode}
@@ -172,6 +178,7 @@ export function AppearanceSettingsPanel() {
             themeHalves={themeHalves}
             onImportOpenChange={setIsImportThemeOpen}
           />
+          <AccentPresetRow />
         </div>
       </SettingsSection>
 

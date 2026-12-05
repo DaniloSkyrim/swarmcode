@@ -33,17 +33,82 @@ const HEX_STROKE_STOPS: ReadonlyArray<readonly [offset: string, color: string, o
   ["1", "#a78bfa", "0.6"],
 ];
 
+function SwarmcodeHexBadge({
+  className,
+  beeClassName,
+}: {
+  readonly className?: string | undefined;
+  readonly beeClassName: string;
+}) {
+  const idPrefix = useId().replaceAll(":", "");
+  const hexFillId = `${idPrefix}-swarm-hex-fill`;
+  const hexGlowId = `${idPrefix}-swarm-hex-glow`;
+  const hexStrokeId = `${idPrefix}-swarm-hex-stroke`;
+
+  return (
+    <span aria-hidden className={cn("relative grid shrink-0 place-items-center", className)}>
+      <svg
+        aria-hidden
+        viewBox="0 0 24 24"
+        className="pointer-events-none absolute inset-0 size-full overflow-visible"
+      >
+        <defs>
+          <linearGradient
+            id={hexFillId}
+            x1="3"
+            y1="2"
+            x2="21"
+            y2="22"
+            gradientUnits="userSpaceOnUse"
+          >
+            {HEX_FILL_STOPS.map(([offset, color]) => (
+              <stop key={offset} offset={offset} stopColor={color} />
+            ))}
+          </linearGradient>
+          <radialGradient id={hexGlowId} cx="12" cy="12" r="9" gradientUnits="userSpaceOnUse">
+            {HEX_GLOW_STOPS.map(([offset, color, opacity]) => (
+              <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />
+            ))}
+          </radialGradient>
+          <linearGradient
+            id={hexStrokeId}
+            x1="4"
+            y1="2"
+            x2="20"
+            y2="22"
+            gradientUnits="userSpaceOnUse"
+          >
+            {HEX_STROKE_STOPS.map(([offset, color, opacity]) => (
+              <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />
+            ))}
+          </linearGradient>
+        </defs>
+        <path
+          d="M10.8 1.5a2.4 2.4 0 0 1 2.4 0l7.3 4.2a2.4 2.4 0 0 1 1.2 2.08v8.44a2.4 2.4 0 0 1-1.2 2.08l-7.3 4.2a2.4 2.4 0 0 1-2.4 0l-7.3-4.2a2.4 2.4 0 0 1-1.2-2.08V7.78A2.4 2.4 0 0 1 3.5 5.7z"
+          fill={`url(#${hexFillId})`}
+          stroke={`url(#${hexStrokeId})`}
+          strokeWidth="1.2"
+        />
+        <circle cx="12" cy="12" r="8.5" fill={`url(#${hexGlowId})`} />
+      </svg>
+      <SwarmcodeBeeIcon className={beeClassName} style={BEE_SHADOW_STYLE} />
+    </span>
+  );
+}
+
+/** Decorative hex badge with the Swarmcode bee for empty states. */
+export function SwarmcodeEmblem({ className }: { readonly className?: string }) {
+  return (
+    <SwarmcodeHexBadge className={cn("size-14", className)} beeClassName="relative size-[68%]" />
+  );
+}
+
 /**
  * Custom Swarmcode brand mark for the sidebar header (swapped in by scripts/agy/apply-brand.ts).
  * Pairs a cosmic-violet honeycomb hex badge holding the official Swarmcode bee with a two-tone
  * honey-gold + icy-frost wordmark and a pixel sparkle accent. Static at rest; subtle hover lift.
  */
 export function SwarmcodeBrandMark({ onBackdrop }: { readonly onBackdrop: boolean }) {
-  const idPrefix = useId().replaceAll(":", "");
-  const hexFillId = `${idPrefix}-swarm-hex-fill`;
-  const hexGlowId = `${idPrefix}-swarm-hex-glow`;
-  const hexStrokeId = `${idPrefix}-swarm-hex-stroke`;
-
   return (
     <span
       data-swarmcode-brand=""
@@ -52,62 +117,16 @@ export function SwarmcodeBrandMark({ onBackdrop }: { readonly onBackdrop: boolea
         onBackdrop ? "hover:bg-white/10" : "hover:bg-accent/60",
       )}
     >
-      <span className="relative grid size-5 shrink-0 place-items-center">
-        <svg
-          aria-hidden
-          viewBox="0 0 24 24"
-          className="pointer-events-none absolute inset-0 size-full overflow-visible"
-        >
-          <defs>
-            <linearGradient
-              id={hexFillId}
-              x1="3"
-              y1="2"
-              x2="21"
-              y2="22"
-              gradientUnits="userSpaceOnUse"
-            >
-              {HEX_FILL_STOPS.map(([offset, color]) => (
-                <stop key={offset} offset={offset} stopColor={color} />
-              ))}
-            </linearGradient>
-            <radialGradient id={hexGlowId} cx="12" cy="12" r="9" gradientUnits="userSpaceOnUse">
-              {HEX_GLOW_STOPS.map(([offset, color, opacity]) => (
-                <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />
-              ))}
-            </radialGradient>
-            <linearGradient
-              id={hexStrokeId}
-              x1="4"
-              y1="2"
-              x2="20"
-              y2="22"
-              gradientUnits="userSpaceOnUse"
-            >
-              {HEX_STROKE_STOPS.map(([offset, color, opacity]) => (
-                <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />
-              ))}
-            </linearGradient>
-          </defs>
-          <path
-            d="M10.8 1.5a2.4 2.4 0 0 1 2.4 0l7.3 4.2a2.4 2.4 0 0 1 1.2 2.08v8.44a2.4 2.4 0 0 1-1.2 2.08l-7.3 4.2a2.4 2.4 0 0 1-2.4 0l-7.3-4.2a2.4 2.4 0 0 1-1.2-2.08V7.78A2.4 2.4 0 0 1 3.5 5.7z"
-            fill={`url(#${hexFillId})`}
-            stroke={`url(#${hexStrokeId})`}
-            strokeWidth="1.2"
-          />
-          <circle cx="12" cy="12" r="8.5" fill={`url(#${hexGlowId})`} />
-        </svg>
-        <SwarmcodeBeeIcon
-          className="relative size-4 transition-transform duration-200 ease-out group-hover:-translate-y-px group-hover:-rotate-6"
-          style={BEE_SHADOW_STYLE}
-        />
-      </span>
+      <SwarmcodeHexBadge
+        className="size-5"
+        beeClassName="relative size-4 transition-transform duration-200 ease-out group-hover:-translate-y-px group-hover:-rotate-6"
+      />
 
       <span className="inline-flex min-w-0 items-baseline text-sm leading-none">
         <span
           className={cn(
             "font-semibold tracking-tight",
-            onBackdrop ? "bg-clip-text text-transparent" : "text-warning-foreground",
+            onBackdrop ? "bg-clip-text text-transparent" : "text-(--swarm-wordmark)",
           )}
           style={onBackdrop ? BACKDROP_SWARM_TEXT_STYLE : undefined}
         >

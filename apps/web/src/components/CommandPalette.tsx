@@ -271,6 +271,7 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import { BotCreateDialogHost, useCommandPaletteBotItems } from "./CommandPaletteBotItems";
+import { useCommandPaletteSwarmAppearanceItems } from "./CommandPaletteSwarmAppearanceItems";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -699,6 +700,7 @@ function OpenCommandPaletteDialog(props: {
     environmentLabelById,
     primaryEnvironmentId,
   });
+  const swarmAppearanceItems = useCommandPaletteSwarmAppearanceItems();
   const projectGroups = useSortedProjectGroups(environmentLabelById);
   const contextualProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
@@ -1946,6 +1948,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...botActionItems);
+  actionItems.push(...swarmAppearanceItems);
 
   actionItems.push({
     kind: "action",

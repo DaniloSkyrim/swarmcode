@@ -10,6 +10,7 @@ import {
   UploadIcon,
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
+import { SWARMCODE_THEMES } from "@t3tools/shared/themePalettes";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
@@ -56,6 +57,7 @@ import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT, plural, part } from "gt-react";
 
 const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
+  ...SWARMCODE_THEMES,
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
@@ -805,7 +807,11 @@ export function ThemeLibrary({
                 initialAppearance,
               })
             }
-            onUse={() => persistTheme(maintainerTheme.id)}
+            onUse={() => {
+              const half = singleAppearanceOf(maintainerTheme);
+              if (half === null) persistTheme(maintainerTheme.id);
+              else assignHalf(half, maintainerTheme.id);
+            }}
             onUseMode={handlePairPick(maintainerTheme.id)}
             theme={card}
           />

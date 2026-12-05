@@ -462,6 +462,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("typography family size system sans")],
   },
   {
+    id: "interface-density",
+    title: msg("Interface density"),
+    to: "/settings/appearance",
+    searchTerms: [msg("compact comfortable spacious zoom scale size")],
+    targetId: "interface-font",
+  },
+  {
     id: "prompt-font",
     title: msg("Prompt font"),
     to: "/settings/appearance",

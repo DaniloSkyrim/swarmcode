@@ -38,6 +38,7 @@ import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThemeContrastReadout } from "../swarm/SwarmAppearanceControls";
 import { getThemeRoleLabel, ThemeColorField } from "./ThemeColorPicker";
 import { ThemeCssEditor } from "./ThemeCssEditor";
 import {
@@ -1096,6 +1097,7 @@ export function ThemeEditorPanel({
             <T>No matches.</T>
           </p>
         ) : null}
+        <ThemeContrastReadout colors={colorsByAppearance[activeAppearance]} />
       </div>
     ) : (
       <div className="grid gap-1">
