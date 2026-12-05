@@ -69,6 +69,7 @@ import {
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { threadOwningBot } from "../bots/BotOwnership.ts";
 import * as BotStore from "../bots/BotStore.ts";
@@ -95,9 +96,13 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+// Covers 5m provider prompt cache TTL windows plus grace before cold CLI teardown.
+const DEFAULT_IDLE_TIMEOUT_MS = 6 * 60 * 1000;
+// Live swarm coordinators and waiting workers routinely wait across multi-minute waves.
+const SWARM_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_MAX_WARM_SESSIONS = 16;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
@@ -371,6 +376,7 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
+  readonly lastActivityMs: number;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -391,8 +397,11 @@ type ProviderSessionEventSignal =
 
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
+  readonly maxWarmSessions?: number;
   readonly maxIdlePinMs?: number;
   readonly configureMcp?: boolean;
+  /** Overrides swarm-thread detection for idle-timeout selection (used in tests). */
+  readonly isSwarmThread?: (threadId: ThreadId) => boolean;
 }
 
 function releaseStatusFor(
@@ -504,6 +513,7 @@ export const layerWithOptions = (
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
+      const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const botStore = yield* Effect.serviceOption(BotStore.BotStore);
@@ -670,15 +680,43 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+      // Lazy import breaks the Orchestrator -> ProviderSessionManager -> AgySwarm -> Orchestrator module cycle.
+      let swarmThreadCheck: ((stateDir: string, threadId: ThreadId) => boolean) | undefined;
+      if (options.isSwarmThread === undefined && Option.isSome(serverConfig)) {
+        swarmThreadCheck = yield* Effect.promise(() => import("../agy/swarm/AgySwarm.ts")).pipe(
+          Effect.map((module) => module.isSwarmThreadOrPending),
+          Effect.orElseSucceed(() => undefined),
+        );
+      }
+      const isSwarmEntry = (threadIds: Iterable<ThreadId>): boolean => {
+        if (options.isSwarmThread !== undefined) {
+          for (const threadId of threadIds) {
+            if (options.isSwarmThread(threadId)) return true;
+          }
+          return false;
+        }
+        if (Option.isNone(serverConfig) || swarmThreadCheck === undefined) return false;
+        const stateDir = serverConfig.value.stateDir;
+        for (const threadId of threadIds) {
+          if (swarmThreadCheck(stateDir, threadId)) return true;
+        }
+        return false;
+      };
+      const idleTimeoutFor = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        threadIds?: Iterable<ThreadId>,
+      ) =>
         Math.max(
           1,
           options.idleTimeoutMs ??
             ((runtime.canResumeAfterRestart ??
             runtime.providerSession.capabilities.turns.supportsNativeResume === true)
-              ? DEFAULT_IDLE_TIMEOUT_MS
+              ? threadIds !== undefined && isSwarmEntry(threadIds)
+                ? SWARM_IDLE_TIMEOUT_MS
+                : DEFAULT_IDLE_TIMEOUT_MS
               : NO_RESUME_IDLE_TIMEOUT_MS),
         );
+      const maxWarmSessions = Math.max(1, options.maxWarmSessions ?? DEFAULT_MAX_WARM_SESSIONS);
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -1934,7 +1972,9 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+              yield* Effect.sleep(
+                Duration.millis(idleTimeoutFor(probedRuntime, entry.attachedThreadIds)),
+              );
               return yield* releaseIfStillIdle(input);
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
@@ -2003,8 +2043,11 @@ export const layerWithOptions = (
         }
 
         yield* cancelIdleFiber(entry.idleFiber);
+        const now = yield* Clock.currentTimeMillis;
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        const idleFiber = yield* Effect.sleep(
+          Duration.millis(idleTimeoutFor(entry.runtime, entry.attachedThreadIds)),
+        ).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
@@ -2018,6 +2061,7 @@ export const layerWithOptions = (
             ...latestEntry,
             idleGeneration: generation,
             idleFiber,
+            lastActivityMs: now,
             ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
           return updated;
@@ -2270,6 +2314,7 @@ export const layerWithOptions = (
           providerSessionId,
           Effect.gen(function* () {
             const key = sessionKey(providerSessionId);
+            const now = yield* Clock.currentTimeMillis;
             const marked = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined || entry.runtime !== runtime) {
@@ -2281,6 +2326,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                lastActivityMs: now,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -2386,7 +2432,9 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+          const fiber = yield* Effect.sleep(
+            Duration.millis(idleTimeoutFor(entry.runtime, [pending.threadId])),
+          ).pipe(
             Effect.andThen(
               unloadIdleThread({
                 providerSessionId,
@@ -2545,11 +2593,13 @@ export const layerWithOptions = (
                   : yield* entry.runtime
                       .hasPendingBackgroundWorkForThread(pending.providerThread)
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
-              if (hasPendingWork) return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              if (hasPendingWork) {
+                return { retryAfterMs: idleTimeoutFor(entry.runtime, [input.threadId]) };
+              }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return { retryAfterMs: idleTimeoutFor(entry.runtime, [input.threadId]) };
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
@@ -3378,6 +3428,51 @@ export const layerWithOptions = (
         };
       };
 
+      const evictExcessWarmSessions = Effect.fn("ProviderSessionManager.evictExcessWarmSessions")(
+        function* (keepProviderSessionId: ProviderSessionId) {
+          const current = yield* Ref.get(sessions);
+          if (current.size <= maxWarmSessions) return;
+          const keepKey = sessionKey(keepProviderSessionId);
+          const candidates = Array.from(current.entries())
+            .filter(
+              ([candidateKey, entry]) =>
+                candidateKey !== keepKey &&
+                entry.busyTurns.size === 0 &&
+                entry.pinnedSinceMs === null,
+            )
+            .map(([, entry]) => entry)
+            .toSorted((left, right) => {
+              const swarmDelta =
+                (isSwarmEntry(left.attachedThreadIds) ? 1 : 0) -
+                (isSwarmEntry(right.attachedThreadIds) ? 1 : 0);
+              return swarmDelta !== 0 ? swarmDelta : left.lastActivityMs - right.lastActivityMs;
+            });
+          for (const candidate of candidates) {
+            if ((yield* Ref.get(sessions)).size <= maxWarmSessions) break;
+            const hasPendingWork =
+              candidate.runtime.hasPendingBackgroundWork === undefined
+                ? false
+                : yield* candidate.runtime.hasPendingBackgroundWork.pipe(
+                    Effect.catchCause(() => Effect.succeed(true)),
+                  );
+            if (hasPendingWork) continue;
+            yield* releaseEntry({
+              providerSessionId: candidate.runtime.providerSessionId,
+              reason: "idle_timeout",
+              cancelIdleFiber: true,
+              onlyIfIdleGeneration: candidate.idleGeneration,
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.driver-session.lru-eviction-failed", {
+                  providerSessionId: candidate.runtime.providerSessionId,
+                  cause,
+                }),
+              ),
+            );
+          }
+        },
+      );
+
       const startEventPump = (entry: LiveSessionEntry, sessionClosed: Deferred.Deferred<void>) => {
         let stoppedByProvider = false;
         let lastSessionStatus = entry.runtime.providerSession.status;
@@ -3760,6 +3855,7 @@ export const layerWithOptions = (
                 )
                 .pipe(
                   Effect.provideService(Scope.Scope, sessionScope),
+                  Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
                   // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
                   Effect.onError(() =>
                     dropReservation.pipe(
@@ -3815,6 +3911,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                lastActivityMs: yield* Clock.currentTimeMillis,
                 idleThreadUnloads: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
@@ -3872,6 +3969,7 @@ export const layerWithOptions = (
                 yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
               }
               yield* scheduleIdleRelease(input.providerSessionId);
+              yield* evictExcessWarmSessions(input.providerSessionId);
               return exposedRuntime;
             }),
           ),

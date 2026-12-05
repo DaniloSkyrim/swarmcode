@@ -16,6 +16,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Exit from "effect/Exit";
@@ -24,7 +25,12 @@ import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { t3AcpStaticSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  buildRuntimeInstructions,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/runtimeInstructions";
+import * as ProjectionStore from "../ProjectionStore.ts";
 import {
   appendAntigravitySessionInstructions,
   extractAntigravityElicitationForm,
@@ -83,6 +89,7 @@ import {
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
+  type AcpSessionSystemPromptState,
 } from "@t3tools/provider-acp/server/adapter";
 
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -182,12 +189,45 @@ export function makeAntigravityAcpAdapterFlavor(
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     AntigravityOrchestratorController
   >();
+  const sessionSystemPromptStates = new WeakMap<
+    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    NonNullable<AcpSessionSystemPromptState["staticInstructions"]>
+  >();
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
       const spawnedAt = yield* Clock.currentTimeMillis;
+      const projectionStore = Option.getOrUndefined(
+        yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2),
+      );
+      const isSwarmMember =
+        input.isSwarmMember ??
+        (input.threadId != null && projectionStore !== undefined
+          ? yield* projectionStore.findThread(input.threadId).pipe(
+              Effect.map((thread) => thread?.lineage.swarmMember === true),
+              Effect.orElseSucceed(() => false),
+            )
+          : false);
+      const hasT3Mcp = input.hasT3Mcp === true;
+      const hasDeviceTools = input.hasDeviceTools === true;
+      const toolExposure = input.toolExposure ?? "deferred-proxy";
+      const staticRuntimeInfo = buildRuntimeInstructions({
+        harness: "Antigravity",
+        pullRequestLinking: false,
+      });
+      const staticInstructions = t3AcpStaticSystemPrompt({
+        hasT3Mcp,
+        hasDeviceTools,
+        toolExposure,
+        isSwarmMember,
+      });
+      const sessionPromptBase = [
+        staticRuntimeInfo,
+        ...(isSwarmMember ? [] : [PULL_REQUEST_LINKING_INSTRUCTIONS]),
+        ...(staticInstructions === undefined ? [] : [staticInstructions]),
+      ].join("\n\n");
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
@@ -196,9 +236,7 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: appendAntigravitySessionInstructions(
-              PULL_REQUEST_LINKING_INSTRUCTIONS,
-            ),
+            sessionSystemPromptAppend: appendAntigravitySessionInstructions(sessionPromptBase),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -288,6 +326,12 @@ export function makeAntigravityAcpAdapterFlavor(
         initialPlanOnly: input.runtimePolicy?.interactionMode === "plan",
       });
       orchestratorControllers.set(orchestrated.runtime, orchestrated.controller);
+      sessionSystemPromptStates.set(orchestrated.runtime, {
+        hasT3Mcp,
+        hasDeviceTools,
+        toolExposure,
+        isSwarmMember,
+      });
       return orchestrated.runtime;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
@@ -308,6 +352,16 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
+    sessionSystemPromptState: (runtime, initializeResult) => {
+      if (!antigravityAppendsSystemPrompt(initializeResult)) return undefined;
+      const staticInstructions = sessionSystemPromptStates.get(runtime);
+      if (staticInstructions === undefined) return undefined;
+      return {
+        carriesPullRequestLinking: !staticInstructions.isSwarmMember,
+        carriesStaticRuntimeInfo: true,
+        staticInstructions,
+      };
+    },
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({

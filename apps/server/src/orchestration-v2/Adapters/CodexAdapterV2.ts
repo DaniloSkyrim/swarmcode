@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Pure synchronous SHA-256 digest of appContext notes without an async runtime dependency.
+import * as NodeCrypto from "node:crypto";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -943,6 +945,21 @@ function codexReasoningEffort(
   );
 }
 
+const codexAppContextDigest = (text: string): string =>
+  NodeCrypto.createHash("sha256").update(text).digest("base64url");
+
+const codexAppContextDigestsEqual = (
+  left: ReadonlyMap<string, string> | undefined,
+  right: ReadonlyMap<string, string> | undefined,
+): boolean => {
+  if ((left?.size ?? 0) !== (right?.size ?? 0)) return false;
+  if (left === undefined || right === undefined) return true;
+  for (const [key, digest] of left) {
+    if (right.get(key) !== digest) return false;
+  }
+  return true;
+};
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
@@ -1009,7 +1026,6 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         ? buildCodexAdditionalContext(
             {
               model: input.modelSelection.model,
-              reasoningEffort: effort ?? undefined,
               agentFeedback: input.agentFeedback ?? "off",
             },
             {
@@ -2314,6 +2330,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
+        // Digests of MCP app notes already delivered to each Codex thread; persisted in nativeMetadata.
+        const deliveredAppContextByThread = yield* Ref.make(
+          new Map<string, ReadonlyMap<string, string>>(),
+        );
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
@@ -2322,7 +2342,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
           function* (threadId: string) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            if (!context) return;
+            if (!context) {
+              yield* Ref.update(deliveredAppContextByThread, (current) => {
+                if (!current.has(threadId)) return current;
+                const next = new Map(current);
+                next.delete(threadId);
+                return next;
+              });
+              const providerThread = rootProviderThreads.get(threadId);
+              if (providerThread?.nativeMetadata?.codexDeliveredAppContext !== undefined) {
+                const { codexDeliveredAppContext: _dropped, ...restMeta } =
+                  providerThread.nativeMetadata;
+                const updated: OrchestrationV2ProviderThread = {
+                  ...providerThread,
+                  nativeMetadata: restMeta,
+                  updatedAt: yield* DateTime.now,
+                };
+                rootProviderThreads.set(threadId, updated);
+                yield* emitProviderEvent({
+                  type: "provider_thread.updated",
+                  driver: CODEX_PROVIDER,
+                  providerThread: updated,
+                });
+              }
+              return;
+            }
             yield* client.request("thread/inject_items", {
               threadId,
               items: Object.entries(context).map(([key, entry]) =>
@@ -2890,6 +2934,46 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               : nativeGoal;
           if (providerGoalsEqual(providerThread.goal ?? null, goal)) return;
           const updated = { ...providerThread, goal, updatedAt: yield* DateTime.now };
+          rootProviderThreads.set(nativeThreadId, updated);
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver: CODEX_PROVIDER,
+            providerThread: updated,
+          });
+        });
+
+        const persistDeliveredAppContext = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          providerThread: OrchestrationV2ProviderThread,
+          entries: NonNullable<ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]>,
+        ) {
+          if (entries.length === 0) return;
+          const previous =
+            (yield* Ref.get(deliveredAppContextByThread)).get(nativeThreadId) ??
+            (providerThread.nativeMetadata?.codexDeliveredAppContext === undefined
+              ? undefined
+              : new Map(Object.entries(providerThread.nativeMetadata.codexDeliveredAppContext)));
+          const merged = new Map(previous);
+          for (const entry of entries) {
+            merged.set(entry.key, codexAppContextDigest(entry.text));
+          }
+          yield* Ref.update(deliveredAppContextByThread, (current) =>
+            new Map(current).set(nativeThreadId, merged),
+          );
+          const known = rootProviderThreads.get(nativeThreadId) ?? providerThread;
+          const recorded =
+            known.nativeMetadata?.codexDeliveredAppContext === undefined
+              ? undefined
+              : new Map(Object.entries(known.nativeMetadata.codexDeliveredAppContext));
+          if (codexAppContextDigestsEqual(recorded, merged)) return;
+          const updated: OrchestrationV2ProviderThread = {
+            ...known,
+            nativeMetadata: {
+              ...known.nativeMetadata,
+              codexDeliveredAppContext: Object.fromEntries(merged),
+            },
+            updatedAt: yield* DateTime.now,
+          };
           rootProviderThreads.set(nativeThreadId, updated);
           yield* emitProviderEvent({
             type: "provider_thread.updated",
@@ -8491,6 +8575,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const started = yield* client
               .request("turn/start", turnStartParams)
               .pipe(withAppServerDeadline("turn/start"));
+            if (turnInput.appContext !== undefined && turnInput.appContext.length > 0) {
+              yield* persistDeliveredAppContext(
+                threadId,
+                turnInput.providerThread,
+                turnInput.appContext,
+              );
+            }
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -9163,8 +9254,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
               const sentContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
+              const persistedDelivered =
+                (yield* Ref.get(deliveredAppContextByThread)).get(threadId) ??
+                (turnInput.providerThread.nativeMetadata?.codexDeliveredAppContext === undefined
+                  ? undefined
+                  : new Map(
+                      Object.entries(
+                        turnInput.providerThread.nativeMetadata.codexDeliveredAppContext,
+                      ),
+                    ));
+              if (
+                persistedDelivered !== undefined &&
+                !(yield* Ref.get(deliveredAppContextByThread)).has(threadId)
+              ) {
+                yield* Ref.update(deliveredAppContextByThread, (current) =>
+                  new Map(current).set(threadId, persistedDelivered),
+                );
+              }
               const unsentNotes = (turnInput.appContext ?? []).filter(
-                (entry) => sentContext?.[entry.key]?.value !== entry.text,
+                (entry) =>
+                  sentContext?.[entry.key]?.value !== entry.text &&
+                  persistedDelivered?.get(entry.key) !== codexAppContextDigest(entry.text),
               );
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
@@ -9214,6 +9324,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   });
                   return next;
                 });
+                yield* persistDeliveredAppContext(threadId, turnInput.providerThread, unsentNotes);
               }
             },
             (effect, turnInput) =>

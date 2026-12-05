@@ -10,6 +10,8 @@ const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
+// Default TTL fallback when a 100%-cache-hit turn has no earlier turn with an observed TTL.
+const DEFAULT_CACHE_HIT_TTL_MS = 5 * 60_000;
 
 export type IdleCompactionRecords = Pick<
   OrchestrationV2ThreadProjection,
@@ -99,11 +101,31 @@ export function idleCompactionWindow(
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
-  // A request served fully from cache creates no cache entry and reports no
-  // TTL, but it still refreshes the cache. Treat it as unknown and skip.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
-  const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+  const latestUsage = usages[0];
+  if ((latestUsage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  let endMs =
+    latestUsage?.promptCacheExpiresAt === undefined
+      ? Number.NaN
+      : Date.parse(latestUsage.promptCacheExpiresAt);
+  // A 100%-cache-read turn creates no new cache entry and omits promptCacheExpiresAt,
+  // yet still refreshes the cache TTL. Reuse the latest earlier turn's TTL (or default 5m).
+  if (
+    !Number.isFinite(endMs) &&
+    latestUsage !== undefined &&
+    (latestUsage.cachedInputTokens ?? 0) > 0
+  ) {
+    const inferredTtlMs =
+      usages.find(
+        (usage) =>
+          usage.promptCacheTtlMs !== undefined &&
+          Number.isFinite(usage.promptCacheTtlMs) &&
+          usage.promptCacheTtlMs > 0,
+      )?.promptCacheTtlMs ?? DEFAULT_CACHE_HIT_TTL_MS;
+    const updatedAtMs = Date.parse(latestUsage.updatedAt);
+    if (Number.isFinite(updatedAtMs)) {
+      endMs = updatedAtMs + inferredTtlMs;
+    }
+  }
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
 }

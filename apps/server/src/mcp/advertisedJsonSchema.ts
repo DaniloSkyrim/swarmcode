@@ -91,6 +91,30 @@ const preferObjectMapOverItemArray = (branches: ReadonlyArray<Json>): JsonObject
   return objectMap && itemArray ? objectMap : undefined;
 };
 
+const compareLex = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+
+const canonicalizeObject = (object: JsonObject): JsonObject => {
+  const sorted: JsonObject = {};
+  for (const key of Object.keys(object).toSorted(compareLex)) {
+    const value = object[key];
+    if (key === "properties" && Predicate.isObject(value)) {
+      const properties: JsonObject = {};
+      for (const propName of Object.keys(value).toSorted(compareLex)) {
+        properties[propName] = value[propName];
+      }
+      sorted[key] = properties;
+    } else if (key === "required" && Array.isArray(value)) {
+      const unique = Array.from(
+        new Set(value.filter((item): item is string => typeof item === "string")),
+      ).toSorted(compareLex);
+      sorted[key] = unique;
+    } else {
+      sorted[key] = value;
+    }
+  }
+  return sorted;
+};
+
 const compact = (schema: Json, optional: boolean): Json => {
   if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
   if (!Predicate.isObject(schema)) return schema;
@@ -121,7 +145,7 @@ const compact = (schema: Json, optional: boolean): Json => {
         : (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches));
     result = Predicate.isObject(only) ? { ...only, ...rest } : { ...rest, anyOf: branches };
   }
-  return result;
+  return canonicalizeObject(result);
 };
 
 /**

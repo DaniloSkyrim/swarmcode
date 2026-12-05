@@ -17,31 +17,51 @@ describe("swarm tool exposure", () => {
     const swarmTools = ["t3_swarm", "post_message", "read_board", "swarm_wait"] as const;
     for (const tool of swarmTools) {
       // Non-swarm threads do not pay the swarm tool schema tax in either deferred mode.
-      expect(exposure.isListed("session-1", tool, "deferred-proxy"), tool).toBe(false);
-      expect(exposure.isListed("session-1", tool, "deferred"), tool).toBe(false);
+      expect(exposure.isListed("session-normal", tool, "deferred-proxy"), tool).toBe(false);
+      expect(exposure.isListed("session-normal", tool, "deferred"), tool).toBe(false);
       expect(
-        exposure.isListed("session-1", tool, "deferred-proxy", { includeSwarmTools: false }),
+        exposure.isListed("session-normal", tool, "deferred-proxy", { includeSwarmTools: false }),
         tool,
       ).toBe(false);
 
       // Active/pending swarm threads get all 4 swarm tools eagerly in BOTH deferred modes.
       expect(
-        exposure.isListed("session-1", tool, "deferred-proxy", { includeSwarmTools: true }),
+        exposure.isListed("session-swarm", tool, "deferred-proxy", { includeSwarmTools: true }),
         tool,
       ).toBe(true);
       expect(
-        exposure.isListed("session-1", tool, "deferred", { includeSwarmTools: true }),
+        exposure.isListed("session-swarm", tool, "deferred", { includeSwarmTools: true }),
         tool,
       ).toBe(true);
     }
 
-    expect(exposure.isListed("session-1", McpToolExposure.TOOL_CALL, "deferred-proxy")).toBe(true);
-    expect(exposure.isListed("session-1", McpToolExposure.TOOL_SEARCH, "deferred-proxy")).toBe(
+    // Sticky per session: once listed for a swarm session, tools remain listed post-[done] so tools/list never mutates.
+    expect(exposure.hasStickySwarmTools("session-swarm")).toBe(true);
+    expect(exposure.hasStickySwarmTools("session-normal")).toBe(false);
+    for (const tool of swarmTools) {
+      expect(
+        exposure.isListed("session-swarm", tool, "deferred-proxy", { includeSwarmTools: false }),
+        `${tool} sticky proxy`,
+      ).toBe(true);
+      expect(
+        exposure.isListed("session-swarm", tool, "deferred", { includeSwarmTools: false }),
+        `${tool} sticky deferred`,
+      ).toBe(true);
+      expect(
+        exposure.isListed("session-fresh", tool, "deferred-proxy", { includeSwarmTools: false }),
+        `${tool} fresh non-swarm`,
+      ).toBe(false);
+    }
+
+    expect(exposure.isListed("session-normal", McpToolExposure.TOOL_CALL, "deferred-proxy")).toBe(
       true,
     );
-    expect(exposure.isListed("session-1", "preview_open", "deferred-proxy")).toBe(false);
+    expect(exposure.isListed("session-normal", McpToolExposure.TOOL_SEARCH, "deferred-proxy")).toBe(
+      true,
+    );
+    expect(exposure.isListed("session-normal", "preview_open", "deferred-proxy")).toBe(false);
     expect(
-      exposure.isListed("session-1", "preview_open", "deferred", { includeSwarmTools: true }),
+      exposure.isListed("session-swarm", "preview_open", "deferred", { includeSwarmTools: true }),
     ).toBe(false);
   });
 
@@ -62,7 +82,7 @@ describe("swarm tool exposure", () => {
     "emits list_changed once for tracked deferred threads starting /swarm mid-chat, and never for brand-new Turn 1 /swarm or deferred-proxy",
     () =>
       Effect.gen(function* () {
-        let announcements = 0;
+        const targets: Array<McpToolExposure.ListChangedTarget | undefined> = [];
         const exposure = McpToolExposure.make(
           () => [
             {
@@ -86,9 +106,9 @@ describe("swarm tool exposure", () => {
               inputSchema: { type: "object", properties: { timeout: { type: "number" } } },
             },
           ],
-          () =>
+          (target) =>
             Effect.sync(() => {
-              announcements += 1;
+              targets.push(target);
             }),
         );
 
@@ -103,22 +123,29 @@ describe("swarm tool exposure", () => {
           // Turn 1 brand-new /swarm: rememberPendingSwarmKind fires BEFORE tools/list, so thread is not tracked.
           AgySwarm.rememberPendingSwarmKind(stateDir, turn1ThreadId, "swarm");
           yield* exposure.notifySwarmAvailable(turn1ThreadId);
-          expect(announcements).toBe(0);
+          expect(targets).toEqual([]);
           expect(
             exposure.isListed("session-turn1", "t3_swarm", "deferred", {
               includeSwarmTools: AgySwarm.isSwarmThreadOrPending(stateDir, turn1ThreadId),
             }),
           ).toBe(true);
 
-          // Turn 2 mid-chat /swarm on an already-open deferred session: tracked on Turn 1, then notified once.
+          // Turn 2 mid-chat /swarm on an already-open deferred session: tracked on Turn 1, then notified once with thread target.
           exposure.trackDeferredThread(midChatThreadId);
           AgySwarm.rememberPendingSwarmKind(stateDir, midChatThreadId, "swarm");
           expect(notifiedThreads).toEqual([turn1ThreadId, midChatThreadId]);
           yield* exposure.notifySwarmAvailable(midChatThreadId);
-          expect(announcements).toBe(1);
+          expect(targets).toEqual([{ threadId: midChatThreadId }]);
           // Second notification for the same thread is a no-op once consumed.
           yield* exposure.notifySwarmAvailable(midChatThreadId);
-          expect(announcements).toBe(1);
+          expect(targets).toEqual([{ threadId: midChatThreadId }]);
+
+          // Dynamic deferred search targets only the requesting provider session.
+          yield* exposure.search("session-deferred-a", "post_message", { mode: "deferred" });
+          expect(targets).toEqual([
+            { threadId: midChatThreadId },
+            { providerSessionId: "session-deferred-a" },
+          ]);
 
           // Turn 2 mid-chat /swarm on deferred-proxy: tool_search returns all 4 swarm tools with schemas.
           const proxyResults = yield* exposure.search(
@@ -135,7 +162,10 @@ describe("swarm tool exposure", () => {
           for (const tool of proxyResults) {
             expect(tool.inputSchema).toBeDefined();
           }
-          expect(announcements).toBe(1);
+          expect(targets).toEqual([
+            { threadId: midChatThreadId },
+            { providerSessionId: "session-deferred-a" },
+          ]);
         } finally {
           unsubscribe();
         }

@@ -103,4 +103,23 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("omits static runtime_info when the native system prompt already carries it", () => {
+    assert.equal(
+      buildRuntimeInstructions({
+        harness: "Antigravity",
+        runtimeInfo: false,
+        pullRequestLinking: false,
+      }),
+      "",
+    );
+    const feedbackOnly = buildRuntimeInstructions({
+      harness: "Antigravity",
+      runtimeInfo: false,
+      pullRequestLinking: false,
+      agentFeedback: "on-request",
+    });
+    assert.notInclude(feedbackOnly, "<runtime_info>");
+    assert.include(feedbackOnly, "t3_feedback");
+  });
 });

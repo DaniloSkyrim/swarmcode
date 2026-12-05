@@ -1,7 +1,9 @@
 import {
   CommandId,
   IDLE_COMPACTION_TEXT,
+  isListedThreadLineage,
   MessageId,
+  ProviderInstanceId,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   type RunId,
@@ -19,11 +21,15 @@ import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
+// Max cache window is 1h on subscriptions; scan slightly wider on startup to catch warm threads.
+const STARTUP_RECOVERY_WINDOW_MS = 65 * 60_000;
+const MAX_STARTUP_RECOVERY_THREADS = 64;
+
 /**
  * Beta: when a run completes on a Claude instance set to compact before the
  * cache expires, waits until shortly before its prompt cache expires and sends
- * `/compact` as a visible T3 Code turn. Timers live in
- * memory, so a server restart skips compactions that were still waiting.
+ * `/compact` as a visible T3 Code turn. Startup recovery re-arms warm threads
+ * whose cache has not expired yet.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -100,7 +106,24 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(records, nowMs);
+        const latestTurnUsage = records.providerTurns
+          .filter((turn) => turn.tokenUsage !== undefined)
+          .map((turn) => turn.tokenUsage!)
+          .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+        // A 100%-cache-read turn omits promptCacheExpiresAt; fetch earlier turns' TTLs to infer expiry.
+        const recordsForWindow =
+          activeProviderThreadIds.length > 0 &&
+          latestTurnUsage !== undefined &&
+          latestTurnUsage.promptCacheExpiresAt === undefined &&
+          (latestTurnUsage.cachedInputTokens ?? 0) > 0
+            ? {
+                ...records,
+                providerTurns: (yield* projections.getThreadRecords(threadId, ["providerTurns"], {
+                  providerTurnThreadIds: activeProviderThreadIds,
+                })).providerTurns,
+              }
+            : records;
+        const window = idleCompactionWindow(recordsForWindow, nowMs);
         if (window?.runId !== runId) return;
         if (nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
@@ -128,6 +151,85 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  const recoverTimersOnStartup = Effect.fn("IdleCompactionService.recoverTimersOnStartup")(
+    function* (timers: FiberMap.FiberMap<ThreadId>) {
+      const current = yield* settings.getSettings;
+      const anyClaudeBeforeCacheExpires =
+        current.idleCompaction === "beforeCacheExpires" ||
+        Object.entries(current.providerInstances).some(
+          ([instanceId, instance]) =>
+            instance.driver === "claudeAgent" &&
+            resolveIdleCompaction(current, ProviderInstanceId.make(instanceId)) ===
+              "beforeCacheExpires",
+        );
+      if (!anyClaudeBeforeCacheExpires) return;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const cutoffMs = nowMs - STARTUP_RECOVERY_WINDOW_MS;
+      const activeThreads = yield* projections
+        .listActiveThreads()
+        .pipe(Effect.catchCause(() => Effect.succeed([])));
+      const candidates = activeThreads
+        .filter(
+          (entry) =>
+            entry.settledAt === null &&
+            entry.settledOverride !== "settled" &&
+            (entry.snoozedUntil == null || DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs) &&
+            isListedThreadLineage(entry.lineage) &&
+            DateTime.toEpochMillis(entry.updatedAt) >= cutoffMs,
+        )
+        .toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+        )
+        .slice(0, MAX_STARTUP_RECOVERY_THREADS);
+      for (const candidate of candidates) {
+        if (yield* FiberMap.has(timers, candidate.id)) continue;
+        const thread = yield* projections
+          .getThread(candidate.id)
+          .pipe(Effect.catchCause(() => Effect.succeed(null)));
+        if (thread === null || thread.activeProviderThreadId === null) continue;
+        const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
+          ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
+          : thread.providerInstanceId === "claudeAgent";
+        if (
+          !claudeInstance ||
+          resolveIdleCompaction(current, thread.providerInstanceId) !== "beforeCacheExpires" ||
+          !resolveProjectProviderInstanceEnabled(
+            current,
+            thread.projectId,
+            thread.providerInstanceId,
+          )
+        ) {
+          continue;
+        }
+        const latestRuns = yield* projections
+          .getThreadRecords(candidate.id, ["runs"], {
+            runStatuses: [],
+            includeLatestRun: true,
+          })
+          .pipe(
+            Effect.map((result) => result.runs),
+            Effect.catchCause(() => Effect.succeed([])),
+          );
+        const latestRun = latestRuns
+          .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
+          .reduce<(typeof latestRuns)[number] | undefined>(
+            (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+            undefined,
+          );
+        if (latestRun?.status !== "completed" || latestRun.completedAt === null) continue;
+        if (yield* FiberMap.has(timers, candidate.id)) continue;
+        yield* FiberMap.run(timers, candidate.id, compactWhenDue(candidate.id, latestRun.id));
+      }
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("idle compaction startup recovery skipped", { cause }),
+        ),
+      ),
+  );
+
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
@@ -138,6 +240,7 @@ export const make = Effect.gen(function* () {
           : Effect.void,
       ),
     );
+    yield* forkParked(recoverTimersOnStartup(timers));
   });
   return { start };
 });

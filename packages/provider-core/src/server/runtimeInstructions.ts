@@ -22,6 +22,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly model?: string | undefined;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
+  /** False when the session's system prompt already carries `<runtime_info>`. */
+  readonly runtimeInfo?: boolean;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
@@ -36,16 +38,23 @@ export function buildRuntimeInstructions(runtime: {
   const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
   const appName = process.env.T3CODE_APP_FLAVOR === "r3" ? "R3 Code" : "T3 Code";
-  const runtimeInfo = `<runtime_info>In case you're asked: you are running in ${appName} through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in ${appName}'s files viewer.</runtime_info>`;
+  const runtimeInfo =
+    runtime.runtimeInfo === false
+      ? ""
+      : `<runtime_info>In case you're asked: you are running in ${appName} through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in ${appName}'s files viewer.</runtime_info>`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
-  const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
-  const linked =
-    runtime.pullRequestLinking === false
-      ? runtimeInfo
-      : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  const linked = [
+    ...(runtimeInfo === "" ? [] : [runtimeInfo]),
+    ...(runtime.pullRequestLinking === false ? [] : [PULL_REQUEST_LINKING_INSTRUCTIONS]),
+  ].join("\n\n");
+  const head = feedbackLine
+    ? linked === ""
+      ? feedbackLine
+      : `${linked}\n${feedbackLine}`
+    : linked;
+  return [head, workspace].filter((part) => part !== "").join("\n\n");
 }
 
 function toSingleLine(value: string): string {

@@ -1312,6 +1312,16 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** ACP instruction/runtime/appContext digests already in the native session's history. */
+  acpDeliveredState: Schema.optional(
+    Schema.Struct({
+      instructionHash: Schema.optional(Schema.String),
+      runtimeHash: Schema.optional(Schema.String),
+      appContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    }),
+  ),
+  /** MCP app notes already in the Codex session's history: note key to a digest of its text. */
+  codexDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;

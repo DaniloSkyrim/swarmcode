@@ -15,6 +15,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -301,6 +302,150 @@ const withSenderThread = (
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
 
+// Internal `_meta` key used to scope `notifications/tools/list_changed` to one MCP session/thread
+// without leaking to unrelated connected sessions (and stripped before reaching the wire).
+const MCP_LIST_CHANGED_TARGET_META = "_t3ListChangedTarget";
+
+const filterListChangedSseEvent = (
+  eventText: string,
+  invocation: McpInvocationContext.McpInvocationScope,
+): string | undefined => {
+  if (!eventText.includes(MCP_LIST_CHANGED_TARGET_META)) return eventText;
+  const lines = eventText.split(/\r?\n/u);
+  const nonDataLines: Array<string> = [];
+  const dataLines: Array<string> = [];
+  for (const line of lines) {
+    if (line.startsWith("data:")) {
+      dataLines.push(line.startsWith("data: ") ? line.slice(6) : line.slice(5));
+    } else {
+      nonDataLines.push(line);
+    }
+  }
+  if (dataLines.length === 0) return eventText;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(dataLines.join("\n"));
+  } catch {
+    return eventText;
+  }
+  if (
+    !Predicate.isObject(parsed) ||
+    parsed.method !== "notifications/tools/list_changed" ||
+    !Predicate.isObject(parsed.params) ||
+    !Predicate.isObject(parsed.params._meta) ||
+    !Object.hasOwn(parsed.params._meta, MCP_LIST_CHANGED_TARGET_META)
+  ) {
+    return eventText;
+  }
+  const target = parsed.params._meta[MCP_LIST_CHANGED_TARGET_META];
+  if (Predicate.isObject(target)) {
+    if (typeof target.providerSessionId === "string") {
+      if (invocation.thread?.providerSessionId !== target.providerSessionId) return undefined;
+    } else if (typeof target.threadId === "string") {
+      if (invocation.thread?.threadId !== target.threadId) return undefined;
+    }
+  }
+  const { [MCP_LIST_CHANGED_TARGET_META]: _stripped, ...remainingMeta } = parsed.params._meta;
+  const { _meta: _oldMeta, ...remainingParams } = parsed.params;
+  const cleanParams =
+    Object.keys(remainingMeta).length > 0
+      ? { ...remainingParams, _meta: remainingMeta }
+      : remainingParams;
+  const { params: _oldParams, ...restMessage } = parsed;
+  const cleanMessage =
+    Object.keys(cleanParams).length > 0 ? { ...restMessage, params: cleanParams } : restMessage;
+  return [...nonDataLines, `data: ${JSON.stringify(cleanMessage)}`].join("\n");
+};
+
+const filterSseText = (
+  text: string,
+  invocation: McpInvocationContext.McpInvocationScope,
+): string => {
+  if (!text.includes(MCP_LIST_CHANGED_TARGET_META)) return text;
+  const output: Array<string> = [];
+  let remaining = text;
+  const boundary = /\r?\n\r?\n/u;
+  while (true) {
+    const match = boundary.exec(remaining);
+    if (match === null) break;
+    const rawEvent = remaining.slice(0, match.index);
+    const separator = match[0];
+    remaining = remaining.slice(match.index + separator.length);
+    const kept = filterListChangedSseEvent(rawEvent, invocation);
+    if (kept !== undefined) {
+      output.push(`${kept}${separator}`);
+    }
+  }
+  if (remaining.length > 0) {
+    const kept = filterListChangedSseEvent(remaining, invocation);
+    if (kept !== undefined) output.push(kept);
+  }
+  return output.join("");
+};
+
+const scopeListChangedNotifications = (
+  response: HttpServerResponse.HttpServerResponse,
+  invocation: McpInvocationContext.McpInvocationScope,
+): HttpServerResponse.HttpServerResponse => {
+  const body = response.body;
+  const headerContentType = response.headers["content-type"] ?? "";
+  const bodyContentType =
+    body._tag === "Stream" || body._tag === "Uint8Array" ? body.contentType : "";
+  const isEventStream =
+    headerContentType.toLowerCase().includes("text/event-stream") ||
+    bodyContentType.toLowerCase().includes("text/event-stream");
+  if (!isEventStream) return response;
+  if (body._tag === "Uint8Array") {
+    const decoded = new TextDecoder("utf-8").decode(body.body);
+    if (!decoded.includes(MCP_LIST_CHANGED_TARGET_META)) return response;
+    const filtered = new TextEncoder().encode(filterSseText(decoded, invocation));
+    return HttpServerResponse.setBody(response, HttpBody.uint8Array(filtered, body.contentType));
+  }
+  if (body._tag !== "Stream") return response;
+  const filteredStream = Stream.suspend(() => {
+    const decoder = new TextDecoder("utf-8");
+    const encoder = new TextEncoder();
+    let buffer = "";
+    const drainCompleteEvents = (): Array<Uint8Array> => {
+      const output: Array<Uint8Array> = [];
+      const boundary = /\r?\n\r?\n/u;
+      while (true) {
+        const match = boundary.exec(buffer);
+        if (match === null) break;
+        const rawEvent = buffer.slice(0, match.index);
+        const separator = match[0];
+        buffer = buffer.slice(match.index + separator.length);
+        const kept = filterListChangedSseEvent(rawEvent, invocation);
+        if (kept !== undefined) {
+          output.push(encoder.encode(`${kept}${separator}`));
+        }
+      }
+      return output;
+    };
+    return body.stream.pipe(
+      Stream.flatMap((chunk) => {
+        buffer += decoder.decode(chunk, { stream: true });
+        return Stream.fromIterable(drainCompleteEvents());
+      }),
+      Stream.concat(
+        Stream.suspend(() => {
+          buffer += decoder.decode();
+          const tail = drainCompleteEvents();
+          if (buffer.length > 0) {
+            const kept = filterListChangedSseEvent(buffer, invocation);
+            buffer = "";
+            if (kept !== undefined) {
+              tail.push(encoder.encode(kept));
+            }
+          }
+          return Stream.fromIterable(tail);
+        }),
+      ),
+    );
+  });
+  return HttpServerResponse.setBody(response, HttpBody.stream(filteredStream, body.contentType));
+};
+
 // The Linked environments beta is off here: links wait until it is on again.
 const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
   {
@@ -440,6 +585,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
+      Effect.map((response) => scopeListChangedNotifications(response, admitted)),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
         linkExpiresAt === undefined
@@ -1529,7 +1675,20 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
-export const layerHtmlToolkit = Layer.mergeAll(
+/** Builds registration layers sequentially so `tools/list` order is deterministic across restarts. */
+const mergeSequential = <const Layers extends readonly [Layer.Any, ...Array<Layer.Any>]>(
+  ...layers: Layers
+): Layer.Layer<never, Layer.Error<Layers[number]>, Layer.Services<Layers[number]>> => {
+  type Sequenced = Layer.Layer<never, Layer.Error<Layers[number]>, Layer.Services<Layers[number]>>;
+  let merged = layers[0] as unknown as Sequenced;
+  for (let index = 1; index < layers.length; index++) {
+    const next = layers[index] as unknown as Sequenced;
+    merged = Layer.flatMap(merged, () => next);
+  }
+  return merged;
+};
+
+export const layerHtmlToolkit = mergeSequential(
   toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
 ).pipe(Layer.provide(HtmlRender.layer));
@@ -1544,7 +1703,7 @@ const layerPreviewSnapshotRegistration = imageToolRegistration(
   PreviewHandlers.layerSnapshot,
 );
 
-export const layerPreviewToolkit = Layer.mergeAll(
+export const layerPreviewToolkit = mergeSequential(
   layerPreviewStandardToolkitRegistration,
   layerPreviewSnapshotRegistration,
 );
@@ -1615,7 +1774,7 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
-export const layerDeviceToolkit = Layer.mergeAll(
+export const layerDeviceToolkit = mergeSequential(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
 );
@@ -1650,7 +1809,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
-export const layerTools = Layer.mergeAll(
+export const layerTools = mergeSequential(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
@@ -1698,6 +1857,7 @@ const layerToolExposure = Layer.effect(
     const serverConfig = Option.getOrUndefined(
       yield* Effect.serviceOption(ServerConfig.ServerConfig),
     );
+    const listChangedPermit = yield* Semaphore.make(1);
     const exposure = McpToolExposure.make(
       () =>
         server.tools.map(({ tool, annotations }) => ({
@@ -1706,7 +1866,12 @@ const layerToolExposure = Layer.effect(
           inputSchema: tool.inputSchema,
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
-      () => server.notifications["notifications/tools/list_changed"]({}),
+      (target) =>
+        listChangedPermit.withPermits(1)(
+          server.notifications["notifications/tools/list_changed"](
+            target === undefined ? {} : { _meta: { [MCP_LIST_CHANGED_TARGET_META]: target } },
+          ),
+        ),
     );
     if (serverConfig !== undefined) {
       const pendingSwarmQueue = yield* Queue.unbounded<ThreadId>();
@@ -1881,7 +2046,12 @@ const layerDeferredListing = McpServer.visibility(
         serverConfig !== undefined &&
         thread !== undefined &&
         AgySwarm.isSwarmThreadOrPending(serverConfig.stateDir, thread.threadId);
-      if (mode === "deferred" && thread !== undefined && !includeSwarmTools) {
+      if (
+        mode === "deferred" &&
+        thread !== undefined &&
+        !includeSwarmTools &&
+        !exposure.hasStickySwarmTools(providerSessionId)
+      ) {
         exposure.trackDeferredThread(thread.threadId);
       }
       return exposure.isListed(providerSessionId, target, mode, { includeSwarmTools });
@@ -1891,7 +2061,7 @@ const layerDeferredListing = McpServer.visibility(
 );
 
 /** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
-export const layerToolSearch = Layer.mergeAll(
+export const layerToolSearch = mergeSequential(
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
   layerDeferredListing,
@@ -1962,7 +2132,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 const layerSwarmToolkit = toolkitRegistration(SwarmToolkit, SwarmHandlers.layer);
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerSwarmToolkit).pipe(
+  mergeSequential(layerTools, layerToolSearch, layerMilestoneEvents, layerSwarmToolkit).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

@@ -10106,4 +10106,128 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.live(
+    "persists acpDeliveredState in nativeMetadata so idle resume omits duplicate instructions and appContext",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const instanceId = ProviderInstanceId.make("acp-test-persisted-delivery");
+        const threadId = ThreadId.make("thread-acp-persisted-delivery");
+        const prompts: Array<string> = [];
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ProviderDriverKind.make("acp-test"),
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    prompts.push(
+                      payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                    );
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+
+        // First session: Turn 1 delivers instructions, runtime_info, and appContext, persisting digests.
+        const firstSession = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-persisted-1"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const initialThread = yield* firstSession.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* firstSession.startTurn({
+          ...makeTurnInput({
+            threadId,
+            providerThread: initialThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Turn one",
+          }),
+          appContext: [{ key: "bot_identity_1", text: "Static bot persona" }],
+        });
+        const firstTurnEvents = Array.from(
+          yield* firstSession.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const persistedThread = firstTurnEvents.findLast(
+          (event) => event.type === "provider_thread.updated",
+        )?.providerThread;
+        assert.isDefined(persistedThread?.nativeMetadata?.acpDeliveredState?.instructionHash);
+        assert.isDefined(persistedThread?.nativeMetadata?.acpDeliveredState?.runtimeHash);
+        assert.isDefined(
+          persistedThread?.nativeMetadata?.acpDeliveredState?.appContext?.["bot_identity_1"],
+        );
+        assert.include(prompts[0] ?? "", "<t3_code_instructions>");
+        assert.include(prompts[0] ?? "", "<runtime_info>");
+        assert.include(prompts[0] ?? "", "<external_bot_identity_1>Static bot persona");
+
+        // Fresh session resuming the SAME native thread after idle unload omits all 3 blocks.
+        const nativeSessionId = persistedThread?.nativeThreadRef?.nativeId;
+        if (nativeSessionId == null) return assert.fail("expected persisted native session id");
+        const resumedSession = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-persisted-2"),
+          modelSelection,
+          runtimePolicy,
+          initialNativeThreadId: nativeSessionId,
+        });
+        const resumedThread = yield* resumedSession.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          existingProviderThread: persistedThread!,
+        });
+        yield* resumedSession.startTurn({
+          ...makeTurnInput({
+            threadId,
+            providerThread: { ...resumedThread, nativeMetadata: persistedThread!.nativeMetadata },
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+            messageText: "Turn two after idle",
+          }),
+          appContext: [{ key: "bot_identity_1", text: "Static bot persona" }],
+        });
+        yield* resumedSession.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        assert.equal(prompts[1], "Turn two after idle");
+      }).pipe(Effect.provide(layerTest)),
+  );
 });

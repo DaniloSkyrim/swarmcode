@@ -41,6 +41,10 @@ export interface SearchableTool {
   readonly isEnabled?: () => boolean;
 }
 
+export type ListChangedTarget =
+  | { readonly providerSessionId: string }
+  | { readonly threadId: string };
+
 export class McpToolExposure extends Context.Service<
   McpToolExposure,
   {
@@ -56,6 +60,8 @@ export class McpToolExposure extends Context.Service<
       mode?: McpToolExposureMode,
       options?: { readonly includeSwarmTools?: boolean | undefined },
     ) => boolean;
+    /** True once swarm tools have been listed for this session; keeps `tools/list` prefix stable post-`[done]`. */
+    readonly hasStickySwarmTools: (providerSessionId: string) => boolean;
     /** Records a thread whose `deferred` session listed tools without swarm tools yet. */
     readonly trackDeferredThread: (threadId: string) => void;
     /** Emits `notifications/tools/list_changed` when a tracked `deferred` thread starts a swarm mid-chat. */
@@ -88,9 +94,10 @@ const utf8Bytes = (value: unknown): number => {
 
 export const make = (
   tools: () => ReadonlyArray<SearchableTool>,
-  announceListChanged: () => Effect.Effect<void>,
+  announceListChanged: (target?: ListChangedTarget) => Effect.Effect<void>,
 ) => {
   const loaded = new Map<string, Set<string>>();
+  const stickySwarmSessions = new Set<string>();
   const deferredThreads = new Set<string>();
   const load = (providerSessionId: string, names: ReadonlyArray<string>) => {
     const listed = loaded.get(providerSessionId) ?? new Set<string>();
@@ -100,6 +107,14 @@ export const make = (
     for (const oldest of loaded.keys()) {
       if (loaded.size <= MAX_SESSIONS) break;
       loaded.delete(oldest);
+    }
+  };
+  const rememberStickySwarmSession = (providerSessionId: string) => {
+    stickySwarmSessions.delete(providerSessionId);
+    stickySwarmSessions.add(providerSessionId);
+    for (const oldest of stickySwarmSessions) {
+      if (stickySwarmSessions.size <= MAX_SESSIONS) break;
+      stickySwarmSessions.delete(oldest);
     }
   };
   const trackDeferredThread = (threadId: string) => {
@@ -166,22 +181,29 @@ export const make = (
           providerSessionId,
           found.map((tool) => tool.name),
         );
-        yield* announceListChanged();
+        yield* announceListChanged({ providerSessionId });
       }
       return found.map(({ name, description }) => ({ name, description }));
     }),
     isListed: (providerSessionId, tool, mode = "deferred", options) => {
-      if (options?.includeSwarmTools === true && SWARM_TOOLS.has(tool)) {
+      if (options?.includeSwarmTools === true) {
+        rememberStickySwarmSession(providerSessionId);
+      }
+      if (
+        (options?.includeSwarmTools === true || stickySwarmSessions.has(providerSessionId)) &&
+        SWARM_TOOLS.has(tool)
+      ) {
         return true;
       }
       return mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
         : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true;
     },
+    hasStickySwarmTools: (providerSessionId) => stickySwarmSessions.has(providerSessionId),
     trackDeferredThread,
     notifySwarmAvailable: Effect.fn("McpToolExposure.notifySwarmAvailable")(function* (threadId) {
       if (!deferredThreads.delete(threadId)) return;
-      yield* announceListChanged();
+      yield* announceListChanged({ threadId });
     }),
   });
 };

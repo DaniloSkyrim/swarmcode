@@ -2550,12 +2550,15 @@ export function claudeQueryEnvironment(
   appThread: Pick<OrchestrationV2AppThread, "lineage">,
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
   resume = false,
+  swarmWorkerPromptCacheTtl?: "5m" | "1h" | undefined,
 ): NodeJS.ProcessEnv {
   const promptCacheTtl =
-    appThread.lineage.relationshipToParent === "subagent" &&
-    subagentPromptCacheTtl !== undefined &&
     environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
-      ? subagentPromptCacheTtl
+      ? appThread.lineage.relationshipToParent === "subagent"
+        ? subagentPromptCacheTtl
+        : appThread.lineage.swarmMember === true
+          ? (subagentPromptCacheTtl ?? swarmWorkerPromptCacheTtl)
+          : undefined
       : undefined;
   const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined;
   if (promptCacheTtl === undefined && !blockingMcpConnect) {
@@ -14766,10 +14769,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             environment: claudeQueryEnvironment(
               adapterOptions.environment,
               turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
+              turnInput.appThread.lineage.relationshipToParent === "subagent" ||
+                turnInput.appThread.lineage.swarmMember === true
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
                 : undefined,
               shouldResume,
+              turnInput.appThread.lineage.swarmMember === true &&
+                (sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly" ||
+                  turnInput.runtimePolicy.interactionMode === "plan")
+                ? "5m"
+                : undefined,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined

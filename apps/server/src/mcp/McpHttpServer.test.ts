@@ -48,6 +48,8 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 
 import * as DeviceService from "../device/DeviceService.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -1964,6 +1966,19 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         disabledTool,
       );
       const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
+      let scheduleGate:
+        | { readonly entered: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
+        | undefined;
+      const gatedSchedule = McpToolAccess.reads(() =>
+        Effect.gen(function* () {
+          const gate = scheduleGate;
+          if (gate !== undefined) {
+            yield* Deferred.succeed(gate.entered, undefined);
+            yield* Deferred.await(gate.release);
+          }
+          return { ok: true };
+        }),
+      );
       const pngBytes = new Uint8Array([
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
       ]);
@@ -1974,7 +1989,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             McpToolAccess.toLayer(OptionalToolkit, {
               delegate_task: reads,
               preview_open: reads,
-              schedule_task: reads,
+              schedule_task: gatedSchedule,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -2214,6 +2229,65 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+
+      // Session-scoped list_changed: dynamic deferred search delivers a clean notification to the
+      // caller (no internal target _meta leaked) and never broadcasts to an unrelated active session.
+      scheduleGate = {
+        entered: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const otherInFlight = yield* Effect.forkScoped(other.callRaw("schedule_task", {}));
+      yield* Deferred.await(scheduleGate.entered);
+      const deferringSearchRaw = yield* deferring.callRaw("tool_search", { query: "schedule" });
+      yield* Deferred.succeed(scheduleGate.release, undefined);
+      scheduleGate = undefined;
+      const otherRaw = yield* Fiber.join(otherInFlight);
+      expect(deferringSearchRaw).toContain("notifications/tools/list_changed");
+      expect(deferringSearchRaw).not.toContain("_t3ListChangedTarget");
+      expect(otherRaw).toContain('"ok":true');
+      expect(otherRaw).not.toContain("notifications/tools/list_changed");
+      expect(otherRaw).not.toContain("_t3ListChangedTarget");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "registers MCP toolkits sequentially so tools/list order is deterministic across async layer delays",
+  () =>
+    Effect.gen(function* () {
+      const buildOrder = (delayDeviceMs: number) =>
+        Effect.gen(function* () {
+          const mcp = yield* McpServer.McpServer;
+          return mcp.tools.map(({ tool }) => tool.name);
+        }).pipe(
+          Effect.provide(
+            McpHttpServer.layerDeviceToolkit.pipe(
+              Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.effect(
+                    DeviceService.DeviceService,
+                    (delayDeviceMs > 0
+                      ? Effect.sleep(`${delayDeviceMs} millis`)
+                      : Effect.void
+                    ).pipe(Effect.as({} as DeviceService.DeviceService["Service"])),
+                  ),
+                  Layer.mock(AnalyticsService.AnalyticsService)({}),
+                  ToolFailures.layer,
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-order-" }),
+                  Layer.mock(McpProviderSessions.McpProviderSessions)({}),
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+                  Layer.mock(ProjectService.ProjectService)({}),
+                ).pipe(Layer.provideMerge(NodeServices.layer)),
+              ),
+            ),
+          ),
+        );
+      const fastOrder = yield* buildOrder(0);
+      const delayedFiber = yield* Effect.forkScoped(buildOrder(20));
+      yield* TestClock.adjust("20 millis");
+      const delayedOrder = yield* Fiber.join(delayedFiber);
+      expect(fastOrder.length).toBeGreaterThan(1);
+      expect(delayedOrder).toEqual(fastOrder);
+    }),
 );

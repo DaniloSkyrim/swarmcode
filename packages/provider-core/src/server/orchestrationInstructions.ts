@@ -92,6 +92,35 @@ export interface T3AcpInstructionState {
   readonly hasDeviceTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
   readonly isSwarmMember?: boolean;
+  /** True when the session's native system prompt already carries static T3 MCP instructions. */
+  readonly staticInstructionsInSystemPrompt?: boolean;
+}
+
+/** Session-invariant T3 MCP instructions for ACP harnesses that support a native system-prompt append. */
+export function t3AcpStaticSystemPrompt(input: {
+  readonly hasT3Mcp: boolean;
+  readonly hasDeviceTools: boolean;
+  readonly toolExposure?: McpToolExposureMode | undefined;
+  readonly isSwarmMember?: boolean;
+}): string | undefined {
+  if (!input.hasT3Mcp) return undefined;
+  const isProxy = input.toolExposure === "deferred-proxy";
+  const sections =
+    input.isSwarmMember === true
+      ? [
+          ...(isProxy ? [T3_CODE_ACP_SWARM_PROXY_INSTRUCTIONS] : []),
+          ...(input.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          T3_CODE_SWARM_MEMBER_ORCHESTRATION_INSTRUCTIONS,
+          ...(isProxy ? [] : [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS]),
+        ]
+      : [
+          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+          ...(input.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(isProxy ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS] : []),
+          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+        ];
+  return sections.join("\n\n");
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -107,32 +136,21 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.toolExposure === input.state.toolExposure &&
-    (input.previousState.isSwarmMember === true) === (input.state.isSwarmMember === true)
+    (input.previousState.isSwarmMember === true) === (input.state.isSwarmMember === true) &&
+    (input.previousState.staticInstructionsInSystemPrompt === true) ===
+      (input.state.staticInstructionsInSystemPrompt === true)
   ) {
     return input.prompt;
   }
-  const isProxy = input.state.toolExposure === "deferred-proxy";
-  const isSwarmMember = input.state.isSwarmMember === true;
+  const staticInstructions =
+    input.state.staticInstructionsInSystemPrompt === true
+      ? undefined
+      : t3AcpStaticSystemPrompt(input.state);
   const instructions = [
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT3Mcp
-      ? isSwarmMember
-        ? [
-            ...(isProxy ? [T3_CODE_ACP_SWARM_PROXY_INSTRUCTIONS] : []),
-            ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-            T3_CODE_SWARM_MEMBER_ORCHESTRATION_INSTRUCTIONS,
-            ...(isProxy ? [] : [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS]),
-          ]
-        : [
-            T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-            ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-            T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-            ...(isProxy ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS] : []),
-            T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
-          ]
-      : []),
+    ...(staticInstructions === undefined ? [] : [staticInstructions]),
   ];
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }

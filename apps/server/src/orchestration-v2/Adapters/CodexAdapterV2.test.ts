@@ -296,6 +296,44 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
     }),
   );
+
+  it.effect("keeps t3_code_runtime invariant across reasoningEffort switches", () =>
+    Effect.gen(function* () {
+      const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
+      const low = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId: "native-effort-cache",
+        codexInput: [{ type: "text", text: "hi" }],
+        runtimePolicy: policy,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+          options: [{ id: "reasoningEffort", value: "low" }],
+        },
+        hasT3Mcp: true,
+      });
+      const high = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId: "native-effort-cache",
+        codexInput: [{ type: "text", text: "hi" }],
+        runtimePolicy: policy,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+        hasT3Mcp: true,
+      });
+      assert.equal(low.effort, "low");
+      assert.equal(high.effort, "high");
+      assert.equal(
+        low.additionalContext?.["t3_code_runtime"]?.value,
+        high.additionalContext?.["t3_code_runtime"]?.value,
+      );
+      assert.notInclude(
+        high.additionalContext?.["t3_code_runtime"]?.value ?? "",
+        "reasoning effort",
+      );
+    }),
+  );
 });
 
 describe("CodexAdapterV2 native protocol logging", () => {
@@ -2265,6 +2303,119 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         });
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "hydrates and persists codexDeliveredAppContext digests so steer skips notes delivered before recycle",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "steer-recycled-app-context-thread";
+        const nativeTurnId = "steer-recycled-app-context-turn";
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "steer-recycled-app-context",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Start." }),
+              {
+                type: "expect_outbound",
+                label: "turn/steer",
+                frame: {
+                  id: 4,
+                  method: "turn/steer",
+                  params: {
+                    threadId: nativeThreadId,
+                    clientUserMessageId: "message-steer-recycled-attempt",
+                    expectedTurnId: nativeTurnId,
+                    input: [
+                      {
+                        type: "text",
+                        text: "<external_bot_memory_1>Fresh memory</external_bot_memory_1>",
+                      },
+                      { type: "text", text: "Steer after recycle." },
+                    ],
+                  },
+                },
+              },
+              { type: "emit_inbound", frame: { id: 4, result: { turnId: nativeTurnId } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        const sha256Base64Url = (text: string) =>
+          Effect.promise(async () =>
+            Buffer.from(
+              await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+            ).toString("base64url"),
+          );
+        const personaDigest = yield* sha256Base64Url("Persisted persona");
+        const recycledThread = {
+          ...harness.providerThread,
+          nativeMetadata: {
+            ...harness.providerThread.nativeMetadata,
+            codexDeliveredAppContext: { bot_identity_1: personaDigest },
+          },
+        };
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: recycledThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("steer-recycled-attempt"),
+          text: "Start.",
+        });
+        yield* harness.runtime.startTurn(turnInput);
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId,
+          ),
+        );
+        const providerTurnId = harness.events.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* harness.runtime.steerTurn({
+          ...turnInput,
+          providerThread: recycledThread,
+          providerTurnId,
+          message: { ...turnInput.message, text: "Steer after recycle." },
+          appContext: [
+            { key: "bot_identity_1", text: "Persisted persona" },
+            { key: "bot_memory_1", text: "Fresh memory" },
+          ],
+        });
+        yield* harness.firstTerminal;
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+        const persisted = harness.events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        )?.providerThread;
+        assert.equal(
+          persisted?.nativeMetadata?.codexDeliveredAppContext?.["bot_identity_1"],
+          personaDigest,
+        );
+        assert.equal(
+          persisted?.nativeMetadata?.codexDeliveredAppContext?.["bot_memory_1"],
+          yield* sha256Base64Url("Fresh memory"),
+        );
       }).pipe(
         Effect.scoped,
         Effect.provide(

@@ -166,6 +166,110 @@ describe("AntigravityAdapterV2 flavor", () => {
       ),
     );
   });
+
+  it.effect(
+    "places static T3 instructions and runtime_info into sessionSystemPromptAppend and omits PR linking for swarm workers",
+    () =>
+      Effect.gen(function* () {
+        const captured: Array<string | undefined> = [];
+        const stubRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
+          start: () => Effect.die("unused"),
+          prompt: () => Effect.die("unused"),
+          cancel: Effect.void,
+          setModel: () => Effect.void,
+          setMode: () => Effect.void,
+          setConfigOption: () => Effect.void,
+          getConfigOptions: Effect.succeed([]),
+          getModeState: Effect.undefined,
+          drainEvents: Effect.void,
+          handleSessionUpdate: () => Effect.void,
+          handleRequestPermission: () => Effect.void,
+          handleReadTextFile: () => Effect.void,
+          handleWriteTextFile: () => Effect.void,
+          handleCreateTerminal: () => Effect.void,
+          handleTerminalOutput: () => Effect.void,
+          handleWaitForTerminalExit: () => Effect.void,
+          handleKillTerminalCommand: () => Effect.void,
+          handleReleaseTerminal: () => Effect.void,
+          handleElicitation: () => Effect.void,
+          sendExtMethod: () => Effect.die("unused"),
+          sendExtNotification: () => Effect.void,
+        } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const testFlavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-sys-prompt"),
+          random: undefined as never,
+          fileSystem: undefined as never,
+          path: undefined as never,
+          host: { paths: { attachmentsDir: "/tmp" } } as never,
+          selfInvocation: undefined as never,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              captured.push(input.sessionSystemPromptAppend);
+              return stubRuntime;
+            }),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const initWithAppend = {
+          protocolVersion: 1,
+          agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
+        } as unknown as EffectAcpSchema.InitializeResponse;
+        const baseInput = {
+          cwd: "/workspace",
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+          mcpServers: [],
+          hasT3Mcp: true,
+          hasDeviceTools: false,
+          toolExposure: "deferred-proxy" as const,
+          clientCapabilities: {},
+          clientInfo: { name: "t3-code", version: "0.0.0" },
+          protocolLogging: {},
+          onTermination: () => Effect.void,
+        };
+
+        const regularRuntime = yield* testFlavor.makeRuntime({
+          ...baseInput,
+          isSwarmMember: false,
+        });
+        const swarmRuntime = yield* testFlavor.makeRuntime({
+          ...baseInput,
+          isSwarmMember: true,
+        });
+
+        assert.include(captured[0] ?? "", "<runtime_info>");
+        assert.include(captured[0] ?? "", "<pull_request_linking>");
+        assert.include(captured[0] ?? "", "## T3 Code orchestration");
+        assert.include(captured[0] ?? "", "tool_call({ name, arguments })");
+        assert.deepEqual(testFlavor.sessionSystemPromptState?.(regularRuntime, initWithAppend), {
+          carriesPullRequestLinking: true,
+          carriesStaticRuntimeInfo: true,
+          staticInstructions: {
+            hasT3Mcp: true,
+            hasDeviceTools: false,
+            toolExposure: "deferred-proxy",
+            isSwarmMember: false,
+          },
+        });
+
+        assert.include(captured[1] ?? "", "<runtime_info>");
+        assert.notInclude(captured[1] ?? "", "<pull_request_linking>");
+        assert.include(captured[1] ?? "", "## T3 Code swarm worker");
+        assert.deepEqual(testFlavor.sessionSystemPromptState?.(swarmRuntime, initWithAppend), {
+          carriesPullRequestLinking: false,
+          carriesStaticRuntimeInfo: true,
+          staticInstructions: {
+            hasT3Mcp: true,
+            hasDeviceTools: false,
+            toolExposure: "deferred-proxy",
+            isSwarmMember: true,
+          },
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
 });
 
 const layerSession = Layer.mergeAll(

@@ -190,6 +190,56 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
+
+  it("infers cache expiry on 100%-cache-hit turns from earlier turn TTL or 5m fallback", () => {
+    const withEarlier1h = records();
+    withEarlier1h.providerTurns = [
+      {
+        ...withEarlier1h.providerTurns[0]!,
+        id: ProviderTurnId.make("provider-turn-1"),
+        ordinal: 1,
+        tokenUsage: {
+          usedTokens: 210_000,
+          cachedInputTokens: 0,
+          promptCacheTtlMs: 60 * MINUTE_MS,
+          promptCacheExpiresAt: DateTime.formatIso(at(50 * MINUTE_MS)),
+          updatedAt: DateTime.formatIso(at(-10 * MINUTE_MS)),
+        },
+      },
+      {
+        ...withEarlier1h.providerTurns[0]!,
+        id: ProviderTurnId.make("provider-turn-2"),
+        ordinal: 2,
+        tokenUsage: {
+          usedTokens: 250_000,
+          cachedInputTokens: 245_000,
+          updatedAt: DateTime.formatIso(at()),
+        },
+      },
+    ];
+    expect(idleCompactionWindow(withEarlier1h, NOW_MS)).toEqual({
+      runId,
+      startMs: NOW_MS + 58 * MINUTE_MS,
+      endMs: NOW_MS + 60 * MINUTE_MS,
+    });
+
+    const fallback5m = records();
+    fallback5m.providerTurns = [
+      {
+        ...fallback5m.providerTurns[0]!,
+        tokenUsage: {
+          usedTokens: 250_000,
+          cachedInputTokens: 240_000,
+          updatedAt: DateTime.formatIso(at()),
+        },
+      },
+    ];
+    expect(idleCompactionWindow(fallback5m, NOW_MS)).toEqual({
+      runId,
+      startMs: NOW_MS + 3 * MINUTE_MS,
+      endMs: NOW_MS + 5 * MINUTE_MS,
+    });
+  });
 });
 
 describe("IdleCompactionService", () => {
@@ -406,6 +456,67 @@ describe("IdleCompactionService", () => {
         yield* TestClock.adjust(9 * MINUTE_MS);
       }).pipe(Effect.provide(dependencies));
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
+    }),
+  );
+
+  it.effect("recovers warm idle compaction timers on startup after a restart", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const base = records({ cacheExpiresInMs: 10 * MINUTE_MS });
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      const dispatched: Array<string> = [];
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.never,
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.commandId);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          listActiveThreads: () =>
+            Effect.succeed([
+              {
+                id: data.thread.id,
+                projectId: data.thread.projectId,
+                title: data.thread.title,
+                lineage: data.thread.lineage,
+                delegatedFrom: undefined,
+                settledOverride: null,
+                settledAt: null,
+                snoozedUntil: null,
+                updatedAt: at(),
+              },
+            ]),
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () => Effect.succeed(data),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+          }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* TestClock.adjust(9 * MINUTE_MS);
+      }).pipe(Effect.provide(dependencies));
+      expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
     }),
   );
 });

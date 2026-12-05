@@ -701,6 +701,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs?: number;
+  readonly maxWarmSessions?: number;
+  readonly isSwarmThread?: (threadId: ThreadId) => boolean;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
@@ -846,6 +848,8 @@ function layerTest(input: {
     ThreadCommandExecutor.layer,
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
+      ...(input.maxWarmSessions === undefined ? {} : { maxWarmSessions: input.maxWarmSessions }),
+      ...(input.isSwarmThread === undefined ? {} : { isSwarmThread: input.isSwarmThread }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
       Layer.provide(
@@ -1826,7 +1830,7 @@ it.effect(
 );
 
 it.effect.each([
-  { resume: "native resume", supportsNativeResume: true, minutes: 2 },
+  { resume: "native resume", supportsNativeResume: true, minutes: 6 },
   { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
   {
     resume: "turn resume but no restart resume",
@@ -5293,5 +5297,102 @@ it.effect(
         }),
       });
       assert.isFalse(regular?.capabilities?.has("bots"));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps active swarm threads warm for 15 minutes before idle release",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const swarmThreadId = ThreadId.make("thread-swarm-idle-timeout");
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: swarmThreadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: swarmThreadId,
+              now: yield* DateTime.now,
+            }),
+          ],
+        });
+        yield* manager.open({
+          threadId: swarmThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        // Still warm past the standard 6-minute cache-aligned timeout.
+        yield* TestClock.adjust(14 * 60_000 + 59_000);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: {
+              ...CodexCapabilities,
+              turns: { ...CodexCapabilities.turns, supportsNativeResume: true },
+            },
+            isSwarmThread: (candidate) => candidate === swarmThreadId,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 evicts the oldest idle warm session when maxWarmSessions is exceeded",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const openFor = Effect.fnUntraced(function* (label: string) {
+          const threadId = ThreadId.make(`thread-lru-${label}`);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [
+              yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return providerSessionId;
+        });
+
+        const first = yield* openFor("first");
+        yield* TestClock.adjust("1 second");
+        const second = yield* openFor("second");
+        yield* TestClock.adjust("1 second");
+        // Touch first so second becomes the least-recently-used idle session.
+        yield* manager.get(first);
+        yield* TestClock.adjust("1 second");
+        const third = yield* openFor("third");
+
+        assert.isTrue(yield* manager.isLive(first));
+        assert.isFalse(yield* manager.isLive(second));
+        assert.isTrue(yield* manager.isLive(third));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            maxWarmSessions: 2,
+          }),
+        ),
+      );
     }),
 );

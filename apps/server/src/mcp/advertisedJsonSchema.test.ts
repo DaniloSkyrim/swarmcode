@@ -104,3 +104,29 @@ it("advertises target.options and modelSelection.options as an object map, not a
     expect(options, tool.name).not.toHaveProperty("items");
   }
 });
+
+it("canonicalizes schema object keys, properties, and required arrays deterministically", () => {
+  const toolA = Tool.make("canon_a", {
+    parameters: Schema.Struct({
+      zebra: Schema.String,
+      alpha: Schema.optional(Schema.Int),
+      middle: Schema.Boolean,
+    }),
+  });
+  const toolB = Tool.make("canon_b", {
+    parameters: Schema.Struct({
+      middle: Schema.Boolean,
+      zebra: Schema.String,
+      alpha: Schema.optional(Schema.Int),
+    }),
+  });
+  const schemaA = advertisedJsonSchema(toolA);
+  const schemaB = advertisedJsonSchema(toolB);
+  expect(JSON.stringify(schemaA)).toBe(JSON.stringify(schemaB));
+  expect(Object.keys((schemaA as { properties: Record<string, unknown> }).properties)).toEqual([
+    "alpha",
+    "middle",
+    "zebra",
+  ]);
+  expect((schemaA as { required: ReadonlyArray<string> }).required).toEqual(["middle", "zebra"]);
+});

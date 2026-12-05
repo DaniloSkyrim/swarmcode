@@ -4,6 +4,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3AcpStaticSystemPrompt,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -144,5 +145,38 @@ describe("T3 device instructions", () => {
     const swarmSys = t3OrchestrationSystemPrompt(true, false, true)!;
     assert.isBelow(swarmSys.length, regularSys.length);
     assert.include(swarmSys, "swarm worker");
+  });
+
+  it("emits only mode delta in user turns when static instructions live in native system prompt", () => {
+    const staticRegular = t3AcpStaticSystemPrompt({
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      toolExposure: "deferred-proxy",
+    });
+    assert.include(staticRegular, "## T3 Code orchestration");
+    assert.include(staticRegular, "tool_call({ name, arguments })");
+
+    const staticSwarm = t3AcpStaticSystemPrompt({
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      toolExposure: "deferred-proxy",
+      isSwarmMember: true,
+    });
+    assert.include(staticSwarm, "## T3 Code swarm worker");
+    assert.notInclude(staticSwarm, "## T3 Code browser");
+
+    const turnPrompt = t3AcpPromptWithInstructions({
+      prompt: "Run checks.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        toolExposure: "deferred-proxy",
+        staticInstructionsInSystemPrompt: true,
+      },
+    });
+    assert.include(turnPrompt, "## T3 Code interaction mode: Default");
+    assert.notInclude(turnPrompt, "## T3 Code orchestration");
+    assert.notInclude(turnPrompt, "tool_call({ name, arguments })");
   });
 });

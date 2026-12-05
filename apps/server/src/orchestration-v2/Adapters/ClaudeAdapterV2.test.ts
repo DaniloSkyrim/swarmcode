@@ -371,6 +371,47 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
   });
 
+  it("applies subagent or read-only 5m prompt cache TTL to Claude swarm workers while keeping coordinator default", () => {
+    const coordinator = {
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("t-coord"),
+      },
+    };
+    const swarmWorker = {
+      lineage: {
+        parentThreadId: ThreadId.make("t-coord"),
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("t-coord"),
+        swarmMember: true,
+      },
+    };
+    assert.isUndefined(
+      ClaudeAdapterV2.claudeQueryEnvironment({}, coordinator, "5m", false, "5m")
+        .CLAUDE_CODE_PROMPT_CACHE_TTL,
+    );
+    assert.equal(
+      ClaudeAdapterV2.claudeQueryEnvironment({}, swarmWorker, "5m", false)
+        .CLAUDE_CODE_PROMPT_CACHE_TTL,
+      "5m",
+    );
+    assert.equal(
+      ClaudeAdapterV2.claudeQueryEnvironment({}, swarmWorker, "1h", false, "5m")
+        .CLAUDE_CODE_PROMPT_CACHE_TTL,
+      "1h",
+    );
+    assert.equal(
+      ClaudeAdapterV2.claudeQueryEnvironment({}, swarmWorker, undefined, false, "5m")
+        .CLAUDE_CODE_PROMPT_CACHE_TTL,
+      "5m",
+    );
+    assert.isUndefined(
+      ClaudeAdapterV2.claudeQueryEnvironment({}, swarmWorker, undefined, false)
+        .CLAUDE_CODE_PROMPT_CACHE_TTL,
+    );
+  });
+
   it("maps canonical read-only never policy to Claude dontAsk with read-only tools", () => {
     const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
       ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
