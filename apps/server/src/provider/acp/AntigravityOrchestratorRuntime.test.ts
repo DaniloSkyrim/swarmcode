@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -526,6 +527,79 @@ describe("AntigravityOrchestratorRuntime", () => {
       const modeState = yield* mock.runtime.getModeState;
       expect(modeState?.currentModeId).toBe("default");
     }),
+  );
+
+  it.effect(
+    "skips Phase 3 replan Executor when planOnly is enabled mid-flight and ignores failed setMode",
+    () =>
+      Effect.gen(function* () {
+        const mock = makeMockAcpRuntime([
+          {
+            chunks: [
+              '<t3_orchestrator_handoff action="execute">Edit file</t3_orchestrator_handoff>',
+            ],
+          },
+          {
+            toolUpdates: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "tc-edit-mid",
+                title: "Edit file",
+                kind: "edit",
+                status: "completed",
+              },
+            ],
+            chunks: ["Edited."],
+          },
+          {
+            chunks: [
+              'Needs follow-up\n<t3_orchestrator_handoff action="replan">Fix follow-up</t3_orchestrator_handoff>',
+            ],
+          },
+          {
+            chunks: ["Should never run"],
+          },
+        ]);
+        const rejectingRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
+          ...mock.runtime,
+          setMode: (modeId) =>
+            modeId === "unsupported-mode"
+              ? Effect.fail(EffectAcpErrors.AcpRequestError.invalidParams("Unsupported mode"))
+              : mock.runtime.setMode(modeId),
+        };
+        const { runtime, controller } = wrapAntigravityOrchestratorRuntime(rejectingRuntime);
+        controller.setPair({
+          plannerModel: "gemini-4-neon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-hydrogen",
+          executorEffort: "low",
+        });
+
+        // A rejected setMode must not overwrite desiredSessionMode or planOnly.
+        yield* runtime.setMode("auto");
+        const badModeExit = yield* Effect.exit(runtime.setMode("unsupported-mode"));
+        expect(badModeExit._tag).toBe("Failure");
+
+        // Toggle planOnly mid-flight once review begins so Phase 3 replan never launches Executor.
+        yield* runtime.handleSessionUpdate((notification) =>
+          Effect.sync(() => {
+            if (
+              notification.update.sessionUpdate === "agent_thought_chunk" &&
+              notification.update.content.type === "text" &&
+              notification.update.content.text.includes("review the changes")
+            ) {
+              controller.setPlanOnly(true);
+            }
+          }),
+        );
+
+        yield* runtime.prompt({ prompt: [{ type: "text", text: "Run with mid-flight planOnly" }] });
+
+        const promptCalls = mock.calls.filter((call) => call.type === "prompt");
+        expect(promptCalls).toHaveLength(3);
+        expect(promptCalls[1]?.detail).toMatchObject({ mode: "auto" });
+        expect((yield* mock.runtime.getModeState)?.currentModeId).toBe("plan");
+      }),
   );
 
   it.effect("resolves runtime pair and clamps Carbon xhigh to high", () =>

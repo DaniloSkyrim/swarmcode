@@ -6,6 +6,7 @@ import {
   type AgySwarmSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
@@ -14,6 +15,8 @@ import {
   selectThreadPanelOpen,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { cancelPendingSwarmJump } from "./openSwarmSurface";
 import { cancelSwarmEntrance, getActiveSwarmEntrance } from "./swarmEntranceStore";
 
 const swarmState = vi.hoisted(() => ({
@@ -61,9 +64,10 @@ function makeMatchMedia(reduced: boolean) {
 function Harness(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tick: number;
+  readonly enabled?: boolean;
   readonly onSurface?: (surface: ReturnType<typeof useSwarmSurface>) => void;
 }) {
-  const surface = useSwarmSurface(props.threadRef, true, true);
+  const surface = useSwarmSurface(props.threadRef, props.enabled ?? true, true);
   props.onSurface?.(surface);
   return <div data-chat-composer-surface="true" style={{ width: 640, height: 112 }} />;
 }
@@ -72,6 +76,7 @@ function disposableSwarmTestState(): Disposable {
   return {
     [Symbol.dispose]() {
       cancelSwarmEntrance();
+      cancelPendingSwarmJump();
       localStorage.clear();
       swarmState.swarm = null;
       swarmState.loaded = false;
@@ -229,5 +234,60 @@ describe("useSwarmSurface entrance trigger", () => {
         "inline",
       ),
     ).toBe(false);
+  });
+
+  it("scopes deferred jump cancellation to the owning thread so embedded panes do not cancel main jumps", async () => {
+    using _cleanup = disposableSwarmTestState();
+    const mainRef: ScopedThreadRef = {
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-main-jump"),
+    };
+    const sideRef: ScopedThreadRef = {
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-side-jump"),
+    };
+    const nextRef: ScopedThreadRef = {
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-next-jump"),
+    };
+
+    const getSpy = vi.spyOn(appAtomRegistry, "get").mockReturnValue(AsyncResult.initial());
+    const unsubscribeSpy = vi.fn();
+    let onNext: ((value: unknown) => void) | null = null;
+    const subscribeSpy = vi
+      .spyOn(appAtomRegistry, "subscribe")
+      .mockImplementation((_atom, listener) => {
+        onNext = listener as (value: unknown) => void;
+        return unsubscribeSpy;
+      });
+    try {
+      let mainSurface: ReturnType<typeof useSwarmSurface> | null = null;
+      await using screen = await render(
+        <>
+          <Harness threadRef={mainRef} tick={0} onSurface={(s) => (mainSurface = s)} />
+          <Harness threadRef={sideRef} tick={0} enabled={false} />
+        </>,
+      );
+
+      mainSurface!.shortcuts["swarm.jumpNeedsInput"]();
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
+      expect(unsubscribeSpy).not.toHaveBeenCalled();
+
+      // Closing the embedded side pane must not cancel the main thread's pending jump.
+      await screen.rerender(
+        <Harness threadRef={mainRef} tick={1} onSurface={(s) => (mainSurface = s)} />,
+      );
+      expect(unsubscribeSpy).not.toHaveBeenCalled();
+
+      // Switching away from the main thread cancels its pending jump.
+      await screen.rerender(
+        <Harness threadRef={nextRef} tick={2} onSurface={(s) => (mainSurface = s)} />,
+      );
+      expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+      expect(onNext).not.toBeNull();
+    } finally {
+      getSpy.mockRestore();
+      subscribeSpy.mockRestore();
+    }
   });
 });

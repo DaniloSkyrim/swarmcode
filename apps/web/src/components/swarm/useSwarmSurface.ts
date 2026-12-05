@@ -55,7 +55,7 @@ export function useSwarmSurface(
     if (!threadKey) return;
     return () => {
       cancelSwarmEntrance(threadKey);
-      cancelPendingSwarmJump();
+      cancelPendingSwarmJump(threadKey);
     };
   }, [threadKey]);
 

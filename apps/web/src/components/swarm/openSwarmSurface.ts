@@ -16,7 +16,7 @@ const STORAGE_UNAVAILABLE = Symbol("storage-unavailable");
 
 let autoOpenedCache: Set<string> | null = null;
 let lastAutoOpenedRaw: string | null | typeof STORAGE_UNAVAILABLE = null;
-let cancelPendingJump: (() => void) | null = null;
+let pendingJump: { readonly threadKey: string; readonly cancel: () => void } | null = null;
 
 function readAutoOpenedSet(): Set<string> {
   let raw: string | null | typeof STORAGE_UNAVAILABLE;
@@ -96,10 +96,11 @@ function openNeedsInputOrBoard(
   return true;
 }
 
-/** Cancels any pending deferred jump wait (e.g. when switching threads or unmounting). */
-export function cancelPendingSwarmJump(): void {
-  cancelPendingJump?.();
-  cancelPendingJump = null;
+/** Cancels a pending deferred jump wait (scoped to `threadKey` when provided). */
+export function cancelPendingSwarmJump(threadKey?: string): void {
+  if (pendingJump === null) return;
+  if (threadKey !== undefined && pendingJump.threadKey !== threadKey) return;
+  pendingJump.cancel();
 }
 
 /**
@@ -111,6 +112,7 @@ export function jumpToNextNeedsInputMember(
   navigate: (target: ScopedThreadRef) => void,
 ): boolean {
   cancelPendingSwarmJump();
+  const threadKey = scopedThreadKey(threadRef);
   const atom = agySwarmEnvironment.swarm({
     environmentId: threadRef.environmentId,
     input: { threadId: threadRef.threadId },
@@ -129,7 +131,7 @@ export function jumpToNextNeedsInputMember(
     settled = true;
     window.clearTimeout(timer);
     unsubscribe();
-    if (cancelPendingJump === cancel) cancelPendingJump = null;
+    if (pendingJump?.cancel === cancel) pendingJump = null;
   };
   const finish = (
     swarm: { readonly members: Parameters<typeof nextNeedsInputMember>[0] } | null,
@@ -138,7 +140,7 @@ export function jumpToNextNeedsInputMember(
     cancel();
     jumped = openNeedsInputOrBoard(threadRef, navigate, swarm);
   };
-  cancelPendingJump = cancel;
+  pendingJump = { threadKey, cancel };
   const timer = window.setTimeout(() => finish(null), JUMP_WAIT_MS);
   unsubscribe = appAtomRegistry.subscribe(
     atom,

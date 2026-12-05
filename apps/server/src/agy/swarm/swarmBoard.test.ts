@@ -760,4 +760,37 @@ it("postsBeforeSeq slices by binary search with accurate hasMore", () => {
   const zeroLimit = Board.postsBeforeSeq(swarm.posts, 4, 0);
   assert.deepStrictEqual(zeroLimit.posts, []);
   assert.isTrue(zeroLimit.hasMore);
+
+  const nanLimit = Board.postsBeforeSeq(swarm.posts, 4, Number.NaN);
+  assert.deepStrictEqual(nanLimit.posts, []);
+  assert.isTrue(nanLimit.hasMore);
+
+  const negInfLimit = Board.postsBeforeSeq(swarm.posts, 4, Number.NEGATIVE_INFINITY);
+  assert.deepStrictEqual(negInfLimit.posts, []);
+  assert.isTrue(negInfLimit.hasMore);
+
+  const posInfLimit = Board.postsBeforeSeq(swarm.posts, 4, Number.POSITIVE_INFINITY);
+  assert.deepStrictEqual(
+    posInfLimit.posts.map((item) => item.seq),
+    [1, 2, 3],
+  );
+  assert.isFalse(posInfLimit.hasMore);
+
+  const nanBefore = Board.postsBeforeSeq(swarm.posts, Number.NaN, 10);
+  assert.deepStrictEqual(nanBefore.posts, []);
+  assert.isFalse(nanBefore.hasMore);
+
+  const infBefore = Board.postsBeforeSeq(swarm.posts, Number.POSITIVE_INFINITY, 2.9);
+  assert.deepStrictEqual(
+    infBefore.posts.map((item) => item.seq),
+    [4, 5],
+  );
+  assert.isTrue(infBefore.hasMore);
+
+  const fractionalBefore = Board.postsBeforeSeq(swarm.posts, 3.5, 2);
+  assert.deepStrictEqual(
+    fractionalBefore.posts.map((item) => item.seq),
+    [2, 3],
+  );
+  assert.isTrue(fractionalBefore.hasMore);
 });

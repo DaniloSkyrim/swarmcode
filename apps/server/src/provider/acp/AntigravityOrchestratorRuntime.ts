@@ -426,14 +426,18 @@ export function wrapAntigravityOrchestratorRuntime(
         ),
       ),
     setMode: (modeId) =>
-      Effect.sync(() => {
-        if (modeId === "plan") {
-          planOnly = true;
-        } else {
-          planOnly = false;
-          desiredSessionMode = modeId;
-        }
-      }).pipe(Effect.andThen(runtime.setMode(modeId))),
+      runtime.setMode(modeId).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (modeId === "plan") {
+              planOnly = true;
+            } else {
+              planOnly = false;
+              desiredSessionMode = modeId;
+            }
+          }),
+        ),
+      ),
     cancel: Effect.sync(() => {
       cancelled = true;
     }).pipe(Effect.andThen(runtime.cancel)),
@@ -582,6 +586,7 @@ export function wrapAntigravityOrchestratorRuntime(
           lastResponse = review.response;
           if (
             cancelled ||
+            planOnly ||
             review.response.stopReason !== "end_turn" ||
             review.handoff?.action !== "replan"
           ) {
