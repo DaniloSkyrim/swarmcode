@@ -20,7 +20,42 @@ const MAX_HOLD_NANOS = 100_000_000n;
 const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
-const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+function estimateJsonUtf8Bytes(value: unknown, depth = 0): number {
+  if (value === null || value === undefined) return 4;
+  switch (typeof value) {
+    case "string":
+      return Buffer.byteLength(value, "utf8") + 2;
+    case "number":
+      return 8;
+    case "boolean":
+      return value ? 4 : 5;
+    case "bigint":
+      return 16;
+    case "object": {
+      if (depth >= 16) return 64;
+      if (value instanceof Date) return 26;
+      if (Array.isArray(value)) {
+        let total = 2;
+        for (let i = 0; i < value.length; i += 1) {
+          total += estimateJsonUtf8Bytes(value[i], depth + 1) + 1;
+        }
+        return total;
+      }
+      let total = 2;
+      const record = value as Record<string, unknown>;
+      for (const key in record) {
+        if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+        const prop = record[key];
+        if (prop === undefined) continue;
+        total += Buffer.byteLength(key, "utf8") + 4 + estimateJsonUtf8Bytes(prop, depth + 1);
+      }
+      return total;
+    }
+    default:
+      return 0;
+  }
+}
 
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
@@ -471,7 +506,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {
-            const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
+            const bytes = estimateJsonUtf8Bytes(snapshot);
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,

@@ -12,6 +12,7 @@ import {
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
+  sweepStalePendingAttachmentsAsync,
   threadHtmlRenderAttachmentIds,
 } from "./attachmentStore.ts";
 
@@ -85,6 +86,33 @@ describe("attachmentStore", () => {
       expect(NodeFS.existsSync(pendingPath)).toBe(false);
       expect(NodeFS.existsSync(pendingFilePath)).toBe(false);
       expect(NodeFS.existsSync(sidecarPath)).toBe(false);
+      expect(NodeFS.existsSync(partialPath)).toBe(false);
+      expect(NodeFS.existsSync(threadPath)).toBe(true);
+    } finally {
+      NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("removes expired pending and partial files asynchronously without touching thread attachments", async () => {
+    const attachmentsDir = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), "t3code-attachment-sweep-async-"),
+    );
+    try {
+      const now = 1_800_000_000_000;
+      const oldTimeSeconds = (now - 2 * 24 * 60 * 60 * 1000) / 1000;
+      const uuid = "00000000-0000-4000-8000-000000000004";
+      const pendingPath = NodePath.join(attachmentsDir, `pending-${uuid}.png`);
+      const partialPath = NodePath.join(attachmentsDir, `${uuid}.part`);
+      const threadPath = NodePath.join(attachmentsDir, `thread-1-${uuid}.png`);
+      for (const filePath of [pendingPath, partialPath, threadPath]) {
+        NodeFS.writeFileSync(filePath, Buffer.from("pixels"));
+        NodeFS.utimesSync(filePath, oldTimeSeconds, oldTimeSeconds);
+      }
+
+      expect(await sweepStalePendingAttachmentsAsync({ attachmentsDir, nowMs: now })).toEqual({
+        deleted: 2,
+      });
+      expect(NodeFS.existsSync(pendingPath)).toBe(false);
       expect(NodeFS.existsSync(partialPath)).toBe(false);
       expect(NodeFS.existsSync(threadPath)).toBe(true);
     } finally {

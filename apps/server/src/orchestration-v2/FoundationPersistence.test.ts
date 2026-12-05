@@ -1029,6 +1029,82 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
+  it.effect("partitions live subscriptions by threadId and multi-eventTypes filters", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadA = makeThread(ThreadId.make("thread:pubsub-scope-a"), now);
+      const threadB = makeThread(ThreadId.make("thread:pubsub-scope-b"), now);
+      yield* sink.write({
+        events: [
+          threadCreatedEvent({ id: "event:pubsub-scope:create-a", thread: threadA, now }),
+          threadCreatedEvent({ id: "event:pubsub-scope:create-b", thread: threadB, now }),
+        ],
+      });
+      const highWater = yield* sink.latestSequence();
+      const threadAPull = yield* Stream.toPull(
+        sink.stream({ threadId: threadA.id, afterSequence: highWater }),
+      );
+      const multiTypePull = yield* Stream.toPull(
+        sink.stream({
+          afterSequence: highWater,
+          eventTypes: ["thread.metadata-updated", "run.updated"],
+        }),
+      );
+      const run: OrchestrationV2Run = {
+        id: RunId.make("run:pubsub-scope"),
+        threadId: threadB.id,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("message:pubsub-scope"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        queuePosition: null,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const [metaA, metaB, runB] = yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:pubsub-scope:meta-a"),
+            type: "thread.metadata-updated",
+            threadId: threadA.id,
+            occurredAt: now,
+            payload: { ...threadA, title: "Updated A" },
+          },
+          {
+            id: EventId.make("event:pubsub-scope:meta-b"),
+            type: "thread.metadata-updated",
+            threadId: threadB.id,
+            occurredAt: now,
+            payload: { ...threadB, title: "Updated B" },
+          },
+          {
+            id: EventId.make("event:pubsub-scope:run-b"),
+            type: "run.updated",
+            threadId: threadB.id,
+            occurredAt: now,
+            payload: run,
+          },
+        ],
+      });
+      assert.deepEqual(
+        (yield* threadAPull).map((stored) => stored.sequence),
+        [metaA!.sequence],
+      );
+      assert.deepEqual(
+        (yield* multiTypePull).map((stored) => stored.sequence),
+        [metaA!.sequence, metaB!.sequence, runB!.sequence],
+      );
+    }),
+  );
+
   it.effect("paginates catch-up beyond the event-store read limit", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;

@@ -345,9 +345,11 @@ export const replayAndBufferProjectedLiveEvents = <
       const subscriptionScope = yield* Scope.fork(yield* Effect.scope);
       const subscription = yield* input.subscribe.pipe(Scope.provide(subscriptionScope));
       let throughSequence = input.afterSequence ?? 0;
+      const takeBatchLimit = Math.min(64, Math.max(1, limits?.maxItems ?? 64));
       const live = yield* retainLiveStream(
-        // Take one event at a time so no uncharged PubSub batch is retained.
-        Stream.fromEffectRepeat(PubSub.take(subscription)).pipe(
+        // Drain small bursts per wake while keeping per-item budget accounting in retainLiveStream.
+        Stream.fromEffectRepeat(PubSub.takeBetween(subscription, 1, takeBatchLimit)).pipe(
+          Stream.flatMap(Stream.fromIterable),
           Stream.filter(
             (event) => event.sequence > throughSequence && (input.filter?.(event) ?? true),
           ),

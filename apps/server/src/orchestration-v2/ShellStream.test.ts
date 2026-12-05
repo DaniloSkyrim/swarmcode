@@ -87,6 +87,98 @@ describe("subagent shell events", () => {
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
   });
+
+  it("filters regular-thread streaming deltas while preserving first-seen item counts and terminal updates", () => {
+    const subagents = new Set<string>();
+    const seenStreaming = new Set<string>();
+    const itemEvent = (id: string, type: string, status: string) =>
+      ({
+        event: {
+          threadId: "parent",
+          type: "turn-item.updated",
+          payload: { id, type, status },
+        },
+      }) as unknown as ApplicationStoredEvent;
+    const messageEvent = (role: string, streaming: boolean) =>
+      ({
+        event: {
+          threadId: "parent",
+          type: "message.updated",
+          payload: { role, streaming },
+        },
+      }) as unknown as ApplicationStoredEvent;
+
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "node.updated"),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("parent", "provider-turn.updated"),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(messageEvent("assistant", true), subagents, seenStreaming),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        messageEvent("assistant", false),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(messageEvent("user", true), subagents, seenStreaming),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(messageEvent("user", false), subagents, seenStreaming),
+    ).toBe(true);
+
+    // First streaming chunk for an assistant/reasoning item publishes (for itemCount),
+    // subsequent running deltas are suppressed, and completion publishes once.
+    expect(
+      shouldPublishShellApplicationEvent(
+        itemEvent("item-1", "assistant_message", "running"),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        itemEvent("item-1", "assistant_message", "running"),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        itemEvent("item-2", "reasoning", "running"),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        itemEvent("item-2", "reasoning", "running"),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        itemEvent("item-1", "assistant_message", "completed"),
+        subagents,
+        seenStreaming,
+      ),
+    ).toBe(true);
+    expect(seenStreaming.has("item-1")).toBe(false);
+    expect(seenStreaming.has("item-2")).toBe(true);
+  });
 });
 
 it.effect("coalesces a slow shell subscriber by identity and location in sequence order", () =>

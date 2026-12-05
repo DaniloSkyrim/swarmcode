@@ -6,7 +6,6 @@ import {
   listLoginShellCandidates,
   mergePathEntries,
   mergePathValues,
-  readEnvironmentFromLoginShell,
   readPathFromLaunchctl,
   resolveWindowsEnvironment,
   setWindowsPath,
@@ -20,7 +19,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the shared login shell probe runs synchronously through execFileSync.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- fixPath probes the login shell without requiring ChildProcessSpawner in callers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 
@@ -41,16 +40,57 @@ const LOGIN_SHELL_ENV_NAMES = [
   "T3CODE_FEATURE_FLAGS",
 ] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
+const LOGIN_SHELL_TIMEOUT_MS = 5_000;
 const SLOW_LOGIN_SHELL_TIMEOUT_MS = 20_000;
+const LAUNCHCTL_TIMEOUT_MS = 2_000;
 
-function readSlowLoginShellEnvironment(shell: string): Partial<Record<string, string>> {
-  return readEnvironmentFromLoginShell(shell, LOGIN_SHELL_ENV_NAMES, (file, args, options) =>
-    NodeChildProcess.execFileSync(file, args, {
-      ...options,
-      timeout: SLOW_LOGIN_SHELL_TIMEOUT_MS,
-    }),
+const execFileAsync = (
+  file: string,
+  args: ReadonlyArray<string>,
+  timeoutMs: number,
+): Effect.Effect<string, NodeJS.ErrnoException> =>
+  Effect.callback((resume) => {
+    const child = NodeChildProcess.execFile(
+      file,
+      [...args],
+      { encoding: "utf8", timeout: timeoutMs },
+      (error, stdout) => {
+        if (error !== null) {
+          resume(Effect.fail(error as NodeJS.ErrnoException));
+        } else {
+          resume(Effect.succeed(stdout));
+        }
+      },
+    );
+    return Effect.sync(() => {
+      try {
+        child?.kill();
+      } catch {
+        // Ignore cleanup errors on already-exited or mocked child handles.
+      }
+    });
+  });
+
+const isTimeoutError = (error: NodeJS.ErrnoException | null | undefined): boolean =>
+  error?.code === "ETIMEDOUT" ||
+  (Boolean((error as { readonly killed?: boolean } | null)?.killed) &&
+    (error as { readonly signal?: string | null } | null)?.signal === "SIGTERM");
+
+const readLoginShellEnvironmentAsync = (
+  shell: string,
+  timeoutMs: number,
+): Effect.Effect<Partial<Record<string, string>>, NodeJS.ErrnoException> =>
+  execFileAsync(
+    shell,
+    ["-ilc", buildEnvironmentCaptureCommand(shell, LOGIN_SHELL_ENV_NAMES)],
+    timeoutMs,
+  ).pipe(Effect.map((output) => extractEnvironmentValues(output, LOGIN_SHELL_ENV_NAMES)));
+
+const readPathFromLaunchctlAsync = (): Effect.Effect<string | undefined> =>
+  execFileAsync("/bin/launchctl", ["getenv", "PATH"], LAUNCHCTL_TIMEOUT_MS).pipe(
+    Effect.map((output) => readPathFromLaunchctl(() => output)),
+    Effect.orElseSucceed(() => undefined),
   );
-}
 
 function applyLoginShellEnvironment(
   env: NodeJS.ProcessEnv,
@@ -95,25 +135,35 @@ function applyLoginShellEnvironment(
   }
 }
 
-function hydratePosixPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void {
+const hydratePosixPath = Effect.fnUntraced(function* (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+) {
   let shellEnvironment: Partial<Record<string, string>> = {};
   let waitedForSlowShell = false;
   for (const shell of listLoginShellCandidates(platform, env.SHELL)) {
-    try {
-      shellEnvironment = readEnvironmentFromLoginShell(shell, LOGIN_SHELL_ENV_NAMES);
-    } catch (error) {
+    const firstAttempt = yield* Effect.result(
+      readLoginShellEnvironmentAsync(shell, LOGIN_SHELL_TIMEOUT_MS),
+    );
+    if (firstAttempt._tag === "Success") {
+      shellEnvironment = firstAttempt.success;
+    } else {
+      const error = firstAttempt.failure;
       logPathHydrationWarning(`Failed to read PATH from login shell ${shell}.`, error);
       // A profile can be slow only while the machine boots. Wait for it once,
       // here: providers copy this env when they are built, so a later read
       // would never reach them.
-      if (!waitedForSlowShell && (error as NodeJS.ErrnoException | null)?.code === "ETIMEDOUT") {
+      if (!waitedForSlowShell && isTimeoutError(error)) {
         waitedForSlowShell = true;
-        try {
-          shellEnvironment = readSlowLoginShellEnvironment(shell);
-        } catch (retryError) {
+        const slowAttempt = yield* Effect.result(
+          readLoginShellEnvironmentAsync(shell, SLOW_LOGIN_SHELL_TIMEOUT_MS),
+        );
+        if (slowAttempt._tag === "Success") {
+          shellEnvironment = slowAttempt.success;
+        } else {
           logPathHydrationWarning(
             `Failed to read PATH from slow login shell ${shell}.`,
-            retryError,
+            slowAttempt.failure,
           );
         }
       }
@@ -123,7 +173,9 @@ function hydratePosixPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): vo
   }
 
   const launchctlPath =
-    platform === "darwin" && !shellEnvironment.PATH ? readPathFromLaunchctl() : undefined;
+    platform === "darwin" && !shellEnvironment.PATH
+      ? yield* readPathFromLaunchctlAsync()
+      : undefined;
   applyLoginShellEnvironment(env, platform, shellEnvironment, launchctlPath);
   if (!shellEnvironment.PATH && !launchctlPath) {
     const withCliDirs = mergePathEntries(
@@ -133,7 +185,7 @@ function hydratePosixPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): vo
     );
     if (withCliDirs) env.PATH = withCliDirs;
   }
-}
+});
 
 function hydratePosixHome(
   env: NodeJS.ProcessEnv,
@@ -185,7 +237,7 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
     ),
   );
   if (options?.shellEnvironmentPrepared === true) return;
-  yield* Effect.sync(() => hydratePosixPath(env, platform)).pipe(
+  yield* hydratePosixPath(env, platform).pipe(
     Effect.catchDefect((defect) =>
       Effect.sync(() => {
         logPathHydrationWarning("Failed to hydrate PATH from the user environment.", defect);

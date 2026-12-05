@@ -620,8 +620,12 @@ export interface OrchestratorV2Shape {
     readonly afterSequence?: number;
     readonly throughSequence?: number;
     readonly eventType?: OrchestrationV2DomainEvent["type"];
+    readonly eventTypes?: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  readonly streamDomainEventsByTypes?: (
+    eventTypes: ReadonlyArray<OrchestrationV2DomainEvent["type"]>,
+  ) => Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
 }
 
 export class OrchestratorV2 extends Context.Service<OrchestratorV2, OrchestratorV2Shape>()(
@@ -18919,6 +18923,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     ),
+    streamDomainEventsByTypes: (eventTypes) =>
+      Stream.unwrap(
+        eventSink
+          .latestSequence()
+          .pipe(Effect.map((latest) => eventSink.stream({ afterSequence: latest, eventTypes }))),
+      ).pipe(
+        Stream.map((stored) => stored.event),
+        Stream.mapError(
+          (cause) =>
+            new OrchestratorDomainEventStreamError({
+              cause,
+            }),
+        ),
+      ),
   });
 });
 

@@ -9,7 +9,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import type { OtlpEndpointSource } from "@t3tools/contracts";
-import { sweepStalePendingAttachments } from "./attachmentStore.ts";
+import { sweepStalePendingAttachmentsAsync } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import {
   DEFAULT_SIGNAL_EXPORT,
@@ -214,10 +214,13 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
       ),
     );
 
-  const swept = sweepStalePendingAttachments({
-    attachmentsDir: derivedPaths.attachmentsDir,
-    nowMs: yield* Clock.currentTimeMillis,
-  });
+  const nowMs = yield* Clock.currentTimeMillis;
+  const swept = yield* Effect.promise(() =>
+    sweepStalePendingAttachmentsAsync({
+      attachmentsDir: derivedPaths.attachmentsDir,
+      nowMs,
+    }),
+  );
   if (swept.deleted > 0) {
     yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
   }

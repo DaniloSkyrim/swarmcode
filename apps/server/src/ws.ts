@@ -22,9 +22,11 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -84,6 +86,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -562,6 +565,37 @@ function withoutWorkspaceSnapshots(
 // instead of one per probe.
 const CHECKED_AT_ONLY_REFRESH_MS = 5 * 60_000;
 
+const jsonValueEquals = (left: unknown, right: unknown, skipKey?: string): boolean => {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
+    return false;
+  }
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!jsonValueEquals(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  let leftDefinedKeys = 0;
+  for (const key in leftRecord) {
+    if (!Object.prototype.hasOwnProperty.call(leftRecord, key) || key === skipKey) continue;
+    const leftValue = leftRecord[key];
+    if (leftValue === undefined) continue;
+    leftDefinedKeys += 1;
+    if (!jsonValueEquals(leftValue, rightRecord[key])) return false;
+  }
+  let rightDefinedKeys = 0;
+  for (const key in rightRecord) {
+    if (!Object.prototype.hasOwnProperty.call(rightRecord, key) || key === skipKey) continue;
+    if (rightRecord[key] !== undefined) rightDefinedKeys += 1;
+  }
+  return leftDefinedKeys === rightDefinedKeys;
+};
+
 const onlyCheckedAtChanged = (
   held: ReadonlyArray<ServerProvider>,
   next: ReadonlyArray<ServerProvider>,
@@ -574,9 +608,7 @@ const onlyCheckedAtChanged = (
     if (!(elapsed >= 0 && elapsed < CHECKED_AT_ONLY_REFRESH_MS)) {
       return false;
     }
-    return (
-      JSON.stringify({ ...base, checkedAt: "" }) === JSON.stringify({ ...provider, checkedAt: "" })
-    );
+    return jsonValueEquals(base, provider, "checkedAt");
   });
 
 // Runs after provider deltas so those compare lists as the provider registry reports them.
@@ -1265,6 +1297,85 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
   },
 );
 
+type SharedThreadShellOutcome =
+  | { readonly _tag: "ok"; readonly shell: OrchestrationV2ThreadShell | null }
+  | { readonly _tag: "retry" };
+
+type GetThreadShellError = Effect.Error<
+  ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]>
+>;
+
+const SHARED_THREAD_SHELL_CACHE_MAX = 256;
+
+const sharedThreadShellCaches = new WeakMap<
+  ThreadManagementService.ThreadManagementService["Service"],
+  Map<string, Deferred.Deferred<SharedThreadShellOutcome, GetThreadShellError>>
+>();
+
+const getSharedThreadShellCache = (
+  threadManagement: ThreadManagementService.ThreadManagementService["Service"],
+) => {
+  let cache = sharedThreadShellCaches.get(threadManagement);
+  if (cache === undefined) {
+    cache = new Map();
+    sharedThreadShellCaches.set(threadManagement, cache);
+  }
+  return cache;
+};
+
+const rememberSharedThreadShell = (
+  cache: Map<string, Deferred.Deferred<SharedThreadShellOutcome, GetThreadShellError>>,
+  key: string,
+  entry: Deferred.Deferred<SharedThreadShellOutcome, GetThreadShellError>,
+) => {
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > SHARED_THREAD_SHELL_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+};
+
+const coalescedGetThreadShell = (
+  threadManagement: ThreadManagementService.ThreadManagementService["Service"],
+  threadId: ThreadId,
+  sequence: number,
+): Effect.Effect<OrchestrationV2ThreadShell | null, GetThreadShellError> => {
+  const cache = getSharedThreadShellCache(threadManagement);
+  const key = `${threadId}:${sequence}`;
+  const run: Effect.Effect<OrchestrationV2ThreadShell | null, GetThreadShellError> = Effect.suspend(
+    () => {
+      const existing = cache.get(key);
+      if (existing !== undefined) {
+        return Deferred.await(existing).pipe(
+          Effect.flatMap((outcome) =>
+            outcome._tag === "ok" ? Effect.succeed(outcome.shell) : run,
+          ),
+        );
+      }
+      return Effect.gen(function* () {
+        const deferred = yield* Deferred.make<SharedThreadShellOutcome, GetThreadShellError>();
+        rememberSharedThreadShell(cache, key, deferred);
+        return yield* threadManagement.getThreadShell(threadId).pipe(
+          Effect.onExit((exit) => {
+            if (Exit.isSuccess(exit)) {
+              return Deferred.succeed(deferred, { _tag: "ok", shell: exit.value }).pipe(
+                Effect.asVoid,
+              );
+            }
+            if (cache.get(key) === deferred) cache.delete(key);
+            if (Exit.hasInterrupts(exit)) {
+              return Deferred.succeed(deferred, { _tag: "retry" }).pipe(Effect.asVoid);
+            }
+            return Deferred.failCause(deferred, exit.cause).pipe(Effect.asVoid);
+          }),
+        );
+      });
+    },
+  );
+  return run;
+};
+
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
     readonly afterSequence?: number;
@@ -1281,8 +1392,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
+    const seenStreamingItemIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
-      shouldPublishShellApplicationEvent(stored, subagentThreadIds);
+      shouldPublishShellApplicationEvent(stored, subagentThreadIds, seenStreamingItemIds);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1355,14 +1467,17 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
       const coalesced = coalesceShellApplicationEvents(events);
-      const threadIds = coalesced.flatMap((stored) =>
-        "aggregateKind" in stored ? [] : [stored.event.threadId],
+      const cache = getSharedThreadShellCache(threadManagement);
+      const uncachedThreadEvents = coalesced.filter(
+        (stored): stored is Extract<ShellApplicationEvent, { readonly event: unknown }> =>
+          !("aggregateKind" in stored) && !cache.has(`${stored.event.threadId}:${stored.sequence}`),
       );
+      const uncachedThreadIds = uncachedThreadEvents.map((stored) => stored.event.threadId);
       // A failed batch can't name its thread, so the scalar reads below report which one is bad.
       const batch =
-        threadIds.length > 1
+        uncachedThreadIds.length > 1
           ? yield* threadManagement
-              .getShellSnapshot({ threadIds })
+              .getShellSnapshot({ threadIds: uncachedThreadIds })
               .pipe(Effect.orElseSucceed(() => null))
           : null;
       const batchedShells =
@@ -1373,6 +1488,17 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                 (shell) => [shell.id, shell] as const,
               ),
             );
+      if (batchedShells !== null) {
+        for (const stored of uncachedThreadEvents) {
+          const key = `${stored.event.threadId}:${stored.sequence}`;
+          if (!cache.has(key)) {
+            const shell = batchedShells.get(stored.event.threadId) ?? null;
+            const resolved = Deferred.makeUnsafe<SharedThreadShellOutcome, GetThreadShellError>();
+            Deferred.doneUnsafe(resolved, Exit.succeed({ _tag: "ok", shell }));
+            rememberSharedThreadShell(cache, key, resolved);
+          }
+        }
+      }
       return yield* Effect.forEach(
         coalesced,
         (stored) =>
@@ -1382,9 +1508,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             }
             const threadId = stored.event.threadId;
             const shell =
-              batchedShells === null
-                ? yield* threadManagement.getThreadShell(threadId)
-                : (batchedShells.get(threadId) ?? null);
+              batchedShells !== null && batchedShells.has(threadId)
+                ? (batchedShells.get(threadId) ?? null)
+                : yield* coalescedGetThreadShell(threadManagement, threadId, stored.sequence);
             return shellStreamItemFromThreadShell({ stored, shell });
           }),
         { concurrency: 8 },
@@ -3976,9 +4102,7 @@ export const layerWsRpc = (
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([config.providers]), updates),
-                Stream.changesWith(
-                  (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
-                ),
+                Stream.changesWith((previous, next) => jsonValueEquals(previous, next)),
                 Stream.drop(1),
                 Stream.map((providers) => ({
                   version: 1 as const,

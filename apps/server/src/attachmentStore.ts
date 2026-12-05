@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { ChatAttachment } from "@t3tools/contracts";
@@ -260,6 +261,37 @@ export function planAttachmentClaim(input: {
   };
 }
 
+function pendingAttachmentSweepCandidate(input: {
+  readonly attachmentsDir: string;
+  readonly entry: string;
+}): { readonly resolved: string; readonly maxAgeMs: number } | null {
+  const isPartial = input.entry.endsWith(".part");
+  if (!isPartial) {
+    const attachmentId = parseAttachmentIdFromRelativePath(
+      input.entry.endsWith(".txt") && input.entry.slice(0, -4).includes(".")
+        ? input.entry.slice(0, -4)
+        : input.entry,
+    );
+    if (
+      !attachmentId ||
+      parseThreadSegmentFromAttachmentId(attachmentId) !== PENDING_ATTACHMENT_THREAD_SEGMENT
+    ) {
+      return null;
+    }
+  }
+  const resolved = resolveAttachmentRelativePath({
+    attachmentsDir: input.attachmentsDir,
+    relativePath: input.entry,
+  });
+  if (!resolved) {
+    return null;
+  }
+  return {
+    resolved,
+    maxAgeMs: isPartial ? PARTIAL_UPLOAD_MAX_AGE_MS : PENDING_ATTACHMENT_MAX_AGE_MS,
+  };
+}
+
 export function sweepStalePendingAttachments(input: {
   readonly attachmentsDir: string;
   readonly nowMs: number;
@@ -273,36 +305,64 @@ export function sweepStalePendingAttachments(input: {
 
   let deleted = 0;
   for (const entry of entries) {
-    const isPartial = entry.endsWith(".part");
-    if (!isPartial) {
-      const attachmentId = parseAttachmentIdFromRelativePath(
-        entry.endsWith(".txt") && entry.slice(0, -4).includes(".") ? entry.slice(0, -4) : entry,
-      );
-      if (
-        !attachmentId ||
-        parseThreadSegmentFromAttachmentId(attachmentId) !== PENDING_ATTACHMENT_THREAD_SEGMENT
-      ) {
-        continue;
-      }
-    }
-
-    const resolved = resolveAttachmentRelativePath({
+    const candidate = pendingAttachmentSweepCandidate({
       attachmentsDir: input.attachmentsDir,
-      relativePath: entry,
+      entry,
     });
-    if (!resolved) {
-      continue;
-    }
+    if (!candidate) continue;
     try {
-      const maxAgeMs = isPartial ? PARTIAL_UPLOAD_MAX_AGE_MS : PENDING_ATTACHMENT_MAX_AGE_MS;
-      if (input.nowMs - NodeFS.statSync(resolved).mtimeMs > maxAgeMs) {
-        NodeFS.unlinkSync(resolved);
+      if (input.nowMs - NodeFS.statSync(candidate.resolved).mtimeMs > candidate.maxAgeMs) {
+        NodeFS.unlinkSync(candidate.resolved);
         deleted += 1;
       }
     } catch {
       continue;
     }
   }
+
+  return { deleted };
+}
+
+export async function sweepStalePendingAttachmentsAsync(input: {
+  readonly attachmentsDir: string;
+  readonly nowMs: number;
+}): Promise<{ readonly deleted: number }> {
+  let entries: string[];
+  try {
+    entries = await NodeFSP.readdir(input.attachmentsDir);
+  } catch {
+    return { deleted: 0 };
+  }
+
+  const candidates: Array<{ readonly resolved: string; readonly maxAgeMs: number }> = [];
+  for (const entry of entries) {
+    const candidate = pendingAttachmentSweepCandidate({
+      attachmentsDir: input.attachmentsDir,
+      entry,
+    });
+    if (candidate) candidates.push(candidate);
+  }
+  if (candidates.length === 0) return { deleted: 0 };
+
+  let deleted = 0;
+  let cursor = 0;
+  const concurrency = Math.min(16, candidates.length);
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (cursor < candidates.length) {
+        const candidate = candidates[cursor++]!;
+        try {
+          const stats = await NodeFSP.stat(candidate.resolved);
+          if (input.nowMs - stats.mtimeMs > candidate.maxAgeMs) {
+            await NodeFSP.unlink(candidate.resolved);
+            deleted += 1;
+          }
+        } catch {
+          continue;
+        }
+      }
+    }),
+  );
 
   return { deleted };
 }

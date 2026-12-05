@@ -4,7 +4,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CommandAvailability, WindowsShellEnvironment } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Observe the existing synchronous shell probe without launching the user's login shell.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Observe the login shell probe without launching the user's login shell.
 import * as NodeChildProcess from "node:child_process";
 import { assert, vi } from "vite-plus/test";
 
@@ -12,12 +12,47 @@ import { fixPath, refreshWindowsPath } from "./os-jank.ts";
 
 vi.mock("node:child_process", { spy: true });
 
+function spyExecFile(
+  handler: (
+    file: string,
+    args: ReadonlyArray<string> | undefined,
+    options: { readonly timeout?: number } | undefined,
+  ) => string,
+) {
+  return vi.spyOn(NodeChildProcess, "execFile").mockImplementation(((
+    file: string,
+    argsOrOptions: unknown,
+    optionsOrCallback: unknown,
+    maybeCallback: unknown,
+  ) => {
+    const args = Array.isArray(argsOrOptions)
+      ? (argsOrOptions as ReadonlyArray<string>)
+      : undefined;
+    const options =
+      typeof optionsOrCallback === "object" && optionsOrCallback !== null
+        ? (optionsOrCallback as { readonly timeout?: number })
+        : undefined;
+    const callback = (
+      typeof maybeCallback === "function"
+        ? maybeCallback
+        : typeof optionsOrCallback === "function"
+          ? optionsOrCallback
+          : argsOrOptions
+    ) as (error: NodeJS.ErrnoException | null, stdout: string, stderr: string) => void;
+    try {
+      const stdout = handler(String(file), args, options);
+      queueMicrotask(() => callback(null, stdout, ""));
+    } catch (error) {
+      queueMicrotask(() => callback(error as NodeJS.ErrnoException, "", ""));
+    }
+    return { kill: () => true } as unknown as NodeChildProcess.ChildProcess;
+  }) as typeof NodeChildProcess.execFile);
+}
+
 effectIt.effect("hydrates PATH when the desktop handoff is absent", () =>
   Effect.acquireUseRelease(
     Effect.sync(() =>
-      vi
-        .spyOn(NodeChildProcess, "execFileSync")
-        .mockReturnValue("__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n"),
+      spyExecFile(() => "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n"),
     ),
     (probe) =>
       Effect.gen(function* () {
@@ -76,9 +111,7 @@ effectIt.effect("falls back to existing CLI dirs when probes return no PATH", ()
       };
 
       yield* Effect.acquireUseRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeChildProcess, "execFileSync").mockReturnValue(testCase.probe),
-        ),
+        Effect.sync(() => spyExecFile(() => testCase.probe)),
         () =>
           fixPath().pipe(
             Effect.provideService(HostProcess.Platform, "darwin"),
@@ -98,9 +131,9 @@ const timedOut = (file: string) =>
 effectIt.effect("waits longer for a login shell that times out at startup", () =>
   Effect.acquireUseRelease(
     Effect.sync(() =>
-      vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation((file, _args, options) => {
+      spyExecFile((file, _args, options) => {
         // This profile takes 8 seconds while the machine is under load.
-        if ((options?.timeout ?? 0) < 8_000) throw timedOut(String(file));
+        if ((options?.timeout ?? 0) < 8_000) throw timedOut(file);
         return "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n";
       }),
     ),

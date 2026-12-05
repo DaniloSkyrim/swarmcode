@@ -258,6 +258,7 @@ export interface EventSinkV2Shape {
     readonly threadId?: ThreadId;
     readonly afterSequence?: number;
     readonly eventType?: OrchestrationV2DomainEvent["type"];
+    readonly eventTypes?: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
     /** Ends at this sequence instead of following live events. */
     readonly throughSequence?: number;
     /** Bound RPC subscribers; internal workers must not drop their subscription under load. */
@@ -300,17 +301,155 @@ const layerBase: Layer.Layer<
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     const liveEventsByType = new Map<
       OrchestrationV2DomainEvent["type"],
-      PubSub.PubSub<OrchestrationV2StoredEvent>
+      {
+        readonly pubsub: PubSub.PubSub<OrchestrationV2StoredEvent>;
+        subscribers: number;
+      }
     >();
+    const liveEventsByTypeFilter = new Map<
+      string,
+      {
+        readonly types: ReadonlySet<OrchestrationV2DomainEvent["type"]>;
+        readonly pubsub: PubSub.PubSub<OrchestrationV2StoredEvent>;
+        subscribers: number;
+      }
+    >();
+    const liveEventsByThread = new Map<
+      ThreadId,
+      {
+        readonly pubsub: PubSub.PubSub<OrchestrationV2StoredEvent>;
+        subscribers: number;
+      }
+    >();
+    const subscribeByThread = (threadId: ThreadId) =>
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          let entry = liveEventsByThread.get(threadId);
+          if (entry === undefined) {
+            entry = {
+              pubsub: yield* PubSub.unbounded<OrchestrationV2StoredEvent>(),
+              subscribers: 0,
+            };
+            liveEventsByThread.set(threadId, entry);
+          }
+          entry.subscribers += 1;
+          const subscription = yield* PubSub.subscribe(entry.pubsub);
+          return { entry, subscription };
+        }),
+        ({ entry }) =>
+          Effect.sync(() => {
+            entry.subscribers -= 1;
+            if (entry.subscribers <= 0 && liveEventsByThread.get(threadId) === entry) {
+              liveEventsByThread.delete(threadId);
+            }
+          }),
+      ).pipe(Effect.map(({ subscription }) => subscription));
+    const subscribeByType = (type: OrchestrationV2DomainEvent["type"]) =>
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          let entry = liveEventsByType.get(type);
+          if (entry === undefined) {
+            entry = {
+              pubsub: yield* PubSub.unbounded<OrchestrationV2StoredEvent>(),
+              subscribers: 0,
+            };
+            liveEventsByType.set(type, entry);
+          }
+          entry.subscribers += 1;
+          const subscription = yield* PubSub.subscribe(entry.pubsub);
+          return { entry, subscription };
+        }),
+        ({ entry }) =>
+          Effect.sync(() => {
+            entry.subscribers -= 1;
+            if (entry.subscribers <= 0 && liveEventsByType.get(type) === entry) {
+              liveEventsByType.delete(type);
+            }
+          }),
+      ).pipe(Effect.map(({ subscription }) => subscription));
+    const subscribeByTypeFilter = (types: ReadonlySet<OrchestrationV2DomainEvent["type"]>) => {
+      const key = [...types].sort().join(",");
+      return Effect.acquireRelease(
+        Effect.gen(function* () {
+          let entry = liveEventsByTypeFilter.get(key);
+          if (entry === undefined) {
+            entry = {
+              types,
+              pubsub: yield* PubSub.unbounded<OrchestrationV2StoredEvent>(),
+              subscribers: 0,
+            };
+            liveEventsByTypeFilter.set(key, entry);
+          }
+          entry.subscribers += 1;
+          const subscription = yield* PubSub.subscribe(entry.pubsub);
+          return { entry, subscription };
+        }),
+        ({ entry }) =>
+          Effect.sync(() => {
+            entry.subscribers -= 1;
+            if (entry.subscribers <= 0 && liveEventsByTypeFilter.get(key) === entry) {
+              liveEventsByTypeFilter.delete(key);
+            }
+          }),
+      ).pipe(Effect.map(({ subscription }) => subscription));
+    };
     const publishLiveEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        if (events.length === 0) return;
         yield* PubSub.publishAll(liveEvents, events);
-        for (const [type, pubsub] of liveEventsByType) {
-          yield* PubSub.publishAll(
-            pubsub,
-            events.filter((stored) => stored.event.type === type),
-          );
+        if (liveEventsByType.size > 0) {
+          for (const [type, entry] of liveEventsByType) {
+            let matching: Array<OrchestrationV2StoredEvent> | undefined;
+            for (const stored of events) {
+              if (stored.event.type === type) {
+                (matching ??= []).push(stored);
+              }
+            }
+            if (matching !== undefined) {
+              yield* PubSub.publishAll(entry.pubsub, matching);
+            }
+          }
+        }
+        if (liveEventsByTypeFilter.size > 0) {
+          for (const entry of liveEventsByTypeFilter.values()) {
+            let matching: Array<OrchestrationV2StoredEvent> | undefined;
+            for (const stored of events) {
+              if (entry.types.has(stored.event.type)) {
+                (matching ??= []).push(stored);
+              }
+            }
+            if (matching !== undefined) {
+              yield* PubSub.publishAll(entry.pubsub, matching);
+            }
+          }
+        }
+        if (liveEventsByThread.size > 0) {
+          if (events.length === 1) {
+            const only = events[0]!;
+            const entry = liveEventsByThread.get(only.event.threadId);
+            if (entry !== undefined) {
+              yield* PubSub.publish(entry.pubsub, only);
+            }
+          } else {
+            const byThread = new Map<ThreadId, Array<OrchestrationV2StoredEvent>>();
+            for (const stored of events) {
+              const threadId = stored.event.threadId;
+              if (!liveEventsByThread.has(threadId)) continue;
+              let bucket = byThread.get(threadId);
+              if (bucket === undefined) {
+                bucket = [];
+                byThread.set(threadId, bucket);
+              }
+              bucket.push(stored);
+            }
+            for (const [threadId, bucket] of byThread) {
+              const entry = liveEventsByThread.get(threadId);
+              if (entry !== undefined) {
+                yield* PubSub.publishAll(entry.pubsub, bucket);
+              }
+            }
+          }
         }
       });
     const runOutcomes = makeRunOutcomeRecorder((threadId) =>
@@ -350,14 +489,11 @@ const layerBase: Layer.Layer<
         // Cancellation may roll back the transaction's work. Once it commits,
         // every subscriber must hear about it before this writer can exit.
         // Otherwise a failed child run can leave its parent's task running.
-        return sql
-          .withTransaction(Effect.tap(restore(transaction), () => takeLane))
-          .pipe(
-            Effect.tap(publish),
-            Effect.ensuring(
-              Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void)),
-            ),
-          );
+        return sql.withTransaction(Effect.tap(restore(transaction), () => takeLane)).pipe(
+          Effect.tapError(() => Effect.sync(() => turnItemPositions.invalidateCache?.())),
+          Effect.tap(publish),
+          Effect.ensuring(Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void))),
+        );
       });
 
     // A user can answer after terminal normalization reads the pending request.
@@ -1035,15 +1171,25 @@ const layerBase: Layer.Layer<
 
     const stream = (input?: Parameters<EventSinkV2Shape["stream"]>[0]) => {
       const afterSequence = input?.afterSequence ?? 0;
+      const eventTypesSet =
+        input?.eventTypes !== undefined && input.eventTypes.length > 0
+          ? new Set(input.eventTypes)
+          : undefined;
+      const singleEventType =
+        input?.eventType ??
+        (eventTypesSet !== undefined && eventTypesSet.size === 1
+          ? [...eventTypesSet][0]
+          : undefined);
       const matches = (stored: OrchestrationV2StoredEvent) =>
         (input?.threadId === undefined || stored.event.threadId === input.threadId) &&
-        (input?.eventType === undefined || stored.event.type === input.eventType);
+        (input?.eventType === undefined || stored.event.type === input.eventType) &&
+        (eventTypesSet === undefined || eventTypesSet.has(stored.event.type));
       const replay = (throughSequence: number) =>
         catchUp({
           afterSequence,
           throughSequence,
           ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-          ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
+          ...(singleEventType === undefined ? {} : { eventType: singleEventType }),
         }).pipe(Stream.filter(matches));
       if (input?.throughSequence !== undefined) {
         const replayed = replay(input.throughSequence);
@@ -1053,20 +1199,17 @@ const layerBase: Layer.Layer<
       }
       return Stream.unwrap(
         Effect.gen(function* () {
-          let pubsub = liveEvents;
-          if (input?.eventType !== undefined) {
-            const existing = liveEventsByType.get(input.eventType);
-            if (existing !== undefined) {
-              pubsub = existing;
-            } else {
-              const created = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
-              pubsub = liveEventsByType.get(input.eventType) ?? created;
-              liveEventsByType.set(input.eventType, pubsub);
-            }
-          }
+          const subscribe =
+            singleEventType !== undefined
+              ? subscribeByType(singleEventType)
+              : input?.threadId !== undefined
+                ? subscribeByThread(input.threadId)
+                : eventTypesSet !== undefined
+                  ? subscribeByTypeFilter(eventTypesSet)
+                  : PubSub.subscribe(liveEvents);
           if (input?.bounded === true) {
             return replayAndBufferProjectedLiveEvents({
-              subscribe: PubSub.subscribe(pubsub),
+              subscribe,
               latestSequence: eventStore.latestSequence(),
               afterSequence,
               filter: matches,
@@ -1074,7 +1217,7 @@ const layerBase: Layer.Layer<
               project: projectStoredEventForWire,
             });
           }
-          const subscription = yield* PubSub.subscribe(pubsub);
+          const subscription = yield* subscribe;
           const highWater = yield* eventStore.latestSequence();
           const live = Stream.fromSubscription(subscription).pipe(
             Stream.filter((stored) => stored.sequence > Math.max(highWater, afterSequence)),

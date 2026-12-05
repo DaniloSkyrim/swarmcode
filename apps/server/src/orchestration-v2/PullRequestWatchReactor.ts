@@ -919,11 +919,32 @@ export const make = Effect.gen(function* () {
   const start: PullRequestWatchReactor["Service"]["start"] = Effect.fn(
     "PullRequestWatchReactor.start",
   )(function* () {
-    // Reading a thread's watches as its agent's merge or close ends lets them end at once.
+    // Reading a thread's watches as its agent's merge or close ends lets them end at once;
+    // a watch's first read is its baseline so CI finishing before the next sweep still wakes the thread.
     const agentReads = yield* FiberMap.make<string>();
+    const syncReads = yield* FiberMap.make<string>();
     const finished = new Set<string>();
+    const watchEvents =
+      engine.streamDomainEventsByTypes?.([
+        "run.updated",
+        "turn-item.updated",
+        "thread.pull-request-synced",
+      ]) ?? engine.streamDomainEvents;
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) => {
+      Stream.runForEach(watchEvents, (event) => {
+        if (event.type === "thread.pull-request-synced") {
+          const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap(
+            (link) =>
+              link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
+                ? []
+                : [threadPullRequestKeyOf(link)],
+          );
+          return Effect.forEach(
+            new Set(unread),
+            (pullRequest) => FiberMap.run(syncReads, pullRequest)(readOnChange(pullRequest)),
+            { discard: true },
+          );
+        }
         if (event.type === "run.updated") {
           // A run can stop before its command reports that it ended.
           const commands = agentEnds.get(event.threadId);
@@ -962,7 +983,7 @@ export const make = Effect.gen(function* () {
             item.id,
           )(readThreadWatches(event.threadId).pipe(Effect.ensuring(done))),
         );
-      }).pipe(Effect.catchCause(logFailure("pull request watch command stream failed", {}))),
+      }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     // One feed per pull request: the host keeps one subscription per pull request and account.
     const feeds = yield* FiberMap.make<string>();
@@ -985,19 +1006,6 @@ export const make = Effect.gen(function* () {
         );
       }
     });
-    // A watch's first read is its baseline, so it reads now: CI that finishes before the next
-    // sweep would otherwise be taken as old news and never wake the thread.
-    yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) => {
-        if (event.type !== "thread.pull-request-synced") return Effect.void;
-        const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
-          link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
-            ? []
-            : [threadPullRequestKeyOf(link)],
-        );
-        return Effect.forEach(new Set(unread), readOnChange, { discard: true });
-      }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
-    );
     yield* forkParked(
       sweep.pipe(
         Effect.andThen(follow),

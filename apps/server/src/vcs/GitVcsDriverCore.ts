@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - the index swap holds Git's lock, so it runs synchronously
+// @effect-diagnostics nodeBuiltinImport:off - COPYFILE_EXCL and bigint mtime preserve Git index lock semantics
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -7868,14 +7869,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Holding index.lock keeps git switch, merge and reset from starting, so HEAD names the same
       // branch from the check below until the index is committed; the move edits that locked index.
       return yield* Effect.gen(function* () {
-        yield* Effect.try({
-          try: () => {
-            NodeFS.copyFileSync(indexPath, lockPath, NodeFS.constants.COPYFILE_EXCL);
+        yield* Effect.tryPromise({
+          try: async () => {
+            await NodeFSP.copyFile(indexPath, lockPath, NodeFS.constants.COPYFILE_EXCL);
             lockHeld = true;
             // A fresh index mtime would let git trust racily clean entries and overwrite an edit.
-            const { atimeNs, mtimeNs } = NodeFS.statSync(indexPath, { bigint: true });
+            const { atimeNs, mtimeNs } = await NodeFSP.stat(indexPath, { bigint: true });
             const seconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
-            NodeFS.utimesSync(lockPath, seconds(atimeNs), seconds(mtimeNs));
+            await NodeFSP.utimes(lockPath, seconds(atimeNs), seconds(mtimeNs));
           },
           catch: lockFailed,
         });

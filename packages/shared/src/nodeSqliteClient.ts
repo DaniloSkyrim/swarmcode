@@ -214,6 +214,13 @@ try {
     allowExtension: workerData.allowExtension,
   });
   next.exec("PRAGMA busy_timeout = 5000;");
+  next.exec("PRAGMA temp_store = MEMORY;");
+  next.exec("PRAGMA cache_size = " + (workerData.readOnly ? -8192 : -16384) + ";");
+  if (process.platform !== "win32") {
+    try {
+      next.exec("PRAGMA mmap_size = 268435456;");
+    } catch {}
+  }
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -226,6 +233,9 @@ try {
   parentPort.postMessage({ type: "unavailable", ...describe(error) });
 }
 const statements = new Map();
+const statementHasRows = new WeakMap();
+let received;
+const incrementalVacuumPattern = /^\\s*PRAGMA\\s+incremental_vacuum\\b/i;
 const prepare = (sql, cached) => {
   if (!cached) return db.prepare(sql);
   let statement = statements.get(sql);
@@ -239,6 +249,10 @@ const prepare = (sql, cached) => {
   return statement;
 };
 parentPort.on("message", (request) => {
+  if (request.type === "init") {
+    received = request.received;
+    return;
+  }
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
     try {
@@ -247,9 +261,10 @@ parentPort.on("message", (request) => {
     parentPort.close();
     return;
   }
-  const { id, sql, params, cached, values, raw, safeIntegers, received, savepoints } = request;
+  const { id, sql, params, cached, values, raw, safeIntegers, savepoints } = request;
   let operation = "open";
   let iterator;
+  let pendingBatch = false;
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
@@ -258,11 +273,15 @@ parentPort.on("message", (request) => {
     const statement = prepare(sql, cached);
     operation = "execute";
     statement.setReadBigInts(safeIntegers);
-    if (statement.columns().length > 0) {
+    let hasRows = statementHasRows.get(statement);
+    if (hasRows === undefined) {
+      hasRows = statement.columns().length > 0;
+      statementHasRows.set(statement, hasRows);
+    }
+    if (hasRows) {
       statement.setReturnArrays(values);
       let rows = [];
       let bytes = 0;
-      let pendingBatch = false;
       iterator = statement.iterate(...params);
       for (const row of iterator) {
         let rowBytes = 0;
@@ -285,6 +304,12 @@ parentPort.on("message", (request) => {
       }
       if (pendingBatch) Atomics.wait(received, 0, 0);
       parentPort.postMessage({ id, rows });
+    } else if (!raw && incrementalVacuumPattern.test(sql)) {
+      // statement.run() steps once; draining the iterator frees all requested pages in one call.
+      statement.setReadBigInts(true);
+      iterator = statement.iterate(...params);
+      for (const _ of iterator) {}
+      parentPort.postMessage({ id, rows: [] });
     } else {
       // A discarded result is read as BigInt: see the same line in the in-process client.
       if (!raw) statement.setReadBigInts(true);
@@ -296,6 +321,7 @@ parentPort.on("message", (request) => {
     try {
       iterator?.return();
     } catch {}
+    if (pendingBatch) Atomics.wait(received, 0, 0);
     // A failed iterator can report its previous SQLite error when the statement is reused.
     statements.delete(sql);
     parentPort.postMessage({ id, error: { operation, ...describe(error) } });
@@ -350,6 +376,14 @@ const failedWith = (
 
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
+const beginsTransaction = (sql: string) => /^\s*BEGIN\b/i.test(sql);
+const commitsTransaction = (sql: string) => /^\s*(?:COMMIT|END)\b/i.test(sql);
+const rollsBackTransaction = (sql: string) => /^\s*ROLLBACK\b(?!\s+TO\b)/i.test(sql);
+const isReadOnlyStatement = (sql: string) =>
+  /^\s*(?:SELECT|EXPLAIN|SAVEPOINT|RELEASE|ROLLBACK\s+TO)\b/i.test(sql) ||
+  /^\s*PRAGMA\s+[\w.]+\s*;?\s*$/i.test(sql);
+const isIncrementalVacuumStatement = (sql: string) =>
+  /^\s*PRAGMA\s+incremental_vacuum\b/i.test(sql);
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
@@ -380,6 +414,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   let writerStopped: string | undefined;
 
   const start = () => {
+    const received = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
     const worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
       workerData: {
@@ -390,16 +425,19 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         prepareCacheSize: 200,
       },
     });
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+    worker.postMessage({ type: "init", received });
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
     });
     let stoppedMessage: string | undefined;
+    let inTransaction = false;
     const pending = new Map<
       number,
       {
+        readonly sql: string;
         readonly endsTransaction: boolean;
-        readonly received: Int32Array;
         readonly rows: Array<unknown>;
         readonly resume: (reply: WorkerReply) => void;
       }
@@ -428,13 +466,24 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       if (request === undefined) return;
       if ("rows" in reply && reply.more) {
         for (const row of reply.rows) request.rows.push(row);
-        Atomics.store(request.received, 0, 1);
-        Atomics.notify(request.received, 0);
+        Atomics.store(received, 0, 1);
+        Atomics.notify(received, 0);
         return;
       }
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
-      options.onReply?.();
+      if ("rows" in reply && options.onReply !== undefined) {
+        if (beginsTransaction(request.sql)) {
+          inTransaction = true;
+        } else if (commitsTransaction(request.sql)) {
+          inTransaction = false;
+          options.onReply();
+        } else if (rollsBackTransaction(request.sql)) {
+          inTransaction = false;
+        } else if (!inTransaction && !isReadOnlyStatement(request.sql)) {
+          options.onReply();
+        }
+      }
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
         request.resume({ id: reply.id, rows: request.rows });
@@ -459,10 +508,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
           const id = nextRequestId++;
-          const received = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
           pending.set(id, {
+            sql: input.sql,
             endsTransaction,
-            received,
             rows: [],
             resume: (reply) =>
               resume(
@@ -478,7 +526,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             safeIntegers,
             ...input,
             cached,
-            received,
             savepoints: [...pendingSavepoints],
           };
           // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
@@ -855,6 +902,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
             arrays = mode === "values";
             if (arrays) statement.setReturnArrays(true);
             result = Exit.succeed(statement.all(...(params as any)));
+          } else if (mode !== "raw" && isIncrementalVacuumStatement(statement.sourceSQL)) {
+            statement.setReadBigInts(true);
+            for (const _ of statement.iterate(...(params as any))) {
+              // Drain all requested pages in one statement.
+            }
+            result = Exit.succeed([]);
           } else {
             // `run` reports the connection's last insert rowid even for BEGIN. One above 2^53
             // throws on conversion after the statement already took effect, so a discarded

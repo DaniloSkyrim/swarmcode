@@ -181,11 +181,15 @@ interface ApplicationEventRow {
 
 const decodeV2EventJson = Schema.decodeUnknownEffect(OrchestrationV2DomainEventJson);
 const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
-const decodeV2StoredEvent = Schema.decodeUnknownEffect(OrchestrationV2StoredEvent);
-// decodeV2EventJson already validated the event; decoding it again here is the hot cost in replay.
+// decodeV2EventJson / encodeV2EventJson already validated the event; decoding it again is the hot cost.
 const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
   OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
 );
+const encodedV2PayloadJsonCache = new WeakMap<object, string>();
+
+export function getCachedEncodedV2PayloadJson(payload: object): string | undefined {
+  return encodedV2PayloadJsonCache.get(payload);
+}
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 // Same result as decodeJson; only malformed input pays for the schema's error.
@@ -469,6 +473,7 @@ const makeEventStore = Effect.gen(function* () {
           const promptKey = subagent === undefined ? undefined : `${event.type}:${subagent.id}`;
           const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
           const payloadJson = yield* encodeJson(encoded.payload);
+          encodedV2PayloadJsonCache.set(event.payload, payloadJson);
           // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
           const storedPayload =
             hint !== undefined && subagent !== undefined
@@ -539,11 +544,11 @@ const makeEventStore = Effect.gen(function* () {
               if (oldest !== undefined) promptHints.delete(oldest);
             }
           }
-          return yield* decodeV2StoredEvent({
-            sequence: rows[0]?.sequence,
+          const { sequence, commandId } = yield* decodeV2StoredEventHeader({
+            sequence: row?.sequence,
             commandId: input.commandId ?? null,
-            event,
           });
+          return { sequence, commandId, event };
         }),
       { concurrency: 1 },
     ).pipe(

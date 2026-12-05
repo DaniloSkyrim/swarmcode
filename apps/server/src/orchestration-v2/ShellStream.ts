@@ -531,10 +531,13 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.provider-switched",
 ]);
 
-/** Focused subagents receive these updates through their thread subscription. */
+const MAX_SEEN_STREAMING_ITEM_IDS = 4_096;
+
+/** Focused subagents and streaming transcript deltas do not change shell fields. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
+  seenStreamingItemIds?: Set<string>,
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
@@ -548,16 +551,41 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
-  if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
+  if (event.type === "node.updated" || event.type === "provider-turn.updated") {
+    return false;
+  }
+  if (event.type === "message.updated") {
+    if (subagentThreadIds.has(event.threadId)) return false;
+    return event.payload.role === "user" && event.payload.streaming !== true;
+  }
+  if (event.type === "turn-item.updated") {
+    if (turnItemCanChangeUserWait(event.payload)) {
+      return true;
+    }
+    if (subagentThreadIds.has(event.threadId)) {
+      return false;
+    }
+    if (event.payload.type === "assistant_message" || event.payload.type === "reasoning") {
+      const itemId = event.payload.id;
+      if (event.payload.status === "running") {
+        if (seenStreamingItemIds === undefined) return false;
+        if (itemId !== undefined && !seenStreamingItemIds.has(itemId)) {
+          if (seenStreamingItemIds.size >= MAX_SEEN_STREAMING_ITEM_IDS) {
+            const oldest = seenStreamingItemIds.values().next().value;
+            if (oldest !== undefined) seenStreamingItemIds.delete(oldest);
+          }
+          seenStreamingItemIds.add(itemId);
+          return true;
+        }
+        return false;
+      }
+      if (itemId !== undefined) {
+        seenStreamingItemIds?.delete(itemId);
+      }
+    }
     return true;
   }
-  return !(
-    subagentThreadIds.has(event.threadId) &&
-    (event.type === "node.updated" ||
-      event.type === "turn-item.updated" ||
-      event.type === "provider-turn.updated" ||
-      event.type === "message.updated")
-  );
+  return true;
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */

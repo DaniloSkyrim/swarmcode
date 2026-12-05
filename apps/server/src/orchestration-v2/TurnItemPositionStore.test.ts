@@ -54,5 +54,9 @@ it.effect("reuses an item's position without attempting another allocation inser
       yield* positions.allocate({ ...input, threadId: ThreadId.make("thread:other") }),
       1,
     );
+
+    // Cache invalidation forces a fresh SQLite read if positions were mutated externally.
+    positions.invalidateCache?.();
+    assert.equal(yield* positions.allocate(input), 2_000_001);
   }).pipe(Effect.provide(layerTest)),
 );
