@@ -627,6 +627,38 @@ export function lastPostSeq(swarm: StoredSwarm, name: string): number | null {
   return null;
 }
 
+export function lastPostSeqByMember(swarm: StoredSwarm): Map<string, number> {
+  const result = new Map<string, number>();
+  const remaining = new Set(swarm.members.map((member) => member.name));
+  for (let index = swarm.posts.length - 1; index >= 0 && remaining.size > 0; index--) {
+    const post = swarm.posts[index];
+    if (post === undefined || post.kind === "brief" || !remaining.has(post.from)) continue;
+    result.set(post.from, post.seq);
+    remaining.delete(post.from);
+  }
+  return result;
+}
+
+export function postsBeforeSeq(
+  posts: ReadonlyArray<StoredPost>,
+  beforeSeq: number,
+  limit: number,
+): { readonly posts: ReadonlyArray<StoredPost>; readonly hasMore: boolean } {
+  let low = 0;
+  let high = posts.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (posts[mid]!.seq < beforeSeq) low = mid + 1;
+    else high = mid;
+  }
+  const end = low;
+  const start = Math.max(0, end - limit);
+  return {
+    posts: posts.slice(start, end),
+    hasMore: start > 0,
+  };
+}
+
 export function lastNonStallPost(swarm: StoredSwarm): StoredPost | undefined {
   for (let index = swarm.posts.length - 1; index >= 0; index--) {
     const post = swarm.posts[index];

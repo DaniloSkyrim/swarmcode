@@ -42,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -338,6 +339,7 @@ export interface AgySwarmTuning {
   readonly metricsFlushMs?: number;
   readonly batchWakeMaxMs?: number;
   readonly activityThrottleMs?: number;
+  readonly renameRetryDelayMs?: number;
 }
 
 const DEFAULT_WAKE_COALESCE_MS = 4_000;
@@ -346,6 +348,15 @@ const DEFAULT_BATCH_WARMUP_STAGGER_MS = 2_000;
 const DEFAULT_METRICS_FLUSH_MS = 2_000;
 const DEFAULT_BATCH_WAKE_MAX_MS = 60_000;
 const DEFAULT_ACTIVITY_THROTTLE_MS = 1_000;
+const DEFAULT_RENAME_RETRY_DELAY_MS = 25;
+const RENAME_RETRY_ATTEMPTS = 3;
+const STARTUP_LOAD_CONCURRENCY = 8;
+
+const isTransientRenameError = (error: unknown): boolean => {
+  if (typeof error !== "object" || error === null || !("reason" in error)) return false;
+  const reason = (error as { readonly reason?: { readonly _tag?: unknown } }).reason;
+  return reason?._tag === "PermissionDenied" || reason?._tag === "Busy";
+};
 
 const metricsKey = (metrics: AgySwarmMetrics) =>
   [
@@ -782,6 +793,10 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     0,
     tuning?.activityThrottleMs ?? DEFAULT_ACTIVITY_THROTTLE_MS,
   );
+  const renameRetryDelayMs = Math.max(
+    0,
+    tuning?.renameRetryDelayMs ?? DEFAULT_RENAME_RETRY_DELAY_MS,
+  );
   const config = yield* ServerConfig.ServerConfig;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
@@ -823,6 +838,29 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   >();
   const warmupSignalsByThread = new Map<string, Deferred.Deferred<void>>();
   const liveActivityByThread = new Map<string, string>();
+  /** Threads parked in `swarm_wait`: a post reaches them there, not as a queued message. */
+  const parked = new Map<string, number>();
+  /** Consecutive `swarm_wait` timeouts in the current turn, reset on turn end, posts, or board actions. */
+  const consecutiveWaitTimeouts = new Map<string, number>();
+  /** The highest post each thread was last rung for. */
+  const rungSeq = new Map<string, number>();
+  // Monotonic start timestamp per active swarm so the elapsed timer stays steady across worker handoffs.
+  const activeSinceBySwarm = new Map<string, string>();
+  const swarmLocks = new Map<string, Semaphore.Semaphore>();
+  const spawningNames = new Map<string, Set<string>>();
+  const spawningThreads = new Set<string>();
+  const alertedFailedRuns = new Set<string>();
+  const recordedRuns = new Set<string>();
+  const recordedTurnUsage = new Map<
+    string,
+    {
+      readonly inputTokens: number;
+      readonly outputTokens: number;
+      readonly cachedInputTokens: number;
+      readonly reasoningTokens: number;
+      readonly totalTokens: number;
+    }
+  >();
   activeCoordinatorsByStateDir.set(config.stateDir, activeCoordinators);
   activeSwarmThreadsByStateDir.set(config.stateDir, activeSwarmThreads);
   const cancelMetricsFlush = Effect.fnUntraced(function* (swarmId: string) {
@@ -852,9 +890,23 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     yield* cancelMetricsFlush(swarm.id);
     const nonce = yield* randomUuidV4;
     const tmpFile = `${file}.${nonce}.tmp`;
+    const renameWithRetry = fileSystem.rename(tmpFile, file).pipe(
+      Effect.retry(
+        renameRetryDelayMs > 0
+          ? {
+              times: RENAME_RETRY_ATTEMPTS,
+              schedule: Schedule.spaced(Duration.millis(renameRetryDelayMs)),
+              while: isTransientRenameError,
+            }
+          : {
+              times: RENAME_RETRY_ATTEMPTS,
+              while: isTransientRenameError,
+            },
+      ),
+    );
     yield* encodeJson(swarm).pipe(
       Effect.flatMap((json) => fileSystem.writeFileString(tmpFile, json)),
-      Effect.andThen(fileSystem.rename(tmpFile, file)),
+      Effect.andThen(renameWithRetry),
       Effect.andThen(
         Effect.sync(() => {
           if ((metricsDirtyGen.get(swarm.id) ?? 0) === genBefore) {
@@ -904,14 +956,18 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       activeWakeBatchesBySwarm.clear();
       warmupSignalsByThread.clear();
       liveActivityByThread.clear();
+      activeSinceBySwarm.clear();
+      parked.clear();
+      consecutiveWaitTimeouts.clear();
+      rungSeq.clear();
+      swarmLocks.clear();
+      spawningNames.clear();
+      spawningThreads.clear();
+      alertedFailedRuns.clear();
+      recordedRuns.clear();
+      recordedTurnUsage.clear();
     }),
   );
-  /** Threads parked in `swarm_wait`: a post reaches them there, not as a queued message. */
-  const parked = new Map<string, number>();
-  /** Consecutive `swarm_wait` timeouts in the current turn, reset on turn end, posts, or board actions. */
-  const consecutiveWaitTimeouts = new Map<string, number>();
-  /** The highest post each thread was last rung for. */
-  const rungSeq = new Map<string, number>();
   const postsChanged = yield* PubSub.unbounded<string>();
   const boardChanged = yield* PubSub.unbounded<string>();
   const activityChanged = yield* PubSub.unbounded<string>();
@@ -924,21 +980,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   };
   const createLock = yield* Semaphore.make(1);
   const worktreeLock = yield* Semaphore.make(WORKTREE_CONCURRENCY);
-  const swarmLocks = new Map<string, Semaphore.Semaphore>();
-  const spawningNames = new Map<string, Set<string>>();
-  const spawningThreads = new Set<string>();
-  const alertedFailedRuns = new Set<string>();
-  const recordedRuns = new Set<string>();
-  const recordedTurnUsage = new Map<
-    string,
-    {
-      readonly inputTokens: number;
-      readonly outputTokens: number;
-      readonly cachedInputTokens: number;
-      readonly reasoningTokens: number;
-      readonly totalTokens: number;
-    }
-  >();
 
   const lockForSwarm = (swarmId: string) =>
     Effect.suspend(() => {
@@ -959,12 +1000,19 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
 
   yield* fileSystem.makeDirectory(dir, { recursive: true }).pipe(Effect.ignore);
   const files = yield* fileSystem.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
-  for (const file of files) {
-    if (!file.endsWith(".json")) continue;
-    // A file cut short by a crash loses that one swarm, never the others.
-    const loaded = yield* fileSystem
-      .readFileString(path.join(dir, file))
-      .pipe(Effect.flatMap(decodeJson), Effect.option);
+  const jsonFiles = files.filter((file) => file.endsWith(".json"));
+  const loadedSwarms = yield* Effect.forEach(
+    jsonFiles,
+    (file) =>
+      // A file cut short by a crash loses that one swarm, never the others.
+      fileSystem.readFileString(path.join(dir, file)).pipe(
+        Effect.flatMap(decodeJson),
+        Effect.option,
+        Effect.map((loaded) => ({ file, loaded })),
+      ),
+    { concurrency: STARTUP_LOAD_CONCURRENCY },
+  );
+  for (const { file, loaded } of loadedSwarms) {
     if (loaded._tag === "None") continue;
     if (!Board.isStoredSwarm(loaded.value)) {
       yield* Effect.logWarning("agy swarm ignoring invalid stored file", { file });
@@ -1178,6 +1226,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
 
   const buildSnapshot = Effect.fn("AgySwarm.buildSnapshot")(function* (swarm: Board.StoredSwarm) {
     const states = yield* memberStates(swarm);
+    const lastPostSeqByMember = Board.lastPostSeqByMember(swarm);
     const includedPosts = swarm.posts.slice(-SNAPSHOT_POST_LIMIT).map((post) => ({
       seq: post.seq,
       from: post.from,
@@ -1216,7 +1265,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         createdAt: member.createdAt,
         killedAt: member.killedAt,
         lastReadSeq: member.lastReadSeq,
-        lastPostSeq: Board.lastPostSeq(swarm, member.name),
+        lastPostSeq: lastPostSeqByMember.get(member.name) ?? null,
         state,
         activity,
         metrics: member.metrics ? { ...member.metrics } : Board.emptyMetrics(),
@@ -3348,8 +3397,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           Math.max(input.limit ?? LOAD_POSTS_DEFAULT_LIMIT, 1),
           LOAD_POSTS_MAX_LIMIT,
         );
-        const older = swarm.posts.filter((post) => post.seq < input.beforeSeq);
-        const slice = older.slice(-limit);
+        const { posts: slice, hasMore } = Board.postsBeforeSeq(swarm.posts, input.beforeSeq, limit);
         return {
           posts: slice.map((post) => ({
             seq: post.seq,
@@ -3360,7 +3408,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             kind: post.kind,
             createdAt: post.createdAt,
           })),
-          hasMore: older.length > slice.length,
+          hasMore,
         };
       }),
     );
@@ -3392,7 +3440,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       Effect.gen(function* () {
         const sub = yield* PubSub.subscribe(activityChanged);
         const signal = yield* Queue.sliding<string>(1);
-        const out = yield* Queue.unbounded<string>();
+        const out = yield* Queue.sliding<string>(1);
         yield* Effect.forkScoped(
           Effect.forever(
             PubSub.take(sub).pipe(
@@ -3429,9 +3477,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       ),
     ).pipe(Stream.changesWith((left, right) => fingerprint(left) === fingerprint(right)));
   };
-
-  // Monotonic start timestamp per active swarm so the elapsed timer stays steady across worker handoffs.
-  const activeSinceBySwarm = new Map<string, string>();
 
   const activeSnapshot: AgySwarmShape["activeSnapshot"] = Effect.gen(function* () {
     const active: Array<AgyActiveSwarm> = [];
@@ -3530,12 +3575,13 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       if (nowMs - lastAt > MONITOR_MAX_AGE_MS) continue;
       const headBefore = Board.head(swarm);
       const states = yield* memberStates(swarm);
+      const lastPostSeqByMember = Board.lastPostSeqByMember(swarm);
       const alert = Board.detectStall(
         swarm,
         states.map(({ member, state }) => ({
           name: member.name,
           state,
-          lastPostSeq: Board.lastPostSeq(swarm, member.name),
+          lastPostSeq: lastPostSeqByMember.get(member.name) ?? null,
         })),
         { nowMs, quietMs: STALL_QUIET_MS, repeatMs: STALL_REPEAT_MS },
       );
@@ -3617,6 +3663,13 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           return PubSub.publish(activityChanged, found.swarm.id).pipe(Effect.asVoid);
         }
         if (event.type === "thread.archived" || event.type === "thread.deleted") {
+          consecutiveWaitTimeouts.delete(event.threadId);
+          if (event.type === "thread.deleted") {
+            rungSeq.delete(event.threadId);
+            return releaseWarmupSignal(event.threadId).pipe(
+              Effect.andThen(clearLiveActivity(event.threadId)),
+            );
+          }
           return clearLiveActivity(event.threadId);
         }
         if (event.type === "provider-thread.updated") {

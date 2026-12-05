@@ -466,6 +466,7 @@ export function wrapAntigravityOrchestratorRuntime(
       const pair = activePair;
       if (!pair) return runtime.prompt(payload, promptOptions);
 
+      let modeForcedToPlan = false;
       return Effect.gen(function* () {
         cancelled = false;
         let totalUsage: EffectAcpSchema.PromptResponse["usage"] = undefined;
@@ -481,6 +482,7 @@ export function wrapAntigravityOrchestratorRuntime(
               model: pair.plannerModel,
               effort: pair.plannerEffort,
             });
+            modeForcedToPlan = true;
             yield* applySessionModeIfSupported(runtime, "plan");
             const filter = new HandoffStreamFilter();
             phase = nextPhase;
@@ -522,6 +524,7 @@ export function wrapAntigravityOrchestratorRuntime(
             effort: pair.executorEffort,
           });
           yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+          modeForcedToPlan = false;
           hadEditsOrErrors = false;
           phase = "executor";
           const response = yield* runtime
@@ -554,6 +557,7 @@ export function wrapAntigravityOrchestratorRuntime(
           phase1.handoff?.action !== "execute"
         ) {
           yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+          modeForcedToPlan = false;
           return totalUsage ? { ...phase1.response, usage: totalUsage } : phase1.response;
         }
 
@@ -588,12 +592,17 @@ export function wrapAntigravityOrchestratorRuntime(
         }
 
         yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+        modeForcedToPlan = false;
         return totalUsage ? { ...lastResponse, usage: totalUsage } : lastResponse;
       }).pipe(
         Effect.ensuring(
-          Effect.sync(() => {
+          Effect.gen(function* () {
             phase = "idle";
             activeFilter = null;
+            if (modeForcedToPlan && !planOnly) {
+              modeForcedToPlan = false;
+              yield* applySessionModeIfSupported(runtime, desiredSessionMode).pipe(Effect.ignore);
+            }
           }),
         ),
       );

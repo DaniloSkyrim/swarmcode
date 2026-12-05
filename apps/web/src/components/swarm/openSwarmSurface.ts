@@ -16,6 +16,7 @@ const STORAGE_UNAVAILABLE = Symbol("storage-unavailable");
 
 let autoOpenedCache: Set<string> | null = null;
 let lastAutoOpenedRaw: string | null | typeof STORAGE_UNAVAILABLE = null;
+let cancelPendingJump: (() => void) | null = null;
 
 function readAutoOpenedSet(): Set<string> {
   let raw: string | null | typeof STORAGE_UNAVAILABLE;
@@ -103,6 +104,8 @@ export function jumpToNextNeedsInputMember(
   threadRef: ScopedThreadRef,
   navigate: (target: ScopedThreadRef) => void,
 ): boolean {
+  cancelPendingJump?.();
+  cancelPendingJump = null;
   const atom = agySwarmEnvironment.swarm({
     environmentId: threadRef.environmentId,
     input: { threadId: threadRef.threadId },
@@ -115,15 +118,21 @@ export function jumpToNextNeedsInputMember(
   // When the swarm panel has been closed past idleTtlMs, wait briefly for the first snapshot.
   let settled = false;
   let unsubscribe = () => {};
-  const finish = (
-    swarm: { readonly members: Parameters<typeof nextNeedsInputMember>[0] } | null,
-  ) => {
+  const cancel = () => {
     if (settled) return;
     settled = true;
     window.clearTimeout(timer);
     unsubscribe();
+    if (cancelPendingJump === cancel) cancelPendingJump = null;
+  };
+  const finish = (
+    swarm: { readonly members: Parameters<typeof nextNeedsInputMember>[0] } | null,
+  ) => {
+    if (settled) return;
+    cancel();
     openNeedsInputOrBoard(threadRef, navigate, swarm);
   };
+  cancelPendingJump = cancel;
   const timer = window.setTimeout(() => finish(null), JUMP_WAIT_MS);
   unsubscribe = appAtomRegistry.subscribe(
     atom,
@@ -133,5 +142,6 @@ export function jumpToNextNeedsInputMember(
     },
     { immediate: true },
   );
+  if (settled) unsubscribe();
   return false;
 }

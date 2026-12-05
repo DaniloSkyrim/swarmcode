@@ -3837,3 +3837,102 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("retries transient PermissionDenied/Busy rename failures when persisting to disk", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const realFs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* realFs.makeTempDirectoryScoped({
+        prefix: "agy-swarm-rename-retry-",
+      });
+      let remainingFailures = 2;
+      let renameAttempts = 0;
+      const transientFs = {
+        ...realFs,
+        rename: (from: string, to: string) =>
+          Effect.suspend(() => {
+            if (to.endsWith(".json")) {
+              renameAttempts += 1;
+              if (remainingFailures > 0) {
+                const tag = remainingFailures === 2 ? "PermissionDenied" : "Busy";
+                remainingFailures -= 1;
+                return Effect.fail({ reason: { _tag: tag } } as never);
+              }
+            }
+            return realFs.rename(from, to);
+          }),
+      } as unknown as FileSystem.FileSystem;
+
+      const coordinatorId = ThreadId.make("thread:coordinator-retry");
+      const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+        [coordinatorId, makeShell(coordinatorId, "completed")],
+      ]);
+      const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+      const eventsSubscribed = yield* Deferred.make<void>();
+      const threads = {
+        getThreadShell: (threadId: ThreadId) =>
+          Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+        sendToThread: () => Effect.void,
+        dispatch: () => Effect.void,
+        streamDomainEvents: Stream.unwrap(
+          Effect.gen(function* () {
+            const sub = yield* PubSub.subscribe(events);
+            yield* Deferred.succeed(eventsSubscribed, undefined);
+            return Stream.fromSubscription(sub);
+          }),
+        ),
+      } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+      const launches = {
+        launch: (input: { readonly threadId: ThreadId }) =>
+          Effect.sync(() => {
+            shells.set(input.threadId, makeShell(input.threadId, "completed"));
+            return { projection: { thread: shells.get(input.threadId) } };
+          }),
+      } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+      const layer = AgySwarm.makeLayer({
+        wakeCoalesceMs: 0,
+        batchWarmupStaggerMs: 0,
+        renameRetryDelayMs: 0,
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ServerConfig.ServerConfig, {
+              stateDir,
+            } as ServerConfig.ServerConfig["Service"]),
+            Layer.succeed(FileSystem.FileSystem, transientFs),
+            Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+            Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+            Layer.succeed(ProviderRegistry.ProviderRegistry, {
+              getProviders: Effect.succeed([]),
+            } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+            Layer.succeed(
+              GitWorkflowService.GitWorkflowService,
+              {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+            ),
+            Layer.succeed(
+              ProjectService.ProjectService,
+              {} as unknown as ProjectService.ProjectService["Service"],
+            ),
+          ),
+        ),
+      );
+
+      const built = yield* Layer.build(layer);
+      const swarm = Context.get(built, AgySwarm.AgySwarm);
+      yield* Deferred.await(eventsSubscribed);
+
+      yield* swarm.add(coordinatorId, { name: "w1", brief: "persist through transient lock" });
+      const snap = yield* swarm.snapshot(coordinatorId);
+      assert.isNotNull(snap);
+      assert.isAtLeast(renameAttempts, 3);
+      const raw = yield* realFs.readFileString(
+        path.join(stateDir, "agy", "swarms", `${snap!.id}.json`),
+      );
+      assert.include(raw, "persist through transient lock");
+      const files = yield* realFs.readDirectory(path.join(stateDir, "agy", "swarms"));
+      assert.isFalse(files.some((file) => file.includes(".tmp")));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);

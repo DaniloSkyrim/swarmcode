@@ -18,6 +18,7 @@ interface MockStepResult {
   readonly toolUpdates?: ReadonlyArray<EffectAcpSchema.SessionNotification["update"]>;
   readonly stopReason?: EffectAcpSchema.PromptResponse["stopReason"];
   readonly usage?: EffectAcpSchema.PromptResponse["usage"];
+  readonly failError?: unknown;
 }
 
 function makeMockAcpRuntime(steps: ReadonlyArray<MockStepResult>) {
@@ -119,6 +120,9 @@ function makeMockAcpRuntime(steps: ReadonlyArray<MockStepResult>) {
           },
         });
         const step = steps[stepIndex++] ?? {};
+        if (step.failError !== undefined) {
+          return yield* Effect.fail(step.failError as never);
+        }
         for (const toolUpdate of step.toolUpdates ?? []) {
           if (updateHandler) {
             yield* updateHandler({ sessionId: "session-1", update: toolUpdate });
@@ -406,6 +410,28 @@ describe("AntigravityOrchestratorRuntime", () => {
 
       const promptCalls = mock.calls.filter((call) => call.type === "prompt");
       expect(promptCalls).toHaveLength(1);
+    }),
+  );
+
+  it.effect("restores desiredSessionMode when Phase 1 planner fails", () =>
+    Effect.gen(function* () {
+      const mock = makeMockAcpRuntime([{ failError: new Error("upstream planner error") }]);
+      const { runtime, controller } = wrapAntigravityOrchestratorRuntime(mock.runtime);
+      controller.setPair({
+        plannerModel: "gemini-4-neon",
+        plannerEffort: "high",
+        executorModel: "gemini-4-hydrogen",
+        executorEffort: "low",
+      });
+
+      yield* runtime.handleSessionUpdate(() => Effect.void);
+      const result = yield* Effect.exit(
+        runtime.prompt({ prompt: [{ type: "text", text: "Trigger failure" }] }),
+      );
+      expect(result._tag).toBe("Failure");
+
+      const modeState = yield* mock.runtime.getModeState;
+      expect(modeState?.currentModeId).toBe("default");
     }),
   );
 

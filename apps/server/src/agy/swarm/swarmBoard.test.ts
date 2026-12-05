@@ -706,3 +706,46 @@ it("unreadWakePosts respects rungSeq and persisted lastDeliveredWakeSeq when las
     [wake2.seq],
   );
 });
+
+it("lastPostSeqByMember matches lastPostSeq and skips briefs", () => {
+  const swarm = swarmWith(["api", "ui", "silent"]);
+  Board.appendPost(swarm, { from: "silent", text: "brief only", kind: "brief", now: at(1) });
+  const p1 = post(swarm, "coordinator", "@api start", 2);
+  const p2 = post(swarm, "api", "@ui handoff", 3);
+  const p3 = post(swarm, "api", "@coordinator done", 4);
+  const byMember = Board.lastPostSeqByMember(swarm);
+
+  assert.strictEqual(byMember.get("coordinator"), p1.seq);
+  assert.strictEqual(byMember.get("api"), p3.seq);
+  assert.isAbove(p3.seq, p2.seq);
+  assert.isUndefined(byMember.get("ui"));
+  assert.isUndefined(byMember.get("silent"));
+  for (const member of swarm.members) {
+    assert.strictEqual(byMember.get(member.name) ?? null, Board.lastPostSeq(swarm, member.name));
+  }
+});
+
+it("postsBeforeSeq slices by binary search with accurate hasMore", () => {
+  const swarm = swarmWith(["api"]);
+  for (let i = 1; i <= 5; i += 1) {
+    post(swarm, "api", `msg ${i}`, i);
+  }
+
+  const page1 = Board.postsBeforeSeq(swarm.posts, 6, 2);
+  assert.deepStrictEqual(
+    page1.posts.map((item) => item.seq),
+    [4, 5],
+  );
+  assert.isTrue(page1.hasMore);
+
+  const page2 = Board.postsBeforeSeq(swarm.posts, 4, 3);
+  assert.deepStrictEqual(
+    page2.posts.map((item) => item.seq),
+    [1, 2, 3],
+  );
+  assert.isFalse(page2.hasMore);
+
+  const empty = Board.postsBeforeSeq(swarm.posts, 1, 10);
+  assert.deepStrictEqual(empty.posts, []);
+  assert.isFalse(empty.hasMore);
+});
