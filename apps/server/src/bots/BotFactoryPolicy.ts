@@ -23,7 +23,11 @@ export interface BotFactoryCaller {
 
 type Grants = Pick<
   BotUpdateInput,
-  "assignedProjectIds" | "connectedAppIds" | "browserProfileId" | "defaultRuntimeMode"
+  | "assignedProjectIds"
+  | "connectedAppIds"
+  | "connectedAppScopes"
+  | "browserProfileId"
+  | "defaultRuntimeMode"
 >;
 
 const selfEditFields = new Set<keyof BotUpdateInput>([
@@ -71,6 +75,20 @@ export const validateFactoryGrants = Effect.fn("BotFactory.validateGrants")(func
     return yield* new BotOperationError({
       message: `Connected app ${missingApp} is outside the caller's bot grants. Grant it in the Bots UI.`,
     });
+  }
+  if (grants.connectedAppScopes !== undefined) {
+    for (const [appId, scope] of Object.entries(grants.connectedAppScopes)) {
+      if (!grantedApps.includes(appId)) {
+        return yield* new BotOperationError({
+          message: `Connected app ${appId} is outside the caller's bot grants. Grant it in the Bots UI.`,
+        });
+      }
+      if (scope === "write" && creator?.connectedAppScopes?.[appId] !== "write") {
+        return yield* new BotOperationError({
+          message: `Write scope for connected app ${appId} is outside the caller's bot grants. Grant it in the Bots UI.`,
+        });
+      }
+    }
   }
   if (grants.browserProfileId != null && grants.browserProfileId !== creator?.browserProfileId) {
     return yield* new BotOperationError({

@@ -61,6 +61,7 @@ export class BotCreationLimitError extends Schema.TaggedError<
 interface BotRow {
   readonly id: string;
   readonly handle: string;
+  readonly main_thread_id?: string | null;
   readonly payload_json: string;
   readonly archived_at: string | null;
   readonly created_at: string;
@@ -91,6 +92,10 @@ export class BotStore extends Context.Service<
     ) => Effect.Effect<FactoryCreationCounts, BotStoreError>;
     readonly getBot: (id: BotId) => Effect.Effect<BotRecord | null, BotStoreError>;
     readonly getBotByHandle: (handle: string) => Effect.Effect<BotRecord | null, BotStoreError>;
+    readonly getBotByMainThreadId: (
+      threadId: ThreadId,
+      input?: { readonly includeArchived?: boolean | undefined },
+    ) => Effect.Effect<BotRecord | null, BotStoreError>;
     readonly listBots: (input?: {
       readonly includeArchived?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<BotRecord>, BotStoreError>;
@@ -195,6 +200,74 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
     };
   });
 
+  interface BotCache {
+    readonly allBots: ReadonlyArray<BotRecord>;
+    readonly activeBots: ReadonlyArray<BotRecord>;
+    readonly byId: ReadonlyMap<BotId, BotRecord>;
+    readonly byMainThreadIdAll: ReadonlyMap<ThreadId, BotRecord>;
+    readonly byMainThreadIdActive: ReadonlyMap<ThreadId, BotRecord>;
+    readonly byHandleActive: ReadonlyMap<string, BotRecord>;
+  }
+
+  let cache: BotCache | null = null;
+  let cacheGeneration = 0;
+
+  const invalidateCache = () => {
+    cacheGeneration += 1;
+    cache = null;
+  };
+
+  const loadCache = Effect.fnUntraced(function* () {
+    if (cache !== null) return cache;
+    const generation = cacheGeneration;
+    const rows = yield* sql<BotRow>`
+      SELECT * FROM bots
+      ORDER BY handle ASC, id ASC
+    `.pipe(Effect.mapError(storeError("bots.list")));
+    const allBots: Array<BotRecord> = [];
+    const activeBots: Array<BotRecord> = [];
+    const byId = new Map<BotId, BotRecord>();
+    const byMainThreadIdAll = new Map<ThreadId, BotRecord>();
+    const byMainThreadIdActive = new Map<ThreadId, BotRecord>();
+    const byHandleActive = new Map<string, BotRecord>();
+    for (const row of rows) {
+      const decoded = yield* decodeBotRow(row).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Skipping corrupt bot row in bots.sqlite", {
+            botId: row.id,
+            handle: row.handle,
+            error,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      if (decoded === null) continue;
+      allBots.push(decoded);
+      byId.set(decoded.id, decoded);
+      if (decoded.archivedAt === null) {
+        activeBots.push(decoded);
+        byHandleActive.set(decoded.handle, decoded);
+        if (decoded.mainThreadId !== null) {
+          byMainThreadIdActive.set(decoded.mainThreadId, decoded);
+          byMainThreadIdAll.set(decoded.mainThreadId, decoded);
+        }
+      } else if (decoded.mainThreadId !== null && !byMainThreadIdAll.has(decoded.mainThreadId)) {
+        byMainThreadIdAll.set(decoded.mainThreadId, decoded);
+      }
+    }
+    const built: BotCache = {
+      allBots,
+      activeBots,
+      byId,
+      byMainThreadIdAll,
+      byMainThreadIdActive,
+      byHandleActive,
+    };
+    if (cacheGeneration === generation) {
+      cache = built;
+    }
+    return built;
+  });
+
   return BotStore.of({
     countFactoryCreations: Effect.fn("BotStore.countFactoryCreations")(creationCounts),
 
@@ -218,9 +291,9 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
               return yield* new BotCreationLimitError({ limit: "burst" });
             }
             yield* sql`
-          INSERT INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
+          INSERT INTO bots (id, handle, main_thread_id, payload_json, archived_at, created_at, updated_at)
           VALUES (
-            ${bot.id}, ${bot.handle}, ${payloadJson}, ${bot.archivedAt}, ${bot.createdAt}, ${bot.updatedAt}
+            ${bot.id}, ${bot.handle}, ${bot.mainThreadId}, ${payloadJson}, ${bot.archivedAt}, ${bot.createdAt}, ${bot.updatedAt}
           )
         `.pipe(Effect.mapError(storeError("bots.insert")));
             if (threadId !== null) {
@@ -234,32 +307,32 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
         )
         .pipe(
           Effect.catchTags({ SqlError: (error) => Effect.fail(storeError("bots.create")(error)) }),
+          Effect.tap(() => Effect.sync(invalidateCache)),
         );
     }),
 
     getBot: Effect.fn("BotStore.getBot")(function* (id) {
-      const rows = yield* sql<BotRow>`SELECT * FROM bots WHERE id = ${id}`.pipe(
-        Effect.mapError(storeError("bots.get")),
-      );
-      const row = rows[0];
-      return row === undefined ? null : yield* decodeBotRow(row);
+      const current = yield* loadCache();
+      return current.byId.get(id) ?? null;
     }),
 
     getBotByHandle: Effect.fn("BotStore.getBotByHandle")(function* (handle) {
-      const rows = yield* sql<BotRow>`
-        SELECT * FROM bots WHERE handle = ${handle} AND archived_at IS NULL LIMIT 1
-      `.pipe(Effect.mapError(storeError("bots.getByHandle")));
-      const row = rows[0];
-      return row === undefined ? null : yield* decodeBotRow(row);
+      const current = yield* loadCache();
+      return current.byHandleActive.get(handle) ?? null;
+    }),
+
+    getBotByMainThreadId: Effect.fn("BotStore.getBotByMainThreadId")(function* (threadId, input) {
+      const current = yield* loadCache();
+      return (
+        (input?.includeArchived === true
+          ? current.byMainThreadIdAll.get(threadId)
+          : current.byMainThreadIdActive.get(threadId)) ?? null
+      );
     }),
 
     listBots: Effect.fn("BotStore.listBots")(function* (input) {
-      const rows = yield* sql<BotRow>`
-        SELECT * FROM bots
-        WHERE ${sql.and(input?.includeArchived === true ? [] : [sql`archived_at IS NULL`])}
-        ORDER BY handle ASC, id ASC
-      `.pipe(Effect.mapError(storeError("bots.list")));
-      return yield* Effect.forEach(rows, decodeBotRow);
+      const current = yield* loadCache();
+      return input?.includeArchived === true ? current.allBots : current.activeBots;
     }),
 
     updateBot: Effect.fn("BotStore.updateBot")(function* (
@@ -269,25 +342,30 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
       const payloadJson = yield* encodeBot(bot).pipe(Effect.mapError(storeError("bots.encode")));
       const update = sql`
         UPDATE bots SET
-          handle = ${bot.handle}, payload_json = ${payloadJson}, archived_at = ${bot.archivedAt},
+          handle = ${bot.handle}, main_thread_id = ${bot.mainThreadId},
+          payload_json = ${payloadJson}, archived_at = ${bot.archivedAt},
           created_at = ${bot.createdAt}, updated_at = ${bot.updatedAt}
         WHERE id = ${bot.id}
         RETURNING id
       `.pipe(Effect.mapError(storeError("bots.update")));
-      if (syncIdentity === undefined) {
-        return (yield* update).length > 0;
-      }
-      return yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            if ((yield* update).length === 0) return false;
-            yield* syncIdentity;
-            return true;
-          }),
-        )
-        .pipe(
-          Effect.catchTags({ SqlError: (error) => Effect.fail(storeError("bots.update")(error)) }),
-        );
+      const updated =
+        syncIdentity === undefined
+          ? (yield* update).length > 0
+          : yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  if ((yield* update).length === 0) return false;
+                  yield* syncIdentity;
+                  return true;
+                }),
+              )
+              .pipe(
+                Effect.catchTags({
+                  SqlError: (error) => Effect.fail(storeError("bots.update")(error)),
+                }),
+              );
+      if (updated) invalidateCache();
+      return updated;
     }),
 
     claimHatchCheckupOffer: Effect.fn("BotStore.claimHatchCheckupOffer")(function* (id) {
@@ -356,10 +434,19 @@ const make = Effect.fn("BotStore.make")(function* (botsRoot?: string) {
     ),
 
     deleteBot: Effect.fn("BotStore.deleteBot")(function* (id) {
-      const rows = yield* sql`DELETE FROM bots WHERE id = ${id} RETURNING id`.pipe(
-        Effect.mapError(storeError("bots.delete")),
-      );
-      return rows.length > 0;
+      // Keep bot_factory_creations intact so deleting bots cannot bypass burst/daily factory limits.
+      const deleted = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql`DELETE FROM bots WHERE id = ${id} RETURNING id`;
+            yield* sql`DELETE FROM bot_archive_paused_routines WHERE bot_id = ${id}`;
+            yield* sql`DELETE FROM bot_router_cursor WHERE key = ${`hatch:checkup:${id}`}`;
+            return rows.length > 0;
+          }),
+        )
+        .pipe(Effect.mapError(storeError("bots.delete")));
+      if (deleted) invalidateCache();
+      return deleted;
     }),
 
     listLegacyScheduleBotLinks: Effect.fn("BotStore.listLegacyScheduleBotLinks")(function* () {

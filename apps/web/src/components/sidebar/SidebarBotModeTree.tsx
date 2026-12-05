@@ -48,7 +48,13 @@ export function useOpenBotWorkspace() {
 
 export function useSelectedSidebarBotId(): BotId | null {
   const pathname = useLocation({ select: (location) => location.pathname });
-  return (/^\/bots\/([^/]+)\/?$/.exec(pathname)?.[1] as BotId | undefined) ?? null;
+  const raw = /^\/bots\/([^/]+)\/?$/.exec(pathname)?.[1];
+  if (raw === undefined) return null;
+  try {
+    return decodeURIComponent(raw) as BotId;
+  } catch {
+    return raw as BotId;
+  }
 }
 
 function botTreeThreadActivityMs(
@@ -61,8 +67,9 @@ function botTreeThreadActivityMs(
 export function groupSidebarBotThreads<B extends SidebarBotTreeBot, T extends SidebarBotTreeThread>(
   bots: readonly B[],
   threads: readonly T[],
+  precomputedOwners?: ReadonlyMap<string, Pick<BotOwner, "environmentId" | "id">>,
 ): ReadonlyArray<{ readonly bot: B; readonly threads: readonly T[] }> {
-  const owners = botThreadOwners(bots, threads);
+  const owners = precomputedOwners ?? botThreadOwners(bots, threads);
   const threadsByBot = new Map<string, T[]>();
   for (const thread of threads) {
     if (thread.archivedAt !== null) continue;
@@ -96,10 +103,11 @@ function sidebarBotTreeThreads(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly activeThreads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly precomputedOwners?: ReadonlyMap<string, BotOwner>;
 }): EnvironmentThreadShell[] {
-  const { bots, threads, activeThreads, scopedProjectKeys } = input;
+  const { bots, threads, activeThreads, scopedProjectKeys, precomputedOwners } = input;
   const now = new Date().toISOString();
-  const owners = botThreadOwners(bots, threads);
+  const owners = precomputedOwners ?? botThreadOwners(bots, threads);
   const listed = new Set(activeThreads.map(threadOwnerKey));
   const work = threads.filter((thread) => {
     const key = threadOwnerKey(thread);
@@ -123,8 +131,9 @@ function sidebarBotTreeThreads(input: {
 export function sidebarBotModeOtherThreads<T extends SidebarBotTreeThread>(
   bots: readonly BotOwner[],
   threads: readonly T[],
+  precomputedOwners?: ReadonlyMap<string, BotOwner>,
 ): T[] {
-  const owners = botThreadOwners(bots, threads);
+  const owners = precomputedOwners ?? botThreadOwners(bots, threads);
   return threads
     .filter((thread) => thread.archivedAt === null && !owners.has(threadOwnerKey(thread)))
     .toSorted((left, right) => botTreeThreadActivityMs(right) - botTreeThreadActivityMs(left));
@@ -223,17 +232,23 @@ export function useSidebarBotTree(input: {
     threads: sidebarBots.threads,
     activeThreads,
     scopedProjectKeys,
+    precomputedOwners: sidebarBots.owners,
   });
-  const botGroups = groupSidebarBotThreads(sidebarBots.bots, treeThreads).map(({ bot, threads }) =>
-    group(bot.id, bot, threads),
+  const botGroups = groupSidebarBotThreads(sidebarBots.bots, treeThreads, sidebarBots.owners).map(
+    ({ bot, threads }) => group(bot.id, bot, threads),
   );
-  const otherThreads = sidebarBotModeOtherThreads(sidebarBots.bots, activeThreads);
+  const otherThreads = sidebarBotModeOtherThreads(
+    sidebarBots.bots,
+    activeThreads,
+    sidebarBots.owners,
+  );
   const groups =
     otherThreads.length === 0
       ? botGroups
       : [...botGroups, group(OTHER_GROUP_ID, null, otherThreads)];
   const groupIds = groups.map((entry) => entry.id);
   const treeRowKeys = groups.flatMap((entry) => entry.threads.map(threadOwnerKey));
+  const treeRowKeySet = new Set(treeRowKeys);
   return {
     groups,
     hasBots: botGroups.length > 0,
@@ -251,7 +266,7 @@ export function useSidebarBotTree(input: {
       return [...treeRowKeys, ...orderedThreadKeys.filter((key) => !activeKeys.has(key))];
     },
     /** The tree draws these rows itself; the list's sortable items leave them out. */
-    drawsRow: (key: string) => treeRowKeys.includes(key),
+    drawsRow: (key: string) => treeRowKeySet.has(key),
     toggleGroup: (id: string) =>
       setCollapsedGroupIds((current) =>
         current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
@@ -346,7 +361,7 @@ function SidebarBotGroupHeader({
           className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 pr-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="relative inline-flex shrink-0">
-            <BotAvatarBadge avatar={bot.avatar} size="sm" />
+            <BotAvatarBadge avatar={bot.avatar} bot={bot} activity={bot.activity} size="sm" />
             <BotStatusDot
               status={bot.activity}
               decorative

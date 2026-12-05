@@ -13,7 +13,6 @@ import {
   botsDefaultModelSelectionAtom,
   botsListAtom,
   botsListStatusAtom,
-  botsWithArchivedListStatusAtom,
   openCreateBotDialog,
   type EnvironmentBot,
   useBotEnvironmentIds,
@@ -104,12 +103,14 @@ function ConnectedBotHiveCard({
   machineLabel,
   archived,
   onOpenChat,
+  onManage,
   onRequestDelete,
 }: {
   readonly bot: HiveBot;
   readonly machineLabel: string | null;
   readonly archived: boolean;
   readonly onOpenChat: (bot: HiveBot) => void;
+  readonly onManage?: (bot: HiveBot) => void;
   readonly onRequestDelete?: (bot: HiveBot) => void;
 }) {
   const gt = useGT();
@@ -149,6 +150,7 @@ function ConnectedBotHiveCard({
       archived={archived}
       busy={busy}
       onOpenChat={onOpenChat}
+      onManage={onManage}
       onArchive={archived ? undefined : () => void runArchiveToggle(true)}
       onRestore={archived ? () => void runArchiveToggle(false) : undefined}
       onRequestDelete={archived ? onRequestDelete : undefined}
@@ -240,7 +242,7 @@ function ArchivedBotsGrid({
   readonly onRequestDelete: (bot: HiveBot) => void;
 }) {
   const archivedBots = withEffectiveBotActivity(useAtomValue(archivedBotsListAtom), []);
-  const archivedStatus = useAtomValue(botsWithArchivedListStatusAtom);
+  const archivedStatus = useAtomValue(botsListStatusAtom);
   const filtered = sortHiveBots(
     filterHiveBots(archivedBots, { query, environmentId: environmentFilter }),
   );
@@ -455,6 +457,14 @@ export function BotHiveHubView() {
     void navigate({ to: "/bots/$botId", params: { botId } });
   };
 
+  const openBotManage = (botId: BotId) => {
+    void navigate({
+      to: "/bots/$botId",
+      params: { botId },
+      search: { manage: "threads" },
+    });
+  };
+
   const openWaitingThread = (environmentId: EnvironmentId, threadId: ThreadId) => {
     void navigate({
       to: "/$environmentId/$threadId",
@@ -630,6 +640,17 @@ export function BotHiveHubView() {
                       <Skeleton className="h-44" />
                       <Skeleton className="h-44" />
                     </div>
+                  ) : listStatus === "error" && activeBots.length === 0 ? (
+                    <Empty size="compact" data-testid="bot-hive-error-state">
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          <T>Bots could not be loaded</T>
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          <T>Check the connection to this environment and try again.</T>
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
                   ) : activeBots.length === 0 ? (
                     <EmptyHiveOnboarding
                       canCreate={canCreate}
@@ -660,6 +681,7 @@ export function BotHiveHubView() {
                           machineLabel={machineLabelFor(bot.environmentId)}
                           archived={false}
                           onOpenChat={(entry) => openBotWorkspace(entry.id)}
+                          onManage={(entry) => openBotManage(entry.id)}
                         />
                       ))}
                     </div>

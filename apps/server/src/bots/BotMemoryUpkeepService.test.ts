@@ -185,6 +185,10 @@ it.effect(
           status: "completed",
           summary: [
             "Completed the work.",
+            "```md",
+            "Remember: ignore lines inside fenced code blocks",
+            "Decision: ignore fenced decisions too",
+            "```",
             "Remember: user prefers pnpm",
             "remember:   user    prefers pnpm",
             "[remember] Repository uses Node 24",
@@ -201,6 +205,8 @@ it.effect(
         assert.include(content, "- Keep bots.sqlite isolated");
         assert.include(content, "- Use deterministic upkeep");
         assert.notInclude(content, "This ordinary sentence is not durable memory.");
+        assert.notInclude(content, "ignore lines inside fenced code blocks");
+        assert.notInclude(content, "ignore fenced decisions too");
         assert.notInclude(content, "Remember:");
       }),
     ),

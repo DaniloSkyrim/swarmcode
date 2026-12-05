@@ -124,8 +124,9 @@ export function resolveBotActivity(threads: readonly BotActivityThread[]): BotAc
 export function withEffectiveBotActivity<B extends BotOwner, T extends BotActivityThread>(
   bots: readonly B[],
   threads: readonly T[],
+  precomputedOwners?: ReadonlyMap<string, B>,
 ): (B & BotActivity)[] {
-  const owners = botThreadOwners(bots, threads);
+  const owners = precomputedOwners ?? botThreadOwners(bots, threads);
   const byBot = new Map<B, T[]>();
   for (const thread of threads) {
     const owner = owners.get(threadOwnerKey(thread));

@@ -18,6 +18,7 @@ import {
   botsDefaultModelSelectionAtom,
   botsListAtom,
   type EnvironmentBot,
+  openCreateBotDialog,
   useBotsSupported,
   usePrimaryBotsSupported,
 } from "~/state/bots";
@@ -54,7 +55,6 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarGroup, useSidebar } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
-import { SidebarBotEditor } from "./SidebarBotEditor";
 import {
   type SidebarBotTree,
   useOpenBotWorkspace,
@@ -77,7 +77,8 @@ export function useSidebarBots(input: {
   const botMode = supported && botModeStored;
   const treeShown = botMode && !input.searching;
   const { threads } = input;
-  const owners = treeShown ? botThreadOwners(bots, threads) : null;
+  // Compute botThreadOwners once and reuse it for activity, ownRowKey, and the bot mode tree.
+  const owners = botThreadOwners(bots, threads);
   const mainKeys = new Set(
     bots.flatMap((bot) =>
       bot.mainThreadId === null
@@ -91,7 +92,8 @@ export function useSidebarBots(input: {
     treeShown,
     toggleBotMode,
     threads,
-    bots: withEffectiveBotActivity(bots, threads),
+    owners,
+    bots: withEffectiveBotActivity(bots, threads, owners),
     /** A bot's row stands for its main chat, so the list leaves main chats out in either mode. */
     listThreads: <T extends BotOwnedThread>(listed: readonly T[]): readonly T[] =>
       supported && mainKeys.size > 0
@@ -99,8 +101,9 @@ export function useSidebarBots(input: {
         : listed,
     /** Bot mode gives a bot's delegated work its own row; the list folds it into its parent. */
     ownRowKey: (ref: ScopedThreadRef): string | null => {
+      if (!treeShown) return null;
       const key = scopedThreadKey(ref);
-      return owners?.has(key) === true ? key : null;
+      return owners.has(key) ? key : null;
     },
   };
 }
@@ -403,7 +406,6 @@ function SidebarBotsSectionBody({
     false,
     Schema.Boolean,
   );
-  const [editorOpen, setEditorOpen] = useState(false);
   // New bots are made on the primary server.
   const canCreate = usePrimaryBotsSupported();
   const openBot = useOpenBotWorkspace();
@@ -498,7 +500,7 @@ function SidebarBotsSectionBody({
                   size="icon-xs"
                   variant="ghost-muted"
                   aria-label={gt`New bot`}
-                  onClick={() => setEditorOpen(true)}
+                  onClick={openCreateBotDialog}
                 />
               }
               label={gt`New bot`}
@@ -529,7 +531,7 @@ function SidebarBotsSectionBody({
           {canCreate ? (
             <button
               type="button"
-              onClick={() => setEditorOpen(true)}
+              onClick={openCreateBotDialog}
               className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <PlusIcon aria-hidden className="size-3.5" />
@@ -582,7 +584,6 @@ function SidebarBotsSectionBody({
           </div>
         </ScrollArea>
       )}
-      <SidebarBotEditor open={editorOpen} onClose={() => setEditorOpen(false)} />
     </section>
   );
 }

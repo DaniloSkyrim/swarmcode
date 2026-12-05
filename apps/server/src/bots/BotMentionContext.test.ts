@@ -120,6 +120,7 @@ it.effect(
       assert.include(result, "Preferred model: codex/gpt-release");
       assert.include(result, "Good for: Reviews release readiness");
       assert.include(result, 't3_thread_send and threadId="bot-main"');
+      assert.notInclude(result, "call bot_open");
       assert.include(result, "title: Release checks");
       assert.include(result, "project: R3 Code");
       assert.include(result, "t3-thread://v2/local/release-checks");
@@ -180,3 +181,43 @@ it.effect("guides regular threads to use bot_open even when the bot has no main 
     assert.notInclude(result, "ask the user to start");
   }).pipe(Effect.provide(dependencies));
 });
+
+it.effect(
+  "never tells a bot thread to call bot_open when mentioning a bot without a main chat",
+  () => {
+    const botWithoutMain: BotRecord = { ...bot, mainThreadId: null };
+    const projectionLayer = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThreadShell: () =>
+        Effect.succeed({
+          projectId,
+          title: "Bot thread",
+          deletedAt: null,
+        } as never),
+    });
+    const dependencies = Layer.mergeAll(
+      projectionLayer,
+      Layer.mock(BotService.BotService)({
+        list: () => Effect.succeed([botWithoutMain]),
+        threadOwner: () => Effect.succeed({ ...bot, id: BotId.make("source-bot") }),
+      }),
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        getShell: () => Effect.succeedSome({ title: "R3 Code" } as never),
+      }),
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    );
+    return Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const resolve = yield* makeMentionContextResolver(projections);
+      const botRef = formatComposerContextReference({
+        kind: BOT_MENTION_KIND,
+        contextId: toKindScopedComposerContextId(BOT_MENTION_KIND, botWithoutMain.id),
+        label: botWithoutMain.name,
+      });
+      const result = yield* resolve({ text: `Ping ${botRef}` }, threadId);
+      assert.notInclude(result, "bot_open");
+      assert.include(result, "has no main chat yet");
+    }).pipe(Effect.provide(dependencies));
+  },
+);

@@ -1,6 +1,6 @@
 import type { BotPlaybook } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react";
-import { BookOpen, Clock3, Play, Plus, Save } from "lucide-react";
+import { BookOpen, Clock3, Play, Plus, Save, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -10,6 +10,7 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Textarea } from "~/components/ui/textarea";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 
 import type { BotPlaybookDraftInput, BotWorkspaceActionResult } from "./BotWorkspaceRightPanel";
@@ -21,6 +22,12 @@ export interface BotPlaybooksTabProps {
   readonly loading?: boolean | undefined;
   readonly onSavePlaybook?:
     | ((input: BotPlaybookDraftInput) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onDeletePlaybook?:
+    | ((input: {
+        readonly slug: string;
+        readonly expectedSha256?: string | null | undefined;
+      }) => BotWorkspaceActionResult)
     | undefined;
   readonly onRunPlaybook?: ((playbook: BotPlaybook) => void) | undefined;
   readonly onSchedulePlaybook?: ((playbook: BotPlaybook) => void) | undefined;
@@ -94,6 +101,7 @@ export function BotPlaybooksTab(props: BotPlaybooksTabProps) {
   const [newTitle, setNewTitle] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const playbooks = props.playbooks.toSorted((left, right) =>
     left.title.localeCompare(right.title),
@@ -197,6 +205,46 @@ export function BotPlaybooksTab(props: BotPlaybooksTabProps) {
           setLocalError(errorMessage(error));
         },
       );
+  };
+
+  const deleteActive = () => {
+    if (activePlaybook === undefined || !props.onDeletePlaybook) return;
+    const confirmation = requestConfirmDialog(
+      gt`Delete playbook "${{ title: activePlaybook.title }}"?\nThis permanently removes playbooks/${{ slug: activePlaybook.slug }}.md.`,
+      { variant: "destructive" },
+    );
+    if (!confirmation) return;
+    const targetSlug = activePlaybook.slug;
+    const sha256 = props.fileSha256ByPath?.get(activePlaybook.relativePath);
+    const onDeletePlaybook = props.onDeletePlaybook;
+    void confirmation.then((confirmed) => {
+      if (!confirmed) return;
+      setLocalError(null);
+      setDeleting(true);
+      return Promise.resolve()
+        .then(() =>
+          onDeletePlaybook({
+            slug: targetSlug,
+            ...(sha256 === undefined ? {} : { expectedSha256: sha256 }),
+          }),
+        )
+        .then(
+          () => {
+            setDeleting(false);
+            setDrafts((current) => {
+              if (!Object.hasOwn(current, targetSlug)) return current;
+              const next = { ...current };
+              delete next[targetSlug];
+              return next;
+            });
+            setSelectedSlug((current) => (current === targetSlug ? null : current));
+          },
+          (error: unknown) => {
+            setDeleting(false);
+            setLocalError(errorMessage(error));
+          },
+        );
+    });
   };
 
   if (props.loading) return <PlaybooksSkeleton />;
@@ -343,8 +391,21 @@ export function BotPlaybooksTab(props: BotPlaybooksTabProps) {
           ) : null}
 
           <div className="mt-3 flex flex-wrap justify-end gap-2">
+            {activePlaybook && props.onDeletePlaybook ? (
+              <Button
+                disabled={deleting || saving}
+                onClick={deleteActive}
+                size="sm"
+                variant="destructive-outline"
+              >
+                <Trash2 aria-hidden />
+                {deleting ? <T>Deleting…</T> : <T>Delete</T>}
+              </Button>
+            ) : null}
             <Button
-              disabled={!dirty || saving || title.trim().length === 0 || !props.onSavePlaybook}
+              disabled={
+                !dirty || saving || deleting || title.trim().length === 0 || !props.onSavePlaybook
+              }
               onClick={saveActive}
               size="sm"
             >

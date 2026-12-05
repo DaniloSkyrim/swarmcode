@@ -33,7 +33,7 @@ export const makeBotTurnContext = Effect.gen(function* () {
     if (bots === undefined || memory === undefined || connectedApps === undefined) return [];
     const bot = yield* bots.threadOwner(thread.id).pipe(Effect.orElseSucceed(() => null));
     if (bot === null || bot.archivedAt !== null) return [];
-    const memoryContext = yield* memory.buildBotPromptContext(bot).pipe(
+    const sections = yield* memory.buildBotPromptSections(bot).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not build bot memory prompt context", {
           botId: bot.id,
@@ -42,26 +42,56 @@ export const makeBotTurnContext = Effect.gen(function* () {
         }).pipe(Effect.as(null)),
       ),
     );
-    const connected = yield* connectedApps.resolveForBot(bot.connectedAppIds).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not resolve bot connected apps", {
-          botId: bot.id,
-          threadId: thread.id,
-          error,
-        }).pipe(Effect.as(null)),
-      ),
-    );
+    const connected = yield* connectedApps
+      .resolveForBot(bot.connectedAppIds, bot.connectedAppScopes)
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not resolve bot connected apps", {
+            botId: bot.id,
+            threadId: thread.id,
+            error,
+          }).pipe(Effect.as(null)),
+        ),
+      );
     const fallbackIdentity = bot.rolePrompt.trim();
-    const body = memoryContext ?? (fallbackIdentity.length === 0 ? null : fallbackIdentity);
-    const text = [
+    const identityBody =
+      sections?.identity.content ?? (fallbackIdentity.length === 0 ? null : fallbackIdentity);
+    const browserLine =
+      bot.browserProfileId === null
+        ? null
+        : `Browser profile: ${quoteJsonString(bot.browserProfileId)} (used automatically by preview_open unless you pass another profileId or ephemeral: true).`;
+    const identityText = [
       `<bot_persona id=${quoteJsonString(bot.id)} name=${quoteJsonString(bot.name)} handle=${quoteJsonString(bot.handle)} threadId=${quoteJsonString(thread.id)}>`,
       `You are running as the bot ${bot.name} (@${bot.handle}, botId=${quoteJsonString(bot.id)}) in thread ${quoteJsonString(thread.id)}. Stay in this persona unless the user explicitly changes it.`,
-      "You can read other threads with t3_thread_read, reply or message threads with t3_thread_send / t3_thread_launch (within your runtime mode), and collaborate with other bots via bot_list and bot_handoff.",
-      ...(body === null ? [] : [body]),
-      ...(connected === null ? [] : [connected.promptInstructions]),
+      "You can read other threads with t3_thread_read, reply or message threads with t3_thread_send / t3_thread_launch (within your runtime mode), and collaborate with other bots via bot_list and t3_thread_send (using the target bot's mainThreadId).",
+      ...(browserLine === null ? [] : [browserLine]),
+      ...(identityBody === null ? [] : [identityBody]),
       "</bot_persona>",
     ].join("\n\n");
-    return [{ key: `bot_persona_${bot.id}`, text, updatedAt: bot.updatedAt }];
+    const identityUpdatedAt =
+      sections !== null && sections.identity.updatedAt > bot.updatedAt
+        ? sections.identity.updatedAt
+        : bot.updatedAt;
+    const entries: Array<{
+      readonly key: string;
+      readonly text: string;
+      readonly updatedAt: string;
+    }> = [{ key: `bot_identity_${bot.id}`, text: identityText, updatedAt: identityUpdatedAt }];
+    if (sections !== null) {
+      entries.push({
+        key: `bot_memory_${bot.id}`,
+        text: `<bot_memory id=${quoteJsonString(bot.id)}>\n\n${sections.memory.content}\n\n</bot_memory>`,
+        updatedAt: sections.memory.updatedAt,
+      });
+    }
+    if (connected !== null && connected.promptInstructions.trim().length > 0) {
+      entries.push({
+        key: `bot_apps_${bot.id}`,
+        text: `<bot_apps id=${quoteJsonString(bot.id)}>\n\n${connected.promptInstructions}\n\n</bot_apps>`,
+        updatedAt: bot.updatedAt,
+      });
+    }
+    return entries;
   });
 
   const withBotPromptContext = <

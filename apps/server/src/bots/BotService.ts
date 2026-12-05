@@ -1,5 +1,6 @@
 import {
   BOT_HANDLE_PATTERN,
+  type BotConnectedAppScopeContract,
   type BotCreateInput,
   type BotFactoryPlaybook,
   type BotProvenance,
@@ -15,6 +16,7 @@ import {
   type BotSummary,
   type BotUpdateInput,
   BotId as BotIdSchema,
+  type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskId,
   type ThreadId,
@@ -22,11 +24,14 @@ import {
   isLiveSubagentShell,
   linkOriginIsFenced,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -41,7 +46,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   botMainThreadTitle,
   legacyBotMainThreadTitle,
@@ -49,7 +56,7 @@ import {
 } from "./BotIdentity.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotStore from "./BotStore.ts";
-import { threadOwningBot } from "./BotOwnership.ts";
+import { threadOwningBotByLookup } from "./BotOwnership.ts";
 import {
   type BotFactoryCaller,
   validateFactoryGrants,
@@ -177,6 +184,13 @@ export class BotService extends Context.Service<
     ) => Stream.Stream<ReadonlyArray<BotSummary>, BotServiceError>;
     /** Scoped coalesced invalidation subscription ordered before an initial summary read. */
     readonly subscribeBotChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
+    /** Tells live bot subscribers to refresh (e.g. after an external IDENTITY.md write). */
+    readonly notifyChange: Effect.Effect<void>;
+    /** Serializes ensureMainThread per bot across WS RPC and MCP callers. */
+    readonly withMainThreadLock: <A, E, R>(
+      botId: BotId,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     /** The bot whose main chat `threadId` is or descends from, archived bots included. */
     readonly threadOwner: (threadId: ThreadId) => Effect.Effect<BotRecord | null, BotServiceError>;
     /** Once per install: pins every bot's main chat and drops the old " main" title suffix. */
@@ -197,6 +211,8 @@ const make = Effect.gen(function* () {
   const memory = yield* BotMemoryService.BotMemoryService;
   const scheduledTasks = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
   const stateSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
@@ -205,6 +221,29 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const changes = yield* PubSub.sliding<void>(1);
   const writes = (yield* Semaphore.make(1)).withPermits(1);
+  const mainThreadLocks = new Map<BotId, Semaphore.Semaphore>();
+
+  const mainThreadLockFor = (botId: BotId) => {
+    let lock = mainThreadLocks.get(botId);
+    if (lock === undefined) {
+      lock = Semaphore.makeUnsafe(1);
+      mainThreadLocks.set(botId, lock);
+    }
+    return lock;
+  };
+
+  const normalizeConnectedAppScopes = (
+    appIds: ReadonlyArray<string>,
+    scopes: Readonly<Record<string, BotConnectedAppScopeContract>> | undefined,
+  ): Readonly<Record<string, BotConnectedAppScopeContract>> | undefined => {
+    if (scopes === undefined) return undefined;
+    const allowed = new Set(appIds);
+    const next: Record<string, BotConnectedAppScopeContract> = {};
+    for (const [appId, scope] of Object.entries(scopes)) {
+      if (allowed.has(appId)) next[appId] = scope;
+    }
+    return Object.keys(next).length === 0 ? undefined : next;
+  };
 
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   const sha256 = (content: string) =>
@@ -247,13 +286,38 @@ const make = Effect.gen(function* () {
     return { ...bot, identityDrift } satisfies BotSummary;
   });
 
+  // Coalesce concurrent listSummaries calls (e.g. N WS subscribers waking together) into one read.
+  let inFlightAllSummaries: Deferred.Deferred<ReadonlyArray<BotSummary>, BotServiceError> | null =
+    null;
+  const loadAllSummariesCoalesced = Effect.fnUntraced(function* () {
+    if (inFlightAllSummaries !== null) {
+      return yield* Deferred.await(inFlightAllSummaries);
+    }
+    const deferred = yield* Deferred.make<ReadonlyArray<BotSummary>, BotServiceError>();
+    inFlightAllSummaries = deferred;
+    const exit = yield* Effect.exit(
+      Effect.gen(function* () {
+        const bots = yield* store
+          .listBots({ includeArchived: true })
+          .pipe(Effect.mapError(serviceError("bots.list")));
+        return yield* Effect.forEach(bots, summarize, { concurrency: 8 });
+      }),
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (inFlightAllSummaries === deferred) inFlightAllSummaries = null;
+        }),
+      ),
+    );
+    yield* Deferred.done(deferred, exit);
+    return yield* Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.failCause(exit.cause);
+  });
+
   const listSummaries: BotService["Service"]["listSummaries"] = Effect.fn(
     "BotService.listSummaries",
   )(function* (input) {
-    const bots = yield* store
-      .listBots({ includeArchived: input?.includeArchived === true })
-      .pipe(Effect.mapError(serviceError("bots.list")));
-    return yield* Effect.forEach(bots, summarize, { concurrency: 8 });
+    const all = yield* loadAllSummariesCoalesced();
+    return input?.includeArchived === true ? all : all.filter((bot) => bot.archivedAt === null);
   });
 
   const threadOwner: BotService["Service"]["threadOwner"] = Effect.fn("BotService.threadOwner")(
@@ -263,10 +327,14 @@ const make = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.orElseSucceed(() => null));
       if (thread === null) return null;
-      const bots = yield* store
-        .listBots({ includeArchived: true })
-        .pipe(Effect.mapError(serviceError("bots.list")));
-      return yield* threadOwningBot(thread, bots, threads.value.getThreadShell);
+      return yield* threadOwningBotByLookup(
+        thread,
+        (candidateThreadId) =>
+          store
+            .getBotByMainThreadId(candidateThreadId, { includeArchived: true })
+            .pipe(Effect.mapError(serviceError("bots.getByMainThreadId"))),
+        threads.value.getThreadShell,
+      );
     },
   );
 
@@ -425,8 +493,11 @@ const make = Effect.gen(function* () {
         );
 
   /** Routines on a bot's main chat run in the bot's mode; paused ones stay paused. */
-  const matchRoutineModes = Effect.fn("BotService.matchRoutineModes")(function* (bot: BotRecord) {
-    const mode = bot.defaultRuntimeMode;
+  const matchRoutineModes = Effect.fn("BotService.matchRoutineModes")(function* (
+    bot: BotRecord,
+    targetMode: RuntimeMode | null = bot.defaultRuntimeMode,
+  ) {
+    const mode = targetMode;
     if (mode == null || bot.mainThreadId === null || Option.isNone(scheduledTasks)) return;
     const { tasks } = yield* scheduledTasks.value.list();
     for (const task of tasks) {
@@ -464,8 +535,11 @@ const make = Effect.gen(function* () {
    * "busy" when the main chat has a run going: a mode change can end its turn, so it waits for the
    * next start instead (see matchMainChatModesOnce).
    */
-  const matchMainChatMode = Effect.fn("BotService.matchMainChatMode")(function* (bot: BotRecord) {
-    const mode = bot.defaultRuntimeMode;
+  const matchMainChatMode = Effect.fn("BotService.matchMainChatMode")(function* (
+    bot: BotRecord,
+    targetMode: RuntimeMode | null = bot.defaultRuntimeMode,
+  ) {
+    const mode = targetMode;
     if (mode == null || bot.mainThreadId === null || Option.isNone(threads)) return "unchanged";
     const main = yield* threads.value.getThreadShell(bot.mainThreadId);
     if (main === null || main.deletedAt !== null || main.runtimeMode === mode) return "unchanged";
@@ -491,16 +565,41 @@ const make = Effect.gen(function* () {
     return "changed";
   });
 
+  const resolveInheritedRuntimeMode = Effect.fnUntraced(function* (bot: BotRecord) {
+    if (Option.isNone(serverSettings)) return null;
+    const settings = yield* serverSettings.value.getSettings;
+    let projectId = bot.assignedProjectIds[0] ?? null;
+    if (bot.mainThreadId !== null && Option.isSome(threads)) {
+      const main = yield* threads.value
+        .getThreadShell(bot.mainThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (main !== null && main.deletedAt === null) {
+        projectId = main.projectId;
+      }
+    }
+    if (projectId === null) {
+      return settings.defaultRuntimeMode;
+    }
+    const project = Option.isSome(projectService)
+      ? yield* projectService.value.getById(projectId).pipe(
+          Effect.map(Option.getOrNull),
+          Effect.orElseSucceed(() => null),
+        )
+      : null;
+    return resolveProjectSettings(settings, projectId, project).settings.defaultRuntimeMode;
+  });
+
   const MAIN_CHAT_MODES_STEP = "r3:main-chat-modes";
   // A bound routine runs in its thread's mode, so the main chat moves with the bot too.
   const syncRuntimeMode = (previous: BotRecord, bot: BotRecord) => {
-    const mode = bot.defaultRuntimeMode;
-    if (mode == null || mode === previous.defaultRuntimeMode) return Effect.void;
+    if (bot.defaultRuntimeMode === previous.defaultRuntimeMode) return Effect.void;
     return Effect.gen(function* () {
-      if ((yield* matchMainChatMode(bot)) === "busy") {
+      const targetMode = bot.defaultRuntimeMode ?? (yield* resolveInheritedRuntimeMode(bot));
+      if (targetMode === null) return;
+      if ((yield* matchMainChatMode(bot, targetMode)) === "busy") {
         yield* store.markStepPending(MAIN_CHAT_MODES_STEP);
       }
-      yield* matchRoutineModes(bot);
+      yield* matchRoutineModes(bot, targetMode);
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not move the bot's main chat and routines to its mode", {
@@ -714,259 +813,302 @@ const make = Effect.gen(function* () {
 
   return BotService.of({
     create: Effect.fn("BotService.create")(function* (request, factory) {
-      const caller = factory?.caller;
-      const creator = caller === undefined ? null : yield* requireFactoryCreator(caller);
-      const template = request.template;
-      const playbooks =
-        template === "hatch"
-          ? hatchRoutines.map(({ playbook }) => playbook)
-          : (factory?.playbooks ?? []);
-      if (caller !== undefined) {
-        if (template !== undefined || request.mainThreadId !== undefined) {
-          return yield* new BotOperationError({
-            message: "Only the Bots UI can install a built-in template or assign a main thread.",
-          });
-        }
-        yield* validateFactoryGrants(caller, creator, request);
-        if (factory?.pastBurst === true && caller.linkOrigin !== undefined) {
-          return yield* new BotOperationError({
-            message: new BotStore.BotCreationLimitError({ limit: "burst" }).message,
-          });
-        }
-        if (new Set(playbooks.map(({ slug }) => slug)).size !== playbooks.length) {
-          return yield* new BotOperationError({ message: "Playbook slugs must be unique." });
-        }
-      }
-      const input =
-        template === "hatch"
-          ? {
-              ...hatchTemplate,
-              ...request,
-              name: hatchTemplate.name,
-              handle: hatchTemplate.handle,
-              rolePrompt: hatchTemplate.rolePrompt,
+      const bot = yield* writes(
+        Effect.gen(function* () {
+          const caller = factory?.caller;
+          const creator = caller === undefined ? null : yield* requireFactoryCreator(caller);
+          const template = request.template;
+          const playbooks =
+            template === "hatch"
+              ? hatchRoutines.map(({ playbook }) => playbook)
+              : (factory?.playbooks ?? []);
+          if (caller !== undefined) {
+            if (template !== undefined || request.mainThreadId !== undefined) {
+              return yield* new BotOperationError({
+                message:
+                  "Only the Bots UI can install a built-in template or assign a main thread.",
+              });
             }
-          : request;
-      const uuid = yield* random.uuidV4().pipe(Effect.mapError(serviceError("bots.createId")));
-      const id = BotIdSchema.make(uuid);
-      const baseHandle = normalizeBotHandle(input.handle ?? input.name);
-      if (baseHandle === "") {
-        return yield* new BotHandleInvalidError({ handle: input.handle ?? input.name });
-      }
-      yield* requireValidHandle(baseHandle, input.handle ?? input.name);
-      const handle = yield* uniqueHandle(baseHandle, { explicit: input.handle !== undefined });
-      const rolePrompt = input.rolePrompt ?? "";
-      const identityHash = yield* sha256(rolePrompt);
-      const at = yield* nowIso;
-      const provenance: BotProvenance =
-        caller === undefined
-          ? { kind: "user", createdAt: at }
-          : {
-              ...(creator === null
-                ? { kind: "thread" as const }
-                : { kind: "bot" as const, botId: creator.id, handle: creator.handle }),
-              threadId: caller.threadId,
-              threadTitle: caller.threadTitle,
-              ...(caller.linkOrigin === undefined ? {} : { linkOrigin: caller.linkOrigin }),
-              createdAt: at,
-            };
-      const bot: BotRecord = {
-        id,
-        name: input.name,
-        handle,
-        ...(input.title == null ? {} : { title: input.title }),
-        ...(input.description == null ? {} : { description: input.description }),
-        rolePrompt,
-        identityHash,
-        avatar: input.avatar ?? {
-          kind: "monogram",
-          value: monogramFor(input.name),
-          color: "blue",
-        },
-        ...(input.bee === undefined ? {} : { bee: input.bee }),
-        preferredModelSelection: input.preferredModelSelection ?? null,
-        defaultRuntimeMode: input.defaultRuntimeMode ?? null,
-        assignedProjectIds: input.assignedProjectIds ?? [],
-        skillNames: input.skillNames ?? [],
-        connectedAppIds: input.connectedAppIds ?? [],
-        browserProfileId: input.browserProfileId ?? null,
-        mainThreadId: input.mainThreadId ?? null,
-        memoryRoot: path.join(config.stateDir, "bots", id),
-        createdAt: at,
-        updatedAt: at,
-        archivedAt: null,
-        provenance,
-        canCreateBots: template === "hatch",
-        ...(template === undefined ? {} : { template }),
-      };
-      let initialized = false;
-      const initialize = Effect.gen(function* () {
-        initialized = true;
-        yield* memory
-          .writeFile(bot, { relativePath: "MEMORY.md", content: "", expectedSha256: null })
-          .pipe(Effect.mapError(memoryFailure("bots.createMemory")));
-        yield* syncIdentity(bot);
-        for (const playbook of playbooks) {
-          yield* memory
-            .savePlaybook(bot, { ...playbook, expectedSha256: null })
-            .pipe(Effect.mapError(memoryFailure("bots.seedPlaybook")));
-        }
-      });
-      yield* store.createBot(bot, initialize, { pastBurst: factory?.pastBurst }).pipe(
-        Effect.onError(() =>
-          initialized
-            ? fs.remove(bot.memoryRoot, { recursive: true, force: true }).pipe(Effect.ignore)
-            : Effect.void,
-        ),
-        Effect.mapError((error) =>
-          error._tag === "BotCreationLimitError"
-            ? new BotOperationError({ message: error.message })
-            : serviceError("bots.create")(error),
-        ),
+            yield* validateFactoryGrants(caller, creator, request);
+            if (factory?.pastBurst === true && caller.linkOrigin !== undefined) {
+              return yield* new BotOperationError({
+                message: new BotStore.BotCreationLimitError({ limit: "burst" }).message,
+              });
+            }
+            if (new Set(playbooks.map(({ slug }) => slug)).size !== playbooks.length) {
+              return yield* new BotOperationError({ message: "Playbook slugs must be unique." });
+            }
+          }
+          const input =
+            template === "hatch"
+              ? {
+                  ...hatchTemplate,
+                  ...request,
+                  name: hatchTemplate.name,
+                  handle: hatchTemplate.handle,
+                  rolePrompt: hatchTemplate.rolePrompt,
+                }
+              : request;
+          const uuid = yield* random.uuidV4().pipe(Effect.mapError(serviceError("bots.createId")));
+          const id = BotIdSchema.make(uuid);
+          const baseHandle = normalizeBotHandle(input.handle ?? input.name);
+          if (baseHandle === "") {
+            return yield* new BotHandleInvalidError({ handle: input.handle ?? input.name });
+          }
+          yield* requireValidHandle(baseHandle, input.handle ?? input.name);
+          const handle = yield* uniqueHandle(baseHandle, { explicit: input.handle !== undefined });
+          const rolePrompt = input.rolePrompt ?? "";
+          const identityHash = yield* sha256(rolePrompt);
+          const at = yield* nowIso;
+          const provenance: BotProvenance =
+            caller === undefined
+              ? { kind: "user", createdAt: at }
+              : {
+                  ...(creator === null
+                    ? { kind: "thread" as const }
+                    : { kind: "bot" as const, botId: creator.id, handle: creator.handle }),
+                  threadId: caller.threadId,
+                  threadTitle: caller.threadTitle,
+                  ...(caller.linkOrigin === undefined ? {} : { linkOrigin: caller.linkOrigin }),
+                  createdAt: at,
+                };
+          const connectedAppIds = input.connectedAppIds ?? [];
+          const connectedAppScopes = normalizeConnectedAppScopes(
+            connectedAppIds,
+            input.connectedAppScopes,
+          );
+          const created: BotRecord = {
+            id,
+            name: input.name,
+            handle,
+            ...(input.title == null ? {} : { title: input.title }),
+            ...(input.description == null ? {} : { description: input.description }),
+            rolePrompt,
+            identityHash,
+            avatar: input.avatar ?? {
+              kind: "monogram",
+              value: monogramFor(input.name),
+              color: "blue",
+            },
+            ...(input.bee === undefined ? {} : { bee: input.bee }),
+            preferredModelSelection: input.preferredModelSelection ?? null,
+            defaultRuntimeMode: input.defaultRuntimeMode ?? null,
+            assignedProjectIds: input.assignedProjectIds ?? [],
+            skillNames: input.skillNames ?? [],
+            connectedAppIds,
+            ...(connectedAppScopes === undefined ? {} : { connectedAppScopes }),
+            browserProfileId: input.browserProfileId ?? null,
+            mainThreadId: input.mainThreadId ?? null,
+            memoryRoot: path.join(config.stateDir, "bots", id),
+            createdAt: at,
+            updatedAt: at,
+            archivedAt: null,
+            provenance,
+            canCreateBots: template === "hatch",
+            ...(template === undefined ? {} : { template }),
+          };
+          let initialized = false;
+          const initialize = Effect.gen(function* () {
+            initialized = true;
+            yield* memory
+              .writeFile(created, { relativePath: "MEMORY.md", content: "", expectedSha256: null })
+              .pipe(Effect.mapError(memoryFailure("bots.createMemory")));
+            yield* syncIdentity(created);
+            for (const playbook of playbooks) {
+              yield* memory
+                .savePlaybook(created, { ...playbook, expectedSha256: null })
+                .pipe(Effect.mapError(memoryFailure("bots.seedPlaybook")));
+            }
+          });
+          yield* store.createBot(created, initialize, { pastBurst: factory?.pastBurst }).pipe(
+            Effect.onError(() =>
+              initialized
+                ? fs
+                    .remove(created.memoryRoot, { recursive: true, force: true })
+                    .pipe(Effect.ignore)
+                : Effect.void,
+            ),
+            Effect.mapError((error) =>
+              error._tag === "BotCreationLimitError"
+                ? new BotOperationError({ message: error.message })
+                : serviceError("bots.create")(error),
+            ),
+          );
+          return created;
+        }),
       );
       yield* publish;
       yield* pinNewMainThread(null, bot);
       return bot;
-    }, writes),
+    }),
 
     update: Effect.fn("BotService.update")(function* (input, caller) {
-      const existing = yield* store
-        .getBot(input.id)
-        .pipe(Effect.mapError(serviceError("bots.get")));
-      if (existing === null) return yield* new BotNotFoundError({ botId: input.id });
-      if (caller?.botId === existing.id && caller.linkOrigin === undefined) {
-        yield* validateSelfEdit(existing, input);
-      } else if (caller !== undefined) {
-        const creator = yield* requireFactoryCreator(caller);
-        if (
-          caller.linkOrigin !== undefined &&
-          linkOriginIsFenced(caller.linkOrigin) &&
-          !createdOverLink(existing, caller.linkOrigin)
-        ) {
-          return yield* new BotOperationError({
-            message: `${caller.linkOrigin.label} links here below full access, so it can update only bots it created. Link it again with Full access to update @${existing.handle}.`,
-          });
-        }
-        if (input.canCreateBots !== undefined || input.mainThreadId !== undefined) {
-          return yield* new BotOperationError({
-            message: "Only the Bots UI can change the factory grant or main thread.",
-          });
-        }
-        if (
-          creator !== null &&
-          (existing.provenance?.kind !== "bot" ||
-            existing.provenance.botId !== creator.id ||
-            existing.canCreateBots === true)
-        ) {
-          return yield* new BotOperationError({
-            message: "A bot can only update bots it created that lack the Can create bots grant.",
-          });
-        }
-        const archiveOnly = Object.entries(input).every(
-          ([field, value]) =>
-            field === "id" || (field === "archived" && value === true) || value === undefined,
-        );
-        if (!archiveOnly) {
-          yield* validateFactoryGrants(caller, creator, {
-            ...(input.assignedProjectIds === undefined
-              ? {}
-              : { assignedProjectIds: input.assignedProjectIds }),
-            connectedAppIds: input.connectedAppIds ?? existing.connectedAppIds,
-            browserProfileId:
-              input.browserProfileId === undefined
-                ? existing.browserProfileId
-                : input.browserProfileId,
+      const { existing, bot } = yield* writes(
+        Effect.gen(function* () {
+          const current = yield* store
+            .getBot(input.id)
+            .pipe(Effect.mapError(serviceError("bots.get")));
+          if (current === null) return yield* new BotNotFoundError({ botId: input.id });
+          if (caller?.botId === current.id && caller.linkOrigin === undefined) {
+            yield* validateSelfEdit(current, input);
+          } else if (caller !== undefined) {
+            const creator = yield* requireFactoryCreator(caller);
+            if (
+              caller.linkOrigin !== undefined &&
+              linkOriginIsFenced(caller.linkOrigin) &&
+              !createdOverLink(current, caller.linkOrigin)
+            ) {
+              return yield* new BotOperationError({
+                message: `${caller.linkOrigin.label} links here below full access, so it can update only bots it created. Link it again with Full access to update @${current.handle}.`,
+              });
+            }
+            if (input.canCreateBots !== undefined || input.mainThreadId !== undefined) {
+              return yield* new BotOperationError({
+                message: "Only the Bots UI can change the factory grant or main thread.",
+              });
+            }
+            if (
+              creator !== null &&
+              (current.provenance?.kind !== "bot" ||
+                current.provenance.botId !== creator.id ||
+                current.canCreateBots === true)
+            ) {
+              return yield* new BotOperationError({
+                message:
+                  "A bot can only update bots it created that lack the Can create bots grant.",
+              });
+            }
+            const archiveOnly = Object.entries(input).every(
+              ([field, value]) =>
+                field === "id" || (field === "archived" && value === true) || value === undefined,
+            );
+            if (!archiveOnly) {
+              const nextScopes =
+                input.connectedAppScopes === undefined
+                  ? current.connectedAppScopes
+                  : input.connectedAppScopes;
+              yield* validateFactoryGrants(caller, creator, {
+                ...(input.assignedProjectIds === undefined
+                  ? {}
+                  : { assignedProjectIds: input.assignedProjectIds }),
+                connectedAppIds: input.connectedAppIds ?? current.connectedAppIds,
+                ...(nextScopes === undefined ? {} : { connectedAppScopes: nextScopes }),
+                browserProfileId:
+                  input.browserProfileId === undefined
+                    ? current.browserProfileId
+                    : input.browserProfileId,
+                defaultRuntimeMode:
+                  input.defaultRuntimeMode === undefined
+                    ? current.defaultRuntimeMode
+                    : input.defaultRuntimeMode,
+              });
+            }
+          }
+          const at = yield* nowIso;
+          const handleSource = input.handle;
+          const handle =
+            handleSource === undefined
+              ? current.handle
+              : yield* uniqueHandle(
+                  yield* requireValidHandle(normalizeBotHandle(handleSource), handleSource),
+                  {
+                    explicit: true,
+                    excludingId: input.id,
+                  },
+                );
+          const name = input.name ?? current.name;
+          const renamed = name !== current.name || handle !== current.handle;
+          const prompt = input.rolePrompt ?? current.rolePrompt;
+          const rolePrompt = renamed
+            ? renameBotIdentityHeading(prompt, current, { name, handle })
+            : prompt;
+          const title = input.title === undefined ? current.title : (input.title ?? undefined);
+          const description =
+            input.description === undefined
+              ? current.description
+              : (input.description ?? undefined);
+          const bee = input.bee === undefined ? current.bee : (input.bee ?? undefined);
+          const archivedAt =
+            input.archived === undefined
+              ? current.archivedAt
+              : input.archived
+                ? (current.archivedAt ?? at)
+                : null;
+          if (input.archived === false) {
+            const conflicting = yield* store
+              .getBotByHandle(handle)
+              .pipe(Effect.mapError(serviceError("bots.lookupHandle")));
+            if (conflicting !== null && conflicting.id !== input.id) {
+              return yield* new BotHandleTakenError({ handle });
+            }
+          }
+          const {
+            title: _existingTitle,
+            description: _existingDescription,
+            bee: _existingBee,
+            connectedAppScopes: existingConnectedAppScopes,
+            ...base
+          } = current;
+          const nextConnectedAppIds = input.connectedAppIds ?? current.connectedAppIds;
+          const nextConnectedAppScopes = normalizeConnectedAppScopes(
+            nextConnectedAppIds,
+            input.connectedAppScopes === undefined
+              ? existingConnectedAppScopes
+              : input.connectedAppScopes,
+          );
+          const nextBot: BotRecord = {
+            ...base,
+            name,
+            handle,
+            ...(title === undefined ? {} : { title }),
+            ...(description === undefined ? {} : { description }),
+            rolePrompt,
+            identityHash:
+              rolePrompt === current.rolePrompt ? current.identityHash : yield* sha256(rolePrompt),
+            avatar: input.avatar ?? current.avatar,
+            ...(bee === undefined ? {} : { bee }),
+            preferredModelSelection:
+              input.preferredModelSelection === undefined
+                ? current.preferredModelSelection
+                : input.preferredModelSelection,
             defaultRuntimeMode:
               input.defaultRuntimeMode === undefined
-                ? existing.defaultRuntimeMode
+                ? current.defaultRuntimeMode
                 : input.defaultRuntimeMode,
-          });
-        }
-      }
-      const at = yield* nowIso;
-      const handleSource = input.handle;
-      const handle =
-        handleSource === undefined
-          ? existing.handle
-          : yield* uniqueHandle(
-              yield* requireValidHandle(normalizeBotHandle(handleSource), handleSource),
-              {
-                explicit: true,
-                excludingId: input.id,
-              },
-            );
-      const name = input.name ?? existing.name;
-      const renamed = name !== existing.name || handle !== existing.handle;
-      const prompt = input.rolePrompt ?? existing.rolePrompt;
-      const rolePrompt = renamed
-        ? renameBotIdentityHeading(prompt, existing, { name, handle })
-        : prompt;
-      const title = input.title === undefined ? existing.title : (input.title ?? undefined);
-      const description =
-        input.description === undefined ? existing.description : (input.description ?? undefined);
-      const bee = input.bee === undefined ? existing.bee : (input.bee ?? undefined);
-      const archivedAt =
-        input.archived === undefined
-          ? existing.archivedAt
-          : input.archived
-            ? (existing.archivedAt ?? at)
-            : null;
-      if (input.archived === false) {
-        const conflicting = yield* store
-          .getBotByHandle(handle)
-          .pipe(Effect.mapError(serviceError("bots.lookupHandle")));
-        if (conflicting !== null && conflicting.id !== input.id) {
-          return yield* new BotHandleTakenError({ handle });
-        }
-      }
-      const {
-        title: _existingTitle,
-        description: _existingDescription,
-        bee: _existingBee,
-        ...base
-      } = existing;
-      const bot: BotRecord = {
-        ...base,
-        name,
-        handle,
-        ...(title === undefined ? {} : { title }),
-        ...(description === undefined ? {} : { description }),
-        rolePrompt,
-        identityHash:
-          rolePrompt === existing.rolePrompt ? existing.identityHash : yield* sha256(rolePrompt),
-        avatar: input.avatar ?? existing.avatar,
-        ...(bee === undefined ? {} : { bee }),
-        preferredModelSelection:
-          input.preferredModelSelection === undefined
-            ? existing.preferredModelSelection
-            : input.preferredModelSelection,
-        defaultRuntimeMode:
-          input.defaultRuntimeMode === undefined
-            ? existing.defaultRuntimeMode
-            : input.defaultRuntimeMode,
-        assignedProjectIds: input.assignedProjectIds ?? existing.assignedProjectIds,
-        skillNames: input.skillNames ?? existing.skillNames,
-        connectedAppIds: input.connectedAppIds ?? existing.connectedAppIds,
-        browserProfileId:
-          input.browserProfileId === undefined ? existing.browserProfileId : input.browserProfileId,
-        mainThreadId: input.mainThreadId === undefined ? existing.mainThreadId : input.mainThreadId,
-        updatedAt: at,
-        archivedAt,
-        canCreateBots: input.canCreateBots ?? existing.canCreateBots ?? false,
-      };
-      const identityUpdate =
-        input.rolePrompt !== undefined
-          ? syncIdentity(bot)
-          : rolePrompt !== existing.rolePrompt
-            ? memory.identityDrift(existing).pipe(
-                Effect.mapError(memoryFailure("bots.identityDrift")),
-                Effect.flatMap((drift) => (drift ? Effect.void : Effect.asVoid(syncIdentity(bot)))),
-              )
-            : undefined;
-      const updated = yield* store
-        .updateBot(bot, identityUpdate)
-        .pipe(Effect.mapError(serviceError("bots.update")));
-      if (!updated) return yield* new BotNotFoundError({ botId: input.id });
+            assignedProjectIds: input.assignedProjectIds ?? current.assignedProjectIds,
+            skillNames: input.skillNames ?? current.skillNames,
+            connectedAppIds: nextConnectedAppIds,
+            ...(nextConnectedAppScopes === undefined
+              ? {}
+              : { connectedAppScopes: nextConnectedAppScopes }),
+            browserProfileId:
+              input.browserProfileId === undefined
+                ? current.browserProfileId
+                : input.browserProfileId,
+            mainThreadId:
+              input.mainThreadId === undefined ? current.mainThreadId : input.mainThreadId,
+            updatedAt: at,
+            archivedAt,
+            canCreateBots: input.canCreateBots ?? current.canCreateBots ?? false,
+          };
+          const identityUpdate =
+            input.rolePrompt !== undefined
+              ? syncIdentity(nextBot)
+              : rolePrompt !== current.rolePrompt
+                ? memory.identityDrift(current).pipe(
+                    Effect.mapError(memoryFailure("bots.identityDrift")),
+                    Effect.flatMap((drift) =>
+                      drift ? Effect.void : Effect.asVoid(syncIdentity(nextBot)),
+                    ),
+                  )
+                : undefined;
+          const updated = yield* store
+            .updateBot(nextBot, identityUpdate)
+            .pipe(Effect.mapError(serviceError("bots.update")));
+          if (!updated) return yield* new BotNotFoundError({ botId: input.id });
+          return { existing: current, bot: nextBot };
+        }),
+      );
       if (bot.name !== existing.name) {
         yield* renameMainThread(existing, bot).pipe(
           Effect.catchCause((cause) =>
@@ -979,7 +1121,7 @@ const make = Effect.gen(function* () {
       yield* syncArchived(existing, bot);
       yield* syncRuntimeMode(existing, bot);
       return bot;
-    }, writes),
+    }),
 
     get: Effect.fn("BotService.get")(function* (input) {
       return yield* store.getBot(input.id).pipe(Effect.mapError(serviceError("bots.get")));
@@ -1000,67 +1142,119 @@ const make = Effect.gen(function* () {
     listSummaries,
 
     archive: Effect.fn("BotService.archive")(function* (id, archived = true) {
-      const existing = yield* store.getBot(id).pipe(Effect.mapError(serviceError("bots.get")));
-      if (existing === null) return yield* new BotNotFoundError({ botId: id });
-      if (!archived) {
-        const conflicting = yield* store
-          .getBotByHandle(existing.handle)
-          .pipe(Effect.mapError(serviceError("bots.lookupHandle")));
-        if (conflicting !== null && conflicting.id !== id) {
-          return yield* new BotHandleTakenError({ handle: existing.handle });
-        }
-      }
-      const at = yield* nowIso;
-      const bot: BotRecord = {
-        ...existing,
-        updatedAt: at,
-        archivedAt: archived ? (existing.archivedAt ?? at) : null,
-      };
-      const updated = yield* store
-        .updateBot(bot)
-        .pipe(Effect.mapError(serviceError("bots.update")));
-      if (!updated) return yield* new BotNotFoundError({ botId: id });
+      const { existing, bot } = yield* writes(
+        Effect.gen(function* () {
+          const current = yield* store.getBot(id).pipe(Effect.mapError(serviceError("bots.get")));
+          if (current === null) return yield* new BotNotFoundError({ botId: id });
+          if (!archived) {
+            const conflicting = yield* store
+              .getBotByHandle(current.handle)
+              .pipe(Effect.mapError(serviceError("bots.lookupHandle")));
+            if (conflicting !== null && conflicting.id !== id) {
+              return yield* new BotHandleTakenError({ handle: current.handle });
+            }
+          }
+          const at = yield* nowIso;
+          const nextBot: BotRecord = {
+            ...current,
+            updatedAt: at,
+            archivedAt: archived ? (current.archivedAt ?? at) : null,
+          };
+          const updated = yield* store
+            .updateBot(nextBot)
+            .pipe(Effect.mapError(serviceError("bots.update")));
+          if (!updated) return yield* new BotNotFoundError({ botId: id });
+          return { existing: current, bot: nextBot };
+        }),
+      );
       yield* publish;
       yield* syncArchived(existing, bot);
       return bot;
-    }, writes),
+    }),
 
     delete: Effect.fn("BotService.delete")(function* (input) {
-      const existing = yield* store
-        .getBot(input.id)
-        .pipe(Effect.mapError(serviceError("bots.get")));
-      if (existing === null) return false;
-      // A bot's routines post into its main chat, so they go with it.
-      if (Option.isSome(scheduledTasks) && existing.mainThreadId !== null) {
-        yield* scheduledTasks.value
-          .deleteForThread(existing.mainThreadId)
-          .pipe(Effect.mapError(serviceError("bots.deleteSchedule")));
+      const outcome = yield* writes(
+        Effect.gen(function* () {
+          const existing = yield* store
+            .getBot(input.id)
+            .pipe(Effect.mapError(serviceError("bots.get")));
+          if (existing === null) return null;
+          // A bot's routines post into its main chat, so they go with it.
+          if (Option.isSome(scheduledTasks) && existing.mainThreadId !== null) {
+            yield* scheduledTasks.value
+              .deleteForThread(existing.mainThreadId)
+              .pipe(Effect.mapError(serviceError("bots.deleteSchedule")));
+          }
+          const deleted = yield* store
+            .deleteBot(input.id)
+            .pipe(Effect.mapError(serviceError("bots.delete")));
+          return deleted ? existing : null;
+        }),
+      );
+      if (outcome === null) return false;
+      mainThreadLocks.delete(outcome.id);
+      yield* memory.evictCache(outcome);
+      const botsDir = path.resolve(config.stateDir, "bots");
+      const resolvedRoot = path.resolve(outcome.memoryRoot);
+      if (path.dirname(resolvedRoot) === botsDir && path.basename(resolvedRoot) === outcome.id) {
+        yield* fs.remove(resolvedRoot, { recursive: true, force: true }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not remove deleted bot's memory directory", {
+              botId: outcome.id,
+              memoryRoot: resolvedRoot,
+              cause,
+            }),
+          ),
+        );
       }
-      const deleted = yield* store
-        .deleteBot(input.id)
-        .pipe(Effect.mapError(serviceError("bots.delete")));
-      if (deleted) yield* publish;
-      return deleted;
-    }, writes),
+      if (Option.isSome(threads) && outcome.mainThreadId !== null) {
+        const mainThreadId = outcome.mainThreadId;
+        yield* Effect.gen(function* () {
+          const main = yield* threads.value.getThreadShell(mainThreadId);
+          if (main !== null && main.pinnedAt != null) {
+            yield* threads.value.dispatch({
+              type: "thread.unpin",
+              commandId: CommandId.make(`bot-main-unpin:${yield* random.uuidV4()}`),
+              threadId: mainThreadId,
+            });
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not unpin deleted bot's main thread", {
+              botId: outcome.id,
+              threadId: mainThreadId,
+              cause,
+            }),
+          ),
+        );
+      }
+      yield* publish;
+      return true;
+    }),
 
     setMainThreadId: Effect.fn("BotService.setMainThreadId")(function* (input) {
-      const existing = yield* store
-        .getBot(input.id)
-        .pipe(Effect.mapError(serviceError("bots.get")));
-      if (existing === null) return yield* new BotNotFoundError({ botId: input.id });
-      const bot: BotRecord = {
-        ...existing,
-        mainThreadId: input.threadId,
-        updatedAt: yield* nowIso,
-      };
-      const updated = yield* store
-        .updateBot(bot)
-        .pipe(Effect.mapError(serviceError("bots.update")));
-      if (!updated) return yield* new BotNotFoundError({ botId: input.id });
+      const { existing, bot } = yield* writes(
+        Effect.gen(function* () {
+          const current = yield* store
+            .getBot(input.id)
+            .pipe(Effect.mapError(serviceError("bots.get")));
+          if (current === null) return yield* new BotNotFoundError({ botId: input.id });
+          const nextBot: BotRecord = {
+            ...current,
+            mainThreadId: input.threadId,
+            updatedAt: yield* nowIso,
+          };
+          const updated = yield* store
+            .updateBot(nextBot)
+            .pipe(Effect.mapError(serviceError("bots.update")));
+          if (!updated) return yield* new BotNotFoundError({ botId: input.id });
+          return { existing: current, bot: nextBot };
+        }),
+      );
       yield* publish;
       yield* pinNewMainThread(existing, bot);
       return bot;
-    }, writes),
+    }),
 
     getSettings: store.getGlobalSettings.pipe(Effect.mapError(serviceError("bots.getSettings"))),
 
@@ -1086,6 +1280,13 @@ const make = Effect.gen(function* () {
       ),
 
     subscribeBotChanges: PubSub.subscribe(changes),
+    notifyChange: publish,
+    withMainThreadLock: Effect.fn("BotService.withMainThreadLock")(function* <A, E, R>(
+      botId: BotId,
+      effect: Effect.Effect<A, E, R>,
+    ) {
+      return yield* mainThreadLockFor(botId).withPermits(1)(effect);
+    }),
 
     threadOwner,
     pinMainThreadsOnce,

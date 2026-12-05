@@ -38,15 +38,29 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
       CREATE TABLE IF NOT EXISTS bots (
         id TEXT PRIMARY KEY,
         handle TEXT NOT NULL,
+        main_thread_id TEXT,
         payload_json TEXT NOT NULL,
         archived_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )
     `;
+  const botColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bots)`;
+  if (!botColumns.some(({ name }) => name === "main_thread_id")) {
+    yield* sql`ALTER TABLE bots ADD COLUMN main_thread_id TEXT`;
+    yield* sql`
+      UPDATE bots
+      SET main_thread_id = json_extract(payload_json, '$.mainThreadId')
+      WHERE main_thread_id IS NULL
+    `;
+  }
   yield* sql`
       CREATE UNIQUE INDEX IF NOT EXISTS bots_handle_active ON bots (handle)
       WHERE archived_at IS NULL
+    `;
+  yield* sql`
+      CREATE INDEX IF NOT EXISTS bots_main_thread_id ON bots (main_thread_id)
+      WHERE main_thread_id IS NOT NULL
     `;
   yield* sql`
       CREATE TABLE IF NOT EXISTS bot_factory_creations (
@@ -150,8 +164,8 @@ const copyLegacyRows = Effect.fn("BotDatabase.copyLegacyRows")(function* (
         yield* sql.withTransaction(
           Effect.gen(function* () {
             yield* sql`
-                INSERT OR IGNORE INTO bots (id, handle, payload_json, archived_at, created_at, updated_at)
-                SELECT id, handle, payload_json, archived_at, created_at, updated_at
+                INSERT OR IGNORE INTO bots (id, handle, main_thread_id, payload_json, archived_at, created_at, updated_at)
+                SELECT id, handle, json_extract(payload_json, '$.mainThreadId'), payload_json, archived_at, created_at, updated_at
                 FROM legacy_bots_state.bots
               `;
             yield* sql`
@@ -254,7 +268,7 @@ const dropLegacyTables = Effect.fn("BotDatabase.dropLegacyTables")(function* (
                 AND task_id NOT IN (SELECT scheduled_task_id FROM main.bot_schedule_links)
             `
             : [];
-        const dropColumn = linked && Number(unlinked[0]?.count ?? 0) === 0;
+        const dropColumn = linked && linksHere && Number(unlinked[0]?.count ?? 0) === 0;
         if (linked && !dropColumn) kept.push("scheduled_tasks.managed_by_bot_id");
         if (drop.length > 0 || dropColumn)
           yield* sql.withTransaction(

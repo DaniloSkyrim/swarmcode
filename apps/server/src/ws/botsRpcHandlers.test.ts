@@ -315,6 +315,37 @@ it.effect("bot WS handlers integrate CRUD, main chats, memory, playbooks, apps a
       });
       assert.equal(read.file?.sha256, written.file.sha256);
       assert.equal(read.file?.content, "Remember the project facts.");
+      // P0.4: operationError preserves specific domain error messages (e.g. handle taken, memory conflict).
+      const conflictErr = yield* Effect.flip(
+        handlers[WS_METHODS.botsMemoryWrite]({
+          botId: bot.id,
+          relativePath: "MEMORY.md",
+          content: "stale write",
+          expectedSha256: "0".repeat(64),
+        }),
+      );
+      assert.include(conflictErr.message, "changed since it was read");
+      // P1.4: bots.memory.delete rejects IDENTITY.md / MEMORY.md and deletes topics/*.md.
+      const topicWritten = yield* handlers[WS_METHODS.botsMemoryWrite]({
+        botId: bot.id,
+        relativePath: "topics/cleanup.md",
+        content: "Temporary topic",
+      });
+      const blockedDelete = yield* Effect.flip(
+        handlers[WS_METHODS.botsMemoryDelete]({ botId: bot.id, relativePath: "MEMORY.md" }),
+      );
+      assert.include(blockedDelete.message, "topics/<slug>.md");
+      yield* handlers[WS_METHODS.botsMemoryDelete]({
+        botId: bot.id,
+        relativePath: "topics/cleanup.md",
+        expectedSha256: topicWritten.file.sha256,
+      });
+      assert.isNull(
+        (yield* handlers[WS_METHODS.botsMemoryRead]({
+          botId: bot.id,
+          relativePath: "topics/cleanup.md",
+        })).file,
+      );
       const playbook = yield* handlers[WS_METHODS.botsPlaybooksSave]({
         botId: bot.id,
         slug: "weekly-review",
@@ -324,6 +355,14 @@ it.effect("bot WS handlers integrate CRUD, main chats, memory, playbooks, apps a
       assert.equal(
         (yield* handlers[WS_METHODS.botsPlaybooksList]({ botId: bot.id })).playbooks[0]?.id,
         playbook.playbook.id,
+      );
+      yield* handlers[WS_METHODS.botsPlaybooksDelete]({
+        botId: bot.id,
+        slug: "weekly-review",
+      });
+      assert.deepEqual(
+        (yield* handlers[WS_METHODS.botsPlaybooksList]({ botId: bot.id })).playbooks,
+        [],
       );
       const connectedAppsCatalog = yield* handlers[WS_METHODS.botsConnectedAppsCatalog]({});
       assert.equal(connectedAppsCatalog.apps.find((entry) => entry.id === "github")?.id, "github");
@@ -392,6 +431,8 @@ it.effect("bot WS handlers integrate CRUD, main chats, memory, playbooks, apps a
 
       const deleted = yield* handlers[WS_METHODS.botsDelete]({ id: bot.id });
       assert.equal(deleted.id, bot.id);
+      // P0.2: Deleting a bot cleans up its on-disk memory directory.
+      assert.isFalse(yield* fs.exists(bot.memoryRoot));
       yield* handlers[WS_METHODS.botsDelete]({ id: helperBot.id });
       yield* handlers[WS_METHODS.botsDelete]({ id: defaultBotCreated.bot.id });
       yield* handlers[WS_METHODS.botsDelete]({ id: laterBot.bot.id });

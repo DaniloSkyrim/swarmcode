@@ -5,12 +5,18 @@ import {
   type BotId,
   type BotRecord,
   type BotConnectedAppConfigureInput,
+  type BotConnectedAppTestInput,
+  type BotGlobalSettings,
+  type BotMemoryDeleteInput,
+  type BotPlaybookDeleteInput,
   type BotSettingsUpdateInput,
   type BotUpdateInput,
   type BotWorkflowStartInput,
   type BotWorkflowStopInput,
   type PreviewAutomationWorkflowStartResult,
   type PreviewAutomationWorkflowResult,
+  type ServerProvider,
+  type ServerSettings as ServerSettingsContract,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -24,6 +30,7 @@ import type * as BotService from "../bots/BotService.ts";
 import type * as BotMemoryService from "../bots/BotMemoryService.ts";
 import type * as BotConnectedAppsService from "../bots/BotConnectedAppsService.ts";
 import * as BotStore from "../bots/BotStore.ts";
+import { resolveBotDefaultModelSelection } from "../bots/BotModelSelection.ts";
 import type * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -41,11 +48,38 @@ import type * as ThreadMove from "../r3/ThreadMove.ts";
 
 const isBotOperationError = Schema.is(BotOperationError);
 
+const USER_SAFE_BOT_ERROR_TAGS = new Set([
+  "BotHandleTakenError",
+  "BotHandleInvalidError",
+  "BotNotFoundError",
+  "BotMemoryPathError",
+  "BotMemoryConflictError",
+  "BotMemorySizeLimitError",
+  "BotConnectedAppConfigurationError",
+  "ConnectedAppMcpError",
+]);
+
+const userSafeErrorMessage = (cause: unknown): string | null => {
+  if (typeof cause !== "object" || cause === null) return null;
+  const record = cause as { readonly _tag?: unknown; readonly message?: unknown };
+  if (
+    typeof record._tag === "string" &&
+    USER_SAFE_BOT_ERROR_TAGS.has(record._tag) &&
+    typeof record.message === "string" &&
+    record.message.trim().length > 0
+  ) {
+    return record.message;
+  }
+  return null;
+};
+
+const BOT_TOPIC_DELETE_PATH_PATTERN = /^topics\/[a-z0-9][a-z0-9-_]{0,63}\.md$/;
+
 const operationError = (message: string, botId?: BotId) => (cause: unknown) =>
   isBotOperationError(cause)
     ? cause
     : new BotOperationError({
-        message,
+        message: userSafeErrorMessage(cause) ?? message,
         ...(botId === undefined ? {} : { botId }),
         cause,
       });
@@ -150,22 +184,61 @@ export function makeBotsRpcHandlers(deps: {
       Effect.mapError(operationError("Failed to list bots.")),
     );
 
-  const ensureMainThread = Effect.fn("BotsRpcHandlers.requireBot")(function* (botId: BotId) {
-    const bot = yield* requireActiveBot(botId);
-    const existing = yield* liveThread(bot.mainThreadId);
-    if (existing !== null) {
-      const summary = yield* bots
-        .getSummary({ id: botId })
-        .pipe(Effect.mapError(operationError("Failed to load bot.", botId)));
-      if (summary === null) return yield* notFound(botId);
-      return { bot: summary, threadId: existing.id };
+  const syncMainThreadModelWithContext = Effect.fn(
+    "BotsRpcHandlers.syncMainThreadModelWithContext",
+  )(function* (
+    bot: BotRecord,
+    context: {
+      readonly settings: ServerSettingsContract;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly botSettings: BotGlobalSettings;
+    },
+  ) {
+    const shell = yield* liveThread(bot.mainThreadId);
+    if (shell === null || shell.activeRunId !== null) return;
+    const project = yield* projectService.getById(shell.projectId).pipe(
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+    );
+    const modelSelection = resolveBotDefaultModelSelection({
+      bot,
+      botSettings: context.botSettings,
+      project,
+      settings: context.settings,
+      providers: context.providers,
+    });
+    if (modelSelection === null || modelSelectionsEqual(shell.modelSelection, modelSelection)) {
+      return;
     }
-    const { threadId } = yield* createMainThread(bot);
-    const summary = yield* bots
-      .getSummary({ id: botId })
-      .pipe(Effect.mapError(operationError("Failed to load bot.", botId)));
-    if (summary === null) return yield* notFound(botId);
-    return { bot: summary, threadId };
+    yield* threadManagement.dispatch({
+      type: "thread.model-selection.set",
+      commandId: yield* newCommandId,
+      threadId: shell.id,
+      modelSelection,
+    });
+  });
+
+  const ensureMainThread = Effect.fn("BotsRpcHandlers.ensureMainThread")(function* (botId: BotId) {
+    return yield* bots.withMainThreadLock(
+      botId,
+      Effect.gen(function* () {
+        const bot = yield* requireActiveBot(botId);
+        const existing = yield* liveThread(bot.mainThreadId);
+        if (existing !== null) {
+          const summary = yield* bots
+            .getSummary({ id: botId })
+            .pipe(Effect.mapError(operationError("Failed to load bot.", botId)));
+          if (summary === null) return yield* notFound(botId);
+          return { bot: summary, threadId: existing.id };
+        }
+        const { threadId } = yield* createMainThread(bot);
+        const summary = yield* bots
+          .getSummary({ id: botId })
+          .pipe(Effect.mapError(operationError("Failed to load bot.", botId)));
+        if (summary === null) return yield* notFound(botId);
+        return { bot: summary, threadId };
+      }),
+    );
   });
 
   const workflowScope = Effect.fn("BotsRpcHandlers.workflowScope")(function* (
@@ -310,9 +383,31 @@ export function makeBotsRpcHandlers(deps: {
       }) {
         const bot = yield* requireActiveBot(input.botId);
         const file = yield* botMemory.writeFile(bot, input);
+        if (input.relativePath === "IDENTITY.md") {
+          yield* bots.notifyChange;
+        }
         return { file };
       },
       Effect.mapError(operationError("Failed to write bot memory.")),
+    ),
+    [WS_METHODS.botsMemoryDelete]: Effect.fn("BotsRpcHandlers.memoryDelete")(
+      function* (input: BotMemoryDeleteInput) {
+        if (!BOT_TOPIC_DELETE_PATH_PATTERN.test(input.relativePath)) {
+          return yield* new BotOperationError({
+            message:
+              "Only topic notes under topics/<slug>.md can be deleted. IDENTITY.md and MEMORY.md cannot be deleted.",
+            botId: input.botId,
+          });
+        }
+        const bot = yield* requireActiveBot(input.botId);
+        yield* botMemory.deleteFile(
+          bot,
+          input.relativePath,
+          input.expectedSha256 === undefined ? undefined : { expectedSha256: input.expectedSha256 },
+        );
+        return { botId: input.botId, relativePath: input.relativePath };
+      },
+      Effect.mapError(operationError("Failed to delete bot memory file.")),
     ),
     [WS_METHODS.botsPlaybooksList]: Effect.fn("BotsRpcHandlers.playbooksList")(
       function* (input: { readonly botId: BotId }) {
@@ -336,6 +431,19 @@ export function makeBotsRpcHandlers(deps: {
         return { playbook };
       },
       Effect.mapError(operationError("Failed to save bot playbook.")),
+    ),
+    [WS_METHODS.botsPlaybooksDelete]: Effect.fn("BotsRpcHandlers.playbooksDelete")(
+      function* (input: BotPlaybookDeleteInput) {
+        const bot = yield* requireActiveBot(input.botId);
+        const relativePath = `playbooks/${input.slug}.md`;
+        yield* botMemory.deleteFile(
+          bot,
+          relativePath,
+          input.expectedSha256 === undefined ? undefined : { expectedSha256: input.expectedSha256 },
+        );
+        return { botId: input.botId, slug: input.slug, relativePath };
+      },
+      Effect.mapError(operationError("Failed to delete bot playbook.")),
     ),
     [WS_METHODS.botsWorkflowStart]: (input: BotWorkflowStartInput) =>
       invokeWorkflow<PreviewAutomationWorkflowStartResult>({
@@ -364,17 +472,27 @@ export function makeBotsRpcHandlers(deps: {
     [WS_METHODS.botsSettingsUpdate]: (input: BotSettingsUpdateInput) =>
       bots.updateSettings(input).pipe(
         // Bots without their own model follow the new default from their next turn.
-        Effect.tap(() =>
-          bots.list().pipe(
-            Effect.flatMap((records) =>
-              Effect.forEach(
-                records.filter((bot) => bot.preferredModelSelection === null),
-                syncMainThreadModelQuietly,
-                { discard: true },
-              ),
-            ),
-            Effect.ignore,
-          ),
+        Effect.tap((botSettings) =>
+          Effect.gen(function* () {
+            const [settings, providers, records] = yield* Effect.all(
+              [deps.serverSettings.getSettings, deps.providerRegistry.getProviders, bots.list()],
+              { concurrency: 3 },
+            );
+            const context = { settings, providers, botSettings };
+            yield* Effect.forEach(
+              records.filter((bot) => bot.preferredModelSelection === null),
+              (bot) =>
+                syncMainThreadModelWithContext(bot, context).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Could not apply the bot model to its main thread", {
+                      botId: bot.id,
+                      cause,
+                    }),
+                  ),
+                ),
+              { concurrency: 4, discard: true },
+            );
+          }).pipe(Effect.ignore),
         ),
         Effect.map((settings) => ({ settings })),
         Effect.mapError(operationError("Failed to save bot settings.")),
@@ -384,6 +502,10 @@ export function makeBotsRpcHandlers(deps: {
         Effect.map((entry) => ({ entry })),
         Effect.mapError(operationError("Failed to configure the connected app.")),
       ),
+    [WS_METHODS.botsConnectedAppsTest]: (input: BotConnectedAppTestInput) =>
+      botConnectedApps
+        .testConnection(input)
+        .pipe(Effect.mapError(operationError("Failed to test the connected app."))),
     [WS_METHODS.botsConnectedAppsCatalog]: (_input: Record<string, never>) =>
       botConnectedApps.listCatalog().pipe(
         Effect.map((apps) => ({ apps })),

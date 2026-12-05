@@ -9,6 +9,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
   type BotConnectedAppCatalogEntryContract,
+  type BotConnectedAppScopeContract,
   type BotCreateInput,
   type BotMemoryFile,
   type BotPlaybook,
@@ -52,7 +53,7 @@ import { newMessageId } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjects, useQuietThreadShell, useQuietThreadShells } from "~/state/entities";
-import { readEnvironment } from "~/state/environments";
+import { readEnvironment, useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment, useEnvironmentThread } from "~/state/threads";
@@ -70,8 +71,12 @@ import {
   type BotManageList,
   botsListAtom,
   botsListStatusAtom,
+  botsWithArchivedListAtom,
   useBotsSupported,
   useCreateBrowserProfileForBot,
+  useDeleteBot,
+  useDeleteBotMemoryFile,
+  useDeleteBotPlaybook,
   useDeleteBotScheduledTask,
   useEnsureBotMainThread,
   useRunBotScheduledTaskNow,
@@ -166,10 +171,107 @@ function BotWorkspaceSkeleton({ label }: { label: ReactNode }) {
   );
 }
 
+function ArchivedBotWorkspace({ bot }: { readonly bot: EnvironmentBot }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const updateBot = useUpdateBot(bot.environmentId);
+  const deleteBot = useDeleteBot(bot.environmentId);
+  const [busy, setBusy] = useState(false);
+
+  const restore = () => {
+    if (busy) return;
+    setBusy(true);
+    void commandPromise(updateBot({ id: bot.id, archived: false }))
+      .then(() => {
+        toastManager.add({ type: "success", title: gt`Restored ${{ name: bot.name }}` });
+      })
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not restore bot`,
+          description: errorMessage(error),
+        });
+      })
+      .finally(() => setBusy(false));
+  };
+
+  const deletePermanently = () => {
+    if (busy) return;
+    const confirmation = requestConfirmDialog(
+      gt`Delete @${{ handle: bot.handle }} permanently?\nIts role, memory, and playbooks will be permanently removed. This cannot be undone.`,
+      { variant: "destructive" },
+    );
+    if (!confirmation) return;
+    void confirmation.then((confirmed) => {
+      if (!confirmed) return;
+      setBusy(true);
+      return commandPromise(deleteBot({ id: bot.id }))
+        .then(() => {
+          toastManager.add({ type: "success", title: gt`Deleted ${{ name: bot.name }}` });
+          void navigate({ to: "/bots" });
+        })
+        .catch((error: unknown) => {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not delete bot`,
+            description: errorMessage(error),
+          });
+        })
+        .finally(() => setBusy(false));
+    });
+  };
+
+  return (
+    <SidebarInset className="h-svh md:h-dvh">
+      <Empty className="flex-1" data-testid="bot-archived-workspace">
+        <EmptyHeader>
+          <EmptyTitle>{gt`${{ name: bot.name }} is archived`}</EmptyTitle>
+          <EmptyDescription>
+            <T>
+              Restore this bot to resume its chat and schedules, or delete it permanently to free a
+              fleet slot.
+            </T>
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button disabled={busy} onClick={restore} size="sm">
+              <T>Restore</T>
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={deletePermanently}
+              size="sm"
+              variant="destructive-outline"
+            >
+              <T>Delete permanently</T>
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => void navigate({ to: "/bots" })}
+              size="sm"
+              variant="outline"
+            >
+              <T>Back to Bots Hive</T>
+            </Button>
+          </div>
+        </EmptyContent>
+      </Empty>
+    </SidebarInset>
+  );
+}
+
 /** A bot's page: its main thread, with everything else it owns in the Manage sheet. */
-export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
+export function BotWorkspaceView({
+  botId,
+  initialManageTab,
+}: {
+  readonly botId: BotRecord["id"];
+  readonly initialManageTab?: BotWorkspaceTabId | undefined;
+}) {
   const supported = useBotsSupported();
   const liveBots = useAtomValue(botsListAtom);
+  const allBots = useAtomValue(botsWithArchivedListAtom);
   const listStatus = useAtomValue(botsListStatusAtom);
   const threadShells = useQuietThreadShells();
   const navigate = useNavigate();
@@ -181,6 +283,12 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
   const bots = withEffectiveBotActivity(liveBots, threadShells);
   const bot = bots.find((candidate) => candidate.id === botId);
   if (bot === undefined) {
+    const archivedBot = allBots.find(
+      (candidate) => candidate.id === botId && candidate.archivedAt !== null,
+    );
+    if (archivedBot !== undefined) {
+      return <ArchivedBotWorkspace bot={archivedBot} key={archivedBot.id} />;
+    }
     if (listStatus === "loading") {
       return (
         <SidebarInset className="h-svh md:h-dvh">
@@ -200,13 +308,20 @@ export function BotWorkspaceView({ botId }: { botId: BotRecord["id"] }) {
       </BotWorkspaceMessage>
     );
   }
-  return <BotWorkspace bot={bot} />;
+  return <BotWorkspace bot={bot} initialManageTab={initialManageTab} key={bot.id} />;
 }
 
-function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
+function BotWorkspace({
+  bot,
+  initialManageTab,
+}: {
+  readonly bot: EnvironmentBot & BotActivity;
+  readonly initialManageTab?: BotWorkspaceTabId | undefined;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
   const { environmentId } = bot;
+  const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const threadShells = useQuietThreadShells();
   const projects = useProjects();
   // Read before Manage opens: a playbook run or schedule picks its model as soon as it's clicked.
@@ -218,7 +333,9 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   const ensureMainThread = useEnsureBotMainThread(environmentId);
   const updateBot = useUpdateBot(environmentId);
   const writeMemoryFile = useWriteBotMemoryFile(environmentId);
+  const deleteMemoryFile = useDeleteBotMemoryFile(environmentId);
   const savePlaybook = useSaveBotPlaybook(environmentId);
+  const deletePlaybook = useDeleteBotPlaybook(environmentId);
   const startWorkflow = useStartBotWorkflow(environmentId);
   const stopWorkflow = useStopBotWorkflow(environmentId);
   const upsertScheduledTask = useUpsertBotScheduledTask(environmentId);
@@ -231,8 +348,8 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     reportFailure: false,
   });
   const [editorOpen, setEditorOpen] = useState(false);
-  const [manageOpen, setManageOpen] = useState(false);
-  const [manageTab, setManageTab] = useState<BotWorkspaceTabId>("threads");
+  const [manageOpen, setManageOpen] = useState(initialManageTab !== undefined);
+  const [manageTab, setManageTab] = useState<BotWorkspaceTabId>(initialManageTab ?? "threads");
   const [playbooksPopoverOpen, setPlaybooksPopoverOpen] = useState(false);
   const registry = useContext(RegistryContext);
   // A closed tab's lists skip live refreshes, so a copy cached seconds ago would still count as
@@ -278,7 +395,13 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   const [ensuredMainThreadId, setEnsuredMainThreadId] = useState<ThreadId | null>(null);
   const [mainThreadError, setMainThreadError] = useState<string | null>(null);
   const ensuringRef = useRef(false);
+  const recoveredDeadThreadRef = useRef<ThreadId | null>(null);
   const recordingTabIdRef = useRef<string | null>(null);
+  const activeRecordingRef = useRef<{
+    readonly botId: BotRecord["id"];
+    readonly threadId: ThreadId;
+    readonly tabId?: string;
+  } | null>(null);
 
   const mainThreadId = bot.mainThreadId ?? ensuredMainThreadId;
   const mainThreadRef = mainThreadId === null ? null : scopeThreadRef(environmentId, mainThreadId);
@@ -288,7 +411,17 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     mainThreadRef !== null && mainThreadShell === null ? mainThreadRef.threadId : null,
   );
   useOpenThreadFamily(mainThreadRef, mainThreadRef !== null && mainThreadShell === null);
-  const mainThreadHydrated = mainThreadShell !== null || Option.isSome(mainThreadDetail.data);
+  const mainThreadMissing =
+    mainThreadId !== null &&
+    (mainThreadShell?.archivedAt != null ||
+      (mainThreadShell === null &&
+        (mainThreadDetail.status === "deleted" ||
+          Option.isSome(mainThreadDetail.error) ||
+          (Option.isSome(mainThreadDetail.data) &&
+            (mainThreadDetail.data.value.thread.deletedAt !== null ||
+              mainThreadDetail.data.value.thread.archivedAt !== null)))));
+  const mainThreadHydrated =
+    !mainThreadMissing && (mainThreadShell !== null || Option.isSome(mainThreadDetail.data));
   const mainThreadEmpty = isBotMainThreadEmpty(
     mainThreadShell,
     Option.isSome(mainThreadDetail.data) ? mainThreadDetail.data.value : null,
@@ -303,7 +436,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     mainThreadEmpty;
   const schedulesNeeded = manageOpen && manageTab === "schedules";
   const connectedAppsNeeded =
-    (manageOpen && manageTab === "ecosystem") ||
+    (manageOpen && (manageTab === "ecosystem" || bot.connectedAppIds.length > 0)) ||
     editorOpen ||
     (mainThreadEmpty && bot.connectedAppIds.length > 0);
   const memoryQuery = useEnvironmentQuery(memoryNeeded ? botMemoryAtom(bot.id) : null);
@@ -327,10 +460,12 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     tasks: [] as readonly ScheduledTask[],
   }).tasks;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to allocate the bot's main thread; after a failure it waits for Try again
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to allocate or recover the bot's main thread when missing/deleted/archived
   useEffect(() => {
-    if (mainThreadId !== null || mainThreadError !== null) return;
+    const needsRecovery = mainThreadMissing && recoveredDeadThreadRef.current !== mainThreadId;
+    if ((mainThreadId !== null && !needsRecovery) || mainThreadError !== null) return;
     if (ensuringRef.current) return;
+    if (needsRecovery) recoveredDeadThreadRef.current = mainThreadId;
     ensuringRef.current = true;
     void ensureMainThread({ botId: bot.id })
       .then((result) => {
@@ -343,7 +478,36 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
       .finally(() => {
         ensuringRef.current = false;
       });
-  }, [bot.id, ensureMainThread, mainThreadError, mainThreadId]);
+  }, [bot.id, ensureMainThread, mainThreadError, mainThreadId, mainThreadMissing]);
+
+  const stopActiveRecording = useStableCallback(() => {
+    const active = activeRecordingRef.current;
+    if (active === null) return;
+    activeRecordingRef.current = null;
+    void stopWorkflow(active);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks active workflow recorder target for unmount/beforeunload cleanup
+  useEffect(() => {
+    const tabId = previewState.activeTabId ?? recordingTabIdRef.current;
+    activeRecordingRef.current =
+      recording.status === "recording" && mainThreadId !== null
+        ? {
+            botId: bot.id,
+            threadId: mainThreadId,
+            ...(tabId ? { tabId } : {}),
+          }
+        : null;
+  }, [bot.id, mainThreadId, previewState.activeTabId, recording.status]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases an active browser workflow recorder if the user navigates away or closes the window
+  useEffect(() => {
+    window.addEventListener("beforeunload", stopActiveRecording);
+    return () => {
+      window.removeEventListener("beforeunload", stopActiveRecording);
+      stopActiveRecording();
+    };
+  }, [stopActiveRecording]);
 
   const projectTitle = (projectId: ProjectId | null | undefined) =>
     projects.find((project) => project.id === projectId)?.title;
@@ -521,6 +685,8 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     return commandPromise(
       upsertScheduledTask(
         botScheduleUpsertInput({
+          ...(input.id === undefined ? {} : { id: input.id }),
+          ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
           mainThread: mainThreadShell,
           title: input.title,
           prompt: input.prompt,
@@ -578,6 +744,10 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
     void stopShowMeRecording();
   });
   const onSaveMemoryFile = useStableCallback(saveMemoryFile);
+  const onDeleteMemoryFile = useStableCallback(
+    (input: { readonly relativePath: string; readonly expectedSha256: string | null }) =>
+      commandPromise(deleteMemoryFile({ botId: bot.id, ...input })),
+  );
   const onSyncIdentityFromDisk = useStableCallback(() =>
     identityFile === undefined ? undefined : updateBotFields({ rolePrompt: identityFile.content }),
   );
@@ -587,6 +757,11 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
   const onSavePlaybook = useStableCallback((input: BotPlaybookDraftInput) =>
     commandPromise(savePlaybook({ botId: bot.id, ...input })),
   );
+  const onDeletePlaybook = useStableCallback(
+    (input: { readonly slug: string; readonly expectedSha256?: string | null | undefined }) =>
+      commandPromise(deletePlaybook({ botId: bot.id, ...input })),
+  );
+  const onClearRecording = useStableCallback(() => setRecording({ status: "idle" }));
   const onStartShowMeRecording = useStableCallback(startShowMeRecording);
   const onStopShowMeRecording = useStableCallback(stopShowMeRecording);
   const onSelectBrowserProfile = useStableCallback((profileId: BrowserProfile["id"] | null) =>
@@ -597,12 +772,25 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
       if (profile !== null) return updateBotFields({ browserProfileId: profile.id });
     }),
   );
-  const onSetConnectedAppGranted = useStableCallback((appId: string, granted: boolean) =>
-    updateBotFields({
-      connectedAppIds: granted
-        ? [...new Set([...bot.connectedAppIds, appId])]
-        : bot.connectedAppIds.filter((id) => id !== appId),
-    }),
+  const onSetConnectedAppGranted = useStableCallback((appId: string, granted: boolean) => {
+    const nextIds = granted
+      ? [...new Set([...bot.connectedAppIds, appId])]
+      : bot.connectedAppIds.filter((id) => id !== appId);
+    const nextScopes = { ...bot.connectedAppScopes };
+    if (!granted) delete nextScopes[appId];
+    return updateBotFields({
+      connectedAppIds: nextIds,
+      connectedAppScopes: nextScopes,
+    });
+  });
+  const onSetConnectedAppScope = useStableCallback(
+    (appId: string, scope: BotConnectedAppScopeContract) =>
+      updateBotFields({
+        connectedAppScopes: {
+          ...bot.connectedAppScopes,
+          [appId]: scope,
+        },
+      }),
   );
   const onToggleProject = useStableCallback((projectId: ProjectId, assigned: boolean) =>
     updateBotFields({
@@ -730,6 +918,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
           </SheetHeader>
           <BotWorkspaceRightPanel
             environmentId={environmentId}
+            environmentHttpBaseUrl={environmentHttpBaseUrl}
             activeTab={manageTab}
             bot={bot}
             browserProfiles={browserProfiles}
@@ -745,8 +934,11 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
             memoryFiles={memoryFiles}
             onActiveTabChange={changeManageTab}
             onAddSkill={onAddSkill}
+            onClearRecording={onClearRecording}
             onCreateDedicatedBrowserProfile={onCreateDedicatedBrowserProfile}
             onCreateSchedule={onCreateSchedule}
+            onDeleteMemoryFile={onDeleteMemoryFile}
+            onDeletePlaybook={onDeletePlaybook}
             onDeleteSchedule={onDeleteSchedule}
             onEditBot={onOpenEditor}
             onOpenBrowserTab={onOpenBrowserTab}
@@ -762,6 +954,7 @@ function BotWorkspace({ bot }: { readonly bot: EnvironmentBot & BotActivity }) {
             onSavePlaybook={onSavePlaybook}
             onSelectBrowserProfile={onSelectBrowserProfile}
             onSetConnectedAppGranted={onSetConnectedAppGranted}
+            onSetConnectedAppScope={onSetConnectedAppScope}
             onStartShowMeRecording={onStartShowMeRecording}
             onStopShowMeRecording={onStopShowMeRecording}
             onSyncIdentityFromDisk={onSyncIdentityFromDisk}

@@ -64,29 +64,42 @@ export function makeBotThreadLauncher({
     { readonly projectId: ProjectId; readonly project: Project | null },
     BotOperationError
   > {
-    const resolvedProjectId = yield* Effect.gen(function* () {
-      if (projectId !== undefined) {
-        if (bot.assignedProjectIds.length > 0 && !bot.assignedProjectIds.includes(projectId)) {
-          return yield* new BotOperationError({
-            message: "That project is not assigned to this bot.",
-            botId: bot.id,
-          });
-        }
-        return projectId;
+    if (projectId !== undefined) {
+      if (bot.assignedProjectIds.length > 0 && !bot.assignedProjectIds.includes(projectId)) {
+        return yield* new BotOperationError({
+          message: "That project is not assigned to this bot.",
+          botId: bot.id,
+        });
       }
-      const assigned = bot.assignedProjectIds[0];
-      if (assigned !== undefined) return assigned;
-      return (yield* managedFolders.ensureScratchProject.pipe(
-        Effect.mapError(operationError("Failed to prepare a project for this bot.", bot.id)),
-      )).projectId;
-    });
+      const project = yield* projectService
+        .getById(projectId)
+        .pipe(
+          Effect.mapError(operationError("Failed to load the bot project.", bot.id)),
+          Effect.map(Option.getOrNull),
+        );
+      return { projectId, project };
+    }
+    for (const candidateId of bot.assignedProjectIds) {
+      const candidate = yield* projectService
+        .getById(candidateId)
+        .pipe(
+          Effect.mapError(operationError("Failed to load the bot project.", bot.id)),
+          Effect.map(Option.getOrNull),
+        );
+      if (candidate !== null) {
+        return { projectId: candidateId, project: candidate };
+      }
+    }
+    const scratchProjectId = (yield* managedFolders.ensureScratchProject.pipe(
+      Effect.mapError(operationError("Failed to prepare a project for this bot.", bot.id)),
+    )).projectId;
     const project = yield* projectService
-      .getById(resolvedProjectId)
+      .getById(scratchProjectId)
       .pipe(
         Effect.mapError(operationError("Failed to load the bot project.", bot.id)),
         Effect.map(Option.getOrNull),
       );
-    return { projectId: resolvedProjectId, project };
+    return { projectId: scratchProjectId, project };
   });
 
   const modelForBot = Effect.fn("BotThreadLauncher.modelForBot")(function* (
@@ -128,13 +141,14 @@ export function makeBotThreadLauncher({
   ) {
     const { projectId, project } = yield* projectForBot(bot);
     const runtimeMode = yield* runtimeModeForBot(bot, projectId, project);
+    const modelSelection = yield* modelForBot(bot, project, fallbackModel);
     const result = yield* threadLaunch
       .launch({
         commandId: yield* newCommandId,
         projectId,
         title: botMainThreadTitle(bot.name),
         titleRenamed: true,
-        modelSelection: yield* modelForBot(bot, project, fallbackModel),
+        modelSelection,
         runtimeMode,
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
         workspaceStrategy: { type: "root" },
@@ -156,7 +170,7 @@ export function makeBotThreadLauncher({
     yield* bots
       .setMainThreadId({ id: bot.id, threadId: result.threadId })
       .pipe(Effect.mapError(operationError("Failed to save the bot main thread.", bot.id)));
-    return { threadId: result.threadId, projectId, runtimeMode };
+    return { threadId: result.threadId, projectId, runtimeMode, modelSelection };
   });
 
   return { modelForBot, runtimeModeForBot, createMainThread };

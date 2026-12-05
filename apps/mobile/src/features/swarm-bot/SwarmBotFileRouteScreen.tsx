@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentQuery } from "../../state/query";
@@ -115,17 +116,34 @@ function FileEditor(props: {
   const writeMemoryFile = useAtomCommand(swarmBotEnvironment.writeMemoryFile, {
     reportFailure: false,
   });
+  const deleteMemoryFile = useAtomCommand(swarmBotEnvironment.deleteMemoryFile, {
+    reportFailure: false,
+  });
   const savePlaybook = useAtomCommand(swarmBotEnvironment.savePlaybook, { reportFailure: false });
+  const deletePlaybook = useAtomCommand(swarmBotEnvironment.deletePlaybook, {
+    reportFailure: false,
+  });
   const updateBot = useAtomCommand(swarmBotEnvironment.update, { reportFailure: false });
   const canWriteMemory = useAtomValue(
     swarmBotEnvironment.writeMemoryFile.permissionAtom(props.environmentId),
   );
+  const canDeleteMemory = useAtomValue(
+    swarmBotEnvironment.deleteMemoryFile.permissionAtom(props.environmentId),
+  );
   const canSavePlaybook = useAtomValue(
     swarmBotEnvironment.savePlaybook.permissionAtom(props.environmentId),
+  );
+  const canDeletePlaybook = useAtomValue(
+    swarmBotEnvironment.deletePlaybook.permissionAtom(props.environmentId),
   );
   const canUpdateBot = useAtomValue(swarmBotEnvironment.update.permissionAtom(props.environmentId));
   const canSave =
     props.kind === "playbook" ? canSavePlaybook : isIdentity ? canUpdateBot : canWriteMemory;
+  const canDelete =
+    !isNew &&
+    (props.kind === "playbook"
+      ? playbook !== null && canDeletePlaybook
+      : stored?.kind === "topic" && canDeleteMemory);
   const [name, setName] = useState(playbook?.title ?? "");
   const [description, setDescription] = useState(playbook?.description ?? "");
   // memoryRead returns a playbook with its frontmatter; the list gives the body alone.
@@ -203,6 +221,53 @@ function FileEditor(props: {
         gt`Could not restore the role`,
       ),
     );
+  };
+  const confirmDelete = () => {
+    if (saving || !canDelete) return;
+    const targetName =
+      props.kind === "playbook" ? (playbook?.title ?? "") : (stored?.relativePath ?? "");
+    Dialog.confirm({
+      title:
+        props.kind === "playbook"
+          ? gt`Delete playbook "${{ title: targetName }}"?`
+          : gt`Delete ${{ path: targetName }}?`,
+      message:
+        props.kind === "playbook"
+          ? gt`This permanently removes the playbook from this bot.`
+          : gt`This permanently removes this topic note from this bot's memory.`,
+      confirmText: gt`Delete`,
+      destructive: true,
+      onConfirm: () => {
+        setSaving(true);
+        if (props.kind === "playbook" && playbook !== null) {
+          void settleSwarmBotCommand(
+            deletePlaybook({
+              environmentId: props.environmentId,
+              input: {
+                botId: props.botId,
+                slug: playbook.slug,
+                ...(stored?.sha256 === undefined ? {} : { expectedSha256: stored.sha256 }),
+              },
+            }),
+            gt`Could not delete the playbook`,
+          ).then(done);
+          return;
+        }
+        if (stored !== null) {
+          void settleSwarmBotCommand(
+            deleteMemoryFile({
+              environmentId: props.environmentId,
+              input: {
+                botId: props.botId,
+                relativePath: stored.relativePath,
+                expectedSha256: stored.sha256,
+              },
+            }),
+            gt`Could not delete the note`,
+          ).then(done);
+        }
+      },
+    });
   };
 
   const title = isNew
@@ -308,6 +373,14 @@ function FileEditor(props: {
               disabled={problem !== null}
               loading={saving}
               onPress={() => void save()}
+            />
+          ) : null}
+          {canDelete ? (
+            <SwarmBotButton
+              tone="quiet"
+              label={props.kind === "playbook" ? gt`Delete playbook` : gt`Delete note`}
+              disabled={saving}
+              onPress={confirmDelete}
             />
           ) : null}
         </ScrollView>

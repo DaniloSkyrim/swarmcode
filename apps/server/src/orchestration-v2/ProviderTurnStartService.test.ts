@@ -1490,6 +1490,17 @@ function makeLocalCommandHarness(input: {
         } as unknown as BotService.BotService["Service"]),
         Layer.succeed(BotMemoryService.BotMemoryService, {
           buildBotPromptContext: () => Effect.succeed(input.bot?.memoryContext ?? ""),
+          buildBotPromptSections: () =>
+            Effect.succeed({
+              identity: {
+                content: input.bot?.memoryContext ?? "",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+              memory: {
+                content: "## Always-loaded memory\n(none)",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            }),
         } as unknown as BotMemoryService.BotMemoryService["Service"]),
         Layer.succeed(BotConnectedAppsService.BotConnectedAppsService, {
           resolveForBot: () =>
@@ -2270,18 +2281,24 @@ effectIt.effect("adds bot persona memory and connected-app context to the provid
       },
     });
     yield* harness.start;
-    expect(harness.startTurn.mock.calls[0]?.[0].appContext).toEqual([
+    const appContext = harness.startTurn.mock.calls[0]?.[0].appContext ?? [];
+    expect(appContext).toEqual([
       expect.objectContaining({
-        key: `bot_persona_${botId}`,
+        key: `bot_identity_${botId}`,
         text: expect.stringContaining("Relay identity"),
       }),
+      expect.objectContaining({
+        key: `bot_memory_${botId}`,
+        text: expect.stringContaining("## Always-loaded memory"),
+      }),
+      expect.objectContaining({
+        key: `bot_apps_${botId}`,
+        text: expect.stringContaining("Use GitHub read-only."),
+      }),
     ]);
-    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain(
-      "Use GitHub read-only.",
-    );
-    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain(`id="${botId}"`);
-    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain("t3_thread_send");
-    expect(harness.startTurn.mock.calls[0]?.[0].appContext?.[0]?.text).toContain("bot_handoff");
+    expect(appContext[0]?.text).toContain(`id="${botId}"`);
+    expect(appContext[0]?.text).toContain("t3_thread_send");
+    expect(appContext[0]?.text).not.toContain("bot_handoff");
   }),
 );
 

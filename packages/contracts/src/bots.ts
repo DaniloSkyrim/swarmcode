@@ -18,6 +18,25 @@ import { PreviewAutomationWorkflowStep } from "./previewAutomation.ts";
 
 export const BOT_MENTION_KIND = "r3-bot";
 
+export const BOT_IDENTITY_MAX_BYTES = 32_768;
+export const BOT_MEMORY_FILE_MAX_BYTES = 131_072;
+export const BOT_PLAYBOOK_MAX_BYTES = 65_536;
+
+export const BotConnectedAppScopeContract = Schema.Literals(["read", "write"]);
+export type BotConnectedAppScopeContract = typeof BotConnectedAppScopeContract.Type;
+
+export const BotConnectedAppAuthHeaderContract = Schema.Literals([
+  "authorization",
+  "x-consumer-api-key",
+]);
+export type BotConnectedAppAuthHeaderContract = typeof BotConnectedAppAuthHeaderContract.Type;
+
+export const BotConnectedAppScopesContract = Schema.Record(
+  Schema.String,
+  BotConnectedAppScopeContract,
+);
+export type BotConnectedAppScopesContract = typeof BotConnectedAppScopesContract.Type;
+
 export const BOT_HANDLE_PATTERN = /^[a-z0-9][a-z0-9-_]{0,31}$/;
 export const BotHandle = TrimmedNonEmptyString.check(Schema.isPattern(BOT_HANDLE_PATTERN));
 export type BotHandle = typeof BotHandle.Type;
@@ -73,6 +92,7 @@ export const BotRecord = Schema.Struct({
   assignedProjectIds: Schema.Array(ProjectId),
   skillNames: Schema.Array(TrimmedNonEmptyString),
   connectedAppIds: Schema.Array(TrimmedNonEmptyString),
+  connectedAppScopes: Schema.optional(BotConnectedAppScopesContract),
   browserProfileId: Schema.NullOr(Schema.String),
   mainThreadId: Schema.NullOr(ThreadId),
   memoryRoot: Schema.String,
@@ -136,6 +156,7 @@ export const BotCreateInput = Schema.Struct({
   assignedProjectIds: Schema.optional(Schema.Array(ProjectId)),
   skillNames: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   connectedAppIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  connectedAppScopes: Schema.optional(BotConnectedAppScopesContract),
   browserProfileId: Schema.optional(Schema.NullOr(Schema.String)),
   mainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
 });
@@ -155,6 +176,7 @@ export const BotUpdateInput = Schema.Struct({
   assignedProjectIds: Schema.optional(Schema.Array(ProjectId)),
   skillNames: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   connectedAppIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  connectedAppScopes: Schema.optional(BotConnectedAppScopesContract),
   browserProfileId: Schema.optional(Schema.NullOr(Schema.String)),
   mainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   archived: Schema.optional(Schema.Boolean),
@@ -228,7 +250,7 @@ export type BotMemoryListResult = typeof BotMemoryListResult.Type;
 export const BotMemoryWriteInput = Schema.Struct({
   botId: BotId,
   relativePath: TrimmedNonEmptyString,
-  content: Schema.String,
+  content: Schema.String.check(Schema.isMaxLength(BOT_MEMORY_FILE_MAX_BYTES)),
   expectedSha256: Schema.optional(Schema.NullOr(Sha256Hex)),
 });
 export type BotMemoryWriteInput = typeof BotMemoryWriteInput.Type;
@@ -238,15 +260,42 @@ export const BotMemoryWriteResult = Schema.Struct({
 });
 export type BotMemoryWriteResult = typeof BotMemoryWriteResult.Type;
 
+export const BotMemoryDeleteInput = Schema.Struct({
+  botId: BotId,
+  relativePath: TrimmedNonEmptyString,
+  expectedSha256: Schema.optional(Schema.NullOr(Sha256Hex)),
+});
+export type BotMemoryDeleteInput = typeof BotMemoryDeleteInput.Type;
+
+export const BotMemoryDeleteResult = Schema.Struct({
+  botId: BotId,
+  relativePath: TrimmedNonEmptyString,
+});
+export type BotMemoryDeleteResult = typeof BotMemoryDeleteResult.Type;
+
 export const BotPlaybookSaveInput = Schema.Struct({
   botId: BotId,
   slug: BotSlug,
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
-  content: Schema.String,
+  content: Schema.String.check(Schema.isMaxLength(BOT_PLAYBOOK_MAX_BYTES)),
   expectedSha256: Schema.optional(Schema.NullOr(Sha256Hex)),
 });
 export type BotPlaybookSaveInput = typeof BotPlaybookSaveInput.Type;
+
+export const BotPlaybookDeleteInput = Schema.Struct({
+  botId: BotId,
+  slug: BotSlug,
+  expectedSha256: Schema.optional(Schema.NullOr(Sha256Hex)),
+});
+export type BotPlaybookDeleteInput = typeof BotPlaybookDeleteInput.Type;
+
+export const BotPlaybookDeleteResult = Schema.Struct({
+  botId: BotId,
+  slug: BotSlug,
+  relativePath: TrimmedNonEmptyString,
+});
+export type BotPlaybookDeleteResult = typeof BotPlaybookDeleteResult.Type;
 
 export const BotFactoryPlaybook = Schema.Struct({
   slug: BotPlaybookSaveInput.fields.slug,
@@ -398,9 +447,6 @@ export const BotConnectedAppStatusContract = Schema.Literals([
 ]);
 export type BotConnectedAppStatusContract = typeof BotConnectedAppStatusContract.Type;
 
-export const BotConnectedAppScopeContract = Schema.Literals(["read", "write"]);
-export type BotConnectedAppScopeContract = typeof BotConnectedAppScopeContract.Type;
-
 export const BotConnectedAppSetupRecipeInput = Schema.Struct({
   appId: TrimmedNonEmptyString,
 });
@@ -451,6 +497,8 @@ export const BotConnectedAppCatalogEntryContract = Schema.Struct({
   setupHint: Schema.String,
   defaultScope: BotConnectedAppScopeContract,
   status: BotConnectedAppStatusContract,
+  configuredUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  authHeader: Schema.optionalKey(BotConnectedAppAuthHeaderContract),
   setup: Schema.optionalKey(BotConnectedAppSetupRecipeContract),
 });
 export type BotConnectedAppCatalogEntryContract = typeof BotConnectedAppCatalogEntryContract.Type;
@@ -469,6 +517,7 @@ export const BotConnectedAppConfigureInput = Schema.Struct({
   appId: TrimmedNonEmptyString,
   mcpUrl: Schema.optional(Schema.String),
   apiKey: Schema.optional(Schema.String),
+  authHeader: Schema.optional(BotConnectedAppAuthHeaderContract),
   clear: Schema.optional(Schema.Boolean),
 });
 export type BotConnectedAppConfigureInput = typeof BotConnectedAppConfigureInput.Type;
@@ -477,6 +526,23 @@ export const BotConnectedAppConfigureResult = Schema.Struct({
   entry: BotConnectedAppCatalogEntryContract,
 });
 export type BotConnectedAppConfigureResult = typeof BotConnectedAppConfigureResult.Type;
+
+export const BotConnectedAppTestInput = Schema.Struct({
+  appId: TrimmedNonEmptyString,
+  mcpUrl: Schema.optional(Schema.String),
+  apiKey: Schema.optional(Schema.String),
+  authHeader: Schema.optional(BotConnectedAppAuthHeaderContract),
+});
+export type BotConnectedAppTestInput = typeof BotConnectedAppTestInput.Type;
+
+export const BotConnectedAppTestResult = Schema.Struct({
+  ok: Schema.Boolean,
+  toolCount: Schema.Int,
+  readOnlyCount: Schema.Int,
+  latencyMs: Schema.Number,
+  error: Schema.optional(Schema.String),
+});
+export type BotConnectedAppTestResult = typeof BotConnectedAppTestResult.Type;
 
 /** Settings shared by every bot, kept in bots.sqlite (never the state database). */
 export const BotGlobalSettings = Schema.Struct({

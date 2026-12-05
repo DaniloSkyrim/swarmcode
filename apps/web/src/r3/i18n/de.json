@@ -839,5 +839,62 @@
   "f2c3579fc4ffe965": "Wing tint",
   "cbd93c7072671b81": "Hive cell",
   "ff5d478ce8483ead": "Audition mood",
-  "639492ad5e1621b8": "Playbooks"
+  "639492ad5e1621b8": "Playbooks",
+  "787d3628dca445ec": "Saved playbook",
+  "e02ef8de7758dcf3": "View playbooks",
+  "d7ca186be3ef97b0": [
+    "Connected (",
+    ["total"],
+    " tools, ",
+    ["readOnly"],
+    " read-only, ",
+    ["latency"],
+    "ms)"
+  ],
+  "aa03bb2667a43532": "Connection test failed.",
+  "ecea0195303bda42": "Testing…",
+  "044b2cc9f591b198": "Test connection",
+  "6288fbdd8705cc6b": [
+    "Allow @",
+    ["handle"],
+    " write access to ",
+    ["name"],
+    "?\nWrite scope lets this bot invoke non-read-only tools in ",
+    ["name"],
+    ". Outbound or externally visible actions still require your confirmation."
+  ],
+  "167fa69079c4fdfe": "Auth header",
+  "647a4334bbc05742": "Switch to read-only",
+  "03222c79a86a2eac": "Allow write",
+  "eb9ed695a74fffe0": "Check the connection to this environment and try again.",
+  "74d2b9e2c6089470": [
+    "Delete ",
+    ["path"],
+    "?\nThis permanently removes this topic note from the bot's memory."
+  ],
+  "8d01ed931a4c5812": "Deleting…",
+  "1e3f277cb168f40d": [
+    "Delete playbook \"",
+    ["title"],
+    "\"?\nThis permanently removes playbooks/",
+    ["slug"],
+    ".md."
+  ],
+  "1000a06df2f5a649": "Could not copy webhook URL",
+  "191b238b6f3d3bb6": [
+    "Delete schedule \"",
+    ["title"],
+    "\"?\nThis bot will stop running this scheduled task."
+  ],
+  "bbc376f14711c6fb": "Signed",
+  "0a59355a2d512a5a": "Copy URL",
+  "9a62beacbbc61b40": "Edit schedule",
+  "aa184629aa9d80bd": [
+    "Delete @",
+    ["handle"],
+    " permanently?\nIts role, memory, and playbooks will be permanently removed. This cannot be undone."
+  ],
+  "01fb3507bca7ba69": [["name"], " is archived"],
+  "9ec92adc1e8fa308": "Restore this bot to resume its chat and schedules, or delete it permanently to free a fleet slot.",
+  "7894213300549b81": "Back to Bots Hive"
 }

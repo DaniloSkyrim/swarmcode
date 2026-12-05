@@ -58,9 +58,13 @@ function formatBotMentionContext(
   const handoff =
     source.botId === bot.id
       ? "This is the bot the current thread works for."
-      : bot.mainThreadId !== null
-        ? `To give this bot work, call bot_open with handle="${bot.handle}" and message, or send the task to its main chat with t3_thread_send and threadId="${bot.mainThreadId}".`
-        : `To give this bot work, call bot_open with handle="${bot.handle}" and message to open its main chat and send the task.`;
+      : source.botId !== undefined
+        ? bot.mainThreadId !== null
+          ? `To collaborate with this bot, send the task to its main chat with t3_thread_send and threadId="${bot.mainThreadId}".`
+          : `This bot (@${bot.handle}) has no main chat yet; ask the user to open it first before sending work.`
+        : bot.mainThreadId !== null
+          ? `To give this bot work, call bot_open with handle="${bot.handle}" and message, or send the task to its main chat with t3_thread_send and threadId="${bot.mainThreadId}".`
+          : `To give this bot work, call bot_open with handle="${bot.handle}" and message to open its main chat and send the task.`;
   return [
     `Bot: ${excerpt(bot.name, 100)} (@${bot.handle})`,
     `Role: ${excerpt(bot.title ?? bot.description ?? bot.rolePrompt, 220) || "Unspecified"}`,

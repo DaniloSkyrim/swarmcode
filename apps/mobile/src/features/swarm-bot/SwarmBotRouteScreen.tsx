@@ -4,6 +4,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   MessageId,
+  type BotConnectedAppScopeContract,
   type BotId,
   type BotPlaybook,
   type BotSummary,
@@ -122,7 +123,15 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   }
 
   const mainThread = async (): Promise<ThreadId | null> => {
-    if (bot.mainThreadId !== null) return bot.mainThreadId;
+    if (bot.mainThreadId !== null) {
+      const liveMain = shells.find(
+        (candidate) =>
+          candidate.environmentId === environmentId &&
+          candidate.id === bot.mainThreadId &&
+          candidate.archivedAt === null,
+      );
+      if (liveMain !== undefined) return bot.mainThreadId;
+    }
     const ensured = await settleSwarmBotCommand(
       ensureMainThread({ environmentId, input: { botId } }),
       gt`Could not open the bot's chat`,
@@ -908,15 +917,51 @@ function BotAccess(
     savingAppsRef.current.add(appId);
     setSavingAppIds(new Set(savingAppsRef.current));
     const nextIds = toggleBotConnectedAppId(props.bot.connectedAppIds, appId, granted);
+    const nextScopes = { ...props.bot.connectedAppScopes };
+    if (!granted) delete nextScopes[appId];
     await settleSwarmBotCommand(
       updateBot({
         environmentId: props.environmentId,
-        input: { id: props.bot.id, connectedAppIds: [...nextIds] },
+        input: { id: props.bot.id, connectedAppIds: [...nextIds], connectedAppScopes: nextScopes },
       }),
       gt`Could not update connected apps`,
     );
     savingAppsRef.current.delete(appId);
     setSavingAppIds(new Set(savingAppsRef.current));
+  };
+
+  const setAppScope = (appId: string, appName: string, nextScope: BotConnectedAppScopeContract) => {
+    if (!props.canUpdate || savingAppsRef.current.has(appId)) return;
+    const apply = async () => {
+      savingAppsRef.current.add(appId);
+      setSavingAppIds(new Set(savingAppsRef.current));
+      await settleSwarmBotCommand(
+        updateBot({
+          environmentId: props.environmentId,
+          input: {
+            id: props.bot.id,
+            connectedAppScopes: {
+              ...props.bot.connectedAppScopes,
+              [appId]: nextScope,
+            },
+          },
+        }),
+        gt`Could not update connected app scope`,
+      );
+      savingAppsRef.current.delete(appId);
+      setSavingAppIds(new Set(savingAppsRef.current));
+    };
+    if (nextScope === "write") {
+      Dialog.confirm({
+        title: gt`Allow write access to ${{ app: appName }}?`,
+        message: gt`Write access lets @${{ handle: props.bot.handle }} invoke non-read-only tools in ${{ app: appName }}.`,
+        confirmText: gt`Allow write`,
+        destructive: true,
+        onConfirm: () => void apply(),
+      });
+      return;
+    }
+    void apply();
   };
 
   const orderedApps = orderBotConnectedApps(catalog.data?.apps ?? [], props.bot.connectedAppIds);
@@ -1027,8 +1072,9 @@ function BotAccess(
         <Quiet>{gt`No connected apps are configured on this environment.`}</Quiet>
       ) : null}
       {orderedApps.map(({ entry, granted }) => {
+        const currentScope = props.bot.connectedAppScopes?.[entry.id] ?? entry.defaultScope;
         const statusLabel = m(BOT_CONNECTED_APP_STATUS_LABELS[entry.status]);
-        const scopeLabel = m(BOT_CONNECTED_APP_SCOPE_LABELS[entry.defaultScope]);
+        const scopeLabel = m(BOT_CONNECTED_APP_SCOPE_LABELS[currentScope]);
         const detail =
           entry.status === "needs_config" && entry.setupHint
             ? `${statusLabel} · ${entry.setupHint}`
@@ -1045,6 +1091,12 @@ function BotAccess(
             title={entry.name}
             detail={detail}
             detailColor={detailColor}
+            onPress={
+              granted && props.canUpdate
+                ? () =>
+                    setAppScope(entry.id, entry.name, currentScope === "write" ? "read" : "write")
+                : undefined
+            }
             trailing={
               <NativeSwitch
                 accessibilityLabel={gt`Allow ${{ app: entry.name }} for ${{ bot: props.bot.name }}`}

@@ -31,7 +31,7 @@ const appAccess = Effect.fn("mcp.bots.appAccess")(function* (appId: string) {
   const id = canonicalConnectedAppId(appId);
   const connectedApps = yield* BotConnectedAppsService;
   const { apps } = yield* connectedApps
-    .resolveForBot(bot.connectedAppIds)
+    .resolveForBot(bot.connectedAppIds, bot.connectedAppScopes)
     .pipe(Effect.mapError(connectedAppsFailure));
   const grant = apps.find((app) => canonicalConnectedAppId(app.id) === id);
   if (grant === undefined)

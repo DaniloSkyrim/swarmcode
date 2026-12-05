@@ -1,14 +1,17 @@
 import {
+  BotConnectedAppAuthHeaderContract,
   type BotConnectedAppConfigureInput,
+  type BotConnectedAppTestInput,
+  type BotConnectedAppTestResult,
   IssueTrackerKind,
   isSecretReference,
   type ServerSettings,
   type ServerSettingsError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -20,6 +23,7 @@ import * as Semaphore from "effect/Semaphore";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ConnectedAppMcpClient from "./ConnectedAppMcpClient.ts";
 import type { ConnectedAppEndpoint } from "./ConnectedAppMcpClient.ts";
 import * as ServerConfig from "../config.ts";
 import { issueTrackerSecretName } from "../issue/IssueTrackerHostLive.ts";
@@ -52,6 +56,8 @@ export interface BotConnectedAppCatalogItem {
 
 export interface BotConnectedAppCatalogEntry extends BotConnectedAppCatalogItem {
   readonly status: BotConnectedAppStatus;
+  readonly configuredUrl?: string;
+  readonly authHeader?: BotConnectedAppAuthHeaderContract;
   readonly setup?: BotConnectedAppSetupRecipe;
 }
 
@@ -243,10 +249,14 @@ type BotConnectedAppsServiceFailure = ServerSettingsError | BotConnectedAppConfi
 const PersistedConnectedApp = Schema.Struct({
   appId: Schema.String,
   mcpUrl: Schema.optionalKey(Schema.String),
+  authHeader: Schema.optionalKey(BotConnectedAppAuthHeaderContract),
   hasSecret: Schema.Boolean,
   updatedAt: Schema.String,
 });
 type PersistedConnectedApp = typeof PersistedConnectedApp.Type;
+
+const defaultAuthHeaderFor = (appId: string): BotConnectedAppAuthHeaderContract =>
+  appId === "composio" ? "x-consumer-api-key" : "authorization";
 
 const PersistedConnectedAppsFile = Schema.Struct({
   version: Schema.Literal(1),
@@ -291,7 +301,11 @@ const validQuickConnectMcpUrl = (value: string): string | null => {
     return null;
   }
   const localHttp =
-    url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+    url.protocol === "http:" &&
+    (url.hostname === "127.0.0.1" ||
+      url.hostname === "localhost" ||
+      url.hostname === "[::1]" ||
+      url.hostname === "::1");
   if (url.protocol !== "https:" && !localHttp) return null;
   if (url.username.length > 0 || url.password.length > 0) return null;
   for (const key of url.searchParams.keys()) {
@@ -605,6 +619,8 @@ const savedCustomCatalogEntry = (
   icon: "plug",
   authKind: "mcp",
   status: config.mcpUrl === undefined ? "needs_config" : "connected",
+  ...(config.mcpUrl === undefined ? {} : { configuredUrl: config.mcpUrl }),
+  authHeader: config.authHeader ?? defaultAuthHeaderFor(config.appId),
   setupHint: "Configured with Quick Connect; credentials stay in the server secret store.",
   defaultScope: "read",
 });
@@ -616,14 +632,26 @@ const buildCatalog = (
   appName = "T3 Code",
 ) => {
   const discovered = discoverMcpApps(settings);
+  const composioId = canonicalConnectedAppId("composio");
   const entries = builtInCatalog(appName).map((app): BotConnectedAppCatalogEntry => {
+    const canonicalId = canonicalConnectedAppId(app.id);
+    const saved = savedApps[canonicalId];
+    const effectiveSaved =
+      saved?.mcpUrl !== undefined
+        ? saved
+        : COMPOSIO_BACKED_APP_IDS.has(app.id) && savedApps[composioId]?.mcpUrl !== undefined
+          ? savedApps[composioId]
+          : undefined;
     const entry: BotConnectedAppCatalogEntry = {
       ...app,
       status: builtInStatus(app, environment, settings, discovered, savedApps),
+      ...(saved?.mcpUrl !== undefined ? { configuredUrl: saved.mcpUrl } : {}),
+      authHeader:
+        effectiveSaved?.authHeader ?? defaultAuthHeaderFor(effectiveSaved?.appId ?? canonicalId),
     };
     return {
       ...entry,
-      setup: recipeFor(entry, discovered.get(canonicalConnectedAppId(entry.id)), appName),
+      setup: recipeFor(entry, discovered.get(canonicalId), appName),
     };
   });
   const customEntries = [...discovered.values()]
@@ -638,6 +666,8 @@ const buildCatalog = (
           : {
               ...entry,
               status: "connected" as const,
+              configuredUrl: saved.mcpUrl,
+              authHeader: saved.authHeader ?? defaultAuthHeaderFor(app.canonicalId),
               setupHint:
                 "Configured with Quick Connect; credentials stay in the server secret store.",
             };
@@ -871,6 +901,10 @@ export class BotConnectedAppsService extends Context.Service<
     readonly endpointFor: (
       appId: string,
     ) => Effect.Effect<ConnectedAppEndpoint | null, BotConnectedAppsServiceFailure>;
+    /** Verifies a saved or candidate connected app endpoint by listing its remote MCP tools. */
+    readonly testConnection: (
+      input: BotConnectedAppTestInput,
+    ) => Effect.Effect<BotConnectedAppTestResult, BotConnectedAppsServiceFailure>;
   }
 >()("t3/bots/BotConnectedAppsService") {}
 
@@ -879,7 +913,7 @@ const make = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const random = yield* SecureRandom.SecureRandom;
+  const mcpClientOption = yield* Effect.serviceOption(ConnectedAppMcpClient.ConnectedAppMcpClient);
   const configureLock = yield* Semaphore.make(1);
   const connectedAppsDirectory = path.join(serverConfig.stateDir, "bots");
   const connectedAppsPath = path.join(connectedAppsDirectory, "connected-apps.json");
@@ -924,30 +958,7 @@ const make = Effect.gen(function* () {
   });
 
   const writeConnectedAppsFile = Effect.fnUntraced(function* (next: PersistedConnectedAppsFile) {
-    yield* fileSystem
-      .makeDirectory(connectedAppsDirectory, { recursive: true })
-      .pipe(
-        Effect.mapError((cause) =>
-          configurationError(
-            "write",
-            "connected-apps",
-            "Failed to prepare the connected app configuration directory.",
-            cause,
-          ),
-        ),
-      );
-    const temporaryPath = `${connectedAppsPath}.${yield* random
-      .uuidV4()
-      .pipe(
-        Effect.mapError((cause) =>
-          configurationError(
-            "write",
-            "connected-apps",
-            "Failed to prepare the connected app configuration write.",
-            cause,
-          ),
-        ),
-      )}.tmp`;
+    const isWindows = (yield* HostProcess.Platform) === "win32";
     const serialized = yield* encodeConnectedAppsFile(next).pipe(
       Effect.mapError((cause) =>
         configurationError(
@@ -958,19 +969,15 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    yield* Effect.gen(function* () {
-      yield* fileSystem.writeFileString(
-        temporaryPath,
-        `${serialized}
-`,
-        {
-          mode: 0o600,
-        },
-      );
-      yield* fileSystem.chmod(temporaryPath, 0o600);
-      yield* fileSystem.rename(temporaryPath, connectedAppsPath);
-      yield* fileSystem.chmod(connectedAppsPath, 0o600);
+    yield* writeFileStringAtomically({
+      filePath: connectedAppsPath,
+      contents: `${serialized}\n`,
     }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.tap(() =>
+        isWindows ? Effect.void : fileSystem.chmod(connectedAppsPath, 0o600).pipe(Effect.ignore),
+      ),
       Effect.mapError((cause) =>
         configurationError(
           "write",
@@ -979,7 +986,6 @@ const make = Effect.gen(function* () {
           cause,
         ),
       ),
-      Effect.ensuring(fileSystem.remove(temporaryPath).pipe(Effect.ignore)),
     );
   });
 
@@ -1135,7 +1141,7 @@ const make = Effect.gen(function* () {
           return yield* configurationError(
             "validate",
             appId,
-            "Use an https MCP endpoint, or an http endpoint on localhost or 127.0.0.1. Credentials and secret-bearing query parameters are not allowed in the URL.",
+            "Use an https MCP endpoint, or an http endpoint on localhost, 127.0.0.1, or [::1]. Credentials and secret-bearing query parameters are not allowed in the URL.",
           );
         }
         const apiKey = input.apiKey === undefined ? undefined : input.apiKey.trim();
@@ -1146,7 +1152,11 @@ const make = Effect.gen(function* () {
             "The API key or bearer token cannot be empty.",
           );
         }
-        if (input.mcpUrl === undefined && input.apiKey === undefined) {
+        if (
+          input.mcpUrl === undefined &&
+          input.apiKey === undefined &&
+          input.authHeader === undefined
+        ) {
           return yield* configurationError(
             "validate",
             appId,
@@ -1199,6 +1209,7 @@ const make = Effect.gen(function* () {
           hasSecret = true;
         }
 
+        const authHeader = input.authHeader ?? existing?.authHeader ?? defaultAuthHeaderFor(appId);
         const updatedAt = yield* nowIso;
         yield* writeConnectedAppsFile({
           version: 1,
@@ -1207,6 +1218,7 @@ const make = Effect.gen(function* () {
             [appId]: {
               appId,
               mcpUrl,
+              authHeader,
               hasSecret,
               updatedAt,
             },
@@ -1242,7 +1254,8 @@ const make = Effect.gen(function* () {
     const saved = savedId === undefined ? undefined : apps[savedId];
     const url = saved?.mcpUrl === undefined ? null : validQuickConnectMcpUrl(saved.mcpUrl);
     if (savedId === undefined || saved === undefined || url === null) return null;
-    if (!saved.hasSecret) return { url };
+    const authHeader = saved.authHeader ?? defaultAuthHeaderFor(savedId);
+    if (!saved.hasSecret) return { url, authHeader };
     const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
     if (Option.isNone(secretStore))
       return yield* configurationError(
@@ -1263,9 +1276,77 @@ const make = Effect.gen(function* () {
     if (Option.isNone(secret) && !isWindows) {
       secret = yield* readSecret(legacyConnectedAppSecretName(savedId));
     }
-    return Option.isNone(secret)
-      ? { url }
-      : { url, bearerToken: new TextDecoder().decode(secret.value) };
+    if (Option.isNone(secret)) {
+      return yield* configurationError(
+        "secret",
+        savedId,
+        "The saved credential for this connected app is missing from the server secret store. Reconnect the app in Bots → Connected apps.",
+      );
+    }
+    return { url, authHeader, bearerToken: new TextDecoder().decode(secret.value) };
+  });
+
+  const testConnection: BotConnectedAppsService["Service"]["testConnection"] = Effect.fn(
+    "BotConnectedAppsService.testConnection",
+  )(function* (input) {
+    const appId = canonicalConnectedAppId(input.appId);
+    if (appId.length === 0) {
+      return yield* configurationError(
+        "validate",
+        input.appId,
+        "Choose a connected app before testing its connection.",
+      );
+    }
+    const explicitUrl =
+      input.mcpUrl === undefined ? undefined : validQuickConnectMcpUrl(input.mcpUrl);
+    if (explicitUrl === null) {
+      return yield* configurationError(
+        "validate",
+        appId,
+        "Use an https MCP endpoint, or an http endpoint on localhost, 127.0.0.1, or [::1]. Credentials and secret-bearing query parameters are not allowed in the URL.",
+      );
+    }
+    const explicitApiKey = input.apiKey === undefined ? undefined : input.apiKey.trim();
+    if (explicitApiKey !== undefined && explicitApiKey.length === 0) {
+      return yield* configurationError(
+        "validate",
+        appId,
+        "The API key or bearer token cannot be empty.",
+      );
+    }
+    const savedEndpoint = yield* endpointFor(appId).pipe(
+      Effect.catchTags({
+        BotConnectedAppConfigurationError: (error) =>
+          explicitApiKey !== undefined ? Effect.succeed(null) : Effect.fail(error),
+      }),
+    );
+    const current = (yield* catalog()).entries.find(
+      (candidate) => canonicalConnectedAppId(candidate.id) === appId,
+    );
+    const recipeUrl = current?.setup?.mcpServer?.url;
+    const url =
+      explicitUrl ??
+      savedEndpoint?.url ??
+      (recipeUrl === undefined ? undefined : (validQuickConnectMcpUrl(recipeUrl) ?? undefined));
+    if (url === undefined) {
+      return yield* configurationError(
+        "validate",
+        appId,
+        "Provide an MCP endpoint URL before testing this connection.",
+      );
+    }
+    const endpoint: ConnectedAppEndpoint = {
+      url,
+      authHeader: input.authHeader ?? savedEndpoint?.authHeader ?? defaultAuthHeaderFor(appId),
+      ...(explicitApiKey !== undefined
+        ? { bearerToken: explicitApiKey }
+        : savedEndpoint?.bearerToken !== undefined
+          ? { bearerToken: savedEndpoint.bearerToken }
+          : {}),
+    };
+    return Option.isSome(mcpClientOption)
+      ? yield* mcpClientOption.value.testConnection(endpoint)
+      : yield* ConnectedAppMcpClient.testEndpointConnection(endpoint);
   });
 
   return BotConnectedAppsService.of({
@@ -1274,6 +1355,7 @@ const make = Effect.gen(function* () {
     getSetupRecipe,
     configureApp,
     endpointFor,
+    testConnection,
   });
 });
 

@@ -4,8 +4,9 @@ import type {
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts";
+import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { msg, T, useGT, useLocale, useMessages, plural, part, type Msg } from "gt-react";
-import { Clock3, Play, Plus, Trash2, Webhook } from "lucide-react";
+import { Check, Clock3, Copy, Pencil, Play, Plus, Save, Trash2, Webhook, X } from "lucide-react";
 import { useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -25,13 +26,17 @@ import {
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
+import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 import type { BotScheduleCreateInput, BotWorkspaceActionResult } from "./BotWorkspaceRightPanel";
 
 export interface BotSchedulesTabProps {
   readonly schedules: readonly ScheduledTask[];
   readonly prefillPlaybook: BotPlaybook | null;
+  readonly environmentHttpBaseUrl?: string | null | undefined;
   readonly loading?: boolean | undefined;
   readonly onCreateSchedule?:
     | ((input: BotScheduleCreateInput) => BotWorkspaceActionResult)
@@ -41,6 +46,7 @@ export interface BotSchedulesTabProps {
     | undefined;
   readonly onRunSchedule?: ((id: ScheduledTask["id"]) => BotWorkspaceActionResult) | undefined;
   readonly onDeleteSchedule?: ((id: ScheduledTask["id"]) => BotWorkspaceActionResult) | undefined;
+  readonly onClearPrefill?: (() => void) | undefined;
 }
 
 type TriggerMode = "interval" | "fixed_time" | "once" | "webhook";
@@ -140,10 +146,66 @@ function validRunAt(value: string): boolean {
   return value.length > 0 && Number.isFinite(Date.parse(value));
 }
 
+function toDateTimeLocalValue(iso: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function WebhookEndpointRow({
+  task,
+  httpBaseUrl,
+}: {
+  readonly task: ScheduledTask;
+  readonly httpBaseUrl: string | null | undefined;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: {
+      target: "webhook URL",
+      unavailableMessage: msg("Clipboard API is unavailable while copying webhook URL."),
+      failureMessage: msg("Failed to copy webhook URL to the clipboard."),
+    },
+    onError: (error) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy webhook URL`,
+        description: error.message,
+      });
+    },
+  });
+  if (task.webhook === undefined) return null;
+  const resolved = webhookAddress(task.webhook, httpBaseUrl ?? null, messages);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs">
+      <code className="min-w-0 flex-1 truncate text-muted-foreground">{resolved.address}</code>
+      {task.webhook.hasSecret ? (
+        <Badge size="sm" variant="info">
+          <T>Signed</T>
+        </Badge>
+      ) : null}
+      {resolved.copyable ? (
+        <Button
+          onClick={() => copyToClipboard(resolved.address)}
+          size="xs"
+          type="button"
+          variant="outline"
+        >
+          {isCopied ? <Check aria-hidden /> : <Copy aria-hidden />}
+          {isCopied ? <T>Copied</T> : <T>Copy URL</T>}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 export function BotSchedulesTab(props: BotSchedulesTabProps) {
   const gt = useGT();
   const locale = useLocale();
   const messages = useMessages();
+  const [editingTask, setEditingTask] = useState<ScheduledTask | null>(null);
   const [title, setTitle] = useState(props.prefillPlaybook?.title ?? "");
   const [prompt, setPrompt] = useState(props.prefillPlaybook?.content ?? "");
   const [triggerMode, setTriggerMode] = useState<TriggerMode>("interval");
@@ -153,6 +215,49 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
   const [weekdays, setWeekdays] = useState<readonly number[]>([1, 2, 3, 4, 5]);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+
+  const startEditing = (task: ScheduledTask) => {
+    setEditingTask(task);
+    setTitle(task.title);
+    setPrompt(task.prompt);
+    setCreateError(null);
+    if (task.schedule.type === "interval") {
+      setTriggerMode("interval");
+      setIntervalMinutes(String(Math.max(1, Math.round(task.schedule.everyMs / 60_000))));
+    } else if (task.schedule.type === "fixed_time") {
+      setTriggerMode("fixed_time");
+      setTimeOfDay(task.schedule.timeOfDay);
+      setWeekdays(task.schedule.weekdays ?? []);
+    } else if (task.schedule.type === "once") {
+      setTriggerMode("once");
+      setRunAt(toDateTimeLocalValue(task.schedule.runAt));
+    } else {
+      setTriggerMode("webhook");
+    }
+  };
+
+  const cancelEditing = () => {
+    setEditingTask(null);
+    setTitle("");
+    setPrompt("");
+    setRunAt("");
+    setCreateError(null);
+  };
+
+  const confirmDeleteSchedule = (task: ScheduledTask) => {
+    if (!props.onDeleteSchedule) return;
+    const confirmation = requestConfirmDialog(
+      gt`Delete schedule "${{ title: task.title }}"?\nThis bot will stop running this scheduled task.`,
+      { variant: "destructive" },
+    );
+    if (!confirmation) return;
+    const onDelete = props.onDeleteSchedule;
+    void confirmation.then((confirmed) => {
+      if (!confirmed) return;
+      if (editingTask?.id === task.id) cancelEditing();
+      void onDelete(task.id);
+    });
+  };
 
   const intervalValue = Number(intervalMinutes);
   const validTrigger =
@@ -196,10 +301,11 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
     void Promise.resolve()
       .then(() =>
         create({
+          ...(editingTask === null ? {} : { id: editingTask.id, enabled: editingTask.enabled }),
           title: title.trim(),
           prompt: prompt.trim(),
           schedule,
-          ...(props.prefillPlaybook
+          ...(editingTask === null && props.prefillPlaybook
             ? {
                 playbook: {
                   id: props.prefillPlaybook.id,
@@ -213,9 +319,11 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
       .then(
         () => {
           setCreating(false);
+          setEditingTask(null);
           setTitle("");
           setPrompt("");
           setRunAt("");
+          props.onClearPrefill?.();
         },
         (error: unknown) => {
           setCreating(false);
@@ -280,6 +388,9 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                         {gt`${plural({ count: task.runCount }, { one: part`${{ count: task.runCount }} run`, other: part`${{ count: task.runCount }} runs` })}`}
                       </span>
                     </div>
+                    {task.schedule.type === "webhook" ? (
+                      <WebhookEndpointRow httpBaseUrl={props.environmentHttpBaseUrl} task={task} />
+                    ) : null}
                     {task.lastRunError ? (
                       <p className="mt-2 text-xs text-destructive">{task.lastRunError}</p>
                     ) : null}
@@ -294,6 +405,15 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                 </div>
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
                   <Button
+                    disabled={!props.onCreateSchedule}
+                    onClick={() => startEditing(task)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    <Pencil aria-hidden />
+                    <T>Edit</T>
+                  </Button>
+                  <Button
                     disabled={!props.onRunSchedule}
                     onClick={() => void props.onRunSchedule?.(task.id)}
                     size="xs"
@@ -305,7 +425,7 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
                   <Button
                     aria-label={gt`Delete ${{ title: task.title }}`}
                     disabled={!props.onDeleteSchedule}
-                    onClick={() => void props.onDeleteSchedule?.(task.id)}
+                    onClick={() => confirmDeleteSchedule(task)}
                     size="icon-xs"
                     variant="ghost-destructive"
                   >
@@ -322,7 +442,7 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-foreground">
-              <T>New schedule</T>
+              {editingTask !== null ? <T>Edit schedule</T> : <T>New schedule</T>}
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
               <T>Run this bot on an interval, at a set time, once, or from a webhook.</T>
@@ -489,10 +609,26 @@ export function BotSchedulesTab(props: BotSchedulesTabProps) {
             </Alert>
           ) : null}
 
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            {editingTask !== null ? (
+              <Button disabled={creating} onClick={cancelEditing} size="sm" variant="outline">
+                <X aria-hidden />
+                <T>Cancel</T>
+              </Button>
+            ) : null}
             <Button disabled={!canCreate || creating} onClick={createSchedule} size="sm">
-              <Plus aria-hidden />
-              {creating ? <T>Creating…</T> : <T>Create schedule</T>}
+              {editingTask !== null ? <Save aria-hidden /> : <Plus aria-hidden />}
+              {creating ? (
+                editingTask !== null ? (
+                  <T>Saving…</T>
+                ) : (
+                  <T>Creating…</T>
+                )
+              ) : editingTask !== null ? (
+                <T>Save changes</T>
+              ) : (
+                <T>Create schedule</T>
+              )}
             </Button>
           </div>
         </div>

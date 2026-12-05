@@ -16,6 +16,7 @@ export const threadOwningBot = Effect.fn("BotOwnership.threadOwningBot")(functio
   bots: ReadonlyArray<BotRecord>,
   getThread: (id: ThreadId) => Effect.Effect<OwnedThread | null, E, R>,
 ) {
+  if (bots.length === 0) return null;
   const byMainThread = new Map(
     bots.flatMap((bot) => (bot.mainThreadId === null ? [] : [[bot.mainThreadId, bot] as const])),
   );
@@ -24,6 +25,29 @@ export const threadOwningBot = Effect.fn("BotOwnership.threadOwningBot")(functio
   for (let depth = 0; current !== null && depth < MAX_DEPTH; depth += 1) {
     const owner = byMainThread.get(current.id);
     if (owner !== undefined) return owner;
+    const parentId: ThreadId | null =
+      current.lineage.relationshipToParent === "subagent" ? current.lineage.parentThreadId : null;
+    if (parentId === null) return null;
+    current = yield* getThread(parentId).pipe(Effect.orElseSucceed(() => null));
+  }
+  return null;
+});
+
+/** O(1)-per-hop ownership lookup using an indexed/cached main-thread lookup callback. */
+export const threadOwningBotByLookup = Effect.fn("BotOwnership.threadOwningBotByLookup")(function* <
+  E1,
+  R1,
+  E2,
+  R2,
+>(
+  thread: OwnedThread,
+  lookupByMainThreadId: (threadId: ThreadId) => Effect.Effect<BotRecord | null, E1, R1>,
+  getThread: (id: ThreadId) => Effect.Effect<OwnedThread | null, E2, R2>,
+) {
+  let current: OwnedThread | null = thread;
+  for (let depth = 0; current !== null && depth < MAX_DEPTH; depth += 1) {
+    const owner = yield* lookupByMainThreadId(current.id);
+    if (owner !== null) return owner;
     const parentId: ThreadId | null =
       current.lineage.relationshipToParent === "subagent" ? current.lineage.parentThreadId : null;
     if (parentId === null) return null;

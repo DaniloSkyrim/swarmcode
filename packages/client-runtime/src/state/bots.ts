@@ -1,6 +1,6 @@
 import { WS_METHODS, type BotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { configureBotConnectedApp, startBotWorkflow, stopBotWorkflow } from "../rpc/client.ts";
 
@@ -31,8 +31,21 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "environment-data:bots:live",
     tag: WS_METHODS.botsSubscribe,
   });
-  const liveSignal = (environmentId: Parameters<typeof live>[0]["environmentId"]) =>
-    live({ environmentId, input: {} }) as Atom.Atom<unknown>;
+  type BotEnvironmentId = Parameters<typeof live>[0]["environmentId"];
+  // Share a single includeArchived subscription per environment across active/archived views
+  // and per-bot detail refresh triggers.
+  const liveAll = (environmentId: BotEnvironmentId) =>
+    live({ environmentId, input: { includeArchived: true } });
+  const liveSignal = (environmentId: BotEnvironmentId) =>
+    liveAll(environmentId) as Atom.Atom<unknown>;
+  const botLiveSignal = (environmentId: BotEnvironmentId, botId: BotId) =>
+    Atom.make((get): string => {
+      const result = get(liveAll(environmentId));
+      if (result._tag !== "Success") return "";
+      const bot = result.value.bots.find((candidate) => candidate.id === botId);
+      if (bot === undefined) return "missing";
+      return `${bot.updatedAt}:${bot.identityDrift ? 1 : 0}:${bot.archivedAt ?? ""}`;
+    });
   const connectedAppsCatalog = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:connected-apps-catalog",
     tag: WS_METHODS.botsConnectedAppsCatalog,
@@ -49,13 +62,13 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "environment-data:bots:memory",
     tag: WS_METHODS.botsMemoryList,
     staleTimeMs: 5_000,
-    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+    refreshTrigger: ({ environmentId, input }) => botLiveSignal(environmentId, input.botId),
   });
   const playbooks = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:playbooks",
     tag: WS_METHODS.botsPlaybooksList,
     staleTimeMs: 5_000,
-    refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+    refreshTrigger: ({ environmentId, input }) => botLiveSignal(environmentId, input.botId),
   });
   // Writes do not move the live bot list, so the reads they change refresh here.
   const refreshBotFiles = (
@@ -63,7 +76,7 @@ export function createBotEnvironmentAtoms<R, E>(
       environmentId,
       input,
     }: {
-      readonly environmentId: Parameters<typeof live>[0]["environmentId"];
+      readonly environmentId: BotEnvironmentId;
       readonly input: { readonly botId: BotId };
     },
     registry: AtomRegistry.AtomRegistry,
@@ -80,14 +93,14 @@ export function createBotEnvironmentAtoms<R, E>(
       label: "environment-data:bots:get",
       tag: WS_METHODS.botsGet,
       staleTimeMs: 5_000,
-      refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+      refreshTrigger: ({ environmentId, input }) => botLiveSignal(environmentId, input.id),
     }),
     memory,
     memoryFile: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:memory-file",
       tag: WS_METHODS.botsMemoryRead,
       staleTimeMs: 5_000,
-      refreshTrigger: ({ environmentId }) => liveSignal(environmentId),
+      refreshTrigger: ({ environmentId, input }) => botLiveSignal(environmentId, input.botId),
     }),
     playbooks,
     connectedAppsCatalog,
@@ -130,9 +143,23 @@ export function createBotEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSuccess: refreshBotFiles,
     }),
+    deleteMemoryFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:memory-delete",
+      tag: WS_METHODS.botsMemoryDelete,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: refreshBotFiles,
+    }),
     savePlaybook: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:playbook-save",
       tag: WS_METHODS.botsPlaybooksSave,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: refreshBotFiles,
+    }),
+    deletePlaybook: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:playbook-delete",
+      tag: WS_METHODS.botsPlaybooksDelete,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSuccess: refreshBotFiles,
@@ -145,6 +172,12 @@ export function createBotEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSuccess: ({ environmentId }, registry) =>
         Effect.sync(() => registry.refresh(connectedAppsCatalog({ environmentId, input: {} }))),
+    }),
+    testConnectedApp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:connected-app-test",
+      tag: WS_METHODS.botsConnectedAppsTest,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
     }),
     workflowStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:workflow-start",

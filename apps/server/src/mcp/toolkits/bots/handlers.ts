@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { botDesignGuide } from "../../../bots/BotDesignGuide.ts";
 import { botMainThreadTitle } from "../../../bots/BotIdentity.ts";
@@ -15,6 +16,7 @@ import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import { runtimeModeRank } from "../../delegatedTaskModes.ts";
 import { assertNotLinked, assertSameLink, fencingLinkOrigin } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -37,6 +39,9 @@ const botMemoryReadPath = (relativePath: string) =>
 const botMemoryWritePath = (relativePath: string) =>
   relativePath === "MEMORY.md" || /^topics\/[a-z0-9][a-z0-9-_]{0,63}\.md$/.test(relativePath);
 
+const botMemoryDeletePath = (relativePath: string) =>
+  /^topics\/[a-z0-9][a-z0-9-_]{0,63}\.md$/.test(relativePath);
+
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
@@ -46,6 +51,7 @@ const memoryFailure = (
   error:
     | BotMemoryService.BotMemoryPathError
     | BotMemoryService.BotMemoryConflictError
+    | BotMemoryService.BotMemorySizeLimitError
     | BotMemoryService.BotMemoryIoError,
 ) =>
   error._tag === "BotMemoryIoError"
@@ -110,7 +116,15 @@ const resolveBotProject = Effect.fn("mcp.bots.resolveBotProject")(function* (
     }
     return requestedProjectId;
   }
-  if (bot.assignedProjectIds[0] !== undefined) return bot.assignedProjectIds[0];
+  if (bot.assignedProjectIds.length > 0) {
+    const projectService = yield* ProjectService.ProjectService;
+    for (const candidateId of bot.assignedProjectIds) {
+      const existing = yield* projectService
+        .getById(candidateId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(existing)) return candidateId;
+    }
+  }
   if (callerProjectId !== undefined) return callerProjectId;
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const scratch = yield* folders.ensureScratchProject.pipe(
@@ -204,117 +218,126 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
       Effect.gen(function* () {
         const caller = yield* loadCaller();
         const target = yield* resolveActiveBotByTarget(input);
-        const bot = yield* requireActingAs(target.id, "open a thread");
-        const liveMain =
-          bot.mainThreadId === null
-            ? null
-            : yield* caller.threads
-                .getThreadShell(bot.mainThreadId)
+        const bots = yield* BotService.BotService;
+        return yield* bots.withMainThreadLock(
+          target.id,
+          Effect.gen(function* () {
+            const bot = yield* requireActingAs(target.id, "open a thread");
+            const liveMain =
+              bot.mainThreadId === null
+                ? null
+                : yield* caller.threads
+                    .getThreadShell(bot.mainThreadId)
+                    .pipe(Effect.mapError(unavailable));
+            const mainShell =
+              liveMain !== null && liveMain.deletedAt === null && liveMain.archivedAt === null
+                ? liveMain
+                : null;
+            if (mainShell !== null) {
+              const link = McpInvocationContext.threadLinkFor(
+                caller.scope,
+                mainShell.id,
+                mainShell.title,
+              );
+              if (input.message === undefined) {
+                return {
+                  botId: bot.id,
+                  handle: bot.handle,
+                  threadId: mainShell.id,
+                  link,
+                  created: false,
+                };
+              }
+              if (mainShell.id !== caller.scope.thread?.threadId) {
+                yield* assertTargetWithinLimits(caller.limits, mainShell);
+                yield* assertSameLink(caller, mainShell);
+              }
+              const commandId = yield* newCommandId();
+              const messageId = MessageId.make(commandId);
+              yield* ThreadMessageIntake.sendToThread({
+                projectId: mainShell.projectId,
+                commandId,
+                threadId: mainShell.id,
+                messageId,
+                ...(caller.scope.thread === undefined
+                  ? {}
+                  : { senderThreadId: caller.scope.thread.threadId }),
+                text: input.message,
+                attachments: [],
+                mode: "queue",
+                createdBy: "agent",
+                creationSource: "mcp",
+              }).pipe(Effect.mapError(launchFailure));
+              return {
+                botId: bot.id,
+                handle: bot.handle,
+                threadId: mainShell.id,
+                link,
+                created: false,
+                messageId,
+              };
+            }
+            const projectId = yield* resolveBotProject(
+              bot,
+              input.projectId,
+              caller.caller?.projectId,
+            );
+            const modelSelection =
+              input.modelSelection ??
+              (yield* BotFactory.botModel(bot, projectId, caller.caller?.modelSelection));
+            if (modelSelection === null) {
+              return yield* invalid(
+                `No model is configured for @${bot.handle} and no provider is ready. Pass modelSelection.`,
+              );
+            }
+            const commandId = yield* newCommandId();
+            const threadId = ThreadId.make(commandId);
+            const messageId = input.message === undefined ? undefined : MessageId.make(commandId);
+            const result = yield* ThreadMessageIntake.launchThread({
+              commandId,
+              threadId,
+              projectId,
+              title: botMainThreadTitle(bot.name),
+              titleRenamed: true,
+              modelSelection,
+              runtimeMode: clampRuntimeMode(runtimeMode, bot.defaultRuntimeMode),
+              interactionMode,
+              workspaceStrategy: { type: "root" },
+              ...(input.message === undefined || messageId === undefined
+                ? {}
+                : {
+                    initialMessage: {
+                      messageId,
+                      ...(caller.scope.thread === undefined
+                        ? {}
+                        : { senderThreadId: caller.scope.thread.threadId }),
+                      text: input.message,
+                      attachments: [],
+                    },
+                  }),
+              createdBy: "agent",
+              creationSource: "mcp",
+              ...(linkOrigin === undefined ? {} : { linkOrigin }),
+            }).pipe(Effect.mapError(launchFailure));
+            if (fencingLinkOrigin(caller) === undefined) {
+              yield* bots
+                .setMainThreadId({ id: bot.id, threadId: result.threadId })
                 .pipe(Effect.mapError(unavailable));
-        const mainShell =
-          liveMain !== null && liveMain.deletedAt === null && liveMain.archivedAt === null
-            ? liveMain
-            : null;
-        if (mainShell !== null) {
-          const link = McpInvocationContext.threadLinkFor(
-            caller.scope,
-            mainShell.id,
-            mainShell.title,
-          );
-          if (input.message === undefined) {
+            }
             return {
               botId: bot.id,
               handle: bot.handle,
-              threadId: mainShell.id,
-              link,
-              created: false,
+              threadId: result.threadId,
+              link: McpInvocationContext.threadLinkFor(
+                caller.scope,
+                result.threadId,
+                result.projection.thread.title,
+              ),
+              created: true,
+              ...(messageId === undefined ? {} : { messageId }),
             };
-          }
-          if (mainShell.id !== caller.scope.thread?.threadId) {
-            yield* assertTargetWithinLimits(caller.limits, mainShell);
-            yield* assertSameLink(caller, mainShell);
-          }
-          const commandId = yield* newCommandId();
-          const messageId = MessageId.make(commandId);
-          yield* ThreadMessageIntake.sendToThread({
-            projectId: mainShell.projectId,
-            commandId,
-            threadId: mainShell.id,
-            messageId,
-            ...(caller.scope.thread === undefined
-              ? {}
-              : { senderThreadId: caller.scope.thread.threadId }),
-            text: input.message,
-            attachments: [],
-            mode: "queue",
-            createdBy: "agent",
-            creationSource: "mcp",
-          }).pipe(Effect.mapError(launchFailure));
-          return {
-            botId: bot.id,
-            handle: bot.handle,
-            threadId: mainShell.id,
-            link,
-            created: false,
-            messageId,
-          };
-        }
-        const projectId = yield* resolveBotProject(bot, input.projectId, caller.caller?.projectId);
-        const modelSelection =
-          input.modelSelection ??
-          (yield* BotFactory.botModel(bot, projectId, caller.caller?.modelSelection));
-        if (modelSelection === null) {
-          return yield* invalid(
-            `No model is configured for @${bot.handle} and no provider is ready. Pass modelSelection.`,
-          );
-        }
-        const commandId = yield* newCommandId();
-        const threadId = ThreadId.make(commandId);
-        const messageId = input.message === undefined ? undefined : MessageId.make(commandId);
-        const result = yield* ThreadMessageIntake.launchThread({
-          commandId,
-          threadId,
-          projectId,
-          title: botMainThreadTitle(bot.name),
-          titleRenamed: true,
-          modelSelection,
-          runtimeMode: clampRuntimeMode(runtimeMode, bot.defaultRuntimeMode),
-          interactionMode,
-          workspaceStrategy: { type: "root" },
-          ...(input.message === undefined || messageId === undefined
-            ? {}
-            : {
-                initialMessage: {
-                  messageId,
-                  ...(caller.scope.thread === undefined
-                    ? {}
-                    : { senderThreadId: caller.scope.thread.threadId }),
-                  text: input.message,
-                  attachments: [],
-                },
-              }),
-          createdBy: "agent",
-          creationSource: "mcp",
-          ...(linkOrigin === undefined ? {} : { linkOrigin }),
-        }).pipe(Effect.mapError(launchFailure));
-        if (fencingLinkOrigin(caller) === undefined) {
-          const bots = yield* BotService.BotService;
-          yield* bots
-            .setMainThreadId({ id: bot.id, threadId: result.threadId })
-            .pipe(Effect.mapError(unavailable));
-        }
-        return {
-          botId: bot.id,
-          handle: bot.handle,
-          threadId: result.threadId,
-          link: McpInvocationContext.threadLinkFor(
-            caller.scope,
-            result.threadId,
-            result.projection.thread.title,
-          ),
-          created: true,
-          ...(messageId === undefined ? {} : { messageId }),
-        };
+          }),
+        );
       }),
     "stamped",
   ),
@@ -327,6 +350,7 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         );
       }
       const bot = yield* requireBot(input.botId);
+      yield* requireLinkMayActFor(bot, `read memory for @${bot.handle}`);
       const memory = yield* BotMemoryService.BotMemoryService;
       const file = yield* memory
         .readFile(bot, input.relativePath)
@@ -356,9 +380,34 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
     { linkedCallers: "allowed" },
   ),
 
+  bot_memory_delete: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        if (!botMemoryDeletePath(input.relativePath)) {
+          return yield* invalid(
+            "Only topic notes under topics/<slug>.md can be deleted. IDENTITY.md and MEMORY.md cannot be deleted.",
+          );
+        }
+        const bot = yield* requireActingAs(input.botId, "delete memory");
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const deleted = yield* memory
+          .deleteFile(
+            bot,
+            input.relativePath,
+            input.expectedSha256 === undefined
+              ? undefined
+              : { expectedSha256: input.expectedSha256 },
+          )
+          .pipe(Effect.mapError(memoryFailure));
+        return { botId: bot.id, relativePath: input.relativePath, deleted };
+      }),
+    { linkedCallers: "allowed" },
+  ),
+
   bot_playbook_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const bot = yield* requireBot(input.botId);
+      yield* requireLinkMayActFor(bot, `list playbooks for @${bot.handle}`);
       const memory = yield* BotMemoryService.BotMemoryService;
       const playbooks = yield* memory.listPlaybooks(bot).pipe(Effect.mapError(memoryFailure));
       return { playbooks };
@@ -380,6 +429,26 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
           })
           .pipe(Effect.mapError(memoryFailure));
         return { playbook };
+      }),
+    { linkedCallers: "allowed" },
+  ),
+
+  bot_playbook_delete: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const bot = yield* requireActingAs(input.botId, "delete playbooks");
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const relativePath = `playbooks/${input.slug}.md`;
+        const deleted = yield* memory
+          .deleteFile(
+            bot,
+            relativePath,
+            input.expectedSha256 === undefined
+              ? undefined
+              : { expectedSha256: input.expectedSha256 },
+          )
+          .pipe(Effect.mapError(memoryFailure));
+        return { botId: bot.id, slug: input.slug, relativePath, deleted };
       }),
     { linkedCallers: "allowed" },
   ),

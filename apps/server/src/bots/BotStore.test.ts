@@ -63,20 +63,27 @@ it.effect("migration creates the bot tables and indexes and bot CRUD round-trips
           "bot_settings",
           "bots",
           "bots_handle_active",
+          "bots_main_thread_id",
         ],
       );
 
       const store = yield* BotStore.BotStore;
-      const original = bot("a");
+      const original = { ...bot("a"), mainThreadId: threadId("main-a") };
       yield* store.createBot(original);
       assert.deepStrictEqual(yield* store.getBot(original.id), original);
       assert.deepStrictEqual(yield* store.getBotByHandle("a"), original);
+      assert.deepStrictEqual(yield* store.getBotByMainThreadId(threadId("main-a")), original);
+      yield* store.recordArchivePausedRoutine(original.id, ScheduledTaskId.make("task:1"));
+      yield* store.claimHatchCheckupOffer(original.id);
       const renamed = { ...original, name: "renamed", updatedAt: "2026-01-02T00:00:00.000Z" };
       assert.isTrue(yield* store.updateBot(renamed));
       assert.equal((yield* store.getBot(original.id))?.name, "renamed");
       assert.deepStrictEqual(yield* store.listBots(), [renamed]);
       assert.isTrue(yield* store.deleteBot(original.id));
       assert.isNull(yield* store.getBot(original.id));
+      assert.isNull(yield* store.getBotByMainThreadId(threadId("main-a")));
+      assert.deepEqual(yield* store.listArchivePausedRoutines(original.id), []);
+      assert.equal(yield* store.getRouterCursor(`hatch:checkup:${original.id}`), 0);
     }),
   ),
 );

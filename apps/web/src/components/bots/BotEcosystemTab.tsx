@@ -1,8 +1,11 @@
 import type {
+  BotConnectedAppAuthHeaderContract,
   BotConnectedAppConfigureInput,
   BotConnectedAppScopeContract,
   BotConnectedAppSetupRecipeContract,
   BotConnectedAppStatusContract,
+  BotConnectedAppTestInput,
+  BotConnectedAppTestResult,
   BotSummary,
   ProjectId,
 } from "@t3tools/contracts";
@@ -39,7 +42,15 @@ import { Label } from "~/components/ui/label";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { toastManager } from "~/components/ui/toast";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 
@@ -65,8 +76,14 @@ export interface BotEcosystemTabProps {
   readonly onSetConnectedAppGranted?:
     | ((appId: string, granted: boolean) => BotWorkspaceActionResult)
     | undefined;
+  readonly onSetConnectedAppScope?:
+    | ((appId: string, scope: BotConnectedAppScopeContract) => BotWorkspaceActionResult)
+    | undefined;
   readonly onConfigureApp?:
     | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onTestApp?:
+    | ((input: BotConnectedAppTestInput) => Promise<BotConnectedAppTestResult>)
     | undefined;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
   readonly onEditBot?: (() => void) | undefined;
@@ -219,10 +236,12 @@ function buildBotConnectedAppQuickConnectInput({
   appId,
   mcpUrl,
   apiKey,
+  authHeader,
 }: {
   readonly appId: string;
   readonly mcpUrl: string;
   readonly apiKey: string;
+  readonly authHeader?: BotConnectedAppAuthHeaderContract | undefined;
 }): BotConnectedAppConfigureInput {
   const url = mcpUrl.trim();
   const secret = apiKey.trim();
@@ -230,6 +249,7 @@ function buildBotConnectedAppQuickConnectInput({
     appId,
     ...(url.length === 0 ? {} : { mcpUrl: url }),
     ...(secret.length === 0 ? {} : { apiKey: secret }),
+    ...(authHeader === undefined ? {} : { authHeader }),
   };
 }
 
@@ -238,12 +258,14 @@ export function botConnectedAppQuickConnectAction({
   appId,
   mcpUrl,
   apiKey,
+  authHeader,
   onConfigureApp,
 }: {
   readonly action: "save" | "disconnect";
   readonly appId: string;
   readonly mcpUrl: string;
   readonly apiKey: string;
+  readonly authHeader?: BotConnectedAppAuthHeaderContract | undefined;
   readonly onConfigureApp?:
     | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
     | undefined;
@@ -252,36 +274,77 @@ export function botConnectedAppQuickConnectAction({
   return onConfigureApp(
     action === "disconnect"
       ? { appId, clear: true }
-      : buildBotConnectedAppQuickConnectInput({ appId, mcpUrl, apiKey }),
+      : buildBotConnectedAppQuickConnectInput({ appId, mcpUrl, apiKey, authHeader }),
   );
 }
 
 export function BotConnectedAppQuickConnectForm({
   app,
   onConfigureApp,
+  onTestApp,
 }: {
   readonly app: BotConnectedAppItem;
   readonly onConfigureApp?:
     | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
     | undefined;
+  readonly onTestApp?:
+    | ((input: BotConnectedAppTestInput) => Promise<BotConnectedAppTestResult>)
+    | undefined;
 }) {
   const gt = useGT();
-  const [mcpUrl, setMcpUrl] = useState(app.setup?.mcpServer?.url ?? "");
+  const [mcpUrl, setMcpUrl] = useState(app.configuredUrl ?? app.setup?.mcpServer?.url ?? "");
   const [apiKey, setApiKey] = useState("");
-  const [pendingAction, setPendingAction] = useState<"save" | "disconnect" | null>(null);
+  const [authHeader, setAuthHeader] = useState<BotConnectedAppAuthHeaderContract>(
+    app.authHeader ?? (app.id === "composio" ? "x-consumer-api-key" : "authorization"),
+  );
+  const [pendingAction, setPendingAction] = useState<"save" | "disconnect" | "test" | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<BotConnectedAppTestResult | null>(null);
   const connected = app.status === "connected";
-  const endpointPlaceholder = app.setup?.mcpServer?.url ?? "https://example.com/mcp";
+  const endpointPlaceholder =
+    app.configuredUrl ?? app.setup?.mcpServer?.url ?? "https://example.com/mcp";
 
   const run = (action: "save" | "disconnect") => {
     if (!onConfigureApp || pendingAction !== null) return;
     setPendingAction(action);
     setLocalError(null);
+    setTestResult(null);
     void Promise.resolve(
-      botConnectedAppQuickConnectAction({ action, appId: app.id, mcpUrl, apiKey, onConfigureApp }),
+      botConnectedAppQuickConnectAction({
+        action,
+        appId: app.id,
+        mcpUrl,
+        apiKey,
+        authHeader,
+        onConfigureApp,
+      }),
     )
       .then(() => {
         if (action === "save") setApiKey("");
+      })
+      .catch((error: unknown) => {
+        setLocalError(errorMessage(error));
+      })
+      .finally(() => {
+        setPendingAction(null);
+      });
+  };
+
+  const runTest = () => {
+    if (!onTestApp || pendingAction !== null) return;
+    setPendingAction("test");
+    setLocalError(null);
+    setTestResult(null);
+    const url = mcpUrl.trim();
+    const secret = apiKey.trim();
+    void onTestApp({
+      appId: app.id,
+      ...(url.length === 0 ? {} : { mcpUrl: url }),
+      ...(secret.length === 0 ? {} : { apiKey: secret }),
+      authHeader,
+    })
+      .then((result) => {
+        setTestResult(result);
       })
       .catch((error: unknown) => {
         setLocalError(errorMessage(error));
@@ -329,6 +392,36 @@ export function BotConnectedAppQuickConnectForm({
           />
         </div>
         <div className="space-y-1">
+          <Label htmlFor={`connected-app-auth-header-${app.id}`}>
+            <T>Auth header</T>
+          </Label>
+          <Select
+            disabled={!onConfigureApp || pendingAction !== null}
+            onValueChange={(value) => {
+              if (value === "authorization" || value === "x-consumer-api-key") {
+                setAuthHeader(value);
+              }
+            }}
+            value={authHeader}
+          >
+            <SelectTrigger id={`connected-app-auth-header-${app.id}`} size="sm">
+              <SelectValue>
+                {authHeader === "x-consumer-api-key"
+                  ? // oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP header name and provider name stay English
+                    "x-consumer-api-key (Composio)"
+                  : // oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP header name stays English
+                    "Authorization: Bearer"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP header name stays English */}
+              <SelectItem value="authorization">Authorization: Bearer</SelectItem>
+              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP header name and provider name stay English */}
+              <SelectItem value="x-consumer-api-key">x-consumer-api-key (Composio)</SelectItem>
+            </SelectPopup>
+          </Select>
+        </div>
+        <div className="space-y-1">
           <Label htmlFor={`connected-app-key-${app.id}`}>
             <T>API key or token</T>
           </Label>
@@ -353,6 +446,15 @@ export function BotConnectedAppQuickConnectForm({
             <AlertDescription>{localError}</AlertDescription>
           </Alert>
         ) : null}
+        {testResult ? (
+          <Alert variant={testResult.ok ? "success" : "error"}>
+            <AlertDescription>
+              {testResult.ok
+                ? gt`Connected (${{ total: testResult.toolCount }} tools, ${{ readOnly: testResult.readOnlyCount }} read-only, ${{ latency: Math.round(testResult.latencyMs) }}ms)`
+                : (testResult.error ?? gt`Connection test failed.`)}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         <div className="flex flex-wrap gap-2">
           <Button
             disabled={
@@ -365,6 +467,17 @@ export function BotConnectedAppQuickConnectForm({
           >
             {pendingAction === "save" ? gt`Saving…` : gt`Save connection`}
           </Button>
+          {onTestApp ? (
+            <Button
+              disabled={pendingAction !== null || (!connected && mcpUrl.trim().length === 0)}
+              onClick={runTest}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              {pendingAction === "test" ? gt`Testing…` : gt`Test connection`}
+            </Button>
+          ) : null}
           {connected ? (
             <Button
               disabled={!onConfigureApp || pendingAction !== null}
@@ -400,27 +513,55 @@ function connectedAppSortRank(status: BotConnectedAppStatusContract): number {
 
 function ConnectedAppCard({
   app,
+  botHandle,
   granted,
+  scope,
   setupOpen,
   onToggleSetup,
   onSetConnectedAppGranted,
+  onSetConnectedAppScope,
   onConfigureApp,
+  onTestApp,
   onOpenIntegrationsSettings,
 }: {
   readonly app: BotConnectedAppItem;
+  readonly botHandle: string;
   readonly granted: boolean;
+  readonly scope: BotConnectedAppScopeContract;
   readonly setupOpen: boolean;
   readonly onToggleSetup: () => void;
   readonly onSetConnectedAppGranted?:
     | ((appId: string, granted: boolean) => BotWorkspaceActionResult)
     | undefined;
+  readonly onSetConnectedAppScope?:
+    | ((appId: string, scope: BotConnectedAppScopeContract) => BotWorkspaceActionResult)
+    | undefined;
   readonly onConfigureApp?:
     | ((input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult)
+    | undefined;
+  readonly onTestApp?:
+    | ((input: BotConnectedAppTestInput) => Promise<BotConnectedAppTestResult>)
     | undefined;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
+
+  const changeScope = (nextScope: BotConnectedAppScopeContract) => {
+    if (!onSetConnectedAppScope || nextScope === scope) return;
+    if (nextScope === "write") {
+      const confirmation = requestConfirmDialog(
+        gt`Allow @${{ handle: botHandle }} write access to ${{ name: app.name }}?\nWrite scope lets this bot invoke non-read-only tools in ${{ name: app.name }}. Outbound or externally visible actions still require your confirmation.`,
+        { variant: "destructive" },
+      );
+      if (!confirmation) return;
+      void confirmation.then((confirmed) => {
+        if (confirmed) void onSetConnectedAppScope(app.id, "write");
+      });
+      return;
+    }
+    void onSetConnectedAppScope(app.id, "read");
+  };
 
   return (
     <article className="rounded-lg border border-border bg-card p-3">
@@ -434,8 +575,8 @@ function ConnectedAppCard({
             <Badge size="sm" variant={statusVariant(app.status)}>
               {messages(APP_STATUS_LABELS[app.status])}
             </Badge>
-            <Badge size="sm" variant={scopeVariant(app.defaultScope)}>
-              {messages(APP_SCOPE_LABELS[app.defaultScope])}
+            <Badge size="sm" variant={scopeVariant(scope)}>
+              {messages(APP_SCOPE_LABELS[scope])}
             </Badge>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{app.description}</p>
@@ -447,8 +588,8 @@ function ConnectedAppCard({
           onCheckedChange={(checked) => void onSetConnectedAppGranted?.(app.id, Boolean(checked))}
         />
       </div>
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <div className="text-xs text-muted-foreground">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {granted ? (
             app.status === "needs_config" ? (
               <span className="inline-flex items-center gap-1 text-warning-foreground">
@@ -461,6 +602,16 @@ function ConnectedAppCard({
           ) : (
             <T>Not granted</T>
           )}
+          {granted && onSetConnectedAppScope ? (
+            <Button
+              onClick={() => changeScope(scope === "write" ? "read" : "write")}
+              size="xs"
+              type="button"
+              variant={scope === "write" ? "outline" : "ghost"}
+            >
+              {scope === "write" ? <T>Switch to read-only</T> : <T>Allow write</T>}
+            </Button>
+          ) : null}
         </div>
         {app.setup ? (
           <Button aria-expanded={setupOpen} onClick={onToggleSetup} size="xs" variant="outline">
@@ -542,6 +693,7 @@ function ConnectedAppCard({
             app={app}
             key={`${app.id}-quick-connect`}
             onConfigureApp={onConfigureApp}
+            onTestApp={onTestApp}
           />
           <div className="mt-3 flex flex-wrap gap-2">
             <BotConnectedAppSetupActions
@@ -616,12 +768,16 @@ export function BotEcosystemTab(props: BotEcosystemTabProps) {
           {apps.map((app) => (
             <ConnectedAppCard
               app={app}
+              botHandle={props.bot.handle}
               granted={grantedAppIds.has(app.id)}
               key={app.id}
               onConfigureApp={props.onConfigureApp}
               onOpenIntegrationsSettings={props.onOpenIntegrationsSettings}
               onSetConnectedAppGranted={props.onSetConnectedAppGranted}
+              onSetConnectedAppScope={props.onSetConnectedAppScope}
+              onTestApp={props.onTestApp}
               onToggleSetup={() => setOpenSetupAppId(openSetupAppId === app.id ? null : app.id)}
+              scope={props.bot.connectedAppScopes?.[app.id] ?? app.defaultScope}
               setupOpen={openSetupAppId === app.id}
             />
           ))}

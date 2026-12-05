@@ -8,6 +8,8 @@ import {
   BotConnectedAppConfigureResult,
   BotConnectedAppSetupRecipeInput,
   BotConnectedAppSetupRecipeResult,
+  BotConnectedAppTestInput,
+  BotConnectedAppTestResult,
   BotCreateInput,
   BotDeleteInput,
   BotDeleteResult,
@@ -17,6 +19,8 @@ import {
   BotGetResult,
   BotListInput,
   BotListResult,
+  BotMemoryDeleteInput,
+  BotMemoryDeleteResult,
   BotMemoryListInput,
   BotMemoryListResult,
   BotMemoryReadInput,
@@ -25,6 +29,8 @@ import {
   BotMemoryWriteResult,
   BotMutationResult,
   BotOperationError,
+  BotPlaybookDeleteInput,
+  BotPlaybookDeleteResult,
   BotPlaybookListInput,
   BotPlaybookListResult,
   BotPlaybookSaveInput,
@@ -60,11 +66,14 @@ export const BOT_WS_METHODS = {
   botsMemoryList: "bots.memory.list",
   botsMemoryRead: "bots.memory.read",
   botsMemoryWrite: "bots.memory.write",
+  botsMemoryDelete: "bots.memory.delete",
   botsPlaybooksList: "bots.playbooks.list",
   botsPlaybooksSave: "bots.playbooks.save",
+  botsPlaybooksDelete: "bots.playbooks.delete",
   botsConnectedAppsCatalog: "bots.connectedApps.catalog",
   botsConnectedAppsSetupRecipe: "bots.connectedApps.setupRecipe",
   botsConnectedAppsConfigure: "bots.connectedApps.configure",
+  botsConnectedAppsTest: "bots.connectedApps.test",
   botsWorkflowStart: "bots.workflowStart",
   botsWorkflowStop: "bots.workflowStop",
   botsSettingsGet: "bots.settings.get",
@@ -138,6 +147,12 @@ const WsBotsMemoryWriteRpc = Rpc.make(BOT_WS_METHODS.botsMemoryWrite, {
   error: BotRpcError,
 });
 
+const WsBotsMemoryDeleteRpc = Rpc.make(BOT_WS_METHODS.botsMemoryDelete, {
+  payload: BotMemoryDeleteInput,
+  success: BotMemoryDeleteResult,
+  error: BotRpcError,
+});
+
 const WsBotsPlaybooksListRpc = Rpc.make(BOT_WS_METHODS.botsPlaybooksList, {
   payload: BotPlaybookListInput,
   success: BotPlaybookListResult,
@@ -147,6 +162,12 @@ const WsBotsPlaybooksListRpc = Rpc.make(BOT_WS_METHODS.botsPlaybooksList, {
 const WsBotsPlaybooksSaveRpc = Rpc.make(BOT_WS_METHODS.botsPlaybooksSave, {
   payload: BotPlaybookSaveInput,
   success: BotPlaybookSaveResult,
+  error: BotRpcError,
+});
+
+const WsBotsPlaybooksDeleteRpc = Rpc.make(BOT_WS_METHODS.botsPlaybooksDelete, {
+  payload: BotPlaybookDeleteInput,
+  success: BotPlaybookDeleteResult,
   error: BotRpcError,
 });
 
@@ -165,6 +186,12 @@ const WsBotsConnectedAppsSetupRecipeRpc = Rpc.make(BOT_WS_METHODS.botsConnectedA
 const WsBotsConnectedAppsConfigureRpc = Rpc.make(BOT_WS_METHODS.botsConnectedAppsConfigure, {
   payload: BotConnectedAppConfigureInput,
   success: BotConnectedAppConfigureResult,
+  error: BotRpcError,
+});
+
+const WsBotsConnectedAppsTestRpc = Rpc.make(BOT_WS_METHODS.botsConnectedAppsTest, {
+  payload: BotConnectedAppTestInput,
+  success: BotConnectedAppTestResult,
   error: BotRpcError,
 });
 
@@ -229,11 +256,14 @@ export const BOT_RPCS = [
   WsBotsMemoryListRpc,
   WsBotsMemoryReadRpc,
   WsBotsMemoryWriteRpc,
+  WsBotsMemoryDeleteRpc,
   WsBotsPlaybooksListRpc,
   WsBotsPlaybooksSaveRpc,
+  WsBotsPlaybooksDeleteRpc,
   WsBotsConnectedAppsCatalogRpc,
   WsBotsConnectedAppsSetupRecipeRpc,
   WsBotsConnectedAppsConfigureRpc,
+  WsBotsConnectedAppsTestRpc,
   WsBotsWorkflowStartRpc,
   WsBotsWorkflowStopRpc,
   WsBotsSettingsGetRpc,

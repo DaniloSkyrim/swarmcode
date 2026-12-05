@@ -1,6 +1,6 @@
 import type { BotMemoryFile, BotMemoryFileKind } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { CircleAlert, FileText, Plus, Save } from "lucide-react";
+import { CircleAlert, FileText, Plus, Save, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -10,6 +10,7 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Textarea } from "~/components/ui/textarea";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 
 import type { BotMemoryFileSaveInput, BotWorkspaceActionResult } from "./BotWorkspaceRightPanel";
@@ -19,6 +20,12 @@ export interface BotMemoryTabProps {
   readonly identityDrift: boolean;
   readonly loading?: boolean | undefined;
   readonly onSaveFile?: ((input: BotMemoryFileSaveInput) => BotWorkspaceActionResult) | undefined;
+  readonly onDeleteFile?:
+    | ((input: {
+        readonly relativePath: string;
+        readonly expectedSha256: string | null;
+      }) => BotWorkspaceActionResult)
+    | undefined;
   /** Makes the IDENTITY.md on disk the bot's role. */
   readonly onSyncIdentity?: (() => BotWorkspaceActionResult) | undefined;
   /** Rewrites IDENTITY.md from the bot's saved role. */
@@ -72,6 +79,7 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
   const [topicName, setTopicName] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [savingPath, setSavingPath] = useState<string | null>(null);
+  const [deletingPath, setDeletingPath] = useState<string | null>(null);
 
   const files = props.files
     .filter((file) => file.kind !== "playbook")
@@ -130,6 +138,44 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
       relativePath: editorPath,
       content: editorContent,
       expectedSha256: editorFile?.sha256 ?? null,
+    });
+  };
+
+  const canDeleteCurrent =
+    editorFile !== undefined && editorFile.kind === "topic" && props.onDeleteFile !== undefined;
+
+  const deleteCurrent = () => {
+    if (!canDeleteCurrent || editorFile === undefined || !props.onDeleteFile) return;
+    const confirmation = requestConfirmDialog(
+      gt`Delete ${{ path: editorFile.relativePath }}?\nThis permanently removes this topic note from the bot's memory.`,
+      { variant: "destructive" },
+    );
+    if (!confirmation) return;
+    const targetPath = editorFile.relativePath;
+    const expectedSha256 = editorFile.sha256;
+    const onDeleteFile = props.onDeleteFile;
+    void confirmation.then((confirmed) => {
+      if (!confirmed) return;
+      setLocalError(null);
+      setDeletingPath(targetPath);
+      return Promise.resolve()
+        .then(() => onDeleteFile({ relativePath: targetPath, expectedSha256 }))
+        .then(
+          () => {
+            setDeletingPath((current) => (current === targetPath ? null : current));
+            setDrafts((current) => {
+              if (!Object.hasOwn(current, targetPath)) return current;
+              const next = { ...current };
+              delete next[targetPath];
+              return next;
+            });
+            setSelectedPath((current) => (current === targetPath ? null : current));
+          },
+          (error: unknown) => {
+            setDeletingPath((current) => (current === targetPath ? null : current));
+            setLocalError(errorMessage(error));
+          },
+        );
     });
   };
 
@@ -273,14 +319,32 @@ export function BotMemoryTab(props: BotMemoryTabProps) {
                   ? gt`Version ${{ hash: editorFile.sha256.slice(0, 8) }} · ${plural({ lines: editorContent.length === 0 ? 0 : editorContent.split("\n").length }, { one: part`${{ lines: editorContent.length === 0 ? 0 : editorContent.split("\n").length }} line`, other: part`${{ lines: editorContent.length === 0 ? 0 : editorContent.split("\n").length }} lines` })}`
                   : gt`Not saved yet`}
               </p>
-              <Button
-                disabled={!dirty || savingPath === editorPath || !props.onSaveFile}
-                onClick={saveCurrent}
-                size="sm"
-              >
-                <Save aria-hidden />
-                {savingPath === editorPath ? <T>Saving…</T> : <T>Save</T>}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {canDeleteCurrent ? (
+                  <Button
+                    disabled={deletingPath === editorPath || savingPath === editorPath}
+                    onClick={deleteCurrent}
+                    size="sm"
+                    variant="destructive-outline"
+                  >
+                    <Trash2 aria-hidden />
+                    {deletingPath === editorPath ? <T>Deleting…</T> : <T>Delete</T>}
+                  </Button>
+                ) : null}
+                <Button
+                  disabled={
+                    !dirty ||
+                    savingPath === editorPath ||
+                    deletingPath === editorPath ||
+                    !props.onSaveFile
+                  }
+                  onClick={saveCurrent}
+                  size="sm"
+                >
+                  <Save aria-hidden />
+                  {savingPath === editorPath ? <T>Saving…</T> : <T>Save</T>}
+                </Button>
+              </div>
             </div>
           </div>
         )}

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import { type BotRecord, BotId } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -205,6 +206,36 @@ it.effect("syncs identity, detects drift, parses playbooks and bounds prompt mem
       assert.isFalse(yield* memory.identityDrift(subject));
       yield* memory.deleteFile(subject, "IDENTITY.md");
       assert.isTrue(yield* memory.identityDrift(subject));
+
+      // P1.5: UTF-8 safe truncation never splits multi-byte codepoints into U+FFFD.
+      const emojiMemory = `${"🐝".repeat(4_000)}`;
+      yield* memory.writeFile(subject, { relativePath: "MEMORY.md", content: emojiMemory });
+      const sections = yield* memory.buildBotPromptSections(subject);
+      assert.notInclude(sections.memory.content, "\uFFFD");
+      assert.include(sections.memory.content, "[Memory truncated]");
+      assert.notInclude(sections.identity.content, "🐝");
+
+      // P1.5: Size limits reject oversized writes.
+      const oversized = yield* Effect.exit(
+        memory.writeFile(subject, {
+          relativePath: "IDENTITY.md",
+          content: "x".repeat(40_000),
+        }),
+      );
+      assert.isTrue(Exit.isFailure(oversized));
+
+      // P1.4: deleteFile enforces expectedSha256 when provided.
+      const topic = yield* memory.writeFile(subject, {
+        relativePath: "topics/temp.md",
+        content: "temporary",
+      });
+      const mismatchDelete = yield* Effect.exit(
+        memory.deleteFile(subject, "topics/temp.md", { expectedSha256: "0".repeat(64) }),
+      );
+      assert.isTrue(Exit.isFailure(mismatchDelete));
+      assert.isTrue(
+        yield* memory.deleteFile(subject, "topics/temp.md", { expectedSha256: topic.sha256 }),
+      );
     }),
   ),
 );

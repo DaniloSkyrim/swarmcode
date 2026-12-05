@@ -208,6 +208,7 @@ const harness = (input?: {
           bots[index] = updated;
           return updated;
         }),
+      withMainThreadLock: (_botId, effect) => effect,
       update: (update, caller) =>
         Effect.sync(() => {
           assert.equal(caller?.threadId, factoryThread?.id);

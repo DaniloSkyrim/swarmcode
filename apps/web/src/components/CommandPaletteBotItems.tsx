@@ -4,6 +4,7 @@ import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useMessages, plural, part } from "gt-react";
 import { HexagonIcon, PlusIcon } from "lucide-react";
+import { Suspense, lazy } from "react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import {
@@ -26,8 +27,11 @@ import {
   type HiveBot,
 } from "./bots/botHive.logic";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
-import { SidebarBotEditor } from "./sidebar/SidebarBotEditor";
 import { Badge } from "./ui/badge";
+
+const LazySidebarBotEditor = lazy(() =>
+  import("./sidebar/SidebarBotEditor").then((module) => ({ default: module.SidebarBotEditor })),
+);
 
 export function buildCommandPaletteBotItems(
   input: {
@@ -174,5 +178,9 @@ export function useCommandPaletteBotItems(input: {
 export function BotCreateDialogHost() {
   const open = useAtomValue(createBotDialogOpenAtom);
   if (!open) return null;
-  return <SidebarBotEditor open onClose={closeCreateBotDialog} />;
+  return (
+    <Suspense fallback={null}>
+      <LazySidebarBotEditor open onClose={closeCreateBotDialog} />
+    </Suspense>
+  );
 }

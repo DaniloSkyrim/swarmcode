@@ -32,8 +32,8 @@ export interface WaitingRequest {
 const botsAcross = Atom.family((environmentIdsKey: string) => {
   const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) => ({
     environmentId,
-    // The same input as the bot atoms' own refresh signal, so both share one subscription.
-    atom: swarmBotEnvironment.live({ environmentId, input: {} }),
+    // Share the single includeArchived subscription across active/archived views and per-bot refreshes.
+    atom: swarmBotEnvironment.live({ environmentId, input: { includeArchived: true } }),
   }));
   return Atom.make((get): ReadonlyArray<EnvironmentBots> =>
     sources.map(({ environmentId, atom }) => ({ environmentId, result: get(atom) })),

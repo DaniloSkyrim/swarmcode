@@ -3,10 +3,12 @@ import {
   BotFactoryUpdateInput,
   BotHandle,
   BotId,
+  BotMemoryDeleteInput,
   BotMemoryFile,
   BotMemoryReadInput,
   BotMemoryWriteInput,
   BotPlaybook,
+  BotPlaybookDeleteInput,
   BotPlaybookSaveInput,
   ModelSelection,
   OrchestratorMcpEnvironmentTarget,
@@ -221,6 +223,7 @@ const BotOpenTool = Tool.make("bot_open", {
 
 const BotMemoryReadTool = Tool.make("bot_memory_read", {
   ...shared,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
   description:
     "Read a bot memory file: IDENTITY.md, MEMORY.md, topics/<slug>.md, or playbooks/<slug>.md.",
   parameters: Schema.Struct({
@@ -251,8 +254,29 @@ const BotMemoryWriteTool = Tool.make("bot_memory_write", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
 
+const BotMemoryDeleteTool = Tool.make("bot_memory_delete", {
+  ...shared,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
+  description:
+    "Delete a bot topic note under topics/<slug>.md. IDENTITY.md and MEMORY.md cannot be deleted.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotMemoryDeleteInput.fields,
+  }),
+  success: Schema.Struct({
+    botId: BotId,
+    relativePath: TrimmedNonEmptyString,
+    deleted: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Title, "Delete bot topic note")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
 const BotPlaybookListTool = Tool.make("bot_playbook_list", {
   ...shared,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
   description: "List a bot's Markdown playbooks.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -278,6 +302,27 @@ const BotPlaybookSaveTool = Tool.make("bot_playbook_save", {
   success: Schema.Struct({ playbook: BotPlaybook }),
 })
   .annotate(Tool.Title, "Save a bot playbook")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
+
+const BotPlaybookDeleteTool = Tool.make("bot_playbook_delete", {
+  ...shared,
+  dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
+  description:
+    "Delete a Markdown playbook for a bot by slug, with optional `expectedSha256` concurrency checking.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...BotPlaybookDeleteInput.fields,
+  }),
+  success: Schema.Struct({
+    botId: BotId,
+    slug: TrimmedNonEmptyString,
+    relativePath: TrimmedNonEmptyString,
+    deleted: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Title, "Delete a bot playbook")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
@@ -343,8 +388,10 @@ export const BotsToolkit = Toolkit.make(
   BotOpenTool,
   BotMemoryReadTool,
   BotMemoryWriteTool,
+  BotMemoryDeleteTool,
   BotPlaybookListTool,
   BotPlaybookSaveTool,
+  BotPlaybookDeleteTool,
   BotAppToolsTool,
   BotAppCallTool,
 );

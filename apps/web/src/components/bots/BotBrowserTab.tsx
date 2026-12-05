@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { toastManager } from "~/components/ui/toast";
 
 import { botPlaybookFreeSlug } from "./BotPlaybooksTab";
 import type {
@@ -43,10 +44,13 @@ export interface BotBrowserTabProps {
   readonly onSavePlaybook?:
     | ((input: BotPlaybookDraftInput) => BotWorkspaceActionResult)
     | undefined;
+  readonly onClearRecording?: (() => void) | undefined;
+  readonly onOpenPlaybooksTab?: (() => void) | undefined;
 }
 
-function botWorkflowStepKey(step: PreviewAutomationWorkflowStep): string {
+function botWorkflowStepKey(step: PreviewAutomationWorkflowStep, index: number): string {
   return [
+    String(index),
     step.timestamp,
     step.action,
     step.url,
@@ -139,7 +143,24 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
         }),
       )
       .then(
-        () => setSaving(false),
+        () => {
+          setSaving(false);
+          setTitleDraft(null);
+          props.onClearRecording?.();
+          toastManager.add({
+            type: "success",
+            title: gt`Saved playbook`,
+            description: title,
+            ...(props.onOpenPlaybooksTab
+              ? {
+                  actionProps: {
+                    children: gt`View playbooks`,
+                    onClick: () => props.onOpenPlaybooksTab?.(),
+                  },
+                }
+              : {}),
+          });
+        },
         (error: unknown) => {
           setSaving(false);
           setSaveError(errorMessage(error));
@@ -307,7 +328,7 @@ export function BotBrowserTab(props: BotBrowserTabProps) {
                 {props.recording.steps.map((step, index) => (
                   <div
                     className="flex items-start gap-2 border-b border-border px-3 py-2 last:border-b-0"
-                    key={botWorkflowStepKey(step)}
+                    key={botWorkflowStepKey(step, index)}
                   >
                     <Badge size="sm" variant="outline">
                       {index + 1}

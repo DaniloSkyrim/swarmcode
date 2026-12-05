@@ -21,17 +21,23 @@ const serve = (sse: boolean) =>
           seen: Array<string>;
         }>((resolve) => {
           const seen: Array<string> = [];
+          const deletes: Array<string> = [];
           const server = NodeHttp.createServer((request, response) => {
+            if (request.method === "DELETE") {
+              deletes.push(String(request.headers["mcp-session-id"] ?? ""));
+              response.writeHead(204).end();
+              return;
+            }
             let body = "";
             request.on("data", (chunk) => (body += chunk));
             request.on("end", () => {
               seen.push(
-                `${request.headers.authorization ?? ""} ${request.headers["mcp-session-id"] ?? ""}`,
+                `${request.headers.authorization ?? request.headers["x-consumer-api-key"] ?? ""} ${request.headers["mcp-session-id"] ?? ""}`,
               );
               const message = JSON.parse(body) as {
                 id?: number;
                 method: string;
-                params?: { name?: string };
+                params?: { name?: string; cursor?: string };
               };
               if (message.id === undefined) {
                 response.writeHead(202).end();
@@ -45,7 +51,9 @@ const serve = (sse: boolean) =>
                       serverInfo: { name: "mail" },
                     }
                   : message.method === "tools/list"
-                    ? { tools }
+                    ? message.params?.cursor === "page-2"
+                      ? { tools: [tools[1]!] }
+                      : { tools: [tools[0]!], nextCursor: "page-2" }
                     : { content: [{ type: "text", text: `ran ${message.params?.name}` }] };
               const reply = JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
               response.setHeader("mcp-session-id", "session-1");
@@ -80,9 +88,20 @@ it.effect.each([false, true])("lists and calls a connected app's tools (SSE: %s)
     );
     const result = yield* client.callTool(endpoint, "search", { query: "invoice" });
     assert.deepStrictEqual(result.content, [{ type: "text", text: "ran search" }]);
-    // The handshake carries the credential; later requests also carry the session.
+    // The handshake carries the credential; later requests reuse the session and paginate tools/list.
     assert.strictEqual(seen[0], "Bearer secret ");
     assert.strictEqual(seen.at(-1), "Bearer secret session-1");
+    // Session pooling + tool-list pagination: initialize, initialized, page 1, page 2, callTool = 5 calls.
+    assert.strictEqual(seen.length, 5);
+    const testResult = yield* client.testConnection({
+      url,
+      bearerToken: "composio-key",
+      authHeader: "x-consumer-api-key",
+    });
+    assert.isTrue(testResult.ok);
+    assert.strictEqual(testResult.toolCount, 2);
+    assert.strictEqual(testResult.readOnlyCount, 1);
+    assert.isTrue(seen.some((entry) => entry.startsWith("composio-key ")));
   }).pipe(Effect.provide(ConnectedAppMcpClient.layer), Effect.scoped),
 );
 

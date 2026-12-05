@@ -79,14 +79,19 @@ function BotModelPicker({
           environmentId={environmentId}
           activeInstanceId={shown.instanceId}
           model={shown.model}
+          activeModelOptions={shown.options ?? []}
           lockedProvider={null}
           instanceEntries={entries}
           modelOptionsByInstance={modelOptionsByInstance}
           triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
           disabled={disabled}
           popupAlign="start"
-          onInstanceModelChange={(instanceId, model) =>
-            onChange(pickModelSelection(value, instanceId, model))
+          onInstanceModelChange={(instanceId, model, modelOptions) =>
+            onChange(
+              modelOptions !== undefined
+                ? createModelSelection(instanceId, model, modelOptions)
+                : pickModelSelection(value, instanceId, model),
+            )
           }
         />
         {activeEntry ? (

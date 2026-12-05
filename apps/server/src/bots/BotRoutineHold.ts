@@ -1,4 +1,4 @@
-import type { BotRecord } from "@t3tools/contracts";
+import type { BotRecord, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -13,10 +13,10 @@ export const archivedRoutineBot = Effect.fn("BotRoutineHold.archivedRoutineBot")
   threadId: string | null,
 ) {
   if (threadId === null || Option.isNone(store)) return null;
-  const bots = yield* store.value
-    .listBots({ includeArchived: true })
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<BotRecord> => []));
-  return bots.find((bot) => bot.mainThreadId === threadId && bot.archivedAt !== null) ?? null;
+  const bot = yield* store.value
+    .getBotByMainThreadId(threadId as ThreadId, { includeArchived: true })
+    .pipe(Effect.orElseSucceed((): BotRecord | null => null));
+  return bot !== null && bot.archivedAt !== null ? bot : null;
 });
 
 export const archivedRoutineMessage = (bot: BotRecord) =>

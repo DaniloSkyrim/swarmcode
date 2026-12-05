@@ -185,6 +185,8 @@ export function isBotMainThreadEmpty(
 
 /** A routine posts into the bot's main chat, in a fresh session each run, in the chat's mode. */
 export function botScheduleUpsertInput(input: {
+  readonly id?: ScheduledTask["id"] | undefined;
+  readonly enabled?: boolean | undefined;
   readonly mainThread: {
     readonly id: ThreadId;
     readonly projectId: ScheduledTaskUpsertInput["projectId"];
@@ -197,9 +199,10 @@ export function botScheduleUpsertInput(input: {
   readonly modelSelection: ModelSelection;
 }): ScheduledTaskUpsertInput {
   return {
+    ...(input.id === undefined ? {} : { id: input.id, requireExisting: true }),
     title: input.title,
     prompt: input.prompt,
-    enabled: true,
+    enabled: input.enabled ?? true,
     schedule: input.schedule,
     projectId: input.mainThread.projectId,
     threadId: input.mainThread.id,

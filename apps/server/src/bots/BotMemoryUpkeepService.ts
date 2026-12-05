@@ -150,10 +150,33 @@ const noteFromMarkedLine = (line: string) => {
   return null;
 };
 
+const MAX_CONFLICT_RETRIES = 3;
+
 const extractDurableNotes = (summary: string) => {
   const notes: Array<string> = [];
   const seen = new Set<string>();
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
   for (const line of summary.split(/\r?\n/)) {
+    const trimmed = line.trimStart();
+    if (fenceChar !== null) {
+      const closeMatch = trimmed.match(/^(`{3,}|~{3,})\s*$/);
+      if (
+        closeMatch?.[1] !== undefined &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (openMatch?.[1] !== undefined) {
+      fenceChar = openMatch[1][0] as "`" | "~";
+      fenceLen = openMatch[1].length;
+      continue;
+    }
     const note = noteFromMarkedLine(line);
     if (note === null) continue;
     const key = normalizeNote(note);
@@ -194,20 +217,37 @@ const memoryContentWithDurableNotes = (current: string | null, notes: ReadonlyAr
 const isMemoryBulletLine = (line: string) => /^\s*[-*+]\s+\S/.test(line);
 
 const planMemoryTidy = (content: string) => {
-  if (byteLength(content) <= MEMORY_BYTE_BUDGET) {
+  const initialBytes = byteLength(content);
+  if (initialBytes <= MEMORY_BYTE_BUDGET) {
     return { content, archivedLines: [] as ReadonlyArray<string> };
   }
   const lines = content.split("\n");
+  const lineByteLengths = lines.map((line) => byteLength(line));
   const removeIndexes = new Set<number>();
-  let nextContent = content;
-  for (const [index, line] of lines.entries()) {
-    if (byteLength(nextContent) <= MEMORY_BYTE_BUDGET) break;
-    if (!isMemoryBulletLine(line)) continue;
+  let remainingBytes = initialBytes;
+  let remainingLines = lines.length;
+
+  const markRemoved = (index: number) => {
     removeIndexes.add(index);
-    nextContent = lines.filter((_, candidate) => !removeIndexes.has(candidate)).join("\n");
+    remainingBytes -= lineByteLengths[index]! + (remainingLines > 1 ? 1 : 0);
+    remainingLines -= 1;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    if (remainingBytes <= MEMORY_BYTE_BUDGET) break;
+    if (!isMemoryBulletLine(lines[index]!)) continue;
+    markRemoved(index);
+  }
+  // If oversized non-bullet prose still exceeds budget, archive oldest non-heading prose lines.
+  for (let index = 0; index < lines.length; index += 1) {
+    if (remainingBytes <= MEMORY_BYTE_BUDGET) break;
+    if (removeIndexes.has(index)) continue;
+    const trimmed = lines[index]!.trim();
+    if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
+    markRemoved(index);
   }
   return {
-    content: nextContent,
+    content: lines.filter((_, index) => !removeIndexes.has(index)).join("\n"),
     archivedLines: lines.filter((_, index) => removeIndexes.has(index)),
   };
 };
@@ -247,14 +287,24 @@ const make = Effect.gen(function* () {
     relativePath: string,
     transform: (current: string | null) => string,
   ) {
-    const current = yield* memory.readFile(bot, relativePath);
-    const content = transform(current?.content ?? null);
-    if (current !== null && content === current.content) return current;
-    return yield* memory.writeFile(bot, {
-      relativePath,
-      content,
-      expectedSha256: current?.sha256 ?? null,
-    });
+    for (let attempt = 1; ; attempt += 1) {
+      const current = yield* memory.readFile(bot, relativePath);
+      const content = transform(current?.content ?? null);
+      if (current !== null && content === current.content) return current;
+      const result = yield* memory
+        .writeFile(bot, {
+          relativePath,
+          content,
+          expectedSha256: current?.sha256 ?? null,
+        })
+        .pipe(
+          Effect.catchTags({
+            BotMemoryConflictError: (error) =>
+              attempt < MAX_CONFLICT_RETRIES ? Effect.succeed(null) : Effect.fail(error),
+          }),
+        );
+      if (result !== null) return result;
+    }
   });
 
   const logFailure = (operation: string, bot: MemoryUpkeepBot) => (error: unknown) =>
@@ -286,19 +336,29 @@ const make = Effect.gen(function* () {
   const tidyMemoryUnsafe = Effect.fnUntraced(function* (bot: MemoryUpkeepBot) {
     yield* upkeepLock.withPermits(1)(
       Effect.gen(function* () {
-        const current = yield* memory.readFile(bot, MEMORY_PATH);
-        if (current === null) return;
-        const plan = planMemoryTidy(current.content);
-        if (plan.archivedLines.length === 0 || plan.content === current.content) return;
-        const at = DateTime.formatIso(yield* DateTime.now);
-        yield* writeTransformedFile(bot, MEMORY_ARCHIVE_PATH, (archive) =>
-          appendArchiveEntries(archive, plan.archivedLines, at),
-        );
-        yield* memory.writeFile(bot, {
-          relativePath: MEMORY_PATH,
-          content: plan.content,
-          expectedSha256: current.sha256,
-        });
+        for (let attempt = 1; ; attempt += 1) {
+          const current = yield* memory.readFile(bot, MEMORY_PATH);
+          if (current === null) return;
+          const plan = planMemoryTidy(current.content);
+          if (plan.archivedLines.length === 0 || plan.content === current.content) return;
+          const at = DateTime.formatIso(yield* DateTime.now);
+          yield* writeTransformedFile(bot, MEMORY_ARCHIVE_PATH, (archive) =>
+            appendArchiveEntries(archive, plan.archivedLines, at),
+          );
+          const written = yield* memory
+            .writeFile(bot, {
+              relativePath: MEMORY_PATH,
+              content: plan.content,
+              expectedSha256: current.sha256,
+            })
+            .pipe(
+              Effect.catchTags({
+                BotMemoryConflictError: (error) =>
+                  attempt < MAX_CONFLICT_RETRIES ? Effect.succeed(null) : Effect.fail(error),
+              }),
+            );
+          if (written !== null) return;
+        }
       }),
     );
   });

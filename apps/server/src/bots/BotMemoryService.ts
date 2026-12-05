@@ -1,5 +1,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  BOT_IDENTITY_MAX_BYTES,
+  BOT_MEMORY_FILE_MAX_BYTES,
+  BOT_PLAYBOOK_MAX_BYTES,
   BotPlaybookId,
   type BotMemoryFile,
   type BotMemoryFileKind,
@@ -49,6 +52,19 @@ export class BotMemoryConflictError extends Schema.TaggedError<
   }
 }
 
+export class BotMemorySizeLimitError extends Schema.TaggedError<
+  BotMemorySizeLimitError,
+  { readonly brand: unique symbol }
+>()("BotMemorySizeLimitError", {
+  relativePath: Schema.String,
+  byteLength: Schema.Int,
+  maxBytes: Schema.Int,
+}) {
+  override get message(): string {
+    return `${this.relativePath} exceeds the ${Math.floor(this.maxBytes / 1024)} KiB size limit (${this.byteLength} bytes).`;
+  }
+}
+
 export class BotMemoryIoError extends Schema.TaggedError<
   BotMemoryIoError,
   { readonly brand: unique symbol }
@@ -62,9 +78,18 @@ export class BotMemoryIoError extends Schema.TaggedError<
   }
 }
 
-type BotMemoryError = BotMemoryPathError | BotMemoryConflictError | BotMemoryIoError;
+type BotMemoryError =
+  | BotMemoryPathError
+  | BotMemoryConflictError
+  | BotMemorySizeLimitError
+  | BotMemoryIoError;
 
 type MemoryBot = Pick<BotRecord, "id" | "memoryRoot" | "identityHash" | "rolePrompt">;
+
+export interface BotPromptSections {
+  readonly identity: { readonly content: string; readonly updatedAt: string };
+  readonly memory: { readonly content: string; readonly updatedAt: string };
+}
 
 export class BotMemoryService extends Context.Service<
   BotMemoryService,
@@ -84,7 +109,9 @@ export class BotMemoryService extends Context.Service<
     readonly deleteFile: (
       bot: MemoryBot,
       relativePath: string,
-    ) => Effect.Effect<boolean, BotMemoryPathError | BotMemoryIoError>;
+      options?: { readonly expectedSha256?: string | null | undefined },
+    ) => Effect.Effect<boolean, BotMemoryPathError | BotMemoryConflictError | BotMemoryIoError>;
+    readonly evictCache: (bot: Pick<BotRecord, "memoryRoot">) => Effect.Effect<void>;
     readonly listFiles: (
       bot: MemoryBot,
     ) => Effect.Effect<ReadonlyArray<BotMemoryFile>, BotMemoryPathError | BotMemoryIoError>;
@@ -107,6 +134,10 @@ export class BotMemoryService extends Context.Service<
     readonly buildBotPromptContext: (
       bot: MemoryBot,
     ) => Effect.Effect<string, BotMemoryPathError | BotMemoryIoError>;
+    /** Granular identity and memory prompt sections for prompt-cache-preserving appContext blocks. */
+    readonly buildBotPromptSections: (
+      bot: MemoryBot,
+    ) => Effect.Effect<BotPromptSections, BotMemoryPathError | BotMemoryIoError>;
   }
 >()("t3/bots/BotMemoryService") {}
 
@@ -128,12 +159,31 @@ const ioError = (operation: string, relativePath?: string) => (cause: unknown) =
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
+const maxBytesForPath = (relativePath: string): number => {
+  if (relativePath === "IDENTITY.md") return BOT_IDENTITY_MAX_BYTES;
+  if (relativePath.startsWith("playbooks/")) return BOT_PLAYBOOK_MAX_BYTES;
+  return BOT_MEMORY_FILE_MAX_BYTES;
+};
+
+const enforceSizeLimit = (relativePath: string, content: string) => {
+  const byteLength = textEncoder.encode(content).length;
+  const maxBytes = maxBytesForPath(relativePath);
+  if (byteLength > maxBytes) {
+    return Effect.fail(new BotMemorySizeLimitError({ relativePath, byteLength, maxBytes }));
+  }
+  return Effect.void;
+};
+
 const truncateUtf8 = (content: string, byteBudget: number) => {
   const bytes = textEncoder.encode(content);
   if (bytes.length <= byteBudget) return content;
   const noticeBytes = textEncoder.encode(TRUNCATED_MEMORY_NOTICE);
-  const contentBudget = Math.max(0, byteBudget - noticeBytes.length);
-  return `${textDecoder.decode(bytes.slice(0, contentBudget))}${TRUNCATED_MEMORY_NOTICE}`;
+  let end = Math.max(0, byteBudget - noticeBytes.length);
+  // Step back past any UTF-8 continuation bytes so slicing never splits a multi-byte codepoint.
+  while (end > 0 && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return `${textDecoder.decode(bytes.slice(0, end))}${TRUNCATED_MEMORY_NOTICE}`;
 };
 
 const playbookSlugFromPath = (relativePath: string) =>
@@ -370,6 +420,7 @@ const make = Effect.gen(function* () {
       return yield* writeLock.withPermits(1)(
         Effect.gen(function* () {
           const target = yield* resolveTarget(bot, input.relativePath);
+          yield* enforceSizeLimit(input.relativePath, input.content);
           const current = yield* readFileAt(bot, input.relativePath, target);
           if (
             input.expectedSha256 !== undefined &&
@@ -398,18 +449,38 @@ const make = Effect.gen(function* () {
       );
     }),
 
-    deleteFile: Effect.fn("BotMemoryService.deleteFile")(function* (bot, relativePath) {
-      const target = yield* resolveTarget(bot, relativePath);
-      if (relativePath === "IDENTITY.md") identityHashCache.delete(target);
-      return yield* fs.remove(target).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed(false),
-        ),
-        Effect.mapError(ioError("delete", relativePath)),
+    deleteFile: Effect.fn("BotMemoryService.deleteFile")(function* (bot, relativePath, options) {
+      return yield* writeLock.withPermits(1)(
+        Effect.gen(function* () {
+          const target = yield* resolveTarget(bot, relativePath);
+          if (options?.expectedSha256 !== undefined) {
+            const current = yield* readFileAt(bot, relativePath, target);
+            if (options.expectedSha256 !== (current?.sha256 ?? null)) {
+              return yield* new BotMemoryConflictError({
+                relativePath,
+                expectedSha256: options.expectedSha256,
+                actualSha256: current?.sha256 ?? null,
+              });
+            }
+          }
+          if (relativePath === "IDENTITY.md") identityHashCache.delete(target);
+          return yield* fs.remove(target).pipe(
+            Effect.as(true),
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              () => Effect.succeed(false),
+            ),
+            Effect.mapError(ioError("delete", relativePath)),
+          );
+        }),
       );
     }),
+
+    evictCache: Effect.fn("BotMemoryService.evictCache")((bot) =>
+      Effect.sync(() => {
+        identityHashCache.delete(path.resolve(bot.memoryRoot, "IDENTITY.md"));
+      }),
+    ),
 
     listFiles: Effect.fn("BotMemoryService.listFiles")(function* (bot) {
       const entries = yield* listExistingFiles(bot);
@@ -503,6 +574,7 @@ const make = Effect.gen(function* () {
             });
           }
           const raw = serializePlaybook(input);
+          yield* enforceSizeLimit(relativePath, raw);
           yield* atomicWrite(target, raw).pipe(Effect.mapError(ioError("write", relativePath)));
           const written = yield* readFileAt(bot, relativePath, target);
           if (written === null) {
@@ -541,7 +613,7 @@ const make = Effect.gen(function* () {
       const sections = [
         "## Bot identity",
         `You are a bot running inside ${appName}.`,
-        identity?.content ?? bot.rolePrompt,
+        truncateUtf8(identity?.content ?? bot.rolePrompt, BOT_IDENTITY_MAX_BYTES),
         "",
         "## Bot memory and playbook paths",
         `Memory root: ${memoryRoot}`,
@@ -561,6 +633,52 @@ const make = Effect.gen(function* () {
         playbooks.length === 0 ? "Playbooks: none" : `Playbooks: ${playbooks.join(", ")}`,
       ];
       return sections.join("\n");
+    }),
+
+    buildBotPromptSections: Effect.fn("BotMemoryService.buildBotPromptSections")(function* (bot) {
+      const memoryRoot = path.resolve(bot.memoryRoot);
+      const identity = yield* readFile(bot, "IDENTITY.md");
+      const memory = yield* readFile(bot, "MEMORY.md");
+      const entries = yield* listExistingFiles(bot);
+      const topics = entries
+        .map((entry) => entry.relativePath)
+        .filter((relativePath) => relativePath.startsWith("topics/"));
+      const playbooks = entries
+        .map((entry) => entry.relativePath)
+        .filter((relativePath) => relativePath.startsWith("playbooks/"));
+      const identityContent = [
+        "## Bot identity",
+        `You are a bot running inside ${appName}.`,
+        truncateUtf8(identity?.content ?? bot.rolePrompt, BOT_IDENTITY_MAX_BYTES),
+        "",
+        "## Bot memory and playbook paths",
+        `Memory root: ${memoryRoot}`,
+        `Playbooks directory: ${path.join(memoryRoot, "playbooks")}`,
+        "Use `bot_memory_read` and `bot_playbook_list` or read directly from the paths above.",
+        "Never search `~` or `$HOME` for bot memory or playbooks. If a file is missing, report it.",
+        "",
+        "## Memory upkeep",
+        "`MEMORY.md` is auto-loaded every turn; `topics/recent-activity.md` tracks recent managed runs.",
+        "When you learn durable user preferences, repo quirks, or key decisions, persist them with `bot_memory_write`.",
+      ].join("\n");
+      const memoryContent = [
+        "## Always-loaded memory",
+        memory === null ? "(none)" : truncateUtf8(memory.content, BOT_MEMORY_CONTEXT_MEMORY_BYTES),
+        "",
+        "## Available memory files",
+        topics.length === 0 ? "Topics: none" : `Topics: ${topics.join(", ")}`,
+        playbooks.length === 0 ? "Playbooks: none" : `Playbooks: ${playbooks.join(", ")}`,
+      ].join("\n");
+      return {
+        identity: {
+          content: identityContent,
+          updatedAt: identity?.updatedAt ?? "1970-01-01T00:00:00.000Z",
+        },
+        memory: {
+          content: memoryContent,
+          updatedAt: memory?.updatedAt ?? "1970-01-01T00:00:00.000Z",
+        },
+      } satisfies BotPromptSections;
     }),
   });
 });

@@ -31,6 +31,7 @@ export interface BotHiveCardProps {
   readonly archived?: boolean | undefined;
   readonly busy?: boolean | undefined;
   readonly onOpenChat: (bot: HiveBot) => void;
+  readonly onManage?: ((bot: HiveBot) => void) | undefined;
   readonly onArchive?: ((bot: HiveBot) => void) | undefined;
   readonly onRestore?: ((bot: HiveBot) => void) | undefined;
   readonly onRequestDelete?: ((bot: HiveBot) => void) | undefined;
@@ -43,6 +44,7 @@ export function BotHiveCard({
   archived: archivedProp,
   busy = false,
   onOpenChat,
+  onManage,
   onArchive,
   onRestore,
   onRequestDelete,
@@ -191,7 +193,7 @@ export function BotHiveCard({
                 variant="ghost-muted"
                 disabled={busy}
                 data-testid="bot-hive-manage-button"
-                onClick={() => onOpenChat(bot)}
+                onClick={() => (onManage ? onManage(bot) : onOpenChat(bot))}
               >
                 <SlidersHorizontalIcon aria-hidden />
                 <T>Manage</T>

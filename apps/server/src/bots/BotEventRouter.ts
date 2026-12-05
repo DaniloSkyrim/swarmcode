@@ -1,4 +1,5 @@
 import type {
+  BotId,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
@@ -15,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
@@ -22,12 +24,13 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as BotMemoryUpkeepService from "./BotMemoryUpkeepService.ts";
-import { threadOwningBot } from "./BotOwnership.ts";
+import { threadOwningBotByLookup } from "./BotOwnership.ts";
 import * as BotStore from "./BotStore.ts";
 
 const BOT_ROUTER_CURSOR_KEY = "orchestration-events";
 // Matches EventSink.catchUp's page size so crash recovery replays at most one page of ignored events.
 const CURSOR_FLUSH_EVENT_THRESHOLD = 256;
+const UPKEEP_TIMEOUT_MS = 15_000;
 const EVENT_RETRY_MAX_ATTEMPTS = 6;
 const EVENT_RETRY_BASE_DELAY_MS = 100;
 const EVENT_RETRY_MAX_DELAY_MS = 1_000;
@@ -125,7 +128,16 @@ const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const memoryUpkeep = yield* Effect.serviceOption(BotMemoryUpkeepService.BotMemoryUpkeepService);
   const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
-  const serviceScope = yield* Effect.scope;
+  const botLocks = new Map<BotId, Semaphore.Semaphore>();
+
+  const botLockFor = (botId: BotId) => {
+    let lock = botLocks.get(botId);
+    if (lock === undefined) {
+      lock = Semaphore.makeUnsafe(1);
+      botLocks.set(botId, lock);
+    }
+    return lock;
+  };
 
   const findThread = (threadId: OrchestrationV2AppThread["id"]) =>
     projections.findThread(threadId).pipe(Effect.mapError(routerError("thread.find")));
@@ -151,37 +163,55 @@ const make = Effect.gen(function* () {
     if (Option.isNone(memoryUpkeep) || !isTerminalRunStatus(run.status)) return false;
     const thread = yield* findThread(threadId);
     if (thread === null) return false;
-    const bots = yield* store.listBots().pipe(Effect.mapError(routerError("bots.list")));
-    const bot = yield* threadOwningBot(thread, bots, findThread);
+    const bot = yield* threadOwningBotByLookup(
+      thread,
+      (candidateThreadId) =>
+        store
+          .getBotByMainThreadId(candidateThreadId)
+          .pipe(Effect.mapError(routerError("bots.getByMainThreadId"))),
+      findThread,
+    );
     if (bot === null) return false;
     const { messages } = yield* projections
       .getThreadRecords(thread.id, ["messages"])
       .pipe(Effect.mapError(routerError("thread.records")));
     const summary = runMemorySummary(run, messages, runSummary(thread, run, messages));
     const projectTitle = yield* projectTitleFor(thread);
-    yield* memoryUpkeep.value
-      .recordRunOutcome({
-        bot,
-        threadId: thread.id,
-        runId: run.id,
-        threadTitle: thread.title,
-        projectTitle,
-        status: run.status,
-        summary,
-        linkedPrUrls: visiblePullRequests(thread).map((link) => link.url),
-      })
+    // Serialize per-bot upkeep and await completion (bounded) before the router advances its cursor.
+    const completed = yield* botLockFor(bot.id)
+      .withPermits(1)(
+        memoryUpkeep.value
+          .recordRunOutcome({
+            bot,
+            threadId: thread.id,
+            runId: run.id,
+            threadTitle: thread.title,
+            projectTitle,
+            status: run.status,
+            summary,
+            linkedPrUrls: visiblePullRequests(thread).map((link) => link.url),
+          })
+          .pipe(Effect.andThen(memoryUpkeep.value.tidyMemory(bot))),
+      )
       .pipe(
-        Effect.andThen(memoryUpkeep.value.tidyMemory(bot)),
+        Effect.timeoutOption(Duration.millis(UPKEEP_TIMEOUT_MS)),
         Effect.catchCause((cause) =>
           Effect.logWarning("bot memory upkeep failed", {
             botId: bot.id,
             threadId: thread.id,
             runId: run.id,
             cause,
-          }),
+          }).pipe(Effect.as(Option.some(undefined))),
         ),
-        Effect.forkIn(serviceScope),
       );
+    if (Option.isNone(completed)) {
+      yield* Effect.logWarning("bot memory upkeep timed out", {
+        botId: bot.id,
+        threadId: thread.id,
+        runId: run.id,
+        timeoutMs: UPKEEP_TIMEOUT_MS,
+      });
+    }
     return true;
   });
 
@@ -255,6 +285,11 @@ const make = Effect.gen(function* () {
 
           const persistCursor = Effect.fnUntraced(function* (sequence: number) {
             if (sequence <= persistedCursor) return;
+            const hasBots = yield* store.listBots({ includeArchived: true }).pipe(
+              Effect.map((bots) => bots.length > 0),
+              Effect.orElseSucceed(() => true),
+            );
+            if (!hasBots) return;
             const advanced = yield* store.advanceRouterCursor(BOT_ROUTER_CURSOR_KEY, sequence).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("advancing the bot router event cursor failed", {
@@ -304,23 +339,25 @@ const make = Effect.gen(function* () {
               let progressed = false;
               const exit = yield* Effect.exit(
                 Effect.suspend(() =>
-                  Stream.runForEach(eventSink.stream({ afterSequence: seenCursor }), (stored) =>
-                    Effect.gen(function* () {
-                      if (stored.sequence <= seenCursor) return;
-                      const outcome = yield* handleStreamedEvent(stored);
-                      progressed = true;
-                      seenCursor = Math.max(seenCursor, stored.sequence);
-                      if (outcome.acted || outcome.skipped) {
-                        unflushedCount = 0;
-                        yield* persistCursor(seenCursor);
-                        return;
-                      }
-                      unflushedCount += 1;
-                      if (unflushedCount >= CURSOR_FLUSH_EVENT_THRESHOLD) {
-                        unflushedCount = 0;
-                        yield* persistCursor(seenCursor);
-                      }
-                    }),
+                  Stream.runForEach(
+                    eventSink.stream({ afterSequence: seenCursor, eventType: "run.updated" }),
+                    (stored) =>
+                      Effect.gen(function* () {
+                        if (stored.sequence <= seenCursor) return;
+                        const outcome = yield* handleStreamedEvent(stored);
+                        progressed = true;
+                        seenCursor = Math.max(seenCursor, stored.sequence);
+                        if (outcome.acted || outcome.skipped) {
+                          unflushedCount = 0;
+                          yield* persistCursor(seenCursor);
+                          return;
+                        }
+                        unflushedCount += 1;
+                        if (unflushedCount >= CURSOR_FLUSH_EVENT_THRESHOLD) {
+                          unflushedCount = 0;
+                          yield* persistCursor(seenCursor);
+                        }
+                      }),
                   ),
                 ),
               );

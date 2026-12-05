@@ -1,6 +1,9 @@
 import type {
   BotConnectedAppCatalogEntryContract,
   BotConnectedAppConfigureInput,
+  BotConnectedAppScopeContract,
+  BotConnectedAppTestInput,
+  BotConnectedAppTestResult,
   BotMemoryFile,
   BotPlaybook,
   BotSummary,
@@ -27,7 +30,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { cn } from "~/lib/utils";
-import { useConfigureBotConnectedApp } from "~/state/bots";
+import { useConfigureBotConnectedApp, useTestBotConnectedApp } from "~/state/bots";
 
 import { BotBeeAvatar } from "./bee/BotBeeAvatar";
 import { BotBrowserTab } from "./BotBrowserTab";
@@ -101,6 +104,8 @@ export interface BotPlaybookDraftInput {
 }
 
 export interface BotScheduleCreateInput {
+  readonly id?: ScheduledTask["id"] | undefined;
+  readonly enabled?: boolean | undefined;
   readonly title: string;
   readonly prompt: string;
   readonly schedule: ScheduledTaskUpsertSchedule;
@@ -117,6 +122,7 @@ export interface BotWorkspaceRightPanelProps {
   readonly bot: BotSummary & Pick<BotActivity, "activity">;
   /** The server that runs the bot. */
   readonly environmentId: EnvironmentId;
+  readonly environmentHttpBaseUrl?: string | null | undefined;
   /** Every project, for assigning them to the bot. */
   readonly projects: readonly BotWorkspaceProject[];
   readonly managedThreads: readonly BotManagedThread[];
@@ -138,6 +144,10 @@ export interface BotWorkspaceRightPanelProps {
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onOpenIntegrationsSettings?: (() => void) | undefined;
   readonly onSaveMemoryFile?: (input: BotMemoryFileSaveInput) => BotWorkspaceActionResult;
+  readonly onDeleteMemoryFile?: (input: {
+    readonly relativePath: string;
+    readonly expectedSha256: string | null;
+  }) => BotWorkspaceActionResult;
   /** Makes the IDENTITY.md on disk the bot's role. */
   readonly onSyncIdentityFromDisk?: () => BotWorkspaceActionResult;
   /** Rewrites IDENTITY.md from the bot's saved role. */
@@ -150,7 +160,12 @@ export interface BotWorkspaceRightPanelProps {
   readonly onOpenEphemeralBrowserTab?: () => void;
   readonly onStartShowMeRecording?: () => BotWorkspaceActionResult;
   readonly onStopShowMeRecording?: () => BotWorkspaceActionResult;
+  readonly onClearRecording?: (() => void) | undefined;
   readonly onSavePlaybook?: (input: BotPlaybookDraftInput) => BotWorkspaceActionResult;
+  readonly onDeletePlaybook?: (input: {
+    readonly slug: string;
+    readonly expectedSha256?: string | null | undefined;
+  }) => BotWorkspaceActionResult;
   readonly onRunPlaybook?: (playbook: BotPlaybook) => void;
   readonly onCreateSchedule?: (input: BotScheduleCreateInput) => BotWorkspaceActionResult;
   readonly onToggleSchedule?: (
@@ -165,7 +180,12 @@ export interface BotWorkspaceRightPanelProps {
   readonly onAddSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onRemoveSkill?: (name: string) => BotWorkspaceActionResult;
   readonly onSetConnectedAppGranted?: (appId: string, granted: boolean) => BotWorkspaceActionResult;
+  readonly onSetConnectedAppScope?: (
+    appId: string,
+    scope: BotConnectedAppScopeContract,
+  ) => BotWorkspaceActionResult;
   readonly onConfigureApp?: (input: BotConnectedAppConfigureInput) => BotWorkspaceActionResult;
+  readonly onTestApp?: (input: BotConnectedAppTestInput) => Promise<BotConnectedAppTestResult>;
   readonly onEditBot?: (() => void) | undefined;
 }
 
@@ -195,14 +215,25 @@ export function botWorkspaceTabForKey(
 function BotEcosystemTabWithConfigure({
   environmentId,
   ...props
-}: Omit<BotEcosystemTabProps, "onConfigureApp"> & { readonly environmentId: EnvironmentId }) {
+}: Omit<BotEcosystemTabProps, "onConfigureApp" | "onTestApp"> & {
+  readonly environmentId: EnvironmentId;
+  readonly onTestApp?: BotEcosystemTabProps["onTestApp"];
+}) {
   const configureConnectedApp = useConfigureBotConnectedApp(environmentId);
+  const testConnectedApp = useTestBotConnectedApp(environmentId);
   const onConfigureApp = async (input: BotConnectedAppConfigureInput) => {
     const result = await configureConnectedApp(input);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     throw squashAtomCommandFailure(result);
   };
-  return <BotEcosystemTab {...props} onConfigureApp={onConfigureApp} />;
+  const onTestApp =
+    props.onTestApp ??
+    (async (input: BotConnectedAppTestInput): Promise<BotConnectedAppTestResult> => {
+      const result = await testConnectedApp(input);
+      if (result._tag === "Success") return result.value;
+      throw squashAtomCommandFailure(result);
+    });
+  return <BotEcosystemTab {...props} onConfigureApp={onConfigureApp} onTestApp={onTestApp} />;
 }
 
 /** Everything a bot owns besides its main thread, one tab per kind. */
@@ -241,6 +272,8 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
     onOpenIntegrationsSettings: props.onOpenIntegrationsSettings,
     onRemoveSkill: props.onRemoveSkill,
     onSetConnectedAppGranted: props.onSetConnectedAppGranted,
+    onSetConnectedAppScope: props.onSetConnectedAppScope,
+    onTestApp: props.onTestApp,
     onToggleProject: props.onToggleProject,
     preferredModelPicker: props.preferredModelPicker,
     projects: props.projects,
@@ -375,6 +408,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                   files={props.memoryFiles}
                   identityDrift={props.bot.identityDrift}
                   loading={loading.memory}
+                  onDeleteFile={props.onDeleteMemoryFile}
                   onRestoreIdentity={props.onRestoreIdentity}
                   onSaveFile={props.onSaveMemoryFile}
                   onSyncIdentity={props.onSyncIdentityFromDisk}
@@ -383,9 +417,11 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               {activeTab === "browser" ? (
                 <BotBrowserTab
                   browserProfileId={props.bot.browserProfileId}
+                  onClearRecording={props.onClearRecording}
                   onCreateDedicatedProfile={props.onCreateDedicatedBrowserProfile}
                   onOpenBrowserTab={props.onOpenBrowserTab}
                   onOpenEphemeralTab={props.onOpenEphemeralBrowserTab}
+                  onOpenPlaybooksTab={() => selectTab("playbooks")}
                   onSavePlaybook={props.onSavePlaybook}
                   onSelectProfile={props.onSelectBrowserProfile}
                   onStartRecording={props.onStartShowMeRecording}
@@ -401,6 +437,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                     new Map(props.memoryFiles.map((file) => [file.relativePath, file.sha256]))
                   }
                   loading={loading.playbooks}
+                  onDeletePlaybook={props.onDeletePlaybook}
                   onRunPlaybook={props.onRunPlaybook}
                   onSavePlaybook={props.onSavePlaybook}
                   onSchedulePlaybook={schedulePlaybook}
@@ -409,7 +446,9 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               ) : null}
               {activeTab === "schedules" ? (
                 <BotSchedulesTab
+                  environmentHttpBaseUrl={props.environmentHttpBaseUrl}
                   loading={loading.schedules}
+                  onClearPrefill={() => setSchedulePrefill(null)}
                   onCreateSchedule={props.onCreateSchedule}
                   onDeleteSchedule={props.onDeleteSchedule}
                   onRunSchedule={props.onRunSchedule}

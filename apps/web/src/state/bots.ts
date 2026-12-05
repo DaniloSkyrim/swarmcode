@@ -5,6 +5,8 @@ import {
   resolveBrowserProfiles,
   type BotConnectedAppConfigureInput,
   type BotConnectedAppConfigureResult,
+  type BotConnectedAppTestInput,
+  type BotConnectedAppTestResult,
   type BotCreateInput,
   type BotDeleteInput,
   type BotDeleteResult,
@@ -12,8 +14,12 @@ import {
   type BotId,
   type BotListResult,
   type BotWithLiveState,
+  type BotMemoryDeleteInput,
+  type BotMemoryDeleteResult,
   type BotMemoryListInput,
   type BotMemoryWriteInput,
+  type BotPlaybookDeleteInput,
+  type BotPlaybookDeleteResult,
   type BotPlaybookListInput,
   type BotPlaybookSaveInput,
   type BotSettingsResult,
@@ -118,24 +124,20 @@ export function createBotListAtoms(input: {
 }
 
 const EMPTY_BOT_LIST: readonly EnvironmentBot[] = [];
-const botLists = createBotListAtoms({
-  primaryEnvironmentIdAtom,
-  serverConfigsAtom: environmentServerConfigsAtom,
-  liveAtom: (environmentId) => botEnvironment.live({ environmentId, input: {} }),
-});
-const botEnvironmentIdsAtom = botLists.environmentIdsAtom;
-const botEnvironmentIdAtom = botLists.botEnvironmentIdAtom;
-export const botsListAtom = botLists.listAtom;
-export const botsListStatusAtom = botLists.statusAtom;
-
+// Consolidate to a single includeArchived subscription per environment and derive active/archived lists.
 const botListsWithArchived = createBotListAtoms({
   primaryEnvironmentIdAtom,
   serverConfigsAtom: environmentServerConfigsAtom,
   liveAtom: (environmentId) =>
     botEnvironment.live({ environmentId, input: { includeArchived: true } }),
 });
-const botsWithArchivedListAtom = botListsWithArchived.listAtom;
-export const botsWithArchivedListStatusAtom = botListsWithArchived.statusAtom;
+const botEnvironmentIdsAtom = botListsWithArchived.environmentIdsAtom;
+const botEnvironmentIdAtom = botListsWithArchived.botEnvironmentIdAtom;
+export const botsWithArchivedListAtom = botListsWithArchived.listAtom;
+export const botsListStatusAtom = botListsWithArchived.statusAtom;
+export const botsListAtom = Atom.make((get): readonly EnvironmentBot[] =>
+  get(botsWithArchivedListAtom).filter((bot) => bot.archivedAt === null),
+).pipe(Atom.withLabel("web-bots-list"));
 export const archivedBotsListAtom = Atom.make((get): readonly EnvironmentBot[] =>
   get(botsWithArchivedListAtom).filter((bot) => bot.archivedAt !== null),
 ).pipe(Atom.withLabel("web-archived-bots-list"));
@@ -318,15 +320,33 @@ export function useWriteBotMemoryFile(environmentId: EnvironmentId | null) {
     environmentId,
   );
 }
+export function useDeleteBotMemoryFile(environmentId: EnvironmentId | null) {
+  return useBotCommand<BotMemoryDeleteInput, BotMemoryDeleteResult, unknown>(
+    botEnvironment.deleteMemoryFile,
+    environmentId,
+  );
+}
 export function useSaveBotPlaybook(environmentId: EnvironmentId | null) {
   return useBotCommand<BotPlaybookSaveInput, unknown, unknown>(
     botEnvironment.savePlaybook,
     environmentId,
   );
 }
+export function useDeleteBotPlaybook(environmentId: EnvironmentId | null) {
+  return useBotCommand<BotPlaybookDeleteInput, BotPlaybookDeleteResult, unknown>(
+    botEnvironment.deletePlaybook,
+    environmentId,
+  );
+}
 export function useConfigureBotConnectedApp(environmentId: EnvironmentId | null) {
   return useBotCommand<BotConnectedAppConfigureInput, BotConnectedAppConfigureResult, unknown>(
     botEnvironment.configureConnectedApp,
+    environmentId,
+  );
+}
+export function useTestBotConnectedApp(environmentId: EnvironmentId | null) {
+  return useBotCommand<BotConnectedAppTestInput, BotConnectedAppTestResult, unknown>(
+    botEnvironment.testConnectedApp,
     environmentId,
   );
 }

@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { threadOwningBot } from "./BotOwnership.ts";
+import { threadOwningBotByLookup } from "./BotOwnership.ts";
 import * as BotStore from "./BotStore.ts";
 
 /** Whether the link `origin` names created `bot`, as a link below full access must have. */
@@ -28,9 +28,10 @@ export const isLinkBotThread = Effect.fn("BotLinkAccess.isLinkBotThread")(functi
   const store = yield* Effect.serviceOption(BotStore.BotStore);
   const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
   if (Option.isNone(store) || Option.isNone(threads)) return false;
-  const owner = yield* Effect.gen(function* () {
-    const bots = yield* store.value.listBots({ includeArchived: true });
-    return yield* threadOwningBot(thread, bots, threads.value.getThreadShell);
-  }).pipe(Effect.orElseSucceed(() => null));
+  const owner = yield* threadOwningBotByLookup(
+    thread,
+    (threadId) => store.value.getBotByMainThreadId(threadId, { includeArchived: true }),
+    threads.value.getThreadShell,
+  ).pipe(Effect.orElseSucceed(() => null));
   return owner !== null && createdOverLink(owner, origin);
 });
