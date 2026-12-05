@@ -40,6 +40,20 @@ const awaitLauncherLoss = Effect.fn("launcherWatch.awaitLauncherLoss")(function*
   return yield* poll;
 });
 
+export const scheduleForcedExit = (options?: {
+  readonly shutdownGrace?: Duration.Input;
+  readonly exit?: () => void;
+  readonly reason?: string;
+}) =>
+  Effect.forkDetach(
+    Effect.sleep(options?.shutdownGrace ?? DEFAULT_SHUTDOWN_GRACE).pipe(
+      Effect.andThen(
+        Effect.logWarning(options?.reason ?? "backend shutdown timed out after launcher loss"),
+      ),
+      Effect.andThen(Effect.sync(options?.exit ?? (() => process.exit(1)))),
+    ),
+  );
+
 /**
  * Interrupts `run` when the launcher is lost, and exits the process if shutdown outlasts the
  * grace period: a stuck cleanup step would otherwise keep holding the T3 home's ownership lock.
@@ -54,14 +68,7 @@ export const stopOnLauncherLoss = <A, E, R>(
   Effect.raceFirst(
     run,
     awaitLauncherLoss(options).pipe(
-      Effect.andThen(
-        Effect.forkDetach(
-          Effect.sleep(options?.shutdownGrace ?? DEFAULT_SHUTDOWN_GRACE).pipe(
-            Effect.andThen(Effect.logWarning("backend shutdown timed out after launcher loss")),
-            Effect.andThen(Effect.sync(options?.exit ?? (() => process.exit(1)))),
-          ),
-        ),
-      ),
+      Effect.andThen(scheduleForcedExit(options)),
       // End like SIGTERM does (interrupt-only exit, so the runtime forces process exit).
       Effect.andThen(Effect.interrupt),
     ),

@@ -41,10 +41,23 @@ export const readGtkPrimaryPasteEnabled = Effect.gen(function* () {
 
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  // Resolved before any window exists so the first preload never sees a provisional value.
-  const enabled =
-    platform === "darwin" || platform === "win32" ? true : yield* readGtkPrimaryPasteEnabled;
-  return DesktopPrimaryPaste.of({ enabled });
+  let enabled = true;
+  if (platform !== "darwin" && platform !== "win32") {
+    // Probe asynchronously so layer construction does not stall pre-ready startup on gsettings/dconf.
+    yield* readGtkPrimaryPasteEnabled.pipe(
+      Effect.tap((value) =>
+        Effect.sync(() => {
+          enabled = value;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
+  return DesktopPrimaryPaste.of({
+    get enabled() {
+      return enabled;
+    },
+  });
 });
 
 export const layer = Layer.effect(DesktopPrimaryPaste, make);

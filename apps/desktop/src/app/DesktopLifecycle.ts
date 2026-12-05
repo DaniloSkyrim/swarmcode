@@ -143,7 +143,7 @@ function handleBeforeQuit(
   event: Electron.Event,
   runEffect: <A, E>(
     effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
-  ) => Promise<A>,
+  ) => Promise<void>,
   quit: QuitState,
 ): void {
   if (quit.phase === "allowed") {
@@ -162,6 +162,8 @@ function handleBeforeQuit(
     void runEffect(exitIfShutdownStalled(quit, "before-quit"));
     return;
   }
+  // Set synchronously so a rapid second before-quit cannot start a concurrent shutdown.
+  quit.phase = "waiting";
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
@@ -176,23 +178,29 @@ function handleBeforeQuit(
           ),
         ),
       );
-    }).pipe(Effect.withSpan("desktop.lifecycle.beforeQuit")),
-  ).finally(() => {
-    quit.phase = "allowed";
-    void runEffect(
-      Effect.gen(function* () {
-        const electronApp = yield* ElectronApp.ElectronApp;
-        yield* electronApp.quit;
-      }).pipe(Effect.withSpan("desktop.lifecycle.quitAfterShutdown")),
-    );
-  });
+    }).pipe(
+      Effect.withSpan("desktop.lifecycle.beforeQuit"),
+      Effect.ensuring(
+        Effect.gen(function* () {
+          quit.phase = "allowed";
+          const electronApp = yield* ElectronApp.ElectronApp;
+          yield* electronApp.quit;
+        }).pipe(
+          Effect.withSpan("desktop.lifecycle.quitAfterShutdown"),
+          Effect.catchCause((cause) =>
+            logLifecycleError("failed to quit after desktop shutdown", { cause }),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 function quitFromSignal(
   signal: "SIGINT" | "SIGTERM",
   runEffect: <A, E>(
     effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
-  ) => Promise<A>,
+  ) => Promise<void>,
   quit: QuitState,
 ): void {
   if (quit.phase === "waiting") {
@@ -254,7 +262,18 @@ export const make = DesktopLifecycle.of({
     const electronTheme = yield* ElectronTheme.ElectronTheme;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
-    const runEffect = Effect.runPromiseWith(context);
+    const runPromise = Effect.runPromiseWith(context);
+    const runEffect = <A, E>(
+      effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
+    ): Promise<void> =>
+      runPromise(
+        effect.pipe(
+          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            logLifecycleError("desktop lifecycle callback failed", { cause }),
+          ),
+        ),
+      );
     const quit: QuitState = { phase: "running", waitingSinceNanos: 0n };
     yield* electronTheme.onUpdated(() => {
       void runEffect(
@@ -270,15 +289,17 @@ export const make = DesktopLifecycle.of({
       // the listener returns, so a forked destroyAll would race the quit
       // and windows could still be open when the process exits (visible on
       // macOS). Destroy them inline.
-      Effect.runSyncWith(context)(
-        electronWindow.destroyAll.pipe(
-          Effect.andThen(logLifecycleInfo("allowing updater-controlled quit")),
-          Effect.catchCause((cause) =>
-            logLifecycleError("failed to destroy windows before updater quit", { cause }),
+      try {
+        Effect.runSyncWith(context)(
+          electronWindow.destroyAll.pipe(
+            Effect.andThen(logLifecycleInfo("allowing updater-controlled quit")),
+            Effect.catchCause((cause) =>
+              logLifecycleError("failed to destroy windows before updater quit", { cause }),
+            ),
+            Effect.withSpan("desktop.lifecycle.beforeQuitForUpdate"),
           ),
-          Effect.withSpan("desktop.lifecycle.beforeQuitForUpdate"),
-        ),
-      );
+        );
+      } catch {}
     });
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
       handleBeforeQuit(event, runEffect, quit);
@@ -311,23 +332,29 @@ export const make = DesktopLifecycle.of({
       process,
       "exit",
       (exitCode: number) => {
-        Effect.runSyncWith(context)(
-          Effect.gen(function* () {
-            const shutdown = yield* DesktopShutdown.DesktopShutdown;
-            // "allowed" without a finished shutdown is the updater's quit; its relaunched app is a child.
-            if (quit.phase === "allowed" || (yield* shutdown.isComplete)) return;
-            const attributes = { exitCode, quitPhase: quit.phase };
-            yield* Effect.gen(function* () {
-              yield* logLifecycleError(
-                "desktop main process exiting before shutdown completed",
-                attributes,
-              );
-              if (environment.platform !== "linux") return;
-              const killed = stopChildProcessesBeforeExit(process.pid);
-              yield* Effect.annotateCurrentSpan({ killedChildPids: killed });
-            }).pipe(Effect.withSpan("desktop.lifecycle.exit", { attributes }));
-          }),
-        );
+        try {
+          Effect.runSyncWith(context)(
+            Effect.gen(function* () {
+              const shutdown = yield* DesktopShutdown.DesktopShutdown;
+              // "allowed" without a finished shutdown is the updater's quit; its relaunched app is a child.
+              if (quit.phase === "allowed" || (yield* shutdown.isComplete)) return;
+              const attributes = { exitCode, quitPhase: quit.phase };
+              yield* Effect.gen(function* () {
+                yield* logLifecycleError(
+                  "desktop main process exiting before shutdown completed",
+                  attributes,
+                );
+                if (environment.platform !== "linux") return;
+                const killed = stopChildProcessesBeforeExit(process.pid);
+                yield* Effect.annotateCurrentSpan({ killedChildPids: killed });
+              }).pipe(Effect.withSpan("desktop.lifecycle.exit", { attributes }));
+            }).pipe(
+              Effect.catchCause((cause) =>
+                logLifecycleError("desktop exit handler failed", { exitCode, cause }),
+              ),
+            ),
+          );
+        } catch {}
       },
       { prepend: true },
     );

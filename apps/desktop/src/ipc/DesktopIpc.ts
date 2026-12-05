@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -81,6 +82,7 @@ export interface DesktopIpcMethod<E, R> {
 export interface DesktopSyncIpcMethod<E, R> {
   readonly channel: string;
   readonly handler: () => Effect.Effect<unknown, E, R>;
+  readonly untraced?: boolean;
 }
 
 export class DesktopIpc extends Context.Service<
@@ -140,6 +142,7 @@ export const make = (
     handleSync: Effect.fn("desktop.ipc.registerSync")(function* <E, R>({
       channel,
       handler,
+      untraced = false,
     }: DesktopSyncIpcMethod<E, R>) {
       yield* Effect.annotateCurrentSpan({ channel });
       const context = yield* Effect.context<R>();
@@ -150,9 +153,11 @@ export const make = (
           try: () => {
             ipcMain.removeAllListeners(channel);
             ipcMain.on(channel, (event) => {
-              event.returnValue = runSync(
-                Effect.gen(function* () {
-                  yield* Effect.annotateCurrentSpan({ channel });
+              try {
+                const body = Effect.gen(function* () {
+                  if (!untraced) {
+                    yield* Effect.annotateCurrentSpan({ channel });
+                  }
                   // Throwing here would surface as an uncaught main-process exception.
                   if (!(yield* isTrustedSender(event))) {
                     yield* Effect.logWarning("Rejected sync IPC from an untrusted sender.");
@@ -160,10 +165,19 @@ export const make = (
                   }
                   return yield* handler();
                 }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logError("Sync IPC handler failed.", {
+                      cause: Cause.pretty(cause),
+                    }).pipe(Effect.as(undefined)),
+                  ),
                   Effect.annotateLogs({ channel }),
-                  Effect.withSpan("desktop.ipc.invokeSync"),
-                ),
-              );
+                );
+                event.returnValue = runSync(
+                  untraced ? body : body.pipe(Effect.withSpan("desktop.ipc.invokeSync")),
+                );
+              } catch {
+                event.returnValue = undefined;
+              }
             });
           },
           catch: (cause) =>
@@ -288,6 +302,7 @@ export interface DesktopSyncIpcMethodRegistration<
     ResultEncodingServices
   >;
   readonly handler: () => Effect.Effect<Result, E, R>;
+  readonly untraced?: boolean;
 }
 
 export const makeSyncIpcMethod = <
@@ -311,12 +326,14 @@ export const makeSyncIpcMethod = <
 
   return {
     channel: method.channel,
-    handler: () =>
-      method
-        .handler()
-        .pipe(
-          Effect.flatMap(encode),
-          Effect.withSpan("desktop.ipc.method", { attributes: { channel: method.channel } }),
-        ),
+    ...(method.untraced === undefined ? {} : { untraced: method.untraced }),
+    handler: () => {
+      const encoded = method.handler().pipe(Effect.flatMap(encode));
+      return method.untraced
+        ? encoded
+        : encoded.pipe(
+            Effect.withSpan("desktop.ipc.method", { attributes: { channel: method.channel } }),
+          );
+    },
   };
 };

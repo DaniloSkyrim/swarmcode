@@ -416,6 +416,19 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const runLogged = <A, E>(
+    callback: string,
+    effect: Effect.Effect<A, E, DesktopWindowRuntimeServices>,
+  ): void => {
+    void runPromise(
+      effect.pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          logWindowWarning("desktop window callback failed", { callback, cause }),
+        ),
+      ),
+    );
+  };
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -461,7 +474,6 @@ export const make = Effect.gen(function* () {
     DesktopWindowError
   > {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
-    yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment, environment.appProtocol);
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
@@ -715,7 +727,7 @@ export const make = Effect.gen(function* () {
             {
               label: m(msg("Copy Link")),
               click: () => {
-                void runPromise(electronShell.copyText(params.linkURL));
+                runLogged("context-menu.copyLink", electronShell.copyText(params.linkURL));
               },
             },
             { type: "separator" },
@@ -728,7 +740,7 @@ export const make = Effect.gen(function* () {
             {
               label: m(msg("Copy Email Address")),
               click: () => {
-                void runPromise(electronShell.copyText(mailtoAddress.value));
+                runLogged("context-menu.copyEmail", electronShell.copyText(mailtoAddress.value));
               },
             },
             { type: "separator" },
@@ -739,7 +751,8 @@ export const make = Effect.gen(function* () {
           menuTemplate.push({
             label: m(msg("Copy Image")),
             click: () => {
-              void runPromise(
+              runLogged(
+                "context-menu.copyImage",
                 Effect.tryPromise({
                   try: () => copyContextMenuImage(contents, params),
                   catch: (cause) => new ContextMenuImageCopyError({ cause }),
@@ -773,7 +786,8 @@ export const make = Effect.gen(function* () {
           },
         );
 
-        void runPromise(
+        runLogged(
+          "context-menu.popup",
           electronMenu.popupTemplate({
             window: ownerWindow,
             template: menuTemplate,
@@ -789,14 +803,14 @@ export const make = Effect.gen(function* () {
     installContextMenu(window, window.webContents);
     window.webContents.on("did-attach-webview", (_event, contents) => {
       installContextMenu(window, contents, true);
-      void runPromise(previewManager.prepareWebview(contents));
+      runLogged("did-attach-webview", previewManager.prepareWebview(contents));
     });
 
     // Popups from every frame in this window arrive here without a caller, so only web links
     // pass. The app opens editors and other applications over IPC.
     window.webContents.setWindowOpenHandler(({ url }) => {
       if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
+        runLogged("window-open.openExternal", electronShell.openExternal(url));
       }
       return { action: "deny" };
     });
@@ -827,7 +841,7 @@ export const make = Effect.gen(function* () {
 
       event.preventDefault();
       if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
+        runLogged("will-navigate.openExternal", electronShell.openExternal(url));
       }
     });
 
@@ -851,7 +865,7 @@ export const make = Effect.gen(function* () {
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => concealPendingQuitWindow(window),
       quit: () => {
-        void runPromise(electronApp.quit);
+        runLogged("quit-shortcut.quit", electronApp.quit);
       },
     });
     window.webContents.on("before-input-event", (event, input) => {
@@ -989,7 +1003,8 @@ export const make = Effect.gen(function* () {
           })
             ? scheduleDevelopmentLoadRetry()
             : undefined;
-        void runPromise(
+        runLogged(
+          "did-fail-load.log",
           logWindowWarning("main window failed to load", {
             errorCode,
             errorDescription,
@@ -1070,7 +1085,7 @@ export const make = Effect.gen(function* () {
     pendingMainReveals.set(window, revealWhenReady);
     bindFirstRevealTrigger(revealSubscribers, () => {
       rendererReady = true;
-      void runPromise(revealWhenReady);
+      runLogged("first-reveal", revealWhenReady);
     });
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
@@ -1102,7 +1117,7 @@ export const make = Effect.gen(function* () {
         remoteRequestHeaderOwner = null;
         detachRemoteRequestHeaders();
       }
-      void runPromise(electronWindow.clearMain(Option.some(window)));
+      runLogged("window.closed.clearMain", electronWindow.clearMain(Option.some(window)));
     });
 
     return Option.some(window);

@@ -32,6 +32,12 @@ function makeMockAcpRuntime(steps: ReadonlyArray<MockStepResult>) {
   let currentEffort = "medium";
   let currentMode = "default";
   let stepIndex = 0;
+  let permissionHandler:
+    | ((
+        request: EffectAcpSchema.RequestPermissionRequest,
+        context: { readonly requestId: unknown },
+      ) => Effect.Effect<EffectAcpSchema.RequestPermissionResponse, EffectAcpErrors.AcpError>)
+    | undefined;
   let updateHandler:
     | ((notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>)
     | undefined;
@@ -103,6 +109,17 @@ function makeMockAcpRuntime(steps: ReadonlyArray<MockStepResult>) {
     cancel: Effect.sync(() => {
       calls.push({ type: "cancel", detail: true });
     }),
+    handleRequestPermission: (
+      handler: (
+        request: EffectAcpSchema.RequestPermissionRequest,
+        context: { readonly requestId: unknown },
+      ) => Effect.Effect<EffectAcpSchema.RequestPermissionResponse, EffectAcpErrors.AcpError>,
+    ) => {
+      permissionHandler = handler;
+      return Effect.void;
+    },
+    handleWriteTextFile: () => Effect.void,
+    handleCreateTerminal: () => Effect.void,
     handleSessionUpdate: (
       handler: (notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>,
     ) => {
@@ -147,7 +164,18 @@ function makeMockAcpRuntime(steps: ReadonlyArray<MockStepResult>) {
       }),
   } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
 
-  return { runtime, calls, emitted };
+  return {
+    runtime,
+    calls,
+    emitted,
+    setInitialMode: (mode: string) => {
+      currentMode = mode;
+    },
+    requestPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
+      permissionHandler
+        ? permissionHandler(request, { requestId: "req-1" })
+        : Effect.succeed({ outcome: { outcome: "cancelled" } as const }),
+  };
 }
 
 describe("HandoffStreamFilter", () => {
@@ -213,8 +241,9 @@ describe("AntigravityOrchestratorRuntime", () => {
       expect(promptCalls[0]?.detail).toMatchObject({
         model: "gemini-4-neon",
         effort: "high",
-        mode: "plan",
+        mode: "default",
       });
+      expect(mock.calls.filter((call) => call.type === "setMode")).toHaveLength(0);
       expect(visibleMessages.join("")).toBe("Direct answer to your question.");
       expect(response.usage).toEqual({ inputTokens: 100, outputTokens: 40, totalTokens: 140 });
     }),
@@ -285,7 +314,7 @@ describe("AntigravityOrchestratorRuntime", () => {
         expect(promptCalls[0]?.detail).toMatchObject({
           model: "gemini-4-neon",
           effort: "xhigh",
-          mode: "plan",
+          mode: "default",
         });
         expect(promptCalls[1]?.detail).toMatchObject({
           model: "gemini-4-hydrogen",
@@ -295,8 +324,9 @@ describe("AntigravityOrchestratorRuntime", () => {
         expect(promptCalls[2]?.detail).toMatchObject({
           model: "gemini-4-neon",
           effort: "xhigh",
-          mode: "plan",
+          mode: "default",
         });
+        expect(mock.calls.filter((call) => call.type === "setMode")).toHaveLength(0);
         expect(visibleMessages.join("")).not.toContain("t3_orchestrator_handoff");
         expect(thoughts.some((t) => t.includes("Gemini 4 Hydrogen"))).toBe(true);
         expect(thoughts.some((t) => t.includes("review the changes"))).toBe(true);
@@ -625,6 +655,148 @@ describe("AntigravityOrchestratorRuntime", () => {
         executorModel: "gemini-4-neon",
         executorEffort: "xhigh",
       });
+    }),
+  );
+
+  it.effect(
+    "enforces read-only permissions during planning without flipping native mode and avoids redundant switches across Q&A turns",
+    () =>
+      Effect.gen(function* () {
+        const mock = makeMockAcpRuntime([{ chunks: ["Answer 1"] }, { chunks: ["Answer 2"] }]);
+        mock.setInitialMode("auto");
+        const { runtime, controller } = wrapAntigravityOrchestratorRuntime(mock.runtime);
+        controller.setPair({
+          plannerModel: "gemini-4-neon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-hydrogen",
+          executorEffort: "low",
+        });
+        let delegatedPermissions = 0;
+        yield* runtime.handleRequestPermission(() =>
+          Effect.sync(() => {
+            delegatedPermissions += 1;
+            return { outcome: { outcome: "selected" as const, optionId: "allow" } };
+          }),
+        );
+        let editOutcome: EffectAcpSchema.RequestPermissionResponse | undefined;
+        let readOutcome: EffectAcpSchema.RequestPermissionResponse | undefined;
+        yield* runtime.handleSessionUpdate(() =>
+          Effect.gen(function* () {
+            if (editOutcome !== undefined) return;
+            editOutcome = yield* mock.requestPermission({
+              sessionId: "session-1",
+              toolCall: { toolCallId: "tc-edit", title: "Edit file", kind: "edit" },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            });
+            readOutcome = yield* mock.requestPermission({
+              sessionId: "session-1",
+              toolCall: { toolCallId: "tc-read", title: "Read file", kind: "read" },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            });
+          }),
+        );
+
+        yield* runtime.prompt({ prompt: [{ type: "text", text: "First question" }] });
+        yield* runtime.prompt({ prompt: [{ type: "text", text: "Second question" }] });
+
+        expect(editOutcome).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+        expect(readOutcome).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+        expect(delegatedPermissions).toBe(1);
+        expect(mock.calls.filter((call) => call.type === "setMode")).toHaveLength(0);
+        expect(mock.calls.filter((call) => call.type === "setModel")).toHaveLength(1);
+        expect((yield* mock.runtime.getModeState)?.currentModeId).toBe("auto");
+        const promptCalls = mock.calls.filter((call) => call.type === "prompt");
+        expect(promptCalls).toHaveLength(2);
+        // Planning instructions are delivered once per session, not repeated on Turn 2.
+        expect(
+          (promptCalls[0]?.detail as { blocks?: ReadonlyArray<unknown> } | undefined)?.blocks,
+        ).toHaveLength(2);
+        expect(
+          (promptCalls[1]?.detail as { blocks?: ReadonlyArray<unknown> } | undefined)?.blocks,
+        ).toHaveLength(1);
+      }),
+  );
+
+  it.effect("aborts before launching runtime.prompt when cancelled during model setup", () =>
+    Effect.gen(function* () {
+      const mock = makeMockAcpRuntime([{ chunks: ["Should never run"] }]);
+      let cancelTrigger: Effect.Effect<void, EffectAcpErrors.AcpError> | undefined;
+      const slowSetModelRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
+        ...mock.runtime,
+        setModel: (modelId) =>
+          mock.runtime.setModel(modelId).pipe(Effect.andThen(cancelTrigger ?? Effect.void)),
+      };
+      const { runtime, controller } = wrapAntigravityOrchestratorRuntime(slowSetModelRuntime);
+      cancelTrigger = runtime.cancel;
+      controller.setPair({
+        plannerModel: "gemini-4-neon",
+        plannerEffort: "high",
+        executorModel: "gemini-4-hydrogen",
+        executorEffort: "low",
+      });
+      yield* runtime.handleSessionUpdate(() => Effect.void);
+
+      const response = yield* runtime.prompt({ prompt: [{ type: "text", text: "Stop me" }] });
+      expect(response.stopReason).toBe("cancelled");
+      expect(mock.calls.filter((call) => call.type === "prompt")).toHaveLength(0);
+    }),
+  );
+
+  it.effect("forwards concurrent steers directly without clobbering active orchestrated turn", () =>
+    Effect.gen(function* () {
+      const mock = makeMockAcpRuntime([
+        {
+          chunks: ['<t3_orchestrator_handoff action="execute">Run edit</t3_orchestrator_handoff>'],
+        },
+        { chunks: ["Steered response"] },
+        {
+          toolUpdates: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "tc-1",
+              title: "Edit file",
+              kind: "edit",
+              status: "completed",
+            },
+          ],
+          chunks: ["Executor finished"],
+        },
+        { chunks: ["Review ok"] },
+      ]);
+      const { runtime, controller } = wrapAntigravityOrchestratorRuntime(mock.runtime);
+      controller.setPair({
+        plannerModel: "gemini-4-neon",
+        plannerEffort: "high",
+        executorModel: "gemini-4-hydrogen",
+        executorEffort: "low",
+      });
+      let steered = false;
+      yield* runtime.handleSessionUpdate(() =>
+        Effect.suspend(() => {
+          if (steered) return Effect.void;
+          steered = true;
+          return runtime
+            .prompt({ prompt: [{ type: "text", text: "Mid-turn steer" }] })
+            .pipe(Effect.asVoid);
+        }),
+      );
+
+      yield* runtime.prompt({ prompt: [{ type: "text", text: "Main request" }] });
+      const promptCalls = mock.calls.filter((call) => call.type === "prompt");
+      // 1: planner, 2: forwarded steer (no boilerplate), 3: executor, 4: review
+      expect(promptCalls).toHaveLength(4);
+      const steerBlocks = (
+        promptCalls[1]?.detail as
+          | { blocks?: ReadonlyArray<{ type: string; text: string }> }
+          | undefined
+      )?.blocks;
+      expect(steerBlocks).toEqual([{ type: "text", text: "Mid-turn steer" }]);
     }),
   );
 });

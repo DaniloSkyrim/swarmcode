@@ -5,6 +5,23 @@ for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", handleStdioError);
 }
 
+const formatProcessFatalReason = (reason: unknown): string =>
+  reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+
+process.on("unhandledRejection", (reason) => {
+  try {
+    process.stderr.write(
+      `[desktop-main] unhandledRejection: ${formatProcessFatalReason(reason)}\n`,
+    );
+  } catch {}
+});
+
+process.on("uncaughtExceptionMonitor", (error, origin) => {
+  try {
+    process.stderr.write(`[desktop-main] ${origin}: ${formatProcessFatalReason(error)}\n`);
+  } catch {}
+});
+
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

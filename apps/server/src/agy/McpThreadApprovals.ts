@@ -14,14 +14,18 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+
+const DEFAULT_APPROVAL_TIMEOUT = Duration.minutes(15);
 
 const THREAD_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "decline", label: "Decline" },
@@ -91,11 +95,35 @@ export class McpThreadApprovals extends Context.Service<
   }
 >()("t3/agy/McpThreadApprovals") {}
 
-const make = Effect.gen(function* () {
+interface McpThreadApprovalsOptions {
+  readonly approvalTimeout?: Duration.Input;
+}
+
+interface PendingApprovalEntry {
+  readonly deferred: Deferred.Deferred<ProviderApprovalDecision>;
+  readonly cancel: Effect.Effect<void>;
+}
+
+const make = Effect.fnUntraced(function* (options: McpThreadApprovalsOptions = {}) {
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const pending = new Map<RuntimeRequestId, Deferred.Deferred<ProviderApprovalDecision>>();
+  const approvalTimeout = options.approvalTimeout ?? DEFAULT_APPROVAL_TIMEOUT;
+  const pending = new Map<RuntimeRequestId, PendingApprovalEntry>();
+
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(
+      Array.from(pending.values()),
+      (entry) => entry.cancel.pipe(Effect.andThen(Deferred.succeed(entry.deferred, "cancel"))),
+      { concurrency: "unbounded", discard: true },
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          pending.clear();
+        }),
+      ),
+    ),
+  );
 
   const resolveActiveContext = Effect.fnUntraced(function* (
     thread: McpInvocationContext.McpThreadCaller,
@@ -141,6 +169,11 @@ const make = Effect.gen(function* () {
     readonly message: string;
     readonly pushHooks?: ProviderApprovalPushHooks | undefined;
   }) {
+    // Capture the sequence watermark before reading active turn state so terminal
+    // run transitions during setup are never missed by the stream watcher.
+    const afterSequence = yield* eventSink
+      .latestSequence({ threadId: input.thread.threadId })
+      .pipe(Effect.orElseSucceed(() => 0));
     const active = yield* resolveActiveContext(input.thread);
     if (active === undefined) return "unavailable" as const;
 
@@ -154,22 +187,11 @@ const make = Effect.gen(function* () {
       itemEventId: idAllocator.allocate.event({ threadId: input.thread.threadId }),
       requestEventId: idAllocator.allocate.event({ threadId: input.thread.threadId }),
       ordinal: projections.getNextTurnItemOrdinal(input.thread.threadId),
-      afterSequence: eventSink
-        .latestSequence({ threadId: input.thread.threadId })
-        .pipe(Effect.orElseSucceed(() => 0)),
       createdAt: DateTime.now,
     }).pipe(Effect.orElseSucceed(() => undefined));
     if (allocated === undefined) return "unavailable" as const;
 
-    const {
-      requestId,
-      nodeEventId,
-      itemEventId,
-      requestEventId,
-      ordinal,
-      afterSequence,
-      createdAt,
-    } = allocated;
+    const { requestId, nodeEventId, itemEventId, requestEventId, ordinal, createdAt } = allocated;
     const nodeId = idAllocator.derive.approvalNode({ requestId });
     const turnItemId = idAllocator.derive.approvalTurnItem({ requestId });
     const nativeRef = {
@@ -253,7 +275,6 @@ const make = Effect.gen(function* () {
     ];
 
     const deferred = yield* Deferred.make<ProviderApprovalDecision>();
-    pending.set(requestId, deferred);
 
     const cancelOrphanedRequest = Effect.gen(function* () {
       if (!pending.delete(requestId)) return;
@@ -310,6 +331,8 @@ const make = Effect.gen(function* () {
       });
     }).pipe(Effect.ignore);
 
+    pending.set(requestId, { deferred, cancel: cancelOrphanedRequest });
+
     const decision = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const written = yield* eventSink.write({ events: openEvents }).pipe(
@@ -319,6 +342,14 @@ const make = Effect.gen(function* () {
         if (!written) {
           pending.delete(requestId);
           return undefined;
+        }
+
+        const stillRunning = yield* projections
+          .getRunningTurnContext(input.thread.threadId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (stillRunning?.run?.id !== run.id) {
+          yield* cancelOrphanedRequest;
+          return "cancel" as const;
         }
 
         const watcher = yield* eventSink
@@ -363,7 +394,15 @@ const make = Effect.gen(function* () {
             Effect.forkChild,
           );
 
-        return yield* restore(Deferred.await(deferred)).pipe(
+        return yield* restore(
+          Deferred.await(deferred).pipe(Effect.timeoutOption(approvalTimeout)),
+        ).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => cancelOrphanedRequest.pipe(Effect.as("cancel" as const)),
+              onSome: Effect.succeed,
+            }),
+          ),
           Effect.onInterrupt(() => cancelOrphanedRequest),
           Effect.ensuring(
             Effect.sync(() => {
@@ -385,10 +424,10 @@ const make = Effect.gen(function* () {
     readonly requestId: RuntimeRequestId;
     readonly decision?: ProviderApprovalDecision | undefined;
   }) {
-    const deferred = pending.get(input.requestId);
-    if (deferred === undefined) return false;
+    const entry = pending.get(input.requestId);
+    if (entry === undefined) return false;
     pending.delete(input.requestId);
-    yield* Deferred.succeed(deferred, input.decision ?? "decline");
+    yield* Deferred.succeed(entry.deferred, input.decision ?? "decline");
     return true;
   });
 
@@ -399,4 +438,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(McpThreadApprovals, make);
+const layerWithOptions = (options: McpThreadApprovalsOptions = {}) =>
+  Layer.effect(McpThreadApprovals, make(options));
+
+export const layer = layerWithOptions();

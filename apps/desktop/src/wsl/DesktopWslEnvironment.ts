@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -1127,6 +1128,49 @@ const WSL_SERVICE_KEYS = [
 // a failed service query says nothing about WSL, so fall back to trusting wsl.exe.
 const SERVICES_ROOT_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
 const SERVICE_QUERY_TIMEOUT = Duration.seconds(5);
+const HKEY_LOCAL_MACHINE = 0x80000002n;
+const KEY_READ = 0x20019;
+const KEY_WOW64_64KEY = 0x0100;
+const SERVICES_ROOT_SUBKEY = "SYSTEM\\CurrentControlSet\\Services";
+const WSL_SERVICE_SUBKEYS = [
+  "SYSTEM\\CurrentControlSet\\Services\\WSLService",
+  "SYSTEM\\CurrentControlSet\\Services\\LxssManager",
+] as const;
+
+class WslRegistryFfiError extends Schema.TaggedError<WslRegistryFfiError>()("WslRegistryFfiError", {
+  cause: Schema.Defect(),
+}) {}
+
+const wslServiceRegisteredViaFfi = Effect.tryPromise({
+  try: async () => {
+    const { DataType, load, open } = await import("ffi-rs");
+    open({ library: "t3-wsl-advapi32", path: "advapi32.dll" });
+    const { BigInt: Handle, U32, U8Array: Out, WString } = DataType;
+    const openKey = (subkey: string): boolean => {
+      const handle = Buffer.alloc(8);
+      const status = load({
+        library: "t3-wsl-advapi32",
+        funcName: "RegOpenKeyExW",
+        retType: DataType.I32,
+        paramsType: [Handle, WString, U32, U32, Out],
+        paramsValue: [HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WOW64_64KEY, handle],
+      }) as number;
+      if (status !== 0) return false;
+      const key = handle.readBigInt64LE();
+      load({
+        library: "t3-wsl-advapi32",
+        funcName: "RegCloseKey",
+        retType: DataType.I32,
+        paramsType: [Handle],
+        paramsValue: [key],
+      });
+      return true;
+    };
+    if (!openKey(SERVICES_ROOT_SUBKEY)) return true;
+    return WSL_SERVICE_SUBKEYS.some((subkey) => openKey(subkey));
+  },
+  catch: (cause) => new WslRegistryFfiError({ cause }),
+}).pipe(Effect.option);
 
 const wslServiceRegistered = Effect.scoped(
   Effect.gen(function* () {
@@ -1161,6 +1205,7 @@ const wslServiceRegistered = Effect.scoped(
 export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable")(function* (
   platform: NodeJS.Platform,
   windir: string,
+  options?: { readonly preferFfi?: boolean },
 ): Effect.fn.Return<
   boolean,
   never,
@@ -1177,7 +1222,10 @@ export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable"
     return false;
   }
   // System32\wsl.exe is also an install stub on Windows without WSL, so check for its service.
-  if (!(yield* wslServiceRegistered)) return false;
+  const registered = options?.preferFfi
+    ? Option.getOrElse(yield* wslServiceRegisteredViaFfi, () => undefined)
+    : undefined;
+  if (!(registered ?? (yield* wslServiceRegistered))) return false;
   // A server in WSL reads Linux's policy, never this machine's, so a managed machine runs none.
   return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
     Effect.map((found) => found === undefined),
@@ -1286,18 +1334,34 @@ export const layer = Layer.effect(
     ): Effect.Effect<A, E> =>
       effect.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-    // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
-    const wslAvailable = yield* makeIsAvailable(environment.platform, windir).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(Path.Path, environment.path),
-      Effect.provideService(
-        DesktopManagedPolicy.DesktopManagedPolicy,
-        yield* DesktopManagedPolicy.DesktopManagedPolicy,
-      ),
-      Effect.withSpan("desktop.wsl.isAvailable"),
+    // Resolve in the background using in-process Win32 FFI so layer construction never stalls on reg.exe spawns,
+    // while resolved reads stay synchronous for sync IPC bootstrap.
+    let cachedAvailable: boolean | undefined = environment.platform === "win32" ? undefined : false;
+    const availableDeferred = yield* Deferred.make<boolean>();
+    if (cachedAvailable !== undefined) {
+      yield* Deferred.succeed(availableDeferred, cachedAvailable);
+    } else {
+      const managedPolicy = yield* DesktopManagedPolicy.DesktopManagedPolicy;
+      const preferFfi = environment.processArch === "x64" || environment.processArch === "arm64";
+      yield* makeIsAvailable(environment.platform, windir, { preferFfi }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(Path.Path, environment.path),
+        Effect.provideService(DesktopManagedPolicy.DesktopManagedPolicy, managedPolicy),
+        Effect.withSpan("desktop.wsl.isAvailable"),
+        Effect.tap((available) =>
+          Effect.sync(() => {
+            cachedAvailable = available;
+          }).pipe(Effect.andThen(Deferred.succeed(availableDeferred, available))),
+        ),
+        Effect.forkScoped,
+      );
+    }
+    const isAvailable = Effect.suspend(() =>
+      cachedAvailable !== undefined
+        ? Effect.succeed(cachedAvailable)
+        : Deferred.await(availableDeferred),
     );
-    const isAvailable = Effect.succeed(wslAvailable);
 
     const windowsToWslPath = (distro: string | null, windowsPath: string) =>
       provideSpawner(windowsToWslPathImpl(distro, windowsPath)).pipe(

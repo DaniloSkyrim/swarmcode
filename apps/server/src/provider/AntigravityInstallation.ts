@@ -753,9 +753,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         const profileDirectory = yield* Effect.acquireRelease(
           fs.makeTempDirectory({ prefix: "t3-antigravity-validate-" }),
           (directory) =>
-            fs
-              .remove(directory, { recursive: true, force: true })
-              .pipe(retryWhileWindowsHoldsHandles, Effect.orDie),
+            fs.remove(directory, { recursive: true, force: true }).pipe(
+              retryWhileWindowsHoldsHandles,
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to remove Antigravity validation profile directory", {
+                  directory,
+                  cause,
+                }),
+              ),
+            ),
         );
         const profile = yield* prepareAntigravityProfile({
           profileDirectory,
@@ -778,7 +784,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     // Stop PyInstaller's tree before ACP closes pipes; after launcher exit, taskkill cannot reach children holding DLLs open.
                     yield* Scope.addFinalizer(
                       validationScope,
-                      child.kill({ forceKillAfter: "1 second" }).pipe(Effect.orDie),
+                      child.kill({ forceKillAfter: "1 second" }).pipe(
+                        Effect.catchCause((cause) =>
+                          Effect.logWarning("Failed to terminate Antigravity validation child", {
+                            pid: child.pid,
+                            cause,
+                          }),
+                        ),
+                      ),
                     );
                     return child;
                   }),

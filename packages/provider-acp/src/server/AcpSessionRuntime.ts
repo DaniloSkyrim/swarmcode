@@ -1046,6 +1046,8 @@ function windowsTaskkillResultIsSuccess(exitCode: number, _output?: string): boo
   return exitCode === 0;
 }
 
+const WINDOWS_TASKKILL_TIMEOUT = Duration.seconds(5);
+
 const terminateWindowsProcessTreeWithTaskkill = (
   pid: number,
 ): Effect.Effect<void, AcpProcessGroupTerminationError, ChildProcessSpawner.ChildProcessSpawner> =>
@@ -1079,6 +1081,13 @@ const terminateWindowsProcessTreeWithTaskkill = (
       });
     }),
   ).pipe(
+    Effect.timeoutOption(WINDOWS_TASKKILL_TIMEOUT),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.logWarning("Timed out running taskkill for ACP process tree", { pid }),
+        onSome: () => Effect.void,
+      }),
+    ),
     Effect.mapError((cause) =>
       isAcpProcessGroupTerminationError(cause)
         ? cause
@@ -1655,11 +1664,18 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         return cause?.code === "ESRCH" ? Effect.succeed(false) : Effect.fail(error);
       }),
     );
+  const isWindowsChildRunning = child.isRunning.pipe(Effect.orElseSucceed(() => true));
   const terminateWindowsProcessTree =
     options.windowsProcessTreeTerminator ??
     ((pid: number) =>
-      terminateWindowsProcessTreeWithTaskkill(pid).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      isWindowsChildRunning.pipe(
+        Effect.flatMap((running) =>
+          running
+            ? terminateWindowsProcessTreeWithTaskkill(pid).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              )
+            : Effect.void,
+        ),
       ));
   const terminatePosixProcessTree = Effect.fn("AcpSessionRuntime.terminatePosixProcessTree")(
     function* (grace: Duration.Input, platformOverride?: NodeJS.Platform) {
@@ -1729,8 +1745,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   if (options.ownDetachedProcessGroup === true) {
     const forceTerminateOwnedProcessGroup =
       hostPlatform === "win32"
-        ? terminateWindowsProcessTreeWithTaskkill(Number(child.pid)).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ? isWindowsChildRunning.pipe(
+            Effect.flatMap((running) =>
+              running
+                ? terminateWindowsProcessTreeWithTaskkill(Number(child.pid)).pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  )
+                : Effect.void,
+            ),
           )
         : linuxCgroupLease !== undefined
           ? terminateLinuxCgroupLease(linuxCgroupLease)

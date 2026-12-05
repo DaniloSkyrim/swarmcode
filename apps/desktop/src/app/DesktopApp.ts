@@ -104,16 +104,13 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
 
   const net = yield* NetService.NetService;
   for (let port = startPort; port <= MAX_TCP_PORT; port += 1) {
-    let availableOnEveryHost = true;
+    const probes = yield* Effect.forEach(
+      DESKTOP_BACKEND_PORT_PROBE_HOSTS,
+      (host) => net.canListenOnHost(port, host),
+      { concurrency: "unbounded" },
+    );
 
-    for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
-      if (!(yield* net.canListenOnHost(port, host))) {
-        availableOnEveryHost = false;
-        break;
-      }
-    }
-
-    if (availableOnEveryHost) {
+    if (probes.every(Boolean)) {
       return {
         port,
         selectedByScan: true,
@@ -334,7 +331,12 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     return;
   }
 
-  yield* snapShot.initialize;
+  yield* snapShot.initialize.pipe(
+    Effect.catchCause((cause) =>
+      logStartupError("desktop snapShot initialization failed", { cause }),
+    ),
+    Effect.forkScoped,
+  );
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
   const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
@@ -458,7 +460,12 @@ const startup = Effect.gen(function* () {
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
   if (smoke) return;
-  yield* previewPasskeys.configure;
+  yield* previewPasskeys.configure.pipe(
+    Effect.catchCause((cause) =>
+      logStartupError("desktop preview passkeys configure failed", { cause }),
+    ),
+    Effect.forkScoped,
+  );
   yield* applicationMenu.configure;
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
   yield* linuxUrlHandler.register.pipe(Effect.forkScoped);

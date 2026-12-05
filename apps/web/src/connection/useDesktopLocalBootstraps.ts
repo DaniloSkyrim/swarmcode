@@ -4,20 +4,23 @@ import { Atom } from "effect/reactivity";
 
 import { readDesktopSecondaryBootstraps } from "./desktopLocal";
 
-const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
+const DESKTOP_LOCAL_BOOTSTRAPS_CHANGED_EVENT = "t3:local-environment-bootstraps-changed";
 
 /**
- * The bridge exposes no change event, so this re-reads on an interval while
- * anything reads it; failed reads retain the latest successful snapshot, while
- * a successful empty read clears it. The reader returns the same array while
- * nothing changed, so an unchanged poll notifies no one.
+ * Driven by push notifications from desktop preload whenever backend pool
+ * membership, readiness, or bootstrap tokens change; failed reads retain the
+ * latest successful snapshot while empty reads clear it.
  */
 const desktopLocalBootstrapsAtom = Atom.make((get) => {
-  const interval = setInterval(
-    () => get.setSelf(readDesktopSecondaryBootstraps()),
-    DESKTOP_LOCAL_BOOTSTRAP_POLL_MS,
-  );
-  get.addFinalizer(() => clearInterval(interval));
+  if (typeof window !== "undefined") {
+    const onChanged = () => {
+      get.setSelf(readDesktopSecondaryBootstraps());
+    };
+    window.addEventListener(DESKTOP_LOCAL_BOOTSTRAPS_CHANGED_EVENT, onChanged);
+    get.addFinalizer(() => {
+      window.removeEventListener(DESKTOP_LOCAL_BOOTSTRAPS_CHANGED_EVENT, onChanged);
+    });
+  }
   return readDesktopSecondaryBootstraps();
 }).pipe(Atom.withLabel("desktop-local-bootstraps"));
 

@@ -191,11 +191,18 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const cachedRef = yield* Ref.make<Option.Option<Option.Option<ClientSettings>>>(Option.none());
 
   return DesktopClientSettings.of({
-    get: readClientSettings(fileSystem, environment.clientSettingsPath).pipe(
-      Effect.withSpan("desktop.clientSettings.get"),
-    ),
+    get: Effect.gen(function* () {
+      const cached = yield* Ref.get(cachedRef);
+      if (Option.isSome(cached)) {
+        return cached.value;
+      }
+      const loaded = yield* readClientSettings(fileSystem, environment.clientSettingsPath);
+      yield* Ref.set(cachedRef, Option.some(loaded));
+      return loaded;
+    }).pipe(Effect.withSpan("desktop.clientSettings.get")),
     set: Effect.fn("desktop.clientSettings.set")(function (settings) {
       return random.uuidV4().pipe(
         Effect.map((uuid) => uuid.replace(/-/g, "")),
@@ -208,6 +215,7 @@ export const make = Effect.gen(function* () {
             suffix,
           }),
         ),
+        Effect.tap(() => Ref.set(cachedRef, Option.some(Option.some(settings)))),
       );
     }),
   });

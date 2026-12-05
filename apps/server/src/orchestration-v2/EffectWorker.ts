@@ -11,6 +11,7 @@ import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlError from "effect/sql/SqlError";
 
 import {
@@ -850,6 +851,9 @@ export const layerWithOptions = (
       const executor = yield* OrchestrationEffectExecutorV2;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
+      // Cap persistent non-ProviderTurnStartError retries for starting runs so a stuck DB/defect
+      // cannot wedge a thread's outbox lane indefinitely.
+      const maxStartingRunAttempts = maxAttempts * 3;
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
           Effect.map(
@@ -1023,7 +1027,9 @@ export const layerWithOptions = (
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
             : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+                (!ownsStartingRun(effect.request) ||
+                  cannotSettleRun(exit.cause) ||
+                  effect.attemptCount >= maxStartingRunAttempts)
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
@@ -1112,17 +1118,26 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         : DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
       // Title generation can run for minutes; leave at least one worker free for turn work.
       const claimLimits = concurrency > 1 ? { maxRunningTitleGenerations: concurrency - 1 } : {};
+      // Bound concurrent in-flight attempts when slow effects outlast EFFECT_WORKER_SLOT_WAIT.
+      const inFlight = yield* Semaphore.make(concurrency * 4);
       // Notifications wake promptly; availableAt persists retry timing, and liveness polling recovers missed wakeups.
       const runWorker = Effect.gen(function* () {
         while (true) {
-          const attempt = yield* worker.runOnce(claimLimits).pipe(
-            Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Orchestration effect worker failed", cause).pipe(
-                Effect.as("failed" as const),
+          const attempt = yield* Effect.uninterruptibleMask((restore) =>
+            restore(inFlight.take(1)).pipe(
+              Effect.andThen(
+                worker.runOnce(claimLimits).pipe(
+                  Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Orchestration effect worker failed", cause).pipe(
+                      Effect.as("failed" as const),
+                    ),
+                  ),
+                  Effect.ensuring(inFlight.release(1)),
+                  Effect.forkIn(scope),
+                ),
               ),
             ),
-            Effect.forkIn(scope),
           );
           const outcome = yield* Fiber.join(attempt).pipe(
             Effect.timeoutOption(EFFECT_WORKER_SLOT_WAIT),

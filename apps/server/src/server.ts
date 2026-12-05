@@ -45,6 +45,7 @@ import {
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
 import { resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
+import { scheduleForcedExit } from "./launcherWatch.ts";
 import { fixPath } from "./os-jank.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
@@ -1089,6 +1090,30 @@ const layerMakeServer = Layer.unwrap(
           Effect.ignore,
           Effect.forkScoped,
         );
+        const platform = yield* HostProcess.Platform;
+        if (
+          platform === "win32" &&
+          config.mode === "desktop" &&
+          config.desktopBootstrapToken !== undefined &&
+          config.desktopTelemetryFd !== undefined
+        ) {
+          yield* receiver.streamClosed.pipe(
+            Effect.andThen(
+              Effect.logWarning("desktop telemetry pipe closed; shutting down orphaned backend"),
+            ),
+            Effect.andThen(
+              scheduleForcedExit({
+                reason: "backend shutdown timed out after desktop telemetry pipe closed",
+              }),
+            ),
+            Effect.andThen(
+              Effect.sync(() => {
+                process.emit("SIGTERM", "SIGTERM");
+              }),
+            ),
+            Effect.forkScoped,
+          );
+        }
       }),
     );
     const layerRuntimeState = Layer.effectDiscard(

@@ -236,6 +236,17 @@ function mergeAcpPromptUsage(
   };
 }
 
+function isMutatingToolCall(toolCall: {
+  readonly kind?: EffectAcpSchema.ToolKind | null | undefined;
+  readonly title?: string | null | undefined;
+}): boolean {
+  if (toolCall.kind === "edit" || toolCall.kind === "delete" || toolCall.kind === "execute") {
+    return true;
+  }
+  const title = toolCall.title ?? "";
+  return EDIT_OR_COMMAND_TITLE_RE.test(title);
+}
+
 function isMutatingOrFailedToolUpdate(
   update: EffectAcpSchema.SessionNotification["update"],
 ): boolean {
@@ -243,28 +254,26 @@ function isMutatingOrFailedToolUpdate(
     return false;
   }
   if (update.status === "failed") return true;
-  if (update.kind === "edit" || update.kind === "delete" || update.kind === "execute") {
-    return true;
-  }
-  const title = update.title ?? "";
-  return EDIT_OR_COMMAND_TITLE_RE.test(title);
+  return isMutatingToolCall(update);
 }
+
+const ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT = [
+  "[Swarmcode Orchestrator: Planning Phase]",
+  "You are acting as the Orchestrator Planner. The workspace is read-only during planning and review phases.",
+  "- If the user's request is a question, explanation, brainstorm, or read-only analysis that requires no file edits, code changes, or shell commands: answer directly and completely. Do NOT emit a handoff block.",
+  "- If the request requires creating or editing files, running builds/tests, or making workspace changes: inspect relevant files, present a concise concrete plan, and end your response with:",
+  '<t3_orchestrator_handoff action="execute">',
+  "Concise execution instructions for the Executor model.",
+  "</t3_orchestrator_handoff>",
+].join("\n");
 
 function buildPlannerPhasePrompt(
   originalBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock>,
   planOnly: boolean,
+  instructionsAlreadyDelivered: boolean,
 ): ReadonlyArray<EffectAcpSchema.ContentBlock> {
-  if (planOnly) return originalBlocks;
-  const instructions = [
-    "[Swarmcode Orchestrator: Planning Phase]",
-    "You are acting as the Orchestrator Planner. The workspace is read-only during this planning phase.",
-    "- If the user's request is a question, explanation, brainstorm, or read-only analysis that requires no file edits, code changes, or shell commands: answer directly and completely. Do NOT emit a handoff block.",
-    "- If the request requires creating or editing files, running builds/tests, or making workspace changes: inspect relevant files, present a concise concrete plan, and end your response with:",
-    '<t3_orchestrator_handoff action="execute">',
-    "Concise execution instructions for the Executor model.",
-    "</t3_orchestrator_handoff>",
-  ].join("\n");
-  return [...originalBlocks, { type: "text", text: instructions }];
+  if (planOnly || instructionsAlreadyDelivered) return originalBlocks;
+  return [...originalBlocks, { type: "text", text: ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT }];
 }
 
 function buildExecutorPhasePrompt(handoffSummary: string, isReplanFix: boolean): string {
@@ -342,6 +351,7 @@ export function wrapAntigravityOrchestratorRuntime(
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   options?: {
     readonly initialPlanOnly?: boolean;
+    readonly systemPromptCarriesOrchestratorRules?: boolean;
   },
 ): {
   readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
@@ -349,12 +359,17 @@ export function wrapAntigravityOrchestratorRuntime(
 } {
   let activePair: AntigravityOrchestratorSettings | null = null;
   let desiredSessionMode = "default";
+  let desiredModeInitialized = options?.initialPlanOnly === true;
   let planOnly = options?.initialPlanOnly === true;
   let activeSessionId = "session";
   let cancelled = false;
+  let inOrchestratedTurn = false;
   let phase: "idle" | "planner" | "executor" | "review" = "idle";
   let activeFilter: HandoffStreamFilter | null = null;
   let hadEditsOrErrors = false;
+  let appliedModel: string | undefined;
+  let appliedEffort: string | undefined;
+  let plannerInstructionsDelivered = options?.systemPromptCarriesOrchestratorRules === true;
   let outerUpdateHandler:
     | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
     | undefined;
@@ -391,6 +406,15 @@ export function wrapAntigravityOrchestratorRuntime(
     }).pipe(Effect.ignore);
   };
 
+  const ensureModelAndEffort = Effect.fn("AntigravityOrchestratorRuntime.ensureModelAndEffort")(
+    function* (model: string, effort: string) {
+      if (appliedModel === model && appliedEffort === effort) return;
+      yield* applyAntigravityModelAndEffort({ runtime, model, effort });
+      appliedModel = model;
+      appliedEffort = effort;
+    },
+  );
+
   const wrapped: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
     ...runtime,
     start: () =>
@@ -398,6 +422,9 @@ export function wrapAntigravityOrchestratorRuntime(
         Effect.tap((started) =>
           Effect.sync(() => {
             activeSessionId = started.sessionId;
+            appliedModel = undefined;
+            appliedEffort = undefined;
+            plannerInstructionsDelivered = options?.systemPromptCarriesOrchestratorRules === true;
           }),
         ),
       ),
@@ -406,6 +433,8 @@ export function wrapAntigravityOrchestratorRuntime(
         Effect.tap((started) =>
           Effect.sync(() => {
             activeSessionId = started.sessionId;
+            appliedModel = undefined;
+            appliedEffort = undefined;
           }),
         ),
       ),
@@ -414,6 +443,8 @@ export function wrapAntigravityOrchestratorRuntime(
         Effect.tap((started) =>
           Effect.sync(() => {
             activeSessionId = started.sessionId;
+            appliedModel = undefined;
+            appliedEffort = undefined;
           }),
         ),
       ),
@@ -422,6 +453,25 @@ export function wrapAntigravityOrchestratorRuntime(
         Effect.tap((started) =>
           Effect.sync(() => {
             activeSessionId = started.sessionId;
+            appliedModel = undefined;
+            appliedEffort = undefined;
+          }),
+        ),
+      ),
+    setModel: (model) =>
+      runtime.setModel(model).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            appliedModel = model;
+            appliedEffort = undefined;
+          }),
+        ),
+      ),
+    setConfigOption: (configId, value, opts) =>
+      runtime.setConfigOption(configId, value, opts).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            appliedEffort = undefined;
           }),
         ),
       ),
@@ -429,6 +479,7 @@ export function wrapAntigravityOrchestratorRuntime(
       runtime.setMode(modeId).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
+            desiredModeInitialized = true;
             if (modeId === "plan") {
               planOnly = true;
             } else {
@@ -441,6 +492,42 @@ export function wrapAntigravityOrchestratorRuntime(
     cancel: Effect.sync(() => {
       cancelled = true;
     }).pipe(Effect.andThen(runtime.cancel)),
+    handleRequestPermission: (handler) =>
+      runtime.handleRequestPermission((request, context) => {
+        if ((phase === "planner" || phase === "review") && isMutatingToolCall(request.toolCall)) {
+          const rejectOption =
+            request.options.find((option) => option.kind === "reject_once") ??
+            request.options.find((option) => option.kind === "reject_always");
+          return Effect.succeed(
+            rejectOption !== undefined
+              ? { outcome: { outcome: "selected", optionId: rejectOption.optionId } }
+              : { outcome: { outcome: "cancelled" } },
+          );
+        }
+        return handler(request, context);
+      }),
+    handleWriteTextFile: (handler) =>
+      runtime.handleWriteTextFile((request, context) => {
+        if (phase === "planner" || phase === "review") {
+          return Effect.fail(
+            EffectAcpErrors.AcpRequestError.invalidParams(
+              "Workspace file writes are disabled during Orchestrator planning/review phase.",
+            ),
+          );
+        }
+        return handler(request, context);
+      }),
+    handleCreateTerminal: (handler) =>
+      runtime.handleCreateTerminal((request, context) => {
+        if (phase === "planner" || phase === "review") {
+          return Effect.fail(
+            EffectAcpErrors.AcpRequestError.invalidParams(
+              "Terminal commands are disabled during Orchestrator planning/review phase.",
+            ),
+          );
+        }
+        return handler(request, context);
+      }),
     handleSessionUpdate: (handler) => {
       outerUpdateHandler = handler;
       return runtime.handleSessionUpdate((notification) => {
@@ -468,11 +555,22 @@ export function wrapAntigravityOrchestratorRuntime(
     },
     prompt: (payload, promptOptions) => {
       const pair = activePair;
-      if (!pair) return runtime.prompt(payload, promptOptions);
+      if (!pair || inOrchestratedTurn) return runtime.prompt(payload, promptOptions);
 
-      let modeForcedToPlan = false;
       return Effect.gen(function* () {
+        inOrchestratedTurn = true;
         cancelled = false;
+        if (!desiredModeInitialized) {
+          const modeState = yield* runtime.getModeState.pipe(
+            Effect.catchCause(() => Effect.undefined),
+          );
+          desiredModeInitialized = true;
+          if (modeState?.currentModeId === "plan") {
+            planOnly = true;
+          } else if (modeState?.currentModeId) {
+            desiredSessionMode = modeState.currentModeId;
+          }
+        }
         let totalUsage: EffectAcpSchema.PromptResponse["usage"] = undefined;
 
         const runPlannerOrReview = Effect.fn("AntigravityOrchestratorRuntime.runPlannerOrReview")(
@@ -481,13 +579,22 @@ export function wrapAntigravityOrchestratorRuntime(
             blocks: ReadonlyArray<EffectAcpSchema.ContentBlock>,
             phasePromptOptions?: Parameters<typeof runtime.prompt>[1],
           ) {
-            yield* applyAntigravityModelAndEffort({
-              runtime,
-              model: pair.plannerModel,
-              effort: pair.plannerEffort,
-            });
-            modeForcedToPlan = true;
-            yield* applySessionModeIfSupported(runtime, "plan");
+            if (cancelled) {
+              return {
+                response: { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse,
+                handoff: undefined,
+              };
+            }
+            yield* ensureModelAndEffort(pair.plannerModel, pair.plannerEffort);
+            if (planOnly) {
+              yield* applySessionModeIfSupported(runtime, "plan");
+            }
+            if (cancelled) {
+              return {
+                response: { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse,
+                handoff: undefined,
+              };
+            }
             const filter = new HandoffStreamFilter();
             phase = nextPhase;
             activeFilter = filter;
@@ -515,6 +622,9 @@ export function wrapAntigravityOrchestratorRuntime(
           handoffSummary: string,
           isReplanFix: boolean,
         ) {
+          if (cancelled) {
+            return { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse;
+          }
           const executorName = MODEL_LABELS[pair.executorModel] ?? pair.executorModel;
           const effortName = EFFORT_LABELS[pair.executorEffort] ?? pair.executorEffort;
           yield* emitThought(
@@ -522,13 +632,13 @@ export function wrapAntigravityOrchestratorRuntime(
               ? `\n\nSwitching to Executor (${executorName}, ${effortName}) to apply review fixes…\n`
               : `\n\nSwitching to Executor (${executorName}, ${effortName}) to carry out the plan…\n`,
           );
-          yield* applyAntigravityModelAndEffort({
-            runtime,
-            model: pair.executorModel,
-            effort: pair.executorEffort,
-          });
-          yield* applySessionModeIfSupported(runtime, desiredSessionMode);
-          modeForcedToPlan = false;
+          yield* ensureModelAndEffort(pair.executorModel, pair.executorEffort);
+          if (!planOnly) {
+            yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+          }
+          if (cancelled) {
+            return { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse;
+          }
           hadEditsOrErrors = false;
           phase = "executor";
           const response = yield* runtime
@@ -548,22 +658,22 @@ export function wrapAntigravityOrchestratorRuntime(
           return response;
         });
 
-        // Phase 1: Planning
+        // Phase 1: Planning (read-only enforced via permission/tool interceptors, no native Plan-mode flip)
+        const sendingInstructions = !planOnly && !plannerInstructionsDelivered;
         const phase1 = yield* runPlannerOrReview(
           "planner",
-          buildPlannerPhasePrompt(payload.prompt, planOnly),
+          buildPlannerPhasePrompt(payload.prompt, planOnly, plannerInstructionsDelivered),
           promptOptions,
         );
+        if (sendingInstructions && !cancelled && phase1.response.stopReason === "end_turn") {
+          plannerInstructionsDelivered = true;
+        }
         if (
           cancelled ||
           planOnly ||
           phase1.response.stopReason !== "end_turn" ||
           phase1.handoff?.action !== "execute"
         ) {
-          if (!planOnly) {
-            yield* applySessionModeIfSupported(runtime, desiredSessionMode);
-          }
-          modeForcedToPlan = false;
           return totalUsage ? { ...phase1.response, usage: totalUsage } : phase1.response;
         }
 
@@ -575,6 +685,7 @@ export function wrapAntigravityOrchestratorRuntime(
 
         // Phase 3: Smart Review (only after edits or failed commands, max 1 replan cycle)
         for (let cycle = 0; cycle < MAX_REPLAN_CYCLES; cycle++) {
+          if (cancelled) break;
           const plannerName = MODEL_LABELS[pair.plannerModel] ?? pair.plannerModel;
           const effortName = EFFORT_LABELS[pair.plannerEffort] ?? pair.plannerEffort;
           yield* emitThought(
@@ -598,22 +709,13 @@ export function wrapAntigravityOrchestratorRuntime(
           }
         }
 
-        if (!planOnly) {
-          yield* applySessionModeIfSupported(runtime, desiredSessionMode);
-        }
-        modeForcedToPlan = false;
         return totalUsage ? { ...lastResponse, usage: totalUsage } : lastResponse;
       }).pipe(
         Effect.ensuring(
-          Effect.gen(function* () {
+          Effect.sync(() => {
+            inOrchestratedTurn = false;
             phase = "idle";
             activeFilter = null;
-            if (modeForcedToPlan && !planOnly) {
-              modeForcedToPlan = false;
-              yield* applySessionModeIfSupported(runtime, desiredSessionMode).pipe(
-                Effect.ignoreCause,
-              );
-            }
           }),
         ),
       );

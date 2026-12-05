@@ -22,6 +22,7 @@ const MAX_RETAINED_OUTPUT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_OUTPUT_BYTE_LIMIT = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTE_LIMIT = 8 * 1024 * 1024;
 const OUTPUT_DRAIN_GRACE = "1 second";
+const TERMINAL_RELEASE_EXIT_TIMEOUT = "5 seconds";
 
 const terminalRequestError = (message: string, cause?: unknown) =>
   EffectAcpErrors.AcpRequestError.internalError(
@@ -347,6 +348,17 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                 }).pipe(
                   // A background child can inherit the pipes and hold them open indefinitely.
                   Effect.timeoutOption(OUTPUT_DRAIN_GRACE),
+                  Effect.tap((drained) =>
+                    drained._tag === "None"
+                      ? Effect.all(
+                          [
+                            Effect.forkDetach(Fiber.interrupt(stdoutPump)),
+                            Effect.forkDetach(Fiber.interrupt(stderrPump)),
+                          ],
+                          { discard: true },
+                        )
+                      : Effect.void,
+                  ),
                   Effect.andThen(
                     Effect.sync(() => {
                       record.exitStatus = status;
@@ -390,7 +402,11 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             terminal.released = true;
           }).pipe(
             Effect.andThen(terminal.dispose),
-            Effect.andThen(Deferred.await(terminal.exit)),
+            Effect.andThen(
+              Deferred.await(terminal.exit).pipe(
+                Effect.timeoutOption(TERMINAL_RELEASE_EXIT_TIMEOUT),
+              ),
+            ),
             Effect.andThen(Effect.sync(pruneReleasedSnapshots)),
           ),
         ),
@@ -418,7 +434,14 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
         (terminal) =>
           Effect.sync(() => {
             terminal.released = true;
-          }).pipe(Effect.andThen(terminal.dispose), Effect.andThen(Deferred.await(terminal.exit))),
+          }).pipe(
+            Effect.andThen(terminal.dispose),
+            Effect.andThen(
+              Deferred.await(terminal.exit).pipe(
+                Effect.timeoutOption(TERMINAL_RELEASE_EXIT_TIMEOUT),
+              ),
+            ),
+          ),
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.andThen(Effect.sync(pruneReleasedSnapshots))),
     ),

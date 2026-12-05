@@ -20,6 +20,7 @@ import { applyShellEnvironment } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -178,6 +179,8 @@ export class DesktopTelemetryReceiver extends Context.Service<
     /** Emits when a desktop shell environment changes this process's PATH; replays the last one. */
     readonly pathChanges: Stream.Stream<void>;
     readonly health: Effect.Effect<DesktopTelemetryReceiverHealth>;
+    /** Resolves when the desktop telemetry pipe closes cleanly (EOF). */
+    readonly streamClosed: Effect.Effect<void>;
     readonly subscribeHealth: Effect.Effect<
       {
         readonly latest: DesktopTelemetryReceiverHealth;
@@ -443,6 +446,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   const healthChanges = yield* PubSub.sliding<DesktopTelemetryReceiverHealth>(4);
   const latestUpdateReport = yield* Ref.make(Option.none<DesktopUpdateStatusReport>());
   const updateReportChanges = yield* PubSub.sliding<DesktopUpdateStatusReport>(16);
+  const streamClosed = yield* Deferred.make<void>();
   const controlMutex = yield* Semaphore.make(1);
   const snapshotMutex = yield* Semaphore.make(1);
   const health = yield* Ref.make<DesktopTelemetryReceiverHealth>({
@@ -642,11 +646,15 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         );
       }),
       Effect.andThen(
-        updateHealth((current): DesktopTelemetryReceiverHealth => ({
-          ...current,
-          status: "stopped",
-          lastError: Option.some(new DesktopTelemetryStreamClosed({ fd }).message),
-        })),
+        Deferred.succeed(streamClosed, undefined).pipe(
+          Effect.andThen(
+            updateHealth((current): DesktopTelemetryReceiverHealth => ({
+              ...current,
+              status: "stopped",
+              lastError: Option.some(new DesktopTelemetryStreamClosed({ fd }).message),
+            })),
+          ),
+        ),
       ),
       Effect.catch((error) =>
         updateHealth((current): DesktopTelemetryReceiverHealth => ({
@@ -739,6 +747,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
       }),
     ),
     health: Ref.get(health),
+    streamClosed: Deferred.await(streamClosed),
     subscribeHealth: subscribeBeforeSnapshotWithoutMutex(healthChanges, Ref.get(health)),
     setDiagnosticsDemand,
     announceServerReady: sendControlMessage({ version: 1, type: "serverReady" }).pipe(
@@ -804,6 +813,7 @@ export const layerTest = (
           })),
         ),
       health,
+      streamClosed: overrides.streamClosed ?? Effect.never,
       subscribeHealth:
         overrides.subscribeHealth ??
         health.pipe(

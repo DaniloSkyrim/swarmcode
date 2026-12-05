@@ -148,7 +148,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
-  yield* electronApp.whenReady;
 
   const initialPowerState: PowerState = {
     idle: "unknown",
@@ -156,9 +155,9 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
     lockedEventPending: false,
     suspended: false,
     suspendedEventPending: false,
-    onBattery: booleanState(yield* powerMonitor.isOnBatteryPower),
+    onBattery: "unknown",
     onBatteryEventPending: false,
-    thermalState: yield* powerMonitor.getCurrentThermalState,
+    thermalState: "unknown",
     speedLimitPercent: Option.none(),
   };
   const powerState = yield* Ref.make(initialPowerState);
@@ -181,19 +180,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const offer = (event: PowerEvent): void => {
     Queue.offerUnsafe(powerEvents, event);
   };
-  yield* Effect.all(
-    [
-      powerMonitor.onSimpleEvent("lock-screen", () => offer({ type: "locked", value: true })),
-      powerMonitor.onSimpleEvent("unlock-screen", () => offer({ type: "locked", value: false })),
-      powerMonitor.onSimpleEvent("suspend", () => offer({ type: "suspended", value: true })),
-      powerMonitor.onSimpleEvent("resume", () => offer({ type: "suspended", value: false })),
-      powerMonitor.onSimpleEvent("on-battery", () => offer({ type: "onBattery", value: true })),
-      powerMonitor.onSimpleEvent("on-ac", () => offer({ type: "onBattery", value: false })),
-      powerMonitor.onThermalStateChange((value) => offer({ type: "thermal", value })),
-      powerMonitor.onSpeedLimitChange((value) => offer({ type: "speedLimit", value })),
-    ],
-    { concurrency: "unbounded" },
-  );
   yield* Effect.forever(
     Queue.take(powerEvents).pipe(
       Effect.flatMap((event) => Ref.update(powerState, (state) => updatePowerState(state, event))),
@@ -302,7 +288,31 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       ),
     );
 
+  // Defer whenReady and powerMonitor setup off layer construction so pre-ready startup is never blocked.
   yield* Effect.gen(function* () {
+    yield* electronApp.whenReady;
+    const [onBattery, thermalState] = yield* Effect.all(
+      [powerMonitor.isOnBatteryPower, powerMonitor.getCurrentThermalState],
+      { concurrency: "unbounded" },
+    );
+    yield* Ref.update(powerState, (state) => ({
+      ...state,
+      onBattery: state.onBatteryEventPending ? state.onBattery : booleanState(onBattery),
+      thermalState: state.thermalState === "unknown" ? thermalState : state.thermalState,
+    }));
+    yield* Effect.all(
+      [
+        powerMonitor.onSimpleEvent("lock-screen", () => offer({ type: "locked", value: true })),
+        powerMonitor.onSimpleEvent("unlock-screen", () => offer({ type: "locked", value: false })),
+        powerMonitor.onSimpleEvent("suspend", () => offer({ type: "suspended", value: true })),
+        powerMonitor.onSimpleEvent("resume", () => offer({ type: "suspended", value: false })),
+        powerMonitor.onSimpleEvent("on-battery", () => offer({ type: "onBattery", value: true })),
+        powerMonitor.onSimpleEvent("on-ac", () => offer({ type: "onBattery", value: false })),
+        powerMonitor.onThermalStateChange((value) => offer({ type: "thermal", value })),
+        powerMonitor.onSpeedLimitChange((value) => offer({ type: "speedLimit", value })),
+      ],
+      { concurrency: "unbounded" },
+    );
     yield* sampleOnce(false);
     while (true) {
       const [currentPower, demand, intervals] = yield* Effect.all([

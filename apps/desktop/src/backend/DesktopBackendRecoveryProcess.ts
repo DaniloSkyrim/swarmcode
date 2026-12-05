@@ -93,7 +93,21 @@ export function make(input: {
           if (error.code !== "ENOENT") input.onError("forget backend");
         });
     },
-    recover: (signal: AbortSignal) =>
-      run("recover", recoverDeadlineMs, { signal }).then(() => undefined),
+    recover: async (signal: AbortSignal) => {
+      try {
+        const entries = await NodeFSP.readdir(
+          NodePath.join(input.appDataDirectory, "t3code-backend-recovery"),
+        );
+        if (!entries.some((entry) => entry.endsWith(".json") || entry.endsWith(".partial"))) {
+          return undefined;
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+          return undefined;
+        }
+      }
+      await run("recover", recoverDeadlineMs, { signal });
+      return undefined;
+    },
   };
 }

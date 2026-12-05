@@ -574,7 +574,7 @@ const loadSecondaryConnectionRegistration = Effect.fn(
 });
 
 // The bridge has no topology event. Cache registrations until bearer credentials near expiry.
-const PLATFORM_POLL_INTERVAL = "3 seconds";
+const PLATFORM_POLL_INTERVAL_MS = 3_000;
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
 
 function secondaryBearerExpiresAtEpochMs(
@@ -716,12 +716,20 @@ const layerPlatformConnectionSource = Layer.effect(
     }
     const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
+    const DESKTOP_LOCAL_BOOTSTRAPS_CHANGED_EVENT = "t3:local-environment-bootstraps-changed";
 
     const buildPlatformRegistrations = Effect.gen(function* () {
       const previous = yield* Ref.get(cacheRef);
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
+      let needsRetry = false;
+      let earliestRefreshAtEpochMs: number | null = null;
+      const trackRefreshAt = (epochMs: number | undefined) => {
+        if (epochMs === undefined) return;
+        earliestRefreshAtEpochMs =
+          earliestRefreshAtEpochMs === null ? epochMs : Math.min(earliestRefreshAtEpochMs, epochMs);
+      };
 
       const primaryTopologyRead = readPrimaryEnvironmentTargetResult();
       const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
@@ -734,6 +742,7 @@ const layerPlatformConnectionSource = Layer.effect(
       }
 
       if (primaryTopologyRead._tag === "Failure") {
+        needsRetry = true;
         yield* Effect.logWarning("Could not read the primary environment topology.", {
           cause: primaryTopologyRead.cause,
         });
@@ -758,6 +767,8 @@ const layerPlatformConnectionSource = Layer.effect(
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
+          } else {
+            needsRetry = true;
           }
         }
       }
@@ -770,9 +781,11 @@ const layerPlatformConnectionSource = Layer.effect(
       )) {
         next.set(id, cached);
         registrations.push(cached.registration);
+        trackRefreshAt(cached.refreshAtEpochMs);
       }
 
       if (topologyRead._tag === "Failure") {
+        needsRetry = true;
         yield* Effect.logWarning("Could not read the desktop-local backend topology.", {
           cause: topologyRead.cause,
         });
@@ -792,11 +805,13 @@ const layerPlatformConnectionSource = Layer.effect(
           ) {
             next.set(bootstrap.id, cached);
             registrations.push(cached.registration);
+            trackRefreshAt(cached.refreshAtEpochMs);
             continue;
           }
           const previouslyRejected = rejected.get(bootstrap.id);
           if (isRejectedSecondaryBootstrap(previouslyRejected, signature, nowEpochMs)) {
             nextRejected.set(bootstrap.id, previouslyRejected);
+            trackRefreshAt(previouslyRejected.retryAtEpochMs);
             if (
               cached !== undefined &&
               canRetainCachedPlatformRegistrationAfterRefreshFailure(
@@ -807,6 +822,7 @@ const layerPlatformConnectionSource = Layer.effect(
             ) {
               next.set(bootstrap.id, cached);
               registrations.push(cached.registration);
+              trackRefreshAt(cached.refreshAtEpochMs);
             }
             continue;
           }
@@ -846,29 +862,86 @@ const layerPlatformConnectionSource = Layer.effect(
             };
             next.set(bootstrap.id, cacheEntry);
             registrations.push(built.value.registration);
-          } else if (
-            cached !== undefined &&
-            canRetainCachedPlatformRegistrationAfterRefreshFailure(
-              cached,
-              endpointSignature,
-              nowEpochMs,
-            )
-          ) {
-            next.set(bootstrap.id, cached);
-            registrations.push(cached.registration);
+            trackRefreshAt(cacheEntry.refreshAtEpochMs);
+          } else {
+            const rejectedEntry = nextRejected.get(bootstrap.id);
+            if (rejectedEntry !== undefined) {
+              trackRefreshAt(rejectedEntry.retryAtEpochMs);
+            } else {
+              needsRetry = true;
+            }
+            if (
+              cached !== undefined &&
+              canRetainCachedPlatformRegistrationAfterRefreshFailure(
+                cached,
+                endpointSignature,
+                nowEpochMs,
+              )
+            ) {
+              next.set(bootstrap.id, cached);
+              registrations.push(cached.registration);
+              trackRefreshAt(cached.refreshAtEpochMs);
+            }
           }
         }
         yield* Ref.set(rejectedRef, nextRejected);
       }
 
       yield* Ref.set(cacheRef, next);
-      return registrations as ReadonlyArray<PlatformConnectionRegistration>;
+      const hasDesktopBridge = typeof window !== "undefined" && window.desktopBridge !== undefined;
+      const nextRefreshDelayMs: number | null = needsRetry
+        ? PLATFORM_POLL_INTERVAL_MS
+        : earliestRefreshAtEpochMs !== null
+          ? Math.max(1_000, earliestRefreshAtEpochMs - nowEpochMs)
+          : hasDesktopBridge
+            ? null
+            : PLATFORM_POLL_INTERVAL_MS;
+      return {
+        registrations: registrations as ReadonlyArray<PlatformConnectionRegistration>,
+        nextRefreshDelayMs,
+      };
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    const registrations = Stream.unwrap(
+      Effect.gen(function* () {
+        const pushQueue = yield* Queue.sliding<void>(1);
+        if (typeof window !== "undefined") {
+          const onChanged = () => {
+            Queue.offerUnsafe(pushQueue, undefined);
+          };
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              window.addEventListener(DESKTOP_LOCAL_BOOTSTRAPS_CHANGED_EVENT, onChanged);
+            }),
+            () =>
+              Effect.sync(() => {
+                window.removeEventListener(DESKTOP_LOCAL_BOOTSTRAPS_CHANGED_EVENT, onChanged);
+              }),
+          );
+        }
+        return Stream.unfold(
+          { first: true, delayMs: null as number | null },
+          Effect.fnUntraced(function* (state) {
+            if (!state.first) {
+              if (state.delayMs === null) {
+                yield* Queue.take(pushQueue);
+              } else {
+                // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races a push event against the retry/refresh delay
+                yield* Effect.raceFirst(Queue.take(pushQueue), Effect.sleep(state.delayMs));
+              }
+            }
+            const result = yield* buildPlatformRegistrations;
+            return [
+              result.registrations,
+              { first: false, delayMs: result.nextRefreshDelayMs },
+            ] as const;
+          }),
+        );
+      }),
+    );
+
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
-      ),
+      registrations,
     });
   }),
 );

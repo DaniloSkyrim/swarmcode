@@ -65,3 +65,46 @@ it.effect("answers only the main window's top frame", () =>
     });
   }),
 );
+
+it.effect("catches sync IPC handler errors and defects without throwing from ipcMain.on", () =>
+  Effect.gen(function* () {
+    const mainFrame = {};
+    const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
+    const ipc = yield* DesktopIpc.DesktopIpc.pipe(
+      Effect.provide(
+        DesktopIpc.layer({
+          removeHandler: () => undefined,
+          handle: () => undefined,
+          removeAllListeners: (channel) => void sync.delete(channel),
+          on: (channel, listener) => void sync.set(channel, listener),
+        }).pipe(
+          Layer.provide(
+            Layer.mock(ElectronWindow.ElectronWindow, {
+              main: Effect.succeedSome({
+                webContents: { id: 1, mainFrame },
+              } as unknown as Electron.BrowserWindow),
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* ipc.handleSync({
+      channel: "failing-sync",
+      untraced: true,
+      handler: () => Effect.fail("boom"),
+    });
+    yield* ipc.handleSync({
+      channel: "dying-sync",
+      handler: () => Effect.die(new Error("defect")),
+    });
+
+    const trusted = { sender: { id: 1 }, senderFrame: mainFrame };
+    const failEvent = { ...trusted, returnValue: "unset" as unknown };
+    const dieEvent = { ...trusted, returnValue: "unset" as unknown };
+    sync.get("failing-sync")!(failEvent);
+    sync.get("dying-sync")!(dieEvent);
+
+    assert.isUndefined(failEvent.returnValue);
+    assert.isUndefined(dieEvent.returnValue);
+  }),
+);
