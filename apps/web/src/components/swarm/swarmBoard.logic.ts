@@ -562,10 +562,16 @@ export function formatTokenCount(tokens: number): string {
   return `${tenths.toFixed(1).replace(/\.0$/u, "")}M`;
 }
 
-/** Whether a kill error message indicates a dirty worktree that requires `force: true`. */
+/** Whether a kill error message indicates a dirty or unmerged worktree that requires `force: true`. */
 export function isDirtyWorktreeKillError(message: string | null | undefined): boolean {
   if (!message) return false;
-  return /uncommitted changes|force\s*:\s*true/iu.test(message);
+  return /uncommitted changes|unmerged commit|force\s*:\s*true/iu.test(message);
+}
+
+/** Prompt cache hit percentage (0..100), or null when there are no cached input tokens yet. */
+export function memberCacheHitPercent(metrics: AgySwarmMetrics | undefined): number | null {
+  if (!metrics || metrics.inputTokens <= 0 || metrics.cachedInputTokens <= 0) return null;
+  return Math.min(100, Math.round((metrics.cachedInputTokens / metrics.inputTokens) * 100));
 }
 
 /** Parse comma- or newline-separated paths/items, trimming blanks and removing duplicates. */

@@ -57,6 +57,7 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
               rounds: input.rounds,
               finalAudit: input.finalAudit,
               wakePolicy: input.wakePolicy,
+              batchWakeTimeoutSec: input.batchWakeTimeoutSec,
             };
             if (input.workers !== undefined) {
               if (
@@ -111,6 +112,14 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
               }),
             };
           }
+          case "land":
+            return {
+              result: yield* swarm.land(threadId, {
+                name: yield* required(input.name, "name"),
+                strategy: input.strategy,
+                killAfter: input.killAfter,
+              }),
+            };
           case "model":
             return {
               result: yield* swarm.setModel(threadId, {

@@ -7,11 +7,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AgySwarmMember,
-  AgySwarmSnapshot,
-  ScopedThreadRef,
-  ServerProvider,
+import {
+  type AgySwarmMember,
+  type AgySwarmSnapshot,
+  AuthOrchestrationOperateScope,
+  type ScopedThreadRef,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -24,10 +25,12 @@ import {
   HashIcon,
   MessageSquareIcon,
   NetworkIcon,
+  OctagonXIcon,
   PlayIcon,
   RotateCwIcon,
   SearchIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
@@ -39,6 +42,8 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { agySwarmEnvironment } from "~/state/agySwarm";
 import { useEnvironmentProviders } from "~/state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
@@ -69,6 +74,7 @@ import {
   buildPostBySeqMap,
   formatTokenCount,
   isDirtyWorktreeKillError,
+  memberCacheHitPercent,
   memberCue,
   memberSnippet,
   type BeeColors,
@@ -188,9 +194,14 @@ function MemberInspector(props: {
   head: number;
   current: boolean;
   canRetry: boolean;
+  canStop: boolean;
+  canLand: boolean;
   canKill: boolean;
   retrying: boolean;
+  stopping: boolean;
   onRetry: (member: AgySwarmMember) => void;
+  onStopTurn: (member: AgySwarmMember) => void;
+  onAskLand: (member: AgySwarmMember) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
   onNavigateToBoardMember?: ((name: string) => void) | undefined;
@@ -200,8 +211,15 @@ function MemberInspector(props: {
   const [briefExpanded, setBriefExpanded] = useState(false);
   const { member } = props;
   const live = member.state !== "killed";
+  const showStop = live && props.canStop && member.state === "working";
   const showRetry =
     live && props.canRetry && (member.state === "stopped" || member.state === "waiting");
+  const showLand =
+    live &&
+    props.canLand &&
+    member.role !== "coordinator" &&
+    member.workspace === "worktree" &&
+    Boolean(member.branch);
   const showKill = live && props.canKill && member.role !== "coordinator";
   const unread = memberUnreadCount(member, props.head);
   const usage = memberContextUsage(member.metrics);
@@ -247,6 +265,17 @@ function MemberInspector(props: {
             <T>Graph</T>
           </Button>
         ) : null}
+        {showStop ? (
+          <Button
+            variant="ghost-muted"
+            size="micro"
+            disabled={props.stopping}
+            onClick={() => props.onStopTurn(member)}
+          >
+            <OctagonXIcon />
+            <T>Stop turn</T>
+          </Button>
+        ) : null}
         {showRetry ? (
           <Button
             variant="ghost-muted"
@@ -256,6 +285,12 @@ function MemberInspector(props: {
           >
             {member.state === "stopped" ? <RotateCwIcon /> : <PlayIcon />}
             {member.state === "stopped" ? <T>Retry</T> : <T>Wake</T>}
+          </Button>
+        ) : null}
+        {showLand ? (
+          <Button variant="ghost-muted" size="micro" onClick={() => props.onAskLand(member)}>
+            <GitBranchIcon />
+            <T>Ask to land</T>
           </Button>
         ) : null}
         {showKill ? (
@@ -486,11 +521,17 @@ function MemberCardView(props: {
   focused: boolean;
   expanded: boolean;
   threadRef: ScopedThreadRef;
+  swarmThreadRef: ScopedThreadRef;
   canRetry: boolean;
+  canStop: boolean;
+  canLand: boolean;
   canKill: boolean;
   retrying: boolean;
+  stopping: boolean;
   onToggleExpanded: (name: string) => void;
   onRetry: (member: AgySwarmMember) => void;
+  onStopTurn: (member: AgySwarmMember) => void;
+  onAskLand: (member: AgySwarmMember) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
   onNavigateToBoardMember?: ((name: string) => void) | undefined;
@@ -504,6 +545,8 @@ function MemberCardView(props: {
   const { provider, modelLabel } = resolveMemberProvider(props.providers, member);
   const showLiveActivitySpinner = member.state === "working" && Boolean(member.activity);
   const unread = memberUnreadCount(member, props.head);
+  const cachePct = memberCacheHitPercent(member.metrics);
+  const unmergedCount = member.worktreeUnmergedCommits ?? 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the DOM list item into view when externally focused
   useEffect(() => {
@@ -571,8 +614,31 @@ function MemberCardView(props: {
               {member.workspace === "worktree" ? (
                 <Badge variant="outline" size="sm">
                   <GitBranchIcon />
-                  <T>Worktree</T>
+                  {unmergedCount > 0 ? (
+                    <span>{gt`+${{ count: unmergedCount }}`}</span>
+                  ) : (
+                    <T>Worktree</T>
+                  )}
+                  {member.worktreeDirty ? (
+                    <span
+                      aria-label={gt`Uncommitted changes`}
+                      className="size-1.5 rounded-full bg-warning"
+                    />
+                  ) : null}
                 </Badge>
+              ) : null}
+              {live && member.lastFailureClass === "usage_limit" ? (
+                <Tooltip>
+                  <TooltipTrigger render={<Badge variant="warning" size="sm" />}>
+                    <TriangleAlertIcon />
+                    <T>Quota</T>
+                  </TooltipTrigger>
+                  <TooltipPopup>
+                    {member.lastFailureResetAt
+                      ? gt`Usage limit hit (resets ${{ reset: member.lastFailureResetAt }}). Switch model to auto-resume.`
+                      : gt`Usage limit hit. Switch model to auto-resume.`}
+                  </TooltipPopup>
+                </Tooltip>
               ) : null}
               <span
                 className={cn(
@@ -589,6 +655,42 @@ function MemberCardView(props: {
                 </span>
               ) : null}
               <div className="ms-auto flex shrink-0 items-center gap-1">
+                {live && member.state === "working" && props.canStop ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="ghost-muted"
+                          size="icon-micro"
+                          aria-label={gt`Stop turn for ${{ member: member.name }}`}
+                          disabled={props.stopping}
+                          onClick={() => props.onStopTurn(member)}
+                        />
+                      }
+                    >
+                      <OctagonXIcon />
+                    </TooltipTrigger>
+                    <TooltipPopup>{gt`Stop turn (keep worker alive)`}</TooltipPopup>
+                  </Tooltip>
+                ) : null}
+                {live && member.state === "stopped" && props.canRetry ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="ghost-muted"
+                          size="icon-micro"
+                          aria-label={gt`Retry ${{ member: member.name }}`}
+                          disabled={props.retrying}
+                          onClick={() => props.onRetry(member)}
+                        />
+                      }
+                    >
+                      <RotateCwIcon />
+                    </TooltipTrigger>
+                    <TooltipPopup>{gt`Retry`}</TooltipPopup>
+                  </Tooltip>
+                ) : null}
                 {member.lastPostSeq !== null ? (
                   props.onNavigateToBoardMember ? (
                     <Tooltip>
@@ -654,6 +756,9 @@ function MemberCardView(props: {
                     threadRef={props.threadRef}
                     memberName={member.name}
                     fallbackModel={modelLabel}
+                    memberState={member.state}
+                    lastFailureClass={member.lastFailureClass}
+                    swarmThreadRef={props.swarmThreadRef}
                   />
                 ) : modelLabel ? (
                   <span className="inline-flex max-w-[9.5rem] items-center gap-1 font-mono text-2xs text-muted-foreground/80">
@@ -669,6 +774,11 @@ function MemberCardView(props: {
                     <span className="truncate">{modelLabel}</span>
                   </span>
                 ) : null}
+                {cachePct !== null ? (
+                  <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/80">
+                    {gt`${{ percent: cachePct }}%c`}
+                  </span>
+                ) : null}
                 <ContextHairlineGauge member={member} />
               </div>
             </div>
@@ -681,9 +791,14 @@ function MemberCardView(props: {
             head={props.head}
             current={props.current}
             canRetry={props.canRetry}
+            canStop={props.canStop}
+            canLand={props.canLand}
             canKill={props.canKill}
             retrying={props.retrying}
+            stopping={props.stopping}
             onRetry={props.onRetry}
+            onStopTurn={props.onStopTurn}
+            onAskLand={props.onAskLand}
             onRequestKill={props.onRequestKill}
             onOpen={props.onOpen}
             onNavigateToBoardMember={props.onNavigateToBoardMember}
@@ -711,11 +826,18 @@ const MemberCard = memo(
     previous.expanded === next.expanded &&
     previous.threadRef.environmentId === next.threadRef.environmentId &&
     previous.threadRef.threadId === next.threadRef.threadId &&
+    previous.swarmThreadRef.environmentId === next.swarmThreadRef.environmentId &&
+    previous.swarmThreadRef.threadId === next.swarmThreadRef.threadId &&
     previous.canRetry === next.canRetry &&
+    previous.canStop === next.canStop &&
+    previous.canLand === next.canLand &&
     previous.canKill === next.canKill &&
     previous.retrying === next.retrying &&
+    previous.stopping === next.stopping &&
     previous.onToggleExpanded === next.onToggleExpanded &&
     previous.onRetry === next.onRetry &&
+    previous.onStopTurn === next.onStopTurn &&
+    previous.onAskLand === next.onAskLand &&
     previous.onRequestKill === next.onRequestKill &&
     previous.onOpen === next.onOpen &&
     previous.onNavigateToBoardMember === next.onNavigateToBoardMember &&
@@ -769,6 +891,7 @@ export function SwarmMembers(props: {
     () => new Set(),
   );
   const [retryingNames, setRetryingNames] = useState<ReadonlySet<string>>(() => new Set());
+  const [stoppingNames, setStoppingNames] = useState<ReadonlySet<string>>(() => new Set());
   const [killPrompt, setKillPrompt] = useState<{
     member: AgySwarmMember;
     dirtyReason: string | null;
@@ -783,8 +906,18 @@ export function SwarmMembers(props: {
   const canKill = useAtomValue(
     agySwarmEnvironment.kill.permissionAtom(props.threadRef.environmentId),
   );
+  const canPost = useAtomValue(
+    agySwarmEnvironment.post.permissionAtom(props.threadRef.environmentId),
+  );
+  const canStop = useEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationOperateScope);
   const retryMember = useOrchestrationCommand(agySwarmEnvironment.retry, {
     label: "retry swarm member",
+  });
+  const stopTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    label: "stop swarm member turn",
+  });
+  const postToBoard = useOrchestrationCommand(agySwarmEnvironment.post, {
+    label: "request coordinator to land branch",
   });
   const killMember = useOrchestrationCommand(agySwarmEnvironment.kill, {
     label: "retire swarm worker",
@@ -890,6 +1023,73 @@ export function SwarmMembers(props: {
     void handleRetry(target);
   });
 
+  const handleStopTurn = useStableCallback(async (member: AgySwarmMember) => {
+    if (stoppingNames.has(member.name)) return;
+    setStoppingNames((current) => new Set(current).add(member.name));
+    const result = await stopTurn({
+      environmentId: props.threadRef.environmentId,
+      input: { threadId: member.threadId },
+    });
+    setStoppingNames((current) => {
+      if (!current.has(member.name)) return current;
+      const next = new Set(current);
+      next.delete(member.name);
+      return next;
+    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't stop @${{ member: member.name }}`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: gt`Stopped turn for @${{ member: member.name }}`,
+      description: gt`Worker remains alive and ready to resume.`,
+    });
+  });
+
+  const onStopTurnMember = useStableCallback((target: AgySwarmMember) => {
+    void handleStopTurn(target);
+  });
+
+  const handleAskLand = useStableCallback(async (member: AgySwarmMember) => {
+    const branch = member.branch;
+    if (!branch) return;
+    const result = await postToBoard({
+      environmentId: props.threadRef.environmentId,
+      input: {
+        threadId: props.threadRef.threadId,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- board command for coordinator agent
+        text: `@coordinator Please land @${member.name}'s branch (${branch}) using t3_swarm{action:"land", name:"${member.name}"}.`,
+        channel: "main",
+      },
+    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't request landing @${{ member: member.name }}`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Asked @coordinator to land @${{ member: member.name }}`,
+      description: branch,
+    });
+  });
+
+  const onAskLandMember = useStableCallback((target: AgySwarmMember) => {
+    void handleAskLand(target);
+  });
+
   const onRequestKillMember = useStableCallback((target: AgySwarmMember) => {
     setKillPrompt({ member: target, dirtyReason: null, pending: false });
   });
@@ -951,11 +1151,17 @@ export function SwarmMembers(props: {
         focused={focused}
         expanded={isExpanded(member.name)}
         threadRef={scopeThreadRef(props.threadRef.environmentId, member.threadId)}
+        swarmThreadRef={props.threadRef}
         canRetry={canRetry}
+        canStop={canStop}
+        canLand={canPost}
         canKill={canKill}
         retrying={retryingNames.has(member.name)}
+        stopping={stoppingNames.has(member.name)}
         onToggleExpanded={toggleExpanded}
         onRetry={onRetryMember}
+        onStopTurn={onStopTurnMember}
+        onAskLand={onAskLandMember}
         onRequestKill={onRequestKillMember}
         onOpen={openMember}
         onNavigateToBoardMember={props.onNavigateToBoardMember}

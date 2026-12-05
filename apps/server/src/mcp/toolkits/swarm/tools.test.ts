@@ -227,6 +227,7 @@ it.effect("forwards one-shot add metadata (title/plan/wakePolicy) and batch kill
     readonly targets: string | ReadonlyArray<string>;
     readonly force?: boolean | undefined;
   }> = [];
+  const landCalls: Array<AgySwarm.LandInput> = [];
   const dependencies = Layer.mergeAll(
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("env:test"),
@@ -248,6 +249,10 @@ it.effect("forwards one-shot add metadata (title/plan/wakePolicy) and batch kill
       kill: (_threadId, targets, options) => {
         killCalls.push({ targets, force: options?.force });
         return Effect.succeed("Killed api, ui.");
+      },
+      land: (_threadId, input) => {
+        landCalls.push(input);
+        return Effect.succeed(`Landed ${input.name}.`);
       },
     }),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -299,5 +304,16 @@ it.effect("forwards one-shot add metadata (title/plan/wakePolicy) and batch kill
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
     assert.isFalse(killRes.at(-1)?.isFailure);
     assert.deepStrictEqual(killCalls, [{ targets: ["api", "ui"], force: true }]);
+
+    const landRes = yield* toolkit
+      .handle("t3_swarm", {
+        action: "land",
+        name: "api",
+        strategy: "squash",
+        killAfter: true,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    assert.isFalse(landRes.at(-1)?.isFailure);
+    assert.deepStrictEqual(landCalls, [{ name: "api", strategy: "squash", killAfter: true }]);
   });
 });

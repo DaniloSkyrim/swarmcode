@@ -39,81 +39,75 @@ const SwarmPlanTaskEntry = Schema.Struct({
 
 const SwarmTool = Tool.make("t3_swarm", {
   description:
-    "Manage a T3 Code swarm on a shared board (never use native swarm). Delegate work; keep coordinator turns short. " +
-    "Actions: status, models (all:true for legacy), add (name+brief, pool n/workerTasks, or batch workers; optional title/goal/planTasks/wakePolicy), " +
-    "kill (name or names[]; force:true), model (omit name for self; resume:true), title, plan (goal first; omitted kept), channel (create|join|leave|archive|list).",
+    "Manage a T3 Code swarm on a shared board (never use native swarm). Keep coordinator turns short. " +
+    "Actions: status, models, add (single, pool n/workerTasks, or batch workers + optional title/goal/planTasks/wakePolicy), " +
+    "kill (name/names[]; force:true), land (merge/squash/cherry-pick worktree branch; killAfter:true), model (omit name for self; resume:true), title, plan, channel.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "status",
       "models",
       "add",
       "kill",
+      "land",
       "model",
       "title",
       "plan",
       "channel",
     ]),
     name: Schema.optional(Schema.String).annotate({
-      description: "Worker name (add/kill/model; omit on model for self) or channel member.",
+      description: "Worker name (add/kill/land/model; omit on model for self) or channel member.",
     }),
     names: Schema.optional(Schema.Array(Schema.String)).annotate({
       description: "kill: multiple worker names.",
     }),
     brief: Schema.optional(Schema.String).annotate({
-      description: "add: worker prompt (goal, scope, constraints, done).",
+      description: "add: worker prompt.",
     }),
     model: Schema.optional(Schema.String).annotate({
-      description: 'add/model: "<instance>/<model>" or "<model>"; omit to inherit.',
+      description: 'add/model: "<instance>/<model>" or "<model>".',
     }),
     reasoningEffort: Schema.optional(Schema.String).annotate({
-      description: 'add/model: effort ("low", "medium", "high").',
+      description: 'add/model: effort ("low"|"medium"|"high").',
     }),
     n: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))).annotate({
-      description: "add: pool size (name-1..name-n).",
+      description: "add: pool size (name-1..n).",
     }),
     workerTasks: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "add: per-worker slices for a pool.",
+      description: "add: per-worker slices.",
     }),
     workers: Schema.optional(Schema.Array(SwarmWorkerSpec)).annotate({
       description: "add: parallel distinct workers.",
     }),
     fork: Schema.optional(Schema.String).annotate({
-      description: "add: member name to fork from.",
+      description: "add: fork source member.",
     }),
     workspace: Schema.optional(Schema.Literals(["inherit", "worktree"])),
     channels: Schema.optional(Schema.Array(Schema.String)),
-    owns: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "add: owned paths (warns on overlap).",
-    }),
-    readOnly: Schema.optional(Schema.Boolean).annotate({
-      description: "add: read-only worker.",
-    }),
-    manager: Schema.optional(Schema.Boolean).annotate({
-      description: "add: delegated manager.",
-    }),
+    owns: Schema.optional(Schema.Array(Schema.String)),
+    readOnly: Schema.optional(Schema.Boolean),
+    manager: Schema.optional(Schema.Boolean),
     wakePolicy: Schema.optional(AgySwarmWakePolicy).annotate({
-      description: 'add: "batch_done" holds coordinator wake until batch finishes.',
+      description: 'add: default "batch_done" for >1 workers.',
     }),
+    batchWakeTimeoutSec: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 900 })),
+    ),
     force: Schema.optional(Schema.Boolean).annotate({
-      description: "kill: discard dirty worktree.",
+      description: "kill: discard dirty/unmerged worktree.",
     }),
-    resume: Schema.optional(Schema.Boolean).annotate({
-      description: "model: nudge idle worker.",
+    strategy: Schema.optional(Schema.Literals(["merge", "squash", "cherry-pick"])).annotate({
+      description: "land: integration strategy (default merge).",
     }),
-    all: Schema.optional(Schema.Boolean).annotate({
-      description: "models: include legacy.",
+    killAfter: Schema.optional(Schema.Boolean).annotate({
+      description: "land: retire worker after landing.",
     }),
+    resume: Schema.optional(Schema.Boolean),
+    all: Schema.optional(Schema.Boolean),
     title: Schema.optional(Schema.String),
     kind: Schema.optional(AgySwarmKind),
-    goal: Schema.optional(AgySwarmPlan.fields.goal).annotate({
-      description: "plan: {title, line} overview goal (required on first plan call).",
-    }),
-    planTasks: Schema.optional(Schema.Array(SwarmPlanTaskEntry)).annotate({
-      description: "plan: [{worker, summary}] worker pieces.",
-    }),
-    threads: Schema.optional(AgySwarmPlan.fields.threads).annotate({
-      description: "plan: work groups ([] clears).",
-    }),
+    goal: Schema.optional(AgySwarmPlan.fields.goal),
+    planTasks: Schema.optional(Schema.Array(SwarmPlanTaskEntry)),
+    threads: Schema.optional(AgySwarmPlan.fields.threads),
     mode: Schema.optional(AgySwarmPlan.fields.mode),
     integrityMode: Schema.optional(AgySwarmPlan.fields.integrityMode),
     projectDir: Schema.optional(AgySwarmPlan.fields.projectDir),

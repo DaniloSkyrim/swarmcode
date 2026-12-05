@@ -794,3 +794,47 @@ it("postsBeforeSeq slices by binary search with accurate hasMore", () => {
   );
   assert.isTrue(fractionalBefore.hasMore);
 });
+
+it("detects prolonged needs-input stall when nobody else is working and supports per-channel read cursors", () => {
+  const swarm = swarmWith(["api"]);
+  post(swarm, "coordinator", "@api please run migration", 0);
+  const member = Board.memberByName(swarm, "api")!;
+  member.lastReadSeq = 0;
+  member.lastReadSeqByChannel = { backend: 4 };
+  assert.strictEqual(Board.effectiveReadSeqForChannel(member, "backend"), 4);
+  assert.strictEqual(Board.effectiveReadSeqForChannel(member, "main"), 0);
+
+  // While another member is working, needs-input does not fire a stall alert.
+  const suppressed = Board.detectStall(
+    swarm,
+    [
+      { name: "coordinator", state: "working", lastPostSeq: 1 },
+      {
+        name: "api",
+        state: "needs-input",
+        lastPostSeq: null,
+        needsInputSinceMs: Date.parse(at(0)),
+      },
+    ],
+    { nowMs: Date.parse(at(10)), quietMs: 3 * 60_000, repeatMs: 10 * 60_000 },
+  );
+  assert.isNull(suppressed);
+
+  // Once everyone else is idle and needs-input exceeds quietMs, alert fires.
+  const alert = Board.detectStall(
+    swarm,
+    [
+      { name: "coordinator", state: "waiting", lastPostSeq: 1 },
+      {
+        name: "api",
+        state: "needs-input",
+        lastPostSeq: null,
+        needsInputSinceMs: Date.parse(at(0)),
+      },
+    ],
+    { nowMs: Date.parse(at(5)), quietMs: 3 * 60_000, repeatMs: 10 * 60_000 },
+  );
+  assert.isNotNull(alert);
+  assert.isTrue(alert!.key.startsWith("needs-input:api:"));
+  assert.include(alert!.text, "waiting for user input/approval");
+});

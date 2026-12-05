@@ -41,6 +41,9 @@ export const AgySwarmMetrics = Schema.Struct({
 });
 export type AgySwarmMetrics = typeof AgySwarmMetrics.Type;
 
+export const AgySwarmMemberFailureClass = Schema.Literals(["usage_limit", "error"]);
+export type AgySwarmMemberFailureClass = typeof AgySwarmMemberFailureClass.Type;
+
 export const AgySwarmMember = Schema.Struct({
   name: Schema.String,
   threadId: ThreadId,
@@ -51,6 +54,8 @@ export const AgySwarmMember = Schema.Struct({
   workspace: Schema.Literals(["inherit", "worktree"]),
   worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
   branch: Schema.optional(Schema.NullOr(Schema.String)),
+  worktreeUnmergedCommits: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  worktreeDirty: Schema.optional(Schema.Boolean),
   owns: Schema.optional(Schema.Array(Schema.String)),
   canManage: Schema.optional(Schema.Boolean),
   readOnly: Schema.optional(Schema.Boolean),
@@ -63,6 +68,8 @@ export const AgySwarmMember = Schema.Struct({
   lastPostSeq: Schema.NullOr(NonNegativeInt),
   state: AgySwarmMemberState,
   activity: Schema.NullOr(Schema.String),
+  lastFailureClass: Schema.optional(Schema.NullOr(AgySwarmMemberFailureClass)),
+  lastFailureResetAt: Schema.optional(Schema.NullOr(Schema.String)),
   metrics: Schema.optional(AgySwarmMetrics),
 });
 export type AgySwarmMember = typeof AgySwarmMember.Type;
@@ -181,6 +188,8 @@ export const AgySwarmSnapshot = Schema.Struct({
   channels: Schema.Array(AgySwarmChannel),
   members: Schema.Array(AgySwarmMember),
   posts: Schema.Array(AgySwarmPost),
+  /** True on unchanged-head activity updates when `posts` was omitted; client reuses prior posts. */
+  postsOmitted: Schema.optional(Schema.Boolean),
   head: NonNegativeInt,
   totalPostCount: Schema.optional(NonNegativeInt),
   oldestIncludedSeq: Schema.optional(NonNegativeInt),

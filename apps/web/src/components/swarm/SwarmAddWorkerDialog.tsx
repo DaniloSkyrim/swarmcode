@@ -1,15 +1,25 @@
 // Fork: dialog for adding a worker directly from the swarm board UI.
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { AgySwarmSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { AgySwarmSnapshot, ModelSelection, ScopedThreadRef } from "@t3tools/contracts";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
+import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { getCustomModelOptionsByInstance } from "~/modelSelection";
+import { providerInstanceEntriesFor } from "~/providerInstances";
 import { agySwarmEnvironment } from "~/state/agySwarm";
+import { useQuietThreadShell } from "~/state/entities";
+import { useEnvironmentProviders } from "~/state/environments";
+import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -25,9 +35,22 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { parseDelimitedList } from "./swarmBoard.logic";
+import { MAIN_CHANNEL, parseDelimitedList, visibleChannels } from "./swarmBoard.logic";
 
 const VALID_MEMBER_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/u;
+const REASONING_OPTION_IDS = new Set([
+  "reasoningEffort",
+  "effort",
+  "thought_level",
+  "thinkingLevel",
+]);
+
+function extractReasoningEffort(selection: ModelSelection | null): string | undefined {
+  const option = selection?.options?.find(
+    (entry) => typeof entry.value === "string" && REASONING_OPTION_IDS.has(entry.id),
+  );
+  return typeof option?.value === "string" ? option.value : undefined;
+}
 
 export function SwarmAddWorkerDialog(props: {
   readonly open: boolean;
@@ -43,10 +66,39 @@ export function SwarmAddWorkerDialog(props: {
   const [workspace, setWorkspace] = useState<"inherit" | "worktree">("inherit");
   const [readOnly, setReadOnly] = useState(false);
   const [manager, setManager] = useState(false);
-  const [model, setModel] = useState("");
+  const [customSelection, setCustomSelection] = useState<ModelSelection | null>(null);
+  const [selectedChannels, setSelectedChannels] = useState<ReadonlySet<string>>(() => new Set());
   const [ownsRaw, setOwnsRaw] = useState("");
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const coordinatorRef = scopeThreadRef(
+    props.threadRef.environmentId,
+    props.swarm.coordinatorThreadId,
+  );
+  const coordinatorShell = useQuietThreadShell(coordinatorRef);
+  const settings = useEnvironmentSettings(props.threadRef.environmentId);
+  const providers =
+    useEnvironmentProviders().get(props.threadRef.environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const activeSelection = customSelection ?? coordinatorShell?.modelSelection ?? null;
+  const instanceEntries =
+    coordinatorShell !== null
+      ? providerInstanceEntriesFor(providers, settings, coordinatorShell.projectId)
+      : [];
+  const modelOptionsByInstance =
+    activeSelection !== null
+      ? getCustomModelOptionsByInstance(
+          settings,
+          providers,
+          activeSelection.instanceId,
+          activeSelection.model,
+        )
+      : undefined;
+  const activeEntry =
+    activeSelection !== null
+      ? instanceEntries.find((entry) => entry.instanceId === activeSelection.instanceId)
+      : undefined;
+  const extraChannels = visibleChannels(props.swarm).filter((ch) => ch !== MAIN_CHANNEL);
 
   const addWorker = useOrchestrationCommand(agySwarmEnvironment.add, {
     label: "add swarm worker",
@@ -66,9 +118,19 @@ export function SwarmAddWorkerDialog(props: {
     setWorkspace("inherit");
     setReadOnly(false);
     setManager(false);
-    setModel("");
+    setCustomSelection(null);
+    setSelectedChannels(new Set());
     setOwnsRaw("");
     setSubmitError(null);
+  };
+
+  const toggleChannel = (channel: string) => {
+    setSelectedChannels((current) => {
+      const next = new Set(current);
+      if (next.has(channel)) next.delete(channel);
+      else next.add(channel);
+      return next;
+    });
   };
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -83,7 +145,10 @@ export function SwarmAddWorkerDialog(props: {
     setPending(true);
     setSubmitError(null);
     const owns = parseDelimitedList(ownsRaw);
-    const trimmedModel = model.trim();
+    const chosenChannels = [...selectedChannels].filter((ch) => extraChannels.includes(ch));
+    const customModel =
+      customSelection !== null ? `${customSelection.instanceId}/${customSelection.model}` : "";
+    const reasoningEffort = extractReasoningEffort(customSelection);
     const result = await addWorker({
       environmentId: props.threadRef.environmentId,
       input: {
@@ -93,7 +158,9 @@ export function SwarmAddWorkerDialog(props: {
         workspace: readOnly ? "inherit" : workspace,
         ...(readOnly ? { readOnly: true } : {}),
         ...(manager ? { manager: true } : {}),
-        ...(trimmedModel ? { model: trimmedModel } : {}),
+        ...(customModel ? { model: customModel } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(chosenChannels.length > 0 ? { channels: chosenChannels } : {}),
         ...(owns.length > 0 ? { owns } : {}),
       },
     });
@@ -228,33 +295,113 @@ export function SwarmAddWorkerDialog(props: {
                 </p>
               ) : null}
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor={`${idBase}-model`} className="text-xs font-medium text-foreground">
-                  <T>Model (optional)</T>
-                </label>
-                <Input
-                  id={`${idBase}-model`}
-                  size="sm"
-                  value={model}
-                  disabled={pending}
-                  placeholder={gt`Inherit coordinator`}
-                  onChange={(event) => setModel(event.currentTarget.value)}
-                />
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  <T>Model</T>
+                </span>
+                {customSelection !== null ? (
+                  <Button
+                    type="button"
+                    size="micro"
+                    variant="ghost-muted"
+                    disabled={pending}
+                    onClick={() => setCustomSelection(null)}
+                  >
+                    <T>Inherit coordinator</T>
+                  </Button>
+                ) : (
+                  <span className="text-2xs text-muted-foreground">
+                    <T>Inherits coordinator</T>
+                  </span>
+                )}
               </div>
+              {activeSelection !== null && modelOptionsByInstance !== undefined ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <ProviderModelPicker
+                    environmentId={props.threadRef.environmentId}
+                    activeInstanceId={activeSelection.instanceId}
+                    model={activeSelection.model}
+                    activeModelOptions={activeSelection.options ?? null}
+                    lockedProvider={null}
+                    instanceEntries={instanceEntries}
+                    modelOptionsByInstance={modelOptionsByInstance}
+                    size="xs"
+                    disabled={pending}
+                    triggerAriaLabel={gt`Worker model`}
+                    onInstanceModelChange={(instanceId, nextModel, nextModelOptions) =>
+                      setCustomSelection(
+                        nextModelOptions !== undefined
+                          ? createModelSelection(instanceId, nextModel, nextModelOptions)
+                          : pickModelSelection(activeSelection, instanceId, nextModel),
+                      )
+                    }
+                  />
+                  {activeEntry ? (
+                    <TraitsPicker
+                      size="xs"
+                      disabled={pending}
+                      provider={activeEntry.driverKind}
+                      instanceId={activeSelection.instanceId}
+                      models={activeEntry.models}
+                      model={activeSelection.model}
+                      modelOptions={activeSelection.options ?? []}
+                      allowPromptInjectedEffort={false}
+                      onModelOptionsChange={(options) =>
+                        setCustomSelection(
+                          createModelSelection(
+                            activeSelection.instanceId,
+                            activeSelection.model,
+                            options,
+                          ),
+                        )
+                      }
+                    />
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  <T>Uses the coordinator's current model.</T>
+                </p>
+              )}
+            </div>
+            {extraChannels.length > 0 ? (
               <div className="flex flex-col gap-1.5">
-                <label htmlFor={`${idBase}-owns`} className="text-xs font-medium text-foreground">
-                  <T>Owned paths (optional)</T>
-                </label>
-                <Input
-                  id={`${idBase}-owns`}
-                  size="sm"
-                  value={ownsRaw}
-                  disabled={pending}
-                  placeholder={gt`src/api/, tests/`}
-                  onChange={(event) => setOwnsRaw(event.currentTarget.value)}
-                />
+                <span className="text-xs font-medium text-foreground">
+                  <T>Channels (optional)</T>
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {extraChannels.map((channel) => {
+                    const active = selectedChannels.has(channel);
+                    return (
+                      <Button
+                        key={channel}
+                        type="button"
+                        size="xs"
+                        variant={active ? "default" : "outline"}
+                        aria-pressed={active}
+                        disabled={pending}
+                        onClick={() => toggleChannel(channel)}
+                      >
+                        #{channel}
+                      </Button>
+                    );
+                  })}
+                </div>
               </div>
+            ) : null}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={`${idBase}-owns`} className="text-xs font-medium text-foreground">
+                <T>Owned paths (optional)</T>
+              </label>
+              <Input
+                id={`${idBase}-owns`}
+                size="sm"
+                value={ownsRaw}
+                disabled={pending}
+                placeholder={gt`src/api/, tests/`}
+                onChange={(event) => setOwnsRaw(event.currentTarget.value)}
+              />
             </div>
             {submitError ? (
               <p role="alert" className="text-xs text-destructive-foreground">

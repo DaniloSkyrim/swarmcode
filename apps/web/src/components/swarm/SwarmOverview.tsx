@@ -1,15 +1,18 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadOpenIntentOf } from "@t3tools/client-runtime/side-thread";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import type {
-  AgySwarmBoostRoundStatus,
-  AgySwarmGateStatus,
-  AgySwarmIntegrityMode,
-  AgySwarmMember,
-  AgySwarmMilestoneStatus,
-  AgySwarmPlan,
-  AgySwarmSnapshot,
-  ScopedThreadRef,
-  ServerProvider,
+import {
+  type AgySwarmBoostRoundStatus,
+  type AgySwarmGateStatus,
+  type AgySwarmIntegrityMode,
+  type AgySwarmMember,
+  type AgySwarmMilestoneStatus,
+  type AgySwarmPlan,
+  type AgySwarmSnapshot,
+  AuthOrchestrationOperateScope,
+  type ScopedThreadRef,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import {
   AlertCircleIcon,
@@ -25,6 +28,10 @@ import {
   GitBranchIcon,
   MessageSquareIcon,
   NetworkIcon,
+  OctagonXIcon,
+  PlayIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
   UsersIcon,
   XCircleIcon,
   XIcon,
@@ -34,7 +41,11 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { agySwarmEnvironment } from "~/state/agySwarm";
 import { useEnvironmentProviders } from "~/state/environments";
+import { useEnvironmentScope } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -46,6 +57,7 @@ import {
   formatTokenCount,
   memberBee,
   memberBriefPreview,
+  memberCacheHitPercent,
   memberContextPercent,
   memberSnippet,
   memberTaskStatus,
@@ -60,6 +72,7 @@ import {
   type ThreadProgressStatus,
 } from "./swarmBoard.logic";
 import { MEMBER_STATE_TEXT, SwarmAvatar, SwarmStateDot, useMemberStateLabel } from "./SwarmAvatar";
+import { SwarmMemberModelControls } from "./SwarmMemberModelControls";
 
 type BadgeVariant = "secondary" | "info" | "warning" | "success" | "error" | "outline";
 
@@ -554,6 +567,21 @@ function SelectedWorkerDetailCard(props: {
   const gt = useGT();
   const stateLabel = useMemberStateLabel();
   const { member, provider } = props;
+  const live = member.state !== "killed";
+  const canOperate = useEnvironmentScope(
+    props.threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canRetry = useAtomValue(
+    agySwarmEnvironment.retry.permissionAtom(props.threadRef.environmentId),
+  );
+  const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    label: "stop swarm worker turn",
+  });
+  const retryMember = useOrchestrationCommand(agySwarmEnvironment.retry, {
+    label: "retry swarm worker",
+  });
+  const [busyAction, setBusyAction] = useState(false);
   const snippet = memberSnippet(member, props.swarm.posts);
   const briefFallback = props.task ? "" : memberBriefPreview(member.brief);
   const primaryText = props.task || briefFallback;
@@ -564,9 +592,36 @@ function SelectedWorkerDetailCard(props: {
   const metrics = member.metrics;
   const hasMetrics = metrics !== undefined && (metrics.turns > 0 || metrics.totalTokens > 0);
   const contextPct = memberContextPercent(member);
+  const cachePct = memberCacheHitPercent(metrics);
   const hasMeta = Boolean(
-    member.model || branchLabel || owns.length > 0 || hasMetrics || contextPct !== null,
+    member.model ||
+    branchLabel ||
+    owns.length > 0 ||
+    hasMetrics ||
+    contextPct !== null ||
+    cachePct !== null,
   );
+  const memberThreadRef = scopeThreadRef(props.threadRef.environmentId, member.threadId);
+
+  const handleStopTurn = async () => {
+    if (busyAction || !canOperate) return;
+    setBusyAction(true);
+    await interruptTurn({
+      environmentId: props.threadRef.environmentId,
+      input: { threadId: member.threadId },
+    });
+    setBusyAction(false);
+  };
+
+  const handleRetry = async () => {
+    if (busyAction || !canRetry) return;
+    setBusyAction(true);
+    await retryMember({
+      environmentId: props.threadRef.environmentId,
+      input: { threadId: props.threadRef.threadId, name: member.name },
+    });
+    setBusyAction(false);
+  };
 
   return (
     <div
@@ -593,6 +648,12 @@ function SelectedWorkerDetailCard(props: {
             {member.readOnly ? (
               <Badge variant="secondary" size="sm">
                 <T>Read-only</T>
+              </Badge>
+            ) : null}
+            {live && member.lastFailureClass === "usage_limit" ? (
+              <Badge variant="warning" size="sm">
+                <TriangleAlertIcon />
+                <T>Quota</T>
               </Badge>
             ) : null}
             <span
@@ -657,6 +718,23 @@ function SelectedWorkerDetailCard(props: {
                   {gt`${{ percent: contextPct }}% ctx`}
                 </span>
               ) : null}
+              {cachePct !== null ? (
+                <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                  {gt`${{ percent: cachePct }}% cache`}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {live ? (
+            <div className="pt-1">
+              <SwarmMemberModelControls
+                threadRef={memberThreadRef}
+                memberName={member.name}
+                fallbackModel={member.model}
+                memberState={member.state}
+                lastFailureClass={member.lastFailureClass}
+                swarmThreadRef={props.threadRef}
+              />
             </div>
           ) : null}
         </div>
@@ -720,6 +798,30 @@ function SelectedWorkerDetailCard(props: {
           <MessageSquareIcon />
           <T>View on board</T>
         </Button>
+        {live && member.state === "working" && canOperate ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={busyAction}
+            onClick={() => void handleStopTurn()}
+          >
+            <OctagonXIcon />
+            <T>Stop turn</T>
+          </Button>
+        ) : null}
+        {live && (member.state === "stopped" || member.state === "waiting") && canRetry ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={busyAction}
+            onClick={() => void handleRetry()}
+          >
+            {member.state === "stopped" ? <RotateCwIcon /> : <PlayIcon />}
+            {member.state === "stopped" ? <T>Retry</T> : <T>Wake</T>}
+          </Button>
+        ) : null}
         {props.onNavigateToMember ? (
           <Button
             type="button"

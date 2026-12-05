@@ -7,6 +7,7 @@ import {
   areSwarmMembersEqualForCard,
   buildGraphDetails,
   channelSummaries,
+  composerAutocompleteSuggestions,
   composerWakeTargets,
   computeAdaptiveGraphLayout,
   extractSeqRefs,
@@ -406,5 +407,45 @@ describe("swarmTabs.logic", () => {
 
     const scratchPopulated = makeSnap({ scratchDir: "/tmp/swarm/scratch/alpha" });
     expect(areSwarmMembersEqualForCard(a.members[1]!, scratchPopulated.members[1]!)).toBe(false);
+
+    const quotaFailed = makeSnap({
+      lastFailureClass: "usage_limit",
+      lastFailureResetAt: "2026-12-06T00:00:00Z",
+    });
+    expect(areSwarmMembersEqualForCard(a.members[1]!, quotaFailed.members[1]!)).toBe(false);
+
+    const unmergedUpdated = makeSnap({ worktreeUnmergedCommits: 3, worktreeDirty: true });
+    expect(areSwarmMembersEqualForCard(a.members[1]!, unmergedUpdated.members[1]!)).toBe(false);
+  });
+
+  it("parses [quota] signals and suggests @member, @all, @#channel, and #seq completions", () => {
+    expect(
+      parsePostSignal(
+        post(5, { text: "@coordinator [quota] worker hit usage limit", mentions: ["coordinator"] }),
+      ),
+    ).toEqual({
+      tag: "quota",
+      body: "worker hit usage limit",
+    });
+
+    const members = [
+      member("coordinator"),
+      member("api", { state: "working" }),
+      member("retired", { state: "killed" }),
+    ];
+    const channels = ["main", "backend"];
+    const posts = [post(12, { from: "api", text: "finished endpoint" })];
+
+    const atMatch = composerAutocompleteSuggestions("ping @a", 7, members, channels, posts);
+    expect(atMatch?.start).toBe(5);
+    expect(atMatch?.items.map((item) => item.label)).toEqual([
+      "@coordinator",
+      "@api",
+      "@all",
+      "@#backend",
+    ]);
+
+    const seqMatch = composerAutocompleteSuggestions("see #1", 6, members, channels, posts);
+    expect(seqMatch?.items[0]?.label).toBe("#12");
   });
 });

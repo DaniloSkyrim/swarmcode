@@ -1,3 +1,4 @@
+import { mergeDeltaSwarmSnapshot } from "@t3tools/client-runtime/state/agy-swarm";
 import type { AgySwarmMember, AgySwarmPost, AgySwarmSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -19,6 +20,7 @@ import {
   layoutGraph,
   memberBee,
   memberBriefPreview,
+  memberCacheHitPercent,
   memberContextPercent,
   memberCue,
   memberSnippet,
@@ -567,5 +569,17 @@ describe("swarm board logic", () => {
     expect(areSwarmMetricsEqual(baseMetrics, { ...baseMetrics, outputTokens: 201 })).toBe(false);
     expect(areSwarmMetricsEqual(undefined, undefined)).toBe(true);
     expect(areSwarmMetricsEqual(baseMetrics, undefined)).toBe(false);
+    expect(memberCacheHitPercent(baseMetrics)).toBe(40);
+    expect(memberCacheHitPercent({ ...baseMetrics, cachedInputTokens: 0 })).toBeNull();
+    expect(isDirtyWorktreeKillError("wt-worker's branch has 2 unmerged commit(s) ahead")).toBe(
+      true,
+    );
+
+    // Delta WS hydration preserves prior posts when `postsOmitted: true` at the same head.
+    const fullSnap = snapshot(workers, posts);
+    const deltaSnap = { ...fullSnap, posts: [], postsOmitted: true } as AgySwarmSnapshot;
+    const hydrated = mergeDeltaSwarmSnapshot(fullSnap, deltaSnap);
+    expect(hydrated?.posts).toHaveLength(2);
+    expect(hydrated?.postsOmitted).toBeUndefined();
   });
 });

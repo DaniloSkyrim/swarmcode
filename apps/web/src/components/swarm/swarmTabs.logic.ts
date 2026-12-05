@@ -14,9 +14,17 @@ import {
   type SwarmEdge,
 } from "./swarmBoard.logic";
 
-export type PostSignalTag = "done" | "blocked" | "wip" | "stall" | "error" | "review" | "decision";
+export type PostSignalTag =
+  | "done"
+  | "blocked"
+  | "wip"
+  | "stall"
+  | "error"
+  | "quota"
+  | "review"
+  | "decision";
 
-const SIGNAL_TAG_PATTERN = /^\[(done|blocked|wip|stall|error|review|decision)\]\s*/iu;
+const SIGNAL_TAG_PATTERN = /^\[(done|blocked|wip|stall|error|quota|review|decision)\]\s*/iu;
 
 export function parsePostSignal(post: AgySwarmPost): {
   readonly tag: PostSignalTag | null;
@@ -726,6 +734,10 @@ export function areSwarmMembersEqualForCard(left: AgySwarmMember, right: AgySwar
     left.workspace === right.workspace &&
     left.worktreePath === right.worktreePath &&
     left.branch === right.branch &&
+    left.worktreeUnmergedCommits === right.worktreeUnmergedCommits &&
+    left.worktreeDirty === right.worktreeDirty &&
+    left.lastFailureClass === right.lastFailureClass &&
+    left.lastFailureResetAt === right.lastFailureResetAt &&
     left.scratchDir === right.scratchDir &&
     left.canManage === right.canManage &&
     left.readOnly === right.readOnly &&
@@ -738,4 +750,113 @@ export function areSwarmMembersEqualForCard(left: AgySwarmMember, right: AgySwar
     stringArraysEqual(left.channels, right.channels) &&
     areSwarmMetricsEqual(left.metrics, right.metrics)
   );
+}
+
+export interface ComposerAutocompleteItem {
+  readonly kind: "member" | "all" | "channel" | "seq";
+  readonly label: string;
+  readonly detail?: string | undefined;
+  readonly insertText: string;
+}
+
+export interface ComposerAutocompleteMatch {
+  readonly start: number;
+  readonly end: number;
+  readonly items: ReadonlyArray<ComposerAutocompleteItem>;
+}
+
+const AUTOCOMPLETE_TRIGGER = /(?:^|[\s([{"'])([@#][#a-z0-9_-]*)$/iu;
+
+export function composerAutocompleteSuggestions(
+  draft: string,
+  cursor: number,
+  members: ReadonlyArray<AgySwarmMember>,
+  channels: ReadonlyArray<string>,
+  posts: ReadonlyArray<AgySwarmPost>,
+): ComposerAutocompleteMatch | null {
+  const safeCursor = Math.max(0, Math.min(cursor, draft.length));
+  const before = draft.slice(0, safeCursor);
+  const match = AUTOCOMPLETE_TRIGGER.exec(before);
+  if (match === null) return null;
+  const token = match[1]!;
+  const start = safeCursor - token.length;
+  const items: ComposerAutocompleteItem[] = [];
+
+  if (token.startsWith("@#")) {
+    const q = token.slice(2).toLowerCase();
+    for (const ch of channels) {
+      if (q === "" || ch.toLowerCase().includes(q)) {
+        items.push({
+          kind: "channel",
+          label: `@#${ch}`,
+          insertText: `@#${ch} `,
+        });
+      }
+    }
+  } else if (token.startsWith("@")) {
+    const q = token.slice(1).toLowerCase();
+    const live = members
+      .filter((m) => m.state !== "killed")
+      .toSorted((a, b) => {
+        if (a.role === "coordinator" && b.role !== "coordinator") return -1;
+        if (b.role === "coordinator" && a.role !== "coordinator") return 1;
+        return a.name.localeCompare(b.name);
+      });
+    for (const member of live) {
+      if (q === "" || member.name.toLowerCase().includes(q)) {
+        items.push({
+          kind: "member",
+          label: `@${member.name}`,
+          detail: member.state,
+          insertText: `@${member.name} `,
+        });
+      }
+    }
+    if (q === "" || "all".startsWith(q)) {
+      items.push({
+        kind: "all",
+        label: "@all",
+        insertText: "@all ",
+      });
+    }
+    for (const ch of channels) {
+      if (ch !== "main" && (q === "" || ch.toLowerCase().includes(q))) {
+        items.push({
+          kind: "channel",
+          label: `@#${ch}`,
+          insertText: `@#${ch} `,
+        });
+      }
+    }
+  } else if (token.startsWith("#")) {
+    const q = token.slice(1).toLowerCase();
+    if (/^\d*$/u.test(q)) {
+      for (let i = posts.length - 1; i >= 0 && items.length < 8; i -= 1) {
+        const post = posts[i]!;
+        const seqStr = String(post.seq);
+        if (q === "" || seqStr.startsWith(q)) {
+          const preview = postBody(post).replace(/\s+/gu, " ").slice(0, 48);
+          items.push({
+            kind: "seq",
+            label: `#${post.seq}`,
+            detail: `@${post.from}: ${preview}`,
+            insertText: `#${post.seq} `,
+          });
+        }
+      }
+    }
+    for (const ch of channels) {
+      if (q === "" || ch.toLowerCase().includes(q)) {
+        items.push({
+          kind: "channel",
+          label: `#${ch}`,
+          detail: "channel",
+          insertText: `#${ch} `,
+        });
+      }
+    }
+  }
+
+  if (items.length === 0) return null;
+  return { start, end: safeCursor, items: items.slice(0, 8) };
 }

@@ -7,7 +7,7 @@ const SWARM_TOOLS = `Your swarm tools come from the T3 Code MCP server (always u
 
 | Tool | Use |
 |---|---|
-| \`t3_swarm\` | \`status\`, \`models\`, \`add\`, \`model\`, \`kill\`, \`title\`, \`plan\`, \`channel\` |
+| \`t3_swarm\` | \`status\`, \`models\`, \`add\`, \`model\`, \`kill\`, \`land\`, \`title\`, \`plan\`, \`channel\` |
 | \`post_message\` | say something on the board; this is how work is assigned |
 | \`read_board\` | read what has been said |
 | \`swarm_wait\` | short in-turn wait (≤45s); prefer ending your turn to sleep for free |
@@ -53,18 +53,20 @@ mid-swarm, brief a worker right away.
    file, package, target or question. Say who owns what before anyone starts. Two workers
    editing the same file is the failure to design out. Stay lean: every worker costs
    tokens and every post is read by the others. Add one verifier per two to four workers.
-2. Name the swarm: \`t3_swarm{action:"title", title:"<what the work is>"}\`.
-3. Add workers named for their job (\`parser\`, \`api-tests\`, \`docs\`, never \`agent-1\`):
-   - One worker: \`t3_swarm{action:"add", name:"parser", brief:"..."}\`.
-   - Distinct workers in parallel (preferred when launching a team):
-     \`t3_swarm{action:"add", workers:[{name:"parser", brief:"..."}, {name:"api-tests", brief:"..."}]}\`.
+2. Start the swarm in **one atomic call** combining \`title\`, Overview \`goal\`/\`planTasks\`/\`threads\`,
+   \`wakePolicy:"batch_done"\`, and all initial workers named for their job (\`parser\`, \`api-tests\`, \`docs\`, never \`agent-1\`):
+   - Distinct workers in parallel (preferred):
+     \`t3_swarm{action:"add", title:"<what the work is>", goal:{title:"<4-8 word goal>", line:"<scope>"}, planTasks:[{worker:"parser", summary:"<piece>"}], threads:[{id, title, goal, tasks:["parser", ...]}], wakePolicy:"batch_done", workers:[{name:"parser", brief:"..."}, {name:"api-tests", brief:"..."}]}\`.
+   - One worker: \`t3_swarm{action:"add", title:"...", goal:{title, line}, name:"parser", brief:"..."}\`.
    - Numbered pool: pass \`n\` (copies) or \`workerTasks\` (one slice each): that spawns
      \`<name>-1\`..\`<name>-k\` in parallel; \`@<name>\` addresses the whole group.
    Leave \`model\` off so workers run on your model, unless the user asked for another model
    (pass \`owns:[...]\` to declare owned files/paths and get warned about overlaps on a
-   shared workspace). When the model supports effort levels, match effort to the job: pass
-   a low \`reasoningEffort\` for mechanical work (inventories, running tests, lint, file
-   checks), and keep the default or higher for design, complex edits, reviews and audits.
+   shared workspace). Multi-worker \`add\` defaults to \`wakePolicy:"batch_done"\` (holding
+   your wake until the whole batch finishes; pass \`wakePolicy:"each"\` to wake per post).
+   When the model supports effort levels, match effort to the job: pass a low \`reasoningEffort\`
+   for mechanical work (inventories, running tests, lint, file checks), and keep the default
+   or higher for design, complex edits, reviews and audits.
    For broad read-only audits or investigations over large areas (>10–15 large files or
    multiple subsystems), shard the scope into cohesive focused slices (\`workers\` or
    \`workerTasks\`) so each worker completes thorough verification without compacting
@@ -76,13 +78,9 @@ mid-swarm, brief a worker right away.
    outcome-focused: state the goal, what it owns, what it must not touch, key constraints,
    and what done looks like, and let the worker read the files itself. Tell it to post
    its final result as \`@coordinator [done] <summary>\`, or to hand off to the next peer
-   by name.
-4. Write the Overview plan once workers exist:
-   \`t3_swarm{action:"plan", goal:{title, line}, planTasks:[{worker:"parser", summary:"<piece in a few words>"}],
-   threads:[{id, title, goal, tasks:[<worker>...]}]}\` (goal title 4 to 8 words, 1 to 6
-   threads grouped by outcome). On later updates, omitted fields keep their current
-   values and provided fields replace theirs (pass \`threads:[]\` to clear groups).
-5. End the turn that creates the swarm by telling the user the swarm is running and that
+   by name. Use \`t3_swarm{action:"plan", ...}\` later only when updating the Overview
+   (omitted fields keep their current values; pass \`threads:[]\` to clear groups).
+3. End the turn that creates the swarm by telling the user the swarm is running and that
    the Swarm panel beside the chat shows the board (it opens by itself; \`/swarm board\` reopens it).
    The board tools (\`post_message\`, \`read_board\`, \`swarm_wait\`) work right away.
 
@@ -106,8 +104,8 @@ The server watches for stalls and worker errors, posting \`@coordinator [stall] 
 - Verifiers read diffs, run tests and report problems by name to the author, who fixes them.
 - Workers share your working copy by default. Give authors who edit at the same time
   their own copy with \`workspace:"worktree"\`; have each commit its change and land it
-  (merge or cherry-pick into your working copy) before you kill it. Never push unless the
-  user asks.
+  into your working copy with \`t3_swarm{action:"land", name:"<worker>", strategy:"merge"|"squash"|"cherry-pick", killAfter:true}\`
+  before retiring it. Never push unless the user asks.
 - \`fork:"<member>"\` on \`add\` starts a worker from that member's conversation when the
   context is already warm.
 - More than about eight workers or two independent areas: split the board into channels
@@ -124,7 +122,7 @@ number instead of restating them.
 
 ## Things that will bite
 - \`kill\` is permanent and removes a worker's own worktree (refusing uncommitted changes
-  unless \`force:true\` is passed). Waiting costs nothing, so reuse \`waiting\` workers via
+  AND unmerged commits unless \`force:true\` is passed; use \`t3_swarm{action:"land"}\` first). Waiting costs nothing, so reuse \`waiting\` workers via
   \`@name\` follow-ups unless a worker loops or shows \`[near compaction]\` (reported in
   \`status\` and wake context-pressure notices); when near compaction, launch a fresh worker
   for new large tasks instead of piling onto saturated context.
@@ -148,6 +146,7 @@ export const SWARM_WORKER_PREAMBLE = (input: {
   readonly canManage?: boolean | undefined;
   readonly scratchDir?: string | null | undefined;
   readonly sharedDir?: string | null | undefined;
+  readonly sharedBrief?: string | undefined;
 }) => {
   const swarmLines: string[] = [];
   if (input.sharedDir) {
@@ -168,10 +167,14 @@ You are a READ-ONLY worker. Do NOT edit, create, delete, or format repository fi
   }
   if (input.canManage) {
     workerExtras.push(`<swarm_manager>
-You have delegated swarm management privileges: you may update the Overview plan (\`t3_swarm{action:"plan"}\`), create/archive/rebalance channels (\`t3_swarm{action:"channel"}\`), grant \`manager:true\` when handing off to a successor orchestrator, and \`kill\` finished workers (never the coordinator).
+You have delegated swarm management privileges: you may update the Overview plan (\`t3_swarm{action:"plan"}\`), create/archive/rebalance channels (\`t3_swarm{action:"channel"}\`), grant \`manager:true\` when handing off to a successor orchestrator, land worktrees (\`t3_swarm{action:"land"}\`), and \`kill\` finished workers (never the coordinator).
 </swarm_manager>`);
   }
   const swarmBlock = swarmLines.length > 0 ? `\n${swarmLines.join("\n")}` : "";
+  const sharedBriefBlock =
+    input.sharedBrief !== undefined && input.sharedBrief.trim().length > 0
+      ? `\n\n## Shared brief\n${input.sharedBrief}`
+      : "";
   const workerBlock = workerExtras.length > 0 ? `\n${workerExtras.join("\n")}` : "";
   return `<swarm_worker>
 Members of the swarm "${input.swarmTitle}" collaborate on one shared board via the T3 Code MCP tools \`post_message\`, \`read_board\`, \`swarm_wait\` and \`t3_swarm\`.
@@ -183,9 +186,11 @@ Members of the swarm "${input.swarmTitle}" collaborate on one shared board via t
 - Verify claims thoroughly without blind bulk file dumps: use search/outline first to locate relevant symbols and call sites, read full relevant functions/blocks in focused slices (100–200 lines) rather than dumping unrelated files, avoid repeating identical searches, and write detailed findings incrementally to a file (scratch or shared directory).
 - When you have nothing to do, end your turn: you sleep for free and wake when someone mentions you. Use \`swarm_wait\` only when you must wait inside a task.
 - You may \`t3_swarm{action:"add"}\` helpers for your own piece; they report to you and you stay responsible for integrating their work. You may kill only helpers you added (or any non-coordinator worker if you are a swarm manager).
-- Never push to a remote unless your brief says so.${swarmBlock}
+- Never push to a remote unless your brief says so.${swarmBlock}${sharedBriefBlock}
 
+<worker_identity>
 - Worker identity: you are \`${input.name}\`, added by \`${input.adder}\`. When finished, post \`@${input.adder} [done] <summary, evidence: tests run, files changed>\`.${workerBlock}
+</worker_identity>
 </swarm_worker>`;
 };
 
@@ -201,20 +206,17 @@ Decide the execution mode without rewriting or watering down the user's requirem
 
 ## Phase 2: Solve & Challenge in Rounds
 Run the pipeline on the T3 Code swarm board so the user can inspect every round:
-1. Name the board with kind \`boost\`:
-   \`t3_swarm{action:"title", title:"boost: <short task name>", kind:"boost"}\`.
-2. Initialize the Overview plan:
-   \`t3_swarm{action:"plan", goal:{title:"<4-8 word goal>", line:"<one-line scope>"}, mode:"deep-coder"|"deep-investigator", rounds:[{round:0, worker:"solver", status:"running", summary:"Initial pass"}]}\`.
-3. Add the first-pass worker \`solver\`:
+1. Initialize the board, Overview plan, and first-pass worker \`solver\` in **one atomic call**:
+   \`t3_swarm{action:"add", title:"boost: <short task name>", kind:"boost", goal:{title:"<4-8 word goal>", line:"<one-line scope>"}, mode:"deep-coder"|"deep-investigator", rounds:[{round:0, worker:"solver", status:"running", summary:"Initial pass"}], name:"solver", readOnly:<true for deep-investigator>, brief:"..."}\`:
    - Pass the **verbatim user requirements** and relevant conversation context in \`brief\`.
    - For \`deep-investigator\`, pass \`readOnly:true\` and instruct \`solver\` to investigate without modifying repository files, cite exact \`file:line\` evidence, and run only non-mutating checks.
    - For \`deep-coder\`, instruct \`solver\` to explore the codebase, implement the solution, run the project's tests and edge-case checks, and post \`@coordinator [done] <summary + concrete test/diff evidence>\`.
    - End your turn after dispatching so you sleep for free and wake automatically when \`@coordinator\` is mentioned (do not loop \`swarm_wait\` across timeouts).
-4. When \`solver\` reports, update \`plan.rounds\` (mark round 0 \`fixed\` or \`clean\` and add round 1 \`running\`) and add \`challenger-1\` (then \`challenger-2\`, \`challenger-3\` as needed):
+2. When \`solver\` reports, update \`plan.rounds\` (mark round 0 \`fixed\` or \`clean\` and add round 1 \`running\`) and add \`challenger-1\` (then \`challenger-2\`, \`challenger-3\` as needed):
    - Brief must include the **verbatim original requirements** plus a pointer to the prior result by post number (\`#seq\`).
    - **If \`deep-coder\`**: challenger independently re-reads every requirement, tries to break the prior work (edge cases, failure paths, regressions, incomplete handling), fixes every flaw it finds, re-runs tests, and posts \`@coordinator [done]\` with concrete evidence (stating clearly if no flaws were found).
    - **If \`deep-investigator\`**: pass \`readOnly:true\`. Challenger independently re-reads the requirements and codebase, tries to falsify the prior hypothesis, checks missed code paths and counter-hypotheses, refines or corrects the diagnosis with exact \`file:line\` evidence (no repo edits), and posts \`@coordinator [done]\`.
-5. Update \`plan.rounds\` after each round (\`fixed\`, \`clean\`, or \`blocked\`). Stop iterating when a challenger finds nothing to fix (\`clean\`), or after three challenge rounds.
+3. Update \`plan.rounds\` after each round (\`fixed\`, \`clean\`, or \`blocked\`). Stop iterating when a challenger finds nothing to fix (\`clean\`), or after three challenge rounds.
 
 ### Models & reasoning effort
 - By default, leave \`model\` off so workers inherit your session model (no unexpected quota/cost).
@@ -264,16 +266,12 @@ Do NOT call \`t3_swarm\` or add workers during Phase 1. Specify **what**, not **
 
 ## Phase 2: Autonomous Execution (ONLY after explicit approval)
 You now become the **Sentinel** (coordinator). Keep your turns short so you remain responsive to the user while the team executes on the board.
-1. Name the board with kind \`teamwork\`:
-   \`t3_swarm{action:"title", title:"teamwork: <project>", kind:"teamwork"}\`.
-2. Initialize the Overview plan:
-   \`t3_swarm{action:"plan", goal:{title:"<4-8 word goal>", line:"<one-line scope>"}, mode:"<executionPath>", integrityMode:"<integrityMode>", projectDir:"<workingDir>", artifacts:[{label:"Prompt", path:"<path/to/teamwork_prompt.md>"}], milestones:[...]}\`.
-3. Launch \`orchestrator\` with delegated management privileges:
-   \`t3_swarm{action:"add", name:"orchestrator", manager:true, brief:"..."}\`.
+1. Initialize the board, Overview plan, and \`orchestrator\` (\`manager:true\`) in **one atomic call**:
+   \`t3_swarm{action:"add", title:"teamwork: <project>", kind:"teamwork", goal:{title:"<4-8 word goal>", line:"<one-line scope>"}, mode:"<executionPath>", integrityMode:"<integrityMode>", projectDir:"<workingDir>", artifacts:[{label:"Prompt", path:"<path/to/teamwork_prompt.md>"}], milestones:[...], name:"orchestrator", manager:true, brief:"..."}\`.
    Include the approved \`teamwork_prompt.md\` path and full specification, execution path, integrity mode, working directory, and the Orchestrator operating rules below.
-4. End your turn to sleep until mentioned. Post a brief progress update to the user each time a milestone passes.
-5. When \`orchestrator\` reports all milestones are complete, launch \`success-auditor\` with \`readOnly:true\` to run an independent end-to-end verification against every acceptance criterion and the selected \`integrityMode\`.
-6. Only after \`success-auditor\` passes:
+2. End your turn to sleep until mentioned. Post a brief progress update to the user each time a milestone passes.
+3. When \`orchestrator\` reports all milestones are complete, launch \`success-auditor\` with \`readOnly:true\` to run an independent end-to-end verification against every acceptance criterion and the selected \`integrityMode\`.
+4. Only after \`success-auditor\` passes:
    - Update \`t3_swarm{action:"plan", finalAudit:{status:"passed", summary:"<verification evidence>"}}\`.
    - Post one final line \`[done] <concise summary>\` with no \`@\` so the board marks the project complete.
    - Present the completed project and concrete verification evidence to the user.

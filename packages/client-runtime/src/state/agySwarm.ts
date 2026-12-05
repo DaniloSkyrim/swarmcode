@@ -3,10 +3,12 @@
 import {
   AGY_WS_METHODS,
   type AgyActiveSwarmsSnapshot,
+  type AgySwarmSnapshot,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -56,6 +58,38 @@ function mapsEqual(left: ReadonlyMap<string, string>, right: ReadonlyMap<string,
   return true;
 }
 
+/** Rehydrates unchanged-head delta snapshots whose `posts` array was omitted on the wire. */
+export function mergeDeltaSwarmSnapshot(
+  previous: AgySwarmSnapshot | null,
+  next: AgySwarmSnapshot | null,
+): AgySwarmSnapshot | null {
+  if (next === null) return null;
+  if (
+    next.postsOmitted === true &&
+    previous !== null &&
+    previous.id === next.id &&
+    previous.head === next.head
+  ) {
+    const { postsOmitted: _omitted, ...rest } = next;
+    return { ...rest, posts: previous.posts };
+  }
+  return next;
+}
+
+function hydrateSwarmSnapshotStream<E, R>(
+  stream: Stream.Stream<AgySwarmSnapshot | null, E, R>,
+): Stream.Stream<AgySwarmSnapshot | null, E, R> {
+  return stream.pipe(
+    Stream.mapAccum(
+      () => null as AgySwarmSnapshot | null,
+      (previous, next) => {
+        const merged = mergeDeltaSwarmSnapshot(previous, next);
+        return [merged, [merged]] as const;
+      },
+    ),
+  );
+}
+
 export function createAgySwarmEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -102,6 +136,7 @@ export function createAgySwarmEnvironmentAtoms<R, E>(
       label: "environment-data:agy:swarm",
       tag: AGY_WS_METHODS.swarmSubscribe,
       idleTtlMs: 30_000,
+      transform: hydrateSwarmSnapshotStream,
     }),
     // Emits active coordinator threads across one environment on state transitions.
     activeSwarms,

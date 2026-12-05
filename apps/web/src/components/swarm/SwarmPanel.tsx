@@ -1,15 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  AgySwarmKind,
-  AgySwarmMember,
-  AgySwarmMetrics,
-  EnvironmentId,
-  ScopedThreadRef,
+import {
+  type AgySwarmKind,
+  type AgySwarmMember,
+  type AgySwarmMetrics,
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
-import { CheckIcon, UserPlusIcon } from "lucide-react";
+import { CheckIcon, OctagonXIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type KeyboardEvent, memo, useId, useState } from "react";
 
@@ -20,11 +21,15 @@ import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { agySwarmEnvironment, useAgySwarm } from "~/state/agySwarm";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatShortTimestamp } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SwarmAddWorkerDialog } from "./SwarmAddWorkerDialog";
 import { SwarmStateDot } from "./SwarmAvatar";
@@ -40,6 +45,7 @@ import {
   formatElapsedShort,
   formatTokenCount,
   latestSwarmTimestamp,
+  memberCacheHitPercent,
   milestoneProgress,
   nextNeedsInputMember,
   NO_POST_FILTER,
@@ -135,11 +141,12 @@ const SwarmMetricsSummary = memo(
     const hasMetrics = metrics !== undefined && (metrics.turns > 0 || metrics.totalTokens > 0);
     if (!hasMetrics && !elapsed) return null;
     const tokensText = metrics ? formatTokenCount(metrics.totalTokens) : "";
+    const cachePercent = memberCacheHitPercent(metrics);
     return (
       <Tooltip>
         <TooltipTrigger
           render={
-            <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/85" />
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums text-muted-foreground/85" />
           }
         >
           {hasMetrics ? (
@@ -155,6 +162,11 @@ const SwarmMetricsSummary = memo(
           ) : (
             elapsed
           )}
+          {cachePercent !== null ? (
+            <span className="rounded-sm bg-muted/80 px-1 py-0.5 text-foreground/80">
+              {gt`${{ percent: cachePercent }}% cache`}
+            </span>
+          ) : null}
         </TooltipTrigger>
         <TooltipPopup>
           <div className="flex flex-col gap-0.5 text-xs tabular-nums">
@@ -222,8 +234,13 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
   const [addWorkerOpen, setAddWorkerOpen] = useState(false);
   const [boardSeenState, setBoardSeenState] = useState<{ key: string; head: number } | null>(null);
   const [focusState, setFocusState] = useState<PanelFocusState | null>(null);
+  const [stoppingAll, setStoppingAll] = useState(false);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const canAddWorker = useAtomValue(agySwarmEnvironment.add.permissionAtom(props.environmentId));
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    label: "stop active swarm turns",
+  });
   const { swarm, loaded, error } = useAgySwarm(props.environmentId, props.threadRef.threadId);
 
   const setView = (next: SwarmView) => {
@@ -351,13 +368,18 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
         ? String(rounds.total)
         : null;
   const waitingInput: AgySwarmMember[] = [];
-  let workingCount = 0;
+  const workingMembers: AgySwarmMember[] = [];
+  const quotaMembers: AgySwarmMember[] = [];
   let liveCount = 0;
   for (const member of swarm.members) {
     if (member.state !== "killed") liveCount += 1;
-    if (member.state === "working") workingCount += 1;
+    if (member.state === "working") workingMembers.push(member);
     else if (member.state === "needs-input") waitingInput.push(member);
+    if (member.state !== "killed" && member.lastFailureClass === "usage_limit") {
+      quotaMembers.push(member);
+    }
   }
+  const workingCount = workingMembers.length;
   const elapsed = formatElapsedShort(swarm.createdAt, latestSwarmTimestamp(swarm));
   const jumpShortcut = shortcutLabelForCommand(keybindings, "swarm.jumpNeedsInput");
   const kindLabel = KIND_LABELS[swarm.kind];
@@ -366,6 +388,24 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
       nextNeedsInputMember(swarm.members, props.threadRef.threadId) ?? waitingInput[0] ?? null;
     if (target === null) return;
     openMember(target, "primary");
+  };
+  const handleStopAll = async () => {
+    if (!canOperate || stoppingAll || workingMembers.length === 0) return;
+    setStoppingAll(true);
+    await Promise.all(
+      workingMembers.map((member) =>
+        interruptTurn({
+          environmentId: props.environmentId,
+          input: { threadId: member.threadId },
+        }),
+      ),
+    );
+    setStoppingAll(false);
+    toastManager.add({
+      type: "info",
+      title: gt`Stopped active turns`,
+      description: gt`Workers remain alive and ready to resume.`,
+    });
   };
 
   const views: ReadonlyArray<{ key: SwarmView; count: string | number | null }> = [
@@ -437,6 +477,24 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
               workingCount={workingCount}
               timestampFormat={timestampFormat}
             />
+            {canOperate && workingCount > 0 ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={gt`Stop active turns`}
+                      disabled={stoppingAll}
+                      onClick={() => void handleStopAll()}
+                    />
+                  }
+                >
+                  <OctagonXIcon />
+                </TooltipTrigger>
+                <TooltipPopup>{gt`Stop active turns (keep workers alive)`}</TooltipPopup>
+              </Tooltip>
+            ) : null}
             {canAddWorker ? (
               <Tooltip>
                 <TooltipTrigger
@@ -507,6 +565,30 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
           </div>
         </div>
       </header>
+
+      {quotaMembers.length > 0 ? (
+        <div
+          role="status"
+          data-testid="swarm-quota-banner"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/35 bg-warning/10 px-4 py-2 text-xs text-warning-foreground"
+        >
+          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">
+            {gt`Quota limit reached on ${{ members: quotaMembers.map((m) => `@${m.name}`).join(", ") }}`}
+            {quotaMembers[0]?.lastFailureResetAt
+              ? ` (${gt`resets ${{ reset: quotaMembers[0].lastFailureResetAt }}`})`
+              : ""}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="micro"
+            onClick={() => navigateToMember(quotaMembers[0]!.name)}
+          >
+            <T>Switch & resume</T>
+          </Button>
+        </div>
+      ) : null}
 
       <div
         id={`${idBase}-view`}

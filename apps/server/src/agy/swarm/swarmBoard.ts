@@ -1,6 +1,12 @@
 // Pure swarm board model: membership, posts, mentions, who wakes, and stall detection.
 // Persistence, threads and wakes live in AgySwarm.ts.
-import type { AgySwarmKind, AgySwarmPlan, AgySwarmPostKind } from "@t3tools/contracts";
+import type {
+  AgySwarmKind,
+  AgySwarmMemberFailureClass,
+  AgySwarmPlan,
+  AgySwarmPostKind,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 export const COORDINATOR = "coordinator";
 export const MAIN_CHANNEL = "main";
@@ -42,6 +48,20 @@ export function sumMetrics(
   return total;
 }
 
+export interface StoredWakeRollback {
+  readonly lastReadSeq: number;
+  readonly lastDeliveredWakeSeq?: number | undefined;
+  readonly lastReadSeqByChannel?: Record<string, number> | undefined;
+  readonly wakeSeqs: number[];
+}
+
+export interface StoredWakeBatch {
+  readonly members: string[];
+  readonly doneMembers: string[];
+  readonly createdAt: string;
+  readonly timeoutMs?: number | undefined;
+}
+
 export interface StoredMember {
   readonly name: string;
   readonly threadId: string;
@@ -61,10 +81,18 @@ export interface StoredMember {
   readonly createdAt: string;
   killedAt: string | null;
   lastReadSeq: number;
+  /** Per-channel read cursor so private-channel members advance without skipping `#main`. */
+  lastReadSeqByChannel?: Record<string, number>;
   /** Highest seq already handed to the member's thread as a wake message. */
   lastWakeSeq: number;
   /** Highest seq already delivered to the member in a wake message (persisted across restarts). */
   lastDeliveredWakeSeq?: number;
+  /** Saved read cursors for the most recent queued wake, restored if that turn fails/interrupts. */
+  pendingWakeRollback?: StoredWakeRollback | null;
+  /** Last structured terminal failure class for this member (cleared on next completed turn). */
+  lastFailureClass?: AgySwarmMemberFailureClass | null;
+  /** Provider reset timestamp when `lastFailureClass === "usage_limit"`. */
+  lastFailureResetAt?: string | null;
   /** `swarm_wait{mentions_only:false}` parks the member on any post in its channels. */
   wakeOnAny: boolean;
   metrics?: StoredMemberMetrics;
@@ -109,6 +137,8 @@ export interface StoredSwarm {
   members: StoredMember[];
   posts: StoredPost[];
   stall: StallAlert | null;
+  /** Active `batch_done` wake barriers persisted across server restarts. */
+  activeWakeBatches?: StoredWakeBatch[];
 }
 
 export function newSwarm(input: {
@@ -435,11 +465,16 @@ export function isReadableByDefault(reader: StoredMember, post: StoredPost): boo
   return true;
 }
 
-/** All visible posts after `member.lastReadSeq` written by others (excluding default noise), in board order. */
+/** Effective read cursor for a member in a specific channel. */
+export function effectiveReadSeqForChannel(member: StoredMember, channel: string): number {
+  return Math.max(member.lastReadSeq, member.lastReadSeqByChannel?.[channel] ?? 0);
+}
+
+/** All visible posts after `member`'s read cursor written by others (excluding default noise), in board order. */
 export function unreadVisiblePosts(swarm: StoredSwarm, member: StoredMember): StoredPost[] {
   return swarm.posts.filter(
     (post) =>
-      post.seq > member.lastReadSeq &&
+      post.seq > effectiveReadSeqForChannel(member, post.channel) &&
       post.from !== member.name &&
       visibleTo(member, post) &&
       isReadableByDefault(member, post),
@@ -588,6 +623,7 @@ export interface MemberLiveState {
   readonly name: string;
   readonly state: "working" | "waiting" | "needs-input" | "stopped" | "killed";
   readonly lastPostSeq: number | null;
+  readonly needsInputSinceMs?: number | null | undefined;
 }
 
 export function isStoredSwarm(value: unknown): value is StoredSwarm {
@@ -685,23 +721,45 @@ export function detectStall(
   if (swarm.doneAt !== null) return null;
   const live = states.filter((state) => state.state !== "killed");
   if (live.length <= 1) return null;
-  if (live.some((state) => state.state === "working" || state.state === "needs-input")) return null;
+  if (live.some((state) => state.state === "working")) return null;
   const last = swarm.posts.at(-1);
   if (last === undefined) return null;
-  if (input.nowMs - Date.parse(last.createdAt) < input.quietMs) return null;
+  const lastPostMs = Date.parse(last.createdAt);
+
+  const needsInputMembers = live.filter((state) => state.state === "needs-input");
+  let alert: { to: string; text: string; key: string } | null = null;
+  if (needsInputMembers.length > 0) {
+    const overdue = needsInputMembers.filter(
+      (state) => input.nowMs - (state.needsInputSinceMs ?? lastPostMs) >= input.quietMs,
+    );
+    if (overdue.length === 0) return null;
+    const earliestMs = Math.min(...overdue.map((state) => state.needsInputSinceMs ?? lastPostMs));
+    const since = DateTime.formatIso(DateTime.makeUnsafe(earliestMs)).slice(11, 16);
+    const names = overdue.map((state) => state.name).toSorted();
+    const joined = names.join(", ");
+    alert = {
+      to: COORDINATOR,
+      key: `needs-input:${names.join(",")}:${nonStallHead(swarm)}`,
+      text: `@coordinator [stall] ${joined} ${names.length === 1 ? "has" : "have"} been waiting for user input/approval since ${since} UTC while everyone else is idle. Resolve the pending prompt or switch approach.`,
+    };
+  } else {
+    if (input.nowMs - lastPostMs < input.quietMs) return null;
+  }
 
   const coordinator = memberByName(swarm, COORDINATOR);
   const lastNonStall = lastNonStallPost(swarm);
   const since = (lastNonStall ?? last).createdAt.slice(11, 16);
-  let alert: { to: string; text: string; key: string } | null = null;
 
-  const unaddressed = swarm.posts.filter(
-    (post) =>
-      post.kind === "post" &&
-      post.from !== COORDINATOR &&
-      post.mentions.length === 0 &&
-      post.seq > (coordinator?.lastReadSeq ?? 0),
-  );
+  const unaddressed =
+    alert !== null
+      ? []
+      : swarm.posts.filter(
+          (post) =>
+            post.kind === "post" &&
+            post.from !== COORDINATOR &&
+            post.mentions.length === 0 &&
+            post.seq > (coordinator?.lastReadSeq ?? 0),
+        );
   if (unaddressed.length > 0) {
     const refs = unaddressed.map((post) => `#${post.seq} (${post.from})`).join(", ");
     alert = {

@@ -137,9 +137,15 @@ const withSwarmHarness = <A, E>(
       readonly threadId: ThreadId;
       readonly text: string;
       readonly interactionMode?: string;
+      readonly runtimeMode?: string;
       readonly linkOrigin?: unknown;
     }>;
     readonly removedWorktrees: Array<string>;
+    readonly dispatched: Array<{
+      readonly type: string;
+      readonly commandId?: string;
+      readonly threadId?: ThreadId;
+    }>;
     readonly setStatus: (threadId: ThreadId, status: OrchestrationV2ThreadShell["status"]) => void;
     readonly setShellFields: (
       threadId: ThreadId,
@@ -150,6 +156,7 @@ const withSwarmHarness = <A, E>(
     readonly emitRunStatus: (
       threadId: ThreadId,
       status: OrchestrationV2RunStatus,
+      runId?: string,
     ) => Effect.Effect<void>;
     readonly emitTurnUsage: (
       threadId: ThreadId,
@@ -181,7 +188,10 @@ const withSwarmHarness = <A, E>(
     readonly nextWake: () => Effect.Effect<void>;
     readonly nextLaunch: () => Effect.Effect<void>;
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
-  options?: { readonly tuning?: AgySwarm.AgySwarmTuning },
+  options?: {
+    readonly tuning?: AgySwarm.AgySwarmTuning;
+    readonly providers?: ReadonlyArray<unknown>;
+  },
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -197,9 +207,15 @@ const withSwarmHarness = <A, E>(
         readonly threadId: ThreadId;
         readonly text: string;
         readonly interactionMode?: string;
+        readonly runtimeMode?: string;
         readonly linkOrigin?: unknown;
       }> = [];
       const removedWorktrees: Array<string> = [];
+      const dispatched: Array<{
+        readonly type: string;
+        readonly commandId?: string;
+        readonly threadId?: ThreadId;
+      }> = [];
       let wakeSignal = yield* Deferred.make<void>();
       let launchSignal = yield* Deferred.make<void>();
       const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
@@ -222,12 +238,37 @@ const withSwarmHarness = <A, E>(
             wakeSignal = yield* Deferred.make<void>();
             return {} as never;
           }),
-        dispatch: (command: { readonly threadId?: ThreadId }) =>
-          command.threadId !== undefined && deletedThreads.has(command.threadId)
-            ? Effect.fail(
-                new AgySwarm.AgySwarmError({ reason: `Thread ${command.threadId} not found` }),
-              )
-            : Effect.succeed({} as never),
+        dispatch: (command: {
+          readonly type?: string;
+          readonly commandId?: string;
+          readonly threadId?: ThreadId;
+          readonly modelSelection?: ModelSelection;
+        }) => {
+          if (command.threadId !== undefined && deletedThreads.has(command.threadId)) {
+            return Effect.fail(
+              new AgySwarm.AgySwarmError({ reason: `Thread ${command.threadId} not found` }),
+            );
+          }
+          dispatched.push({
+            type: command.type ?? "unknown",
+            ...(command.commandId !== undefined ? { commandId: command.commandId } : {}),
+            ...(command.threadId !== undefined ? { threadId: command.threadId } : {}),
+          });
+          if (
+            command.type === "thread.model-selection.set" &&
+            command.threadId !== undefined &&
+            command.modelSelection !== undefined
+          ) {
+            const current = shells.get(command.threadId);
+            if (current !== undefined) {
+              shells.set(command.threadId, {
+                ...current,
+                modelSelection: command.modelSelection,
+              });
+            }
+          }
+          return Effect.succeed({} as never);
+        },
         streamDomainEvents: Stream.unwrap(
           Effect.gen(function* () {
             const subscription = yield* PubSub.subscribe(events);
@@ -244,6 +285,7 @@ const withSwarmHarness = <A, E>(
         launch: (input: {
           readonly threadId: ThreadId;
           readonly interactionMode?: string;
+          readonly runtimeMode?: string;
           readonly linkOrigin?: unknown;
           readonly workspaceStrategy?:
             | { readonly type: "worktree" }
@@ -258,6 +300,7 @@ const withSwarmHarness = <A, E>(
               ...(input.interactionMode !== undefined
                 ? { interactionMode: input.interactionMode }
                 : {}),
+              ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
               ...(input.linkOrigin !== undefined ? { linkOrigin: input.linkOrigin } : {}),
             });
             const worktreePath =
@@ -278,7 +321,7 @@ const withSwarmHarness = <A, E>(
       } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
 
       const providers = {
-        getProviders: Effect.succeed([]),
+        getProviders: Effect.succeed(options?.providers ?? []),
       } as unknown as ProviderRegistry.ProviderRegistry["Service"];
 
       const gitWorkflow = {
@@ -342,6 +385,7 @@ const withSwarmHarness = <A, E>(
         sent,
         launchedPrompts,
         removedWorktrees,
+        dispatched,
         setStatus: (threadId, status) => {
           const current = shells.get(threadId) ?? makeShell(threadId, status);
           shells.set(threadId, {
@@ -367,8 +411,16 @@ const withSwarmHarness = <A, E>(
           deletedThreads.add(threadId);
           shells.delete(threadId);
         },
-        emitRunStatus: (threadId, status) =>
-          PubSub.publish(events, makeRunUpdatedEvent(threadId, status)).pipe(Effect.asVoid),
+        emitRunStatus: (threadId, status, runId) =>
+          PubSub.publish(
+            events,
+            runId === undefined
+              ? makeRunUpdatedEvent(threadId, status)
+              : ({
+                  ...makeRunUpdatedEvent(threadId, status),
+                  payload: { id: runId, status },
+                } as unknown as OrchestrationV2DomainEvent),
+          ).pipe(Effect.asVoid),
         emitTurnUsage: (threadId, turnId, usage) =>
           PubSub.publish(events, {
             id: EventId.make(`event:${threadId}:usage:${++nextEventSeq}`),
@@ -788,16 +840,26 @@ it.effect(
         const readAfterWake = yield* swarm.read(coordinatorId, {});
         assert.strictEqual(readAfterWake.posts, "(no new posts)");
 
-        // Huge unread payload exceeds WAKE_MAX_CHARS: wake truncates and tells coordinator to read_board.
+        // Huge unread payload exceeds WAKE_MAX_CHARS: wake packs oldest-first and advances cursor with zero overlap.
         setStatus(coordinatorId, "running");
         const huge = "x".repeat(4_000);
-        yield* swarm.post(workerId, { text: `part 1 ${huge}` });
+        const firstHuge = yield* swarm.post(workerId, { text: `part 1 ${huge}` });
         yield* swarm.post(workerId, { text: `@coordinator part 2 ${huge}` });
         setStatus(coordinatorId, "completed");
         yield* swarm.post(workerId, { text: "@coordinator ping" });
 
         assert.lengthOf(sent, 2);
-        assert.include(sent[1]!.text, "Catch up on earlier unread posts with read_board");
+        assert.include(sent[1]!.text, "part 1");
+        assert.include(
+          sent[1]!.text,
+          `More unread posts after #${firstHuge.seq}: read_board{since:${firstHuge.seq}}.`,
+        );
+
+        // Following read_board with no since resumes strictly after the already-delivered post (zero overlap).
+        const rest = yield* swarm.read(coordinatorId, {});
+        assert.notInclude(rest.posts, "part 1");
+        assert.include(rest.posts, "part 2");
+        assert.include(rest.posts, "ping");
       }),
     ),
 );
@@ -2123,20 +2185,28 @@ it.effect(
     ),
 );
 
-it.effect("workers inherit adder interactionMode and linkOrigin", () =>
-  withSwarmHarness(({ swarm, coordinatorId, launchedPrompts, setShellFields }) =>
-    Effect.gen(function* () {
-      const origin = { environmentId: "env:remote", threadId: "thread:remote" };
-      setShellFields(coordinatorId, {
-        interactionMode: "plan",
-        linkOrigin: origin as unknown as OrchestrationV2ThreadShell["linkOrigin"],
-      });
-      const before = launchedPrompts.length;
-      yield* swarm.add(coordinatorId, { name: "scoped", brief: "stay in bounds" });
-      assert.strictEqual(launchedPrompts[before]!.interactionMode, "plan");
-      assert.deepStrictEqual(launchedPrompts[before]!.linkOrigin, origin);
-    }),
-  ),
+it.effect(
+  "workers inherit linkOrigin while preventing plan-mode leakage and enforcing readOnly plan/approval",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, launchedPrompts, setShellFields }) =>
+      Effect.gen(function* () {
+        const origin = { environmentId: "env:remote", threadId: "thread:remote" };
+        setShellFields(coordinatorId, {
+          interactionMode: "plan",
+          runtimeMode: "full-access",
+          linkOrigin: origin as unknown as OrchestrationV2ThreadShell["linkOrigin"],
+        });
+        const before = launchedPrompts.length;
+        yield* swarm.add(coordinatorId, { name: "writer", brief: "edit files" });
+        yield* swarm.add(coordinatorId, { name: "auditor", brief: "read only", readOnly: true });
+        assert.strictEqual(launchedPrompts[before]!.interactionMode, "default");
+        assert.strictEqual(launchedPrompts[before]!.runtimeMode, "full-access");
+        assert.deepStrictEqual(launchedPrompts[before]!.linkOrigin, origin);
+        assert.strictEqual(launchedPrompts[before + 1]!.interactionMode, "plan");
+        assert.strictEqual(launchedPrompts[before + 1]!.runtimeMode, "approval-required");
+        assert.deepStrictEqual(launchedPrompts[before + 1]!.linkOrigin, origin);
+      }),
+    ),
 );
 
 it.effect("killing a worker preserves a worktree still shared by another live member", () =>
@@ -4067,4 +4137,358 @@ it.effect(
         assert.isFalse(AgySwarm.isActiveSwarmCoordinator(stateDir, coordinatorId));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "rolls back lastReadSeq on failed wakes, supports A->B->A setModel switches, and emits structured [quota] alerts",
+  () =>
+    withSwarmHarness(
+      ({
+        swarm,
+        coordinatorId,
+        workerId,
+        sent,
+        dispatched,
+        setStatus,
+        setShellFields,
+        emitRunStatus,
+      }) =>
+        Effect.gen(function* () {
+          // 1. Coordinator wakes worker -> lastReadSeq advances -> worker turn fails with usage_limit -> lastReadSeq rolls back.
+          setStatus(workerId, "completed");
+          const beforeSnap = yield* swarm.snapshot(coordinatorId);
+          const beforeReadSeq = beforeSnap!.members.find((m) => m.name === "worker")!.lastReadSeq;
+          yield* swarm.post(coordinatorId, { text: "@worker implement feature X" });
+          const afterWakeSnap = yield* swarm.snapshot(coordinatorId);
+          const afterWakeReadSeq = afterWakeSnap!.members.find(
+            (m) => m.name === "worker",
+          )!.lastReadSeq;
+          assert.isAbove(afterWakeReadSeq, beforeReadSeq);
+
+          setStatus(workerId, "failed");
+          setShellFields(workerId, {
+            lastError: "Quota exceeded for model",
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: "2026-12-06T00:00:00Z",
+          });
+          yield* emitRunStatus(workerId, "failed", "run:quota-1");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          const afterFailSnap = yield* swarm.snapshot(coordinatorId);
+          const failedWorker = afterFailSnap!.members.find((m) => m.name === "worker")!;
+          assert.strictEqual(failedWorker.lastReadSeq, beforeReadSeq);
+          assert.strictEqual(failedWorker.lastFailureClass, "usage_limit");
+          assert.strictEqual(failedWorker.lastFailureResetAt, "2026-12-06T00:00:00Z");
+
+          // Structured [quota] alert sent to coordinator with reset time and resume instructions.
+          const quotaPost = afterFailSnap!.posts.find((post) => post.text.includes("[quota]"));
+          assert.isDefined(quotaPost);
+          assert.include(quotaPost!.text, "resets 2026-12-06T00:00:00Z");
+          assert.include(quotaPost!.text, "resume:true");
+
+          // 2. setModel uses nonce commandId so switching A -> B -> A at the same board head succeeds and clears failure class.
+          setStatus(workerId, "completed");
+          yield* swarm.setModel(coordinatorId, { name: "worker", model: "gpt-5-mini" });
+          yield* swarm.setModel(coordinatorId, { name: "worker", model: "gpt-5" });
+          const modelCmdIds = dispatched
+            .filter((cmd) => cmd.type === "thread.model-selection.set" && cmd.threadId === workerId)
+            .map((cmd) => cmd.commandId);
+          assert.lengthOf(modelCmdIds, 2);
+          assert.notStrictEqual(modelCmdIds[0], modelCmdIds[1]);
+          const switchedSnap = yield* swarm.snapshot(coordinatorId);
+          const recoveredWorker = switchedSnap!.members.find((m) => m.name === "worker")!;
+          assert.isUndefined(recoveredWorker.lastFailureClass);
+          assert.strictEqual(recoveredWorker.model, "codex/gpt-5");
+
+          // 3. Coordinator failure records lastFailureClass and posts non-mentioning [quota] system notice.
+          const sentBeforeCoordFail = sent.length;
+          setStatus(coordinatorId, "failed");
+          setShellFields(coordinatorId, {
+            lastError: "429 too many requests",
+            lastErrorClass: "usage_limit",
+          });
+          yield* emitRunStatus(coordinatorId, "failed", "run:coord-quota");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          const coordFailSnap = yield* swarm.snapshot(coordinatorId);
+          const failedCoord = coordFailSnap!.members.find((m) => m.role === "coordinator")!;
+          assert.strictEqual(failedCoord.lastFailureClass, "usage_limit");
+          assert.isTrue(
+            coordFailSnap!.posts.some(
+              (post) => post.text.includes("[quota] coordinator") && post.mentions.length === 0,
+            ),
+          );
+          assert.strictEqual(sent.length, sentBeforeCoordFail);
+        }),
+      {
+        providers: [
+          {
+            instanceId: "codex",
+            driver: "codex",
+            enabled: true,
+            installed: true,
+            models: [
+              { slug: "gpt-5", name: "GPT-5", isLegacy: false },
+              { slug: "gpt-5-mini", name: "GPT-5 Mini", isLegacy: false },
+            ],
+          },
+        ],
+      },
+    ),
+);
+
+it.effect("orders Turn-0 pool prompts shared-first before per-worker identity and task tail", () =>
+  withSwarmHarness(
+    ({ swarm, coordinatorId, launchedPrompts }) =>
+      Effect.gen(function* () {
+        const before = launchedPrompts.length;
+        yield* swarm.add(coordinatorId, {
+          name: "shard",
+          brief: "SHARED_BRIEF_MARKER: Audit all modules consistently.",
+          n: 2,
+          tasks: ["module A", "module B"],
+        });
+        const poolPrompts = launchedPrompts.slice(before);
+        const p1 = poolPrompts.find((entry) => entry.text.includes("`shard-1`"))!.text;
+        const p2 = poolPrompts.find((entry) => entry.text.includes("`shard-2`"))!.text;
+        const idxShared1 = p1.indexOf("SHARED_BRIEF_MARKER");
+        const idxIdentity1 = p1.indexOf("<worker_identity>");
+        const idxPart1 = p1.indexOf("## Your part");
+        assert.isAbove(idxShared1, 0);
+        assert.isBelow(idxShared1, idxIdentity1);
+        assert.isBelow(idxIdentity1, idxPart1);
+        // Everything before `<worker_identity>` is byte-identical across pooled workers.
+        assert.strictEqual(p1.slice(0, idxIdentity1), p2.slice(0, p2.indexOf("<worker_identity>")));
+        assert.include(p1, "module A");
+        assert.include(p2, "module B");
+      }),
+    { tuning: { batchWarmupStaggerMs: 0 } },
+  ),
+);
+
+it.effect(
+  "defaults multi-worker add to batch_done, honors batchWakeTimeoutSec, and prunes failed batch members",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, sent, setStatus, emitRunStatus }) =>
+        Effect.gen(function* () {
+          yield* swarm.add(coordinatorId, {
+            workers: [
+              { name: "b1", brief: "part 1" },
+              { name: "b2", brief: "part 2" },
+            ],
+            batchWakeTimeoutSec: 30,
+          });
+          const snap = yield* swarm.snapshot(coordinatorId);
+          const b1Id = snap!.members.find((m) => m.name === "b1")!.threadId;
+          const b2Id = snap!.members.find((m) => m.name === "b2")!.threadId;
+          setStatus(b1Id, "running");
+          setStatus(b2Id, "running");
+
+          // b1 finishes: coordinator wake is held because b2 is still running in the default batch_done batch.
+          const sentBefore = sent.length;
+          setStatus(b1Id, "completed");
+          yield* swarm.post(b1Id, { text: "@coordinator [done] part 1 finished" });
+          assert.strictEqual(sent.length, sentBefore);
+
+          // b2 fails: batch prunes b2 and wakes coordinator immediately without waiting 30s.
+          setStatus(b2Id, "failed");
+          yield* emitRunStatus(b2Id, "failed", "run:b2-fail");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          assert.isAbove(sent.length, sentBefore);
+        }),
+      { tuning: { batchWarmupStaggerMs: 0 } },
+    ),
+);
+
+it.effect(
+  "kill refuses unmerged branch commits unless forced, and land supports merge/conflict-abort/killAfter",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-swarm-land-" });
+        const coordinatorId = ThreadId.make("thread:coord");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [
+            coordinatorId,
+            {
+              ...makeShell(coordinatorId, "completed"),
+              branch: "main",
+              worktreePath: "/repo/main",
+            },
+          ],
+        ]);
+        const gitCalls: Array<ReadonlyArray<string>> = [];
+        let unmergedCount = 2;
+        let mergeConflict = false;
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+        const removedWorktrees: string[] = [];
+
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: () => Effect.void,
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const launches = {
+          launch: (input: { readonly threadId: ThreadId; readonly title: string }) =>
+            Effect.sync(() => {
+              const name = input.title.split(" · ").at(-1) ?? "w";
+              const shell: OrchestrationV2ThreadShell = {
+                ...makeShell(input.threadId, "completed"),
+                worktreePath: `/repo/wt-${name}`,
+                branch: `swarm/${name}`,
+              };
+              shells.set(input.threadId, shell);
+              return { projection: { thread: shell } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const gitWorkflow = {
+          localStatus: () =>
+            Effect.succeed({
+              isRepo: true,
+              hasWorkingTreeChanges: false,
+              workingTree: { files: [] },
+            }),
+          invalidateStatus: () => Effect.void,
+          repositoryRoot: () => Effect.succeed("/repo/main"),
+          removeWorktree: (input: { readonly path: string }) =>
+            Effect.sync(() => {
+              removedWorktrees.push(input.path);
+            }),
+          deleteLocalBranch: () => Effect.void,
+        } as unknown as GitWorkflowService.GitWorkflowService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          gitRunner: (_cwd, args) =>
+            Effect.sync(() => {
+              gitCalls.push(args);
+              if (args[0] === "rev-list") {
+                return { stdout: `${unmergedCount}\n`, stderr: "", exitCode: 0 };
+              }
+              if (args[0] === "rev-parse") {
+                return { stdout: "abc123\n", stderr: "", exitCode: 0 };
+              }
+              if (args[0] === "merge" && args[1] === "--no-edit") {
+                if (mergeConflict) {
+                  return { stdout: "", stderr: "CONFLICT (content)", exitCode: 1 };
+                }
+                unmergedCount = 0;
+                return { stdout: "Merge made", stderr: "", exitCode: 0 };
+              }
+              if (args[0] === "diff" && args.includes("--diff-filter=U")) {
+                return { stdout: "src/conflict.ts\n", stderr: "", exitCode: 0 };
+              }
+              if (args[0] === "diff" && args.includes("--stat")) {
+                return { stdout: " src/feature.ts | 10 ++++++++++\n", stderr: "", exitCode: 0 };
+              }
+              return { stdout: "", stderr: "", exitCode: 0 };
+            }),
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed([]),
+              } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+              Layer.succeed(GitWorkflowService.GitWorkflowService, gitWorkflow),
+              Layer.succeed(ProjectService.ProjectService, {
+                getById: () =>
+                  Effect.succeed({ _tag: "Some", value: { workspaceRoot: "/repo/main" } }),
+              } as unknown as ProjectService.ProjectService["Service"]),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        yield* swarm.add(coordinatorId, {
+          name: "wt-worker",
+          brief: "commit on branch",
+          workspace: "worktree",
+        });
+
+        // 1. kill without force MUST refuse when branch has unmerged commits.
+        const refusedKill = yield* Effect.result(swarm.kill(coordinatorId, "wt-worker"));
+        assert.isTrue(refusedKill._tag === "Failure");
+        if (refusedKill._tag === "Failure") {
+          assert.include(refusedKill.failure.reason, "2 unmerged commit(s)");
+          assert.include(refusedKill.failure.reason, 'action:"land"');
+        }
+
+        // 2. land with conflict auto-aborts and lists conflicted files.
+        mergeConflict = true;
+        const conflictLand = yield* Effect.result(
+          swarm.land(coordinatorId, { name: "wt-worker", strategy: "merge" }),
+        );
+        assert.isTrue(conflictLand._tag === "Failure");
+        if (conflictLand._tag === "Failure") {
+          assert.include(conflictLand.failure.reason, "src/conflict.ts");
+        }
+        assert.isTrue(gitCalls.some((c) => c[0] === "merge" && c[1] === "--abort"));
+
+        // 3. land succeeds cleanly with diff stat and killAfter removes worktree.
+        mergeConflict = false;
+        const landed = yield* swarm.land(coordinatorId, {
+          name: "wt-worker",
+          strategy: "merge",
+          killAfter: true,
+        });
+        assert.include(landed, "Landed wt-worker (swarm/wt-worker) via merge (2 commit(s))");
+        assert.include(landed, "src/feature.ts");
+        assert.include(landed, "Killed wt-worker");
+        assert.deepStrictEqual(removedWorktrees, ["/repo/wt-wt-worker"]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "omits posts with postsOmitted:true on unchanged-head activity updates in changes()",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId, emitTurnItem, awaitDomainSubscription }) =>
+      Effect.gen(function* () {
+        const snapshots = yield* Queue.unbounded<AgySwarmSnapshot | null>();
+        const subscribed = awaitDomainSubscription();
+        const watcher = yield* Effect.forkChild(
+          Stream.runForEach(swarm.changes(coordinatorId), (snap) =>
+            Queue.offer(snapshots, snap).pipe(Effect.asVoid),
+          ),
+        );
+        const initial = yield* Queue.take(snapshots);
+        yield* subscribed;
+        assert.isNotNull(initial);
+        assert.isAbove(initial!.posts.length, 0);
+        assert.isUndefined(initial!.postsOmitted);
+
+        yield* emitTurnItem(workerId, { type: "command_execution", input: "vp test" });
+        yield* TestClock.adjust("300 millis");
+        const delta = yield* Queue.take(snapshots);
+        assert.isNotNull(delta);
+        assert.strictEqual(delta!.head, initial!.head);
+        assert.isTrue(delta!.postsOmitted);
+        assert.lengthOf(delta!.posts, 0);
+        yield* Fiber.interrupt(watcher);
+      }),
+    ),
 );

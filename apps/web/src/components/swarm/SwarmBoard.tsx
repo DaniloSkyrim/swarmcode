@@ -73,12 +73,14 @@ import {
 import {
   areSwarmBoardSnapshotsEqual,
   channelSummaries,
+  composerAutocompleteSuggestions,
   composerWakeTargets,
   extractSeqRefs,
   matchesBoardQuickFilter,
   parsePostSignal,
   sortedQuickMentionMembers,
   type BoardQuickFilter,
+  type ComposerAutocompleteItem,
   type PostSignalTag,
 } from "./swarmTabs.logic";
 
@@ -98,6 +100,7 @@ const SIGNAL_BADGE: Record<
   done: { variant: "success", label: msg({ context: "swarm post status badge" })`Done` },
   blocked: { variant: "error", label: msg({ context: "swarm post status badge" })`Blocked` },
   error: { variant: "error", label: msg({ context: "swarm post status badge" })`Error` },
+  quota: { variant: "warning", label: msg({ context: "swarm post status badge" })`Quota` },
   wip: { variant: "info", label: msg({ context: "swarm post status badge" })`WIP` },
   review: { variant: "warning", label: msg({ context: "swarm post status badge" })`Review` },
   decision: {
@@ -663,6 +666,9 @@ function BoardComposer(props: {
   const m = useMessages();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [sending, setSending] = useState(false);
+  const [cursorPos, setCursorPos] = useState(0);
+  const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+  const [autocompleteIndex, setAutocompleteIndex] = useState(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer textarea when a post row Reply or Cite action runs
   useEffect(() => {
@@ -724,7 +730,69 @@ function BoardComposer(props: {
     }
   };
 
+  const autocomplete =
+    !autocompleteDismissed && !sending
+      ? composerAutocompleteSuggestions(
+          props.draft,
+          cursorPos,
+          props.swarm.members,
+          channels,
+          props.swarm.posts,
+        )
+      : null;
+  const activeAutocompleteIndex =
+    autocomplete !== null && autocomplete.items.length > 0
+      ? Math.min(autocompleteIndex, autocomplete.items.length - 1)
+      : 0;
+
+  const applyAutocomplete = (item: ComposerAutocompleteItem) => {
+    if (autocomplete === null) return;
+    const before = props.draft.slice(0, autocomplete.start);
+    const after = props.draft.slice(autocomplete.end);
+    const nextDraft = `${before}${item.insertText}${after}`;
+    const nextCursor = before.length + item.insertText.length;
+    props.onDraftChange(nextDraft);
+    setCursorPos(nextCursor);
+    setAutocompleteIndex(0);
+    setAutocompleteDismissed(false);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (autocomplete !== null && autocomplete.items.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setAutocompleteIndex((idx) => (idx + 1) % autocomplete.items.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setAutocompleteIndex(
+          (idx) => (idx - 1 + autocomplete.items.length) % autocomplete.items.length,
+        );
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setAutocompleteDismissed(true);
+        return;
+      }
+      if (
+        (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) &&
+        !event.nativeEvent.isComposing
+      ) {
+        event.preventDefault();
+        const chosen = autocomplete.items[activeAutocompleteIndex];
+        if (chosen !== undefined) applyAutocomplete(chosen);
+        return;
+      }
+    }
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     void handleSubmit();
@@ -810,7 +878,47 @@ function BoardComposer(props: {
           );
         })}
       </div>
-      <div className="flex items-end gap-1.5">
+      <div className="relative flex items-end gap-1.5">
+        {autocomplete !== null && autocomplete.items.length > 0 ? (
+          <div
+            role="listbox"
+            aria-label={gt`Mention and reference suggestions`}
+            data-testid="swarm-board-autocomplete"
+            className="absolute right-10 bottom-full left-0 z-20 mb-1.5 max-h-48 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-md"
+          >
+            {autocomplete.items.map((item, idx) => {
+              const selected = idx === activeAutocompleteIndex;
+              return (
+                <button
+                  key={`${item.kind}:${item.label}`}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    applyAutocomplete(item);
+                  }}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors",
+                    selected
+                      ? "bg-accent text-accent-foreground"
+                      : "text-foreground hover:bg-accent/60",
+                  )}
+                >
+                  <span className="shrink-0 font-mono font-medium">{item.label}</span>
+                  <span className="min-w-0 truncate text-2xs text-muted-foreground">
+                    {item.detail ??
+                      (item.kind === "all"
+                        ? gt`all live members`
+                        : item.kind === "channel"
+                          ? gt`channel mention`
+                          : "")}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <div className="min-w-0 flex-1">
           <Textarea
             ref={textareaRef}
@@ -818,9 +926,20 @@ function BoardComposer(props: {
             rows={1}
             value={props.draft}
             disabled={sending}
-            placeholder={gt`Message the board… (@coordinator, @all)`}
+            placeholder={gt`Message the board… (@coordinator, @all, #seq)`}
             aria-label={gt`Message the board`}
-            onChange={(event) => props.onDraftChange(event.currentTarget.value)}
+            onChange={(event) => {
+              props.onDraftChange(event.currentTarget.value);
+              setCursorPos(event.currentTarget.selectionStart ?? event.currentTarget.value.length);
+              setAutocompleteDismissed(false);
+              setAutocompleteIndex(0);
+            }}
+            onClick={(event) => {
+              setCursorPos(event.currentTarget.selectionStart ?? event.currentTarget.value.length);
+            }}
+            onKeyUp={(event) => {
+              setCursorPos(event.currentTarget.selectionStart ?? event.currentTarget.value.length);
+            }}
             onKeyDown={onKeyDown}
           />
         </div>

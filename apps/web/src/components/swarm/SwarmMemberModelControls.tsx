@@ -6,6 +6,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  type AgySwarmMemberFailureClass,
+  type AgySwarmMemberState,
   AuthOrchestrationOperateScope,
   type ModelSelection,
   type ScopedThreadRef,
@@ -21,6 +23,7 @@ import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor } from "~/providerInstances";
 import { useQuietThreadShell } from "~/state/entities";
+import { agySwarmEnvironment } from "~/state/agySwarm";
 import { useEnvironmentProviders } from "~/state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
@@ -38,6 +41,9 @@ export function SwarmMemberModelControls(props: {
   readonly threadRef: ScopedThreadRef;
   readonly memberName: string;
   readonly fallbackModel: string | null;
+  readonly memberState?: AgySwarmMemberState | undefined;
+  readonly lastFailureClass?: AgySwarmMemberFailureClass | null | undefined;
+  readonly swarmThreadRef?: ScopedThreadRef | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -51,6 +57,9 @@ export function SwarmMemberModelControls(props: {
     useEnvironmentProviders().get(props.threadRef.environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const setModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     label: "change model",
+  });
+  const retryMember = useOrchestrationCommand(agySwarmEnvironment.retry, {
+    label: "resume swarm member after model switch",
   });
   if (shell === null) {
     return props.fallbackModel ? (
@@ -86,12 +95,39 @@ export function SwarmMemberModelControls(props: {
       environmentId: props.threadRef.environmentId,
       input: { threadId: props.threadRef.threadId, modelSelection: next },
     });
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-    toastManager.add({
-      type: "error",
-      title: gt`Could not change this member's model`,
-      description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
-    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not change this member's model`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+      });
+      return;
+    }
+    // 1-click Switch & Resume when recovering a stopped or quota-exhausted member.
+    if (props.memberState === "stopped" && props.swarmThreadRef !== undefined) {
+      const resumed = await retryMember({
+        environmentId: props.swarmThreadRef.environmentId,
+        input: {
+          threadId: props.swarmThreadRef.threadId,
+          name: props.memberName,
+        },
+      });
+      if (resumed._tag === "Failure") {
+        if (isAtomCommandInterrupted(resumed)) return;
+        toastManager.add({
+          type: "error",
+          title: gt`Switched model, but couldn't resume @${{ member: props.memberName }}`,
+          description: thrownErrorMessage(squashAtomCommandFailure(resumed), m) ?? gt`Try again.`,
+        });
+        return;
+      }
+      toastManager.add({
+        type: "success",
+        title: gt`Switched & resumed @${{ member: props.memberName }}`,
+        description: `${next.instanceId}/${next.model}`,
+      });
+    }
   };
 
   return (

@@ -73,6 +73,7 @@ const SIGNAL_BADGE: Record<
     label: msg({ context: "swarm post status badge" })`Decision`,
   },
   stall: { variant: "warning", label: msg({ context: "swarm post status badge" })`Stall` },
+  quota: { variant: "warning", label: msg({ context: "swarm post status badge" })`Quota` },
 };
 
 type GraphSelection =
