@@ -625,7 +625,7 @@ export function usePendingThreadRequests(input: {
         },
       };
     });
-    if (keepsCustomAnswer) return;
+    if (keepsCustomAnswer) return true;
     promptRef.current = "";
     composerRef.current?.resetCursorState({ cursor: 0 });
     return true;

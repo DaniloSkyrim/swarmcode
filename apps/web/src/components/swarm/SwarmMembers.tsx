@@ -399,7 +399,10 @@ function MemberInspector(props: {
         <span className="font-mono tabular-nums">
           {gt`Last read #${{ seq: member.lastReadSeq }}`}
           {unread > 0 ? (
-            <span className="ms-1 text-info-foreground">{gt`(${{ count: unread }} behind)`}</span>
+            <>
+              {" "}
+              <span className="text-info-foreground">{gt`(${{ count: unread }} behind)`}</span>
+            </>
           ) : null}
         </span>
       </div>

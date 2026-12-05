@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { resolveSidebarRowStatus } from "../Sidebar.logic";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { BotBeeAvatar } from "./bee/BotBeeAvatar";
@@ -219,7 +219,7 @@ export function BotWaitingDeck({
     if (thread.archivedAt !== null) continue;
     const owner = owners.get(threadOwnerKey(thread));
     if (owner === undefined) continue;
-    const status = resolveSidebarRowStatus({ ...thread, pendingGuestMessageCount: 0 });
+    const status = resolveThreadListRowStatus({ ...thread, pendingGuestMessageCount: 0 });
     if (status !== "approval" && status !== "input") continue;
     const item: WaitingThreadItem = {
       environmentId: thread.environmentId,

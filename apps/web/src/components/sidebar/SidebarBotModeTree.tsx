@@ -8,10 +8,10 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
-import { resolveSidebarRowStatus } from "../Sidebar.logic";
 import { BotAvatarBadge } from "../bots/BotAvatarBadge";
 import {
   type BotActivity,
@@ -73,25 +73,23 @@ export function groupSidebarBotThreads<B extends SidebarBotTreeBot, T extends Si
     if (botThreads === undefined) threadsByBot.set(key, [thread]);
     else botThreads.push(thread);
   }
-  // The main chat leads its group; the work it delegated follows, newest first.
-  const rank = (bot: B, thread: T) =>
-    thread.id === bot.mainThreadId && thread.environmentId === bot.environmentId
-      ? Number.POSITIVE_INFINITY
-      : botTreeThreadActivityMs(thread);
+  // The group's header stands for the main chat; the work it delegated follows, newest first.
+  const isMain = (bot: B, thread: T) =>
+    thread.id === bot.mainThreadId && thread.environmentId === bot.environmentId;
   return bots
     .filter((bot) => bot.archivedAt === null)
     .map((bot) => ({
       bot,
-      threads: (threadsByBot.get(botKey(bot.environmentId, bot.id)) ?? []).toSorted(
-        (left, right) => rank(bot, right) - rank(bot, left),
-      ),
+      threads: (threadsByBot.get(botKey(bot.environmentId, bot.id)) ?? [])
+        .filter((thread) => !isMain(bot, thread))
+        .toSorted((left, right) => botTreeThreadActivityMs(right) - botTreeThreadActivityMs(left)),
     }));
 }
 
 /**
- * What bot mode groups: the list's active threads, each bot's main chat (drawn under its bot,
- * never in Pinned), and the work bots delegated, which the regular list keeps inside its parent.
- * Delegated work that is pinned, snoozed or settled stays out, as it would in the list.
+ * What bot mode groups: the list's active threads and the work bots delegated, which the
+ * regular list keeps inside its parent. Delegated work that is pinned, snoozed or settled
+ * stays out, as it would in the list. Each bot's header row stands for its main chat.
  */
 function sidebarBotTreeThreads(input: {
   readonly bots: readonly BotOwner[];
@@ -102,13 +100,6 @@ function sidebarBotTreeThreads(input: {
   const { bots, threads, activeThreads, scopedProjectKeys } = input;
   const now = new Date().toISOString();
   const owners = botThreadOwners(bots, threads);
-  const mainKeys = new Set(
-    bots.flatMap((bot) =>
-      bot.mainThreadId === null
-        ? []
-        : [threadOwnerKey({ environmentId: bot.environmentId, id: bot.mainThreadId })],
-    ),
-  );
   const listed = new Set(activeThreads.map(threadOwnerKey));
   const work = threads.filter((thread) => {
     const key = threadOwnerKey(thread);
@@ -120,10 +111,9 @@ function sidebarBotTreeThreads(input: {
       return false;
     }
     return (
-      mainKeys.has(key) ||
-      (thread.pinnedAt == null &&
-        thread.settledOverride !== "settled" &&
-        !effectiveSnoozed(thread, { now }))
+      thread.pinnedAt == null &&
+      thread.settledOverride !== "settled" &&
+      !effectiveSnoozed(thread, { now })
     );
   });
   return work.length === 0 ? [...activeThreads] : [...activeThreads, ...work];
@@ -208,7 +198,7 @@ export function useSidebarBotTree(input: {
   if (!sidebarBots.treeShown) return null;
 
   const isOpen = (thread: EnvironmentThreadShell) => threadOwnerKey(thread) === routeRowThreadKey;
-  const isLive = (thread: EnvironmentThreadShell) => resolveSidebarRowStatus(thread) !== "ready";
+  const isLive = (thread: EnvironmentThreadShell) => resolveThreadListRowStatus(thread) !== "ready";
   const group = (
     id: string,
     bot: SidebarActivityBot | null,
@@ -243,6 +233,7 @@ export function useSidebarBotTree(input: {
       ? botGroups
       : [...botGroups, group(OTHER_GROUP_ID, null, otherThreads)];
   const groupIds = groups.map((entry) => entry.id);
+  const treeRowKeys = groups.flatMap((entry) => entry.threads.map(threadOwnerKey));
   return {
     groups,
     hasBots: botGroups.length > 0,
@@ -254,16 +245,13 @@ export function useSidebarBotTree(input: {
         ? byKey
         : new Map([...byKey, ...extra.map((thread) => [threadOwnerKey(thread), thread] as const)]);
     },
-    /** Keyboard order: the tree's rows take the active section's place. */
-    rowKeys: (orderedThreadKeys: readonly string[], pinnedCount: number) => {
+    /** Keyboard order: the tree's rows come first, under the Bots header, then Pinned. */
+    rowKeys: (orderedThreadKeys: readonly string[]) => {
       const activeKeys = new Set(activeThreads.map(threadOwnerKey));
-      const rest = orderedThreadKeys.slice(pinnedCount).filter((key) => !activeKeys.has(key));
-      return [
-        ...orderedThreadKeys.slice(0, pinnedCount),
-        ...groups.flatMap((entry) => entry.threads.map(threadOwnerKey)),
-        ...rest,
-      ];
+      return [...treeRowKeys, ...orderedThreadKeys.filter((key) => !activeKeys.has(key))];
     },
+    /** The tree draws these rows itself; the list's sortable items leave them out. */
+    drawsRow: (key: string) => treeRowKeys.includes(key),
     toggleGroup: (id: string) =>
       setCollapsedGroupIds((current) =>
         current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
@@ -388,8 +376,8 @@ function SidebarBotGroupHeader({
 }
 
 /**
- * The tree's rows, drawn in the list's active-section slot. Thread rows come from the
- * list itself, so they carry its settle and un-settle actions and its context menu.
+ * The tree's rows, drawn at the top of the list, right under the Bots header. Thread rows come
+ * from the list itself, so they carry its settle and un-settle actions and its context menu.
  */
 export function SidebarBotModeGroups({
   tree,
@@ -430,7 +418,13 @@ export function SidebarBotModeGroups({
               className={cn("size-4 shrink-0", !showMore && "rotate-180")}
             />
             {showMore
-              ? gt`${plural({ count: group.hiddenThreads.length }, { one: part`Show ${{ count: group.hiddenThreads.length }} more`, other: part`Show ${{ count: group.hiddenThreads.length }} more` })}`
+              ? gt`${plural(
+                  { count: group.hiddenThreads.length },
+                  {
+                    one: part`Show ${{ count: group.hiddenThreads.length }} more`,
+                    other: part`Show ${{ count: group.hiddenThreads.length }} more`,
+                  },
+                )}`
               : gt`Show less`}
           </button>
         </li>

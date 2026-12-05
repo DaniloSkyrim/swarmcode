@@ -413,13 +413,16 @@ export function groupMembers(members: ReadonlyArray<AgySwarmMember>, query: stri
   return { coordinators, active, standingBy, retired };
 }
 
-/** What a member is on: its live activity while it works or after it stopped, else its last post. */
+/** What a member is on: its live activity while working, awaiting input, or stopped, else its last post. */
 export function memberSnippet(
   member: AgySwarmMember,
   posts: ReadonlyArray<AgySwarmPost>,
   postBySeq?: ReadonlyMap<number, AgySwarmPost>,
 ): string {
-  if ((member.state === "working" || member.state === "stopped") && member.activity) {
+  if (
+    (member.state === "working" || member.state === "needs-input" || member.state === "stopped") &&
+    member.activity
+  ) {
     return member.activity.replace(/\s+/gu, " ").trim();
   }
   if (member.lastPostSeq === null) return "";

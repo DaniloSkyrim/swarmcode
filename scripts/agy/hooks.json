@@ -432,8 +432,8 @@
       ]
     },
     {
-      "file": "apps/server/src/orchestration-v2/ThreadSearch.ts",
-      "snippets": ["AND json_extract(threads.payload_json, '$.lineage.swarmMember') IS NOT 1"]
+      "file": "apps/server/src/orchestration-v2/messageSearchIndex.ts",
+      "snippets": ["OR json_extract(${alias}.payload_json, '$.lineage.swarmMember') IS 1"]
     },
     {
       "file": "packages/client-runtime/src/state/threadRelationships.ts",
@@ -469,8 +469,15 @@
       ]
     },
     {
-      "file": "apps/web/src/components/Sidebar.logic.ts",
+      "file": "packages/client-runtime/src/state/threadStatus.ts",
       "snippets": ["| \"swarming\"", "if (options?.activeSwarm === true) {"]
+    },
+    {
+      "file": "apps/web/src/components/Sidebar.logic.ts",
+      "snippets": [
+        "options?: { readonly activeSwarm?: boolean }",
+        "options?: { readonly isSwarmActive?: (thread: T) => boolean }"
+      ]
     },
     {
       "file": "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
@@ -500,7 +507,11 @@
     },
     {
       "file": "apps/mobile/src/features/threads/threadListV2.ts",
-      "snippets": ["| \"swarming\"", "if (options?.activeSwarm === true) {"]
+      "snippets": [
+        "export type ThreadListV2Status = ThreadListStatus;",
+        "export const resolveThreadListV2Status = resolveThreadListStatus;",
+        "export const resolveThreadListV2RowStatus = resolveThreadListRowStatus;"
+      ]
     },
     {
       "file": "apps/mobile/src/features/threads/thread-row-emphasis.ts",

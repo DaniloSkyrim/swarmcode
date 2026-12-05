@@ -213,8 +213,6 @@ const ICONS: ReadonlyArray<readonly [source: string, targets: ReadonlyArray<stri
       "assets/prod/black-macos-1024.png",
       "assets/prod/black-universal-1024.png",
       "apps/mobile/assets/android-icon-foreground.png",
-      "apps/mobile/assets/android-splash-icon-prod.png",
-      "apps/mobile/assets/android-splash-icon-nightly.png",
     ],
   ],
   [
