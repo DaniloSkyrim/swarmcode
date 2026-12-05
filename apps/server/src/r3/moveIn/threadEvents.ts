@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Subagent,
   type ProjectId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 
@@ -13,7 +14,7 @@ import {
   exportThreadTransfer,
   type ImportedThread,
   importThreadTransfer,
-  movedNoticeEvents,
+  moveNoticeEvent,
 } from "../ThreadTransfer.ts";
 import { type EnvMap, remapEnvIds } from "./envIds.ts";
 import type { SourceThreadRecords } from "./source.ts";
@@ -39,7 +40,7 @@ const LEFT_BEHIND = [
 ] as const;
 
 export const MOVED_IN_NOTICE =
-  "Moved in from **R3 Code**. Its earlier turns ran there; the next turn starts a fresh session here with this history.";
+  "Moved in from R3 Code. Its earlier turns ran there; the next turn starts a fresh session here with this history.";
 
 /**
  * An R3 thread as the target writes it: under its own id, its visible history as run-less rows
@@ -151,12 +152,12 @@ export function moveInThreadEvents(input: {
     { ...created!, payload: thread } as OrchestrationV2DomainEvent,
     ...history,
     ...subagents,
-    ...movedNoticeEvents({
+    moveNoticeEvent({
       threadId: ThreadId.make(threadId),
+      itemId: TurnItemId.make(`${threadId}:r3-move-in`),
       runId: null,
-      key: "r3-move-in",
-      text: MOVED_IN_NOTICE,
-      now: input.now,
+      message: MOVED_IN_NOTICE,
+      at: input.now,
     }),
   ];
   return {

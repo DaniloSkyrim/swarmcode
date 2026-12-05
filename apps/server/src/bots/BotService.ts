@@ -15,6 +15,8 @@ import {
   type BotSummary,
   type BotUpdateInput,
   BotId as BotIdSchema,
+  type ScheduledTask,
+  type ScheduledTaskId,
   type ThreadId,
   CommandId,
   isLiveSubagentShell,
@@ -181,6 +183,12 @@ export class BotService extends Context.Service<
     readonly pinMainThreadsOnce: Effect.Effect<void>;
     /** Once per install: moves R3's earlier bot-tagged threads and routines onto main chats. */
     readonly moveToDelegateOnlyOnce: Effect.Effect<void>;
+    /** Once per install: unpins and pauses bots archived before archiving did that. */
+    readonly quietArchivedBotsOnce: Effect.Effect<void>;
+    /** Once per install: every bot's routines take its mode, archived bots' included. */
+    readonly matchRoutineModesOnce: Effect.Effect<void>;
+    /** Once per install: each unarchived bot's main chat takes the bot's mode. */
+    readonly matchMainChatModesOnce: Effect.Effect<void>;
   }
 >()("t3/bots/BotService") {}
 
@@ -337,12 +345,230 @@ const make = Effect.gen(function* () {
           ),
         );
 
+  const resumeArchivePausedRoutine = Effect.fn("BotService.resumeArchivePausedRoutine")(function* (
+    bot: BotRecord,
+    mainThreadId: ThreadId,
+    id: ScheduledTaskId,
+    tasks: ReadonlyArray<ScheduledTask>,
+  ) {
+    if (Option.isNone(scheduledTasks)) return;
+    const task = tasks.find((candidate) => candidate.id === id);
+    if (task !== undefined && !task.enabled && task.threadId === mainThreadId) {
+      if (
+        task.schedule.type === "once" &&
+        Date.parse(task.schedule.runAt) <= DateTime.toEpochMillis(yield* DateTime.now)
+      ) {
+        yield* Effect.logInfo("A one-time routine's run time passed while its bot was archived", {
+          botId: bot.id,
+          taskId: id,
+        });
+      } else {
+        yield* scheduledTasks.value.setEnabled({ id, enabled: true });
+      }
+    }
+    yield* store.forgetArchivePausedRoutine(bot.id, id);
+  });
+
+  /**
+   * An archived bot leaves the sidebar's bot tree, so its main chat stops being pinned and its
+   * routines pause; restoring it pins the chat again and resumes only what archiving paused.
+   */
+  const applyArchived = Effect.fn("BotService.applyArchived")(function* (bot: BotRecord) {
+    if (Option.isNone(threads) || bot.mainThreadId === null) return;
+    const mainThreadId = bot.mainThreadId;
+    if (bot.archivedAt === null) {
+      yield* pinMainThread(mainThreadId);
+      if (Option.isNone(scheduledTasks)) return;
+      const { tasks } = yield* scheduledTasks.value.list();
+      // Each routine on its own: one that can't resume yet keeps its record for the next restore.
+      for (const id of yield* store.listArchivePausedRoutines(bot.id)) {
+        yield* resumeArchivePausedRoutine(bot, mainThreadId, id, tasks).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not resume a routine archiving paused", {
+              botId: bot.id,
+              taskId: id,
+              cause,
+            }),
+          ),
+        );
+      }
+      return;
+    }
+    const main = yield* threads.value.getThreadShell(mainThreadId);
+    if (main !== null && main.pinnedAt != null) {
+      yield* threads.value.dispatch({
+        type: "thread.unpin",
+        commandId: CommandId.make(`bot-main-unpin:${yield* random.uuidV4()}`),
+        threadId: mainThreadId,
+      });
+    }
+    if (Option.isNone(scheduledTasks)) return;
+    const { tasks } = yield* scheduledTasks.value.list();
+    for (const task of tasks) {
+      if (!task.enabled || task.threadId !== mainThreadId) continue;
+      // Recorded first: a crash in between leaves a routine that restoring turns on again.
+      yield* store.recordArchivePausedRoutine(bot.id, task.id);
+      yield* scheduledTasks.value.setEnabled({ id: task.id, enabled: false });
+    }
+  });
+
+  const syncArchived = (previous: BotRecord, bot: BotRecord) =>
+    (previous.archivedAt === null) === (bot.archivedAt === null)
+      ? Effect.void
+      : applyArchived(bot).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not update the archived bot's main chat and routines", {
+              botId: bot.id,
+              cause,
+            }),
+          ),
+        );
+
+  /** Routines on a bot's main chat run in the bot's mode; paused ones stay paused. */
+  const matchRoutineModes = Effect.fn("BotService.matchRoutineModes")(function* (bot: BotRecord) {
+    const mode = bot.defaultRuntimeMode;
+    if (mode == null || bot.mainThreadId === null || Option.isNone(scheduledTasks)) return;
+    const { tasks } = yield* scheduledTasks.value.list();
+    for (const task of tasks) {
+      if (task.threadId !== bot.mainThreadId || task.runtimeMode === mode) continue;
+      yield* scheduledTasks.value
+        .upsert({
+          id: task.id,
+          requireExisting: true,
+          title: task.title,
+          prompt: task.prompt,
+          enabled: task.enabled,
+          schedule: task.schedule,
+          projectId: task.projectId,
+          threadId: task.threadId,
+          workspaceStrategy: task.workspaceStrategy,
+          modelSelection: task.modelSelection,
+          runtimeMode: mode,
+          interactionMode: task.interactionMode,
+          createdBy: task.createdBy,
+          creationSource: task.creationSource,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not move a bot routine to the bot's mode", {
+              botId: bot.id,
+              taskId: task.id,
+              cause,
+            }),
+          ),
+        );
+    }
+  });
+
+  /**
+   * "busy" when the main chat has a run going: a mode change can end its turn, so it waits for the
+   * next start instead (see matchMainChatModesOnce).
+   */
+  const matchMainChatMode = Effect.fn("BotService.matchMainChatMode")(function* (bot: BotRecord) {
+    const mode = bot.defaultRuntimeMode;
+    if (mode == null || bot.mainThreadId === null || Option.isNone(threads)) return "unchanged";
+    const main = yield* threads.value.getThreadShell(bot.mainThreadId);
+    if (main === null || main.deletedAt !== null || main.runtimeMode === mode) return "unchanged";
+    if (main.activeRunId !== null) {
+      yield* Effect.logWarning(
+        "The bot's main chat has a run going, so it keeps its mode until R3 next starts",
+        { bot: bot.handle, threadId: main.id, mode: main.runtimeMode, botMode: mode },
+      );
+      return "busy";
+    }
+    yield* threads.value.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make(`bot-main-mode:${yield* random.uuidV4()}`),
+      threadId: main.id,
+      runtimeMode: mode,
+    });
+    yield* Effect.logInfo("Moved a bot's main chat to the bot's mode", {
+      bot: bot.handle,
+      threadId: main.id,
+      from: main.runtimeMode,
+      to: mode,
+    });
+    return "changed";
+  });
+
+  const MAIN_CHAT_MODES_STEP = "r3:main-chat-modes";
+  // A bound routine runs in its thread's mode, so the main chat moves with the bot too.
+  const syncRuntimeMode = (previous: BotRecord, bot: BotRecord) => {
+    const mode = bot.defaultRuntimeMode;
+    if (mode == null || mode === previous.defaultRuntimeMode) return Effect.void;
+    return Effect.gen(function* () {
+      if ((yield* matchMainChatMode(bot)) === "busy") {
+        yield* store.markStepPending(MAIN_CHAT_MODES_STEP);
+      }
+      yield* matchRoutineModes(bot);
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not move the bot's main chat and routines to its mode", {
+          botId: bot.id,
+          cause,
+        }),
+      ),
+    );
+  };
+
+  const ROUTINE_MODES_STEP = "r3:routine-modes";
+  const matchRoutineModesOnce = Effect.gen(function* () {
+    if (yield* store.isStepDone(ROUTINE_MODES_STEP)) return;
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
+      yield* matchRoutineModes(bot);
+    }
+    yield* store.markStepDone(ROUTINE_MODES_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not move bot routines to their bots' modes", { cause }),
+    ),
+  );
+
+  /**
+   * Main chats left on another mode than their bot's (archived bots stay as they are): once per
+   * install, and again on the start after a change waited for a run or failed.
+   */
+  const matchMainChatModesOnce = Effect.gen(function* () {
+    if (Option.isNone(threads) || (yield* store.isStepDone(MAIN_CHAT_MODES_STEP))) return;
+    let settled = true;
+    for (const bot of yield* store.listBots({ includeArchived: false })) {
+      const outcome = yield* matchMainChatMode(bot).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not move a bot's main chat to the bot's mode", {
+            botId: bot.id,
+            cause,
+          }).pipe(Effect.as("failed" as const)),
+        ),
+      );
+      if (outcome === "busy" || outcome === "failed") settled = false;
+    }
+    if (settled) yield* store.markStepDone(MAIN_CHAT_MODES_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not move bots' main chats to their bots' modes", { cause }),
+    ),
+  );
+
+  /** Once per install: bots archived before archiving did this get it done now. */
+  const ARCHIVED_BOTS_STEP = "r3:archived-bots-quiet";
+  const quietArchivedBotsOnce = Effect.gen(function* () {
+    if (Option.isNone(threads) || (yield* store.isStepDone(ARCHIVED_BOTS_STEP))) return;
+    for (const bot of yield* store.listBots({ includeArchived: true })) {
+      if (bot.archivedAt !== null) yield* applyArchived(bot);
+    }
+    yield* store.markStepDone(ARCHIVED_BOTS_STEP);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not unpin and pause archived bots", { cause }),
+    ),
+  );
+
   const PIN_MAIN_THREADS_STEP = "r3:main-threads-pinned";
   const pinMainThreadsOnce = Effect.gen(function* () {
     if (Option.isNone(threads) || (yield* store.isStepDone(PIN_MAIN_THREADS_STEP))) return;
     for (const bot of yield* store.listBots({ includeArchived: true })) {
       if (bot.mainThreadId === null) continue;
-      yield* pinMainThread(bot.mainThreadId);
+      if (bot.archivedAt === null) yield* pinMainThread(bot.mainThreadId);
       const thread = yield* threads.value.getThreadShell(bot.mainThreadId);
       if (thread === null || thread.title !== legacyBotMainThreadTitle(bot.name)) continue;
       yield* threads.value.dispatch({
@@ -750,6 +976,8 @@ const make = Effect.gen(function* () {
       }
       yield* publish;
       yield* pinNewMainThread(existing, bot);
+      yield* syncArchived(existing, bot);
+      yield* syncRuntimeMode(existing, bot);
       return bot;
     }, writes),
 
@@ -793,6 +1021,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(serviceError("bots.update")));
       if (!updated) return yield* new BotNotFoundError({ botId: id });
       yield* publish;
+      yield* syncArchived(existing, bot);
       return bot;
     }, writes),
 
@@ -861,6 +1090,9 @@ const make = Effect.gen(function* () {
     threadOwner,
     pinMainThreadsOnce,
     moveToDelegateOnlyOnce,
+    quietArchivedBotsOnce,
+    matchRoutineModesOnce,
+    matchMainChatModesOnce,
   });
 });
 

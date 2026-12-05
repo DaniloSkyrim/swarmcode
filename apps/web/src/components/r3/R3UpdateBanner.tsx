@@ -1,7 +1,7 @@
 import { isR3UpdateBusy, R3UpdateView } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import * as Schema from "effect/Schema";
-import { useGT, plural, part } from "gt-react";
+import { useGT, plural, part, n } from "gt-react";
 import { ArrowUpCircleIcon, ChevronRightIcon } from "lucide-react";
 
 import { IS_R3_CODE } from "../../branding";
@@ -116,7 +116,13 @@ function R3DesktopUpdateBanner() {
                       : gt`R3 update available`;
   const detail =
     release &&
-    gt`${{ release: release.name }} · ${plural({ count: release.changes }, { one: part`${{ count: release.changes }} change`, other: part`${{ count: release.changes }} changes` })}`;
+    gt`${{ release: release.name }} · ${plural(
+      { count: release.changes },
+      {
+        one: part`${n} change`,
+        other: part`${n} changes`,
+      },
+    )}`;
 
   return (
     <SidebarMenu>
@@ -141,11 +147,22 @@ function R3DesktopUpdateBanner() {
             {release ? (
               <SidebarUpdateReleaseNotes
                 shell={window.desktopBridge}
-                tooltip={detail ?? release.name}
                 state={{
-                  status: "disabled",
+                  enabled: true,
+                  status: "available",
+                  channel: "nightly",
+                  currentVersion: release.tag.slice(1),
+                  hostArch: "other",
+                  appArch: "other",
+                  runningUnderArm64Translation: false,
                   availableVersion: release.tag.slice(1),
+                  downloadedVersion: null,
                   omittedReleaseCount: 0,
+                  downloadPercent: null,
+                  checkedAt: null,
+                  message: null,
+                  errorContext: null,
+                  canRetry: false,
                   releaseNotes: [
                     {
                       version: release.tag.slice(1),

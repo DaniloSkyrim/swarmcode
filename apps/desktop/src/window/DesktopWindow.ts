@@ -540,15 +540,16 @@ export const make = Effect.gen(function* () {
       if (window.isMinimized()) {
         return lastPersistableState;
       }
-      const isMaximized = window.isMaximized();
-      const bounds =
-        window.isFullScreen() || isMaximized
-          ? normalBoundsOnWindowDisplay(
-              window.getNormalBounds(),
-              window.getBounds(),
-              readDisplayBoundsOrEmpty(),
-            )
-          : window.getBounds();
+      // R3: full screen is saved as maximized, which reopens at the same size; saving only the
+      // normal frame reopened a full-screen window small.
+      const isMaximized = window.isMaximized() || window.isFullScreen();
+      const bounds = isMaximized
+        ? normalBoundsOnWindowDisplay(
+            window.getNormalBounds(),
+            window.getBounds(),
+            readDisplayBoundsOrEmpty(),
+          )
+        : window.getBounds();
       const persistableBounds = DesktopAppSettings.normalizeMainWindowBounds({
         x: Math.round(bounds.x),
         y: Math.round(bounds.y),

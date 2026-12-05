@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
-// Fails when a committed GT catalog drifts from the source: `gt generate --check` would write a
-// different en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
+// Fails when a committed GT catalog drifts from the source. Needs no GT credentials or network.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
@@ -10,6 +9,8 @@ const APPS = ["apps/web", ...GT_APPS];
 const root = NodePath.resolve(import.meta.dirname, "..");
 let failed = false;
 
+// Web splits fork-owned copy into the R3 overlay catalog, so the stock GT check would
+// either move those strings back into upstream files or report them as stale.
 const web = NodeChildProcess.spawnSync(process.execPath, ["scripts/r3-i18n.ts", "--check"], {
   cwd: root,
   encoding: "utf8",

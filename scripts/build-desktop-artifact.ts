@@ -2974,9 +2974,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
-  // Linux has no signing, so a Linux build at an R3 release version is a release build.
+  // Linux and Windows R3 builds are unsigned, so one at an R3 release version is a release build.
   const r3Release =
-    flavor === "r3" && ((platform === "mac" && signed) || platform === "linux")
+    flavor === "r3" &&
+    ((platform === "mac" && signed) || platform === "linux" || platform === "win")
       ? planR3Release(`v${version}`)
       : undefined;
   if (flavor === "r3" && platform === "mac" && signed && !r3Release) {
@@ -3178,7 +3179,6 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       differentialPackage: true,
       include: "apps/desktop/resources/installer.nsh",
     };
-    if (flavor === "r3") Object.assign(buildConfig, r3WindowsBuildConfig(buildConfig.nsis));
     const winConfig: Record<string, unknown> = {
       target: [target],
       icon: "icon.ico",
@@ -3199,6 +3199,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       };
     }
     buildConfig.win = winConfig;
+    if (flavor === "r3")
+      Object.assign(buildConfig, r3WindowsBuildConfig(buildConfig.nsis, winConfig));
   }
 
   return buildConfig;

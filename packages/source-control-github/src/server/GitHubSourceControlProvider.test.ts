@@ -848,6 +848,24 @@ it("reports an update hint instead of unauthenticated when gh predates --json", 
   );
 });
 
+it.each([
+  { platform: "darwin", hint: "brew upgrade gh" },
+  { platform: "linux", hint: "https://github.com/cli/cli#installation" },
+  { platform: "win32", hint: "winget upgrade GitHub.cli" },
+] as const)("suggests the $platform way to update an old gh", ({ platform, hint }) => {
+  const auth = GitHubSourceControlProvider.parseGitHubAuth(
+    processResult("", {
+      stderr: "unknown flag: --json\n\nUsage:  gh auth status [flags]\n",
+      exitCode: ChildProcessSpawner.ExitCode(1),
+    }),
+    undefined,
+    platform,
+  );
+  const detail = Option.getOrElse(auth.detail, () => "");
+  assert.include(detail, hint);
+  if (platform !== "darwin") assert.notInclude(detail, "brew");
+});
+
 it.effect.each(["pull"])(
   "resolves %s subjects on the linked host without using the checkout",
   (kind) =>

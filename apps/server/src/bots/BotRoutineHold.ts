@@ -5,9 +5,8 @@ import * as Option from "effect/Option";
 import * as BotStore from "./BotStore.ts";
 
 /**
- * The archived bot whose main chat a task posts into, if any. Archiving holds a bot's routines
- * rather than pausing them, so unarchiving brings back exactly the ones that were on. A failed
- * read lets the routine run.
+ * The archived bot whose main chat a task posts into, if any. Archiving pauses a bot's routines;
+ * this holds one turned back on while the bot stays archived. A failed read lets the routine run.
  */
 export const archivedRoutineBot = Effect.fn("BotRoutineHold.archivedRoutineBot")(function* (
   store: Option.Option<BotStore.BotStore["Service"]>,

@@ -1,5 +1,7 @@
 import { extractFile } from "@electron/asar";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { readR3ReleaseFeed, R3_RELEASE_REPOSITORY } from "@t3tools/shared/r3ReleaseFeed";
+import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,8 +18,8 @@ import {
   writeJson,
 } from "../r3-update/io.ts";
 import { readRuntime, serverHealth } from "../r3-update/server.ts";
-import { writeVerifiedManifest } from "./artifacts.ts";
-import type { R3ReleasePlan } from "./model.ts";
+import { hashFile, verifyUpdaterMetadata, writeVerifiedManifest } from "./artifacts.ts";
+import { releaseAssetNames, type R3ReleasePlan } from "./model.ts";
 import {
   R3_WINDOWS_BACKEND_PORT,
   R3_WINDOWS_NSIS_GUID,
@@ -31,16 +33,158 @@ const BUILDER_DEBUG_FILES = new Set(["builder-debug.yml", "builder-effective-con
 
 /** Why `entries` of a Windows build output cannot be the sealed set, or undefined. */
 export function windowsOutputProblem(entries: ReadonlyArray<string>, plan: R3ReleasePlan) {
-  if (!entries.includes(plan.windowsInstaller)) return `${plan.windowsInstaller} is missing`;
-  const feed = entries.find((name) => /\.ya?ml$/i.test(name) && !BUILDER_DEBUG_FILES.has(name));
-  if (feed) return `${feed} is an updater feed, and the Windows preview ships none`;
-  const blockmap = entries.find((name) => name.endsWith(".blockmap"));
-  if (blockmap)
-    return `${blockmap} is differential-update data, and the Windows preview ships none`;
-  const other = entries.find((name) => /\.exe$/i.test(name) && name !== plan.windowsInstaller);
-  if (other) return `${other} is not the planned installer`;
+  const expected = releaseAssetNames(plan, "windows");
+  const missing = expected.find((name) => !entries.includes(name));
+  if (missing) return `${missing} is missing`;
+  const other = entries.find(
+    (name) =>
+      /\.(?:exe|blockmap|ya?ml)$/i.test(name) &&
+      !expected.includes(name) &&
+      !BUILDER_DEBUG_FILES.has(name),
+  );
+  if (other) return `${other} is not part of the planned Windows set`;
   return undefined;
 }
+
+const R3_RELEASES = `https://github.com/${R3_RELEASE_REPOSITORY}/releases`;
+
+/**
+ * Run as Node with the build checkout's electron-updater, the one bundled into the app: resolves
+ * an update from the packaged app-update.yml the way the app's updater does, against a GitHub that
+ * serves only R3's release feed, with the build output's channel files as the tag's assets.
+ */
+const FEED_PROBE = `
+const fs = require("node:fs");
+const path = require("node:path");
+const { createRequire } = require("node:module");
+const [desktopPackage, feedFile, output, releases, tag, version, channel] = process.argv.slice(2);
+const desktopRequire = createRequire(desktopPackage);
+const updaterRequire = createRequire(desktopRequire.resolve("electron-updater/package.json"));
+const { createClient } = updaterRequire("./out/providerFactory.js");
+const { findFile } = updaterRequire("./out/providers/Provider.js");
+const { load } = updaterRequire("js-yaml");
+const { SemVer } = updaterRequire("semver");
+const requests = [];
+const atom = '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>' +
+  '<id>tag:github.com,2008:Repository/1/' + tag + '</id>' +
+  '<link rel="alternate" type="text/html" href="' + releases + '/tag/' + tag + '"/>' +
+  '<title>R3 Code ' + version + '</title><content type="html">R3 Code ' + version + '</content></entry></feed>';
+const executor = {
+  request: async (options) => {
+    const url = options.protocol + "//" + options.hostname + (options.port ? ":" + options.port : "") + options.path;
+    requests.push(url);
+    if (url === releases + ".atom") return atom;
+    if (url === releases + "/latest") return JSON.stringify({ tag_name: tag });
+    const prefix = releases + "/download/" + tag + "/";
+    const name = url.startsWith(prefix) ? decodeURIComponent(url.slice(prefix.length)) : "";
+    if (/^[^/\\\\]+\\.yml$/.test(name) && fs.existsSync(path.join(output, name))) {
+      return fs.readFileSync(path.join(output, name), "utf8");
+    }
+    throw Object.assign(new Error("404 " + url), { statusCode: 404 });
+  },
+};
+const nightly = channel === "nightly";
+const updater = { channel, allowPrerelease: nightly, fullChangelog: nightly, currentVersion: new SemVer(version) };
+const report = (result) => { console.log(JSON.stringify({ requests, ...result })); process.exit(0); };
+Promise.resolve()
+  .then(async () => {
+    const client = createClient(load(fs.readFileSync(feedFile, "utf8")), updater, { isUseMultipleRangeRequest: true, platform: "win32", executor });
+    const info = await client.getLatestVersion();
+    const installer = findFile(client.resolveFiles(info), "exe");
+    report({ version: info.version, url: installer.url.href, sha512: installer.info.sha512, size: installer.info.size });
+  })
+  .catch((error) => report({ error: String((error && error.message) || error) }));
+`;
+
+const FeedProbe = Schema.Struct({
+  requests: Schema.Array(Schema.String),
+  version: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  sha512: Schema.optional(Schema.String),
+  size: Schema.optional(Schema.Int),
+  error: Schema.optional(Schema.String),
+});
+const decodeFeedProbe = Schema.decodeEffect(Schema.fromJsonString(FeedProbe));
+const decodeFeedPins = Schema.decodeEffect(
+  fromYaml(
+    Schema.Struct({
+      channel: Schema.optional(Schema.Unknown),
+      publisherName: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+/**
+ * Checks a packaged app-update.yml is R3's feed on the planned channel with no pinned publisher,
+ * and that the app's updater, reading it, resolves the planned installer from `output`'s channel
+ * file. No newer release has to be published: the probe's GitHub serves this build's tag.
+ */
+export const checkR3WindowsFeed = Effect.fn("r3Release.checkR3WindowsFeed")(function* (input: {
+  readonly feed: string | undefined;
+  readonly output: string;
+  readonly plan: R3ReleasePlan;
+  readonly scratch: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { feed, plan } = input;
+  const checks: Array<WindowsCheck> = [];
+  const pins = feed === undefined ? undefined : yield* decodeFeedPins(feed).pipe(Effect.option);
+  const isR3 = feed !== undefined && (yield* readR3ReleaseFeed(feed));
+  checks.push({
+    name: "packaged feed is R3's own",
+    ok:
+      isR3 &&
+      pins?._tag === "Some" &&
+      pins.value.channel === plan.channel &&
+      pins.value.publisherName === undefined,
+    detail:
+      feed === undefined
+        ? "no resources\\app-update.yml"
+        : `resources\\app-update.yml: ${feed.trim().replaceAll(/\r?\n/g, ", ")}`,
+  });
+  if (feed === undefined) return checks;
+
+  const feedFile = path.join(input.scratch, "r3-app-update.yml");
+  const probeFile = path.join(input.scratch, "r3-feed-probe.cjs");
+  yield* fs.writeFileString(feedFile, feed);
+  yield* fs.writeFileString(probeFile, FEED_PROBE);
+  const desktopPackage = yield* path.fromFileUrl(
+    new URL("../../apps/desktop/package.json", import.meta.url),
+  );
+  const probe = yield* command(
+    yield* HostProcess.ExecutablePath,
+    [
+      probeFile,
+      desktopPackage,
+      feedFile,
+      input.output,
+      R3_RELEASES,
+      plan.tag,
+      plan.version,
+      plan.channel,
+    ],
+    { cwd: input.scratch },
+  ).pipe(Effect.flatMap(decodeFeedProbe));
+  const download = `${R3_RELEASES}/download/${plan.tag}`;
+  const installer = path.join(input.output, plan.windowsInstaller);
+  const sha512 = yield* hashFile(installer, "sha512", "base64");
+  const size = Number((yield* fs.stat(installer)).size);
+  checks.push({
+    name: "update check resolves the R3 channel file",
+    ok:
+      probe.error === undefined &&
+      probe.requests.includes(`${download}/${plan.windowsMetadata}`) &&
+      probe.version === plan.version &&
+      probe.url === `${download}/${plan.windowsInstaller}` &&
+      probe.sha512 === sha512 &&
+      probe.size === size,
+    detail: probe.error
+      ? `${probe.error} (requested ${probe.requests.join(", ")})`
+      : `${probe.requests.join(" -> ")} offers ${probe.version ?? "no version"} at ${probe.url ?? "no installer"} (${probe.size ?? "no"} bytes)`,
+  });
+  return checks;
+});
 
 const Install = Schema.Struct({
   installLocation: Schema.NullOr(Schema.String),
@@ -367,12 +511,16 @@ export const windowsInstallerSmokeTest = Effect.fn("r3Release.windowsInstallerSm
           input.sourceCommit.startsWith(packaged.t3codeCommitHash),
         `${packaged.name} ${packaged.version} (${packaged.t3codeAppFlavor ?? "standard"}) from ${packaged.t3codeCommitHash}`,
       );
-      const feed = yield* fs.exists(path.join(resources, "app-update.yml"));
-      yield* check(
-        "no updater feed is packaged",
-        !feed,
-        feed ? "resources\\app-update.yml is present" : "no resources\\app-update.yml",
-      );
+      const feed = yield* fs
+        .readFileString(path.join(resources, "app-update.yml"))
+        .pipe(Effect.orElseSucceed(() => undefined));
+      for (const result of yield* checkR3WindowsFeed({
+        feed,
+        output: path.dirname(input.installer),
+        plan: input.plan,
+        scratch: input.scratch,
+      }))
+        yield* check(result.name, result.ok, result.detail);
 
       const probeFile = path.join(input.scratch, "r3-native-probe.cjs");
       yield* fs.writeFileString(probeFile, NATIVE_PROBE);
@@ -655,6 +803,12 @@ export const verifyWindowsReleaseArtifacts = Effect.fn("r3Release.verifyWindowsA
     const path = yield* Path.Path;
     const problem = windowsOutputProblem(yield* fs.readDirectory(input.output), input.plan);
     if (problem) return yield* failure("verify Windows release assets", problem);
+    yield* verifyUpdaterMetadata(
+      input.output,
+      input.plan,
+      input.plan.windowsMetadata,
+      input.plan.windowsInstaller,
+    );
     const installer = path.join(input.output, input.plan.windowsInstaller);
     const { report, error } = yield* windowsInstallerSmokeTest({ ...input, installer });
     yield* writeJson(path.join(input.output, "r3-windows-smoke.json"), report);

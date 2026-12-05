@@ -45,6 +45,7 @@ import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { repairMovedInBotThreads } from "../r3/MovedInBotRepair.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
@@ -496,7 +497,22 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
   Effect.gen(function* () {
     yield* (yield* BotEventRouter.BotEventRouter).start();
     const bots = yield* BotService.BotService;
-    yield* Effect.forkScoped(Effect.andThen(bots.pinMainThreadsOnce, bots.moveToDelegateOnlyOnce));
+    yield* Effect.forkScoped(
+      bots.pinMainThreadsOnce.pipe(
+        Effect.andThen(bots.moveToDelegateOnlyOnce),
+        Effect.andThen(bots.quietArchivedBotsOnce),
+        Effect.andThen(bots.matchRoutineModesOnce),
+        Effect.andThen(bots.matchMainChatModesOnce),
+        // R3: bot threads and main-chat modes that earlier move-ins got wrong.
+        Effect.andThen(
+          repairMovedInBotThreads().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not repair bot threads an R3 move-in brought", { cause }),
+            ),
+          ),
+        ),
+      ),
+    );
   }),
 ).pipe(
   Layer.provideMerge(BotEventRouter.layer),
@@ -507,6 +523,8 @@ const layerBotEventRouterStarted = Layer.effectDiscard(
       layerEventSink,
       ProjectionStore.layer,
       ProjectStore.layer,
+      ThreadCommandExecutor.layer,
+      layerThreadManagementProvided,
     ),
   ),
 );

@@ -128,11 +128,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
-  const offersGit =
-    props.gitCwd !== null &&
+  const isNoProjectThread =
     serverConfig !== undefined &&
     project !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+  const offersGit =
+    props.gitCwd !== null && project !== null && serverConfig !== undefined && !isNoProjectThread;
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -191,7 +192,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         const show = {
           environment: density === "full" && visible.environment,
           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
-          scripts: visible.scripts && props.activeProjectScripts !== undefined,
+          // R3: a No project thread has no project to hold scripts.
+          scripts:
+            visible.scripts && props.activeProjectScripts !== undefined && !isNoProjectThread,
           branch: offersGit && folderIsRepo && visible.branch,
           // Without a branch selector, linked pull requests still need somewhere to show.
           pullRequests: !(offersGit && folderIsRepo) && visible.branch,

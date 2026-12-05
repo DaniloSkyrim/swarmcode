@@ -1,5 +1,6 @@
 import { R3MoveInRecord, type R3MoveInMode } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -14,6 +15,12 @@ const prettyJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 const recordPath = Effect.fn("R3AutoMoveIn.recordPath")(function* (stateDir: string) {
   return (yield* Path.Path).join(stateDir, MOVE_IN_RECORD_FILE);
+});
+
+/** Whether this server runs on T3 Code's own home, where T3's own server would fight it for the lock. */
+export const servesT3Home = Effect.fn("R3AutoMoveIn.servesT3Home")(function* (stateDir: string) {
+  const path = yield* Path.Path;
+  return path.resolve(stateDir) === path.join(yield* HostProcess.HomeDirectory, ".t3", "userdata");
 });
 
 /** The record, or none when it is missing. One that can't be read counts as missing. */

@@ -332,6 +332,21 @@ function Panel({
   );
 }
 
+it("offers no project scripts in a No project thread, as a project thread does", async () => {
+  {
+    using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+    await using _screen = await render(<Panel fixture={fixture} withScripts />);
+    await expect.element(page.getByRole("button", { name: "Add project script" })).toBeVisible();
+  }
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: `${SCRATCH_ROOT}/thread` });
+  await using _screen = await render(<Panel fixture={fixture} withScripts />);
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Add project script" }))
+    .not.toBeInTheDocument();
+});
+
+
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";
   const draftId = DraftId.make("multi-model-draft");

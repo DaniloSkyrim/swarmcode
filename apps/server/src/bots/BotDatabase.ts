@@ -91,6 +91,14 @@ const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
         moved_at TEXT NOT NULL
       )
     `;
+  // Routines archiving a bot paused, so restoring it resumes those and not ones the user paused.
+  yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_archive_paused_routines (
+        scheduled_task_id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        paused_at TEXT NOT NULL
+      )
+    `;
   // What a move-in from an R3 install wrote here, claimed before each write so a rerun skips it.
   yield* sql`
       CREATE TABLE IF NOT EXISTS r3_move_in_items (

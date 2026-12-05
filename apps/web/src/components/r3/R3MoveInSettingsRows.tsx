@@ -59,6 +59,10 @@ function R3MoveInSettingsRow({
   if (result._tag !== "Success" || result.value === null) return null;
   const view = result.value;
   const switchable = switchableT3Autostart(view);
+  // The OS's own state: an entry turned off by hand or by a script reads as off too.
+  const t3StartsAtLogin = switchable.some((entry) => entry.state === "on");
+  // Both servers would start on T3's home at login; only turning it off stays open.
+  const cannotTurnOn = view.servesT3Home === true && !t3StartsAtLogin;
 
   const toggle = async (enabled: boolean) => {
     setPending(true);
@@ -102,14 +106,18 @@ function R3MoveInSettingsRow({
           title={gt`T3 Code opens by itself`}
           description={
             error ??
-            (view.t3Autostart.stoppedByR3
-              ? gt`Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.`
-              : gt`T3 Code starts at login and can take the shared data from R3 Code.`)
+            (t3StartsAtLogin
+              ? gt`T3 Code starts at login and can take the shared data from R3 Code.`
+              : cannotTurnOn
+                ? gt`R3 Code now runs on T3 Code's data, so T3 Code can't also open at login.`
+                : view.t3Autostart.stoppedByR3
+                  ? gt`Off. R3 Code turned off T3 Code's startup entries so it keeps the shared data. Turning this on lets T3 Code start at login again.`
+                  : gt`Off. T3 Code's startup entries are turned off. Turning this on lets T3 Code start at login again.`)
           }
           control={
             <Switch
-              checked={!view.t3Autostart.stoppedByR3}
-              disabled={!canSwitch || pending}
+              checked={t3StartsAtLogin}
+              disabled={!canSwitch || pending || cannotTurnOn}
               onCheckedChange={(checked) => void toggle(checked)}
               aria-label={gt`T3 Code opens by itself`}
             />

@@ -92,9 +92,11 @@ export function useSidebarBots(input: {
     toggleBotMode,
     threads,
     bots: withEffectiveBotActivity(bots, threads),
-    /** Bot mode draws each bot's main chat under its bot, so the list leaves it out. */
+    /** A bot's row stands for its main chat, so the list leaves main chats out in either mode. */
     listThreads: <T extends BotOwnedThread>(listed: readonly T[]): readonly T[] =>
-      treeShown ? listed.filter((thread) => !mainKeys.has(threadOwnerKey(thread))) : listed,
+      supported && mainKeys.size > 0
+        ? listed.filter((thread) => !mainKeys.has(threadOwnerKey(thread)))
+        : listed,
     /** Bot mode gives a bot's delegated work its own row; the list folds it into its parent. */
     ownRowKey: (ref: ScopedThreadRef): string | null => {
       const key = scopedThreadKey(ref);
