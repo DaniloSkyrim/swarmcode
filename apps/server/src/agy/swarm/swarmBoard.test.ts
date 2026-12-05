@@ -748,4 +748,16 @@ it("postsBeforeSeq slices by binary search with accurate hasMore", () => {
   const empty = Board.postsBeforeSeq(swarm.posts, 1, 10);
   assert.deepStrictEqual(empty.posts, []);
   assert.isFalse(empty.hasMore);
+
+  const nonPositiveBefore = Board.postsBeforeSeq(swarm.posts, 0, 10);
+  assert.deepStrictEqual(nonPositiveBefore.posts, []);
+  assert.isFalse(nonPositiveBefore.hasMore);
+
+  const negativeLimitOnEmpty = Board.postsBeforeSeq([], 1, -5);
+  assert.deepStrictEqual(negativeLimitOnEmpty.posts, []);
+  assert.isFalse(negativeLimitOnEmpty.hasMore);
+
+  const zeroLimit = Board.postsBeforeSeq(swarm.posts, 4, 0);
+  assert.deepStrictEqual(zeroLimit.posts, []);
+  assert.isTrue(zeroLimit.hasMore);
 });

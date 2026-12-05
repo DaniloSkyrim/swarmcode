@@ -652,7 +652,8 @@ export function postsBeforeSeq(
     else high = mid;
   }
   const end = low;
-  const start = Math.max(0, end - limit);
+  const boundedLimit = Math.max(0, Math.floor(limit));
+  const start = Math.max(0, end - boundedLimit);
   return {
     posts: posts.slice(start, end),
     hasMore: start > 0,

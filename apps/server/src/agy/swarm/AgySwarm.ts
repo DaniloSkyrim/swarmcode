@@ -29,6 +29,7 @@ import {
   collectToolFilePaths,
   searchToolLabelParts,
 } from "@t3tools/shared/toolActivity";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -916,12 +917,14 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       ),
       Effect.onInterrupt(() => fileSystem.remove(tmpFile).pipe(Effect.ignore)),
       Effect.catchCause((cause) =>
-        fileSystem
-          .remove(tmpFile)
-          .pipe(
-            Effect.ignore,
-            Effect.andThen(Effect.logWarning("agy swarm save failed", { cause })),
-          ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : fileSystem
+              .remove(tmpFile)
+              .pipe(
+                Effect.ignore,
+                Effect.andThen(Effect.logWarning("agy swarm save failed", { cause })),
+              ),
       ),
     );
   });
@@ -1058,20 +1061,25 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       cancel,
     };
     const flushFiber = yield* withoutParentSpan(
-      Effect.raceFirst(Effect.sleep(Duration.millis(metricsFlushMs)), Deferred.await(cancel)).pipe(
-        Effect.andThen(
-          withSwarmLock(
-            swarmId,
-            Effect.gen(function* () {
-              if (pendingMetricsFlushes.get(swarmId) !== entry) return;
-              pendingMetricsFlushes.delete(swarmId);
-              if (!dirtyMetricsSwarms.has(swarmId)) return;
-              const targetSwarm = swarms.get(swarmId);
-              if (targetSwarm !== undefined) {
-                yield* persistToDisk(targetSwarm);
-              }
-            }),
-          ),
+      Effect.raceFirst(
+        Effect.sleep(Duration.millis(metricsFlushMs)).pipe(Effect.as(true)),
+        Deferred.await(cancel).pipe(Effect.as(false)),
+      ).pipe(
+        Effect.flatMap((shouldFlush) =>
+          shouldFlush
+            ? withSwarmLock(
+                swarmId,
+                Effect.gen(function* () {
+                  if (pendingMetricsFlushes.get(swarmId) !== entry) return;
+                  pendingMetricsFlushes.delete(swarmId);
+                  if (!dirtyMetricsSwarms.has(swarmId)) return;
+                  const targetSwarm = swarms.get(swarmId);
+                  if (targetSwarm !== undefined) {
+                    yield* persistToDisk(targetSwarm);
+                  }
+                }),
+              )
+            : Effect.void,
         ),
         Effect.ignoreCause,
       ),
@@ -1644,19 +1652,26 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       firstAtMs,
     };
     const delayedFiber = yield* withoutParentSpan(
-      Effect.raceFirst(Effect.sleep(Duration.millis(delayMs)), Deferred.await(cancel)).pipe(
-        Effect.andThen(
-          withSwarmLock(
-            swarm.id,
-            Effect.gen(function* () {
-              if (pendingCoordinatorWakes.get(swarm.id) !== entry) return;
-              pendingCoordinatorWakes.delete(swarm.id);
-              const liveCoordinator = swarm.members.find((member) => member.role === "coordinator");
-              if (liveCoordinator !== undefined) {
-                yield* ring(swarm, liveCoordinator);
-              }
-            }),
-          ),
+      Effect.raceFirst(
+        Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as(true)),
+        Deferred.await(cancel).pipe(Effect.as(false)),
+      ).pipe(
+        Effect.flatMap((shouldWake) =>
+          shouldWake
+            ? withSwarmLock(
+                swarm.id,
+                Effect.gen(function* () {
+                  if (pendingCoordinatorWakes.get(swarm.id) !== entry) return;
+                  pendingCoordinatorWakes.delete(swarm.id);
+                  const liveCoordinator = swarm.members.find(
+                    (member) => member.role === "coordinator",
+                  );
+                  if (liveCoordinator !== undefined) {
+                    yield* ring(swarm, liveCoordinator);
+                  }
+                }),
+              )
+            : Effect.void,
         ),
         Effect.ignoreCause,
       ),
@@ -2779,6 +2794,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             rungSeq.delete(target.threadId);
             consecutiveWaitTimeouts.delete(target.threadId);
             liveActivityByThread.delete(target.threadId);
+            yield* releaseWarmupSignal(ThreadId.make(target.threadId));
             yield* appendOrRefuse(swarm, {
               from: caller.name,
               text: `killed ${target.name}`,
@@ -3666,6 +3682,8 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           consecutiveWaitTimeouts.delete(event.threadId);
           if (event.type === "thread.deleted") {
             rungSeq.delete(event.threadId);
+            activeSwarmThreads.delete(event.threadId);
+            activeCoordinators.delete(event.threadId);
             return releaseWarmupSignal(event.threadId).pipe(
               Effect.andThen(clearLiveActivity(event.threadId)),
             );

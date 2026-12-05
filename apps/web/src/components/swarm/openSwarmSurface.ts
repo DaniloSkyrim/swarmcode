@@ -96,6 +96,12 @@ function openNeedsInputOrBoard(
   return true;
 }
 
+/** Cancels any pending deferred jump wait (e.g. when switching threads or unmounting). */
+export function cancelPendingSwarmJump(): void {
+  cancelPendingJump?.();
+  cancelPendingJump = null;
+}
+
 /**
  * Jumps directly to the next swarm member awaiting user input; if none is waiting,
  * opens the swarm board instead so the user can inspect member states.
@@ -104,8 +110,7 @@ export function jumpToNextNeedsInputMember(
   threadRef: ScopedThreadRef,
   navigate: (target: ScopedThreadRef) => void,
 ): boolean {
-  cancelPendingJump?.();
-  cancelPendingJump = null;
+  cancelPendingSwarmJump();
   const atom = agySwarmEnvironment.swarm({
     environmentId: threadRef.environmentId,
     input: { threadId: threadRef.threadId },
@@ -117,6 +122,7 @@ export function jumpToNextNeedsInputMember(
   }
   // When the swarm panel has been closed past idleTtlMs, wait briefly for the first snapshot.
   let settled = false;
+  let jumped = false;
   let unsubscribe = () => {};
   const cancel = () => {
     if (settled) return;
@@ -130,7 +136,7 @@ export function jumpToNextNeedsInputMember(
   ) => {
     if (settled) return;
     cancel();
-    openNeedsInputOrBoard(threadRef, navigate, swarm);
+    jumped = openNeedsInputOrBoard(threadRef, navigate, swarm);
   };
   cancelPendingJump = cancel;
   const timer = window.setTimeout(() => finish(null), JUMP_WAIT_MS);
@@ -143,5 +149,5 @@ export function jumpToNextNeedsInputMember(
     { immediate: true },
   );
   if (settled) unsubscribe();
-  return false;
+  return jumped;
 }

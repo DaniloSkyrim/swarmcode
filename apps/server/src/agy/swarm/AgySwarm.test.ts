@@ -14,10 +14,12 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -3935,4 +3937,134 @@ it.effect("retries transient PermissionDenied/Busy rename failures when persisti
       assert.isFalse(files.some((file) => file.includes(".tmp")));
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "clears active thread flags on thread.deleted and propagates interruption during rename retry",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* realFs.makeTempDirectoryScoped({
+          prefix: "agy-swarm-delete-interrupt-",
+        });
+        let blockRenameOnTitle = false;
+        const renameBlocked = yield* Deferred.make<void>();
+        const flakyFs = {
+          ...realFs,
+          rename: (from: string, to: string) =>
+            Effect.suspend(() => {
+              if (blockRenameOnTitle && to.endsWith(".json")) {
+                return Deferred.succeed(renameBlocked, undefined).pipe(
+                  Effect.andThen(Effect.fail({ reason: { _tag: "Busy" } } as never)),
+                );
+              }
+              return realFs.rename(from, to);
+            }),
+        } as unknown as FileSystem.FileSystem;
+
+        const coordinatorId = ThreadId.make("thread:coordinator-del-int");
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [coordinatorId, makeShell(coordinatorId, "completed")],
+        ]);
+        const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+        const eventsSubscribed = yield* Deferred.make<void>();
+        const threads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed")),
+          sendToThread: () => Effect.void,
+          dispatch: () => Effect.void,
+          streamDomainEvents: Stream.unwrap(
+            Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(events);
+              yield* Deferred.succeed(eventsSubscribed, undefined);
+              return Stream.fromSubscription(sub);
+            }),
+          ),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+        const launches = {
+          launch: (input: { readonly threadId: ThreadId }) =>
+            Effect.sync(() => {
+              shells.set(input.threadId, makeShell(input.threadId, "completed"));
+              return { projection: { thread: shells.get(input.threadId) } };
+            }),
+        } as unknown as ThreadLaunchService.ThreadLaunchService["Service"];
+
+        const layer = AgySwarm.makeLayer({
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          renameRetryDelayMs: 60_000,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.succeed(FileSystem.FileSystem, flakyFs),
+              Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+              Layer.succeed(ThreadLaunchService.ThreadLaunchService, launches),
+              Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                getProviders: Effect.succeed([]),
+              } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+              Layer.succeed(
+                GitWorkflowService.GitWorkflowService,
+                {} as unknown as GitWorkflowService.GitWorkflowService["Service"],
+              ),
+              Layer.succeed(
+                ProjectService.ProjectService,
+                {} as unknown as ProjectService.ProjectService["Service"],
+              ),
+            ),
+          ),
+        );
+
+        const built = yield* Layer.build(layer);
+        const swarm = Context.get(built, AgySwarm.AgySwarm);
+        yield* Deferred.await(eventsSubscribed);
+
+        yield* swarm.add(coordinatorId, { name: "w1", brief: "work" });
+        const snap = yield* swarm.snapshot(coordinatorId);
+        const workerId = ThreadId.make(snap!.members.find((m) => m.name === "w1")!.threadId);
+        assert.isTrue(AgySwarm.isActiveSwarmCoordinator(stateDir, coordinatorId));
+        assert.isTrue(AgySwarm.isSwarmThreadOrPending(stateDir, workerId));
+
+        // Interrupting during rename retry delay must propagate interruption and remove the temp file.
+        blockRenameOnTitle = true;
+        const titleFiber = yield* swarm
+          .setTitle(coordinatorId, "Interrupted Title", undefined)
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(renameBlocked);
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(titleFiber);
+        const exit = yield* Fiber.await(titleFiber);
+        assert.isTrue(Exit.isFailure(exit));
+        if (Exit.isFailure(exit)) {
+          assert.isTrue(Cause.hasInterruptsOnly(exit.cause));
+        }
+        const files = yield* realFs.readDirectory(path.join(stateDir, "agy", "swarms"));
+        assert.isFalse(files.some((file) => file.includes(".tmp")));
+        blockRenameOnTitle = false;
+
+        // thread.deleted must clear active coordinator/thread tracking immediately.
+        yield* PubSub.publish(events, {
+          id: EventId.make("evt-del-worker"),
+          threadId: workerId,
+          occurredAt: now,
+          type: "thread.deleted",
+          payload: { threadId: workerId },
+        } as unknown as OrchestrationV2DomainEvent);
+        yield* PubSub.publish(events, {
+          id: EventId.make("evt-del-coord"),
+          threadId: coordinatorId,
+          occurredAt: now,
+          type: "thread.deleted",
+          payload: { threadId: coordinatorId },
+        } as unknown as OrchestrationV2DomainEvent);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.isFalse(AgySwarm.isSwarmThreadOrPending(stateDir, workerId));
+        assert.isFalse(AgySwarm.isActiveSwarmCoordinator(stateDir, coordinatorId));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );

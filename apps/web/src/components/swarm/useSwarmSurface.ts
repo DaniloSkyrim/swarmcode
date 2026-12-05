@@ -8,6 +8,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useAgySwarm } from "~/state/agySwarm";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import {
+  cancelPendingSwarmJump,
   jumpToNextNeedsInputMember,
   markSwarmAutoOpened,
   openSwarmSurface,
@@ -49,11 +50,12 @@ export function useSwarmSurface(
   const inSwarm = swarm !== null;
   const sawNoSwarmKeyRef = useRef<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels an in-flight entrance overlay if the user switches away from this thread
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels in-flight entrance overlay and deferred jump if the user switches away from this thread
   useEffect(() => {
     if (!threadKey) return;
     return () => {
       cancelSwarmEntrance(threadKey);
+      cancelPendingSwarmJump();
     };
   }, [threadKey]);
 

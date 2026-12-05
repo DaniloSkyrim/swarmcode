@@ -556,7 +556,9 @@ export function wrapAntigravityOrchestratorRuntime(
           phase1.response.stopReason !== "end_turn" ||
           phase1.handoff?.action !== "execute"
         ) {
-          yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+          if (!planOnly) {
+            yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+          }
           modeForcedToPlan = false;
           return totalUsage ? { ...phase1.response, usage: totalUsage } : phase1.response;
         }
@@ -591,7 +593,9 @@ export function wrapAntigravityOrchestratorRuntime(
           }
         }
 
-        yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+        if (!planOnly) {
+          yield* applySessionModeIfSupported(runtime, desiredSessionMode);
+        }
         modeForcedToPlan = false;
         return totalUsage ? { ...lastResponse, usage: totalUsage } : lastResponse;
       }).pipe(
@@ -601,7 +605,9 @@ export function wrapAntigravityOrchestratorRuntime(
             activeFilter = null;
             if (modeForcedToPlan && !planOnly) {
               modeForcedToPlan = false;
-              yield* applySessionModeIfSupported(runtime, desiredSessionMode).pipe(Effect.ignore);
+              yield* applySessionModeIfSupported(runtime, desiredSessionMode).pipe(
+                Effect.ignoreCause,
+              );
             }
           }),
         ),

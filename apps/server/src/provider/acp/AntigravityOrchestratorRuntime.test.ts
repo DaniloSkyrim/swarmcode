@@ -410,6 +410,99 @@ describe("AntigravityOrchestratorRuntime", () => {
 
       const promptCalls = mock.calls.filter((call) => call.type === "prompt");
       expect(promptCalls).toHaveLength(1);
+      const modeState = yield* mock.runtime.getModeState;
+      expect(modeState?.currentModeId).toBe("plan");
+    }),
+  );
+
+  it.effect("keeps plan mode after setMode('plan') and restores mode when Phase 3 fails", () =>
+    Effect.gen(function* () {
+      const planMock = makeMockAcpRuntime([
+        {
+          chunks: [
+            'Plan\n<t3_orchestrator_handoff action="execute">Do it</t3_orchestrator_handoff>',
+          ],
+        },
+      ]);
+      const planWrapped = wrapAntigravityOrchestratorRuntime(planMock.runtime);
+      planWrapped.controller.setPair({
+        plannerModel: "gemini-4-neon",
+        plannerEffort: "medium",
+        executorModel: "gemini-4-hydrogen",
+        executorEffort: "medium",
+      });
+      yield* planWrapped.runtime.handleSessionUpdate(() => Effect.void);
+      yield* planWrapped.runtime.setMode("plan");
+      yield* planWrapped.runtime.prompt({ prompt: [{ type: "text", text: "Stay in plan" }] });
+      expect((yield* planMock.runtime.getModeState)?.currentModeId).toBe("plan");
+
+      const phase3Mock = makeMockAcpRuntime([
+        {
+          chunks: [
+            'Plan\n<t3_orchestrator_handoff action="execute">Edit</t3_orchestrator_handoff>',
+          ],
+        },
+        {
+          toolUpdates: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "tc-edit",
+              title: "Edit file",
+              kind: "edit",
+              status: "completed",
+            },
+          ],
+          chunks: ["Edited."],
+        },
+        { failError: new Error("review failed") },
+      ]);
+      const phase3Wrapped = wrapAntigravityOrchestratorRuntime(phase3Mock.runtime);
+      phase3Wrapped.controller.setPair({
+        plannerModel: "gemini-4-neon",
+        plannerEffort: "high",
+        executorModel: "gemini-4-hydrogen",
+        executorEffort: "low",
+      });
+      yield* phase3Wrapped.runtime.handleSessionUpdate(() => Effect.void);
+      yield* phase3Wrapped.runtime.setMode("auto");
+      const result = yield* Effect.exit(
+        phase3Wrapped.runtime.prompt({ prompt: [{ type: "text", text: "Run full flow" }] }),
+      );
+      expect(result._tag).toBe("Failure");
+      expect((yield* phase3Mock.runtime.getModeState)?.currentModeId).toBe("auto");
+    }),
+  );
+
+  it.effect("preserves original prompt failure when cleanup mode lookup defects", () =>
+    Effect.gen(function* () {
+      const mock = makeMockAcpRuntime([{ failError: new Error("planner boom") }]);
+      let getModeCalls = 0;
+      const flakyRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
+        ...mock.runtime,
+        getModeState: Effect.suspend(() => {
+          getModeCalls += 1;
+          if (getModeCalls > 1) {
+            return Effect.die(new Error("runtime closed during cleanup"));
+          }
+          return mock.runtime.getModeState;
+        }),
+      };
+      const { runtime, controller } = wrapAntigravityOrchestratorRuntime(flakyRuntime);
+      controller.setPair({
+        plannerModel: "gemini-4-neon",
+        plannerEffort: "high",
+        executorModel: "gemini-4-hydrogen",
+        executorEffort: "low",
+      });
+      yield* runtime.handleSessionUpdate(() => Effect.void);
+      const result = yield* Effect.exit(
+        runtime.prompt({ prompt: [{ type: "text", text: "Fail cleanly" }] }),
+      );
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") {
+        expect(String(result.cause)).toContain("planner boom");
+        expect(String(result.cause)).not.toContain("runtime closed during cleanup");
+      }
     }),
   );
 
