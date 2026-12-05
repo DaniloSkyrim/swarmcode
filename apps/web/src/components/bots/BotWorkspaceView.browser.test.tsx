@@ -432,7 +432,7 @@ it("runs a playbook from the 1-click header popover and routes integrations sett
     expect(fixture.startTurn).toHaveBeenCalledTimes(1);
 
     await userEvent.click(page.getByRole("button", { name: "Review changed IDENTITY.md file" }));
-    await expect.element(page.getByRole("tab", { name: "Memory", selected: true })).toBeVisible();
+    await expect.element(page.getByRole("tab", { name: /^Memory/, selected: true })).toBeVisible();
 
     await userEvent.click(page.getByRole("tab", { name: "Apps" }));
     await userEvent.click(page.getByRole("button", { name: "Integrations settings" }));

@@ -206,6 +206,7 @@ export function BotWorkspaceHeaderActions({
             <Button
               aria-expanded={playbooksPopoverOpen}
               aria-haspopup="dialog"
+              aria-label={gt`Playbooks`}
               size="xs"
               variant="outline"
             >
