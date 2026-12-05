@@ -296,7 +296,18 @@ export interface ChatMarkdownContextReference {
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
+const MAX_SHOWN_STREAMING_IDS = 512;
 const shownStreamingIds = new Set<string>();
+
+function rememberShownStreamingId(id: string): void {
+  if (shownStreamingIds.has(id)) {
+    shownStreamingIds.delete(id);
+  } else if (shownStreamingIds.size >= MAX_SHOWN_STREAMING_IDS) {
+    const oldest = shownStreamingIds.values().next().value;
+    if (oldest !== undefined) shownStreamingIds.delete(oldest);
+  }
+  shownStreamingIds.add(id);
+}
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
   document: FileTextIcon,
@@ -2276,7 +2287,7 @@ function ChatMarkdown({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
-    if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
+    if (isStreaming && streamingId !== undefined) rememberShownStreamingId(streamingId);
   }, [isStreaming, streamingId]);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.

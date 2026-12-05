@@ -791,7 +791,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
   const inlineFileIdSet = (() => {
-    if (questionAttachmentTarget) return new Set<string>();
+    if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
     const contextIds = new Set(collectInlineContextIds(prompt));
     return new Set(
       composerFiles

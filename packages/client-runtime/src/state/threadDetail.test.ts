@@ -20,7 +20,11 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ProjectionEvents,
+  getProjectionArrayReplacementIndex,
+} from "./orchestrationV2Projection.ts";
 import type { ThreadStructureVisibleTurnItem } from "./models.ts";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -567,5 +571,84 @@ describe("deriveWorkspaceMutationId", () => {
     expect(deriveWorkspaceMutationId(finished, null)).not.toBe(
       deriveWorkspaceMutationId(running, null),
     );
+  });
+});
+
+describe("streaming O(1) fast-path and quiet derived atom stability", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+
+  it("keeps quiet derived atoms and timeline rows stable across multi-chunk streaming bursts", () => {
+    const initial = withItem(assistant);
+    const state = (projection: OrchestrationV2ThreadProjection) =>
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+    const stateAtom = Atom.make(state(initial));
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const registry = AtomRegistry.make();
+    const quietAtom = details.quietThreadAtom(ref);
+    const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+    const textAtom = details.assistantMessageTextAtom(ref, assistant.id);
+    const queueAtom = details.queueWorkflowAtom(ref);
+    const stopAtom = details.runStopAtom(ref);
+    const queuedCountAtom = details.queuedCountAtom(ref);
+    const checkpointsAtom = details.checkpointSummariesAtom(ref);
+    const pendingAtom = details.pendingRequestsAtom(ref);
+    const unmounts = [
+      registry.mount(quietAtom),
+      registry.mount(timelineAtom),
+      registry.mount(textAtom),
+      registry.mount(queueAtom),
+      registry.mount(stopAtom),
+      registry.mount(queuedCountAtom),
+      registry.mount(checkpointsAtom),
+      registry.mount(pendingAtom),
+    ];
+
+    const quietBefore = registry.get(quietAtom);
+    const timelineBefore = registry.get(timelineAtom);
+    const queueBefore = registry.get(queueAtom);
+    const stopBefore = registry.get(stopAtom);
+    const countBefore = registry.get(queuedCountAtom);
+    const checkpointsBefore = registry.get(checkpointsAtom);
+    const pendingBefore = registry.get(pendingAtom);
+
+    // Apply three consecutive streaming chunks including batched message + turn-item deltas.
+    let current: OrchestrationV2ThreadProjection = initial;
+    for (const chunk of ["Hello", "Hello world", "Hello world!"]) {
+      const next = applyOrchestrationV2ProjectionEvents(current, [
+        {
+          id: EventId.make(`msg-${chunk}`),
+          type: "message.updated",
+          threadId: v2ThreadId,
+          occurredAt: later,
+          payload: { ...assistantMessage, text: chunk, updatedAt: later },
+        },
+        {
+          id: EventId.make(`item-${chunk}`),
+          type: "turn-item.updated",
+          threadId: v2ThreadId,
+          occurredAt: later,
+          payload: { ...assistant, text: chunk, updatedAt: later },
+        },
+      ])!;
+      expect(getProjectionArrayReplacementIndex(current.messages, next.messages)).toBe(0);
+      expect(getProjectionArrayReplacementIndex(current.turnItems, next.turnItems)).toBe(0);
+      expect(
+        getProjectionArrayReplacementIndex(current.visibleTurnItems, next.visibleTurnItems),
+      ).toBe(0);
+      current = next;
+      registry.set(stateAtom, state(current));
+    }
+
+    expect(registry.get(textAtom)).toBe("Hello world!");
+    expect(registry.get(quietAtom)).toBe(quietBefore);
+    expect(registry.get(timelineAtom)).toBe(timelineBefore);
+    expect(registry.get(queueAtom)).toBe(queueBefore);
+    expect(registry.get(stopAtom)).toBe(stopBefore);
+    expect(registry.get(queuedCountAtom)).toBe(countBefore);
+    expect(registry.get(checkpointsAtom)).toBe(checkpointsBefore);
+    expect(registry.get(pendingAtom)).toBe(pendingBefore);
+
+    for (const unmount of unmounts) unmount();
+    registry.dispose();
   });
 });

@@ -2,8 +2,10 @@ const motionTiming = { duration: 150, easing: "ease-out" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
+// Skip measuring known off-screen content-visibility:auto rows once the list grows past one viewport.
+const VIEWPORT_OBSERVER_ROW_THRESHOLD = 40;
 
-type RowPosition = { top: number; left: number; width: number; height: number };
+export type RowPosition = { top: number; left: number; width: number; height: number };
 
 function progress(animation: Animation) {
   return animation.playState === "finished"
@@ -23,6 +25,24 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   const exiting = new Map<HTMLElement, Animation>();
   let released: { tops: Map<HTMLElement, number>; scrollTop: number } | null = null;
   const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+  const observedRows = new Set<HTMLElement>();
+  const visibleRows = new Set<HTMLElement>();
+  let hasObservedVisibility = false;
+  const visibilityObserver =
+    scroller !== null && typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(
+          (entries) => {
+            hasObservedVisibility = true;
+            for (const entry of entries) {
+              const target = entry.target;
+              if (!(target instanceof HTMLElement)) continue;
+              if (entry.isIntersecting) visibleRows.add(target);
+              else visibleRows.delete(target);
+            }
+          },
+          { root: scroller, rootMargin: "240px 0px" },
+        )
+      : null;
   const originalPaddingBottom = parent.style.paddingBottom;
   let releasePadding = 0;
   let scrollTop = scroller?.scrollTop ?? 0;
@@ -137,13 +157,13 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
 
   return {
-    update(animate: boolean) {
-      if (disposed) return;
+    update(animate: boolean): ReadonlyMap<HTMLElement, RowPosition> | undefined {
+      if (disposed) return undefined;
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
       if (parent.getClientRects().length === 0) {
         suspend();
-        return;
+        return undefined;
       }
       if (released !== null && scroller !== null) {
         // Removing drag-only overflow can clamp the viewport. Keep only the space the release
@@ -152,19 +172,46 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (missing > 0) setReleasePadding(releasePadding + missing);
         scroller.scrollTop = released.scrollTop;
       } else trimReleasePadding();
-      const next = new Map(
-        Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
-          .map((node) => [
-            node,
-            {
-              top: node.offsetTop,
-              left: node.offsetLeft,
-              width: node.offsetWidth,
-              height: node.offsetHeight,
-            },
-          ]),
-      );
+      const children: HTMLElement[] = [];
+      for (const node of parent.children) {
+        if (node instanceof HTMLElement && !exiting.has(node)) children.push(node);
+      }
+      if (visibilityObserver !== null) {
+        const currentSet = new Set(children);
+        for (const node of observedRows) {
+          if (!currentSet.has(node)) {
+            visibilityObserver.unobserve(node);
+            observedRows.delete(node);
+            visibleRows.delete(node);
+          }
+        }
+        for (const node of children) {
+          if (!observedRows.has(node)) {
+            observedRows.add(node);
+            visibilityObserver.observe(node);
+          }
+        }
+      }
+      const filterByVisibility =
+        visibilityObserver !== null &&
+        hasObservedVisibility &&
+        children.length > VIEWPORT_OBSERVER_ROW_THRESHOLD;
+      const next = new Map<HTMLElement, RowPosition>();
+      for (const node of children) {
+        if (filterByVisibility && !visibleRows.has(node) && positions?.has(node) !== true) {
+          continue;
+        }
+        if (filterByVisibility && !visibleRows.has(node)) {
+          // Off-screen content-visibility:auto rows stay layout-skipped.
+          continue;
+        }
+        next.set(node, {
+          top: node.offsetTop,
+          left: node.offsetLeft,
+          width: node.offsetWidth,
+          height: node.offsetHeight,
+        });
+      }
       let fadeCount = 0;
       if (positions !== null) {
         for (const [node, position] of positions) {
@@ -268,6 +315,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       }
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
+      return next;
     },
     release() {
       suspend();
@@ -286,6 +334,9 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     suspend,
     dispose() {
       suspend();
+      visibilityObserver?.disconnect();
+      observedRows.clear();
+      visibleRows.clear();
       scroller?.removeEventListener("scroll", trackScroll);
       parent.style.paddingBottom = originalPaddingBottom;
       disposed = true;

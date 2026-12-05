@@ -165,7 +165,18 @@ function NativeAppToolActivityIcon(props: {
   );
 }
 
+const MAX_LOADED_TOOL_ACTIVITY_ICONS = 512;
 const loadedToolActivityIconSrcs = new Map<string, string>();
+
+function rememberLoadedToolActivityIcon(cacheKey: string, src: string): void {
+  if (loadedToolActivityIconSrcs.has(cacheKey)) {
+    loadedToolActivityIconSrcs.delete(cacheKey);
+  } else if (loadedToolActivityIconSrcs.size >= MAX_LOADED_TOOL_ACTIVITY_ICONS) {
+    const oldest = loadedToolActivityIconSrcs.keys().next().value;
+    if (oldest !== undefined) loadedToolActivityIconSrcs.delete(oldest);
+  }
+  loadedToolActivityIconSrcs.set(cacheKey, src);
+}
 
 function ToolActivityImageIcon(props: {
   cacheKey: string;
@@ -220,7 +231,7 @@ function ToolActivityImageIcon(props: {
           referrerPolicy="no-referrer"
           className="hidden"
           onLoad={() => {
-            loadedToolActivityIconSrcs.set(props.cacheKey, props.src);
+            rememberLoadedToolActivityIcon(props.cacheKey, props.src);
             setDisplayedSrc(props.src);
           }}
           onError={() => handleLoadError(props.src)}

@@ -23,24 +23,34 @@ function isOrchestrationV2SupersededInterrupt(input: {
     return false;
   }
 
-  const isSuperseded = input.attempts.some(
-    (attempt) =>
+  let isSuperseded = false;
+  for (let index = input.attempts.length - 1; index >= 0; index -= 1) {
+    const attempt = input.attempts[index]!;
+    if (
       attempt.runId === item.runId &&
       attempt.rootNodeId === item.nodeId &&
-      attempt.status === "superseded",
-  );
+      attempt.status === "superseded"
+    ) {
+      isSuperseded = true;
+      break;
+    }
+  }
   if (!isSuperseded) {
     return false;
   }
 
   // Show paired stop-then-steer results; hide legacy plain-steer results without matching requests.
-  const hasMatchingRequest = input.items.some(
-    (candidate) =>
+  for (let index = input.items.length - 1; index >= 0; index -= 1) {
+    const candidate = input.items[index]!;
+    if (
       candidate.type === "run_interrupt_request" &&
       candidate.status !== "cancelled" &&
-      candidate.runId === item.runId,
-  );
-  return !hasMatchingRequest;
+      candidate.runId === item.runId
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // A run that started received its queued input, even if recovery cancelled it later.
@@ -55,22 +65,26 @@ export function isOrchestrationV2TurnItemVisible(input: {
   readonly items: ReadonlyArray<TimelineTurnItem>;
 }): boolean {
   const { item } = input;
-  if (
-    item.runId !== null &&
-    input.runs.some((run) => run.id === item.runId && run.status === "rolled_back")
-  ) {
-    return false;
-  }
-
-  // A steer can return to the queue before delivery. Keep its retained item out
-  // of conversation history until its run starts; cancelled undelivered inputs stay hidden.
-  if (
-    item.type === "user_message" &&
-    item.inputIntent === "queued_turn" &&
-    item.runId !== null &&
-    input.runs.some((run) => run.id === item.runId && isHeldRun(run))
-  ) {
-    return false;
+  if (item.runId !== null) {
+    // Runs arrive oldest-to-newest and live updates target the newest run.
+    let run: TimelineRun | undefined;
+    for (let index = input.runs.length - 1; index >= 0; index -= 1) {
+      const candidate = input.runs[index]!;
+      if (candidate.id === item.runId) {
+        run = candidate;
+        break;
+      }
+    }
+    if (run !== undefined) {
+      if (run.status === "rolled_back") {
+        return false;
+      }
+      // A steer can return to the queue before delivery. Keep its retained item out
+      // of conversation history until its run starts; cancelled undelivered inputs stay hidden.
+      if (item.type === "user_message" && item.inputIntent === "queued_turn" && isHeldRun(run)) {
+        return false;
+      }
+    }
   }
 
   return !isOrchestrationV2SupersededInterrupt({

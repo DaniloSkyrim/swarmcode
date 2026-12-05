@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import type { BotId, EnvironmentId } from "@t3tools/contracts";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";

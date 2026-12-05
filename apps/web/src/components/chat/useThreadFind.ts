@@ -3,6 +3,7 @@ import type { OrchestrationV2SearchThreadResult, ScopedThreadRef } from "@t3tool
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { orchestrationEnvironment } from "~/state/orchestration";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -32,16 +33,18 @@ export function useThreadFind({
   progressive?: boolean;
   skills?: readonly InlineSkill[];
 }) {
-  // Read here rather than passed in: a streamed delta re-renders only the find
-  // provider, which refreshes open results from it.
-  const content = useThreadProjection(enabled ? thread : null)?.projection;
+  const threadKey = thread ? scopedThreadKey(thread) : null;
+  const isOpen = useThreadFindOpen(thread, enabled);
+  const state = useThreadFindStore((current) =>
+    isOpen && current.threadKey === threadKey ? current : CLOSED_THREAD_FIND,
+  );
+  // Subscribe to live thread content only while Find has an active query so streamed
+  // deltas never re-render ThreadFindProvider when Find is closed or empty.
+  const hasActiveQuery = isOpen && state.query.trim().length > 0;
+  const content = useThreadProjection(hasActiveQuery ? thread : null)?.projection;
   const lastContentRef = useRef(content);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshAfterSearchRef = useRef(false);
-  const threadKey = thread ? scopedThreadKey(thread) : null;
-  const isOpen = useThreadFindOpen(thread, enabled);
-  const stored = useThreadFindStore();
-  const state = isOpen ? stored : CLOSED_THREAD_FIND;
   const theme = useRenderedAppearance();
   const requestId =
     state.localSelection && state.localSelection.theme !== theme
@@ -204,8 +207,9 @@ export function useThreadFind({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content changes
   useEffect(() => {
     if (lastContentRef.current === content) return;
+    const hadContent = lastContentRef.current !== undefined;
     lastContentRef.current = content;
-    if (!isOpen || !state.query.trim() || refreshTimerRef.current !== null) return;
+    if (!hadContent || !isOpen || !state.query.trim() || refreshTimerRef.current !== null) return;
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
       refreshLiveResults();
@@ -221,6 +225,12 @@ export function useThreadFind({
     };
   }, [threadKey, isOpen, state.query]);
 
+  const handleQueryChange = useStableCallback((query: string) => {
+    if (threadKey !== null) setThreadFindQuery(threadKey, query);
+  });
+  const handleNext = useStableCallback(() => step(1));
+  const handlePrevious = useStableCallback(() => step(-1));
+
   return {
     barProps: {
       open: isOpen,
@@ -234,11 +244,9 @@ export function useThreadFind({
         status === "error" || (status === null && !counting && navigationId === state.navigationId),
       focusRequestId: state.focusRequestId,
       onRetry: remote.refresh,
-      onQueryChange: (query: string) => {
-        if (threadKey !== null) setThreadFindQuery(threadKey, query);
-      },
-      onNext: () => step(1),
-      onPrevious: () => step(-1),
+      onQueryChange: handleQueryChange,
+      onNext: handleNext,
+      onPrevious: handlePrevious,
       onClose: closeThreadFind,
     },
     timelineProps: timeline,

@@ -38,31 +38,78 @@ export function getProjectionArrayReplacementIndex(
   return arrayReplacements.get(previous)?.get(next);
 }
 
-function replaceProjectionArrayItem<T>(
+function recordProjectionArrayReplacement(
+  previous: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+  index: number,
+): void {
+  let replacements = arrayReplacements.get(previous);
+  if (replacements === undefined) {
+    replacements = new WeakMap();
+    arrayReplacements.set(previous, replacements);
+  }
+  replacements.set(next, index);
+}
+
+export function replaceProjectionArrayItem<T>(
   items: ReadonlyArray<T>,
   index: number,
   item: T,
 ): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
-  let replacements = arrayReplacements.get(items);
-  if (replacements === undefined) {
-    replacements = new WeakMap();
-    arrayReplacements.set(items, replacements);
-  }
-  replacements.set(next, index);
+  recordProjectionArrayReplacement(items, next, index);
   return next;
+}
+
+type BatchArrayState<T> = {
+  readonly initial: ReadonlyArray<T>;
+  draft: Array<T> | undefined;
+  // -2 = untouched, >= 0 = single index replaced on initial, -1 = multiple indices or structural change
+  replacedIndex: number;
+};
+
+interface ProjectionBatchContext {
+  readonly messages: BatchArrayState<OrchestrationV2ThreadProjection["messages"][number]>;
+  readonly turnItems: BatchArrayState<OrchestrationV2ThreadProjection["turnItems"][number]>;
+  readonly visibleTurnItems: BatchArrayState<
+    OrchestrationV2ThreadProjection["visibleTurnItems"][number]
+  >;
+  readonly providerTurns: BatchArrayState<OrchestrationV2ThreadProjection["providerTurns"][number]>;
+}
+
+function replaceBatchArrayItem<T>(
+  slot: BatchArrayState<T> | undefined,
+  items: ReadonlyArray<T>,
+  index: number,
+  item: T,
+): ReadonlyArray<T> {
+  if (slot === undefined) {
+    return replaceProjectionArrayItem(items, index, item);
+  }
+  if (items === slot.draft) {
+    slot.draft[index] = item;
+    if (slot.replacedIndex !== index) slot.replacedIndex = -1;
+    return slot.draft;
+  }
+  const draft = items.slice();
+  draft[index] = item;
+  slot.draft = draft;
+  slot.replacedIndex = items === slot.initial ? index : -1;
+  return draft;
 }
 
 function upsertEntity<T extends { readonly id: unknown }>(
   items: ReadonlyArray<T>,
   item: T,
 ): ReadonlyArray<T> {
-  const index = items.findIndex((candidate) => candidate.id === item.id);
-  if (index === -1) return [...items, item];
-  const next = [...items];
-  next[index] = item;
-  return next;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const candidate = items[index]!;
+    if (candidate.id === item.id) {
+      return candidate === item ? items : replaceProjectionArrayItem(items, index, item);
+    }
+  }
+  return [...items, item];
 }
 
 // A deduped item repeats a record the stream just sent, so search newest first.
@@ -199,6 +246,7 @@ function upsertVisibleTurnItem(
   item: OrchestrationV2TurnItem,
   partialTimeline: boolean,
   latestLocalTurnOrdinal: number | null | undefined,
+  batch?: ProjectionBatchContext,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   // Streamed updates land on the newest rows. Item ids are unique, so the
@@ -220,7 +268,10 @@ function upsertVisibleTurnItem(
   ) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
-      return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
+      return replaceBatchArrayItem(batch?.visibleTurnItems, rows, index, {
+        ...next,
+        position: previous.position,
+      });
     }
   }
   if (
@@ -306,6 +357,86 @@ export function applyOrchestrationV2ProjectionEvent(
   event: OrchestrationV2DomainEvent,
   options?: ApplyOrchestrationV2ProjectionEventOptions,
 ): OrchestrationV2ThreadProjection | null {
+  return applyOrchestrationV2ProjectionEventWithBatch(projection, event, options, undefined);
+}
+
+export function applyOrchestrationV2ProjectionEvents(
+  projection: OrchestrationV2ThreadProjection | null,
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  options?: ApplyOrchestrationV2ProjectionEventOptions,
+): OrchestrationV2ThreadProjection | null {
+  if (projection === null || events.length === 0) return projection;
+  if (events.length === 1) {
+    return applyOrchestrationV2ProjectionEventWithBatch(projection, events[0]!, options, undefined);
+  }
+  const batch: ProjectionBatchContext = {
+    messages: { initial: projection.messages, draft: undefined, replacedIndex: -2 },
+    turnItems: { initial: projection.turnItems, draft: undefined, replacedIndex: -2 },
+    visibleTurnItems: {
+      initial: projection.visibleTurnItems,
+      draft: undefined,
+      replacedIndex: -2,
+    },
+    providerTurns: { initial: projection.providerTurns, draft: undefined, replacedIndex: -2 },
+  };
+  let current: OrchestrationV2ThreadProjection | null = projection;
+  for (const event of events) {
+    current = applyOrchestrationV2ProjectionEventWithBatch(current, event, options, batch);
+    if (current === null) return null;
+  }
+  if (
+    batch.messages.draft !== undefined &&
+    batch.messages.replacedIndex >= 0 &&
+    current.messages === batch.messages.draft
+  ) {
+    recordProjectionArrayReplacement(
+      batch.messages.initial,
+      batch.messages.draft,
+      batch.messages.replacedIndex,
+    );
+  }
+  if (
+    batch.turnItems.draft !== undefined &&
+    batch.turnItems.replacedIndex >= 0 &&
+    current.turnItems === batch.turnItems.draft
+  ) {
+    recordProjectionArrayReplacement(
+      batch.turnItems.initial,
+      batch.turnItems.draft,
+      batch.turnItems.replacedIndex,
+    );
+  }
+  if (
+    batch.visibleTurnItems.draft !== undefined &&
+    batch.visibleTurnItems.replacedIndex >= 0 &&
+    current.visibleTurnItems === batch.visibleTurnItems.draft
+  ) {
+    recordProjectionArrayReplacement(
+      batch.visibleTurnItems.initial,
+      batch.visibleTurnItems.draft,
+      batch.visibleTurnItems.replacedIndex,
+    );
+  }
+  if (
+    batch.providerTurns.draft !== undefined &&
+    batch.providerTurns.replacedIndex >= 0 &&
+    current.providerTurns === batch.providerTurns.draft
+  ) {
+    recordProjectionArrayReplacement(
+      batch.providerTurns.initial,
+      batch.providerTurns.draft,
+      batch.providerTurns.replacedIndex,
+    );
+  }
+  return current;
+}
+
+function applyOrchestrationV2ProjectionEventWithBatch(
+  projection: OrchestrationV2ThreadProjection | null,
+  event: OrchestrationV2DomainEvent,
+  options: ApplyOrchestrationV2ProjectionEventOptions | undefined,
+  batch: ProjectionBatchContext | undefined,
+): OrchestrationV2ThreadProjection | null {
   if (projection === null || event.threadId !== projection.thread.id) return projection;
 
   const partialTimeline = options?.partialTimeline === true;
@@ -356,12 +487,18 @@ export function applyOrchestrationV2ProjectionEvent(
     case "run.updated": {
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
-      const known = base.runs.find((run) => run.id === event.payload.id);
+      let runIndex = base.runs.length - 1;
+      while (runIndex >= 0 && base.runs[runIndex]!.id !== event.payload.id) runIndex -= 1;
+      const known = runIndex === -1 ? undefined : base.runs[runIndex];
       const run =
         event.payload.output === undefined && known?.output !== undefined
           ? { ...event.payload, output: known.output }
           : event.payload;
-      const next = { ...base, runs: upsertEntity(base.runs, run) };
+      const runs =
+        runIndex === -1
+          ? [...base.runs, run]
+          : replaceProjectionArrayItem(base.runs, runIndex, run);
+      const next = { ...base, runs };
       const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
       const wasQueued = known?.status === "queued";
       return wasQueued && event.payload.status !== "queued"
@@ -394,17 +531,21 @@ export function applyOrchestrationV2ProjectionEvent(
     }
     case "node.updated":
       return { ...base, nodes: upsertEntity(base.nodes, event.payload) };
-    case "subagent.updated":
+    case "subagent.updated": {
+      let subagentIndex = base.subagents.length - 1;
+      while (subagentIndex >= 0 && base.subagents[subagentIndex]!.id !== event.payload.id) {
+        subagentIndex -= 1;
+      }
+      const existing = subagentIndex === -1 ? undefined : base.subagents[subagentIndex];
+      const updatedSubagent = restoreSubagentBodies(event.payload, existing);
       return {
         ...base,
-        subagents: upsertEntity(
-          base.subagents,
-          restoreSubagentBodies(
-            event.payload,
-            base.subagents.find((subagent) => subagent.id === event.payload.id),
-          ),
-        ),
+        subagents:
+          subagentIndex === -1
+            ? [...base.subagents, updatedSubagent]
+            : replaceProjectionArrayItem(base.subagents, subagentIndex, updatedSubagent),
       };
+    }
     case "provider-session.attached":
     case "provider-session.updated":
       return {
@@ -428,26 +569,40 @@ export function applyOrchestrationV2ProjectionEvent(
             : base.thread,
         providerThreads: upsertEntity(base.providerThreads, event.payload),
       };
-    case "provider-turn.updated":
+    case "provider-turn.updated": {
+      let turnIndex = base.providerTurns.length - 1;
+      while (turnIndex >= 0 && base.providerTurns[turnIndex]!.id !== event.payload.id) {
+        turnIndex -= 1;
+      }
+      const existing = turnIndex === -1 ? undefined : base.providerTurns[turnIndex];
+      const tokenUsage = event.payload.tokenUsage ?? existing?.tokenUsage;
+      const turn =
+        tokenUsage === undefined || event.payload.tokenUsage !== undefined
+          ? event.payload
+          : { ...event.payload, tokenUsage };
       return {
         ...base,
-        providerTurns: upsertEntity(base.providerTurns, {
-          ...event.payload,
-          ...((event.payload.tokenUsage ??
-            base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage) ===
-          undefined
-            ? {}
-            : {
-                tokenUsage:
-                  event.payload.tokenUsage ??
-                  base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage,
-              }),
-        }),
+        providerTurns:
+          turnIndex === -1
+            ? [...base.providerTurns, turn]
+            : replaceBatchArrayItem(batch?.providerTurns, base.providerTurns, turnIndex, turn),
       };
+    }
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
-    case "message.updated":
-      return { ...base, messages: upsertEntity(base.messages, event.payload) };
+    case "message.updated": {
+      let messageIndex = base.messages.length - 1;
+      while (messageIndex >= 0 && base.messages[messageIndex]!.id !== event.payload.id) {
+        messageIndex -= 1;
+      }
+      return {
+        ...base,
+        messages:
+          messageIndex === -1
+            ? [...base.messages, event.payload]
+            : replaceBatchArrayItem(batch?.messages, base.messages, messageIndex, event.payload),
+      };
+    }
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
@@ -470,7 +625,7 @@ export function applyOrchestrationV2ProjectionEvent(
       const turnItems =
         itemIndex === -1
           ? [...projection.turnItems, payload]
-          : replaceProjectionArrayItem(projection.turnItems, itemIndex, payload);
+          : replaceBatchArrayItem(batch?.turnItems, projection.turnItems, itemIndex, payload);
       const next = { ...base, turnItems };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
@@ -482,7 +637,7 @@ export function applyOrchestrationV2ProjectionEvent(
       return {
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
-          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
+          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal, batch)
           : removeVisibleItem(visible.visibleTurnItems, payload.id),
       };
     }

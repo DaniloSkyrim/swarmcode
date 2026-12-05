@@ -10,8 +10,6 @@ import { sameData } from "./sameData.ts";
 import {
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
-  resolveActiveThreadRun,
-  runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
@@ -164,27 +162,37 @@ function toThreadStructure(projection: OrchestrationV2ThreadProjection): ThreadS
   };
 }
 
-// Overlays previous's structure on next, so the fields the strip functions
-// remove are exactly the ones ignored here.
-function sameApartFromStripped<T extends object>(
-  same: (left: T, right: T) => boolean,
+// Compare plain objects structurally while ignoring two stripped fields without allocating clones.
+function sameDataExceptTwoKeys<T extends object>(
   previous: T,
-  previousStructure: object,
   next: T,
+  skipA: string,
+  skipB: string,
 ): boolean {
-  return (
-    Object.keys(previous).length === Object.keys(next).length &&
-    same(Object.assign({}, next, previousStructure), next)
-  );
+  if (previous === next) return true;
+  const left = previous as Record<string, unknown>;
+  const right = next as Record<string, unknown>;
+  for (const key in left) {
+    if (key === skipA || key === skipB) continue;
+    if (!sameData(left[key], right[key])) return false;
+  }
+  for (const key in right) {
+    if (key === skipA || key === skipB) continue;
+    if (right[key] !== undefined && !Object.hasOwn(left, key)) return false;
+  }
+  return true;
 }
 
 function sameTurnItemStructure(previous: TurnItem, next: TurnItem): boolean {
   if (previous === next) return true;
-  const structure = toThreadStructureTurnItem(previous);
-  if (previous.id !== next.id || previous.type !== next.type || structure === previous) {
+  if (
+    previous.id !== next.id ||
+    previous.type !== next.type ||
+    (previous.type !== "assistant_message" && previous.type !== "reasoning")
+  ) {
     return false;
   }
-  return sameApartFromStripped(sameData, previous, structure, next);
+  return sameDataExceptTwoKeys(previous, next, "text", "updatedAt");
 }
 
 // A streaming reply's text also lands on its message; readers of that text read the live thread.
@@ -194,8 +202,7 @@ function sameMessageStructure(
 ): boolean {
   if (previous === next) return true;
   if (!previous.streaming || !next.streaming || previous.id !== next.id) return false;
-  const { text: _text, updatedAt: _updatedAt, ...structure } = previous;
-  return sameApartFromStripped(sameData, previous, structure, next);
+  return sameDataExceptTwoKeys(previous, next, "text", "updatedAt");
 }
 
 function sameProjectionArray<T>(
@@ -252,7 +259,7 @@ export function sameThreadStructure(
   next: OrchestrationV2ThreadProjection,
 ): boolean {
   if (previous === next) return true;
-  for (const key of Object.keys(next) as Array<keyof OrchestrationV2ThreadProjection>) {
+  for (const key in next) {
     if (
       key === "thread" ||
       key === "messages" ||
@@ -262,16 +269,12 @@ export function sameThreadStructure(
     ) {
       continue;
     }
-    if (previous[key] !== next[key]) return false;
+    const typedKey = key as keyof OrchestrationV2ThreadProjection;
+    if (previous[typedKey] !== next[typedKey]) return false;
   }
   if (
     previous.thread !== next.thread &&
-    !sameApartFromStripped(
-      sameData,
-      previous.thread,
-      toThreadStructureThread(previous.thread),
-      next.thread,
-    )
+    !sameDataExceptTwoKeys(previous.thread, next.thread, "updatedAt", "lastVisitedAt")
   ) {
     return false;
   }
@@ -391,11 +394,14 @@ export function createEnvironmentThreadDetailAtoms<E>(
   // Holds while only streamed assistant text moves, so the timeline re-renders on structure;
   // each streaming message reads its text through assistantMessageTextAtom.
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
-    let previous = EMPTY_VISIBLE_TURN_ITEMS;
+    let held = EMPTY_VISIBLE_TURN_ITEMS;
+    let latest = EMPTY_VISIBLE_TURN_ITEMS;
     return Atom.make((get) => {
       const next = get(visibleTurnItemsAtomFamily(key));
-      if (!sameApartFromStreamedAssistantText(previous, next)) previous = next;
-      return previous;
+      // Comparing the latest rows lets consecutive WeakMap replacements bypass O(N) scans.
+      if (!sameApartFromStreamedAssistantText(latest, next)) held = next;
+      latest = next;
+      return held;
     }).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-timeline-visible-turn-items:${key}`),
@@ -406,71 +412,54 @@ export function createEnvironmentThreadDetailAtoms<E>(
     const separator = key.lastIndexOf("\u0000");
     const thread = key.slice(0, separator);
     const itemId = key.slice(separator + 1);
+    let lastIndex = -1;
     return Atom.make((get) => {
-      const item = get(visibleTurnItemsAtomFamily(thread)).find(
-        (visibleItem) => visibleItem.item.id === itemId,
-      )?.item;
+      const rows = get(visibleTurnItemsAtomFamily(thread));
+      let matched = lastIndex >= 0 && lastIndex < rows.length ? rows[lastIndex] : undefined;
+      if (matched?.item.id !== itemId) {
+        matched = undefined;
+        lastIndex = -1;
+        for (let index = rows.length - 1; index >= 0; index -= 1) {
+          const candidate = rows[index]!;
+          if (candidate.item.id === itemId) {
+            matched = candidate;
+            lastIndex = index;
+            break;
+          }
+        }
+      }
+      const item = matched?.item;
       return item?.type === "assistant_message" ? item.text : null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
   });
 
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<
-      OrchestrationV2ThreadProjection,
-      "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
-    > | null = null;
-    let previousStopRequested = false;
-    let previousStructure: EnvironmentThreadStructure | null = null;
-    let stopRequested = false;
+    let previous: EnvironmentThreadStructure | null = null;
     let value: ThreadQueueWorkflowState | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      // The structure holds through streamed text, so Stop is checked without a scan per chunk.
-      const structure = get(quietThreadAtomFamily(key));
-      if (structure !== previousStructure) {
-        previousStructure = structure;
-        stopRequested =
-          structure !== null &&
-          runStopRequested(structure.projection, resolveActiveThreadRun(structure.projection)?.id);
-      }
-      if (projection === null) {
+      const thread = get(quietThreadAtomFamily(key));
+      if (thread === null) {
         previous = null;
         value = null;
-      } else if (
-        previous === null ||
-        stopRequested !== previousStopRequested ||
-        projection.thread !== previous.thread ||
-        projection.runs !== previous.runs ||
-        projection.messages !== previous.messages ||
-        projection.providerThreads !== previous.providerThreads ||
-        projection.providerSessions !== previous.providerSessions ||
-        projection.providerTurns !== previous.providerTurns
-      ) {
-        const next = deriveThreadQueueWorkflowState(projection);
+      } else if (thread !== previous) {
+        previous = thread;
+        const next = deriveThreadQueueWorkflowState(thread.projection);
         if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
-        const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
-          projection;
-        previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
-        previousStopRequested = stopRequested;
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
   });
   const runStopAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> | null = null;
+    let previous: EnvironmentThreadStructure | null = null;
     let stop: RunStopPresentation | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      if (projection === null) {
+      const thread = get(quietThreadAtomFamily(key));
+      if (thread === null) {
         previous = null;
         stop = null;
-      } else if (
-        projection.runs !== previous?.runs ||
-        projection.turnItems !== previous?.turnItems
-      ) {
-        const { runs, turnItems } = projection;
-        previous = { runs, turnItems };
-        const next = presentRunStop(previous);
+      } else if (thread !== previous) {
+        previous = thread;
+        const next = presentRunStop(thread.projection);
         if (
           next?.state !== stop?.state ||
           next?.runId !== stop?.runId ||
@@ -483,27 +472,26 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-run-stop:${key}`));
   });
   const queuedCountAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "messages"> | null = null;
+    let previous: EnvironmentThreadStructure | null = null;
     let count = 0;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      if (projection === null) {
+      const thread = get(quietThreadAtomFamily(key));
+      if (thread === null) {
         previous = null;
         count = 0;
-      } else if (projection.runs !== previous?.runs || projection.messages !== previous?.messages) {
-        const { runs, messages } = projection;
-        previous = { runs, messages };
-        count = getUserQueuedThreadRuns(previous).length;
+      } else if (thread !== previous) {
+        previous = thread;
+        count = getUserQueuedThreadRuns(thread.projection).length;
       }
       return count;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue-count:${key}`));
   });
 
   const turnSubagentsAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
+    let previous: Pick<ThreadStructure, "runs" | "subagents"> | null = null;
     let value: ThreadTurnSubagents | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
       if (projection === null) {
         previous = null;
         value = null;
@@ -520,13 +508,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
   });
 
   const checkpointSummariesAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<
-      OrchestrationV2ThreadProjection,
-      "checkpoints" | "checkpointScopes" | "messages"
-    > | null = null;
+    let previous: Pick<ThreadStructure, "checkpoints" | "checkpointScopes" | "messages"> | null =
+      null;
     let value = EMPTY_CHECKPOINT_SUMMARIES;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
       if (projection === null) {
         previous = null;
         value = EMPTY_CHECKPOINT_SUMMARIES;
@@ -565,21 +551,24 @@ export function createEnvironmentThreadDetailAtoms<E>(
   );
   const worktreePathAtomFamily = Atom.family((key: string) =>
     Atom.make(
-      (get) =>
-        Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread.worktreePath ?? null,
+      (get) => get(quietThreadAtomFamily(key))?.projection.thread.worktreePath ?? null,
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-worktree:${key}`)),
   );
   const pendingRequestsAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
-      null;
+    let previousThread: EnvironmentThreadStructure | null = null;
+    let previous: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> | null = null;
     let value: PendingThreadRequests | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      if (projection === null) {
+      const thread = get(quietThreadAtomFamily(key));
+      if (thread === null) {
+        previousThread = null;
         previous = null;
         value = null;
         return value;
       }
+      if (thread === previousThread) return value;
+      previousThread = thread;
+      const projection = thread.projection;
       const runtimeRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );

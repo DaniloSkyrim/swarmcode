@@ -756,6 +756,53 @@ export function environmentSessionGenerationAtom<R, ER>(
   return family(environmentId);
 }
 
+type QueryConnection = readonly [
+  phase: SupervisorConnectionState["phase"],
+  session: RpcSession.RpcSession | null,
+  lastFailure: SupervisorConnectionState["lastFailure"],
+];
+
+const queryConnectionAtomsByRuntime = new WeakMap<
+  object,
+  (environmentId: EnvironmentIdType) => Atom.Atom<QueryConnection | null>
+>();
+
+// Deduplicates supervisor state updates that do not affect query execution (e.g. seamless route
+// upgrades after session replacement or refused-route bookkeeping on the same live session).
+function environmentQueryConnectionAtoms<R, ER>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+) {
+  const existing = queryConnectionAtomsByRuntime.get(runtime);
+  if (existing !== undefined) return existing;
+  const connectionAtom = environmentConnectionAtoms(runtime);
+  const family = Atom.family((environmentId: EnvironmentIdType) => {
+    let previous: QueryConnection | null = null;
+    return Atom.make((get): QueryConnection | null => {
+      const connection = AsyncResult.getOrElse(get(connectionAtom(environmentId)), () => null);
+      if (connection === null) {
+        previous = null;
+        return null;
+      }
+      const [connectionState, sessionOption] = connection;
+      const phase = connectionState.phase;
+      const session = phase === "connected" ? Option.getOrNull(sessionOption) : null;
+      const lastFailure = phase === "connected" ? null : connectionState.lastFailure;
+      if (
+        previous !== null &&
+        previous[0] === phase &&
+        previous[1] === session &&
+        previous[2] === lastFailure
+      ) {
+        return previous;
+      }
+      previous = [phase, session, lastFailure];
+      return previous;
+    }).pipe(Atom.withLabel(`environment-query-connection:${environmentId}`));
+  });
+  queryConnectionAtomsByRuntime.set(runtime, family);
+  return family;
+}
+
 export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: EnvironmentQueryAtomOptions<
@@ -771,7 +818,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   target: { readonly environmentId: EnvironmentIdType; readonly input: Input },
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
-  const connectionAtom = environmentConnectionAtoms(runtime);
+  const queryConnectionAtom = environmentQueryConnectionAtoms(runtime);
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -785,10 +832,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         | EnvironmentRegistry.EnvironmentNotRegisteredError
         | EnvironmentRpcUnavailableError
       >((get) => {
-        const connection = AsyncResult.getOrElse(
-          get(connectionAtom(target.environmentId)),
-          () => null,
-        );
+        const connection = get(queryConnectionAtom(target.environmentId));
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
         const share = (value: A): A =>
@@ -817,10 +861,10 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           | Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
         > => {
           if (connection === null) return Effect.never;
-          const [connectionState, session] = connection;
-          switch (connectionState.phase) {
+          const [phase, session, lastFailure] = connection;
+          switch (phase) {
             case "connected":
-              return Option.isSome(session)
+              return session !== null
                 ? runInEnvironment(
                     target.environmentId,
                     options
@@ -832,7 +876,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                           AsyncResult.value,
                         ),
                       )
-                      .pipe(pendingOnceSessionReplaced(session.value)),
+                      .pipe(pendingOnceSessionReplaced(session)),
                   )
                 : Effect.never;
             case "connecting":
@@ -840,28 +884,28 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               // A retry can take minutes. A query with an answer keeps showing it while it
               // waits; one with nothing to show reports the failure the retry is recovering
               // from, so its reader stops loading, and re-runs when the connection settles.
-              return connectionState.lastFailure !== null &&
+              return lastFailure !== null &&
                 Option.isNone(
                   Option.flatMap(
                     get.self<AsyncResult.AsyncResult<A, unknown>>(),
                     AsyncResult.value,
                   ),
                 )
-                ? Effect.fail(connectionState.lastFailure)
+                ? Effect.fail(lastFailure)
                 : Effect.never;
             case "available":
             case "offline":
             case "blocked":
-              if (connectionState.lastFailure !== null) {
-                return Effect.fail(connectionState.lastFailure);
+              if (lastFailure !== null) {
+                return Effect.fail(lastFailure);
               }
               return Effect.fail(
                 new EnvironmentRpcUnavailableError({
                   environmentId: target.environmentId,
                   ...translatableMessage(
-                    connectionState.phase === "offline"
+                    phase === "offline"
                       ? msg`Environment ${{ environmentId: target.environmentId }} is offline.`
-                      : connectionState.phase === "blocked"
+                      : phase === "blocked"
                         ? msg`Environment ${{ environmentId: target.environmentId }} is blocked.`
                         : msg`Environment ${{ environmentId: target.environmentId }} is not connected.`,
                   ),
@@ -888,10 +932,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           const cached = Option.isSome(previous)
             ? previous
             : yield* persistence.load(target.environmentId, cacheKey);
-          if (
-            Option.isSome(cached) &&
-            (connection === null || connection[0].phase !== "connected")
-          ) {
+          if (Option.isSome(cached) && (connection === null || connection[0] !== "connected")) {
             return cached.value;
           }
           if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value);

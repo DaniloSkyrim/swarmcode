@@ -7,10 +7,10 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
-  useProjects,
+  useProject,
   useQuietThreadShell,
+  useQuietThreadShells,
   useServerConfigs,
-  useThreadShells,
 } from "~/state/entities";
 import {
   threadPullRequestKeysEqual,
@@ -893,11 +893,12 @@ function PullRequestSurfaceIcon({
 }) {
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
-  const projects = useProjects();
-  const threads = useThreadShells();
-  const project = projects.find(
-    (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
+  const project = useProject(
+    resolvedEnvironmentId === null
+      ? null
+      : { environmentId: resolvedEnvironmentId, projectId: surface.projectId as ProjectId },
   );
+  const threads = useQuietThreadShells();
   const configs = useServerConfigs();
   const capabilities =
     resolvedEnvironmentId === null

@@ -47,6 +47,7 @@ import {
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ProjectionEvents,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
@@ -219,7 +220,6 @@ function matchesThreadSnapshot(
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
-    data: Option.map(value.data, restoreCachedProjectionVisibility),
     status:
       value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
         ? value.status
@@ -398,26 +398,52 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
+  const yieldPastSwitchPaint = () =>
+    typeof requestAnimationFrame === "function" &&
+    typeof document !== "undefined" &&
+    document.visibilityState === "visible"
+      ? Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => resolve());
+              });
+            }),
+        )
+      : Effect.void;
+
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
       const { state: current, sequence: snapshotSequence } = committed;
       return Option.match(current.data, {
         onNone: () => Effect.void,
-        onSome: (projection) =>
-          !current.history.expanded
-            ? persist(
-                snapshotToPersist(
-                  snapshotSequence,
-                  projection,
-                  current.history,
-                  committed.acceptsBoundedSnapshots === true,
-                ),
+        onSome: (projection) => {
+          const toSave = !current.history.expanded
+            ? snapshotToPersist(
+                snapshotSequence,
+                projection,
+                current.history,
+                committed.acceptsBoundedSnapshots === true,
               )
             : // The consumer may still be waiting out its delay; an expanded thread queues
               // only cache repairs, which must survive leaving the thread.
               queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
-              ? persist(queuedSnapshot)
-              : Effect.void,
+              ? queuedSnapshot
+              : undefined;
+          if (toSave === undefined) return Effect.void;
+          if (
+            committed.persisted &&
+            matchesThreadSnapshot(
+              committed,
+              toSave.projection,
+              toSave.snapshotSequence,
+              historyMetaFromSnapshot(toSave),
+            )
+          ) {
+            return Effect.void;
+          }
+          return yieldPastSwitchPaint().pipe(Effect.andThen(persist(toSave)));
+        },
       });
     }),
   );
@@ -653,6 +679,45 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const result = yield* SubscriptionRef.modify(
       state,
       (current): readonly [EventApplyResult, EnvironmentThreadState] => {
+        if (fresh.length > 1 && current.status !== "deleted" && Option.isSome(current.data)) {
+          const hasDelete = fresh.some((item) => item.event.type === "thread.deleted");
+          if (hasDelete) {
+            return [{ _tag: "delete" }, current];
+          }
+          const hasUnloadedHistory =
+            current.history.hasMoreHistory ||
+            current.history.historyCursor !== null ||
+            (current.history.gaps?.length ?? 0) > 0;
+          const watermark = current.history.latestLocalTurnOrdinal;
+          const raisesPartialWatermark =
+            hasUnloadedHistory &&
+            fresh.some(
+              (item) =>
+                item.event.type === "turn-item.updated" &&
+                (watermark === null || item.event.payload.ordinal > watermark),
+            );
+          if (!raisesPartialWatermark) {
+            const partial = hasUnloadedHistory
+              ? { partialTimeline: true as const, latestLocalTurnOrdinal: watermark }
+              : undefined;
+            const next = applyOrchestrationV2ProjectionEvents(
+              current.data.value,
+              fresh.map((item) => item.event),
+              partial,
+            );
+            if (next === null || next === current.data.value) {
+              return [{ _tag: "noop" }, current];
+            }
+            const updated: EnvironmentThreadState = {
+              ...current,
+              data: Option.some(next),
+              status: waiting ? "synchronizing" : "live",
+              error: Option.none(),
+              sequence,
+            };
+            return [{ _tag: "applied", projection: next, history: updated.history }, updated];
+          }
+        }
         let result: EventApplyResult = { _tag: "noop" };
         for (const item of fresh) {
           const [applied, next] = applyEvent(current, item);

@@ -107,11 +107,26 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   }
 
   return {
-    update() {
-      const next = readTops(list);
+    update(measured?: ReadonlyMap<HTMLElement, { readonly top: number; readonly height: number }>) {
       const now = performance.now();
       // A list filling from empty slid nothing under the pointer.
       const ownMove = tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
+      if (measured !== undefined) {
+        const next = new Map<HTMLElement, number>();
+        for (const [row, position] of measured) {
+          next.set(row, position.top);
+          const previous = tops.get(row);
+          if (previous === position.top) continue;
+          if (previous !== undefined && Math.abs(position.top - previous) * 2 < position.height) {
+            continue;
+          }
+          if (ownMove) movedAt.delete(row);
+          else movedAt.set(row, now);
+        }
+        tops = next;
+        return;
+      }
+      const next = readTops(list);
       for (const [row, top] of next) {
         const previous = tops.get(row);
         if (previous === top) continue;

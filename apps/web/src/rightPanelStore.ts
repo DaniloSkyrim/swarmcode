@@ -1561,31 +1561,39 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      partialize: (state) => ({
-        byThreadKey: Object.fromEntries(
-          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
+      partialize: (state) => {
+        const persistedEntries = Object.entries(state.byThreadKey).flatMap(
+          ([threadKey, threadState]) =>
             isPullRequestsPanelKey(threadKey)
               ? []
               : [
                   [
                     threadKey,
                     { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
-                  ],
+                  ] as const,
                 ],
+        );
+        const cappedByThreadKey =
+          persistedEntries.length > 500 ? persistedEntries.slice(-500) : persistedEntries;
+        const visibilityEntries = Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
+          ([threadKey, visibility]) =>
+            visibility.inlineOpen
+              ? []
+              : ([[threadKey, { inlineOpen: false, popoverOpen: false }]] as const),
+        );
+        const observationEntries = Object.entries(state.terminalObservationsByThreadKey).filter(
+          ([, observation]) => typeof observation.snapshotId === "string",
+        );
+        return {
+          byThreadKey: Object.fromEntries(cappedByThreadKey),
+          threadPanelVisibilityByThreadKey: Object.fromEntries(
+            visibilityEntries.length > 500 ? visibilityEntries.slice(-500) : visibilityEntries,
           ),
-        ),
-        threadPanelVisibilityByThreadKey: Object.fromEntries(
-          Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
-            ([threadKey, visibility]) =>
-              visibility.inlineOpen ? [] : [[threadKey, { inlineOpen: false, popoverOpen: false }]],
+          terminalObservationsByThreadKey: Object.fromEntries(
+            observationEntries.length > 500 ? observationEntries.slice(-500) : observationEntries,
           ),
-        ),
-        terminalObservationsByThreadKey: Object.fromEntries(
-          Object.entries(state.terminalObservationsByThreadKey).filter(
-            ([, observation]) => typeof observation.snapshotId === "string",
-          ),
-        ),
-      }),
+        };
+      },
       migrate: migratePersistedRightPanelState,
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {

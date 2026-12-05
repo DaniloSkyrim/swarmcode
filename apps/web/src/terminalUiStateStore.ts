@@ -833,14 +833,20 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
       version: 4,
       storage: createJSONStorage(createTerminalUiStateStorage),
       migrate: migratePersistedTerminalUiStateStoreState,
-      partialize: (state) => ({
-        terminalUiStateByThreadKey: state.terminalUiStateByThreadKey,
-        serverObservationsByThreadKey: Object.fromEntries(
-          Object.entries(state.serverObservationsByThreadKey).filter(
-            ([, observation]) => typeof observation.snapshotId === "string",
+      partialize: (state) => {
+        const uiEntries = Object.entries(state.terminalUiStateByThreadKey);
+        const observationEntries = Object.entries(state.serverObservationsByThreadKey).filter(
+          ([, observation]) => typeof observation.snapshotId === "string",
+        );
+        return {
+          terminalUiStateByThreadKey: Object.fromEntries(
+            uiEntries.length > 500 ? uiEntries.slice(-500) : uiEntries,
           ),
-        ),
-      }),
+          serverObservationsByThreadKey: Object.fromEntries(
+            observationEntries.length > 500 ? observationEntries.slice(-500) : observationEntries,
+          ),
+        };
+      },
     },
   ),
 );

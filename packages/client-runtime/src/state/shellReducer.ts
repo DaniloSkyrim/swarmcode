@@ -140,12 +140,20 @@ export function applyShellStreamEvent(
         snapshotSequence: event.sequence,
       };
     }
-    case "project.removed":
+    case "project.removed": {
+      if (snapshot.projects.length === 0) {
+        return { ...snapshot, snapshotSequence: event.sequence };
+      }
+      const index = snapshot.projects.findIndex((project) => project.id === event.projectId);
       return {
         ...snapshot,
-        projects: snapshot.projects.filter((project) => project.id !== event.projectId),
+        projects:
+          index === -1
+            ? snapshot.projects
+            : [...snapshot.projects.slice(0, index), ...snapshot.projects.slice(index + 1)],
         snapshotSequence: event.sequence,
       };
+    }
     case "thread.updated": {
       const existing =
         event.location === "active"
@@ -154,8 +162,11 @@ export function applyShellStreamEvent(
       if (existing !== undefined && sameData(existing, event.thread)) {
         return { ...snapshot, snapshotSequence: event.sequence };
       }
-      const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
-        threads.filter((thread) => thread.id !== event.thread.id);
+      const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) => {
+        if (threads.length === 0) return threads;
+        const index = threads.findIndex((thread) => thread.id === event.thread.id);
+        return index === -1 ? threads : [...threads.slice(0, index), ...threads.slice(index + 1)];
+      };
       return {
         ...snapshot,
         threads:
@@ -169,13 +180,19 @@ export function applyShellStreamEvent(
         snapshotSequence: event.sequence,
       };
     }
-    case "thread.removed":
+    case "thread.removed": {
+      const withoutRemoved = (threads: OrchestrationV2ShellSnapshot["threads"]) => {
+        if (threads.length === 0) return threads;
+        const index = threads.findIndex((thread) => thread.id === event.threadId);
+        return index === -1 ? threads : [...threads.slice(0, index), ...threads.slice(index + 1)];
+      };
       return {
         ...snapshot,
-        threads: snapshot.threads.filter((thread) => thread.id !== event.threadId),
-        archivedThreads: snapshot.archivedThreads.filter((thread) => thread.id !== event.threadId),
+        threads: withoutRemoved(snapshot.threads),
+        archivedThreads: withoutRemoved(snapshot.archivedThreads),
         snapshotSequence: event.sequence,
       };
+    }
     default:
       return snapshot;
   }

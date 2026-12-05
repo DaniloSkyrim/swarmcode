@@ -17,7 +17,11 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ProjectionEvents,
+  getProjectionArrayReplacementIndex,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -801,5 +805,59 @@ describe("provider-thread.updated", () => {
     expect(foreign?.providerThreads.map((thread) => thread.id)).toEqual([
       ProviderThreadId.make("provider-thread-foreign"),
     ]);
+  });
+
+  it("coalesces multi-event streaming batches and preserves O(1) array replacement hints", () => {
+    const first = commandItem("item-first", "first", 1);
+    const second = commandItem("item-second", "second", 2);
+    const initial: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [run],
+      turnItems: [first, second],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: first.id,
+          item: first,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: second.id,
+          item: second,
+        },
+      ],
+    };
+    const next = applyOrchestrationV2ProjectionEvents(initial, [
+      {
+        id: "event-1",
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: commandItem("item-second", "second-a", 2),
+      } as OrchestrationV2DomainEvent,
+      {
+        id: "event-2",
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: commandItem("item-second", "second-b", 2),
+      } as OrchestrationV2DomainEvent,
+    ])!;
+
+    expect(next.turnItems[0]).toBe(first);
+    expect(next.turnItems[1]?.type).toBe("command_execution");
+    expect(next.turnItems[1]?.type === "command_execution" ? next.turnItems[1].output : null).toBe(
+      "second-b",
+    );
+    expect(getProjectionArrayReplacementIndex(initial.turnItems, next.turnItems)).toBe(1);
+    expect(
+      getProjectionArrayReplacementIndex(initial.visibleTurnItems, next.visibleTurnItems),
+    ).toBe(1);
   });
 });

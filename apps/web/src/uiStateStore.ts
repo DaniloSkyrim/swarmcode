@@ -204,6 +204,18 @@ export function persistState(state: UiState): void {
 
 const debouncedPersistState = new Debouncer(persistState, { wait: 500 });
 
+const MAX_PERSISTED_THREAD_VISITS = 1_000;
+
+function capThreadVisits(
+  visits: Record<string, string>,
+  limit = MAX_PERSISTED_THREAD_VISITS,
+): Record<string, string> {
+  const entries = Object.entries(visits);
+  if (entries.length <= limit) return visits;
+  entries.sort((left, right) => Date.parse(right[1]) - Date.parse(left[1]));
+  return Object.fromEntries(entries.slice(0, limit));
+}
+
 export function markThreadVisited(state: UiState, threadId: string, visitedAt: string): UiState {
   const visitedAtMs = Date.parse(visitedAt);
   if (!Number.isFinite(visitedAtMs)) {
@@ -220,10 +232,10 @@ export function markThreadVisited(state: UiState, threadId: string, visitedAt: s
   }
   return {
     ...state,
-    threadLastVisitedAtById: {
+    threadLastVisitedAtById: capThreadVisits({
       ...state.threadLastVisitedAtById,
       [threadId]: visitedAt,
-    },
+    }),
   };
 }
 
