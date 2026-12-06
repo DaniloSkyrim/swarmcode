@@ -184,6 +184,48 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           yield* sql`INSERT INTO discarded_data VALUES (zeroblob(4194304))`;
           yield* sql`DROP TABLE discarded_data`;
           yield* sql`
+            INSERT INTO orchestration_v2_projection_turn_items (
+              turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+              parent_item_id, ordinal, type, status, updated_at, payload_json
+            )
+            VALUES (
+              'turn-item:bloated-read', 'thread-1', NULL, NULL, NULL, NULL, NULL, 1,
+              'dynamic_tool', 'completed', '2026-09-01T00:00:00.000Z',
+              ${JSON.stringify({
+                id: "turn-item:bloated-read",
+                threadId: "thread-1",
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: "Read",
+                startedAt: "2026-09-01T00:00:00.000Z",
+                completedAt: "2026-09-01T00:00:00.000Z",
+                updatedAt: "2026-09-01T00:00:00.000Z",
+                type: "dynamic_tool",
+                toolName: "Read",
+                viewedImagePath: "/workspace/shot.png",
+                input: { file_path: "/workspace/shot.png" },
+                output: {
+                  content: [
+                    {
+                      type: "image",
+                      source: {
+                        type: "base64",
+                        media_type: "image/png",
+                        data: Buffer.alloc(1_500_000, 7).toString("base64"),
+                      },
+                    },
+                  ],
+                },
+              })}
+            )
+          `;
+          yield* sql`
             INSERT INTO orchestration_v2_projection_messages (
               message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
             )
@@ -237,11 +279,18 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.deepEqual(pauses, [], "offline doctor must not throttle compaction");
         assert.deepEqual(steps, ["prune-events", "vacuum", "rebuild-search", "checkpoint"]);
         assert.equal(result.deletedReceiptCount, 51);
-        assert.isBelow(result.afterBytes, result.beforeBytes - 3 * 1024 * 1024);
+        assert.isBelow(result.afterBytes, result.beforeBytes - 4 * 1024 * 1024);
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
           assert.deepEqual(yield* sql`SELECT value FROM retained_data`, [{ value: "keep" }]);
+          const compactedItems = yield* sql<{ readonly payload_json: string }>`
+            SELECT payload_json FROM orchestration_v2_projection_turn_items
+            WHERE turn_item_id = 'turn-item:bloated-read'
+          `;
+          assert.lengthOf(compactedItems, 1);
+          assert.isBelow(compactedItems[0]!.payload_json.length, 1024);
+          assert.include(compactedItems[0]!.payload_json, '"sizeBytes":1500000');
           assert.deepEqual(
             yield* sql`
               SELECT messages.message_id AS "messageId"

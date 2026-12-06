@@ -564,3 +564,127 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
     assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("maintenance compacts historical oversized turn-item payloads and tracks watermark", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const thread = makeThread(ThreadId.make("thread:compact-turn-items"), now);
+    yield* Effect.flatMap(EventSink.EventSinkV2, (sink) =>
+      sink.write({ events: [threadCreated(thread, now)] }),
+    );
+
+    const pngBase64 = Buffer.alloc(12_000, 5).toString("base64");
+    const hugeOutput = "x".repeat(300_000);
+    const readItemId = TurnItemId.make("turn-item:historical-read-image");
+    const screenshotItemId = TurnItemId.make("turn-item:historical-screenshot");
+    const commandItemId = TurnItemId.make("turn-item:historical-huge-cmd");
+
+    const insertTurnItem = (
+      id: TurnItemId,
+      ordinal: number,
+      type: string,
+      payload: Record<string, unknown>,
+    ) => sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+        parent_item_id, ordinal, type, status, updated_at, payload_json
+      ) VALUES (
+        ${id}, ${thread.id}, NULL, NULL, NULL, NULL, NULL, ${ordinal}, ${type}, 'completed',
+        ${nowIso}, ${JSON.stringify(payload)}
+      )
+    `;
+
+    const basePayload = (id: TurnItemId, ordinal: number, title: string) => ({
+      id,
+      threadId: thread.id,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed",
+      title,
+      startedAt: nowIso,
+      completedAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    yield* insertTurnItem(readItemId, 1, "dynamic_tool", {
+      ...basePayload(readItemId, 1, "Read"),
+      type: "dynamic_tool",
+      toolName: "Read",
+      viewedImagePath: "/workspace/preview.png",
+      input: { file_path: "/workspace/preview.png" },
+      output: {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
+        ],
+      },
+    });
+    yield* insertTurnItem(screenshotItemId, 2, "dynamic_tool", {
+      ...basePayload(screenshotItemId, 2, "Screenshot"),
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__device_screenshot",
+      input: {},
+      output: {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
+        ],
+      },
+    });
+    yield* insertTurnItem(commandItemId, 3, "command_execution", {
+      ...basePayload(commandItemId, 3, "Command"),
+      type: "command_execution",
+      input: "cat big.log",
+      output: hugeOutput,
+    });
+
+    const first = yield* maintenance.pruneEventStore();
+    assert.equal(first.compactedTurnItemCount, 2);
+    assert.isAbove(first.compactedTurnItemBytes, 45_000);
+
+    const readItem = yield* projections.getTurnItem({ threadId: thread.id, itemId: readItemId });
+    assert.equal(readItem?.type, "dynamic_tool");
+    if (readItem?.type === "dynamic_tool") {
+      assert.equal(readItem.viewedImagePath, "/workspace/preview.png");
+      assert.deepEqual(readItem.output, {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", sizeBytes: 12_000 } },
+        ],
+      });
+    }
+
+    const screenshotItem = yield* projections.getTurnItem({
+      threadId: thread.id,
+      itemId: screenshotItemId,
+    });
+    assert.equal(screenshotItem?.type, "dynamic_tool");
+    if (screenshotItem?.type === "dynamic_tool") {
+      assert.deepEqual(screenshotItem.output, {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
+        ],
+      });
+    }
+
+    const commandItem = yield* projections.getTurnItem({
+      threadId: thread.id,
+      itemId: commandItemId,
+    });
+    assert.equal(commandItem?.type, "command_execution");
+    if (commandItem?.type === "command_execution") {
+      assert.isAtMost(Buffer.byteLength(commandItem.output ?? "", "utf8"), 256 * 1024);
+    }
+
+    // Second pass skips already-watermarked rows.
+    const second = yield* maintenance.pruneEventStore();
+    assert.equal(second.compactedTurnItemCount, 0);
+    assert.equal(second.compactedTurnItemBytes, 0);
+  }).pipe(Effect.provide(layerTest)),
+);

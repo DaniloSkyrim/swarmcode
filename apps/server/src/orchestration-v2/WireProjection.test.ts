@@ -23,6 +23,8 @@ import * as Schema from "effect/Schema";
 
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
+  boundTurnItemForStorage,
+  compactTurnItemPayloadJson,
   makeLiveBodyDeduper,
   projectTurnItemForWire,
   projectTurnItemForDetail,
@@ -330,6 +332,77 @@ describe("orchestration V2 wire projection", () => {
     expect(JSON.stringify(projected)).not.toContain("PRIVATE_BODY");
     expect(event.payload.output).toBe(output);
     expect(projectDomainEventForWire(projected)).toEqual(projected);
+  });
+
+  it("bounds oversized turn items for storage while keeping served tool images", () => {
+    const pngBase64 = Buffer.alloc(6_000, 7).toString("base64");
+    const hugeText = "z".repeat(300_000);
+
+    const readImage: OrchestrationV2TurnItem = {
+      ...base,
+      toolName: "Read",
+      viewedImagePath: "/workspace/shot.png",
+      input: { file_path: "/workspace/shot.png" },
+      output: {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
+        ],
+      },
+    };
+    const boundedRead = boundTurnItemForStorage(readImage);
+    expect(boundedRead.type === "dynamic_tool" ? boundedRead.output : null).toEqual({
+      content: [
+        { type: "image", source: { type: "base64", media_type: "image/png", sizeBytes: 6_000 } },
+      ],
+    });
+    const encodedRead = JSON.stringify(encodeTurnItemJson(readImage));
+    const compactedReadJson = compactTurnItemPayloadJson(encodedRead);
+    expect(compactedReadJson).not.toBeNull();
+    expect(compactedReadJson!).not.toContain(pngBase64);
+    expect(compactTurnItemPayloadJson(compactedReadJson!)).toBeNull();
+
+    const screenshotWithHugeText: OrchestrationV2TurnItem = {
+      ...base,
+      toolName: "mcp__t3-code__preview_snapshot",
+      input: { dump: hugeText },
+      output: {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
+          { type: "text", text: hugeText },
+        ],
+      },
+    };
+    const boundedScreenshot = boundTurnItemForStorage(screenshotWithHugeText);
+    expect(boundedScreenshot.type === "dynamic_tool").toBe(true);
+    if (boundedScreenshot.type === "dynamic_tool") {
+      expect(typeof boundedScreenshot.input).toBe("string");
+      expect(Buffer.byteLength(boundedScreenshot.input as string, "utf8")).toBeLessThanOrEqual(
+        256 * 1024,
+      );
+      const blocks = (boundedScreenshot.output as { content: Array<Record<string, unknown>> })
+        .content;
+      expect(blocks[0]).toEqual({
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: pngBase64 },
+      });
+      expect(typeof blocks[1]?.text).toBe("string");
+      expect(Buffer.byteLength(blocks[1]?.text as string, "utf8")).toBeLessThanOrEqual(256 * 1024);
+    }
+
+    const hugeCommand: OrchestrationV2TurnItem = {
+      ...base,
+      type: "command_execution",
+      input: "cat huge.log",
+      output: hugeText,
+    };
+    const boundedCommand = boundTurnItemForStorage(hugeCommand);
+    expect(boundedCommand.type === "command_execution").toBe(true);
+    if (boundedCommand.type === "command_execution") {
+      expect(Buffer.byteLength(boundedCommand.output ?? "", "utf8")).toBeLessThanOrEqual(
+        256 * 1024,
+      );
+      expect(boundTurnItemForStorage(boundedCommand)).toBe(boundedCommand);
+    }
   });
 });
 

@@ -20,8 +20,10 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
+  toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -53,7 +55,7 @@ function truncateDetail(
 }
 
 /** Bound stored diffs to the client wire limit to avoid retaining invisible data in SQLite and heap. */
-export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+function boundFileChangeForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   if (item.type !== "file_change") return item;
   const { diffStr, oldStr, newStr } = item;
   const bounded = {
@@ -65,6 +67,139 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
   return bounded.diffStr === diffStr && bounded.oldStr === oldStr && bounded.newStr === newStr
     ? item
     : bounded;
+}
+
+function boundTextBlockForStorage(entry: unknown): unknown {
+  if (
+    typeof entry === "object" &&
+    entry !== null &&
+    (entry as { type?: unknown }).type === "text" &&
+    typeof (entry as { text?: unknown }).text === "string"
+  ) {
+    const record = entry as { readonly text: string } & Record<string, unknown>;
+    const text = truncateDetail(record.text, MAX_ON_DEMAND_BYTES) ?? "";
+    return text === record.text ? entry : { ...record, text };
+  }
+  return boundDynamicValue(entry);
+}
+
+function boundWithServedImages(value: unknown, served: ReadonlySet<unknown>): unknown {
+  if (served.has(value)) return value;
+  if (Array.isArray(value)) {
+    let next: Array<unknown> | undefined;
+    for (let index = 0; index < value.length; index += 1) {
+      const entry = value[index];
+      const bounded = served.has(entry) ? entry : boundTextBlockForStorage(entry);
+      if (bounded !== entry) {
+        next ??= value.slice();
+        next[index] = bounded;
+      }
+    }
+    return next ?? value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    let next: Record<string, unknown> | undefined;
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      const entry = record[key];
+      const bounded =
+        key === "content" && Array.isArray(entry)
+          ? boundWithServedImages(entry, served)
+          : served.has(entry)
+            ? entry
+            : boundDynamicValue(entry);
+      if (bounded !== entry) {
+        next ??= { ...record };
+        next[key] = bounded;
+      }
+    }
+    return next ?? value;
+  }
+  return boundDynamicValue(value);
+}
+
+function boundDynamicToolResultForStorage(output: unknown): unknown {
+  if (output === undefined) return output;
+  if (typeof output === "string") return truncateDetail(output, MAX_ON_DEMAND_BYTES);
+  const served = toolOutputImageBlocks(output);
+  if (served.length === 0) return boundDynamicValue(output);
+  return boundWithServedImages(output, new Set(served));
+}
+
+function boundDynamicToolOutputForStorage(output: unknown): unknown {
+  if (output === undefined) return output;
+  if (typeof output === "object" && output !== null && "result" in output) {
+    const app =
+      MCP_APP_OUTPUT_KEY in output ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) : undefined;
+    if (app !== undefined) {
+      const result = boundDynamicToolResultForStorage(output.result);
+      return result === output.result ? output : { [MCP_APP_OUTPUT_KEY]: app, result };
+    }
+  }
+  return boundDynamicToolResultForStorage(output);
+}
+
+/** Bound persisted turn-item payloads to the on-demand client limit while retaining served images. */
+export function boundTurnItemForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  switch (item.type) {
+    case "file_change":
+      return boundFileChangeForStorage(item);
+    case "command_execution": {
+      const input = truncateDetail(item.input, MAX_ON_DEMAND_BYTES) ?? "";
+      const output = truncateDetail(item.output, MAX_ON_DEMAND_BYTES);
+      return input === item.input && output === item.output
+        ? item
+        : { ...item, input, ...(output === undefined ? {} : { output }) };
+    }
+    case "notification": {
+      if (item.source?.kind !== "command" || item.detail === undefined) return item;
+      const detail = truncateDetail(item.detail, MAX_ON_DEMAND_BYTES) ?? "";
+      return detail === item.detail ? item : { ...item, detail };
+    }
+    case "dynamic_tool": {
+      const stripped = stripUnservedToolOutputImageBytes(item);
+      if (stripped.type !== "dynamic_tool") return stripped;
+      const input = boundDynamicValue(stripped.input);
+      const output = boundDynamicToolOutputForStorage(stripped.output);
+      return input === stripped.input && output === stripped.output
+        ? stripped
+        : {
+            ...stripped,
+            input,
+            ...(output === undefined ? {} : { output }),
+          };
+    }
+    default:
+      return item;
+  }
+}
+
+/** Re-bounds an already-stored turn-item JSON payload; returns null when it cannot shrink. */
+export function compactTurnItemPayloadJson(rawJson: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    typeof (parsed as { type?: unknown }).type !== "string"
+  ) {
+    return null;
+  }
+  const compacted = boundTurnItemForStorage(parsed as OrchestrationV2TurnItem);
+  if (compacted === parsed) return null;
+  const nextJson = JSON.stringify(compacted);
+  if (
+    nextJson === undefined ||
+    Buffer.byteLength(nextJson, "utf8") >= Buffer.byteLength(rawJson, "utf8")
+  ) {
+    return null;
+  }
+  return nextJson;
 }
 
 function summarizeDynamicValue(value: unknown): unknown {

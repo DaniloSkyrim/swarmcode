@@ -16,6 +16,7 @@ import {
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { compactTurnItemPayloadJson } from "./WireProjection.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -35,6 +36,8 @@ export interface ProjectionMaintenanceV2Shape {
       readonly deletedEventCount: number;
       readonly deletedReceiptCount: number;
       readonly purgedRowCount: number;
+      readonly compactedTurnItemCount: number;
+      readonly compactedTurnItemBytes: number;
       readonly reclaimableBytes: number;
     },
     ProjectionMaintenanceError
@@ -64,6 +67,12 @@ const PURGE_BATCH_SIZE = 50;
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
+// Tracks the highest turn_items rowid already scanned for historical oversized/image payload compaction.
+const TURN_ITEM_PAYLOADS_COMPACTED_THROUGH = "turn-item-payloads-compacted-through";
+const TURN_ITEM_COMPACT_CHECKPOINT_PAGES = 20;
+const DYNAMIC_TOOL_COMPACT_MIN_BYTES = 1024;
+const FILE_CHANGE_COMPACT_MIN_BYTES = 32_768;
+const ON_DEMAND_COMPACT_MIN_BYTES = 256 * 1024;
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -554,6 +563,103 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return purged;
     });
 
+    const compactTurnItemPayloads = Effect.fnUntraced(function* (
+      afterRowId: number,
+      throughRowId: number,
+      at: DateTime.Utc,
+      betweenPages: Effect.Effect<void>,
+    ) {
+      if (throughRowId <= afterRowId) {
+        return { compactedTurnItemCount: 0, compactedTurnItemBytes: 0 };
+      }
+      let cursor = afterRowId;
+      let pagesSinceCheckpoint = 0;
+      let compactedTurnItemCount = 0;
+      let compactedTurnItemBytes = 0;
+      while (cursor < throughRowId) {
+        const rows = yield* sql<{
+          readonly row_id: number;
+          readonly turn_item_id: string;
+          readonly updated_at: string;
+          readonly payload_json: string | null;
+        }>`
+          SELECT
+            rowid AS row_id,
+            turn_item_id,
+            updated_at,
+            CASE
+              WHEN (type = 'dynamic_tool' AND octet_length(payload_json) > ${DYNAMIC_TOOL_COMPACT_MIN_BYTES})
+                OR (type = 'file_change' AND octet_length(payload_json) > ${FILE_CHANGE_COMPACT_MIN_BYTES})
+                OR (type IN ('command_execution', 'notification') AND octet_length(payload_json) > ${ON_DEMAND_COMPACT_MIN_BYTES})
+              THEN payload_json
+            END AS payload_json
+          FROM orchestration_v2_projection_turn_items
+          WHERE rowid > ${cursor}
+            AND rowid <= ${throughRowId}
+          ORDER BY rowid ASC
+          LIMIT ${PAGE_SIZE}
+        `.pipe(NodeSqliteClient.readOnly);
+        if (rows.length === 0) break;
+        const updates: Array<{
+          readonly turnItemId: string;
+          readonly updatedAt: string;
+          readonly nextJson: string;
+          readonly savedBytes: number;
+        }> = [];
+        for (const row of rows) {
+          if (row.payload_json === null) continue;
+          const nextJson = compactTurnItemPayloadJson(row.payload_json);
+          if (nextJson === null) continue;
+          updates.push({
+            turnItemId: row.turn_item_id,
+            updatedAt: row.updated_at,
+            nextJson,
+            savedBytes:
+              Buffer.byteLength(row.payload_json, "utf8") - Buffer.byteLength(nextJson, "utf8"),
+          });
+        }
+        const nextCursor = rows.at(-1)!.row_id;
+        pagesSinceCheckpoint += 1;
+        const isLastPage = rows.length < PAGE_SIZE || nextCursor >= throughRowId;
+        const shouldCheckpoint =
+          updates.length > 0 ||
+          pagesSinceCheckpoint >= TURN_ITEM_COMPACT_CHECKPOINT_PAGES ||
+          isLastPage;
+        yield* Effect.yieldNow;
+        if (shouldCheckpoint) {
+          const applied = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              let count = 0;
+              let bytes = 0;
+              for (const update of updates) {
+                const updated = yield* sql<{ readonly updated: number }>`
+                  UPDATE orchestration_v2_projection_turn_items
+                  SET payload_json = ${update.nextJson}
+                  WHERE turn_item_id = ${update.turnItemId}
+                    AND updated_at = ${update.updatedAt}
+                  RETURNING 1 AS updated
+                `;
+                if (updated.length > 0) {
+                  count += 1;
+                  bytes += update.savedBytes;
+                }
+              }
+              yield* writeMetadata(TURN_ITEM_PAYLOADS_COMPACTED_THROUGH, nextCursor, at);
+              return { count, bytes };
+            }),
+          );
+          compactedTurnItemCount += applied.count;
+          compactedTurnItemBytes += applied.bytes;
+          pagesSinceCheckpoint = 0;
+          yield* Effect.yieldNow;
+        }
+        cursor = nextCursor;
+        yield* betweenPages;
+        if (rows.length < PAGE_SIZE) break;
+      }
+      return { compactedTurnItemCount, compactedTurnItemBytes };
+    });
+
     const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (threadId) =>
       purgeThreads(threadId, Effect.void).pipe(
         Effect.withSpan("ProjectionMaintenance.purgeDeletedThread"),
@@ -572,7 +678,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            ${LEGACY_RECEIPTS_THROUGH}, ${TURN_ITEM_PAYLOADS_COMPACTED_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -580,10 +686,15 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const mark = read(EVENT_LOG_PRUNE_MARK);
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
-        const bounds = yield* sql<{ readonly sequence: number; readonly receipt_row_id: number }>`
+        const bounds = yield* sql<{
+          readonly sequence: number;
+          readonly receipt_row_id: number;
+          readonly turn_item_row_id: number;
+        }>`
           SELECT
             COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0) AS sequence,
-            COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id
+            COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id,
+            COALESCE((SELECT MAX(rowid) FROM orchestration_v2_projection_turn_items), 0) AS turn_item_row_id
         `.pipe(NodeSqliteClient.readOnly);
         const head = bounds[0]?.sequence ?? 0;
 
@@ -606,6 +717,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
         const purgedRowCount = yield* purgeThreads(undefined, betweenPages);
 
+        const compactedTurnItems = yield* compactTurnItemPayloads(
+          read(TURN_ITEM_PAYLOADS_COMPACTED_THROUGH)?.last_sequence ?? 0,
+          bounds[0]?.turn_item_row_id ?? 0,
+          now,
+          betweenPages,
+        );
+
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
         const legacy = yield* pruneImportedLegacyHistory(
@@ -627,6 +745,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           deletedEventCount,
           deletedReceiptCount: legacy.deletedReceiptCount,
           purgedRowCount,
+          compactedTurnItemCount: compactedTurnItems.compactedTurnItemCount,
+          compactedTurnItemBytes: compactedTurnItems.compactedTurnItemBytes,
           reclaimableBytes,
         };
       },
