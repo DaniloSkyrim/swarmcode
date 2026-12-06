@@ -29,6 +29,7 @@ import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import { useReasoningText } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
@@ -357,6 +358,13 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     streamsOutput,
   );
   const item = fetched.item;
+  const liveReasoningText = useReasoningText(
+    item.type === "reasoning" && item.streaming
+      ? { environmentId: props.environmentId, threadId: props.projectedItem.sourceThreadId }
+      : null,
+    item.type === "reasoning" ? props.projectedItem.item.id : undefined,
+  );
+  const reasoningText = item.type === "reasoning" ? (liveReasoningText ?? item.text) : null;
   const filePaths =
     item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
   const showFileChangeCounts =
@@ -365,10 +373,10 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const outputState = fetched.output;
   return (
     <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
-      {item.type === "reasoning" && item.text ? (
+      {item.type === "reasoning" && reasoningText ? (
         <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
           <ChatMarkdown
-            text={item.text}
+            text={reasoningText}
             cwd={props.cwd}
             threadRef={{
               environmentId: props.environmentId,

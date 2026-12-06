@@ -8,6 +8,7 @@ import {
   createStackNavigator,
   NavigationContainer,
 } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 
 import pullRequestIcon from "./assets/pull-request.png";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
@@ -167,23 +168,35 @@ export function App() {
     <RegistryContext.Provider value={appAtomRegistry}>
       <ConnectDeviceApprovalCoordinator />
       <WidgetSyncCoordinator />
-      <NavigationContainer
-        ref={attachRootNavigation}
-        onReady={flushRootNavigation}
-        // Compact stacks hide the tab bar over pushed screens; expanded split views keep it beside
-        // the sidebar (hiding on iOS only when the user collapses the sidebar into detail-only).
-        onStateChange={() => {
-          syncComposeTabVisibility();
-          recordRootNavigationState();
-        }}
-      >
-        <RootStack.Navigator initialRouteName="Tabs">
-          <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
-        </RootStack.Navigator>
-      </NavigationContainer>
+      <AppNavigationHost />
       <GlobalVoiceInputControl />
       <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>
+  );
+}
+
+/** Delays NavigationContainer mount until persisted preferences load so custom tabs never remount on cold start. */
+function AppNavigationHost() {
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const theme = useTheme();
+  if (!preferencesLoaded) {
+    return <View layout={{ flex: 1 }} style={{ background: theme.screen }} />;
+  }
+  return (
+    <NavigationContainer
+      ref={attachRootNavigation}
+      onReady={flushRootNavigation}
+      // Compact stacks hide the tab bar over pushed screens; expanded split views keep it beside
+      // the sidebar (hiding on iOS only when the user collapses the sidebar into detail-only).
+      onStateChange={() => {
+        syncComposeTabVisibility();
+        recordRootNavigationState();
+      }}
+    >
+      <RootStack.Navigator initialRouteName="Tabs">
+        <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
+      </RootStack.Navigator>
+    </NavigationContainer>
   );
 }
 

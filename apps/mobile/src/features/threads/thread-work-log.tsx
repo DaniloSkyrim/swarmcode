@@ -61,6 +61,7 @@ import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useReasoningText } from "../../state/use-thread-detail";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
@@ -486,6 +487,7 @@ interface ThreadWorkLogProps {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly anchorKey: string;
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly workspaceRoot?: string | null | undefined;
   readonly copiedRowId: string | null;
   readonly expandedRows: Readonly<Record<string, boolean>>;
@@ -511,6 +513,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       copied={props.copiedRowId === row.id}
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
+      threadId={props.threadId}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={props.onCopyRow}
       onToggleRow={props.onToggleRow}
@@ -549,6 +552,8 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       <WorkLogBlock continues={props.continuesWorkLog}>
         <ThreadReasoningGroup
           activities={props.activities}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
           edgeFadeColor={props.edgeFadeColor}
           renderReasoning={props.renderReasoning}
         />
@@ -575,8 +580,25 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   );
 }
 
+function ThreadReasoningGroupEntry(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly row: ThreadFeedActivity;
+  readonly renderReasoning: (text: string) => ReactNode;
+}) {
+  const reasoning =
+    props.row.projectedItem.item.type === "reasoning" ? props.row.projectedItem.item : null;
+  const liveText = useReasoningText(
+    reasoning?.streaming ? scopeThreadRef(props.environmentId, props.threadId) : null,
+    reasoning?.id,
+  );
+  return <View>{props.renderReasoning(liveText ?? props.row.workEntry.detail ?? "")}</View>;
+}
+
 function ThreadReasoningGroup(props: {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly edgeFadeColor: string;
   readonly renderReasoning: (text: string) => ReactNode;
 }) {
@@ -610,7 +632,13 @@ function ThreadReasoningGroup(props: {
         }}
       >
         {props.activities.map((row) => (
-          <View key={row.id}>{props.renderReasoning(row.workEntry.detail ?? "")}</View>
+          <ThreadReasoningGroupEntry
+            key={row.id}
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            row={row}
+            renderReasoning={props.renderReasoning}
+          />
         ))}
       </Animated.ScrollView>
       <Animated.View
@@ -1004,6 +1032,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
+  const reasoningItem = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
+  const liveReasoningText = useReasoningText(
+    reasoningItem?.streaming ? scopeThreadRef(props.environmentId, props.threadId) : null,
+    reasoningItem?.id,
+  );
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -1176,9 +1209,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         exit {failedExitCode}
       </Text>
     );
+  const workEntryForLabel =
+    liveReasoningText === null ? row.workEntry : { ...row.workEntry, detail: liveReasoningText };
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
   const previewText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, messages);
+    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntryForLabel, false, messages);
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(
         row.workEntry.questionAnswer,
@@ -1187,7 +1222,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     : null;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
+    readTitle ??
+    row.groupStandIn?.label ??
+    workEntryRowLabel(workEntryForLabel, expanded, messages);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
@@ -1430,7 +1467,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             contentContainerStyle={{ paddingRight: 8 }}
           >
             {reasoning ? (
-              props.renderReasoning(reasoning.text)
+              props.renderReasoning(liveReasoningText ?? reasoning.text)
             ) : call ? (
               [
                 call.command ? (

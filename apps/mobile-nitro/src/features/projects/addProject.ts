@@ -21,8 +21,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { setComposerDraftText } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { newChatDraftAtom, newChatDraftKey, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -30,6 +29,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
+import { queueComposerDraft } from "../thread/Composer.tsx";
 
 /** Add project's screens sit in the Chats and Settings stacks, so they navigate by name. */
 export type AnyStack = StackNavigationProp<Record<string, object | undefined>>;
@@ -113,7 +113,7 @@ export function openNewChatOnProject(
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
     if (draft !== null) {
-      setComposerDraftText(`${ref.environmentId}:${draft.threadId}`, ref.prompt);
+      queueComposerDraft(newChatDraftKey(draft.threadId), ref.prompt);
     }
   };
   const routes = navigation.getState().routes;

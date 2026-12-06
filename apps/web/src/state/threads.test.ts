@@ -183,4 +183,25 @@ describe("createRunningThreadKeepAliveAtom", () => {
     const kept = h.registry.get(capped);
     expect([...(kept.get(LOCAL) ?? [])]).toEqual(["a", "b"]);
   });
+
+  it("distributes maxKeptThreads round-robin across environments", () => {
+    const h = makeHarness();
+    const capped = createRunningThreadKeepAliveAtom({
+      environmentIdsAtom: h.environmentIds,
+      threadsAtom: h.threads,
+      stateAtom: h.stateAtom,
+      maxKeptThreads: 4,
+    });
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "running"),
+      shell("c", "running"),
+      shell("d", "running"),
+      shell("e", "running"),
+    ]);
+    h.registry.set(h.threads(REMOTE), [shell("r1", "running"), shell("r2", "running")]);
+    const kept = h.registry.get(capped);
+    expect([...(kept.get(LOCAL) ?? [])]).toEqual(["a", "b"]);
+    expect([...(kept.get(REMOTE) ?? [])]).toEqual(["r1", "r2"]);
+  });
 });

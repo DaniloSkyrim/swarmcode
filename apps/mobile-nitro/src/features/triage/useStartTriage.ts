@@ -12,7 +12,12 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { setComposerDraftText } from "../../state/composerDrafts.ts";
-import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  newChatDraftKey,
+  selectNewChatProject,
+} from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -105,7 +110,7 @@ export async function startTriage(environmentId: EnvironmentId): Promise<void> {
   selectNewChatProject(environmentId, scratch.value.id);
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft !== null) {
-    setComposerDraftText(`${environmentId}:${draft.threadId}`, prepared.value.prompt);
+    setComposerDraftText(newChatDraftKey(draft.threadId), prepared.value.prompt);
   }
   openNewChatWithDraft();
 }

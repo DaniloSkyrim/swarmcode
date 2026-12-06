@@ -838,14 +838,19 @@ describe("DesktopShellEnvironment", () => {
   );
 
   it.effect.each([true])(
-    "leaves Windows preparation incomplete when loadProfile=%s fails",
+    "keeps and caches the Windows -NoProfile fallback PATH when loadProfile=%s fails",
     (loadProfile) =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${stateDir}/shell-environment-cache.json`;
         const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\System32" };
         let calls = 0;
+        let userShellDiscovered = true;
         const prepared = yield* runShellEnvironment({
           env,
           platform: "win32",
+          stateDir,
           handler: (command) => {
             calls++;
             if (command._tag !== "StandardCommand") return "";
@@ -853,12 +858,21 @@ describe("DesktopShellEnvironment", () => {
               ? { output: "", exitCode: 1 }
               : envOutput({ PATH: "C:\\Working" });
           },
+          use: (service) =>
+            Effect.gen(function* () {
+              const discovered = yield* service.awaitDiscovery;
+              userShellDiscovered = yield* service.awaitUserShellDiscovery;
+              return discovered;
+            }),
         }).pipe(Effect.provide(Logger.layer([])));
-        assert.isFalse(prepared);
+        assert.isTrue(prepared);
+        assert.isFalse(userShellDiscovered);
         assert.equal(calls, 3);
         assert.include(env.PATH, "C:\\Working");
         assert.include(env.PATH, "C:\\Windows\\System32");
-      }),
+        const cached = yield* fs.readFileString(cachePath).pipe(Effect.flatMap(decodeCache));
+        assert.include(cached.environment.PATH ?? "", "C:\\Working");
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each(["timeout", "nonzero exit"] as const)(

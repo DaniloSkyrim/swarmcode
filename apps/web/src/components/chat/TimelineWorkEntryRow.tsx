@@ -53,7 +53,7 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { useThreadShell } from "../../state/entities";
+import { useReasoningText, useThreadShell } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
@@ -267,28 +267,43 @@ const toolCallExpandedBodyClassName =
 
 const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+function ReasoningTraceEntry({
+  entry,
+  isStreaming,
+}: {
+  entry: TimelineWorkEntry;
+  isStreaming: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
+  const liveText = useReasoningText(
+    isStreaming ? ctx.threadRef : null,
+    entry.projectedItem?.item.id,
+  );
+  return (
+    <ChatMarkdown
+      className="text-foreground"
+      text={liveText ?? entry.detail ?? ""}
+      cwd={ctx.markdownCwd}
+      threadRef={ctx.threadRef ?? undefined}
+      skills={ctx.skills}
+      isStreaming={isStreaming}
+      streamingId={entry.id}
+      headingLevelOffset={MESSAGE_HEADING_LEVEL}
+      onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+      onImageExpand={ctx.onImageExpand}
+      lineBreaks
+    />
+  );
+}
+
+export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   return (
     <WorkLogDetails followLive={entries.some(isStreaming)}>
       {entries.map((entry) => (
-        <ChatMarkdown
-          key={entry.id}
-          className="text-foreground"
-          text={entry.detail ?? ""}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming(entry)}
-          streamingId={entry.id}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
+        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
       ))}
     </WorkLogDetails>
   );
@@ -391,6 +406,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const liveReasoningText = useReasoningText(
+    isReasoning && workEntry.toolLifecycleStatus === "inProgress" ? ctx.threadRef : null,
+    workEntry.projectedItem?.item.id,
+  );
+  const reasoningDetail = liveReasoningText ?? workEntry.detail;
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
@@ -608,7 +628,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : item === undefined
         ? canExpand
         : isReasoning
-          ? Boolean(workEntry.detail?.trim())
+          ? Boolean(reasoningDetail?.trim())
           : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center",
@@ -701,7 +721,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               {isReasoning && !expanded ? (
                 <ChatMarkdown
                   inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                  text={sliceThoughtPreviewSource(reasoningDetail ?? previewText)}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={

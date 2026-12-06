@@ -513,7 +513,7 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
         config.env[name] = profile[name];
       }
     }
-    const prepared = hasProfilePath;
+    const prepared = hasProfilePath || Option.isSome(trimNonEmpty(noProfile.PATH));
     return { prepared, fromUserShell: hasProfilePath && !fromFallback };
   },
 );

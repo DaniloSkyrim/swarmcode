@@ -23,7 +23,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
-import { beginNewChatFromPullRequest } from "../../state/newChat.ts";
+import { beginNewChatFromPullRequest, newChatDraftKey } from "../../state/newChat.ts";
 import { addPullRequestContext } from "../../state/reviewComments.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
@@ -180,7 +180,9 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       return;
     }
     const prompt = appendPullRequestAgentPrompt("", task, terminology);
-    if (prompt !== "") queueComposerDraft(ref, prompt);
+    if (prompt !== "") {
+      queueComposerDraft(thread === undefined ? newChatDraftKey(ref.threadId) : ref, prompt);
+    }
     if (thread === undefined) navigation.push("NewChat");
     else openThread(thread);
   };

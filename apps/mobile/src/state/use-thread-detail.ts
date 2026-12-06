@@ -22,6 +22,9 @@ const EMPTY_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>
 const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
   OrchestrationV2ThreadProjection["visibleTurnItems"]
 >(Object.freeze([])).pipe(Atom.withLabel("mobile-thread-visible-turn-items:empty"));
+const EMPTY_STREAMED_TEXT_ATOM = Atom.make<string | null>(null).pipe(
+  Atom.withLabel("mobile-streamed-text:empty"),
+);
 
 export interface ThreadDetailTarget {
   readonly environmentId: EnvironmentId | null;
@@ -70,7 +73,7 @@ function useThreadVisibleTurnItems(
   return useAtomValue(
     target.environmentId === null || target.threadId === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
-      : environmentThreadDetails.visibleTurnItemsAtom({
+      : environmentThreadDetails.streamedTimelineVisibleTurnItemsAtom({
           environmentId: target.environmentId,
           threadId: target.threadId,
         }),
@@ -83,6 +86,30 @@ export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ThreadProjec
     environmentId: selectedThreadDetailRef?.environmentId ?? null,
     threadId: selectedThreadDetailRef?.threadId ?? null,
   });
+}
+
+/** One assistant message's live text, or null when the thread does not hold the item. */
+export function useAssistantMessageText(
+  ref: ScopedThreadRef | null,
+  itemId: string | undefined,
+): string | null {
+  return useAtomValue(
+    ref === null || itemId === undefined
+      ? EMPTY_STREAMED_TEXT_ATOM
+      : environmentThreadDetails.assistantMessageTextAtom(ref, itemId),
+  );
+}
+
+/** One reasoning item's live text, or null when the thread does not hold the item. */
+export function useReasoningText(
+  ref: ScopedThreadRef | null,
+  itemId: string | undefined,
+): string | null {
+  return useAtomValue(
+    ref === null || itemId === undefined
+      ? EMPTY_STREAMED_TEXT_ATOM
+      : environmentThreadDetails.reasoningTextAtom(ref, itemId),
+  );
 }
 
 const EMPTY_WORKTREE_PATH_ATOM = Atom.make<string | null>(null);

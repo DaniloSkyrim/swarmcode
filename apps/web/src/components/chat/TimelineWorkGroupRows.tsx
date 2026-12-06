@@ -13,6 +13,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import { useReasoningText } from "../../state/entities";
 import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -622,6 +623,24 @@ export function LiveWorkEntryTimelineRow({
   );
   const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
+  const liveThoughtId =
+    row.active && row.thought?.projectedItem?.item.type === "reasoning"
+      ? row.thought.projectedItem.item.id
+      : undefined;
+  const liveThoughtText = useReasoningText(
+    liveThoughtId !== undefined ? ctx.threadRef : null,
+    liveThoughtId,
+  );
+  const liveEntryId =
+    row.active &&
+    row.entry.itemType === "reasoning" &&
+    row.entry.projectedItem?.item.id !== liveThoughtId
+      ? row.entry.projectedItem?.item.id
+      : undefined;
+  const liveEntryText = useReasoningText(
+    liveEntryId !== undefined ? ctx.threadRef : null,
+    liveEntryId,
+  );
 
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
@@ -629,11 +648,12 @@ export function LiveWorkEntryTimelineRow({
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
+  const thoughtDetail = liveThoughtText ?? row.thought?.detail ?? "";
   const thoughtLine =
-    row.thought && !row.expanded
-      ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
-      : "";
+    row.thought && !row.expanded ? liveThoughtLine(sliceThoughtPreviewSource(thoughtDetail)) : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
+  const entryReasoningDetail =
+    (row.entry === row.thought ? liveThoughtText : liveEntryText) ?? row.entry.detail ?? label;
 
   return (
     <button
@@ -687,7 +707,7 @@ export function LiveWorkEntryTimelineRow({
           ) : row.entry.itemType === "reasoning" ? (
             <ChatMarkdown
               inline
-              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
+              text={sliceThoughtPreviewSource(entryReasoningDetail)}
               cwd={ctx.markdownCwd}
               parseRawHtml={false}
               extensions={

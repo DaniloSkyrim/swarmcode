@@ -298,7 +298,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   useAtomMount(threadStreamHaptics(threadRef));
 
-  const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
+  const items = useAtomValue(
+    environmentThreadDetails.streamedTimelineVisibleTurnItemsAtom(threadRef),
+  );
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];

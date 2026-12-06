@@ -54,20 +54,19 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 });
 
 let prewarmHost: T3MarkdownView | null = null;
-const MAX_PREWARMED_MARKDOWN_KEYS = 200;
-let prewarmCacheContextKey = "";
-const prewarmedMarkdownTexts = new Set<string>();
+const MAX_PREWARMED_MARKDOWN_KEYS = 250;
+const prewarmedMarkdownKeys = new Set<string>();
 
-function markPrewarmed(contextKey: string, text: string): boolean {
-  if (contextKey !== prewarmCacheContextKey) {
-    prewarmCacheContextKey = contextKey;
-    prewarmedMarkdownTexts.clear();
+function markPrewarmed(cacheKey: string): boolean {
+  if (prewarmedMarkdownKeys.has(cacheKey)) {
+    prewarmedMarkdownKeys.delete(cacheKey);
+    prewarmedMarkdownKeys.add(cacheKey);
+    return false;
   }
-  if (prewarmedMarkdownTexts.has(text)) return false;
-  prewarmedMarkdownTexts.add(text);
-  if (prewarmedMarkdownTexts.size > MAX_PREWARMED_MARKDOWN_KEYS) {
-    const oldest = prewarmedMarkdownTexts.values().next().value;
-    if (oldest !== undefined) prewarmedMarkdownTexts.delete(oldest);
+  prewarmedMarkdownKeys.add(cacheKey);
+  if (prewarmedMarkdownKeys.size > MAX_PREWARMED_MARKDOWN_KEYS) {
+    const oldest = prewarmedMarkdownKeys.values().next().value;
+    if (oldest !== undefined) prewarmedMarkdownKeys.delete(oldest);
   }
   return true;
 }
@@ -83,8 +82,8 @@ export function prewarmMarkdown(
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const styleJson = markdownStyleJson(theme, m, typography);
   const width = options?.width ?? 0;
-  const contextKey = `${width}\0${styleJson}`;
-  if (!markPrewarmed(contextKey, text)) return;
+  const cacheKey = `${width}\0${options?.splitImages ? 1 : 0}\0${styleJson}\0${text}`;
+  if (!markPrewarmed(cacheKey)) return;
   prewarmHost ??= new T3MarkdownView();
   const fileColor = fileLinkColor(theme);
   if (options?.splitImages) {
@@ -102,8 +101,7 @@ export function prewarmMarkdown(
 
 /** Clears JS-side prewarm deduplication cache (for tests). */
 export function resetPrewarmMarkdownCacheForTesting(): void {
-  prewarmCacheContextKey = "";
-  prewarmedMarkdownTexts.clear();
+  prewarmedMarkdownKeys.clear();
 }
 
 export type { MarkdownImage };

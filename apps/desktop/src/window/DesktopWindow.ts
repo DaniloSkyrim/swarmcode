@@ -941,8 +941,10 @@ export const make = Effect.gen(function* () {
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
     let rendererRecoveryFiber: Fiber.Fiber<void, never> | undefined;
+    let rendererRecoveryGeneration = 0;
     let rendererRecoveryTimestamps: number[] = [];
     const clearRendererRecovery = () => {
+      rendererRecoveryGeneration += 1;
       if (rendererRecoveryFiber === undefined) {
         return;
       }
@@ -1039,6 +1041,7 @@ export const make = Effect.gen(function* () {
         details.reason === "abnormal-exit";
 
       clearRendererRecovery();
+      const recoveryGeneration = rendererRecoveryGeneration;
       rendererRecoveryFiber = runFork(
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
@@ -1078,7 +1081,9 @@ export const make = Effect.gen(function* () {
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              rendererRecoveryFiber = undefined;
+              if (rendererRecoveryGeneration === recoveryGeneration) {
+                rendererRecoveryFiber = undefined;
+              }
             }),
           ),
         ),

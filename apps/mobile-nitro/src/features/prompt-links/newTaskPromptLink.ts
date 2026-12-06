@@ -29,6 +29,7 @@ import {
   beginNewChat,
   beginNewChatFromPullRequest,
   newChatDraftAtom,
+  newChatDraftKey,
   selectNewChatProject,
   updateNewChat,
 } from "../../state/newChat.ts";
@@ -125,7 +126,7 @@ function writeDraft(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   request: LinkedDraftRequest,
 ): boolean {
-  if (request.prompt) queueComposerDraft(ref, request.prompt.text);
+  if (request.prompt) queueComposerDraft(newChatDraftKey(ref.threadId), request.prompt.text);
   if (request.provider === null) return false;
   const providers =
     appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))?.providers ?? [];

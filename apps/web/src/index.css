@@ -621,15 +621,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-tool-shine {
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    animation: live-tool-shine 2s ease-in-out infinite;
+    animation: live-tool-shine 2s steps(12) infinite;
     animation-play-state: var(--visible-animation-state, var(--document-animation-state, paused));
   }
 }
 
 /* Pause continuous status/skeleton animations when offscreen or when the window is hidden. */
-.animate-status-pulse,
-.animate-status-ping,
-.animate-skeleton {
+@utility animate-status-pulse {
+  animation: var(--animate-status-pulse);
+  animation-play-state: var(--visible-animation-state, var(--document-animation-state, running));
+}
+
+@utility animate-status-ping {
+  animation: var(--animate-status-ping);
+  animation-play-state: var(--visible-animation-state, var(--document-animation-state, running));
+}
+
+@utility animate-skeleton {
+  animation: var(--animate-skeleton);
   animation-play-state: var(--visible-animation-state, var(--document-animation-state, running));
 }
 

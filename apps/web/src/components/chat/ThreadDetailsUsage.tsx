@@ -2,6 +2,7 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type ProviderInstanceId,
+  type ScopedThreadRef,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
@@ -21,8 +22,17 @@ import { useId, useState, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import {
+  useQuietThreadProjection,
+  useQuietThreadVisibleTurnItems,
+  useThreadProviderTurns,
+} from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import {
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+  type ContextWindowSnapshot,
+} from "@t3tools/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -50,6 +60,7 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly threadDetailRef?: ScopedThreadRef | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -179,8 +190,35 @@ function UsageAccessRow({
   );
 }
 
+/** Subscribes to live providerTurnsAtom so active-turn token usage updates without re-rendering ChatView. */
+export function ThreadDetailsLiveContext({
+  threadDetailRef,
+  fallback,
+}: {
+  readonly threadDetailRef: ScopedThreadRef | null;
+  readonly fallback: ContextWindowSnapshot | null;
+}) {
+  const providerTurns = useThreadProviderTurns(threadDetailRef);
+  const serverThreadProjection = useQuietThreadProjection(threadDetailRef);
+  const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(threadDetailRef);
+  const serverProjection = serverThreadProjection?.projection ?? null;
+  const activeProviderThread = serverProjection?.providerThreads.find(
+    (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
+  );
+  const usage =
+    threadDetailRef === null
+      ? fallback
+      : deriveLatestContextWindowSnapshot(
+          serverVisibleTurnItems,
+          latestProviderTurnTokenUsage(providerTurns, serverProjection, activeProviderThread),
+          activeProviderThread,
+        );
+  if (!usage) return null;
+  return <ThreadDetailsContext usage={usage} />;
+}
+
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null

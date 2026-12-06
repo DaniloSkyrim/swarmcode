@@ -84,15 +84,21 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const instances = yield* pool.list;
         const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
+        if (primary === undefined) {
+          yield* Ref.set(tokenRef, Option.none());
+          return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
+        }
         const cached = yield* Ref.get(tokenRef);
         if (Option.isSome(cached)) {
-          if (primary !== undefined && primary.snapshot !== undefined) {
+          if (primary.snapshot !== undefined) {
             const [snap, currentCfg] = yield* Effect.all([primary.snapshot, primary.currentConfig]);
             const stillValid =
               snap.ready &&
               Option.isSome(currentCfg) &&
               currentCfg.value.httpBaseUrl.href === cached.value.httpBaseUrl &&
-              Option.getOrUndefined(snap.activePid) === Option.getOrUndefined(cached.value.pid);
+              Option.isSome(snap.activePid) &&
+              Option.isSome(cached.value.pid) &&
+              snap.activePid.value === cached.value.pid.value;
             if (stillValid) {
               return cached.value.token;
             }
@@ -102,7 +108,7 @@ export const make = Effect.gen(function* () {
           }
         }
 
-        if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
+        if (!(yield* primary.waitForReady(Duration.infinity))) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
         const exchange = Effect.gen(function* () {

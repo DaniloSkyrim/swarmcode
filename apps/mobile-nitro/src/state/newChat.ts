@@ -53,6 +53,8 @@ export type NewChatDraft = {
   readonly pullRequestReference?: string;
 };
 
+export { newChatDraftKey } from "./newChatDraftKey.ts";
+
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   threadId: ThreadId.make(randomUUID()),
   environmentId: previous?.environmentId ?? null,

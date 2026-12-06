@@ -847,15 +847,17 @@ export default function ChatView(props: ChatViewProps) {
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKeyRaw] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
-  const setFeedbackSubmissionsByThreadKey: typeof setFeedbackSubmissionsByThreadKeyRaw = (action) =>
-    setFeedbackSubmissionsByThreadKeyRaw((current) => {
-      const next = typeof action === "function" ? action(current) : action;
-      const keys = Object.keys(next);
-      if (keys.length <= 20) return next;
-      const pruned: Record<string, ReadonlyArray<CodexFeedbackSubmission>> = {};
-      for (const key of keys.slice(-20)) pruned[key] = next[key]!;
-      return pruned;
-    });
+  const setFeedbackSubmissionsByThreadKey: typeof setFeedbackSubmissionsByThreadKeyRaw =
+    useStableCallback((action) =>
+      setFeedbackSubmissionsByThreadKeyRaw((current) => {
+        const next = typeof action === "function" ? action(current) : action;
+        const keys = Object.keys(next);
+        if (keys.length <= 20) return next;
+        const pruned: Record<string, ReadonlyArray<CodexFeedbackSubmission>> = {};
+        for (const key of keys.slice(-20)) pruned[key] = next[key]!;
+        return pruned;
+      }),
+    );
   const feedbackSubmissions =
     feedbackSubmissionsByThreadKey[routeThreadKey] ?? EMPTY_FEEDBACK_SUBMISSIONS;
   const feedbackUploading = feedbackSubmissions.some(
@@ -864,27 +866,31 @@ export default function ChatView(props: ChatViewProps) {
   const [localDraftErrorsByDraftId, setLocalDraftErrorsByDraftIdRaw] = useState<
     Record<string, LocalThreadErrorEntry>
   >({});
-  const setLocalDraftErrorsByDraftId: typeof setLocalDraftErrorsByDraftIdRaw = (action) =>
-    setLocalDraftErrorsByDraftIdRaw((current) => {
-      const next = typeof action === "function" ? action(current) : action;
-      const keys = Object.keys(next);
-      if (keys.length <= 20) return next;
-      const pruned: Record<string, LocalThreadErrorEntry> = {};
-      for (const key of keys.slice(-20)) pruned[key] = next[key]!;
-      return pruned;
-    });
+  const setLocalDraftErrorsByDraftId: typeof setLocalDraftErrorsByDraftIdRaw = useStableCallback(
+    (action) =>
+      setLocalDraftErrorsByDraftIdRaw((current) => {
+        const next = typeof action === "function" ? action(current) : action;
+        const keys = Object.keys(next);
+        if (keys.length <= 20) return next;
+        const pruned: Record<string, LocalThreadErrorEntry> = {};
+        for (const key of keys.slice(-20)) pruned[key] = next[key]!;
+        return pruned;
+      }),
+  );
   const [localServerErrorsByThreadKey, setLocalServerErrorsByThreadKeyRaw] = useState<
     Record<string, LocalThreadErrorEntry>
   >({});
-  const setLocalServerErrorsByThreadKey: typeof setLocalServerErrorsByThreadKeyRaw = (action) =>
-    setLocalServerErrorsByThreadKeyRaw((current) => {
-      const next = typeof action === "function" ? action(current) : action;
-      const keys = Object.keys(next);
-      if (keys.length <= 20) return next;
-      const pruned: Record<string, LocalThreadErrorEntry> = {};
-      for (const key of keys.slice(-20)) pruned[key] = next[key]!;
-      return pruned;
-    });
+  const setLocalServerErrorsByThreadKey: typeof setLocalServerErrorsByThreadKeyRaw =
+    useStableCallback((action) =>
+      setLocalServerErrorsByThreadKeyRaw((current) => {
+        const next = typeof action === "function" ? action(current) : action;
+        const keys = Object.keys(next);
+        if (keys.length <= 20) return next;
+        const pruned: Record<string, LocalThreadErrorEntry> = {};
+        for (const key of keys.slice(-20)) pruned[key] = next[key]!;
+        return pruned;
+      }),
+    );
   const isRevertingCheckpoint = useComposerDraftStore((store) =>
     store.rewindingThreadKeys.has(routeThreadKey),
   );
@@ -4553,6 +4559,7 @@ export default function ChatView(props: ChatViewProps) {
                       providers: providerStatuses,
                       sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                       contextWindow: activeContextWindow,
+                      threadDetailRef: routeThreadDetailRef,
                     }}
                     taskList={detailsTaskList}
                   />

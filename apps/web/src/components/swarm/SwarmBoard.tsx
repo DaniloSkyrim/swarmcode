@@ -1284,6 +1284,7 @@ function SwarmBoardView(props: {
     effectiveChannel !== null ||
     highlightedSeq !== null ||
     quickFilter !== "all";
+  const listExtraData = { unreadSeq, expanded, highlightedSeq, timestampFormat, canPost };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1522,7 +1523,7 @@ function SwarmBoardView(props: {
           key={`${filter.member ?? ""}|${effectiveChannel ?? ""}|${quickFilter}`}
           ref={listRef}
           data={posts}
-          extraData={{ unreadSeq, expanded, highlightedSeq, timestampFormat, canPost }}
+          extraData={listExtraData}
           keyExtractor={(post) => String(post.seq)}
           renderItem={({ item }) => (
             <PostRow

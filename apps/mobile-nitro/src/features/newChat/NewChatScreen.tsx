@@ -28,6 +28,7 @@ import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
+  newChatDraftKey,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
@@ -177,13 +178,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     baseBranch,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
-  const newChatDraftKey = `new-chat:${draft.threadId}`;
+  const draftKey = newChatDraftKey(draft.threadId);
 
   useEffect(() => {
     if (environmentId !== null) {
-      rebindDraftAttachmentsEnvironment(newChatDraftKey, environmentId);
+      rebindDraftAttachmentsEnvironment(draftKey, environmentId);
     }
-  }, [environmentId, newChatDraftKey]);
+  }, [environmentId, draftKey]);
 
   const addProject = () => {
     dismissKeyboard();
@@ -546,7 +547,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
-          draftKey={newChatDraftKey}
+          draftKey={draftKey}
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}

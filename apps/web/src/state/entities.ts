@@ -25,6 +25,7 @@ import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RemoteTaskChild,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   NodeId,
   ThreadId,
@@ -46,6 +47,7 @@ import { m } from "../i18n/messages";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
+const EMPTY_PROVIDER_TURNS: OrchestrationV2ThreadProjection["providerTurns"] = Object.freeze([]);
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
   Atom.withLabel("web-project:empty"),
@@ -74,6 +76,9 @@ const EMPTY_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpoint
 const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("web-assistant-message-text:empty"),
 );
+const EMPTY_PROVIDER_TURNS_ATOM = Atom.make<OrchestrationV2ThreadProjection["providerTurns"]>(
+  EMPTY_PROVIDER_TURNS,
+).pipe(Atom.withLabel("web-thread-provider-turns:empty"));
 const EMPTY_LAST_VISITED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
   Atom.withLabel("web-thread-last-visited:empty"),
 );
@@ -254,14 +259,14 @@ export function useThreadVisibleTurnItems(
   );
 }
 
-/** Visible turn items held through streamed assistant text; see useAssistantMessageText. */
-export function useTimelineVisibleTurnItems(
+/** Visible turn items held through streamed assistant & reasoning text; see useAssistantMessageText / useReasoningText. */
+export function useStreamedTimelineVisibleTurnItems(
   ref: ScopedThreadRef | null,
 ): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
   return useAtomValue(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
-      : environmentThreadDetails.timelineVisibleTurnItemsAtom(ref),
+      : environmentThreadDetails.streamedTimelineVisibleTurnItemsAtom(ref),
   );
 }
 
@@ -274,6 +279,27 @@ export function useAssistantMessageText(
     ref === null || itemId === undefined
       ? EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM
       : environmentThreadDetails.assistantMessageTextAtom(ref, itemId),
+  );
+}
+
+/** One reasoning item's live text, or null when the thread does not hold the item. */
+export function useReasoningText(
+  ref: ScopedThreadRef | null,
+  itemId: string | undefined,
+): string | null {
+  return useAtomValue(
+    ref === null || itemId === undefined
+      ? EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM
+      : environmentThreadDetails.reasoningTextAtom(ref, itemId),
+  );
+}
+
+/** Live provider turns including active-turn tokenUsage updates (bypasses quietThreadAtom). */
+export function useThreadProviderTurns(
+  ref: ScopedThreadRef | null,
+): OrchestrationV2ThreadProjection["providerTurns"] {
+  return useAtomValue(
+    ref === null ? EMPTY_PROVIDER_TURNS_ATOM : environmentThreadDetails.providerTurnsAtom(ref),
   );
 }
 

@@ -592,7 +592,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       )}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={message.text} size={30} />
+          <CopyButton text={text} size={30} />
           {canQuote && hasText ? (
             <Pressable
               onPress={() =>
@@ -600,7 +600,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
                   environmentId: threadRef.environmentId,
                   threadId: threadRef.threadId,
                   messageId: message.id,
-                  markdown: message.text,
+                  markdown: text,
                   onCite: onQuote,
                 })
               }
@@ -802,23 +802,57 @@ function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
 }
 
 /** A work row's expanded body: the call, then its full detail or fetched output (apps/mobile's). */
+function ReasoningRowDetail(props: {
+  readonly item: Extract<OrchestrationV2ProjectedTurnItem["item"], { readonly type: "reasoning" }>;
+}) {
+  const { threadRef } = useActions();
+  const liveText = useAtomValue(
+    props.item.streaming
+      ? environmentThreadDetails.reasoningTextAtom(threadRef, props.item.id)
+      : noStreamingText,
+  );
+  const text = liveText ?? props.item.text;
+  return (
+    <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4 }}>
+      <MessageMarkdown threadRef={threadRef} text={text} streaming={props.item.streaming} />
+    </View>
+  );
+}
+
+function StreamingReasoningLabel(props: {
+  readonly row: ThreadFeedActivity;
+  readonly itemId: string;
+  readonly color: string;
+}) {
+  const m = useMessages();
+  const { threadRef } = useActions();
+  const liveText = useAtomValue(
+    environmentThreadDetails.reasoningTextAtom(threadRef, props.itemId),
+  );
+  const label = workEntryRowLabel(
+    liveText === null ? props.row.workEntry : { ...props.row.workEntry, detail: liveText },
+    false,
+    m,
+  );
+  return (
+    <Text fontSize={14} color={props.color} numberOfLines={1} layout={FLEX_ONE}>
+      {label}
+    </Text>
+  );
+}
+
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
   readonly fetched: DetailResult | null;
 }) {
   const { row } = props;
   const m = useMessages();
-  const { threadRef } = useActions();
   const fetched = props.fetched ?? AsyncResult.initial();
   const fetchedItem =
     AsyncResult.isSuccess(fetched) && fetched.value !== null ? (fetched.value.item ?? null) : null;
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   if (reasoning) {
-    return (
-      <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4 }}>
-        <MessageMarkdown threadRef={threadRef} text={reasoning.text} />
-      </View>
-    );
+    return <ReasoningRowDetail item={reasoning} />;
   }
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shown = fetchedItem ?? row.projectedItem.item;
@@ -968,14 +1002,22 @@ const WorkRow = memo(function WorkRow(props: {
             color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
           />
         </View>
-        <Text
-          fontSize={14}
-          color={tone ?? (row.live && !expanded ? theme.working : theme.secondary)}
-          numberOfLines={expanded ? 0 : 1}
-          layout={FLEX_ONE}
-        >
-          {label}
-        </Text>
+        {item.type === "reasoning" && item.streaming && !expanded && !row.groupStandIn ? (
+          <StreamingReasoningLabel
+            row={row}
+            itemId={item.id}
+            color={tone ?? (row.live ? theme.working : theme.secondary)}
+          />
+        ) : (
+          <Text
+            fontSize={14}
+            color={tone ?? (row.live && !expanded ? theme.working : theme.secondary)}
+            numberOfLines={expanded ? 0 : 1}
+            layout={FLEX_ONE}
+          >
+            {label}
+          </Text>
+        )}
         {copied ? (
           <Text fontSize={10} fontWeight="medium" color={theme.done}>
             {m(msg("Copied"))}

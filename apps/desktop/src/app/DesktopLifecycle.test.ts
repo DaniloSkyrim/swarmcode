@@ -374,4 +374,74 @@ describe("DesktopLifecycle", () => {
       assert.strictEqual(relaunchCalls, 1);
     }),
   );
+
+  it.effect("does not call electronApp.quit when a signal arrives during an active relaunch", () =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const shutdownRequested = yield* Deferred.make<void>();
+      const allowShutdown = yield* Deferred.make<void>();
+      const relaunched = yield* Deferred.make<void>();
+      let quitCalls = 0;
+
+      const layerDesktopShutdown = Layer.succeed(DesktopShutdown.DesktopShutdown, {
+        request: Deferred.succeed(shutdownRequested, undefined).pipe(Effect.asVoid),
+        awaitRequest: Deferred.await(shutdownRequested),
+        markComplete: Deferred.succeed(allowShutdown, undefined).pipe(Effect.asVoid),
+        awaitComplete: Deferred.await(allowShutdown),
+        isComplete: Deferred.isDone(allowShutdown),
+      });
+      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "linux",
+        isDevelopment: false,
+        appProtocol: "t3code",
+        appImagePath: Option.none(),
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            appListeners,
+            Effect.sync(() => {
+              quitCalls += 1;
+            }),
+            () => Effect.void,
+            () => Deferred.succeed(relaunched, undefined).pipe(Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(layerDesktopShutdown),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+          const sigintBefore = process.listeners("SIGINT");
+          yield* lifecycle.register;
+          const sigintListener = process
+            .listeners("SIGINT")
+            .find((listener) => !sigintBefore.includes(listener));
+          assert.isDefined(sigintListener);
+
+          yield* lifecycle.relaunch("settings updated");
+          yield* Deferred.await(shutdownRequested);
+
+          // Signal arriving while relaunch owns shutdown must not call electronApp.quit.
+          (sigintListener as () => void)();
+          yield* Effect.yieldNow;
+          assert.strictEqual(quitCalls, 0);
+
+          yield* Deferred.succeed(allowShutdown, undefined);
+          yield* Deferred.await(relaunched);
+          assert.strictEqual(quitCalls, 0);
+        }),
+      ).pipe(
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3code"),
+        Effect.provideService(HostProcess.Arguments, ["/opt/T3 Code/t3code"]),
+      );
+    }),
+  );
 });

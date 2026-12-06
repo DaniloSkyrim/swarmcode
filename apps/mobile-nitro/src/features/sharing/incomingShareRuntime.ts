@@ -12,7 +12,7 @@ import { t3Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, newChatDraftKey } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
@@ -44,15 +44,15 @@ function resolveNewChatEnvironmentId(): EnvironmentId | null {
 async function applyShareToTarget(
   share: ParsedIncomingShare,
   target: ScopedThreadRef,
+  draftKey = `${target.environmentId}:${target.threadId}`,
 ): Promise<void> {
   await waitForComposerDraftsLoaded().catch(() => undefined);
-  const key = `${target.environmentId}:${target.threadId}`;
   if (share.text) {
-    const merged = mergeSharedText(readComposerDraft(key).text, share.text);
-    queueComposerDraft(target, merged);
+    const merged = mergeSharedText(readComposerDraft(draftKey).text, share.text);
+    queueComposerDraft(draftKey, merged);
   }
   const { warnings } = await addSharedAttachmentFiles({
-    key,
+    key: draftKey,
     environmentId: target.environmentId,
     fileURLs: share.fileURLs,
   });
@@ -93,7 +93,11 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
   }
 
   openNewChatWithDraft();
-  await applyShareToTarget(share, { environmentId, threadId: draft.threadId });
+  await applyShareToTarget(
+    share,
+    { environmentId, threadId: draft.threadId },
+    newChatDraftKey(draft.threadId),
+  );
   return true;
 }
 

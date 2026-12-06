@@ -207,37 +207,41 @@ function quitFromSignal(
     void runEffect(exitIfShutdownStalled(quit, signal));
     return;
   }
+  if (quit.phase === "allowed") {
+    return;
+  }
   void runEffect(
     Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ signal });
       const state = yield* DesktopState.DesktopState;
-      const electronWindow = yield* ElectronWindow.ElectronWindow;
       const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
       if (wasQuitting) return;
       yield* startWaitingForShutdown(quit);
-      yield* logLifecycleInfo("process signal received", { signal });
-      yield* requestDesktopShutdownAndWait(
-        electronWindow.destroyAll.pipe(
-          Effect.catchCause((cause) =>
-            logLifecycleError("failed to destroy windows before shutdown", { cause }),
+      yield* Effect.gen(function* () {
+        const electronWindow = yield* ElectronWindow.ElectronWindow;
+        yield* logLifecycleInfo("process signal received", { signal });
+        yield* requestDesktopShutdownAndWait(
+          electronWindow.destroyAll.pipe(
+            Effect.catchCause((cause) =>
+              logLifecycleError("failed to destroy windows before shutdown", { cause }),
+            ),
+          ),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            quit.phase = "allowed";
+            const electronApp = yield* ElectronApp.ElectronApp;
+            yield* electronApp.quit;
+          }).pipe(
+            Effect.withSpan("desktop.lifecycle.quitAfterShutdown"),
+            Effect.catchCause((cause) =>
+              logLifecycleError("failed to quit after desktop shutdown", { cause }),
+            ),
           ),
         ),
       );
-    }).pipe(
-      Effect.withSpan("desktop.lifecycle.processSignal"),
-      Effect.ensuring(
-        Effect.gen(function* () {
-          quit.phase = "allowed";
-          const electronApp = yield* ElectronApp.ElectronApp;
-          yield* electronApp.quit;
-        }).pipe(
-          Effect.withSpan("desktop.lifecycle.quitAfterShutdown"),
-          Effect.catchCause((cause) =>
-            logLifecycleError("failed to quit after desktop shutdown", { cause }),
-          ),
-        ),
-      ),
-    ),
+    }).pipe(Effect.withSpan("desktop.lifecycle.processSignal")),
   );
 }
 

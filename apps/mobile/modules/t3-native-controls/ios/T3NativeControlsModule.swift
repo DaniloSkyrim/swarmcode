@@ -49,16 +49,6 @@ public final class T3NativeControlsModule: Module {
         self.backgroundLock.unlock()
       }
     }
-    OnDestroy {
-      if let observer = self.backgroundObserver {
-        NotificationCenter.default.removeObserver(observer)
-        self.backgroundObserver = nil
-      }
-      if let observer = self.activeObserver {
-        NotificationCenter.default.removeObserver(observer)
-        self.activeObserver = nil
-      }
-    }
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -160,6 +150,14 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     OnDestroy {
+      if let observer = self.backgroundObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.backgroundObserver = nil
+      }
+      if let observer = self.activeObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.activeObserver = nil
+      }
       let presentation = self.videoPresentation
       let file = self.filePresentation
       let images = self.imageViewer
@@ -271,10 +269,16 @@ public final class T3NativeControlsModule: Module {
   @JS
   func takeLastBackgroundDurationMs() -> Double? {
     backgroundLock.lock()
-    let duration = lastBackgroundDurationMs
-    lastBackgroundDurationMs = nil
-    backgroundLock.unlock()
-    return duration
+    defer { backgroundLock.unlock() }
+    if let duration = lastBackgroundDurationMs {
+      lastBackgroundDurationMs = nil
+      return duration
+    }
+    if let enteredMs = backgroundedAtMs {
+      backgroundedAtMs = nil
+      return max(0, Date().timeIntervalSince1970 * 1000.0 - enteredMs)
+    }
+    return nil
   }
 
   private func launchArgument(_ flag: String) -> String? {

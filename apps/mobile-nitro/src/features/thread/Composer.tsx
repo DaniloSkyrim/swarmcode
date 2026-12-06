@@ -91,6 +91,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { resolveComposerDraftKey } from "../../state/newChatDraftKey.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -384,7 +385,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 const draftLoaders = new Map<string, (text: string) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
-const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+const draftKeyOf = (ref: ScopedThreadRef) => resolveComposerDraftKey(ref);
 
 /** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
@@ -392,10 +393,11 @@ export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
-export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
-  const loader = draftLoaders.get(draftKeyOf(ref));
+export function queueComposerDraft(target: ScopedThreadRef | string, text: string): void {
+  const key = resolveComposerDraftKey(target);
+  const loader = draftLoaders.get(key);
   if (loader) loader(text);
-  else setComposerDraftText(draftKeyOf(ref), text);
+  else setComposerDraftText(key, text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */

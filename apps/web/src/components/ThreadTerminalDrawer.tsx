@@ -686,11 +686,19 @@ function TerminalSessionViewport({
   const outputCursorRef = useRef<TerminalOutputCursor>(INITIAL_TERMINAL_OUTPUT_CURSOR);
   // Null until a surface sees its first session, so one already closed while loading still closes.
   const synchronizedStatusRef = useRef<TerminalSessionState["status"] | null>(null);
+  const exitNotificationTimerRef = useRef<number | null>(null);
+  const clearExitNotificationTimer = () => {
+    if (exitNotificationTimerRef.current !== null) {
+      window.clearTimeout(exitNotificationTimerRef.current);
+      exitNotificationTimerRef.current = null;
+    }
+  };
   const synchronizeTerminalStatus = useEffectEvent(
     (terminal: GhosttyTerminalSurface, status: TerminalSessionState["status"], version: number) => {
       const synchronized = synchronizedStatusRef.current;
       if (version > 0 && status === "running") {
         hasHandledExitRef.current = false;
+        clearExitNotificationTimer();
       } else if (
         shouldHandleTerminalExit(status, synchronized, hasHandledExitRef.current, version)
       ) {
@@ -699,7 +707,9 @@ function TerminalSessionViewport({
           terminal,
           status === "closed" ? m(msg("Terminal closed")) : m(msg("Process exited")),
         );
-        window.setTimeout(() => {
+        clearExitNotificationTimer();
+        exitNotificationTimerRef.current = window.setTimeout(() => {
+          exitNotificationTimerRef.current = null;
           if (hasHandledExitRef.current) {
             handleSessionExited();
           }
@@ -1273,6 +1283,10 @@ function TerminalSessionViewport({
 
     return () => {
       cancelled = true;
+      if (exitNotificationTimerRef.current !== null) {
+        window.clearTimeout(exitNotificationTimerRef.current);
+        exitNotificationTimerRef.current = null;
+      }
       const hadFocus = mount.contains(document.activeElement);
       teardown?.();
       if (hasTerminalWriteAccess() && hadFocus && mount.isConnected) {

@@ -113,29 +113,57 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
 
   return Atom.make((get): KeptThreads => {
     const previous = Option.getOrUndefined(get.self<KeptThreads>());
-    const kept = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
-    let remaining = maxKeptThreads;
-    for (const environmentId of get(input.environmentIdsAtom)) {
-      const threadIds = new Set<ThreadId>();
+    const environmentIds = get(input.environmentIdsAtom);
+    const candidatesByEnvironment = new Map<
+      EnvironmentId,
+      Array<{ readonly threadId: ThreadId; readonly fromPrevious: boolean }>
+    >();
+    const kept = new Map<EnvironmentId, Set<ThreadId>>();
+    for (const environmentId of environmentIds) {
+      const seen = new Set<ThreadId>();
+      const candidates: Array<{ readonly threadId: ThreadId; readonly fromPrevious: boolean }> = [];
       for (const threadId of get(runningThreadIdsAtom(environmentId))) {
-        if (remaining <= 0) break;
-        threadIds.add(threadId);
-        remaining -= 1;
+        if (seen.has(threadId)) continue;
+        seen.add(threadId);
+        candidates.push({ threadId, fromPrevious: false });
       }
       for (const threadId of previous?.get(environmentId) ?? []) {
-        if (remaining <= 0) break;
-        if (threadIds.has(threadId)) continue;
+        if (seen.has(threadId)) continue;
         const stateAtom = input.stateAtom(environmentId, threadId);
         // A get dependency would hold stopped streams open until another change rebuilds this atom.
         if (isDetailDone(get.once(stateAtom))) continue;
-        threadIds.add(threadId);
-        remaining -= 1;
-        get.subscribe(stateAtom, (state) => {
-          if (isDetailDone(state)) get.refreshSelf();
-        });
+        seen.add(threadId);
+        candidates.push({ threadId, fromPrevious: true });
       }
+      candidatesByEnvironment.set(environmentId, candidates);
+      kept.set(environmentId, new Set<ThreadId>());
+    }
+
+    // Distribute the keep-alive budget round-robin so one busy environment cannot starve others.
+    let remaining = maxKeptThreads;
+    let cursor = 0;
+    while (remaining > 0) {
+      let progressed = false;
+      for (const environmentId of environmentIds) {
+        if (remaining <= 0) break;
+        const candidate = candidatesByEnvironment.get(environmentId)?.[cursor];
+        if (candidate === undefined) continue;
+        progressed = true;
+        kept.get(environmentId)!.add(candidate.threadId);
+        remaining -= 1;
+        if (candidate.fromPrevious) {
+          const stateAtom = input.stateAtom(environmentId, candidate.threadId);
+          get.subscribe(stateAtom, (state) => {
+            if (isDetailDone(state)) get.refreshSelf();
+          });
+        }
+      }
+      if (!progressed) break;
+      cursor += 1;
+    }
+
+    for (const [environmentId, threadIds] of kept) {
       for (const threadId of threadIds) get.mount(input.stateAtom(environmentId, threadId));
-      kept.set(environmentId, threadIds);
     }
     return kept;
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));

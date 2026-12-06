@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
-import { useTimelineVisibleTurnItems } from "../../state/entities";
+import { useStreamedTimelineVisibleTurnItems } from "../../state/entities";
 import {
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -12,10 +12,10 @@ import {
 import { MessagesTimeline } from "./MessagesTimeline";
 
 /**
- * The timeline with the streamed text. ChatView reads the thread through its quiet
- * atoms, which hold through text deltas; this reads the live turn items, so a
- * reasoning delta re-renders the timeline without re-rendering ChatView. Streamed
- * assistant text reaches only its own row, through useAssistantMessageText.
+ * The timeline with structural turn items. ChatView reads the thread through its quiet
+ * atoms, which hold through text deltas; this reads streamedTimelineVisibleTurnItemsAtom,
+ * which holds through both streamed assistant and reasoning text deltas so live text reaches
+ * only its own leaf row via useAssistantMessageText / useReasoningText.
  */
 export function ThreadTimeline({
   threadDetailRef,
@@ -35,7 +35,7 @@ export function ThreadTimeline({
   syncing: boolean;
   detailLoading: boolean;
 }) {
-  const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const visibleTurnItems = useStreamedTimelineVisibleTurnItems(threadDetailRef);
   const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...entriesInput,
     visibleTurnItems,

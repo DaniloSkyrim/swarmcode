@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
@@ -389,6 +390,83 @@ describe("DesktopLocalEnvironmentAuth", () => {
         yield* Ref.set(pidRef, 200);
         assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
         assert.strictEqual(yield* Ref.get(requestCount), 2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "clears the cached token and fails when primary backend is unconfigured or has no active PID",
+    () =>
+      Effect.gen(function* () {
+        const requestCount = yield* Ref.make(0);
+        const primaryPresent = yield* Ref.make(true);
+        const pidRef = yield* Ref.make<Option.Option<number>>(Option.some(100));
+        const layerHttpClient = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Ref.updateAndGet(requestCount, (count) => count + 1).pipe(
+              Effect.map((count) =>
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({
+                      access_token: `desktop-bearer-token-${count}`,
+                      issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                      token_type: "Bearer",
+                      expires_in: 3600,
+                      scope: "orchestration:read",
+                    }),
+                    { status: 200, headers: { "content-type": "application/json" } },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const primaryInstance = {
+          id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+          label: Effect.succeed("Windows"),
+          currentConfig: Effect.succeedSome(config),
+          waitForReady: () => Effect.succeed(true),
+          snapshot: Ref.get(pidRef).pipe(
+            Effect.map((activePid) => ({
+              desiredRunning: true,
+              ready: true,
+              activePid,
+              restartAttempt: 0,
+              restartScheduled: false,
+            })),
+          ),
+        };
+        const layerDynamicPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+          list: Ref.get(primaryPresent).pipe(
+            Effect.map((present) => (present ? [primaryInstance] : [])),
+          ),
+        } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+
+        const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
+          Effect.provide(
+            DesktopLocalEnvironmentAuth.layer.pipe(
+              Layer.provide(Layer.mergeAll(layerDynamicPool, layerHttpClient, NodeCrypto.layerMac)),
+            ),
+          ),
+        );
+
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
+
+        // Removing the primary backend must invalidate the cached token instead of returning it.
+        yield* Ref.set(primaryPresent, false);
+        const missingError = yield* auth.getBearerToken.pipe(Effect.flip);
+        assert.strictEqual(
+          missingError._tag,
+          "DesktopLocalEnvironmentAuthBackendNotConfiguredError",
+        );
+
+        // When primary returns with activePid = None, never blindly reuse a cached token.
+        yield* Ref.set(primaryPresent, true);
+        yield* Ref.set(pidRef, Option.none());
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-3");
+        assert.strictEqual(yield* Ref.get(requestCount), 3);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 });
