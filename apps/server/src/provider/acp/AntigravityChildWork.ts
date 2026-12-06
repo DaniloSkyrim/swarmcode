@@ -16,7 +16,11 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import {
+  antigravityManagedChild,
+  antigravityManagedPath,
+  antigravityProfileRoot,
+} from "./AntigravityProfilePaths.ts";
 import {
   boundAntigravityToolText,
   isCutAntigravityToolText,
@@ -1230,6 +1234,42 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
   ),
 );
 
+const MAX_CACHED_MESSAGE_FILES = 512;
+const MAX_CACHED_SUBAGENT_RECORDS = 256;
+const DETACHED_CHILD_READ_CONCURRENCY = 8;
+
+type DecodedChildMessage = typeof decodeChildMessage extends (
+  input: string,
+) => Option.Option<infer A>
+  ? A
+  : never;
+
+const cachedMessageFiles = new Map<
+  string,
+  { readonly mtimeMs: number; readonly size: number; readonly message: DecodedChildMessage }
+>();
+const cachedDetachedSubagentFiles = new Map<
+  string,
+  {
+    readonly mtimeMs: number;
+    readonly size: number;
+    readonly record:
+      | (typeof decodeDetachedSubagent extends (input: string) => Option.Option<infer A>
+          ? A
+          : never)
+      | undefined;
+  }
+>();
+
+function setBoundedEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
 async function readInbox(profileRoot: string, conversationId: string) {
   const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
@@ -1242,9 +1282,26 @@ async function readInbox(profileRoot: string, conversationId: string) {
   if (names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
   return Promise.all(
     names.map(async (name) => {
-      const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
+      const file = await antigravityManagedChild(inbox.path, name, "file");
       if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
-      return Option.getOrThrow(decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")));
+      const cached = cachedMessageFiles.get(file.path);
+      if (
+        cached !== undefined &&
+        cached.mtimeMs === file.info.mtimeMs &&
+        cached.size === file.info.size
+      ) {
+        return cached.message;
+      }
+      const message = Option.getOrThrow(
+        decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")),
+      );
+      setBoundedEntry(
+        cachedMessageFiles,
+        file.path,
+        { mtimeMs: file.info.mtimeMs, size: file.info.size, message },
+        MAX_CACHED_MESSAGE_FILES,
+      );
+      return message;
     }),
   );
 }
@@ -1378,27 +1435,51 @@ async function readDiskSwarmMembersByConversationId(
   return byConversation;
 }
 
-async function readDetachedSubagent(profileRoot: string, rootSessionId: string, childId: string) {
-  const file = await antigravityManagedPath(
-    profileRoot,
-    [
-      "antigravity-acp",
-      "brain",
-      rootSessionId,
-      ".system_generated",
-      "subagents",
-      `${childId}.json`,
-    ],
-    "file",
-  );
+async function readDetachedSubagent(
+  profileRoot: string,
+  rootSessionId: string,
+  childId: string,
+  verifiedSubagentsDirPath?: string,
+) {
+  const file =
+    verifiedSubagentsDirPath !== undefined
+      ? await antigravityManagedChild(verifiedSubagentsDirPath, `${childId}.json`, "file")
+      : await antigravityManagedPath(
+          profileRoot,
+          [
+            "antigravity-acp",
+            "brain",
+            rootSessionId,
+            ".system_generated",
+            "subagents",
+            `${childId}.json`,
+          ],
+          "file",
+        );
   if (file === undefined || file.info.size > MAX_STEP_BYTES) return undefined;
+  const cached = cachedDetachedSubagentFiles.get(file.path);
+  if (
+    cached !== undefined &&
+    cached.mtimeMs === file.info.mtimeMs &&
+    cached.size === file.info.size
+  ) {
+    return cached.record;
+  }
   const contents = await NodeFSP.readFile(file.path, "utf8").catch(() => undefined);
   if (contents === undefined) return undefined;
-  const record = Option.getOrUndefined(decodeDetachedSubagent(contents));
-  return record !== undefined &&
-    (record.conversationId === undefined || record.conversationId === childId)
-    ? record
-    : undefined;
+  const decoded = Option.getOrUndefined(decodeDetachedSubagent(contents));
+  const record =
+    decoded !== undefined &&
+    (decoded.conversationId === undefined || decoded.conversationId === childId)
+      ? decoded
+      : undefined;
+  setBoundedEntry(
+    cachedDetachedSubagentFiles,
+    file.path,
+    { mtimeMs: file.info.mtimeMs, size: file.info.size, record },
+    MAX_CACHED_SUBAGENT_RECORDS,
+  );
+  return record;
 }
 
 /**
@@ -1771,48 +1852,86 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
  */
 export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   "readAntigravityDetachedChildrenAtWork",
-)(function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly rootSessionId: string;
+  readonly excludeChildSessionIds?: ReadonlySet<string>;
+}) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const read = async () => {
-    const children: Array<{
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return [];
+    const subagentsDir = await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "brain", input.rootSessionId, ".system_generated", "subagents"],
+      "directory",
+    );
+    if (subagentsDir === undefined) return [];
+    const entries = await NodeFSP.readdir(subagentsDir.path).catch(() => undefined);
+    if (entries === undefined) return [];
+    const allChildIds = entries.flatMap((name) =>
+      name.endsWith(".json") && NATIVE_ID.test(name.slice(0, -5)) ? [name.slice(0, -5)] : [],
+    );
+    if (allChildIds.length === 0 || allChildIds.length > MAX_DETACHED_CHILDREN) return [];
+    const candidateChildIds =
+      input.excludeChildSessionIds === undefined || input.excludeChildSessionIds.size === 0
+        ? allChildIds
+        : allChildIds.filter((childId) => !input.excludeChildSessionIds!.has(childId));
+    if (candidateChildIds.length === 0) return [];
+    const reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+    type ActiveDetachedChild = {
       readonly nativeTaskId: string;
       readonly childSessionId: string;
       readonly title: string;
       readonly prompt: string;
-    }> = [];
-    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined) return children;
-    const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
-    if (childIds === undefined || childIds.length === 0) return children;
-    const reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
-    for (const childId of childIds) {
-      const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
-      if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
-      const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
-      if (childInbox === undefined) continue;
-      if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;
-      const launchMessage = childInbox.find(
-        (message) => detachedLaunchCall(message, input.rootSessionId)?.name === "invoke_subagent",
-      );
-      const call = launchMessage?.sourceMetadata?.tool?.toolCall;
-      if (launchMessage === undefined || call === undefined) continue;
-      const args =
-        call.argumentsJson === undefined
-          ? undefined
-          : Option.getOrUndefined(decodeArgument(call.argumentsJson));
-      const launches = antigravitySubagentLaunches(args) ?? [
-        {
-          role: record.subagentDescriptor?.role ?? ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
-          prompt: launchMessage.content ?? "",
-        },
-      ];
-      children.push({
-        nativeTaskId: call.id,
-        childSessionId: childId,
-        ...describeAntigravitySubagentLaunches(launches),
-      });
-    }
-    return children;
+    };
+    const results: Array<ActiveDetachedChild | undefined> = Array.from({
+      length: candidateChildIds.length,
+    });
+    let nextIndex = 0;
+    const worker = async () => {
+      while (nextIndex < candidateChildIds.length) {
+        const currentIndex = nextIndex++;
+        const childId = candidateChildIds[currentIndex]!;
+        const record = await readDetachedSubagent(
+          profileRoot,
+          input.rootSessionId,
+          childId,
+          subagentsDir.path,
+        );
+        if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+        const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+        if (childInbox === undefined) continue;
+        if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;
+        const launchMessage = childInbox.find(
+          (message) => detachedLaunchCall(message, input.rootSessionId)?.name === "invoke_subagent",
+        );
+        const call = launchMessage?.sourceMetadata?.tool?.toolCall;
+        if (launchMessage === undefined || call === undefined) continue;
+        const args =
+          call.argumentsJson === undefined
+            ? undefined
+            : Option.getOrUndefined(decodeArgument(call.argumentsJson));
+        const launches = antigravitySubagentLaunches(args) ?? [
+          {
+            role: record.subagentDescriptor?.role ?? ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
+            prompt: launchMessage.content ?? "",
+          },
+        ];
+        results[currentIndex] = {
+          nativeTaskId: call.id,
+          childSessionId: childId,
+          ...describeAntigravitySubagentLaunches(launches),
+        };
+      }
+    };
+    await Promise.all(
+      Array.from(
+        { length: Math.min(DETACHED_CHILD_READ_CONCURRENCY, candidateChildIds.length) },
+        worker,
+      ),
+    );
+    return results.filter((entry): entry is ActiveDetachedChild => entry !== undefined);
   };
   return yield* Effect.tryPromise({
     try: read,

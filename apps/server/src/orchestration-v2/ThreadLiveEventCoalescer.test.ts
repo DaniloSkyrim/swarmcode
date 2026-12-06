@@ -366,34 +366,46 @@ describe("ThreadLiveEventCoalescer", () => {
   );
 
   it.effect(
-    "flushes growing text on the fixed window and charges only unacknowledged survivors",
+    "emits leading-edge updates immediately, coalesces within the trailing window, and charges only unacknowledged survivors",
     () =>
       Effect.gen(function* () {
         const coalescer = yield* makeThreadLiveEventCoalescer();
         const first = [makeStreamingMessage(1, { text: "é" }), makeTextItem(2, { text: "é" })];
-        const latest = [makeStreamingMessage(3, { text: "éé" }), makeTextItem(4, { text: "éé" })];
+        const middle = [makeStreamingMessage(3, { text: "éé" }), makeTextItem(4, { text: "éé" })];
+        const latest = [makeStreamingMessage(5, { text: "ééé" }), makeTextItem(6, { text: "ééé" })];
         const serializedBytes = (events: ReadonlyArray<ThreadEvent>) =>
           events.reduce((sum, event) => sum + Buffer.byteLength(encodeEvent(event)), 0);
+        const pull = yield* Stream.toPull(coalescer.stream);
+
+        // Leading edge: first streaming update is queued immediately without waiting for the window.
         yield* coalescer.offerAll(first);
-        yield* TestClock.adjust("40 millis");
+        expect(yield* pull).toEqual(first);
+        expect(yield* coalescer.usage).toEqual({
+          retainedItems: 2,
+          retainedSerializedBytes: serializedBytes(first),
+        });
+
+        // Within the 33ms trailing window, intermediate updates coalesce into the latest survivor.
+        yield* TestClock.adjust("15 millis");
+        yield* coalescer.offerAll(middle);
+        yield* TestClock.adjust("10 millis");
         yield* coalescer.offerAll(latest);
+        expect(yield* coalescer.usage).toEqual({
+          retainedItems: 4,
+          retainedSerializedBytes: serializedBytes(first) + serializedBytes(latest),
+        });
+
+        yield* TestClock.adjust("10 millis");
+        expect(yield* pull).toEqual(latest);
         expect(yield* coalescer.usage).toEqual({
           retainedItems: 2,
           retainedSerializedBytes: serializedBytes(latest),
         });
-        yield* TestClock.adjust("10 millis");
-        const expectedUsage = {
-          retainedItems: 2,
-          retainedSerializedBytes: serializedBytes(latest),
-        };
-        expect(yield* coalescer.usage).toEqual(expectedUsage);
-        const pull = yield* Stream.toPull(coalescer.stream);
-        expect(yield* pull).toEqual(latest);
-        expect(yield* coalescer.usage).toEqual(expectedUsage);
 
-        const next = [makeStreamingMessage(5), makeTextItem(6)];
+        // After the cooldown expires with no new updates, the next burst emits immediately again.
+        yield* TestClock.adjust("40 millis");
+        const next = [makeStreamingMessage(7), makeTextItem(8)];
         yield* coalescer.offerAll(next);
-        yield* TestClock.adjust("50 millis");
         expect(yield* pull).toEqual(next);
         yield* coalescer.end;
         yield* pull.pipe(Effect.result);

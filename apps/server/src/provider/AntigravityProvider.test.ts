@@ -779,7 +779,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
         yield* harness.provider.snapshot.refresh;
         expect(yield* Ref.get(reads)).toBe(1);
-        yield* TestClock.adjust("5 minutes");
+        yield* TestClock.adjust("15 minutes");
         // The second health check is the one the failed background read triggers.
         const checks = yield* Ref.make(0);
         const failedReadApplied = yield* Deferred.make<void>();

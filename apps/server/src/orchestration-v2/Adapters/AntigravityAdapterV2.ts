@@ -16,6 +16,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -247,6 +248,7 @@ export function makeAntigravityAcpAdapterFlavor(
       ].join("\n\n");
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      let profileMcpWaitFiber: Fiber.Fiber<void> | undefined;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -257,6 +259,25 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const effectiveSpawnedAt = runtime.spawnedAt ?? spawnedAt;
+      const startProfileMcpWait = () => {
+        if (
+          profileMcpChecked ||
+          profileDirectory === undefined ||
+          profileMcpWaitFiber !== undefined
+        ) {
+          return Effect.void;
+        }
+        return waitForAntigravityProfileMcpServers(profileDirectory, effectiveSpawnedAt).pipe(
+          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+          Effect.provideService(Path.Path, options.path),
+          Effect.tap(() => Effect.sync(() => (profileMcpChecked = true))),
+          Effect.ignore,
+          Effect.forkIn(scope),
+          Effect.tap((fiber) => Effect.sync(() => (profileMcpWaitFiber = fiber))),
+          Effect.asVoid,
+        );
+      };
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
@@ -293,12 +314,14 @@ export function makeAntigravityAcpAdapterFlavor(
           if (!profileMcpChecked && profileDirectory !== undefined) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
-            const ready = yield* waitForAntigravityProfileMcpServers(
-              profileDirectory,
-              spawnedAt,
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-              Effect.provideService(Path.Path, options.path),
+            const waitEffect =
+              profileMcpWaitFiber !== undefined
+                ? Fiber.join(profileMcpWaitFiber)
+                : waitForAntigravityProfileMcpServers(profileDirectory, effectiveSpawnedAt).pipe(
+                    Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                    Effect.provideService(Path.Path, options.path),
+                  );
+            const ready = yield* waitEffect.pipe(
               Effect.as(true),
               Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
               Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
@@ -328,7 +351,8 @@ export function makeAntigravityAcpAdapterFlavor(
           });
         },
         start: () =>
-          runtime.start().pipe(
+          startProfileMcpWait().pipe(
+            Effect.andThen(runtime.start()),
             Effect.tap(
               (started) =>
                 options.onSessionStarted?.(started, input.cwd, {
@@ -519,8 +543,12 @@ export function makeAntigravityAcpAdapterFlavor(
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
-          outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+          outlivingSubagentsAtWork: ({ sessionId, excludeChildSessionIds }) =>
+            readAntigravityDetachedChildrenAtWork({
+              profileDirectory,
+              rootSessionId: sessionId,
+              ...(excludeChildSessionIds === undefined ? {} : { excludeChildSessionIds }),
+            }),
           readSubagentTranscript: ({
             sessionId,
             nativeTaskId,

@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -34,6 +35,8 @@ const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
+// Serialize `agy usage --json` across instances so multi-account hosts do not unpack multiple 1 GB PyInstaller bundles simultaneously.
+const usageProbeSpawnSemaphore = Semaphore.makeUnsafe(1);
 
 const UsageBucket = Schema.Struct({
   id: Schema.String,
@@ -125,10 +128,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const caBundlePath = yield* resolveAntigravityCaBundle(
-    yield* HostProcess.Platform,
-    input.environment,
-  );
+  const platform = yield* HostProcess.Platform;
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
@@ -165,24 +166,40 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     // Copy each time so the read follows the instance's current sign-in, not an older account.
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
-    const child = yield* spawner.spawn(
-      ChildProcess.make(executable.executablePath, ["usage", "--json"], {
-        cwd: usageHome,
-        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
-        extendEnv: false,
-        shell: false,
-        stdin: "ignore",
+    const [sourceToken, currentToken] = yield* Effect.all([
+      fs.readFile(tokenPath),
+      fs.readFile(usageTokenPath).pipe(Effect.option),
+    ]);
+    const tokenMatches =
+      Option.isSome(currentToken) &&
+      currentToken.value.byteLength === sourceToken.byteLength &&
+      Buffer.compare(currentToken.value, sourceToken) === 0;
+    if (!tokenMatches) {
+      yield* fs.writeFile(usageTokenPath, sourceToken);
+      if (platform !== "win32") {
+        yield* fs.chmod(usageTokenPath, 0o600);
+      }
+    }
+    const [stdout, stderr, exitCode] = yield* usageProbeSpawnSemaphore.withPermit(
+      Effect.gen(function* () {
+        const child = yield* spawner.spawn(
+          ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+            cwd: usageHome,
+            env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
+            extendEnv: false,
+            shell: false,
+            stdin: "ignore",
+          }),
+        );
+        return yield* Effect.all(
+          [
+            collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+            collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+            child.exitCode,
+          ],
+          { concurrency: "unbounded" },
+        );
       }),
-    );
-    const [stdout, stderr, exitCode] = yield* Effect.all(
-      [
-        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
-        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
-        child.exitCode,
-      ],
-      { concurrency: "unbounded" },
     );
     if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
     if (/please sign in/i.test(stderr.text)) {

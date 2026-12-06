@@ -1,4 +1,5 @@
 import { it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -44,6 +45,27 @@ describe("LiveStreamBudget", () => {
         }),
       );
       expect(yield* budget.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
+    }),
+  );
+
+  it.effect("computes exact UTF-8 JSON byte sizes without JSON.stringify drift", () =>
+    Effect.gen(function* () {
+      const budget = yield* makeLiveStreamBudget();
+      const samples = [
+        { text: "hello world", count: 42, flag: true, empty: null },
+        { text: 'café 🚀 日本語\n\t"quote"\\slash\u0007', nested: [1, undefined, { a: "b" }] },
+        {
+          omitted: undefined,
+          date: DateTime.makeUnsafe("2026-06-01T12:00:00.000Z"),
+          nan: Number.NaN,
+        },
+        { loneSurrogate: "\ud800end", longText: "é".repeat(4_096) },
+      ];
+      for (const sample of samples) {
+        const retained = yield* budget.retain(sample);
+        expect(retained.serializedBytes).toBe(Buffer.byteLength(JSON.stringify(sample), "utf8"));
+        budget.release([retained]);
+      }
     }),
   );
 });

@@ -26,7 +26,7 @@ const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
 const MAX_PROXY_SCHEMA_BYTES = 8_000;
 // Sessions that ended are never reported here, so keep only the newest.
-const MAX_SESSIONS = 256;
+const MAX_SESSIONS = 1024;
 
 export interface ListedTool {
   readonly name: string;
@@ -146,7 +146,7 @@ export const make = (
         )
         .map((tool) => ({ tool, score: score(tool, terms) }))
         .filter((match) => match.score > 0)
-        .sort((a, b) => b.score - a.score)
+        .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
         .slice(0, MAX_RESULTS)
         .map((match) => match.tool);
       if (options?.mode === "deferred-proxy") {
@@ -186,20 +186,22 @@ export const make = (
       return found.map(({ name, description }) => ({ name, description }));
     }),
     isListed: (providerSessionId, tool, mode = "deferred", options) => {
-      if (options?.includeSwarmTools === true) {
+      const hasSticky = stickySwarmSessions.has(providerSessionId);
+      if (options?.includeSwarmTools === true || hasSticky) {
         rememberStickySwarmSession(providerSessionId);
       }
-      if (
-        (options?.includeSwarmTools === true || stickySwarmSessions.has(providerSessionId)) &&
-        SWARM_TOOLS.has(tool)
-      ) {
+      if ((options?.includeSwarmTools === true || hasSticky) && SWARM_TOOLS.has(tool)) {
         return true;
       }
       return mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
         : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true;
     },
-    hasStickySwarmTools: (providerSessionId) => stickySwarmSessions.has(providerSessionId),
+    hasStickySwarmTools: (providerSessionId) => {
+      if (!stickySwarmSessions.has(providerSessionId)) return false;
+      rememberStickySwarmSession(providerSessionId);
+      return true;
+    },
     trackDeferredThread,
     notifySwarmAvailable: Effect.fn("McpToolExposure.notifySwarmAvailable")(function* (threadId) {
       if (!deferredThreads.delete(threadId)) return;

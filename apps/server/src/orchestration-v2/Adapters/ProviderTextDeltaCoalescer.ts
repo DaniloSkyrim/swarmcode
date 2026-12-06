@@ -127,7 +127,16 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                   }),
                 );
                 if (shouldSchedule) {
-                  yield* Effect.sleep(Duration.millis(Math.max(1, input.flushIntervalMs))).pipe(
+                  // Leading-edge flush emits the first delta on the next tick, then opens the cooldown window.
+                  yield* drain({
+                    predicate: () => true,
+                    completed: false,
+                    onlyDirty: true,
+                    releaseSchedule: false,
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.sleep(Duration.millis(Math.max(1, input.flushIntervalMs))),
+                    ),
                     Effect.andThen(flushDirty),
                     Effect.interruptible,
                     Effect.forkIn(coalescerScope),

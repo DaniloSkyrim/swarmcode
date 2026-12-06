@@ -15,7 +15,7 @@ import {
   type RetainedLiveItem,
 } from "./LiveStreamBudget.ts";
 
-const COALESCE_WINDOW = Duration.millis(50);
+const COALESCE_WINDOW = Duration.millis(33);
 const MAX_PENDING_UPDATES = 512;
 
 type ThreadLiveEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>;
@@ -118,14 +118,23 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
     yield* Queue.offerAll(output, items);
   }, Effect.uninterruptible);
 
-  const flushWindow = (generation: number) =>
+  const flushWindow = (generation: number): Effect.Effect<void> =>
     Effect.sleep(COALESCE_WINDOW).pipe(
       Effect.andThen(
         mutex.withPermits(1)(
-          Effect.suspend(() => (generation === windowGeneration ? flushPending() : Effect.void)),
+          Effect.gen(function* () {
+            if (generation !== windowGeneration) return;
+            if (pendingUpdates.size > 0) {
+              yield* flushPending();
+              const nextGeneration = ++windowGeneration;
+              windowFiber = yield* Effect.forkIn(flushWindow(nextGeneration), coalescerScope);
+              return;
+            }
+            windowFiber = null;
+          }),
         ),
       ),
-      Effect.ensuring(
+      Effect.onInterrupt(() =>
         Effect.sync(() => {
           if (generation === windowGeneration) {
             windowFiber = null;
@@ -138,58 +147,63 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
   // events already pulled from PubSub but still being coalesced.
   const offerAll = Effect.fnUntraced(function* (inputs: ReadonlyArray<ThreadLiveInput>) {
     yield* mutex.withPermits(1)(
-      Effect.forEach(
-        inputs,
-        (input) =>
-          Effect.gen(function* () {
-            yield* budget.check;
-            const startsWindow = pendingUpdates.size === 0;
-            const key = input.kind === "event" ? coalescibleUpdateKey(input) : null;
-            if (input.kind === "event" && key !== null) {
-              const pendingKey = pendingKeys.get(input.event.type);
-              if (pendingKey !== undefined && pendingKey !== key) latestUpdates.clear();
-              pendingKeys.set(input.event.type, key);
-              const previous = latestUpdates.get(key);
-              yield* budget.replace(previous ? [previous] : [], [input]).pipe(
-                Effect.tap(([item]) =>
-                  Effect.sync(() => {
-                    if (previous) pendingUpdates.delete(previous);
-                    pendingUpdates.add(item!);
-                    latestUpdates.set(key, item!);
-                  }),
-                ),
-                Effect.uninterruptible,
-              );
-              if (startsWindow) {
-                const generation = ++windowGeneration;
-                windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
-              }
-              if (pendingUpdates.size >= MAX_PENDING_UPDATES) {
-                yield* cancelWindow();
-                windowGeneration += 1;
-                yield* flushPending();
-              }
-              return;
+      Effect.gen(function* () {
+        const leadingEdgeIdle = windowFiber === null && pendingUpdates.size === 0;
+        let sawCoalescible = false;
+        for (const input of inputs) {
+          yield* budget.check;
+          const key = input.kind === "event" ? coalescibleUpdateKey(input) : null;
+          if (input.kind === "event" && key !== null) {
+            sawCoalescible = true;
+            const pendingKey = pendingKeys.get(input.event.type);
+            if (pendingKey !== undefined && pendingKey !== key) latestUpdates.clear();
+            pendingKeys.set(input.event.type, key);
+            const previous = latestUpdates.get(key);
+            yield* budget.replace(previous ? [previous] : [], [input]).pipe(
+              Effect.tap(([item]) =>
+                Effect.sync(() => {
+                  if (previous) pendingUpdates.delete(previous);
+                  pendingUpdates.add(item!);
+                  latestUpdates.set(key, item!);
+                }),
+              ),
+              Effect.uninterruptible,
+            );
+            if (pendingUpdates.size >= MAX_PENDING_UPDATES) {
+              yield* cancelWindow();
+              windowGeneration += 1;
+              yield* flushPending();
             }
+            continue;
+          }
 
-            if (input.kind === "event") {
-              yield* budget.retain(input).pipe(
-                Effect.tap((item) => Effect.sync(() => pendingUpdates.add(item))),
-                Effect.uninterruptible,
-              );
-            }
-            yield* cancelWindow();
-            windowGeneration += 1;
+          if (input.kind === "event") {
+            yield* budget.retain(input).pipe(
+              Effect.tap((item) => Effect.sync(() => pendingUpdates.add(item))),
+              Effect.uninterruptible,
+            );
+          }
+          yield* cancelWindow();
+          windowGeneration += 1;
+          yield* flushPending();
+          if (input.kind === "synchronized") {
+            yield* budget.retain({ kind: "synchronized" as const }).pipe(
+              Effect.flatMap((marker) => Queue.offer(output, marker)),
+              Effect.uninterruptible,
+            );
+          }
+        }
+        if (pendingUpdates.size > 0) {
+          if (leadingEdgeIdle && sawCoalescible) {
+            // Leading-edge emit delivers the first token/frame immediately, then opens the cooldown window.
             yield* flushPending();
-            if (input.kind === "synchronized") {
-              yield* budget.retain({ kind: "synchronized" as const }).pipe(
-                Effect.flatMap((marker) => Queue.offer(output, marker)),
-                Effect.uninterruptible,
-              );
-            }
-          }),
-        { discard: true },
-      ),
+          }
+          if (windowFiber === null) {
+            const generation = ++windowGeneration;
+            windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
+          }
+        }
+      }),
     );
   });
 

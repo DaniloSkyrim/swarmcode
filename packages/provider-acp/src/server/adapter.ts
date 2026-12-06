@@ -262,7 +262,7 @@ function sendPromptWhenIdle<A>(
  * Emit first chunks and segment-close events immediately; coalesce later chunks into full-text snapshots.
  * This avoids quadratic output; scheduled flushes can run late under host load.
  */
-const ACP_TEXT_FLUSH_INTERVAL: Duration.Input = "50 millis";
+const ACP_TEXT_FLUSH_INTERVAL: Duration.Input = "33 millis";
 // Subagent messages are stored as finished, so they skip the server's paragraph
 // throttle and every snapshot is persisted. Match that throttle's 400 ms cadence.
 const ACP_SUBAGENT_TEXT_FLUSH_INTERVAL: Duration.Input = "400 millis";
@@ -653,7 +653,10 @@ export interface AcpAdapterV2Flavor {
    * Outliving subagents of the session the agent reports at work, keyed by launching tool call id.
    * Ones this adapter no longer tracks (a restart or failed run lost them) rejoin the current run.
    */
-  readonly outlivingSubagentsAtWork?: (input: { readonly sessionId: string }) => Effect.Effect<
+  readonly outlivingSubagentsAtWork?: (input: {
+    readonly sessionId: string;
+    readonly excludeChildSessionIds?: ReadonlySet<string>;
+  }) => Effect.Effect<
     ReadonlyArray<{
       readonly nativeTaskId: string;
       readonly childSessionId: string;
@@ -6189,6 +6192,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ]);
               const atWork = yield* flavor.outlivingSubagentsAtWork({
                 sessionId: context.nativeThreadId,
+                excludeChildSessionIds: new Set(context.subagentsBySessionId.keys()),
               });
               for (const child of atWork) {
                 if (

@@ -417,4 +417,68 @@ describe("readAntigravityUsage", () => {
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "reads multi-page generation batches (>32 rows) and expands older windows on demand",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.realPath(yield* tempDir);
+        const batchDb = path.join(dir, "batched.db");
+        yield* seedDatabase(batchDb, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (let index = 0; index < 45; index++) {
+              const stamp = protoNumber(1, 1780000000 + index);
+              const usage = [
+                ...protoNumber(2, 10 + index),
+                ...protoNumber(3, 5),
+                ...protoText(11, `resp-${index}`),
+              ];
+              const generation = protoBytes(1, [
+                ...protoBytes(4, usage),
+                ...protoText(19, "Gemini 3 Pro"),
+                ...protoBytes(9, protoBytes(4, stamp)),
+              ]);
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                index,
+                new Uint8Array(generation),
+              ]);
+            }
+          }),
+        );
+        const oldDb = path.join(dir, "historical.db");
+        yield* seedDatabase(oldDb, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            const stamp = protoNumber(1, 1700000000);
+            const usage = [...protoNumber(2, 99), ...protoText(11, "old-resp")];
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, usage),
+                  ...protoText(19, "Gemini 3 Pro"),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const oldSeconds = 1_700_000_000;
+        yield* fs.utimes(oldDb, oldSeconds, oldSeconds);
+
+        const cache = makeAntigravityUsageCache();
+        // Narrow window skips opening the uncached historical DB.
+        const narrow = yield* readAntigravityUsage(dir, 1_779_999_000_000, cache);
+        assert.strictEqual(records(narrow).length, 45);
+        assert.isFalse(cache.databases.has(oldDb));
+
+        // Expanding the window to all-time reads the previously skipped historical DB.
+        const full = yield* readAntigravityUsage(dir, 0, cache);
+        assert.strictEqual(records(full).length, 46);
+        assert.isTrue(cache.databases.has(oldDb));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

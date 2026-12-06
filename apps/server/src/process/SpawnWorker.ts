@@ -469,7 +469,7 @@ class SpawnWorker {
 
   fail(error: Error): void {
     if (this.closed) return;
-    this.close();
+    this.close({ terminateChildren: false });
     for (const child of this.children.values()) {
       if (child.exited) {
         child.abandon();
@@ -491,10 +491,37 @@ class SpawnWorker {
     this.children.clear();
   }
 
-  close(): void {
+  close(options?: {
+    readonly terminateChildren?: boolean;
+    readonly onChildSettled?: (promise: Promise<void>) => void;
+  }): void {
     if (this.closed) return;
     this.closed = true;
     this.pool.workers.delete(this);
+    if (options?.terminateChildren !== false && this.children.size > 0) {
+      const activeChildren = [...this.children.values()];
+      this.children.clear();
+      for (const child of activeChildren) {
+        if (child.exited) {
+          child.abandon();
+          continue;
+        }
+        if (!child.spawned || child.pid === undefined) {
+          child.exit(null, "SIGKILL");
+          child.abandon();
+          continue;
+        }
+        const pid = child.pid;
+        const settled = new Promise<void>((resolve) => {
+          this.pool.killTree(pid, () => {
+            child.exit(null, "SIGKILL");
+            child.abandon();
+            resolve();
+          });
+        });
+        options?.onChildSettled?.(settled);
+      }
+    }
     void this.worker
       .terminate()
       .catch(() => {})
@@ -584,7 +611,8 @@ class SpawnWorkerPool {
       ? this.spawn(taskkillPath, taskkillArgs, taskkillOptions)
       : NodeChildProcess.spawn(taskkillPath, taskkillArgs, taskkillOptions);
     killer.on("error", () => finish(false));
-    killer.on("exit", (code) => finish(code === 0));
+    // Windows taskkill exits 128 when the target PID already exited.
+    killer.on("exit", (code) => finish(code === 0 || code === 128));
   }
 
   #add(): SpawnWorker {
@@ -604,13 +632,33 @@ class SpawnWorkerPool {
   close(): void {
     for (const worker of this.workers) worker.close();
   }
+
+  closeAsync(timeoutMs = 1_500): Promise<void> {
+    const pending: Array<Promise<void>> = [];
+    for (const worker of this.workers) {
+      worker.close({
+        onChildSettled: (promise) => pending.push(promise),
+      });
+    }
+    if (pending.length === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      // @effect-diagnostics-next-line globalTimers:off -- pool shutdown runs at a raw worker teardown boundary.
+      const timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+      void Promise.allSettled(pending).finally(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
 }
 
 let sharedPool: SpawnWorkerPool | undefined;
 
-const closeSharedPool = (): void => {
-  sharedPool?.close();
+const closeSharedPool = (): Promise<void> => {
+  const pool = sharedPool;
   sharedPool = undefined;
+  return pool === undefined ? Promise.resolve() : pool.closeAsync();
 };
 
 /** A piped `child_process.spawn` for Windows launches outside Effect's spawner. */
@@ -637,7 +685,7 @@ export const layer = Layer.unwrap(
     const platform = yield* HostProcess.Platform;
     const pool = yield* Effect.acquireRelease(
       Effect.sync(() => new SpawnWorkerPool(platform)),
-      (pool) => Effect.sync(() => pool.close()),
+      (pool) => Effect.promise(() => pool.closeAsync()),
     );
     return NodeChildProcessSpawner.layerWithSpawn(pool.spawn);
   }),
@@ -648,7 +696,7 @@ export const layerServer = Layer.unwrap(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     if (platform === "win32") {
-      yield* Effect.addFinalizer(() => Effect.sync(closeSharedPool));
+      yield* Effect.addFinalizer(() => Effect.promise(closeSharedPool));
       return layer;
     }
     if (platform === "linux" && !(yield* Effect.promise(supportsEnvChdir))) return layer;

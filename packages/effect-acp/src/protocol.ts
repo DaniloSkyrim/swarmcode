@@ -168,50 +168,87 @@ interface AcpOutgoingWriterState {
   readonly terminalError?: AcpError.AcpError;
 }
 
-const decodeSessionUpdate = Schema.decodeUnknownEffect(
-  Schema.Union([
-    // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
-    Schema.Struct({
-      ...AcpSchema.UpdateSessionNotification.fields,
-      update: Schema.Struct({
-        sessionUpdate: Schema.Literal("state_update"),
-        state: Schema.Literal("idle"),
-        stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
-        usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
-        error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
-        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
-      }),
+const decodeStateUpdateIdle = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...AcpSchema.UpdateSessionNotification.fields,
+    update: Schema.Struct({
+      sessionUpdate: Schema.Literal("state_update"),
+      state: Schema.Literal("idle"),
+      stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
+      usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
+      error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+      _meta: AcpSchema.UpdateSessionNotification.fields._meta,
     }),
-    // fx reports command cancellation outside ACP's standard tool fields.
-    Schema.Struct({
-      ...AcpSchemaV1.SessionNotification.fields,
-      update: Schema.Struct({
-        ...AcpSchemaV1.ToolCallUpdate.fields,
-        sessionUpdate: Schema.Literals(["tool_call", "tool_call_update"]),
-        command_result: Schema.Json,
-      }),
-    }),
-    AcpSchema.UpdateSessionNotification,
-    AcpSchemaV1.SessionNotification,
-  ]),
+  }),
 );
+const decodeToolCallCommandResult = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...AcpSchemaV1.SessionNotification.fields,
+    update: Schema.Struct({
+      ...AcpSchemaV1.ToolCallUpdate.fields,
+      sessionUpdate: Schema.Literals(["tool_call", "tool_call_update"]),
+      command_result: Schema.Json,
+    }),
+  }),
+);
+const decodeV2SessionUpdate = Schema.decodeUnknownEffect(AcpSchema.UpdateSessionNotification);
+const decodeV1SessionUpdate = Schema.decodeUnknownEffect(AcpSchemaV1.SessionNotification);
+
+const decodeSessionUpdate = (input: unknown) => {
+  const update =
+    typeof input === "object" && input !== null && "update" in input
+      ? (input as { readonly update?: unknown }).update
+      : undefined;
+  const kind =
+    typeof update === "object" && update !== null && "sessionUpdate" in update
+      ? (update as { readonly sessionUpdate?: unknown }).sessionUpdate
+      : undefined;
+  if (kind === "state_update") {
+    return Effect.firstSuccessOf([
+      decodeStateUpdateIdle(input),
+      Effect.suspend(() => decodeV2SessionUpdate(input)),
+      Effect.suspend(() => decodeV1SessionUpdate(input)),
+    ]);
+  }
+  if (
+    (kind === "tool_call" || kind === "tool_call_update") &&
+    typeof update === "object" &&
+    update !== null &&
+    "command_result" in update
+  ) {
+    return Effect.firstSuccessOf([
+      decodeToolCallCommandResult(input),
+      Effect.suspend(() => decodeV2SessionUpdate(input)),
+      Effect.suspend(() => decodeV1SessionUpdate(input)),
+    ]);
+  }
+  return Effect.firstSuccessOf([
+    decodeV2SessionUpdate(input),
+    Effect.suspend(() => decodeV1SessionUpdate(input)),
+  ]);
+};
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
 const parserFactory = RpcSerialization.ndJsonRpc();
+const MAX_NDJSON_LINE_LENGTH = 32 * 1024 * 1024;
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
 const makeStrictNdJsonRpcParser = () => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
   let buffer = "";
-  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> =>
-    codec.decode(line).map((message) => ({
+  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> => {
+    if (line.length > MAX_NDJSON_LINE_LENGTH) {
+      throw new Error(`ACP NDJSON line exceeded ${MAX_NDJSON_LINE_LENGTH} character limit`);
+    }
+    return codec.decode(line).map((message) => ({
       message: normalizeAcpJsonRpcError(
         message as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
       ),
       lineLength: line.length,
     }));
+  };
   return {
     // Every message in a batch line is charged the whole line.
     decode: (bytes: Uint8Array | string): ReadonlyArray<AcpDecodedWireMessage> => {
@@ -219,11 +256,19 @@ const makeStrictNdJsonRpcParser = () => {
       const lastNewline = chunk.lastIndexOf("\n");
       // Splitting the whole buffer per chunk is quadratic for multi-megabyte lines.
       if (lastNewline === -1) {
+        if (buffer.length + chunk.length > MAX_NDJSON_LINE_LENGTH) {
+          buffer = "";
+          throw new Error(`ACP NDJSON line exceeded ${MAX_NDJSON_LINE_LENGTH} character limit`);
+        }
         buffer += chunk;
         return [];
       }
       const lines = (buffer + chunk.slice(0, lastNewline)).split("\n");
       buffer = chunk.slice(lastNewline + 1);
+      if (buffer.length > MAX_NDJSON_LINE_LENGTH) {
+        buffer = "";
+        throw new Error(`ACP NDJSON line exceeded ${MAX_NDJSON_LINE_LENGTH} character limit`);
+      }
       return lines.flatMap((line) => (line.trim() === "" ? [] : decodeLine(line)));
     },
     // A truncated final line is left to the exit status, which explains a crash better.

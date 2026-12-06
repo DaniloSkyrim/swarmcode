@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -574,6 +575,32 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
         auth: { type: "oauth-personal" },
       });
+    }),
+  );
+
+  it.effect("caches browser suppression preflight per spawner and skips unchanged writes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      let spawnCount = 0;
+      const countingSpawner = ChildProcessSpawner.make((command) => {
+        spawnCount += 1;
+        return baseSpawner.spawn(command);
+      });
+      yield* prepareAntigravityProfile({ profileDirectory }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
+      );
+      expect(spawnCount).toBe(1);
+      const settingsPath = path.join(profileDirectory, "antigravity-acp", "settings.json");
+      const firstMtime = (yield* fs.stat(settingsPath)).mtime.valueOrUndefined?.getTime();
+      yield* prepareAntigravityProfile({ profileDirectory }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
+      );
+      expect(spawnCount).toBe(1);
+      expect((yield* fs.stat(settingsPath)).mtime.valueOrUndefined?.getTime()).toBe(firstMtime);
     }),
   );
 });

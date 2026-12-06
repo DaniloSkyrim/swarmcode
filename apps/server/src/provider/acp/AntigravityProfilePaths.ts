@@ -35,3 +35,34 @@ export async function antigravityManagedPath(
 
 export const antigravityProfileRoot = (profileDirectory: string) =>
   NodeFSP.realpath(profileDirectory).catch(() => undefined);
+
+/**
+ * Validates one direct child inside a directory already verified by `antigravityManagedPath`,
+ * avoiding re-statting every ancestor segment for every file in a directory listing.
+ */
+export async function antigravityManagedChild(
+  verifiedParentPath: string,
+  name: string,
+  kind: "file" | "directory",
+): Promise<{ readonly path: string; readonly info: NodeFS.Stats } | undefined> {
+  if (
+    name.length === 0 ||
+    name === "." ||
+    name === ".." ||
+    name.includes("/") ||
+    name.includes("\\") ||
+    name.includes("\0")
+  ) {
+    return undefined;
+  }
+  const childPath = NodePath.join(verifiedParentPath, name);
+  const info = await NodeFSP.lstat(childPath).catch(() => undefined);
+  if (
+    info === undefined ||
+    info.isSymbolicLink() ||
+    (kind === "file" ? !info.isFile() : !info.isDirectory())
+  ) {
+    return undefined;
+  }
+  return { path: childPath, info };
+}
