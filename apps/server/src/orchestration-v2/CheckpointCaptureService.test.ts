@@ -1701,11 +1701,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             };
           });
         // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
-        // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
-        // second diff-tree checks no .gitattributes changed under it.
+        // lists where it differs from HEAD, cat-file checks its blobs survived gc, headMovesCache
+        // avoids re-reading HEAD's reflog while HEAD is unchanged, and active dirty edit turns
+        // skip the unchanged-index status probe.
         const snapshot = [
           "rev-parse",
-          "log",
           "config",
           "diff-tree",
           "cat-file",
@@ -1721,21 +1721,52 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           files: ["README.md"],
           commands: [...snapshot, "diff"],
         });
-        // Nothing changed, so there is nothing to diff.
-        assert.deepEqual(yield* capture(3, Effect.void), { files: [], commands: snapshot });
-        // A commit moves HEAD; its paths are read without resolving the range again.
+        // Nothing changed, so treeOid matches previousTree (skipping the .gitattributes diff-tree)
+        // and there is nothing to diff.
+        assert.deepEqual(yield* capture(3, Effect.void), {
+          files: [],
+          commands: [
+            "rev-parse",
+            "config",
+            "diff-tree",
+            "cat-file",
+            "add",
+            "write-tree",
+            "log",
+            "commit-tree",
+            "update-ref",
+          ],
+        });
+        // Once a dirty scope settles unchanged, consecutive no-op turns copy the ref directly.
+        assert.deepEqual(yield* capture(4, Effect.void), {
+          files: [],
+          commands: ["rev-parse", "config", "status", "update-ref"],
+        });
+        // A commit moves HEAD: the unchanged probe bails on rev-parse without config/status,
+        // HEAD's reflog is re-read once, and commit paths are read without resolving the range again.
         const committed = yield* capture(
-          4,
+          5,
           thread
-            .write(`${root}/README.md`, "# four\n")
-            .pipe(Effect.andThen(thread.git(root, "commit", "-am", "four")), Effect.asVoid),
+            .write(`${root}/README.md`, "# five\n")
+            .pipe(Effect.andThen(thread.git(root, "commit", "-am", "five")), Effect.asVoid),
         );
         assert.deepEqual(committed.files, ["README.md"]);
         // The summary's reads run side by side, so only which commands ran is fixed.
         assert.deepEqual(
           committed.commands.toSorted(),
           [
-            ...snapshot,
+            "rev-parse",
+            "rev-parse",
+            "log",
+            "config",
+            "diff-tree",
+            "cat-file",
+            "add",
+            "write-tree",
+            "diff-tree",
+            "log",
+            "commit-tree",
+            "update-ref",
             "diff",
             "version",
             "rev-list",

@@ -1224,10 +1224,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     cwd: string,
     options?: { readonly indexPath?: string | undefined; readonly head?: string | undefined },
   ) {
-    const headLogPath =
+    const headLogPath = path.resolve(
       options?.indexPath !== undefined
         ? path.join(path.dirname(options.indexPath), "logs", "HEAD")
-        : path.join(cwd, ".git", "logs", "HEAD");
+        : path.join(cwd, ".git", "logs", "HEAD"),
+    );
     const logToken = yield* fileSystem.stat(headLogPath).pipe(
       Effect.map((info) =>
         Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
@@ -1246,7 +1247,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         return cached.moves;
       }
     }
-    const moves = yield* execute({
+    const parsed = yield* execute({
       operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
       cwd,
       args: [
@@ -1263,9 +1264,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ],
       allowNonZeroExit: true,
     }).pipe(
-      Effect.map((result) =>
+      Effect.map((result): ReadonlyArray<HeadMove> | null =>
         result.exitCode !== 0
-          ? []
+          ? null
           : result.stdout.split("\n").flatMap((line) => {
               const [, to, at, reason] = /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line) ?? [];
               return to === undefined || at === undefined || reason === undefined
@@ -1273,17 +1274,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 : [{ to, at, reason }];
             }),
       ),
-      Effect.orElseSucceed((): ReadonlyArray<HeadMove> => []),
+      Effect.orElseSucceed((): ReadonlyArray<HeadMove> | null => null),
     );
-    if (logToken !== null) {
+    if (parsed !== null && logToken !== null) {
       setBoundedEntry(
         headMovesCache,
         headLogPath,
-        { token: logToken, moves },
+        { token: logToken, moves: parsed },
         MAX_HEAD_MOVES_CACHE,
       );
     }
-    return moves;
+    return parsed ?? [];
   });
 
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
@@ -1956,6 +1957,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.
         if (
           previousTree !== undefined &&
+          treeOid !== previousTree &&
           (yield* captureIndexes.attributesChanged({
             cwd: input.cwd,
             previousTree,
@@ -2427,14 +2429,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           `${from}^{commit}`,
           `${from}^{tree}`,
           `${from}^1`,
+          "HEAD",
         ],
         allowNonZeroExit: true,
       });
       // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
       const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
-      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
-        lines;
+      if (resolved.exitCode !== 0 || lines.length !== 8) return false;
+      const [
+        gitCommonDir = "",
+        topLevel = "",
+        prefix = "",
+        commit = "",
+        tree = "",
+        head = "",
+        currentHead = "",
+      ] = lines;
+      if (currentHead !== head) return false;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
       const unchanged = yield* captureIndexes.unchanged({

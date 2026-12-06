@@ -792,13 +792,18 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         Effect.sync(() => vi.spyOn(JSON, "stringify")),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
+      const occurredAt = DateTime.makeUnsafe(DateTime.formatIso(now));
+      const occurredAtToJson = yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(occurredAt, "toJSON")),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
       const [completed] = yield* sink.write({
         events: [
           {
             id: EventId.make("event:large-stream-body:live"),
             type: "turn-item.updated",
             threadId: thread.id,
-            occurredAt: now,
+            occurredAt,
             payload: { ...tool, status: "completed", completedAt: now },
           },
         ],
@@ -809,12 +814,13 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         live.map((stored) => stored.sequence),
         [completed!.sequence],
       );
-      // Both subscribers get one shared projection, so the live budget sizes it once.
+      // Both subscribers get one shared projection, so the live budget sizes it once without JSON.stringify.
       assert.strictEqual(otherLive[0], live[0]);
       assert.lengthOf(
         stringify.mock.calls.filter(([value]) => value === live[0] || value === otherLive[0]),
-        1,
+        0,
       );
+      assert.lengthOf(occurredAtToJson.mock.calls, 1);
       assert.isBelow(Buffer.byteLength(yield* encodeJson(live)), 4_000);
       for (const stored of [...replay, ...live]) {
         assert.equal(stored.event.type, "turn-item.updated");
