@@ -84,6 +84,11 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly dispatchCommand?: (
     command: OrchestrationV2Command,
   ) => Effect.Effect<{ readonly sequence: number }>;
+  readonly launchThread?: (launchInput: OrchestrationV2ThreadLaunchInput) => Effect.Effect<{
+    readonly threadId: ThreadId;
+    readonly projection: OrchestrationV2ThreadProjection;
+    readonly resumed: boolean;
+  }>;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -101,14 +106,16 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         return input.projection ?? v2Projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
-      Effect.sync(() => {
-        input.launches?.push(launchInput);
-        return {
-          threadId: launchInput.threadId ?? v2ThreadId,
-          projection: input.projection ?? v2Projection,
-          resumed: false,
-        };
-      }),
+      input.launchThread
+        ? input.launchThread(launchInput)
+        : Effect.sync(() => {
+            input.launches?.push(launchInput);
+            return {
+              threadId: launchInput.threadId ?? v2ThreadId,
+              projection: input.projection ?? v2Projection,
+              resumed: false,
+            };
+          }),
     [WS_METHODS.projectsMutate]: (mutation: ProjectMutation) =>
       Effect.sync(() => {
         input.projects.push(mutation);
@@ -1054,6 +1061,55 @@ describe("V2 environment commands", () => {
       expect(error).toMatchObject({
         _tag: "EnvironmentRpcUnavailableError",
         message: "Test environment did not confirm the command within 30 seconds.",
+      });
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("times out a hung launchThread instead of waiting forever", () =>
+    Effect.gen(function* () {
+      const supervisor = yield* makeSupervisor({
+        commands: [],
+        projects: [],
+        launchThread: () => Effect.never,
+      });
+
+      const fiber = yield* Effect.forkChild(
+        startThreadTurn({
+          commandId: CommandId.make("hung-launch"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("msg-hung-launch"),
+            role: "user",
+            text: "launch",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          resendAfterSocketLoss: false,
+          bootstrap: {
+            createThread: {
+              projectId: ProjectId.make("project-1"),
+              title: "Hung launch",
+              modelSelection: v2Projection.thread.modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdAt: "2026-06-20T00:00:00.000Z",
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor)),
+      );
+
+      yield* TestClock.adjust("59 seconds");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+
+      yield* TestClock.adjust("1 second");
+      const exit = yield* Fiber.await(fiber);
+      assert(Exit.isFailure(exit));
+      const error = Cause.squash(exit.cause);
+      expect(error).toMatchObject({
+        _tag: "EnvironmentRpcUnavailableError",
       });
     }).pipe(Effect.provide(layerTestRandom)),
   );

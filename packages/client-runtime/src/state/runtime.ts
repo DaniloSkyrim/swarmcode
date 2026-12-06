@@ -823,7 +823,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
-    const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+    const idleTtlMs = options.idleTtlMs ?? 60_000;
     const queryAtom = runtime
       .atom<
         A,
@@ -989,7 +989,7 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     EnvironmentSupervisor.EnvironmentSupervisor | AtomRegistry.AtomRegistry | R
   >,
 ) {
-  const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+  const idleTtlMs = options.idleTtlMs ?? 60_000;
   const label = (key: string) =>
     options.sensitiveInput
       ? `${options.label}:${parseEnvironmentRpcKey<Input>(key).environmentId}`

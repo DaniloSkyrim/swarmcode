@@ -35,3 +35,37 @@ export function sameData(left: unknown, right: unknown): boolean {
   }
   return true;
 }
+
+/**
+ * Compare two plain records with `sameData` while skipping `ignoredKeys` without allocating
+ * intermediate shallow-copied objects on hot streaming paths.
+ */
+export function sameDataExceptKeys(
+  left: unknown,
+  right: unknown,
+  ignoredKeys: ReadonlySet<string>,
+): boolean {
+  if (left === right) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return sameData(left, right);
+  }
+  const prototype = Object.getPrototypeOf(left);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return sameData(left, right);
+  }
+  if (Object.getPrototypeOf(right) !== prototype) return false;
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  for (const key in leftRecord) {
+    if (ignoredKeys.has(key)) continue;
+    if (!sameData(leftRecord[key], rightRecord[key])) return false;
+  }
+  for (const key in rightRecord) {
+    if (ignoredKeys.has(key)) continue;
+    if (rightRecord[key] !== undefined && !Object.hasOwn(leftRecord, key)) return false;
+  }
+  return true;
+}

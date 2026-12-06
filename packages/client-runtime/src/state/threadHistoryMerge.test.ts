@@ -424,11 +424,23 @@ describe("threadHistoryMerge", () => {
       },
       EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
     );
-    expect(next).toEqual({
+    expect(next).toMatchObject({
       pages: 1,
       items: 1,
-      bytes: JSON.stringify([notification]).length,
     });
+    expect(next!.bytes).toBeGreaterThan(0);
+    expect(next!.bytes).toBeLessThan(MAX_AUTO_CONTINUE_HISTORY_BYTES);
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+        512,
+      ),
+    ).toEqual({ pages: 1, items: 1, bytes: 512 });
     expect(
       nextEarlierHistoryContinuationBudget(
         {

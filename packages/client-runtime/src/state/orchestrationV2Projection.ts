@@ -22,33 +22,30 @@ import {
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
+  readonly onWatermarkAdvance?: (ordinal: number) => void;
 };
 
-// Only this exact pair differs at one index. Both keys are weak so hints
-// neither retain streaming history nor apply to replacement snapshots.
-const arrayReplacements = new WeakMap<
+// Keyed by `next` with a WeakRef to `previous`: each newly cloned array has at most
+// one predecessor, avoiding per-chunk nested WeakMap allocations and retention chains.
+const arrayReplacementByNext = new WeakMap<
   ReadonlyArray<unknown>,
-  WeakMap<ReadonlyArray<unknown>, number>
+  { readonly previous: WeakRef<ReadonlyArray<unknown>>; readonly index: number }
 >();
 
 export function getProjectionArrayReplacementIndex(
   previous: ReadonlyArray<unknown>,
   next: ReadonlyArray<unknown>,
 ): number | undefined {
-  return arrayReplacements.get(previous)?.get(next);
+  const entry = arrayReplacementByNext.get(next);
+  return entry !== undefined && entry.previous.deref() === previous ? entry.index : undefined;
 }
 
-function recordProjectionArrayReplacement(
+export function recordProjectionArrayReplacement(
   previous: ReadonlyArray<unknown>,
   next: ReadonlyArray<unknown>,
   index: number,
 ): void {
-  let replacements = arrayReplacements.get(previous);
-  if (replacements === undefined) {
-    replacements = new WeakMap();
-    arrayReplacements.set(previous, replacements);
-  }
-  replacements.set(next, index);
+  arrayReplacementByNext.set(next, { previous: new WeakRef(previous), index });
 }
 
 export function replaceProjectionArrayItem<T>(
@@ -210,6 +207,14 @@ function shouldDropMissingPartialTurnItem(
   if (
     projection.runs.some((run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status))
   ) {
+    return false;
+  }
+  // A final assistant or error item can land right after the latest run's terminal run.updated.
+  let latestRun: OrchestrationV2Run | null = null;
+  for (const run of projection.runs) {
+    if (latestRun === null || run.ordinal > latestRun.ordinal) latestRun = run;
+  }
+  if (latestRun !== null && latestRun.id === item.runId) {
     return false;
   }
   if (
@@ -380,9 +385,23 @@ export function applyOrchestrationV2ProjectionEvents(
     providerTurns: { initial: projection.providerTurns, draft: undefined, replacedIndex: -2 },
   };
   let current: OrchestrationV2ThreadProjection | null = projection;
+  let watermark = options?.latestLocalTurnOrdinal ?? null;
+  const partialTimeline = options?.partialTimeline === true;
+  let stepOptions = options;
   for (const event of events) {
-    current = applyOrchestrationV2ProjectionEventWithBatch(current, event, options, batch);
+    const previous: OrchestrationV2ThreadProjection | null = current;
+    current = applyOrchestrationV2ProjectionEventWithBatch(current, event, stepOptions, batch);
     if (current === null) return null;
+    if (
+      partialTimeline &&
+      current !== previous &&
+      event.type === "turn-item.updated" &&
+      (watermark === null || event.payload.ordinal > watermark)
+    ) {
+      watermark = event.payload.ordinal;
+      options?.onWatermarkAdvance?.(watermark);
+      stepOptions = { ...options, latestLocalTurnOrdinal: watermark };
+    }
   }
   if (
     batch.messages.draft !== undefined &&

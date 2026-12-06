@@ -432,6 +432,19 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         expect(next).toBe(projection);
       }
     });
+
+    it("keeps a final item of the latest run arriving right after its terminal run.updated", () => {
+      const completedLatest = { ...steerRun, status: "completed" as const, completedAt: now };
+      const projection = windowOf([run, completedLatest], []);
+      const finalReply = runItem("item-final-reply", completedLatest.id, 3_000_001);
+
+      const next = applyOrchestrationV2ProjectionEvent(projection, itemEvent(finalReply), {
+        partialTimeline: true,
+        latestLocalTurnOrdinal: 3_000_005,
+      });
+
+      expect(next?.visibleTurnItems.map((row) => row.item.id)).toEqual([finalReply.id]);
+    });
   });
 
   it("hides a steer that fell back to the queue until its run starts", () => {

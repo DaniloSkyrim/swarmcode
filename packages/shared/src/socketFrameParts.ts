@@ -9,6 +9,9 @@ export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 // 12 seconds, leaving margin before the client's 15-second liveness timeout.
 const SOCKET_FRAME_PART_BYTES = 48 * 1024;
 
+// Cap reassembled multi-part frames so a truncated or runaway stream cannot exhaust renderer memory.
+const MAX_JOINED_SOCKET_FRAME_BYTES = 32 * 1024 * 1024;
+
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
 
@@ -55,25 +58,63 @@ export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
   });
 }
 
-/** Client side: joins parts back into whole frames. */
-export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
+/** Client side: joins parts back into whole frames with a bounded reassembly buffer. */
+export function joinSocketFrameParts(
+  socket: Socket.Socket,
+  options?: { readonly maxFrameBytes?: number },
+): Socket.Socket {
+  const maxFrameBytes = options?.maxFrameBytes ?? MAX_JOINED_SOCKET_FRAME_BYTES;
   return Socket.make({
     reader: Effect.map(socket.reader, (reader) => {
-      let pending = "";
-      const join = (frame: string | Uint8Array) => {
-        if (typeof frame !== "string") return frame;
-        if (frame.startsWith(PART_PREFIX)) {
-          pending += frame.slice(PART_PREFIX.length);
-          return PART_RECEIVED_FRAME;
-        }
-        if (pending === "") return frame;
-        const whole = pending + frame;
-        pending = "";
-        return whole;
+      let pendingParts: Array<string> = [];
+      let pendingLength = 0;
+      const resetPending = () => {
+        pendingParts = [];
+        pendingLength = 0;
       };
+      const overflowError = () =>
+        new Socket.SocketError({
+          reason: new Socket.SocketReadError({
+            cause: new Error(
+              `WebSocket multi-part frame exceeded maximum reassembly size (${maxFrameBytes} bytes).`,
+            ),
+          }),
+        });
       return {
         upgrade: reader.upgrade,
-        pull: Effect.map(reader.pull, Arr.map(join)),
+        pull: Effect.flatMap(reader.pull, (chunks) => {
+          const out: Array<string | Uint8Array> = [];
+          for (const frame of chunks) {
+            if (typeof frame !== "string") {
+              out.push(frame);
+              continue;
+            }
+            if (frame.startsWith(PART_PREFIX)) {
+              const part = frame.slice(PART_PREFIX.length);
+              pendingLength += part.length;
+              if (pendingLength > maxFrameBytes) {
+                resetPending();
+                return Effect.fail(overflowError());
+              }
+              pendingParts.push(part);
+              out.push(PART_RECEIVED_FRAME);
+              continue;
+            }
+            if (pendingParts.length === 0) {
+              out.push(frame);
+              continue;
+            }
+            if (pendingLength + frame.length > maxFrameBytes) {
+              resetPending();
+              return Effect.fail(overflowError());
+            }
+            pendingParts.push(frame);
+            const whole = pendingParts.join("");
+            resetPending();
+            out.push(whole);
+          }
+          return Effect.succeed(out as unknown as Arr.NonEmptyReadonlyArray<string | Uint8Array>);
+        }),
       };
     }),
     writer: socket.writer,

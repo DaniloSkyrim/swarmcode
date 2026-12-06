@@ -382,7 +382,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     network: targetNetwork(yield* connectivity.status),
   };
   const intent = yield* Ref.make(initialIntent);
-  const signals = yield* Queue.unbounded<SupervisorSignal>();
+  const signals = yield* Queue.sliding<SupervisorSignal>(32);
   const resetRetryState = yield* Ref.make(false);
   const probeUnanswered = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
@@ -1136,9 +1136,40 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const monitorConnectedLease = Effect.fnUntraced(function* (lease: ConnectedLease) {
     // A probe answers an explicit retry here, so the retry must not also reset
     // the backoff of a later, unrelated failure.
+    const signalPriority = (entry: SupervisorSignal): number => {
+      switch (entry._tag) {
+        case "DisconnectRequested":
+        case "ConnectRequested":
+          return 5;
+        case "RetryRequested":
+          return 3;
+        case "Wakeup":
+          return ConnectionWakeups.resetsRetryBackoff(entry.reason) ? 2 : 1;
+        case "NetworkChanged":
+          return 1;
+        case "BetterRouteAvailable":
+          return 0;
+      }
+    };
     const takeSignal = Queue.take(signals).pipe(
-      Effect.tap((next) =>
-        next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
+      Effect.flatMap((first) =>
+        Effect.gen(function* () {
+          let chosen = first;
+          if (first._tag === "RetryRequested") {
+            yield* Ref.set(resetRetryState, false);
+          }
+          for (;;) {
+            const extra = yield* Queue.poll(signals);
+            if (Option.isNone(extra)) break;
+            if (extra.value._tag === "RetryRequested") {
+              yield* Ref.set(resetRetryState, false);
+            }
+            if (signalPriority(extra.value) >= signalPriority(chosen)) {
+              chosen = extra.value;
+            }
+          }
+          return chosen;
+        }),
       ),
     );
     // Ticks always run: the check skips the preferred route itself, and the
@@ -1609,12 +1640,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
     let backoffFailures = 0;
     let approvalWaits = 0;
+    let consecutiveFailedProbes = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
       failureCount = 0;
       backoffFailures = 0;
       approvalWaits = 0;
+      consecutiveFailedProbes = 0;
       pendingRetry = Option.none();
     };
     let replacing = false;
@@ -1622,11 +1655,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
       if (retryRequested) {
-        failureCount = 0;
-        backoffFailures = 0;
-        approvalWaits = 0;
+        resetRetryLadder();
         latestFailure = null;
-        pendingRetry = Option.none();
       }
       const currentIntent = yield* Ref.get(intent);
       if (!currentIntent.desired) {
@@ -1682,7 +1712,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         // a socket the OS killed while the app was suspended: its replacement
         // reports no failure until it fails itself.
         latestFailure = null;
-        if (outcome.stable) {
+        if (outcome.stable && !failedProbe) {
           resetRetryLadder();
         }
       }
@@ -1720,9 +1750,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
 
       if (failedProbe) {
-        resetRetryLadder();
-        yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
-        continue;
+        consecutiveFailedProbes += 1;
+        if (consecutiveFailedProbes === 1) {
+          resetRetryLadder();
+          consecutiveFailedProbes = 1;
+          yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
+          continue;
+        }
       }
 
       // The first loss of a live session retries almost at once; the ladder

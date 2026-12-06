@@ -2260,4 +2260,25 @@ describe("EnvironmentThreads", () => {
       expect(Option.isNone(recovered.error)).toBe(true);
     }),
   );
+
+  it.effect("publishes a snapshot immediately while awaiting a delayed synchronized marker", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        completionMarker: true,
+        httpSnapshot: { _tag: "unavailable" },
+      });
+
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION, 14));
+      const synchronizing = yield* awaitThreadState(
+        harness.observed,
+        (state) => state.status === "synchronizing" && Option.isSome(state.data),
+      );
+      expect(Option.getOrThrow(synchronizing.data).thread.title).toBe(BASE_PROJECTION.thread.title);
+      expect(synchronizing.sequence).toBe(14);
+
+      yield* Queue.offer(harness.inputs, synchronized());
+      const live = yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+      expect(live.sequence).toBe(14);
+    }),
+  );
 });

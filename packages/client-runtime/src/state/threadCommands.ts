@@ -145,6 +145,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
+  // Stop and session termination bypass the thread command lane so a wedged send cannot block Stop.
+  const interruptConcurrency = {
+    mode: "serial" as const,
+    key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
+      `interrupt:${JSON.stringify([environmentId, input.threadId])}`,
+  };
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
@@ -220,9 +226,9 @@ export function createThreadEnvironmentAtoms<R, E>(
       }),
   });
 
-  // The environment's time of the last sign-in to a server in a thread, until the app reloads.
+  // Bounded TTL prevents unbounded per-thread/server retention across long sessions.
   const mcpSignedInAtFamily = Atom.family((_key: string) =>
-    Atom.make<number | null>(null).pipe(Atom.keepAlive),
+    Atom.make<number | null>(null).pipe(Atom.setIdleTTL(30 * 60_000)),
   );
   const mcpSignInKey = (
     environmentId: EnvironmentId,
@@ -448,7 +454,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:interrupt-turn",
       execute: interruptTurn,
       scheduler,
-      concurrency,
+      concurrency: interruptConcurrency,
     }),
     respondToApproval: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:respond-to-approval",
@@ -478,7 +484,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:stop-session",
       execute: stopThreadSession,
       scheduler,
-      concurrency,
+      concurrency: interruptConcurrency,
     }),
     forkFromRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:fork-from-run",

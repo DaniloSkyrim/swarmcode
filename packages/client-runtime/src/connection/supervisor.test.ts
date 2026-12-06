@@ -2338,6 +2338,38 @@ describe("EnvironmentSupervisor routes", () => {
         expect(yield* Ref.get(harness.releaseCount)).toBe(1);
       }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect(
+    "enters backoff on consecutive unanswered probe failures instead of looping at zero delay",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          probe: () => Effect.never,
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        // First probe timeout (15s + 15s miss retry) reconnects immediately.
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active");
+        yield* TestClock.adjust("15 seconds");
+        yield* TestClock.adjust("15 seconds");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+
+        // Second consecutive probe timeout must enter backoff instead of looping at zero delay.
+        yield* harness.wake("application-active");
+        yield* TestClock.adjust("15 seconds");
+        yield* TestClock.adjust("15 seconds");
+        const backedOff = yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+        expect(backedOff.retryAt).not.toBeNull();
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
 });
 
 describe("EnvironmentSupervisor background fibers", () => {

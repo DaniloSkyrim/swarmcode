@@ -15,7 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { applyShellStreamEvent } from "./shellReducer.ts";
+import { applyShellStreamEvent, applyShellStreamEvents } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
@@ -756,6 +756,85 @@ describe("v2 thread shell lists", () => {
       expect(harness.registry.get(navListAtom)[0]?.title).toBe("Renamed thread");
     } finally {
       for (const unmount of dispose) unmount();
+      harness.registry.dispose();
+    }
+  });
+
+  it("notifies only the streaming thread's atom and keeps global refs stable", () => {
+    const harness = makeHarness();
+    const streaming: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-streaming"),
+      status: "running",
+      itemCount: 2,
+      visibleItemCount: 2,
+    };
+    const bystander: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-bystander"),
+      status: "completed",
+      itemCount: 4,
+      visibleItemCount: 4,
+    };
+    const snapshotAtom = harness.snapshotAtom(environmentId);
+    harness.registry.set(snapshotAtom, {
+      ...v2ShellSnapshot,
+      snapshotSequence: 1,
+      threads: [streaming, bystander],
+    });
+    const streamingAtom = harness.threads.threadShellAtom({
+      environmentId,
+      threadId: streaming.id,
+    });
+    const bystanderAtom = harness.threads.threadShellAtom({
+      environmentId,
+      threadId: bystander.id,
+    });
+    const refsAtom = harness.threads.environmentThreadRefsAtom(environmentId);
+    let streamingUpdates = 0;
+    let bystanderUpdates = 0;
+    let refsUpdates = 0;
+    const unmounts = [
+      harness.registry.mount(streamingAtom),
+      harness.registry.mount(bystanderAtom),
+      harness.registry.mount(refsAtom),
+      harness.registry.subscribe(streamingAtom, () => {
+        streamingUpdates += 1;
+      }),
+      harness.registry.subscribe(bystanderAtom, () => {
+        bystanderUpdates += 1;
+      }),
+      harness.registry.subscribe(refsAtom, () => {
+        refsUpdates += 1;
+      }),
+    ];
+    try {
+      const nextStreaming: OrchestrationV2ThreadShell = {
+        ...streaming,
+        itemCount: 3,
+        visibleItemCount: 3,
+        updatedAt: DateTime.add(v2Now, { seconds: 5 }),
+      };
+      harness.registry.set(
+        snapshotAtom,
+        applyShellStreamEvents(
+          { ...v2ShellSnapshot, snapshotSequence: 1, threads: [streaming, bystander] },
+          [
+            {
+              kind: "thread.updated",
+              sequence: 2,
+              location: "active",
+              thread: nextStreaming,
+            },
+          ],
+        ),
+      );
+      expect(harness.registry.get(streamingAtom)?.itemCount).toBe(3);
+      expect(streamingUpdates).toBe(1);
+      expect(bystanderUpdates).toBe(0);
+      expect(refsUpdates).toBe(0);
+    } finally {
+      for (const unmount of unmounts) unmount();
       harness.registry.dispose();
     }
   });

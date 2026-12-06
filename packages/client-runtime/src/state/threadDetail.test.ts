@@ -651,4 +651,94 @@ describe("streaming O(1) fast-path and quiet derived atom stability", () => {
     for (const unmount of unmounts) unmount();
     registry.dispose();
   });
+
+  it("holds streamedTimelineVisibleTurnItemsAtom on reasoning tokens and isolates per-item text atoms", () => {
+    const reasoningItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("reasoning-stream"),
+      threadId: v2ThreadId,
+      runId: assistant.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: "Thinking",
+      startedAt: assistant.startedAt,
+      completedAt: null,
+      updatedAt: assistant.updatedAt,
+      type: "reasoning",
+      text: "Step 1",
+      streaming: true,
+    };
+    const otherAssistant: OrchestrationV2TurnItem = {
+      ...assistant,
+      id: TurnItemId.make("assistant-other"),
+      messageId: MessageId.make("assistant-other-msg"),
+      ordinal: 2,
+      text: "Unrelated",
+      streaming: false,
+      status: "completed",
+    };
+    const initial: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      turnItems: [reasoningItem, otherAssistant],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: v2ThreadId,
+          sourceItemId: reasoningItem.id,
+          item: reasoningItem,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: v2ThreadId,
+          sourceItemId: otherAssistant.id,
+          item: otherAssistant,
+        },
+      ],
+    };
+    const stateAtom = Atom.make(
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const registry = AtomRegistry.make();
+    const streamedTimeline = details.streamedTimelineVisibleTurnItemsAtom(ref);
+    const reasoningText = details.reasoningTextAtom(ref, reasoningItem.id);
+    const otherText = details.assistantMessageTextAtom(ref, otherAssistant.id);
+    let otherNotifications = 0;
+    const unmounts = [
+      registry.mount(streamedTimeline),
+      registry.mount(reasoningText),
+      registry.mount(otherText),
+      registry.subscribe(otherText, () => {
+        otherNotifications += 1;
+      }),
+    ];
+
+    const timelineBefore = registry.get(streamedTimeline);
+    const nextProjection = applyOrchestrationV2ProjectionEvent(initial, {
+      id: EventId.make("reasoning-delta"),
+      type: "turn-item.updated",
+      threadId: v2ThreadId,
+      ...(assistant.runId === null ? {} : { runId: assistant.runId }),
+      occurredAt: later,
+      payload: { ...reasoningItem, text: "Step 1 -> Step 2", updatedAt: later },
+    })!;
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(nextProjection) }),
+    );
+
+    expect(registry.get(streamedTimeline)).toBe(timelineBefore);
+    expect(registry.get(reasoningText)).toBe("Step 1 -> Step 2");
+    expect(registry.get(otherText)).toBe("Unrelated");
+    expect(otherNotifications).toBe(0);
+
+    for (const unmount of unmounts) unmount();
+    registry.dispose();
+  });
 });

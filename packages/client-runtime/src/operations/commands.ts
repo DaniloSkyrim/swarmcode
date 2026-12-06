@@ -370,10 +370,13 @@ const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
 // waits out reconnect backoff until the supervisor stops trying. The resend cap
 // stops a frame that kills the socket from looping.
 const MAX_LOST_TRANSPORT_RESENDS = 2;
+const MAX_RESEND_UNTIL_ANSWERED = 10;
 
 // A live socket can still carry a command the host never answers; the heartbeat
 // alone would leave the send pending forever.
 const MESSAGE_DISPATCH_TIMEOUT = "60 seconds";
+const PROJECTION_READ_TIMEOUT = "15 seconds";
+const ATTACHMENTS_PERSIST_TIMEOUT = "60 seconds";
 
 const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
   A,
@@ -429,8 +432,21 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
   return yield* resend ? resendAfterSocketLoss(attempt, maxResends) : attempt;
 });
 
-const getProjection = (threadId: ThreadId) =>
-  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, { threadId });
+const getProjection = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, { threadId }).pipe(
+    Effect.timeoutOrElse({
+      duration: PROJECTION_READ_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            message: `${supervisor.target.label} did not return the thread state within 15 seconds.`,
+          }),
+        ),
+    }),
+  );
+});
 
 const persistAttachments = Effect.fn("EnvironmentCommands.persistAttachments")(function* (
   threadId: ThreadId,
@@ -444,11 +460,23 @@ const persistAttachments = Effect.fn("EnvironmentCommands.persistAttachments")(f
     (attachment): attachment is UploadChatAttachment => "dataUrl" in attachment,
   );
   if (uploads.length === 0) return stored;
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const result = yield* request(WS_METHODS.assetsPersistChatAttachments, {
     threadId,
     messageId,
     attachments: uploads,
-  });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: ATTACHMENTS_PERSIST_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            message: `${supervisor.target.label} did not finish uploading attachments within 60 seconds.`,
+          }),
+        ),
+    }),
+  );
   if (stored.length === 0) return result.attachments;
   const byUpload = new Map(
     uploads.map((attachment, index) => [attachment, result.attachments[index]]),
@@ -859,10 +887,11 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const resend = input.resendAfterSocketLoss ?? true;
-  const maxResends = input.resendUntilAnswered ? Infinity : undefined;
+  const maxResends = input.resendUntilAnswered ? MAX_RESEND_UNTIL_ANSWERED : undefined;
   const bootstrap = input.bootstrap?.createThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const existingProjection =
       bootstrap === undefined ? yield* getProjection(input.threadId) : null;
     const thread = bootstrap ?? existingProjection!.thread;
@@ -909,7 +938,20 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(context ? { context } : {}),
         attachments,
       },
-    });
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: MESSAGE_DISPATCH_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new EnvironmentRpcUnavailableError({
+              environmentId: supervisor.target.environmentId,
+              ...translatableMessage(
+                msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
+              ),
+            }),
+          ),
+      }),
+    );
     return yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
   }
 

@@ -7,14 +7,18 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { subscribeDynamicWithSession } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
 } from "./runtime.ts";
 
 const EMPTY_ACTIVE_SWARMS: ReadonlyMap<string, string> = new Map();
@@ -76,15 +80,18 @@ export function mergeDeltaSwarmSnapshot(
   return next;
 }
 
-function hydrateSwarmSnapshotStream<E, R>(
-  stream: Stream.Stream<AgySwarmSnapshot | null, E, R>,
+// Reset delta rehydration whenever the underlying WebSocket session changes so
+// a reconnect after a server-side board reset never splices stale posts from a prior session.
+function hydrateSessionSwarmSnapshotStream<E, R>(
+  stream: Stream.Stream<readonly [RpcSession, AgySwarmSnapshot | null], E, R>,
 ): Stream.Stream<AgySwarmSnapshot | null, E, R> {
   return stream.pipe(
     Stream.mapAccum(
-      () => null as AgySwarmSnapshot | null,
-      (previous, next) => {
+      () => ({ session: null as RpcSession | null, snapshot: null as AgySwarmSnapshot | null }),
+      (state, [session, next]) => {
+        const previous = state.session === session ? state.snapshot : null;
         const merged = mergeDeltaSwarmSnapshot(previous, next);
-        return [merged, [merged]] as const;
+        return [{ session, snapshot: merged }, [merged]] as const;
       },
     ),
   );
@@ -127,16 +134,21 @@ export function createAgySwarmEnvironmentAtoms<R, E>(
       if (mapsEqual(previous, next)) return previous;
       previous = next;
       return next;
-    }).pipe(Atom.withLabel(`environment-data:agy:swarm:active-across:${environmentIdsKey}`));
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-data:agy:swarm:active-across:${environmentIdsKey}`),
+    );
   });
 
   return {
     // Emits the swarm the thread belongs to now and on every change, or null when it is in none.
-    swarm: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    swarm: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:agy:swarm",
-      tag: AGY_WS_METHODS.swarmSubscribe,
       idleTtlMs: 30_000,
-      transform: hydrateSwarmSnapshotStream,
+      subscribe: (input: { readonly threadId: ThreadId }) =>
+        hydrateSessionSwarmSnapshotStream(
+          subscribeDynamicWithSession(AGY_WS_METHODS.swarmSubscribe, () => Effect.succeed(input)),
+        ),
     }),
     // Emits active coordinator threads across one environment on state transitions.
     activeSwarms,
