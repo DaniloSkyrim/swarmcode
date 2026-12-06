@@ -109,4 +109,27 @@ describe("claudeTaskOutputRoot", () => {
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("resolves the unnumbered claude temp root on Windows", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = (environment: Record<string, string>, cwd: string | null = null) =>
+        claudeTaskOutputRoot(environment, path, cwd, "win32");
+      const tempDir = path.resolve("win-temp");
+      const overrideDir = path.resolve("win-claude-override");
+      const sysRoot = path.resolve("win-system");
+      assert.equal(root({ TEMP: tempDir }), path.join(tempDir, "claude"));
+      assert.equal(root({ TMP: tempDir }), path.join(tempDir, "claude"));
+      assert.equal(root({ SystemRoot: sysRoot }), path.join(sysRoot, "temp", "claude"));
+      assert.equal(
+        root({ CLAUDE_CODE_TMPDIR: overrideDir, TEMP: tempDir }),
+        path.join(overrideDir, "claude"),
+      );
+      assert.equal(
+        root({ CLAUDE_CODE_TMPDIR: "tmp" }, tempDir),
+        path.join(tempDir, "tmp", "claude"),
+      );
+      assert.isUndefined(root({}));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

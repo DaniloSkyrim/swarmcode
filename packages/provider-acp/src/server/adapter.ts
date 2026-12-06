@@ -11301,9 +11301,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
-            ...(flavor.capabilities.sessions.supportsModelSwitchInSession === true
-              ? {}
-              : { model: turnInput.modelSelection.model }),
+            model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
             runtimeInfo: !carriesStaticRuntimeInfo,
             pullRequestLinking: !carriesPullRequestLinking,

@@ -13,13 +13,42 @@ const MAX_LOCATE_ATTEMPTS = 40;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
 
-/** Claude Code's per-user temp root, or none where it has no uid (Windows). */
+function envValue(
+  environment: Readonly<Record<string, string | undefined>> | undefined,
+  name: string,
+  caseInsensitive: boolean,
+): string | undefined {
+  if (environment === undefined) return undefined;
+  const direct = environment[name];
+  if (direct !== undefined) return direct;
+  if (!caseInsensitive) return undefined;
+  const lower = name.toLowerCase();
+  for (const [key, value] of Object.entries(environment)) {
+    if (key.toLowerCase() === lower) return value;
+  }
+  return undefined;
+}
+
+/** Claude Code's per-user temp root (`claude-<uid>` on POSIX, `claude` on Windows). */
 export function claudeTaskOutputRoot(
   environment: Readonly<Record<string, string | undefined>> | undefined,
   path: Path.Path,
   cwd: string | null,
   platform: NodeJS.Platform,
 ): string | undefined {
+  if (platform === "win32") {
+    const systemRoot =
+      envValue(environment, "SystemRoot", true)?.trim() ||
+      envValue(environment, "windir", true)?.trim();
+    const fallback =
+      envValue(environment, "TEMP", true)?.trim() ||
+      envValue(environment, "TMP", true)?.trim() ||
+      (systemRoot ? path.join(systemRoot, "temp") : undefined) ||
+      envValue(environment, "TMPDIR", true)?.trim();
+    const base = envValue(environment, "CLAUDE_CODE_TMPDIR", true)?.trim() || fallback;
+    if (!base) return undefined;
+    return path.resolve(cwd ?? ".", base, "claude");
+  }
   const uid = process.getuid?.();
   if (uid === undefined) return undefined;
   // Claude Code's macOS build falls back to /tmp and ignores the TMPDIR that
