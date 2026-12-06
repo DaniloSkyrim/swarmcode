@@ -271,7 +271,6 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
 
   // Windows process.kill leaves extension children and pipes alive; taskkill /T reaps the tree.
   const terminateWindowsTree = Effect.gen(function* () {
-    if (hasExited()) return;
     const taskkill = yield* spawner.spawn(
       ChildProcess.make(windowsSystem32Path(yield* HostProcess.Environment, "taskkill.exe"), [
         "/PID",
@@ -281,7 +280,16 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       ]),
     );
     yield* taskkill.exitCode;
-  }).pipe(Effect.scoped, Effect.ignore);
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOption("5 seconds"),
+    Effect.flatMap((result) =>
+      result._tag === "None"
+        ? Effect.logWarning("Timed out running taskkill for Pi process tree", { pid: child.pid })
+        : Effect.void,
+    ),
+    Effect.ignore,
+  );
 
   const terminateProcess =
     platform === "win32"

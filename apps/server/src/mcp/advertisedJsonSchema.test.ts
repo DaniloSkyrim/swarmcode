@@ -130,3 +130,25 @@ it("canonicalizes schema object keys, properties, and required arrays determinis
   ]);
   expect((schemaA as { required: ReadonlyArray<string> }).required).toEqual(["middle", "zebra"]);
 });
+
+it("memoizes advertisedJsonSchema per tool and recursively canonicalizes merged tagged unions", () => {
+  const tool = Tool.make("tagged_union", {
+    parameters: Schema.Struct({
+      action: Schema.Union([
+        Schema.Struct({
+          kind: Schema.Literal("a"),
+          payload: Schema.Struct({ z: Schema.String, a: Schema.Int }),
+        }),
+        Schema.Struct({
+          kind: Schema.Literal("b"),
+          payload: Schema.Struct({ y: Schema.Boolean, b: Schema.String }),
+        }),
+      ]),
+    }),
+  });
+  const first = advertisedJsonSchema(tool);
+  const second = advertisedJsonSchema(tool);
+  expect(second).toBe(first);
+  const serialized = JSON.stringify(first);
+  expect(serialized).toContain('{"properties":{"a":{"type":"integer"},"z":{"type":"string"}}');
+});

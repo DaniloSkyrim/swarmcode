@@ -26,12 +26,118 @@ export interface RetainedLiveItem<A> {
 // Immutable events are shared across subscribers; cache sizes without retaining events or serialized copies.
 const serializedSizes = new WeakMap<object, number>();
 
+function exactJsonStringUtf8Bytes(value: string): number {
+  let bytes = 2; // opening and closing quotes
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) {
+      if (
+        code === 0x22 ||
+        code === 0x5c ||
+        code === 0x08 ||
+        code === 0x0c ||
+        code === 0x0a ||
+        code === 0x0d ||
+        code === 0x09
+      ) {
+        bytes += 2;
+      } else if (code < 0x20) {
+        bytes += 6;
+      } else {
+        bytes += 1;
+      }
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < value.length) {
+        const next = value.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i++;
+          continue;
+        }
+      }
+      bytes += 6;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 6;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function exactJsonValueUtf8Bytes(value: unknown): number {
+  if (value === null) return 4;
+  switch (typeof value) {
+    case "string":
+      return exactJsonStringUtf8Bytes(value);
+    case "number":
+      return Number.isFinite(value) ? String(value).length : 4;
+    case "boolean":
+      return value ? 4 : 5;
+    case "object": {
+      if ("toJSON" in value && typeof (value as { toJSON?: unknown }).toJSON === "function") {
+        const serialized = (value as { toJSON: () => unknown }).toJSON();
+        if (serialized !== value) {
+          return serialized === undefined ? 0 : exactJsonValueUtf8Bytes(serialized);
+        }
+      }
+      if (Array.isArray(value)) {
+        let bytes = 2; // []
+        for (let i = 0; i < value.length; i++) {
+          if (i > 0) bytes += 1;
+          const item = value[i];
+          if (item === undefined || typeof item === "function" || typeof item === "symbol") {
+            bytes += 4; // null
+          } else {
+            bytes += exactJsonValueUtf8Bytes(item);
+          }
+        }
+        return bytes;
+      }
+      let bytes = 2; // {}
+      let count = 0;
+      const record = value as Record<string, unknown>;
+      for (const key in record) {
+        if (!Object.hasOwn(record, key)) continue;
+        const prop = record[key];
+        if (prop === undefined || typeof prop === "function" || typeof prop === "symbol") {
+          continue;
+        }
+        let propValue: unknown = prop;
+        if (
+          propValue !== null &&
+          typeof propValue === "object" &&
+          "toJSON" in propValue &&
+          typeof (propValue as { toJSON?: unknown }).toJSON === "function"
+        ) {
+          propValue = (propValue as { toJSON: () => unknown }).toJSON();
+          if (
+            propValue === undefined ||
+            typeof propValue === "function" ||
+            typeof propValue === "symbol"
+          ) {
+            continue;
+          }
+        }
+        if (count > 0) bytes += 1;
+        bytes += exactJsonStringUtf8Bytes(key) + 1 + exactJsonValueUtf8Bytes(propValue);
+        count++;
+      }
+      return bytes;
+    }
+    default:
+      return 0;
+  }
+}
+
 function serializedSize(value: object): number {
   const cached = serializedSizes.get(value);
   if (cached !== undefined) {
     return cached;
   }
-  const bytes = Buffer.byteLength(JSON.stringify(value));
+  const bytes = exactJsonValueUtf8Bytes(value);
   serializedSizes.set(value, bytes);
   return bytes;
 }

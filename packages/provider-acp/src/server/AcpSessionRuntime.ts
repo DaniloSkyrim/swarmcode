@@ -1043,7 +1043,8 @@ export function terminatePosixOwnedProcessTree(input: {
 }
 
 function windowsTaskkillResultIsSuccess(exitCode: number, _output?: string): boolean {
-  return exitCode === 0;
+  // Exit code 128 means the PID no longer exists (already exited).
+  return exitCode === 0 || exitCode === 128;
 }
 
 const WINDOWS_TASKKILL_TIMEOUT = Duration.seconds(5);
@@ -1068,7 +1069,6 @@ const terminateWindowsProcessTreeWithTaskkill = (
       );
       const exitCode = Number(yield* taskkill.exitCode);
       const output = yield* Fiber.join(outputFiber);
-      // A missing leader cannot prove that inherited descendants exited.
       if (windowsTaskkillResultIsSuccess(exitCode, output)) return;
       const trimmedOutput = output.trim();
       return yield* new AcpProcessGroupTerminationError({
@@ -1082,6 +1082,7 @@ const terminateWindowsProcessTreeWithTaskkill = (
     }),
   ).pipe(
     Effect.timeoutOption(WINDOWS_TASKKILL_TIMEOUT),
+    withWallClock,
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.logWarning("Timed out running taskkill for ACP process tree", { pid }),
@@ -1131,6 +1132,18 @@ export interface AcpSessionActivationOptions {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
 }
 
+export interface AcpSessionRuntimeStartOverrides {
+  readonly cwd?: string;
+  readonly resumeSessionId?: string | undefined;
+  readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly additionalDirectories?: ReadonlyArray<string>;
+  readonly extraRoots?: ReadonlyArray<string>;
+  readonly sessionMeta?: AcpSessionRuntimeOptions["sessionMeta"];
+  readonly protocolLogging?: AcpSessionRuntimeOptions["protocolLogging"];
+}
+
 export class AcpSessionRuntime extends Context.Service<
   AcpSessionRuntime,
   {
@@ -1159,6 +1172,15 @@ export class AcpSessionRuntime extends Context.Service<
       EffectAcpErrors.AcpError
     >;
     readonly authenticate?: (methodId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    readonly preauthenticate?: () => Effect.Effect<
+      EffectAcpSchema.InitializeResponse,
+      EffectAcpErrors.AcpError
+    >;
+    readonly isConnected?: Effect.Effect<boolean>;
+    readonly spawnedAt?: number;
+    readonly rebindStartOptions?: (
+      overrides: AcpSessionRuntimeStartOverrides,
+    ) => Effect.Effect<void>;
     readonly start: () => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly getEvents: () => Stream.Stream<AcpSessionRuntimeEvent, never>;
     readonly drainEvents: Effect.Effect<void>;
@@ -1267,6 +1289,14 @@ type AcpInitializeState =
     }
   | { readonly _tag: "Started"; readonly result: EffectAcpSchema.InitializeResponse };
 
+type AcpEagerAuthState =
+  | { readonly _tag: "NotStarted" }
+  | {
+      readonly _tag: "Starting";
+      readonly deferred: Deferred.Deferred<void, EffectAcpErrors.AcpError>;
+    }
+  | { readonly _tag: "Started" };
+
 interface AcpAssistantSegmentState {
   readonly nextSegmentIndex: number;
   readonly activeItemId?: string;
@@ -1315,6 +1345,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const assistantSegmentRef = yield* Ref.make<AcpAssistantSegmentState>({ nextSegmentIndex: 0 });
   const configOptionsRef = yield* SubscriptionRef.make(sessionConfigOptionsFromSetup(undefined));
   const initializeStateRef = yield* Ref.make<AcpInitializeState>({ _tag: "NotStarted" });
+  const eagerAuthStateRef = yield* Ref.make<AcpEagerAuthState>({ _tag: "NotStarted" });
+  let startOverrides: AcpSessionRuntimeStartOverrides = {};
   const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
   const startupMetadataRef = yield* Ref.make<ReadonlyArray<EffectAcpSchema.SessionNotification>>(
     [],
@@ -1562,6 +1594,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           ELECTRON_RUN_AS_NODE: "1",
           T3_ACP_CGROUP_WRAPPER: "1",
         };
+  const spawnedAt = yield* Clock.currentTimeMillis;
   const child = yield* spawner
     .spawn(
       ChildProcess.make(containedSpawnCommand.command, containedSpawnCommand.args, {
@@ -1664,18 +1697,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         return cause?.code === "ESRCH" ? Effect.succeed(false) : Effect.fail(error);
       }),
     );
-  const isWindowsChildRunning = child.isRunning.pipe(Effect.orElseSucceed(() => true));
+  const ownWindowsProcessTree =
+    hostPlatform === "win32" && options.ownDetachedProcessGroup !== false;
+  const ownsProcessGroup = options.ownDetachedProcessGroup === true || ownWindowsProcessTree;
+  const effectiveProcessGroupPlatform =
+    options.processGroupPlatform ?? (ownWindowsProcessTree ? "win32" : undefined);
   const terminateWindowsProcessTree =
     options.windowsProcessTreeTerminator ??
     ((pid: number) =>
-      isWindowsChildRunning.pipe(
-        Effect.flatMap((running) =>
-          running
-            ? terminateWindowsProcessTreeWithTaskkill(pid).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              )
-            : Effect.void,
-        ),
+      terminateWindowsProcessTreeWithTaskkill(pid).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       ));
   const terminatePosixProcessTree = Effect.fn("AcpSessionRuntime.terminatePosixProcessTree")(
     function* (grace: Duration.Input, platformOverride?: NodeJS.Platform) {
@@ -1705,13 +1736,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     },
   );
   const terminateOwnedProcessGroupImpl = Effect.gen(function* () {
-    if (options.ownDetachedProcessGroup !== true) return;
-    if (options.processGroupPlatform === undefined) {
+    if (!ownsProcessGroup) return;
+    if (effectiveProcessGroupPlatform === undefined) {
       return yield* new AcpProcessGroupTerminationError({
         detail: "Detached ACP process-group ownership requires a host platform",
       });
     }
-    if (options.processGroupPlatform === "win32") {
+    if (effectiveProcessGroupPlatform === "win32") {
       return yield* terminateWindowsProcessTree(Number(child.pid));
     }
     if (linuxCgroupLease !== undefined) {
@@ -1742,17 +1773,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const terminateProcessGroup = yield* Effect.cached(
     Effect.uninterruptible(terminateOwnedProcessGroupImpl),
   );
-  if (options.ownDetachedProcessGroup === true) {
+  if (ownsProcessGroup) {
     const forceTerminateOwnedProcessGroup =
       hostPlatform === "win32"
-        ? isWindowsChildRunning.pipe(
-            Effect.flatMap((running) =>
-              running
-                ? terminateWindowsProcessTreeWithTaskkill(Number(child.pid)).pipe(
-                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                  )
-                : Effect.void,
-            ),
+        ? terminateWindowsProcessTreeWithTaskkill(Number(child.pid)).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           )
         : linuxCgroupLease !== undefined
           ? terminateLinuxCgroupLease(linuxCgroupLease)
@@ -1799,7 +1824,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ...(options.protocolLogging?.logOutgoing !== undefined
         ? { logOutgoing: options.protocolLogging.logOutgoing }
         : {}),
-      ...(options.protocolLogging?.logger ? { logger: options.protocolLogging.logger } : {}),
+      ...(options.protocolLogging?.logger
+        ? {
+            logger: (event) =>
+              (startOverrides.protocolLogging?.logger ?? options.protocolLogging?.logger)?.(
+                event,
+              ) ?? Effect.void,
+          }
+        : {}),
       ...(options.onIncomingRequest ? { onIncomingRequest: options.onIncomingRequest } : {}),
       onTermination: (error) =>
         recordTermination(error).pipe(
@@ -2415,14 +2447,25 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     activationOptions?: AcpSessionActivationOptions,
   ): ReadonlyArray<EffectAcpSchema.McpServer> => {
     const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
-    const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
-    const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
+    const acpServers =
+      activationOptions?.acpMcpServers ??
+      startOverrides.acpMcpServers ??
+      options.acpMcpServers ??
+      [];
+    const httpServers =
+      activationOptions?.httpMcpServers ??
+      startOverrides.httpMcpServers ??
+      options.httpMcpServers ??
+      [];
     const selected =
       mcpCapabilities?.acp === true && acpServers.length > 0
         ? acpServers
         : mcpCapabilities?.http === true && httpServers.length > 0
           ? httpServers
-          : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
+          : (activationOptions?.mcpServers ??
+            startOverrides.mcpServers ??
+            options.mcpServers ??
+            []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
     return mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true
@@ -2431,12 +2474,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   };
 
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
-    const meta = options.sessionMeta?.(initializeResult);
+    const effectiveSessionMeta = startOverrides.sessionMeta ?? options.sessionMeta;
+    const meta = effectiveSessionMeta?.(initializeResult);
     const additionalDirectories = [
-      ...(options.additionalDirectories ?? []),
+      ...(startOverrides.additionalDirectories ?? options.additionalDirectories ?? []),
       ...(initializeResult.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
         ? []
-        : (options.extraRoots ?? [])),
+        : (startOverrides.extraRoots ?? options.extraRoots ?? [])),
     ];
     return {
       ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
@@ -2444,8 +2488,51 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     };
   };
 
-  const startOnce = Effect.gen(function* () {
+  const ensureEagerAuthenticated = Effect.gen(function* () {
     const initializeResult = yield* initialize;
+    if (options.authenticateEagerly !== true) return initializeResult;
+    const deferred = yield* Deferred.make<void, EffectAcpErrors.AcpError>();
+    const effect = yield* Ref.modify(eagerAuthStateRef, (state) => {
+      switch (state._tag) {
+        case "Started":
+          return [Effect.void, state] as const;
+        case "Starting":
+          return [Deferred.await(state.deferred), state] as const;
+        case "NotStarted": {
+          // The configured method is authoritative here: Antigravity accepts
+          // methods (API key, Vertex) it does not list in `initialize`.
+          const authenticatePayload = {
+            methodId: options.authMethodId ?? "",
+          } satisfies EffectAcpSchema.AuthenticateRequest;
+          return [
+            runLoggedRequest(
+              "authenticate",
+              authenticatePayload,
+              acp.agent.authenticate(authenticatePayload),
+            ).pipe(
+              Effect.asVoid,
+              Effect.tap(() =>
+                Ref.set(eagerAuthStateRef, { _tag: "Started" }).pipe(
+                  Effect.andThen(Deferred.succeed(deferred, undefined)),
+                ),
+              ),
+              Effect.onError((cause) =>
+                Deferred.failCause(deferred, cause).pipe(
+                  Effect.andThen(Ref.set(eagerAuthStateRef, { _tag: "NotStarted" })),
+                ),
+              ),
+            ),
+            { _tag: "Starting", deferred } satisfies AcpEagerAuthState,
+          ] as const;
+        }
+      }
+    });
+    yield* effect;
+    return initializeResult;
+  });
+
+  const startOnce = Effect.gen(function* () {
+    const initializeResult = yield* ensureEagerAuthenticated;
 
     const authenticateAfterRequired = Effect.fn("AcpSessionRuntime.authenticateAfterRequired")(
       function* (
@@ -2500,15 +2587,20 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         | EffectAcpSchema.NewSessionResponse
         | EffectAcpSchema.ResumeSessionResponse;
       const additionalDirectories = sessionSetupFields(initializeResult);
-      if (options.resumeSessionId) {
-        sessionId = options.resumeSessionId;
+      const effectiveCwd = startOverrides.cwd ?? options.cwd;
+      const effectiveResumeSessionId =
+        startOverrides.resumeSessionId !== undefined
+          ? startOverrides.resumeSessionId
+          : options.resumeSessionId;
+      if (effectiveResumeSessionId) {
+        sessionId = effectiveResumeSessionId;
         if (
           initializeResult.agentCapabilities?.loadSession === true &&
           options.resumeMethod !== "resume"
         ) {
           const loadPayload = {
             sessionId,
-            cwd: options.cwd,
+            cwd: effectiveCwd,
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
@@ -2516,7 +2608,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
           const resumePayload = {
             sessionId,
-            cwd: options.cwd,
+            cwd: effectiveCwd,
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
@@ -2533,7 +2625,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         }
       } else {
         const createPayload = {
-          cwd: options.cwd,
+          cwd: effectiveCwd,
           mcpServers: sessionMcpServers(initializeResult),
           ...additionalDirectories,
         } satisfies EffectAcpSchema.NewSessionRequest;
@@ -2549,18 +2641,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       return { sessionId, sessionSetupResult };
     });
 
-    if (options.authenticateEagerly === true) {
-      // The configured method is authoritative here: Antigravity accepts
-      // methods (API key, Vertex) it does not list in `initialize`.
-      const authenticatePayload = {
-        methodId: options.authMethodId ?? "",
-      } satisfies EffectAcpSchema.AuthenticateRequest;
-      yield* runLoggedRequest(
-        "authenticate",
-        authenticatePayload,
-        acp.agent.authenticate(authenticatePayload),
-      );
-    }
     const { sessionId, sessionSetupResult } = yield* setupSession.pipe(
       Effect.catchIf(
         (error) =>
@@ -2648,6 +2728,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     error: EffectAcpErrors.AcpError,
   ) {
     yield* recordTermination(error);
+    if (ownsProcessGroup) {
+      yield* terminateProcessGroup.pipe(Effect.ignore);
+    }
     yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
   });
 
@@ -2745,6 +2828,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
         Effect.asVoid,
       ),
+    preauthenticate: () => ensureEagerAuthenticated,
+    isConnected: Effect.gen(function* () {
+      return !(yield* Ref.get(stoppingRef)) && Option.isNone(yield* Ref.get(terminationErrorRef));
+    }),
+    spawnedAt,
+    rebindStartOptions: (overrides) =>
+      Effect.sync(() => {
+        startOverrides = { ...startOverrides, ...overrides };
+      }),
     start: () => start,
     getEvents: () => Stream.fromQueue(eventQueue),
     drainEvents,
@@ -3001,7 +3093,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       options.cancelBehavior === "wait-for-prompt" || options.interruptPromptOnCancel === false
         ? promptDispatchSemaphore.withPermit(cancel)
         : cancel,
-    ...(options.ownDetachedProcessGroup === true ? { terminateProcessGroup } : {}),
+    ...(ownsProcessGroup ? { terminateProcessGroup } : {}),
     // A session's mode is its `category: "mode"` config option. ACP v1 agents
     // that only advertise `modes` (gemini-cli) take `session/set_mode`
     // instead, which ACP v2 removed.

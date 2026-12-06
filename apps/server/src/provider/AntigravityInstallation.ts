@@ -59,6 +59,8 @@ const VALIDATION_TIMEOUT = "90 seconds";
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024;
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
+const RESOLVE_CACHE_TTL_MS = 20_000;
+const MAX_RESOLVE_CACHE_ENTRIES = 16;
 const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 const RECORD_MAX_BYTES = 8 * 1024;
 const RELEASE_RECORD = ".install-complete.json";
@@ -676,20 +678,85 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     );
   });
 
+  const resolveCache = new Map<
+    string,
+    {
+      readonly executable: AntigravityExecutable;
+      readonly expiresAt: number;
+      readonly activeMtimeMs: number | null;
+      readonly executableSize: number;
+      readonly executableMtimeMs: number | null;
+    }
+  >();
+
+  const statMtimeAndSize = (filePath: string) =>
+    fs.stat(filePath).pipe(
+      Effect.map((info) => ({
+        size: Number(info.size),
+        mtimeMs: Option.getOrUndefined(info.mtime)?.getTime() ?? null,
+      })),
+      Effect.option,
+    );
+
   const resolve: AntigravityInstallationService["resolve"] = Effect.fn(
     "AntigravityInstallation.resolve",
   )(
     function* (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) {
       const override = expandHomePath(binaryPath?.trim() ?? "", yield* HostProcess.HomeDirectory);
+      const cacheKey = `${override}\0${processEnvironment?.PATH ?? processEnvironment?.Path ?? ""}`;
+      const now = yield* Clock.currentTimeMillis;
+      const cached = resolveCache.get(cacheKey);
+      if (cached !== undefined && now < cached.expiresAt) {
+        const execStat = yield* statMtimeAndSize(cached.executable.executablePath);
+        const activeStat =
+          cached.executable.source === "managed"
+            ? yield* statMtimeAndSize(activePath)
+            : Option.some({ size: 0, mtimeMs: null });
+        if (
+          Option.isSome(execStat) &&
+          Option.isSome(activeStat) &&
+          execStat.value.size === cached.executableSize &&
+          execStat.value.mtimeMs === cached.executableMtimeMs &&
+          activeStat.value.mtimeMs === cached.activeMtimeMs
+        ) {
+          return cached.executable;
+        }
+        resolveCache.delete(cacheKey);
+      }
+
+      const recordCached = Effect.fnUntraced(function* (executable: AntigravityExecutable) {
+        const [execStat, activeStat] = yield* Effect.all([
+          statMtimeAndSize(executable.executablePath),
+          executable.source === "managed"
+            ? statMtimeAndSize(activePath)
+            : Effect.succeedSome({ size: 0, mtimeMs: null }),
+        ]);
+        if (Option.isSome(execStat) && Option.isSome(activeStat)) {
+          resolveCache.delete(cacheKey);
+          resolveCache.set(cacheKey, {
+            executable,
+            expiresAt: (yield* Clock.currentTimeMillis) + RESOLVE_CACHE_TTL_MS,
+            activeMtimeMs: activeStat.value.mtimeMs,
+            executableSize: execStat.value.size,
+            executableMtimeMs: execStat.value.mtimeMs,
+          });
+          if (resolveCache.size > MAX_RESOLVE_CACHE_ENTRIES) {
+            const oldest = resolveCache.keys().next().value;
+            if (oldest !== undefined) resolveCache.delete(oldest);
+          }
+        }
+        return executable;
+      });
+
       if (override) {
         const external = yield* findVerifiedExternal(
           yield* commandCandidates(override, processEnvironment),
           "override",
         );
-        if (external !== null) return external;
+        if (external !== null) return yield* recordCached(external);
       }
       const lookup = resolveUnlocked(binaryPath, processEnvironment);
-      if (!(yield* fs.exists(managedDirectory))) return yield* lookup;
+      if (!(yield* fs.exists(managedDirectory))) return yield* recordCached(yield* lookup);
       return yield* withManagedLock("resolve", lookup).pipe(
         Effect.catch((cause) =>
           Effect.gen(function* () {
@@ -703,6 +770,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             return yield* cause;
           }),
         ),
+        Effect.flatMap(recordCached),
       );
     },
     Effect.mapError(
@@ -891,6 +959,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           mode: 0o600,
         });
         yield* fs.rename(pointerPath, activePath);
+        resolveCache.clear();
         yield* pruneInactiveReleasesBody.pipe(Effect.ignore);
         yield* SubscriptionRef.update(
           state,
@@ -1443,6 +1512,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 yield* fs
                   .remove(managedDirectory, { recursive: true, force: true })
                   .pipe(retryWhileWindowsHoldsHandles);
+                resolveCache.clear();
               }),
             );
           }
@@ -1546,6 +1616,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     checkForUpdate: refreshRelease().pipe(Effect.ignore),
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;
+      resolveCache.clear();
     }),
     remove,
   });

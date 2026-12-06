@@ -204,4 +204,43 @@ describe("SpawnWorker", () => {
       }
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
+
+  it.live("kills active child process trees when the worker pool closes", () =>
+    Effect.gen(function* () {
+      let childPid = 0;
+      let grandchildPid = 0;
+      yield* Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const script =
+          HostProcess.Platform.defaultValue() === "win32"
+            ? "const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1e3)'],{detached:true,stdio:'ignore'});process.stdout.write(process.pid+','+c.pid);process.stdin.resume()"
+            : "process.stdout.write(String(process.pid)+',0');process.stdin.resume()";
+        const child = yield* spawner.spawn(node(script));
+        const output = yield* child.stdout.pipe(Stream.take(1), text);
+        const [pidText, grandchildText] = output.split(",");
+        childPid = Number(pidText);
+        grandchildPid = Number(grandchildText);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+      const alive = (pid: number) => {
+        if (pid <= 0) return false;
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const forceKill = (pid: number) => {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      };
+      const childSurvived = alive(childPid);
+      const grandchildSurvived = alive(grandchildPid);
+      if (childSurvived) forceKill(childPid);
+      if (grandchildSurvived) forceKill(grandchildPid);
+      expect(childSurvived).toBe(false);
+      expect(grandchildSurvived).toBe(false);
+    }),
+  );
 });

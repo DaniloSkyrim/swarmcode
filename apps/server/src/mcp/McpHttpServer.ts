@@ -1919,12 +1919,12 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
       description:
         "Invoke any T3 Code MCP tool by exact name (find schemas with tool_search first).",
       inputSchema: {
-        type: "object",
         properties: {
-          name: { type: "string", description: "Exact T3 MCP tool name." },
-          arguments: { type: "object", description: "Arguments object for that tool." },
+          arguments: { description: "Arguments object for that tool.", type: "object" },
+          name: { description: "Exact T3 MCP tool name.", type: "string" },
         },
         required: ["name"],
+        type: "object",
       },
       annotations: {
         readOnlyHint: false,

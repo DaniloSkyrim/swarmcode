@@ -282,10 +282,13 @@ class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatab
 }
 
 /** Batch rows while capping per-page blob bytes so multi-MB rows cannot stall the event loop. */
-const GENERATION_PAGE_ROWS = 1;
+const GENERATION_PAGE_ROWS = 32;
 const STEP_PAGE_ROWS = 256;
+const MAX_PAGE_BLOB_BYTES = 2 * 1024 * 1024;
+const MTIME_WINDOW_SKEW_MS = 24 * 60 * 60 * 1000;
 
-const readDatabase = Effect.fn("readDatabase")(function* (
+/* Called per database file inside readAntigravityUsage; keep tracing at the outer scan span. */
+const readDatabase = Effect.fnUntraced(function* (
   path: string,
   sessionId: string,
   fallbackTimestamp: number,
@@ -335,9 +338,12 @@ const readDatabase = Effect.fn("readDatabase")(function* (
             const page = yield* decode(() => {
               const rows = statement.all(after, pageRows);
               let lastRowId = after;
+              let blobBytes = 0;
+              let processed = 0;
               for (const row of rows) {
                 const rowId = row["row_id"];
                 if (typeof rowId === "number") lastRowId = rowId;
+                processed += 1;
                 // Filter outside SQL to bound scans to one page, including rows without metadata.
                 const data = row["data"];
                 if (step && data === null) continue;
@@ -345,11 +351,16 @@ const readDatabase = Effect.fn("readDatabase")(function* (
                 if (typeof idx !== "number") {
                   throw new Error("Invalid Antigravity metadata idx");
                 }
-                entries.push({ idx, entry: metadata(blob(data), step) });
+                const bytes = blob(data);
+                blobBytes += bytes.byteLength;
+                entries.push({ idx, entry: metadata(bytes, step) });
+                if (blobBytes >= MAX_PAGE_BLOB_BYTES && processed < rows.length) {
+                  return { count: processed, moreInQuery: true, lastRowId };
+                }
               }
-              return { count: rows.length, lastRowId };
+              return { count: rows.length, moreInQuery: false, lastRowId };
             });
-            if (page.count < pageRows) break;
+            if (!page.moreInQuery && page.count < pageRows) break;
             after = page.lastRowId;
             yield* Effect.yieldNow;
           }
@@ -499,6 +510,7 @@ export interface AntigravityUsageFile {
 export interface AntigravityResolvedSnapshot {
   readonly rootsKey: string;
   readonly signature: string;
+  readonly minSinceMs: number;
   readonly files: readonly AntigravityUsageFile[];
   readonly errors: readonly string[];
   readonly existingDirs: ReadonlySet<string>;
@@ -841,6 +853,7 @@ interface DiscoveredDb {
 interface StattedDb extends DiscoveredDb {
   readonly fingerprint: string | null;
   readonly mtimeMs: number;
+  readonly effectiveMtimeMs: number;
 }
 
 async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<readonly StattedDb[]> {
@@ -850,19 +863,22 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
     for (const [index, item] of queue) {
       try {
         const stat = await statFile(item.path);
-        const mainPart = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+        const mainPart = `${stat.size}:${stat.mtimeMs}`;
         let walPart = "-";
+        let effectiveMtimeMs = stat.mtimeMs;
         try {
           const wal = await statFile(`${item.path}-wal`);
-          walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
+          walPart = `${wal.size}:${wal.mtimeMs}`;
+          if (wal.mtimeMs > effectiveMtimeMs) effectiveMtimeMs = wal.mtimeMs;
         } catch {}
         results[index] = {
           ...item,
           fingerprint: `${mainPart}/${walPart}`,
           mtimeMs: stat.mtimeMs,
+          effectiveMtimeMs,
         };
       } catch {
-        results[index] = { ...item, fingerprint: null, mtimeMs: 0 };
+        results[index] = { ...item, fingerprint: null, mtimeMs: 0, effectiveMtimeMs: 0 };
       }
     }
   };
@@ -877,7 +893,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
 ) {
   const pathService = yield* Path.Path;
   const rootsKey = roots.join("\0");
-  if (cache.resolved?.rootsKey === rootsKey) {
+  if (cache.resolved?.rootsKey === rootsKey && cache.resolved.minSinceMs <= sinceMs) {
     return {
       files: filterFilesBySinceMs(cache.resolved.files, sinceMs),
       errors: cache.resolved.errors,
@@ -955,7 +971,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   const visited = new Set<string>();
   const discovered: DiscoveredDb[] = [];
 
-  const walk = Effect.fn("antigravityUsageReader.walk")(function* (
+  /* Recursive directory traversal runs inside readAntigravityUsage; keep one outer span. */
+  const walk = Effect.fnUntraced(function* (
     directory: string,
     root: string,
     canonicalDirectory: string,
@@ -1067,7 +1084,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   }
 
   let signatureParts: string[] | undefined;
-  let allCacheHit = cache?.resolved?.rootsKey === rootsKey;
+  let skippedOlder = false;
+  let allCacheHit =
+    cache?.resolved?.rootsKey === rootsKey && (cache.resolved.minSinceMs ?? 0) <= sinceMs;
   if (allCacheHit) {
     signatureParts = [];
   }
@@ -1088,6 +1107,14 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     let data: AntigravityDatabaseData;
     if (cached?.fingerprint === item.fingerprint) {
       data = cached.data;
+    } else if (
+      sinceMs > 0 &&
+      item.effectiveMtimeMs > 0 &&
+      item.effectiveMtimeMs + MTIME_WINDOW_SKEW_MS < sinceMs
+    ) {
+      skippedOlder = true;
+      allCacheHit = false;
+      continue;
     } else {
       allCacheHit = false;
       const read = yield* readDatabase(
@@ -1101,6 +1128,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           return Effect.succeed({ ok: false as const });
         }),
       );
+      yield* Effect.yieldNow;
       if (!read.ok) {
         if (cache?.databases.delete(item.canonical)) cache.dirty = true;
         continue;
@@ -1141,6 +1169,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     cache.resolved = {
       rootsKey,
       signature,
+      minSinceMs: skippedOlder ? sinceMs : 0,
       files: allFiles,
       errors: [...errors],
       existingDirs,

@@ -6,7 +6,9 @@ import {
   type ProviderSendTurnInput,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -119,9 +121,16 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   SecureRandom.SecureRandom | Scope.Scope
 > {
+  const hostPlatform = yield* HostProcess.Platform;
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...input,
+      ...(hostPlatform === "win32"
+        ? {
+            ownDetachedProcessGroup: input.ownDetachedProcessGroup ?? true,
+            processGroupPlatform: input.processGroupPlatform ?? "win32",
+          }
+        : {}),
       authMethodId: input.authMethod ?? "oauth-personal",
       authenticateEagerly: true,
       resumeMethod: "resume",
@@ -325,11 +334,10 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       defaultModel: input.defaultModel,
     });
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-    if (resolved === undefined || (!explicit && resolved === current)) return current;
     const options = antigravityModelOptions(configOptions);
-    const legacyFamily = options.some((option) => option.value === resolved)
-      ? undefined
-      : legacyAntigravityFamily(configOptions, resolved);
+    const offered = resolved !== undefined && options.some((option) => option.value === resolved);
+    if (resolved === undefined || (resolved === current && (!explicit || offered))) return current;
+    const legacyFamily = offered ? undefined : legacyAntigravityFamily(configOptions, resolved);
     if (legacyFamily !== undefined) {
       yield* input.runtime
         .setConfigOption("model", resolved, { allowUnlistedValue: true })
@@ -579,6 +587,15 @@ const decodeAntigravityMcpConfig = Schema.decodeEffect(
   ),
 );
 
+const ANTIGRAVITY_PROFILE_MCP_POLL_INTERVAL = "50 millis";
+const ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT = "1500 millis";
+const UNHEALTHY_PROFILE_MCP_TTL_MS = 120_000;
+const MAX_UNHEALTHY_PROFILE_MCP_ENTRIES = 128;
+const unhealthyProfileMcpServers = new Map<
+  string,
+  { readonly configMtimeMs: number; readonly expiresAt: number }
+>();
+
 /**
  * agy loads `config/mcp_config.json` servers after the session starts, so a prompt sent right away
  * misses their tools, and delegated tasks start a new agy process every turn. agy rewrites
@@ -588,24 +605,58 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
   function* (profileDirectory: string, spawnedAt: number) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const config = yield* fs
-      .readFileString(path.join(profileDirectory, "config", "mcp_config.json"))
-      .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
+    const configPath = path.join(profileDirectory, "config", "mcp_config.json");
+    const [config, configMtimeMs] = yield* Effect.all([
+      fs.readFileString(configPath).pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option),
+      fs.stat(configPath).pipe(
+        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? 0),
+        Effect.orElseSucceed(() => 0),
+      ),
+    ]);
     if (Option.isNone(config)) return;
+    const now = yield* Clock.currentTimeMillis;
     const names = Object.entries(config.value.mcpServers)
-      .filter(([, server]) => server.disabled !== true)
+      .filter(([name, server]) => {
+        if (server.disabled === true) return false;
+        const cached = unhealthyProfileMcpServers.get(`${profileDirectory}\0${name}`);
+        if (cached === undefined) return true;
+        if (cached.configMtimeMs === configMtimeMs && now < cached.expiresAt) return false;
+        unhealthyProfileMcpServers.delete(`${profileDirectory}\0${name}`);
+        return true;
+      })
       .map(([name]) => name);
+    if (names.length === 0) return;
     const loaded = (name: string) =>
       fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
         Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
         Effect.orElseSucceed(() => false),
       );
-    yield* Effect.forEach(names, loaded).pipe(
+    let lastReady: ReadonlyArray<boolean> = [];
+    const completed = yield* Effect.forEach(names, loaded, { concurrency: 8 }).pipe(
+      Effect.tap((ready) =>
+        Effect.sync(() => {
+          lastReady = ready;
+        }),
+      ),
       Effect.repeat({
-        schedule: Schedule.spaced("100 millis"),
+        schedule: Schedule.spaced(ANTIGRAVITY_PROFILE_MCP_POLL_INTERVAL),
         while: (ready) => !ready.every(Boolean),
       }),
-      Effect.timeoutOption("5 seconds"),
+      Effect.timeoutOption(ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT),
     );
+    if (Option.isNone(completed)) {
+      const expiresAt = (yield* Clock.currentTimeMillis) + UNHEALTHY_PROFILE_MCP_TTL_MS;
+      for (let index = 0; index < names.length; index++) {
+        if (lastReady[index] === true) continue;
+        const key = `${profileDirectory}\0${names[index]}`;
+        unhealthyProfileMcpServers.delete(key);
+        unhealthyProfileMcpServers.set(key, { configMtimeMs, expiresAt });
+      }
+      while (unhealthyProfileMcpServers.size > MAX_UNHEALTHY_PROFILE_MCP_ENTRIES) {
+        const oldest = unhealthyProfileMcpServers.keys().next().value;
+        if (oldest === undefined) break;
+        unhealthyProfileMcpServers.delete(oldest);
+      }
+    }
   },
 );

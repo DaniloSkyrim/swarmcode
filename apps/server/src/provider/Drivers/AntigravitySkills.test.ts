@@ -284,4 +284,43 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         ]);
       }),
   );
+
+  it.effect("caches unchanged skill frontmatter reads and invalidates when SKILL.md changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const skillDir = path.join(input.cwd, ".agents", "skills", "cached-skill");
+      const skillPath = yield* writeSkill(
+        skillDir,
+        "---\nname: cached-skill\ndescription: v1\n---\nBody\n",
+      );
+      let streamReads = 0;
+      const trackingFs: FileSystem.FileSystem = {
+        ...fs,
+        stream: (filePath, options) => {
+          if (filePath === skillPath) streamReads += 1;
+          return fs.stream(filePath, options);
+        },
+      };
+      const first = yield* discoverAntigravitySkills(input).pipe(
+        Effect.provideService(FileSystem.FileSystem, trackingFs),
+      );
+      assert.equal(streamReads, 1);
+      assert.equal(first[0]?.description, "v1");
+
+      const second = yield* discoverAntigravitySkills(input).pipe(
+        Effect.provideService(FileSystem.FileSystem, trackingFs),
+      );
+      assert.equal(streamReads, 1);
+      assert.equal(second[0]?.description, "v1");
+
+      yield* writeSkill(skillDir, "---\nname: cached-skill\ndescription: v2-updated\n---\nBody\n");
+      const third = yield* discoverAntigravitySkills(input).pipe(
+        Effect.provideService(FileSystem.FileSystem, trackingFs),
+      );
+      assert.equal(streamReads, 2);
+      assert.equal(third[0]?.description, "v2-updated");
+    }),
+  );
 });

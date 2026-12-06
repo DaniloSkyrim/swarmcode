@@ -93,6 +93,12 @@ const preferObjectMapOverItemArray = (branches: ReadonlyArray<Json>): JsonObject
 
 const compareLex = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
+const canonicalizeJson = (value: Json): Json => {
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (Predicate.isObject(value)) return canonicalizeObject(value);
+  return value;
+};
+
 const canonicalizeObject = (object: JsonObject): JsonObject => {
   const sorted: JsonObject = {};
   for (const key of Object.keys(object).toSorted(compareLex)) {
@@ -100,7 +106,7 @@ const canonicalizeObject = (object: JsonObject): JsonObject => {
     if (key === "properties" && Predicate.isObject(value)) {
       const properties: JsonObject = {};
       for (const propName of Object.keys(value).toSorted(compareLex)) {
-        properties[propName] = value[propName];
+        properties[propName] = canonicalizeJson(value[propName]);
       }
       sorted[key] = properties;
     } else if (key === "required" && Array.isArray(value)) {
@@ -109,7 +115,7 @@ const canonicalizeObject = (object: JsonObject): JsonObject => {
       ).toSorted(compareLex);
       sorted[key] = unique;
     } else {
-      sorted[key] = value;
+      sorted[key] = canonicalizeJson(value);
     }
   }
   return sorted;
@@ -145,8 +151,10 @@ const compact = (schema: Json, optional: boolean): Json => {
         : (mergeTaggedObjects(branches) ?? preferObjectMapOverItemArray(branches));
     result = Predicate.isObject(only) ? { ...only, ...rest } : { ...rest, anyOf: branches };
   }
-  return canonicalizeObject(result);
+  return result;
 };
+
+const advertisedJsonSchemaCache = new WeakMap<Tool.Any, ReturnType<typeof Tool.getJsonSchema>>();
 
 /**
  * The input schema T3 advertises for a tool. Drops JSON noise that every thread pays for:
@@ -154,5 +162,12 @@ const compact = (schema: Json, optional: boolean): Json => {
  * the `null` branch of optional properties. A tagged union of objects becomes one object.
  * An array-or-object map union advertises only the object map. Decoding still uses the full schema.
  */
-export const advertisedJsonSchema = (tool: Tool.Any) =>
-  compact(Tool.getJsonSchema(tool), false) as ReturnType<typeof Tool.getJsonSchema>;
+export const advertisedJsonSchema = (tool: Tool.Any) => {
+  const cached = advertisedJsonSchemaCache.get(tool);
+  if (cached !== undefined) return cached;
+  const computed = canonicalizeJson(compact(Tool.getJsonSchema(tool), false)) as ReturnType<
+    typeof Tool.getJsonSchema
+  >;
+  advertisedJsonSchemaCache.set(tool, computed);
+  return computed;
+};

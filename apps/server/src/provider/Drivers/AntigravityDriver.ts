@@ -34,6 +34,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -61,6 +62,7 @@ import {
 import {
   antigravityModelOptions,
   antigravityServesT3Code,
+  antigravitySessionMeta,
   antigravitySessionMode,
   antigravityThinkingConfig,
   makeAntigravityAcpRuntime,
@@ -457,6 +459,177 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    const standbyEnabled =
+      processEnvironment.T3_ACP_REQUEST_LOG_PATH === undefined &&
+      (processEnvironment.T3_ANTIGRAVITY_WARM_STANDBY === "1" ||
+        processEnvironment.VITEST !== "true");
+    const standbySemaphore = yield* Semaphore.make(1);
+    interface StandbyAntigravityRuntime {
+      readonly scope: Scope.Closeable;
+      readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+      readonly executablePath: string;
+      readonly idleEvictFiber: Fiber.Fiber<void>;
+    }
+    let standbySlot: StandbyAntigravityRuntime | undefined;
+    let standbyRefillInFlight = false;
+    let driverClosed = false;
+
+    const closeStandbyEntry = (entry: StandbyAntigravityRuntime) =>
+      Fiber.interrupt(entry.idleEvictFiber).pipe(
+        Effect.andThen(Scope.close(entry.scope, Exit.void)),
+        Effect.ignore,
+      );
+
+    const discardStandby = standbySemaphore.withPermit(
+      Effect.suspend(() => {
+        const current = standbySlot;
+        standbySlot = undefined;
+        return current === undefined ? Effect.void : closeStandbyEntry(current);
+      }),
+    );
+
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        driverClosed = true;
+      }).pipe(Effect.andThen(discardStandby)),
+    );
+
+    const scheduleStandbyRefill = (cwd: string): Effect.Effect<void> => {
+      if (!standbyEnabled || driverClosed || standbySlot !== undefined || standbyRefillInFlight) {
+        return Effect.void;
+      }
+      standbyRefillInFlight = true;
+      return Effect.gen(function* () {
+        yield* Effect.sleep("250 millis");
+        yield* standbySemaphore.withPermit(
+          Effect.gen(function* () {
+            if (driverClosed || standbySlot !== undefined) return;
+            const standbyScope = yield* Scope.make();
+            const created = yield* Effect.gen(function* () {
+              const { executable, spawn } = yield* prepareSpawn(cwd, processEnvironment);
+              const runtime = yield* makeAntigravityAcpRuntime({
+                cwd,
+                clientFileReads: true,
+                mcpServers: [],
+                authMethod: auth.authMethod,
+                childProcessSpawner: spawner,
+                spawn,
+                protocolLogging: {
+                  logIncoming: true,
+                  logOutgoing: true,
+                  logger: () => Effect.void,
+                },
+              }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+              return { executable, runtime };
+            }).pipe(Effect.provideService(Scope.Scope, standbyScope), Effect.option);
+            if (Option.isNone(created)) {
+              yield* Scope.close(standbyScope, Exit.void).pipe(Effect.ignore);
+              return;
+            }
+            const { executable, runtime } = created.value;
+            const idleEvictFiber = yield* Effect.sleep("5 minutes").pipe(
+              Effect.andThen(
+                standbySemaphore.withPermit(
+                  Effect.suspend(() => {
+                    if (standbySlot?.scope !== standbyScope) return Effect.void;
+                    standbySlot = undefined;
+                    return Scope.close(standbyScope, Exit.void).pipe(Effect.ignore);
+                  }),
+                ),
+              ),
+              Effect.forkIn(driverScope),
+            );
+            standbySlot = {
+              scope: standbyScope,
+              runtime,
+              executablePath: executable.executablePath,
+              idleEvictFiber,
+            };
+            // Pre-initialize and authenticate in the background so the next session skips cold auth.
+            if (runtime.preauthenticate !== undefined) {
+              yield* runtime.preauthenticate().pipe(
+                Effect.catch(() =>
+                  standbySemaphore.withPermit(
+                    Effect.suspend(() => {
+                      if (standbySlot?.scope !== standbyScope) return Effect.void;
+                      standbySlot = undefined;
+                      return closeStandbyEntry({
+                        scope: standbyScope,
+                        runtime,
+                        executablePath: executable.executablePath,
+                        idleEvictFiber,
+                      });
+                    }),
+                  ),
+                ),
+                Effect.forkIn(standbyScope),
+              );
+            }
+          }),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            standbyRefillInFlight = false;
+          }),
+        ),
+        Effect.ignore,
+        Effect.forkIn(driverScope),
+        Effect.asVoid,
+      );
+    };
+
+    const claimStandbyRuntime = Effect.fnUntraced(function* (
+      executablePath: string,
+      runtimeInput: Omit<AntigravityAdapterV2RuntimeInput, "processEnvironment">,
+    ) {
+      const callerScope = yield* Effect.scope;
+      return yield* standbySemaphore.withPermit(
+        Effect.gen(function* () {
+          const entry = standbySlot;
+          if (entry === undefined || entry.executablePath !== executablePath) return undefined;
+          standbySlot = undefined;
+          yield* Fiber.interrupt(entry.idleEvictFiber).pipe(Effect.ignore);
+          const alive =
+            entry.runtime.isConnected === undefined
+              ? false
+              : yield* entry.runtime.isConnected.pipe(Effect.orElseSucceed(() => false));
+          if (!alive || entry.runtime.rebindStartOptions === undefined) {
+            yield* Scope.close(entry.scope, Exit.void).pipe(Effect.ignore);
+            return undefined;
+          }
+          yield* entry.runtime.rebindStartOptions({
+            cwd: runtimeInput.cwd,
+            resumeSessionId: runtimeInput.resumeSessionId,
+            ...(runtimeInput.mcpServers !== undefined
+              ? { mcpServers: runtimeInput.mcpServers }
+              : {}),
+            ...(runtimeInput.acpMcpServers !== undefined
+              ? { acpMcpServers: runtimeInput.acpMcpServers }
+              : {}),
+            ...(runtimeInput.httpMcpServers !== undefined
+              ? { httpMcpServers: runtimeInput.httpMcpServers }
+              : {}),
+            ...(runtimeInput.additionalDirectories !== undefined
+              ? { additionalDirectories: runtimeInput.additionalDirectories }
+              : {}),
+            ...(runtimeInput.extraRoots !== undefined
+              ? { extraRoots: runtimeInput.extraRoots }
+              : {}),
+            ...(runtimeInput.protocolLogging !== undefined
+              ? { protocolLogging: runtimeInput.protocolLogging }
+              : {}),
+            sessionMeta: (initializeResult) =>
+              antigravitySessionMeta(initializeResult, runtimeInput.sessionSystemPromptAppend),
+          });
+          yield* Scope.addFinalizerExit(callerScope, (exit) =>
+            Scope.close(entry.scope, exit).pipe(Effect.ignore),
+          );
+          return entry.runtime;
+        }),
+      );
+    });
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
     ): Effect.fn.Return<
@@ -473,12 +646,23 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
       );
-      const runtime = yield* makeAntigravityAcpRuntime({
-        ...runtimeInput,
-        authMethod: auth.authMethod,
-        childProcessSpawner: spawner,
-        spawn,
-      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+      const standbyEligible =
+        standbyEnabled &&
+        runtimeInput.clientFileReads === true &&
+        runtimeInput.onAuthorizationUrl === undefined &&
+        threadEnvironment === undefined &&
+        runtimeInput.clientCapabilities === undefined;
+      const claimedStandby = standbyEligible
+        ? yield* claimStandbyRuntime(executable.executablePath, runtimeInput)
+        : undefined;
+      const runtime =
+        claimedStandby ??
+        (yield* makeAntigravityAcpRuntime({
+          ...runtimeInput,
+          authMethod: auth.authMethod,
+          childProcessSpawner: spawner,
+          spawn,
+        }).pipe(Effect.provideService(SecureRandom.SecureRandom, random)));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -502,16 +686,22 @@ export const AntigravityDriver: ProviderDriver<
         ...runtime,
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
-            Effect.flatMap((modeState) =>
-              runtime.setMode(antigravitySessionMode(modeId, modeState)),
-            ),
+            Effect.flatMap((modeState) => {
+              const resolved = antigravitySessionMode(modeId, modeState);
+              return modeState?.currentModeId === resolved
+                ? Effect.succeed({})
+                : runtime.setMode(resolved);
+            }),
           ),
         start: () =>
           startCompatible().pipe(
+            Effect.tap(() =>
+              standbyEligible ? scheduleStandbyRefill(runtimeInput.cwd) : Effect.void,
+            ),
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
+                ? discardStandby.pipe(Effect.andThen(provider.onAuthRequired))
                 : Effect.void,
             ),
           ),

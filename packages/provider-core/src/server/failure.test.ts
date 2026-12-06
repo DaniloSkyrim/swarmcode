@@ -284,3 +284,39 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it("curates ACP rate-limit/context-length and Pi/Muse/OpenCode/Cursor provider errors", () => {
+  assert.include(
+    knownProviderFailureMessage({
+      _tag: "AcpRequestError",
+      code: -32603,
+      errorMessage: "RESOURCE_EXHAUSTED: quota exceeded",
+    }) ?? "",
+    "rate or usage limit",
+  );
+  assert.include(
+    knownProviderFailureMessage({
+      _tag: "AcpRequestError",
+      code: -32603,
+      errorMessage: "maximum context length exceeded",
+    }) ?? "",
+    "context limit",
+  );
+  assert.include(
+    knownProviderFailureMessage({ _tag: "PiRpcTimeoutError" }) ?? "",
+    "Pi did not respond",
+  );
+  assert.include(
+    knownProviderFailureMessage({ _tag: "PiRpcError", operation: "spawn" }) ?? "",
+    "Could not start the Pi provider process",
+  );
+  assert.include(knownProviderFailureMessage({ _tag: "MuseSdkError" }) ?? "", "Muse Code failed");
+  assert.include(
+    knownProviderFailureMessage({ _tag: "OpenCodeRuntimeError" }) ?? "",
+    "OpenCode could not complete",
+  );
+  assert.include(
+    knownProviderFailureMessage({ _tag: "CursorAgentSdkRunnerError" }) ?? "",
+    "Cursor could not complete",
+  );
+});

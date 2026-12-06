@@ -95,6 +95,12 @@ const OPENCODE_GOAL_LENGTH_REJECTION =
 const CODEX_ACCESS_REQUIREMENT_REJECTION =
   /invalid value for `(approval_policy|sandbox_mode)`: `([A-Za-z]{1,32})(?:\([^`]{0,512}\)| \{[^`]{0,512}\})?` is not in the allowed set /u;
 
+// Recognized quota/rate-limit and context-length diagnostics from ACP JSON-RPC errors.
+const ACP_QUOTA_OR_RATE_LIMIT =
+  /\b(?:quota|rate[\s_-]?limit|too many requests|429|resource_exhausted|usage limit)\b/iu;
+const ACP_CONTEXT_LENGTH_LIMIT =
+  /\b(?:context[\s_-]?length|token limit|maximum context|prompt is too long|too many tokens)\b/iu;
+
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
@@ -200,12 +206,78 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
           };
         }
-        // ACP reserves -32000 for auth_required; the agent's own text is not shown.
-        case "AcpRequestError":
-          if ((cause as Record<string, unknown>).code !== -32000) break;
+        // ACP reserves -32000 for auth_required; other errors map only recognized fixed categories.
+        case "AcpRequestError": {
+          const code = (cause as Record<string, unknown>).code;
+          if (code === -32000) {
+            return {
+              known:
+                "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          const rawMessage = stringField(cause, "errorMessage") ?? stringField(cause, "message");
+          if (rawMessage !== undefined && ACP_QUOTA_OR_RATE_LIMIT.test(rawMessage)) {
+            return {
+              known:
+                "The provider rejected the request due to a rate or usage limit. Wait a moment or switch models or accounts, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          if (rawMessage !== undefined && ACP_CONTEXT_LENGTH_LIMIT.test(rawMessage)) {
+            return {
+              known:
+                "This conversation exceeds the model's context limit. Compact the thread or start a fresh session with /clear.",
+              category: categoryMessage(),
+            };
+          }
+          break;
+        }
+        case "PiRpcTimeoutError":
+          return {
+            known: "Pi did not respond in time. Retry the turn or check the Pi process.",
+            category: categoryMessage(),
+          };
+        case "PiRpcError": {
+          const operation = stringField(cause, "operation");
+          if (operation === "spawn" || operation === "launch") {
+            return {
+              known:
+                "Could not start the Pi provider process. Check that Pi is installed and available, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          if (operation === "exit") {
+            return {
+              known:
+                "The Pi provider process exited unexpectedly. Check the server logs, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          if (operation === "read" || operation === "write") {
+            return {
+              known: "Lost communication with the Pi provider process. Retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          break;
+        }
+        case "MuseSdkError":
           return {
             known:
-              "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+              "Muse Code failed to process the request. Check the server logs and Muse Code configuration, then retry the turn.",
+            category: categoryMessage(),
+          };
+        case "OpenCodeRuntimeError":
+          return {
+            known:
+              "OpenCode could not complete the request. Check that OpenCode is installed and running, then retry the turn.",
+            category: categoryMessage(),
+          };
+        case "CursorAgentSdkRunnerError":
+          return {
+            known:
+              "Cursor could not complete the request. Check that Cursor is installed and signed in, then retry the turn.",
             category: categoryMessage(),
           };
         case "ContextHandoffDeliveryUncertainError":
@@ -256,7 +328,10 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
   return curatedCauseMessages(cause).known;
 }
 
-function stringField(value: unknown, key: "message" | "code"): string | undefined {
+function stringField(
+  value: unknown,
+  key: "message" | "code" | "errorMessage" | "operation",
+): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
     const candidate = (value as Record<string, unknown>)[key];
