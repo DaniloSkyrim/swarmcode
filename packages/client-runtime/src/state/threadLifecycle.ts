@@ -31,7 +31,7 @@ export function createOptimisticThreadLifecycle(
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
 ) {
   const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
+    Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.setIdleTTL(5 * 60_000)),
   );
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {

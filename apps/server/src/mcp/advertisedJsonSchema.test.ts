@@ -37,7 +37,7 @@ it("drops JSON noise, merges tagged unions, and keeps null where it is required"
       target: {
         type: "object",
         properties: {
-          kind: { type: "string", enum: ["url", "number"] },
+          kind: { type: "string", enum: ["number", "url"] },
           url: { type: "string" },
           number: { type: "integer" },
         },
@@ -111,11 +111,13 @@ it("canonicalizes schema object keys, properties, and required arrays determinis
       zebra: Schema.String,
       alpha: Schema.optional(Schema.Int),
       middle: Schema.Boolean,
+      mode: Schema.Literals(["zeta", "alpha", "mid"]),
     }),
   });
   const toolB = Tool.make("canon_b", {
     parameters: Schema.Struct({
       middle: Schema.Boolean,
+      mode: Schema.Literals(["mid", "zeta", "alpha"]),
       zebra: Schema.String,
       alpha: Schema.optional(Schema.Int),
     }),
@@ -126,9 +128,17 @@ it("canonicalizes schema object keys, properties, and required arrays determinis
   expect(Object.keys((schemaA as { properties: Record<string, unknown> }).properties)).toEqual([
     "alpha",
     "middle",
+    "mode",
     "zebra",
   ]);
-  expect((schemaA as { required: ReadonlyArray<string> }).required).toEqual(["middle", "zebra"]);
+  expect((schemaA as { required: ReadonlyArray<string> }).required).toEqual([
+    "middle",
+    "mode",
+    "zebra",
+  ]);
+  expect(
+    (schemaA as { properties: { mode: { enum: ReadonlyArray<string> } } }).properties.mode.enum,
+  ).toEqual(["alpha", "mid", "zeta"]);
 });
 
 it("memoizes advertisedJsonSchema per tool and recursively canonicalizes merged tagged unions", () => {

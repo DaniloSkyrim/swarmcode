@@ -30,6 +30,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -104,6 +105,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
+    /** Rewrite launches of the mock executable to invoke node + acp-mock-agent.ts directly (runs on Windows too). */
+    readonly spawnDirectMock?: boolean;
+    /** Omit T3_ACP_REQUEST_LOG_PATH so warm standby can activate when opted in. */
+    readonly disableRequestLog?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -249,11 +254,29 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         return selected;
       }),
   });
+  const agentLaunchCount = yield* SubscriptionRef.make(0);
+  const waitForAgentLaunches = (count: number) =>
+    SubscriptionRef.changes(agentLaunchCount).pipe(
+      Stream.filter((current) => current >= count),
+      Stream.runHead,
+      Effect.asVoid,
+    );
   const observedSpawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand")
         return yield* Effect.die("Unexpected process pipeline.");
-      const handle = yield* spawner.spawn(command);
+      const isAgent = agentExecutables.has(command.command);
+      const actualCommand =
+        options.spawnDirectMock === true && isAgent
+          ? ChildProcess.make(nodePath, [mockAgentPath, ...command.args], {
+              ...command.options,
+              env: {
+                ...command.options.env,
+                T3_ACP_AGENT_VERSION: "1.5.12",
+              },
+            })
+          : command;
+      const handle = yield* spawner.spawn(actualCommand);
       const environment = command.options.env ?? {};
       const env = (name: string) => {
         const value = environment[name];
@@ -271,9 +294,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
         geminiApiKey: env("GEMINI_API_KEY"),
-        agent: agentExecutables.has(command.command),
+        agent: isAgent,
         handle,
       });
+      if (isAgent) {
+        yield* SubscriptionRef.update(agentLaunchCount, (n) => n + 1);
+      }
       return handle;
     }),
   );
@@ -291,7 +317,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     environment: [
       { name: "PATH", value: instancePath },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
-      { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
+      ...(options.disableRequestLog
+        ? []
+        : [{ name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog }]),
       { name: "GEMINI_API_KEY", value: "must-not-be-used" },
       { name: "google_api_key", value: "must-not-be-used" },
       { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
@@ -339,6 +367,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     acquisitions,
     releases,
     launches,
+    waitForAgentLaunches,
     readRequests,
     assertClosed,
   };
@@ -978,3 +1007,202 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 });
+
+it.live(
+  "AntigravityDriver claims warm standby from AntigravityAdapterV2, completes elicitation, and reports crash termination",
+  () =>
+    Effect.gen(function* () {
+      const elicitationSchema = JSON.stringify({
+        type: "object",
+        properties: {
+          choice: {
+            type: "string",
+            title: "Choice",
+            enum: ["yes", "no"],
+          },
+        },
+        required: ["choice"],
+      });
+      const h = yield* makeHarness({
+        spawnDirectMock: true,
+        disableRequestLog: true,
+        environment: [
+          { name: "T3_ANTIGRAVITY_WARM_STANDBY", value: "1" },
+          { name: "T3_ACP_EMIT_ELICITATION", value: "1" },
+          { name: "T3_ACP_ELICITATION_SCHEMA", value: elicitationSchema },
+        ],
+      });
+      const agentLaunches = () => h.launches.filter((launch) => launch.agent);
+      const modelSelection = {
+        instanceId: h.instance.instanceId,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+      };
+      const workspace1 = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-standby-ws1-" });
+      const workspace2 = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-standby-ws2-" });
+
+      // Session 1 cold-spawns in workspace1 and triggers background standby refill in profileDirectory.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-standby-1");
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: workspace1,
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-standby-1"),
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          expect(agentLaunches().length).toBe(1);
+          expect(agentLaunches()[0]?.cwd).toBe(workspace1);
+          // Wait for the background warm standby process to spawn in profileDirectory.
+          yield* h.waitForAgentLaunches(2);
+          expect(agentLaunches()[1]?.cwd).toBe(h.profileDirectory);
+        }),
+      );
+
+      // Session 2 in workspace2 claims warm standby launch #2 without cold-spawning.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("thread-standby-2");
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: workspace2,
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-standby-2"),
+            modelSelection,
+            runtimePolicy,
+          });
+          const providerThread = yield* session.ensureThread({
+            threadId,
+            modelSelection,
+            runtimePolicy,
+          });
+          // Launch #2 was claimed (next refill waits 250ms, so no 3rd launch happened during claim).
+          const claimedLaunch = agentLaunches()[1];
+          expect(claimedLaunch).toBeDefined();
+          expect(agentLaunches().length).toBe(2);
+
+          const now = yield* DateTime.now;
+          const appThread = {
+            createdBy: "user" as const,
+            creationSource: "web" as const,
+            id: threadId,
+            projectId: ProjectId.make("project-standby-2"),
+            title: "Standby test",
+            providerInstanceId: h.instance.instanceId,
+            modelSelection,
+            runtimeMode: "approval-required" as const,
+            interactionMode: "default" as const,
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: threadId,
+            },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          };
+
+          // Turn 1: elicitation round-trip requires clientCapabilities.elicitation + rebound onOutgoingResponse.
+          const firstTurnTerminal = yield* Deferred.make<string>();
+          const pendingRequest1 =
+            yield* Deferred.make<
+              Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }>
+            >();
+          const pendingRequest2 =
+            yield* Deferred.make<
+              Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }>
+            >();
+          const secondTurnTerminal = yield* Deferred.make<string>();
+          let turnIndex = 0;
+
+          yield* session.events.pipe(
+            Stream.runForEach((event) => {
+              if (
+                event.type === "runtime_request.updated" &&
+                event.runtimeRequest.status === "pending"
+              ) {
+                return turnIndex === 0
+                  ? Deferred.succeed(pendingRequest1, event).pipe(Effect.asVoid)
+                  : Deferred.succeed(pendingRequest2, event).pipe(Effect.asVoid);
+              }
+              if (event.type === "turn.terminal") {
+                return turnIndex === 0
+                  ? Deferred.succeed(firstTurnTerminal, event.status).pipe(Effect.asVoid)
+                  : Deferred.succeed(secondTurnTerminal, event.status).pipe(Effect.asVoid);
+              }
+              return Effect.void;
+            }),
+            Effect.forkScoped,
+          );
+
+          yield* session.startTurn({
+            appThread,
+            threadId,
+            runId: RunId.make("run-standby-elicitation"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: RunAttemptId.make("attempt-standby-1"),
+            rootNodeId: NodeId.make("node-standby-1"),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-standby-1"),
+              text: "Trigger elicitation",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+
+          const req1 = yield* Deferred.await(pendingRequest1);
+          yield* session.respondToRuntimeRequest({
+            requestId: req1.runtimeRequest.id,
+            answers: { choice: "yes" },
+          });
+          expect(yield* Deferred.await(firstTurnTerminal)).toBe("completed");
+
+          // Turn 2: crash the claimed standby process mid-turn; rebound onTermination must fail cleanly.
+          turnIndex = 1;
+          yield* session.startTurn({
+            appThread,
+            threadId,
+            runId: RunId.make("run-standby-crash"),
+            runOrdinal: 2,
+            providerTurnOrdinal: 2,
+            attemptId: RunAttemptId.make("attempt-standby-2"),
+            rootNodeId: NodeId.make("node-standby-2"),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-standby-2"),
+              text: "Trigger crash",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* Deferred.await(pendingRequest2);
+          yield* claimedLaunch!.handle.kill({ killSignal: "SIGKILL" });
+          expect(yield* Deferred.await(secondTurnTerminal)).toBe("failed");
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);

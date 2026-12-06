@@ -57,7 +57,17 @@ export interface ThreadQueueWorkflowState {
 // it actually started after that newer run completed (e.g., a queued run dequeued after a steer).
 export function isSupersededActiveRun(candidate: Run, runs: ReadonlyArray<Run>): boolean {
   if (!ACTIVE_RUN_STATUSES.has(candidate.status)) return false;
-  const candidateTimestamp = candidate.startedAt ?? candidate.requestedAt ?? null;
+  // A freshly dequeued "preparing"/"starting" run has startedAt === null while its requestedAt
+  // still reflects when it was queued; never hide it unless a start timestamp proves it predates
+  // the newer terminal run.
+  if (
+    candidate.startedAt === null &&
+    (candidate.status === "preparing" || candidate.status === "starting")
+  ) {
+    return false;
+  }
+  const candidateTimestamp =
+    candidate.startedAt ?? candidate.workStartedAt ?? candidate.requestedAt ?? null;
   const candidateStartedMs =
     candidateTimestamp !== null ? DateTime.toEpochMillis(candidateTimestamp) : null;
   for (const newer of runs) {

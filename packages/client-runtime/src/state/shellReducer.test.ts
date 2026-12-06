@@ -5,6 +5,7 @@ import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2Test
 import {
   applyShellStreamEvent,
   applyShellStreamEvents,
+  getShellThreadsReplacementIndices,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
@@ -218,5 +219,20 @@ describe("applyShellStreamEvents", () => {
     expect(next.snapshotSequence).toBe(6);
     expect(applyShellStreamEvents(seed, [remove(3, a), update(4, b)])).toBe(seed);
     expect(applyShellStreamEvents(seed, [])).toBe(seed);
+  });
+
+  it("tracks multi-thread replacement indices across batches and concurrent environments", () => {
+    const c = { ...v2ThreadShell, id: ThreadId.make("thread-c"), title: "C" };
+    const env1Seed = { ...v2ShellSnapshot, threads: [a, b, c], snapshotSequence: 1 };
+    const env2Seed = { ...v2ShellSnapshot, threads: [a, b], snapshotSequence: 1 };
+
+    const env1Next = applyShellStreamEvents(env1Seed, [
+      update(2, { ...a, title: "A2" }),
+      update(3, { ...c, title: "C2" }),
+    ]);
+    const env2Next = applyShellStreamEvent(env2Seed, update(2, { ...b, title: "B2" }));
+
+    expect(getShellThreadsReplacementIndices(env1Seed.threads, env1Next.threads)).toEqual([0, 2]);
+    expect(getShellThreadsReplacementIndices(env2Seed.threads, env2Next.threads)).toEqual([1]);
   });
 });

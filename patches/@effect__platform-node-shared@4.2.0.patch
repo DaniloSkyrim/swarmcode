@@ -35,22 +35,31 @@ diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
 index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53570e7ed8 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
-@@ -103,14 +103,39 @@ const isProcessAlive = (command, childProcess) => {
+@@ -103,14 +103,45 @@ const isProcessAlive = (command, childProcess) => {
      return isUnsignallableProcessGroup(error);
    }
  };
 -const taskkill = (childProcess, onExit = () => {}) => {
+-  if (hasExited(childProcess)) {
++const resolveTaskkillPath = () => {
++  const root = globalThis.process.env.SystemRoot || globalThis.process.env.windir;
++  return root ? `${root}\\System32\\taskkill.exe` : "taskkill.exe";
++};
 +const taskkill = (childProcess, spawnProcess, onExit = () => {}) => {
-   if (hasExited(childProcess)) {
++  if (childProcess.pid === undefined) {
      onExit(null);
      return;
    }
 -  NodeChildProcess.execFile("taskkill", ["/pid", String(childProcess.pid), "/T", "/F"], {
+-    windowsHide: true
+-  }, onExit);
++  const taskkillPath = resolveTaskkillPath();
++  const taskkillArgs = ["/pid", String(childProcess.pid), "/T", "/F"];
 +  if (spawnProcess === undefined) {
-+    NodeChildProcess.execFile("taskkill", ["/pid", String(childProcess.pid), "/T", "/F"], {
++    NodeChildProcess.execFile(taskkillPath, taskkillArgs, {
 +      windowsHide: true,
 +      timeout: 5000
-+    }, onExit);
++    }, error => onExit(error && error.code === 128 ? null : error));
 +    return;
 +  }
 +  // Starts taskkill through the injected spawner so it gets the same off-thread launch as commands.
@@ -61,10 +70,9 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
 +    clearTimeout(timer);
 +    onExit(error);
 +  };
-+  const killer = spawnProcess("taskkill", ["/pid", String(childProcess.pid), "/T", "/F"], {
++  const killer = spawnProcess(taskkillPath, taskkillArgs, {
 +    stdio: "ignore",
-     windowsHide: true
--  }, onExit);
++    windowsHide: true
 +  }, []);
 +  const timer = setTimeout(() => {
 +    try {
@@ -74,11 +82,11 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
 +  }, 5000);
 +  timer.unref?.();
 +  killer.on("error", finish);
-+  killer.on("exit", code => finish(code === 0 ? null : new Error(`taskkill exited with code ${code}`)));
++  killer.on("exit", code => finish(code === 0 || code === 128 ? null : new Error(`taskkill exited with code ${code}`)));
  };
  const spawnDirect = (command, args, options, halfOpen) => {
    const childProcess = NodeChildProcess.spawn(command, args, options);
-@@ -123,7 +148,7 @@ const spawnDirect = (command, args, options, halfOpen) => {
+@@ -123,7 +154,7 @@ const spawnDirect = (command, args, options, halfOpen) => {
  // Returns the function that launches a command. The proxy process layer waits
  // here, interruptibly, for a proxy process that is ready, since the launch
  // itself cannot be interrupted.
@@ -87,7 +95,7 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
    const fs = yield* FileSystem.FileSystem;
    const path = yield* Path.Path;
    const resolveWorkingDirectory = Effect.fnUntraced(function* (options) {
-@@ -418,7 +443,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
+@@ -418,7 +449,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
    const killProcessGroup = (command, childProcess, signal) => {
      if (globalThis.process.platform === "win32") {
        return Effect.callback(resume => {
@@ -96,7 +104,7 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
            if (error) {
              resume(Effect.fail(toPlatformError("kill", toError(error), command)));
            } else {
-@@ -854,6 +879,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
+@@ -854,6 +885,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
   * @category layers
   * @since 4.1.6
   */

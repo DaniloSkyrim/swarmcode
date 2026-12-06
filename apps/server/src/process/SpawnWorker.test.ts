@@ -243,4 +243,52 @@ describe("SpawnWorker", () => {
       expect(grandchildSurvived).toBe(false);
     }),
   );
+
+  it.live(
+    "kills active child process trees when closing a multi-worker pool with idle sibling workers",
+    () =>
+      Effect.gen(function* () {
+        let childPid = 0;
+        let grandchildPid = 0;
+        yield* Effect.gen(function* () {
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const script =
+            HostProcess.Platform.defaultValue() === "win32"
+              ? "const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1e3)'],{detached:true,stdio:'ignore'});process.stdout.write(process.pid+','+c.pid);process.stdin.resume()"
+              : "process.stdout.write(String(process.pid)+',0');process.stdin.resume()";
+          // Spawn two children concurrently so the pool creates >=2 workers, then let the second
+          // exit cleanly so worker 2 is idle when pool closeAsync terminates worker 1's tree.
+          const [active, shortLived] = yield* Effect.all(
+            [spawner.spawn(node(script)), spawner.spawn(node("process.stdout.write('done')"))],
+            { concurrency: "unbounded" },
+          );
+          expect(yield* text(shortLived.stdout)).toBe("done");
+          expect(yield* shortLived.exitCode).toBe(0);
+          const output = yield* active.stdout.pipe(Stream.take(1), text);
+          const [pidText, grandchildText] = output.split(",");
+          childPid = Number(pidText);
+          grandchildPid = Number(grandchildText);
+        }).pipe(Effect.scoped, Effect.provide(layer));
+        const alive = (pid: number) => {
+          if (pid <= 0) return false;
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        const forceKill = (pid: number) => {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        };
+        const childSurvived = alive(childPid);
+        const grandchildSurvived = alive(grandchildPid);
+        if (childSurvived) forceKill(childPid);
+        if (grandchildSurvived) forceKill(grandchildPid);
+        expect(childSurvived).toBe(false);
+        expect(grandchildSurvived).toBe(false);
+      }),
+  );
 });

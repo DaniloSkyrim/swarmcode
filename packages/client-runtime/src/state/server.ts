@@ -1061,7 +1061,7 @@ export function createServerEnvironmentAtoms<R, E>(
   };
   const fetchedMachineCatalogsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<FetchedMachineCatalog>>([]).pipe(
-      Atom.keepAlive,
+      Atom.setIdleTTL(5 * 60_000),
       Atom.withLabel(`environment-data:server:fetched-machine-catalogs:${environmentId}`),
     ),
   );
@@ -1098,7 +1098,7 @@ export function createServerEnvironmentAtoms<R, E>(
   }) => configProjectionFamily(target.environmentId);
   const fetchedWorkspaceSnapshotsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<FetchedWorkspaceSnapshot>>([]).pipe(
-      Atom.keepAlive,
+      Atom.setIdleTTL(5 * 60_000),
       Atom.withLabel(`environment-data:server:fetched-workspace-snapshots:${environmentId}`),
     ),
   );

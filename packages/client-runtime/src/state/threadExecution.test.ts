@@ -396,6 +396,24 @@ describe("thread execution presentation", () => {
       status: "running",
       activeRunId: dequeuedRunning.id,
     });
+
+    // A freshly dequeued preparing/starting run (startedAt: null) after a steer must stay active.
+    for (const status of ["preparing", "starting"] as const) {
+      const dequeuedPending = {
+        ...run(`run-dequeued-${status}`, 2, status),
+        requestedAt: now,
+        startedAt: null,
+      };
+      const pendingProjection = {
+        ...v2Projection,
+        runs: [dequeuedPending, earlierSteer],
+        updatedAt: now,
+      };
+      expect(deriveThreadRuntime(pendingProjection)).toMatchObject({
+        status,
+        activeRunId: dequeuedPending.id,
+      });
+    }
   });
 
   it("does not expose a queued-only run as interruptible", () => {
