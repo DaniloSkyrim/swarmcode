@@ -2430,6 +2430,7 @@ export const layer: Layer.Layer<
             .interruptTurn({
               providerThread,
               providerTurnId,
+              ...(rootProviderTurn === null ? { requestRuntimeRestart: true } : {}),
             })
             .pipe(
               Effect.timeoutOption(START_INTERRUPT_TIMEOUT),

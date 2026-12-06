@@ -831,6 +831,7 @@ it.effect("runs final-attempt settlement handlers when effects time out through 
     assert.deepEqual(yield* Ref.get(startSettled), [`${runId}:${attemptId}`]);
 
     // 2. provider-turn.restart hung interruptAndAwaitTerminal times out on final attempt and settles starting run.
+    const replacementRestartAttemptId = RunAttemptId.make("run-attempt:effect-worker-restart:next");
     const restartSettled = yield* Ref.make<ReadonlyArray<string>>([]);
     const restartOutcome = yield* runFinalAttempt(
       {
@@ -841,7 +842,13 @@ it.effect("runs final-attempt settlement handlers when effects time out through 
       },
       layerExecutorFor({
         events: yield* Ref.make<ReadonlyArray<string>>([]),
-        projectionStore: { getRun: () => Effect.succeed(startingRun) },
+        projectionStore: {
+          getRun: () =>
+            Effect.succeed({
+              ...startingRun,
+              activeAttemptId: replacementRestartAttemptId,
+            }),
+        },
         interruptAndAwaitTerminal: () => Effect.never,
         failStartingRun: (input) =>
           Ref.update(restartSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
@@ -849,7 +856,7 @@ it.effect("runs final-attempt settlement handlers when effects time out through 
       Duration.seconds(90),
     );
     assert.equal(restartOutcome, "succeeded");
-    assert.deepEqual(yield* Ref.get(restartSettled), [`${runId}:${attemptId}`]);
+    assert.deepEqual(yield* Ref.get(restartSettled), [`${runId}:${replacementRestartAttemptId}`]);
 
     // 3. provider-session.detach handoff timeout retries on attempt 1 and settles handoff starting run on final attempt.
     const handoffSettled = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1219,6 +1226,35 @@ it.effect(
         Effect.provide(preCaptureLayer),
       );
       assert.deepEqual(yield* Ref.get(preCaptureSettled), [`${runId}:${replacementAttemptId}`]);
+
+      // 4. provider-turn.restart does NOT settle if run.activeAttemptId is still interruptedAttemptId.
+      const staleAttemptSettled = yield* Ref.make<ReadonlyArray<string>>([]);
+      const staleAttemptRun = {
+        ...replacementStartingRun,
+        activeAttemptId: attemptId,
+      } as OrchestrationV2Run;
+      const staleAttemptLayer = layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(staleAttemptRun) },
+        interruptAndAwaitTerminal: () =>
+          Effect.fail(
+            new ProviderTurnControlService.ProviderTurnControlError({
+              threadId,
+              operation: "interrupt",
+              providerTurnId,
+              cause: "interrupt rpc error",
+            }),
+          ),
+        failStartingRun: (input) =>
+          Ref.update(staleAttemptSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      });
+      yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+        Effect.flatMap((executor) =>
+          executor.execute(restartEffect(now, { type: "detach" }), { willRetry: false }),
+        ),
+        Effect.provide(staleAttemptLayer),
+      );
+      assert.deepEqual(yield* Ref.get(staleAttemptSettled), []);
     }),
 );
 
@@ -1383,5 +1419,59 @@ it.effect(
         yield* Deferred.succeed(controlAvailable, undefined);
         yield* Deferred.await(controlExecuted);
       }).pipe(Effect.provide(layerWorker), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "settles a starting run when a non-cancelled internal Cause.interrupt reaches the final attempt",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const settledFinal = yield* Ref.make<ReadonlyArray<string>>([]);
+      const failedOutbox = yield* Ref.make<ReadonlyArray<string>>([]);
+      const effect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:internal-interrupt-final",
+        commandId: CommandId.make("command:internal-interrupt-final"),
+        threadId,
+        request: { type: "provider-turn.start", runId },
+        status: "running",
+        attemptCount: 15,
+        availableAt: timestamp,
+        leaseOwner: "worker:interrupt-final",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+        awaitAvailable: Effect.never,
+        nextClaimableAt: () => Effect.succeedNone,
+        get: () => Effect.succeedSome(effect),
+        awaitCancellation: () => Effect.never,
+        clearCancellation: () => Effect.void,
+        claimNext: () => Effect.succeedSome(effect),
+        fail: ({ effectId }) =>
+          Ref.update(failedOutbox, (ids) => [...ids, effectId]).pipe(Effect.as(true)),
+      });
+      const layerExecutor = Layer.succeed(
+        EffectWorker.OrchestrationEffectExecutorV2,
+        EffectWorker.OrchestrationEffectExecutorV2.of({
+          execute: () => Effect.interrupt,
+          settleFinalStartingRunFailure: (target) =>
+            Ref.update(settledFinal, (ids) => [...ids, target.id]),
+        }),
+      );
+      const layerWorker = EffectWorker.layerWithOptions({
+        workerId: "worker:interrupt-final",
+        maxAttempts: 5,
+      }).pipe(Layer.provide(Layer.merge(layerOutbox, layerExecutor)));
+
+      yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+        Effect.flatMap((worker) => worker.runOnce()),
+        Effect.provide(layerWorker),
+      );
+      assert.deepEqual(yield* Ref.get(settledFinal), [effect.id]);
+      assert.deepEqual(yield* Ref.get(failedOutbox), [effect.id]);
     }),
 );

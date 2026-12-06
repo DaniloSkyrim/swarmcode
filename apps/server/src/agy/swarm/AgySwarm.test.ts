@@ -203,6 +203,7 @@ const withSwarmHarness = <A, E>(
   options?: {
     readonly tuning?: AgySwarm.AgySwarmTuning;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly onGetThreadShell?: (threadId: ThreadId) => Effect.Effect<void>;
   },
 ) =>
   Effect.scoped(
@@ -249,9 +250,12 @@ const withSwarmHarness = <A, E>(
       const threads = {
         getThreadShell: (threadId: ThreadId) => {
           threadShellCalls += 1;
-          return deletedThreads.has(threadId)
+          const load = deletedThreads.has(threadId)
             ? Effect.fail(new AgySwarm.AgySwarmError({ reason: `Thread ${threadId} not found` }))
             : Effect.succeed(shells.get(threadId) ?? makeShell(threadId, "completed"));
+          return options?.onGetThreadShell === undefined
+            ? load
+            : options.onGetThreadShell(threadId).pipe(Effect.andThen(load));
         },
         sendToThread: (input: {
           readonly threadId: ThreadId;
@@ -4943,4 +4947,41 @@ it.effect(
         assert.include(cancelledPreparations, wtLaunch.threadId);
       }),
     ),
+);
+
+it.effect(
+  "leader interruption in memberStates and activeSnapshot does not resolve followers with empty state",
+  () =>
+    Effect.gen(function* () {
+      const firstEntered = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      let blockNextShellFetch = false;
+      yield* withSwarmHarness(
+        ({ swarm, coordinatorId, workerId, setStatus }) =>
+          Effect.gen(function* () {
+            setStatus(workerId, "running");
+            blockNextShellFetch = true;
+            const leader = yield* swarm.snapshot(coordinatorId).pipe(Effect.forkChild);
+            yield* Deferred.await(firstEntered);
+            const follower = yield* swarm.snapshot(coordinatorId).pipe(Effect.forkChild);
+            yield* Effect.yieldNow;
+            yield* Fiber.interrupt(leader);
+            yield* Deferred.succeed(releaseFirst, undefined);
+            const snap = yield* Fiber.join(follower);
+            assert.isNotNull(snap);
+            const worker = snap!.members.find((m) => m.threadId === workerId);
+            assert.strictEqual(worker?.state, "working");
+          }),
+        {
+          onGetThreadShell: () =>
+            Effect.suspend(() => {
+              if (!blockNextShellFetch) return Effect.void;
+              blockNextShellFetch = false;
+              return Deferred.succeed(firstEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFirst)),
+              );
+            }),
+        },
+      );
+    }),
 );

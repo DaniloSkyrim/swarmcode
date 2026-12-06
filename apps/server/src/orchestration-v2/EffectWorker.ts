@@ -111,6 +111,10 @@ export interface OrchestrationEffectExecutorV2Shape {
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
+  readonly settleFinalStartingRunFailure?: (
+    effect: EffectOutbox.OrchestrationEffectV2,
+    cause: Cause.Cause<unknown>,
+  ) => Effect.Effect<void>;
 }
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -148,6 +152,52 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const settleStartingRunFailure = (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      runId: RunId,
+      cause: Cause.Cause<unknown>,
+    ) =>
+      Effect.logWarning(
+        "Last run start attempt failed",
+        { effectId: effect.id, effectType: effect.request.type, runId },
+        cause,
+      ).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+            if (
+              ProviderTurnStartService.isProviderTurnStartError(failure) &&
+              failure.attemptId !== undefined &&
+              failure.rootNodeId !== undefined
+            ) {
+              return providerTurnStart.failStartingRun({
+                threadId: effect.threadId,
+                runId,
+                attemptId: failure.attemptId,
+                rootNodeId: failure.rootNodeId,
+              });
+            }
+            return Effect.gen(function* () {
+              const run = yield* projectionStore.getRun(effect.threadId, runId);
+              if (
+                run?.status !== "starting" ||
+                run.activeAttemptId == null ||
+                run.rootNodeId == null ||
+                (effect.request.type === "provider-turn.restart" &&
+                  run.activeAttemptId === effect.request.interruptedAttemptId)
+              ) {
+                return;
+              }
+              yield* providerTurnStart.failStartingRun({
+                threadId: effect.threadId,
+                runId,
+                attemptId: run.activeAttemptId,
+                rootNodeId: run.rootNodeId,
+              });
+            });
+          }),
+        ),
+      );
     const settleStartingRunOnFinalFailure = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -155,46 +205,7 @@ export const layerExecutor: Layer.Layer<
     ) =>
       Effect.catchCauseIf(
         (cause: Cause.Cause<unknown>) => !willRetry && !Cause.hasInterruptsOnly(cause),
-        (cause: Cause.Cause<unknown>) =>
-          Effect.logWarning(
-            "Last run start attempt failed",
-            { effectId: effect.id, effectType: effect.request.type, runId },
-            cause,
-          ).pipe(
-            Effect.andThen(
-              Effect.suspend(() => {
-                const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                if (
-                  ProviderTurnStartService.isProviderTurnStartError(failure) &&
-                  failure.attemptId !== undefined &&
-                  failure.rootNodeId !== undefined
-                ) {
-                  return providerTurnStart.failStartingRun({
-                    threadId: effect.threadId,
-                    runId,
-                    attemptId: failure.attemptId,
-                    rootNodeId: failure.rootNodeId,
-                  });
-                }
-                return Effect.gen(function* () {
-                  const run = yield* projectionStore.getRun(effect.threadId, runId);
-                  if (
-                    run?.status !== "starting" ||
-                    run.activeAttemptId == null ||
-                    run.rootNodeId == null
-                  ) {
-                    return;
-                  }
-                  yield* providerTurnStart.failStartingRun({
-                    threadId: effect.threadId,
-                    runId,
-                    attemptId: run.activeAttemptId,
-                    rootNodeId: run.rootNodeId,
-                  });
-                });
-              }),
-            ),
-          ),
+        (cause: Cause.Cause<unknown>) => settleStartingRunFailure(effect, runId, cause),
       );
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
@@ -205,6 +216,28 @@ export const layerExecutor: Layer.Layer<
         .start({ threadId: effect.threadId, runId, willRetry })
         .pipe(settleStartingRunOnFinalFailure(effect, runId, willRetry));
     return OrchestrationEffectExecutorV2.of({
+      settleFinalStartingRunFailure: Effect.fn(
+        "OrchestrationEffectExecutorV2.settleFinalStartingRunFailure",
+      )(function (effect, cause) {
+        switch (effect.request.type) {
+          case "provider-turn.start":
+            return settleStartingRunFailure(effect, effect.request.runId, cause).pipe(
+              Effect.ignoreCause,
+            );
+          case "provider-turn.restart":
+            return settleStartingRunFailure(effect, effect.request.runId, cause).pipe(
+              Effect.ignoreCause,
+            );
+          case "provider-session.detach":
+            return effect.request.handoffRunId === undefined
+              ? Effect.void
+              : settleStartingRunFailure(effect, effect.request.handoffRunId, cause).pipe(
+                  Effect.ignoreCause,
+                );
+          default:
+            return Effect.void;
+        }
+      }),
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -1216,15 +1249,28 @@ export const layerWithOptions = (
             failWithoutRetry,
             error,
           });
+          const willFail =
+            !nonRetryable &&
+            (failWithoutRetry ||
+              (effect.attemptCount >= maxAttempts &&
+                (!ownsStartingRun(effect.request) ||
+                  cannotSettleRun(exit.cause) ||
+                  effect.attemptCount >= maxStartingRunAttempts)));
+          if (
+            willFail &&
+            ownsStartingRun(effect.request) &&
+            Cause.hasInterruptsOnly(exit.cause) &&
+            !(yield* wasCancelled(effect.id))
+          ) {
+            yield* (
+              executor.settleFinalStartingRunFailure?.(effect, exit.cause) ?? Effect.void
+            ).pipe(Effect.ignoreCause);
+          }
           const updated = nonRetryable
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : failWithoutRetry ||
-                (effect.attemptCount >= maxAttempts &&
-                  (!ownsStartingRun(effect.request) ||
-                    cannotSettleRun(exit.cause) ||
-                    effect.attemptCount >= maxStartingRunAttempts))
+            : willFail
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
@@ -1297,8 +1343,7 @@ const DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS = 30_000;
 // A provider request can go unanswered indefinitely. After this wait the slot claims other work
 // while the execution keeps its running row (which blocks its own thread) and settles it later.
 const EFFECT_WORKER_SLOT_WAIT = Duration.seconds(30);
-const CONTROL_PLANE_EFFECT_TYPES: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]> =
-  ["provider-turn.interrupt", "runtime-request.respond", "provider-session.detach"];
+const CONTROL_PLANE_EFFECT_TYPES = EffectOutbox.CONTROL_PLANE_EFFECT_TYPES;
 
 export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions = {}) =>
   Effect.scoped(

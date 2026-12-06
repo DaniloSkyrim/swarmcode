@@ -38,6 +38,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -957,9 +958,19 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   >();
   const inFlightShellsBySwarm = new Map<
     string,
-    Deferred.Deferred<ReadonlyMap<string, OrchestrationV2ThreadShell | null>>
+    {
+      readonly generation: number;
+      readonly deferred: Deferred.Deferred<
+        Exit.Exit<ReadonlyMap<string, OrchestrationV2ThreadShell | null>>
+      >;
+    }
   >();
-  let inFlightActiveSnapshot: Deferred.Deferred<AgyActiveSwarmsSnapshot> | null = null;
+  let inFlightActiveSnapshot: Deferred.Deferred<Exit.Exit<AgyActiveSwarmsSnapshot>> | null = null;
+  const invalidateSwarmShells = (swarmId: string) => {
+    swarmStateGeneration.set(swarmId, (swarmStateGeneration.get(swarmId) ?? 0) + 1);
+    cachedShellsBySwarm.delete(swarmId);
+    inFlightShellsBySwarm.delete(swarmId);
+  };
   const repoLandLocks = new Map<string, Semaphore.Semaphore>();
   const normalizeRepoKey = (repoCwd: string) => {
     const resolved = path.resolve(repoCwd);
@@ -1157,8 +1168,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   const notifySwarmChanged = (swarmId: string, kind: "board" | "state" | "activity") =>
     Effect.sync(() => {
       if (kind === "state") {
-        swarmStateGeneration.set(swarmId, (swarmStateGeneration.get(swarmId) ?? 0) + 1);
-        cachedShellsBySwarm.delete(swarmId);
+        invalidateSwarmShells(swarmId);
       }
       if (kind === "board" || kind === "state") {
         for (const queue of activeSubscribers) {
@@ -1563,45 +1573,45 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         shells = cached.shells;
       }
     }
-    if (shells === undefined) {
+    while (shells === undefined) {
+      const currentGeneration = swarmStateGeneration.get(swarm.id) ?? 0;
       const inFlight = inFlightShellsBySwarm.get(swarm.id);
-      if (inFlight !== undefined) {
-        shells = yield* Deferred.await(inFlight);
-      } else {
-        const deferred =
-          yield* Deferred.make<ReadonlyMap<string, OrchestrationV2ThreadShell | null>>();
-        inFlightShellsBySwarm.set(swarm.id, deferred);
-        shells = yield* fetchLiveShells(swarm).pipe(
-          Effect.tap((loaded) =>
-            Effect.sync(() => {
-              if ((swarmStateGeneration.get(swarm.id) ?? 0) === generation) {
-                cachedShellsBySwarm.set(swarm.id, {
-                  shells: loaded,
-                  fetchedAtMs: nowMs,
-                  generation,
-                });
-              }
-            }),
-          ),
-          Effect.tap((loaded) => Deferred.succeed(deferred, loaded).pipe(Effect.ignore)),
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              if (inFlightShellsBySwarm.get(swarm.id) === deferred) {
-                inFlightShellsBySwarm.delete(swarm.id);
-              }
-            }).pipe(
-              Effect.andThen(
-                exit._tag === "Failure"
-                  ? Deferred.succeed(
-                      deferred,
-                      new Map<string, OrchestrationV2ThreadShell | null>(),
-                    ).pipe(Effect.ignore)
-                  : Effect.void,
-              ),
-            ),
-          ),
-        );
+      if (inFlight !== undefined && inFlight.generation === currentGeneration) {
+        const leaderExit = yield* Deferred.await(inFlight.deferred);
+        if (Exit.isSuccess(leaderExit)) {
+          shells = leaderExit.value;
+          break;
+        }
+        if (!Cause.hasInterruptsOnly(leaderExit.cause)) {
+          return yield* Effect.failCause(leaderExit.cause);
+        }
+        continue;
       }
+      const deferred =
+        yield* Deferred.make<Exit.Exit<ReadonlyMap<string, OrchestrationV2ThreadShell | null>>>();
+      const entry = { generation: currentGeneration, deferred };
+      inFlightShellsBySwarm.set(swarm.id, entry);
+      shells = yield* fetchLiveShells(swarm).pipe(
+        Effect.tap((loaded) =>
+          Effect.gen(function* () {
+            const fetchedAtMs = yield* Clock.currentTimeMillis;
+            if ((swarmStateGeneration.get(swarm.id) ?? 0) === currentGeneration) {
+              cachedShellsBySwarm.set(swarm.id, {
+                shells: loaded,
+                fetchedAtMs,
+                generation: currentGeneration,
+              });
+            }
+          }),
+        ),
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (inFlightShellsBySwarm.get(swarm.id) === entry) {
+              inFlightShellsBySwarm.delete(swarm.id);
+            }
+          }).pipe(Effect.andThen(Deferred.succeed(deferred, exit).pipe(Effect.ignore))),
+        ),
+      );
     }
     return swarm.members.map((member) => {
       const shell = member.killedAt === null ? (shells.get(member.threadId) ?? null) : null;
@@ -3513,7 +3523,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               now: killedAt,
             });
           }
-          cachedShellsBySwarm.delete(swarm.id);
+          invalidateSwarmShells(swarm.id);
 
           const { completedAny } = pruneWakeBatches(swarm, undefined, killedAtMs);
           if (completedAny && pendingCoordinatorWakes.has(swarm.id)) {
@@ -4575,28 +4585,27 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     return { active };
   });
 
-  const activeSnapshotShared: Effect.Effect<AgyActiveSwarmsSnapshot> = Effect.suspend(() => {
-    if (inFlightActiveSnapshot !== null) {
-      return Deferred.await(inFlightActiveSnapshot);
-    }
-    return Effect.gen(function* () {
-      const deferred = yield* Deferred.make<AgyActiveSwarmsSnapshot>();
+  const activeSnapshotShared: Effect.Effect<AgyActiveSwarmsSnapshot> = Effect.gen(function* () {
+    while (true) {
+      const existing = inFlightActiveSnapshot;
+      if (existing !== null) {
+        const leaderExit = yield* Deferred.await(existing);
+        if (Exit.isSuccess(leaderExit)) return leaderExit.value;
+        if (!Cause.hasInterruptsOnly(leaderExit.cause)) {
+          return yield* Effect.failCause(leaderExit.cause);
+        }
+        continue;
+      }
+      const deferred = yield* Deferred.make<Exit.Exit<AgyActiveSwarmsSnapshot>>();
       inFlightActiveSnapshot = deferred;
       return yield* activeSnapshot.pipe(
-        Effect.tap((snap) => Deferred.succeed(deferred, snap).pipe(Effect.ignore)),
         Effect.onExit((exit) =>
           Effect.sync(() => {
             if (inFlightActiveSnapshot === deferred) inFlightActiveSnapshot = null;
-          }).pipe(
-            Effect.andThen(
-              exit._tag === "Failure"
-                ? Deferred.succeed(deferred, { active: [] }).pipe(Effect.ignore)
-                : Effect.void,
-            ),
-          ),
+          }).pipe(Effect.andThen(Deferred.succeed(deferred, exit).pipe(Effect.ignore))),
         ),
       );
-    });
+    }
   });
 
   const activeFingerprint = (value: AgyActiveSwarmsSnapshot) =>
@@ -4657,6 +4666,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       const headBefore = Board.head(swarm);
       const states = yield* memberStates(swarm);
       const lastPostSeqByMember = Board.lastPostSeqByMember(swarm);
+      const preparingCount = states.filter(
+        ({ state, shell }) => state === "working" && shell?.status === "preparing",
+      ).length;
+      const effectivePreparingStallMs =
+        PREPARING_STALL_MS * Math.max(1, Math.ceil(preparingCount / WORKTREE_CONCURRENCY));
       const alert = Board.detectStall(
         swarm,
         states.map(({ member, state, needsInputSinceMs, preparingSinceMs, lastActivityMs }) => ({
@@ -4672,7 +4686,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           nowMs,
           quietMs: STALL_QUIET_MS,
           repeatMs: STALL_REPEAT_MS,
-          preparingStallMs: PREPARING_STALL_MS,
+          preparingStallMs: effectivePreparingStallMs,
           silentHangMs: WORKER_SILENT_HANG_MS,
         },
       );
@@ -4686,12 +4700,18 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           const isPreparingStallAlert = alert.key.startsWith("preparing-stall:");
           const isSilentHangAlert = alert.key.startsWith("silent-hang:");
           if (isPreparingStallAlert) {
+            const currentPreparingCount = currentStates.filter(
+              ({ state, shell }) => state === "working" && shell?.status === "preparing",
+            ).length;
+            const currentPreparingStallMs =
+              PREPARING_STALL_MS *
+              Math.max(1, Math.ceil(currentPreparingCount / WORKTREE_CONCURRENCY));
             if (
               !currentStates.some(
                 ({ state, preparingSinceMs }) =>
                   state === "working" &&
                   preparingSinceMs !== null &&
-                  nowMs - preparingSinceMs >= PREPARING_STALL_MS,
+                  nowMs - preparingSinceMs >= currentPreparingStallMs,
               )
             ) {
               return;
@@ -4881,7 +4901,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               spawningThreads.delete(event.threadId);
               worktreeStatusByThread.delete(event.threadId);
               const swarmId = byThread.get(event.threadId);
-              if (swarmId !== undefined) cachedShellsBySwarm.delete(swarmId);
+              if (swarmId !== undefined) invalidateSwarmShells(swarmId);
               const cleanupSwarm =
                 swarmId === undefined
                   ? Effect.void

@@ -792,6 +792,7 @@ export const layer: Layer.Layer<
             readonly range?: CheckpointStore.CheckpointRange | null;
             readonly unchanged?: true;
           };
+          let workspaceCaptureTimedOut = false;
           const captureRootOrFallback = Effect.gen(function* () {
             if (input.skipFastPath !== true && input.ordinalWithinScope > 0) {
               const stored = repositoryStates.get(input.scope.id);
@@ -860,9 +861,28 @@ export const layer: Layer.Layer<
               checkpointRef,
               ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-            });
+            }).pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  if (error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError") {
+                    workspaceCaptureTimedOut = true;
+                  }
+                }),
+              ),
+            );
             return { status: "ready" as const, range };
-          });
+          }).pipe(
+            Effect.timeout(POST_TURN_CAPTURE_BUDGET),
+            Effect.tapError((error) =>
+              error._tag === "TimeoutError" && !workspaceCaptureTimedOut
+                ? Effect.gen(function* () {
+                    const previous = yield* Cache.get(captureTimeouts, input.scope.cwd);
+                    yield* Cache.set(captureTimeouts, input.scope.cwd, previous + 1);
+                    yield* noteCapture(input.scope.cwd, true);
+                  })
+                : Effect.void,
+            ),
+          );
           const snapshot: Effect.Effect<Captured, CheckpointStoreError | Cause.TimeoutError> =
             input.cleanHead === undefined
               ? captureRootOrFallback

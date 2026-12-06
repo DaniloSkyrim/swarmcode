@@ -2,6 +2,8 @@
 import * as NodeHttp from "node:http";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 
 import * as ConnectedAppMcpClient from "./ConnectedAppMcpClient.ts";
 
@@ -136,5 +138,144 @@ it.effect("coalesces concurrent listTools and session handshakes for the same en
     // Single handshake + single paginated tools/list across all 4 concurrent callers:
     // initialize, initialized, page 1, page 2 = 4 calls total.
     assert.strictEqual(seen.length, 4);
+  }).pipe(Effect.provide(ConnectedAppMcpClient.layer), Effect.scoped),
+);
+
+it.effect("retries cleanly when a single-flight listTools leader is interrupted", () =>
+  Effect.gen(function* () {
+    const firstEntered = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    let initCalls = 0;
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<{ readonly url: string; readonly server: NodeHttp.Server }>((resolve) => {
+            const httpServer = NodeHttp.createServer((request, response) => {
+              if (request.method === "DELETE") {
+                response.writeHead(204).end();
+                return;
+              }
+              let body = "";
+              request.on("data", (chunk) => (body += chunk));
+              request.on("end", () => {
+                const message = JSON.parse(body) as { id?: number; method: string };
+                if (message.id === undefined) {
+                  response.writeHead(202).end();
+                  return;
+                }
+                const sendReply = () => {
+                  const result =
+                    message.method === "initialize"
+                      ? {
+                          protocolVersion: "2025-06-18",
+                          capabilities: {},
+                          serverInfo: { name: "mail" },
+                        }
+                      : { tools: [tools[0]!] };
+                  response.setHeader("mcp-session-id", "session-retry");
+                  response.setHeader("content-type", "application/json");
+                  response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+                };
+                if (message.method === "initialize") {
+                  initCalls += 1;
+                  if (initCalls === 1) {
+                    firstEntered.resolve();
+                    void releaseFirst.promise.then(sendReply);
+                    return;
+                  }
+                }
+                sendReply();
+              });
+            });
+            httpServer.listen(0, "127.0.0.1", () => {
+              const address = httpServer.address() as { port: number };
+              resolve({ url: `http://127.0.0.1:${address.port}/mcp`, server: httpServer });
+            });
+          }),
+      ),
+      ({ server: httpServer }) =>
+        Effect.promise(() => new Promise<void>((done) => httpServer.close(() => done()))),
+    );
+    const client = yield* ConnectedAppMcpClient.ConnectedAppMcpClient;
+    const endpoint = { url: server.url, bearerToken: "secret" };
+    const leader = yield* client.listTools(endpoint).pipe(Effect.forkChild);
+    yield* Effect.promise(() => firstEntered.promise);
+    const follower = yield* client.listTools(endpoint).pipe(Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* Fiber.interrupt(leader);
+    releaseFirst.resolve();
+    const listed = yield* Fiber.join(follower);
+    assert.deepStrictEqual(
+      listed.map((tool) => tool.name),
+      ["search"],
+    );
+  }).pipe(Effect.provide(ConnectedAppMcpClient.layer), Effect.scoped),
+);
+
+it.effect("cancels and releases oversized responses whose Content-Length exceeds 4 MiB", () =>
+  Effect.gen(function* () {
+    const responseClosed = Promise.withResolvers<void>();
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<{ readonly url: string; readonly server: NodeHttp.Server }>((resolve) => {
+            const httpServer = NodeHttp.createServer((request, response) => {
+              if (request.method === "DELETE") {
+                response.writeHead(204).end();
+                return;
+              }
+              let body = "";
+              request.on("data", (chunk) => (body += chunk));
+              request.on("end", () => {
+                const message = JSON.parse(body) as { id?: number; method: string };
+                if (message.id === undefined) {
+                  response.writeHead(202).end();
+                  return;
+                }
+                if (message.method === "initialize") {
+                  response.setHeader("mcp-session-id", "session-big");
+                  response.setHeader("content-type", "application/json");
+                  response.end(
+                    JSON.stringify({
+                      jsonrpc: "2.0",
+                      id: message.id,
+                      result: {
+                        protocolVersion: "2025-06-18",
+                        capabilities: {},
+                        serverInfo: { name: "mail" },
+                      },
+                    }),
+                  );
+                  return;
+                }
+                response.on("close", () => {
+                  responseClosed.resolve();
+                });
+                response.writeHead(200, {
+                  "content-type": "application/json",
+                  "content-length": String(10 * 1024 * 1024),
+                });
+                response.write("x".repeat(16_384));
+              });
+            });
+            httpServer.listen(0, "127.0.0.1", () => {
+              const address = httpServer.address() as { port: number };
+              resolve({ url: `http://127.0.0.1:${address.port}/mcp`, server: httpServer });
+            });
+          }),
+      ),
+      ({ server: httpServer }) =>
+        Effect.promise(
+          () =>
+            new Promise<void>((done) => {
+              httpServer.closeAllConnections();
+              httpServer.close(() => done());
+            }),
+        ),
+    );
+    const client = yield* ConnectedAppMcpClient.ConnectedAppMcpClient;
+    const exit = yield* Effect.exit(client.listTools({ url: server.url }));
+    assert.isTrue(Exit.isFailure(exit));
+    yield* Effect.promise(() => responseClosed.promise);
   }).pipe(Effect.provide(ConnectedAppMcpClient.layer), Effect.scoped),
 );

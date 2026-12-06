@@ -582,3 +582,63 @@ it.effect("uses clean-HEAD and unchanged-index fast paths for root scopes", () =
     }).pipe(Effect.provide(layerTest));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "bounds hung root fast-path copyCheckpointRefIfUnchanged with POST_TURN_CAPTURE_BUDGET",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "checkpoint-fastpath-timeout-" });
+      yield* fs.makeDirectory(path.join(cwd, ".git"));
+      const scope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("checkpoint-scope:fastpath-timeout"),
+        threadId: ThreadId.make("thread:fastpath-timeout"),
+        runId: RunId.make("run:fastpath-timeout:1"),
+        nodeId: NodeId.make("node:fastpath-timeout:1"),
+        parentScopeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:fastpath-timeout"),
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd,
+        createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+      };
+      const copyEntered = yield* Deferred.make<void>();
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            Layer.mock(CheckpointStore.CheckpointStore)({
+              isGitRepository: () => Effect.succeed(true),
+              hasCheckpointRef: () => Effect.succeed(false),
+              resolveCleanHead: () => Effect.succeed(null),
+              copyCheckpointRefIfUnchanged: () =>
+                Deferred.succeed(copyEntered, undefined).pipe(Effect.andThen(Effect.never)),
+              captureCheckpoint: () => Effect.succeed(null),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const fiber = yield* checkpoints
+          .capture({
+            scope,
+            ordinalWithinScope: 1,
+            runId: scope.runId!,
+            nodeId: scope.nodeId!,
+            appRunOrdinal: 1,
+            capturedAt: scope.createdAt,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(copyEntered);
+        yield* TestClock.adjust("31 seconds");
+        const checkpoint = yield* Fiber.join(fiber);
+        assert.equal(checkpoint.status, "error");
+      }).pipe(Effect.provide(layerTest));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

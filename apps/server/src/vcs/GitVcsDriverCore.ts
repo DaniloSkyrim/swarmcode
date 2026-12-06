@@ -3193,9 +3193,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   const readGlobalConfigStatToken = Effect.fnUntraced(function* () {
     const hostEnv = yield* HostProcess.Environment;
+    const explicitSystem = hostEnv.GIT_CONFIG_SYSTEM;
+    const systemConfigToken =
+      explicitSystem === undefined
+        ? ""
+        : explicitSystem.length === 0
+          ? "empty"
+          : `${explicitSystem}:${yield* statToken(explicitSystem)}`;
     const envOverrides: Array<string> = [
       hostEnv.GIT_CONFIG_PARAMETERS ?? "",
       hostEnv.GIT_CONFIG_NOSYSTEM ?? "",
+      systemConfigToken,
       hostEnv.GIT_CONFIG_COUNT ?? "",
     ];
     const configCount = Number(hostEnv.GIT_CONFIG_COUNT ?? "0");
@@ -3233,13 +3241,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   ) {
     const cacheKey = normalizeRepositoryPathsCacheKey(cwd);
+    const cachedPaths =
+      repositoryPathsHint?.indexPath !== undefined
+        ? null
+        : Option.getOrNull(
+            yield* Cache.getOption(repositoryPathsCache, cacheKey).pipe(
+              Effect.map(Option.flatMap((entry) => Option.fromNullishOr(entry))),
+            ),
+          );
     const repoPaths =
-      repositoryPathsHint ??
-      Option.getOrNull(
-        yield* Cache.getOption(repositoryPathsCache, cacheKey).pipe(
-          Effect.map(Option.flatMap((entry) => Option.fromNullishOr(entry))),
-        ),
-      );
+      repositoryPathsHint !== undefined
+        ? {
+            gitCommonDir: repositoryPathsHint.gitCommonDir,
+            indexPath: repositoryPathsHint.indexPath ?? cachedPaths?.indexPath,
+          }
+        : cachedPaths;
     if (repoPaths === null) return null;
     const globalStatToken = yield* readGlobalConfigStatToken();
     const cached = effectiveConfigCache.get(cacheKey);
@@ -3269,7 +3285,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (effectiveConfig.exitCode !== 0 || effectiveConfig.stdoutTruncated) return null;
     const parsed = parseGitConfigListNull(effectiveConfig.stdout);
-    if (!parsed.hasIncludeIf && globalStatToken !== null) {
+    const hasUnresolvedIncludePath = parsed.includePaths.some(
+      (includePath) => !path.isAbsolute(includePath) || includePath.startsWith("~"),
+    );
+    if (!parsed.hasIncludeIf && !hasUnresolvedIncludePath && globalStatToken !== null) {
       const candidatePaths = new Set<string>([path.join(repoPaths.gitCommonDir, "config")]);
       if (repoPaths.indexPath !== undefined) {
         const worktreeGitDir = path.dirname(repoPaths.indexPath);
@@ -3278,10 +3297,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       }
       for (const includePath of parsed.includePaths) {
-        const resolved = path.isAbsolute(includePath)
-          ? includePath
-          : path.resolve(repoPaths.gitCommonDir, includePath);
-        candidatePaths.add(resolved);
+        candidatePaths.add(includePath);
       }
       const watchedFiles: Array<{ readonly filePath: string; readonly content: string | null }> =
         [];

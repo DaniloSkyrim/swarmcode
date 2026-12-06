@@ -3316,17 +3316,99 @@ it.effect("skips setup scripts when skipSetup is true on existing_worktree launc
   });
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
-    yield* launches.launch({
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch({
       ...launchInput({
         command: "command:skip-setup",
         thread: "thread:skip-setup",
+        message: "Start immediately",
         workspace: { type: "existing_worktree", worktreePath: "/tmp/repo-wt" },
       }),
       skipSetup: true,
     });
     assert.equal(setupCalls, 0);
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    assert.equal(projection.runs[0]?.status, "starting");
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "stopping an already-released run preserves running async setup terminal and skips prepared-run.fail",
+  () =>
+    Effect.gen(function* () {
+      const completion = yield* Deferred.make<{ exitCode: number | null; durationMs: number }>();
+      let terminalClosed = false;
+      let failDispatched = false;
+      const harness = makeHarness({
+        closeTerminal: () =>
+          Effect.sync(() => {
+            terminalClosed = true;
+          }),
+        dispatch: (command, next) => {
+          if (command.type === "prepared-run.fail") failDispatched = true;
+          return next(command);
+        },
+        runSetup: () =>
+          Effect.succeed({
+            status: "started" as const,
+            async: true,
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "vp install",
+            terminalId: "setup-async-stop",
+            cwd: "/repo-worktrees/feature",
+            completion: Deferred.await(completion),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:async-stop",
+            thread: "thread:launch:async-stop",
+            message: "Start during async setup",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* tracker.stream(launched.threadId).pipe(
+          Stream.filter(
+            (snapshot) =>
+              snapshot?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
+              true,
+          ),
+          Stream.runHead,
+        );
+        const beforeStop = yield* threads.getThreadProjection(launched.threadId);
+        const runId = beforeStop.runs[0]!.id;
+        assert.equal(beforeStop.runs[0]?.status, "starting");
+
+        // User stops the agent turn while async setup is still running.
+        yield* threads.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("command:launch:async-stop:interrupt"),
+          threadId: launched.threadId,
+          runId,
+        });
+        yield* Effect.yieldNow;
+        assert.isFalse(terminalClosed);
+        assert.isFalse(failDispatched);
+        assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
+
+        // Async setup still finishes cleanly.
+        yield* Deferred.succeed(completion, { exitCode: 0, durationMs: 5 });
+        yield* tracker.stream(launched.threadId).pipe(
+          Stream.filter((snapshot) => snapshot?.phase === "done"),
+          Stream.runHead,
+        );
+        assert.isFalse(terminalClosed);
+        assert.isFalse(failDispatched);
+        const settled = yield* tracker.get(launched.threadId);
+        assert.equal(settled?.stages.find((stage) => stage.id === "setup-script")?.status, "done");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
 
 it.effect("cancelPreparation interrupts an in-flight worktree preparation", () =>
   Effect.gen(function* () {

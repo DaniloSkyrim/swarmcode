@@ -4941,5 +4941,6 @@ it.effect(
       yield* Deferred.await(interruptSubClosed);
       const interruptedReq = yield* Deferred.await(interruptCalled);
       assert.equal(interruptedReq.providerThread.id, providerThreadId);
+      assert.strictEqual(interruptedReq.requestRuntimeRestart, true);
     }),
 );
