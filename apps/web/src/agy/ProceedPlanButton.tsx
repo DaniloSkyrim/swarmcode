@@ -12,15 +12,18 @@ export function ProceedPlanButton({ onProceed }: { onProceed: () => Promise<void
   const gt = useGT();
   const [sent, setSent] = useState(false);
   const proceed = () => {
+    if (sent) return;
     setSent(true);
-    onProceed().catch((error: unknown) => {
-      setSent(false);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not send the follow-up`,
-        description: error instanceof Error ? error.message : gt`An error occurred.`,
+    void Promise.resolve()
+      .then(() => onProceed())
+      .catch((error: unknown) => {
+        setSent(false);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not send the follow-up`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
+        });
       });
-    });
   };
   return (
     <div className="mt-4 flex justify-end">

@@ -153,6 +153,25 @@ export function clearComposerDraft(key: string): void {
   update(key, () => EMPTY_DRAFT);
 }
 
+/** Drops every saved composer draft belonging to `environmentId`. */
+export async function clearComposerDraftsEnvironment(environmentId: string): Promise<void> {
+  await load();
+  const prefix = `${environmentId}:`;
+  const current = appAtomRegistry.get(state);
+  let changed = false;
+  const remaining: Record<string, ComposerDraft> = {};
+  for (const [key, draft] of Object.entries(current.drafts)) {
+    if (key.startsWith(prefix)) {
+      changed = true;
+      continue;
+    }
+    remaining[key] = draft;
+  }
+  if (!changed) return;
+  appAtomRegistry.set(state, { ...current, drafts: remaining });
+  scheduleSave();
+}
+
 /** Puts a failed send's text and records back, keeping records added since. */
 export function restoreComposerDraft(
   key: string,

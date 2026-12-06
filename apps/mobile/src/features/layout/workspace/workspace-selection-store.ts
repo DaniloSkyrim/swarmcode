@@ -38,6 +38,15 @@ const REMEMBERS = Platform.OS === "ios";
 let selections: WorkspaceSelections = {};
 let saved = selections;
 let hydration: Promise<void> | null = null;
+let appStateSubscribed = false;
+
+function ensureAppStateListener() {
+  if (appStateSubscribed) return;
+  appStateSubscribed = true;
+  AppState.addEventListener("change", (status) => {
+    if (status !== "active") save();
+  });
+}
 
 function save() {
   const writing = selections;
@@ -74,15 +83,17 @@ function withoutRouteKeys(saved: WorkspaceSelections | undefined): WorkspaceSele
 /** Loads the saved selections once; pages visited before it resolves win over saved ones. */
 export function hydrateWorkspaceSelections() {
   if (!REMEMBERS) return Promise.resolve();
+  ensureAppStateListener();
   hydration ??= loadPreferences()
     .then((preferences) => {
-      selections = { ...withoutRouteKeys(preferences.workspaceSelections), ...selections };
-      saved = selections;
-      AppState.addEventListener("change", (status) => {
-        if (status !== "active") save();
-      });
+      const loaded = withoutRouteKeys(preferences.workspaceSelections);
+      const hasEarlySelections = Object.keys(selections).length > 0;
+      saved = loaded;
+      selections = hasEarlySelections ? { ...loaded, ...selections } : loaded;
     })
-    .catch(() => undefined);
+    .catch(() => {
+      hydration = null;
+    });
   return hydration;
 }
 

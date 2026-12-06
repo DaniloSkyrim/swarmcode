@@ -140,7 +140,7 @@ export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string
 }
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
+  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const project = useAtomValue(
     projectAtomOrNone(threadRef.environmentId, thread?.projection.thread.projectId),

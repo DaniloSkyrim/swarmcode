@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import Constants from "expo-constants";
+import { requireOptionalNativeModule } from "expo";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
@@ -112,6 +113,10 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   ).pipe(Effect.asVoid),
 );
 
+const NativeBackgroundDuration = requireOptionalNativeModule<{
+  takeLastBackgroundDurationMs?: () => number | null;
+}>("T3NativeControls");
+
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
     [
@@ -126,7 +131,15 @@ const layerWakeups = Wakeups.layer({
                 return;
               }
               if (state === "active") {
-                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                let nativeDurationMs: number | null | undefined;
+                try {
+                  nativeDurationMs = NativeBackgroundDuration?.takeLastBackgroundDurationMs?.();
+                } catch {}
+                const wakeup = mobileApplicationActiveWakeup(
+                  backgroundedAtMs,
+                  Date.now(),
+                  nativeDurationMs,
+                );
                 if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
                 backgroundedAtMs = null;
               }

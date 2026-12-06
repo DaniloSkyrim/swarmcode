@@ -96,6 +96,8 @@ export class DesktopShellEnvironment extends Context.Service<
     readonly awaitUserShellDiscovery: Effect.Effect<boolean>;
     /** Whether discovery has settled (the user's shell answered or retries ran out), without waiting. */
     readonly discoveryFinished: Effect.Effect<boolean>;
+    /** Resolves once discovery has settled (the user's shell answered or retries ran out). */
+    readonly awaitSettled?: Effect.Effect<void>;
     readonly updates: Stream.Stream<DesktopShellEnvironmentSnapshot>;
   }
 >()("@t3tools/desktop/shell/DesktopShellEnvironment") {}
@@ -479,18 +481,17 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
   function* (
     config: ShellEnvironmentConfig,
   ): Effect.fn.Return<ShellDiscovery, never, ChildProcessSpawner.ChildProcessSpawner> {
-    const [{ environment: noProfile }, { environment: profile, fromFallback }] = yield* Effect.all(
-      [
-        readWindowsEnvironment(["PATH"], { loadProfile: false }, config.env, config.budget),
-        readWindowsEnvironment(
-          WINDOWS_PROFILE_ENV_NAMES,
-          { loadProfile: true },
-          config.env,
-          config.budget,
-        ),
-      ],
-      { concurrency: 2 },
+    const { environment: profile, fromFallback } = yield* readWindowsEnvironment(
+      WINDOWS_PROFILE_ENV_NAMES,
+      { loadProfile: true },
+      config.env,
+      config.budget,
     );
+    const hasProfilePath = Option.isSome(trimNonEmpty(profile.PATH));
+    const noProfile: EnvironmentPatch = hasProfilePath
+      ? {}
+      : (yield* readWindowsEnvironment(["PATH"], { loadProfile: false }, config.env, config.budget))
+          .environment;
     const mergedPath = mergePaths("win32", [
       trimNonEmpty(profile.PATH),
       trimNonEmpty(knownWindowsCliDirs(config.env).join(";")),
@@ -512,8 +513,8 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
         config.env[name] = profile[name];
       }
     }
-    const prepared = Boolean(noProfile.PATH && profile.PATH);
-    return { prepared, fromUserShell: prepared && !fromFallback };
+    const prepared = hasProfilePath;
+    return { prepared, fromUserShell: hasProfilePath && !fromFallback };
   },
 );
 
@@ -948,6 +949,7 @@ export const make = Effect.gen(function* () {
       Effect.map(({ fromUserShell }) => fromUserShell),
     ),
     discoveryFinished: Deferred.isDone(settledDiscovery),
+    awaitSettled: Deferred.await(settledDiscovery),
     updates,
   });
 });

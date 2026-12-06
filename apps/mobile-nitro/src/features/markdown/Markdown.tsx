@@ -54,6 +54,23 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 });
 
 let prewarmHost: T3MarkdownView | null = null;
+const MAX_PREWARMED_MARKDOWN_KEYS = 200;
+let prewarmCacheContextKey = "";
+const prewarmedMarkdownTexts = new Set<string>();
+
+function markPrewarmed(contextKey: string, text: string): boolean {
+  if (contextKey !== prewarmCacheContextKey) {
+    prewarmCacheContextKey = contextKey;
+    prewarmedMarkdownTexts.clear();
+  }
+  if (prewarmedMarkdownTexts.has(text)) return false;
+  prewarmedMarkdownTexts.add(text);
+  if (prewarmedMarkdownTexts.size > MAX_PREWARMED_MARKDOWN_KEYS) {
+    const oldest = prewarmedMarkdownTexts.values().next().value;
+    if (oldest !== undefined) prewarmedMarkdownTexts.delete(oldest);
+  }
+  return true;
+}
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
 export function prewarmMarkdown(
@@ -63,11 +80,13 @@ export function prewarmMarkdown(
   options?: { readonly splitImages?: boolean; readonly width?: number },
 ): void {
   if (text.trim().length === 0) return;
-  prewarmHost ??= new T3MarkdownView();
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const styleJson = markdownStyleJson(theme, m, typography);
-  const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
+  const contextKey = `${width}\0${styleJson}`;
+  if (!markPrewarmed(contextKey, text)) return;
+  prewarmHost ??= new T3MarkdownView();
+  const fileColor = fileLinkColor(theme);
   if (options?.splitImages) {
     const parts = markdownParts(text);
     for (const part of parts) {
@@ -79,6 +98,12 @@ export function prewarmMarkdown(
   }
   const prepared = markdownWithMultilineFileLinks(text);
   prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+}
+
+/** Clears JS-side prewarm deduplication cache (for tests). */
+export function resetPrewarmMarkdownCacheForTesting(): void {
+  prewarmCacheContextKey = "";
+  prewarmedMarkdownTexts.clear();
 }
 
 export type { MarkdownImage };

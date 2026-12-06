@@ -43,7 +43,7 @@ import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat } from "./state/newChat.ts";
-import { loadPreferences, preferencesAtom } from "./state/preferences.ts";
+import { loadPreferences, preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
@@ -217,11 +217,19 @@ function NativeChromeSync(props: { readonly visibleTabs: ReadonlyArray<Navigatio
 function TabsScreen() {
   const m = useMessages();
   const visibleTabsKey = useAtomValue(visibleTabsKeyAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const visibleTabs = (
     visibleTabsKey ? visibleTabsKey.split(",") : []
   ) as ReadonlyArray<NavigationTab>;
-  const [initialTabsKey] = useState(visibleTabsKey);
-  const tabsReordered = visibleTabsKey !== initialTabsKey;
+  // Wait for persisted preferences before locking the baseline tab key so custom tab order on cold
+  // start does not masquerade as an in-session reorder and hijack cold launch onto Settings.
+  const [baselineTabsKey, setBaselineTabsKey] = useState<string | null>(() =>
+    preferencesLoaded ? visibleTabsKey : null,
+  );
+  if (preferencesLoaded && baselineTabsKey === null) {
+    setBaselineTabsKey(visibleTabsKey);
+  }
+  const tabsReordered = baselineTabsKey !== null && visibleTabsKey !== baselineTabsKey;
   const firstTabRoute: keyof TabRoutes = visibleTabs[0]
     ? ROUTE_FOR_TAB[visibleTabs[0]]
     : "SettingsTab";

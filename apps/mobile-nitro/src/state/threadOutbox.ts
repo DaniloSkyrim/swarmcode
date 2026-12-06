@@ -336,6 +336,13 @@ async function deliver(chat: QueuedNewChat) {
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
+  } catch (error) {
+    await fail(
+      chat,
+      error instanceof Error
+        ? (errorDisplayMessage(error, mNow) ?? error.message)
+        : mNow(msg("The thread could not be started.")),
+    ).catch(() => undefined);
   } finally {
     inFlight.delete(chat.messageId);
   }
@@ -464,4 +471,23 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   await replaceChat(messageId, () => null);
   discardAttachmentFiles(chat.attachments);
   return true;
+}
+
+/** Drops every queued chat belonging to `environmentId`, clearing waiters and cached files. */
+export async function clearThreadOutboxEnvironment(environmentId: EnvironmentId): Promise<void> {
+  await startThreadOutbox();
+  const current = readOutbox();
+  const removed = current.filter((chat) => chat.environmentId === environmentId);
+  if (removed.length === 0) return;
+  const remaining = current.filter((chat) => chat.environmentId !== environmentId);
+  await setOutbox(remaining);
+  for (const chat of removed) {
+    attempts.delete(chat.messageId);
+    const waiter = waiters.get(chat.messageId);
+    if (waiter !== undefined) {
+      waiters.delete(chat.messageId);
+      waiter({ _tag: "Failed", message: mNow(msg("Environment removed.")) });
+    }
+    discardAttachmentFiles(chat.attachments);
+  }
 }

@@ -2431,4 +2431,21 @@ describe("PreviewManager", () => {
       }),
     ),
   );
+
+  effectIt.effect("rejects navigate on a closed tab instead of resurrecting it", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        yield* manager.createTab("tab-closed");
+        yield* manager.closeTab("tab-closed");
+        const exit = yield* Effect.exit(manager.navigate("tab-closed", "https://example.com"));
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isSuccess(exit)) return;
+        const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+        expect(error).toMatchObject({
+          _tag: "PreviewTabNotFoundError",
+          tabId: "tab-closed",
+        });
+      }),
+    ),
+  );
 });

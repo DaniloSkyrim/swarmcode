@@ -14,9 +14,51 @@ public final class T3NativeControlsModule: Module {
   /// The last file preview that closed. Written on main, read synchronously from JS.
   private let filePreviewActivity = NSLock()
   private var finishedFilePreview: String?
+  /// Native timestamps for background/active transitions so iOS suspension duration is exact even when JS callbacks are delayed until resume.
+  private let backgroundLock = NSLock()
+  private var backgroundedAtMs: Double?
+  private var lastBackgroundDurationMs: Double?
+  private var backgroundObserver: NSObjectProtocol?
+  private var activeObserver: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
+    OnCreate {
+      self.backgroundObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        guard let self else { return }
+        self.backgroundLock.lock()
+        self.backgroundedAtMs = Date().timeIntervalSince1970 * 1000.0
+        self.backgroundLock.unlock()
+      }
+      self.activeObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        guard let self else { return }
+        let nowMs = Date().timeIntervalSince1970 * 1000.0
+        self.backgroundLock.lock()
+        if let enteredMs = self.backgroundedAtMs {
+          self.lastBackgroundDurationMs = max(0, nowMs - enteredMs)
+          self.backgroundedAtMs = nil
+        }
+        self.backgroundLock.unlock()
+      }
+    }
+    OnDestroy {
+      if let observer = self.backgroundObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.backgroundObserver = nil
+      }
+      if let observer = self.activeObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.activeObserver = nil
+      }
+    }
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -224,6 +266,15 @@ public final class T3NativeControlsModule: Module {
   @MainActor
   func isProtectedDataAvailable() async -> Bool {
     UIApplication.shared.isProtectedDataAvailable
+  }
+
+  @JS
+  func takeLastBackgroundDurationMs() -> Double? {
+    backgroundLock.lock()
+    let duration = lastBackgroundDurationMs
+    lastBackgroundDurationMs = nil
+    backgroundLock.unlock()
+    return duration
   }
 
   private func launchArgument(_ flag: String) -> String? {

@@ -118,7 +118,7 @@ type ThreadProjection = EnvironmentThread["projection"];
 type ThreadStructureRow = ThreadStructure["visibleTurnItems"][number];
 
 export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "t3code:last-invoked-script-by-project";
-export const MAX_HIDDEN_MOUNTED_TERMINAL_THREADS = 10;
+export const MAX_HIDDEN_MOUNTED_TERMINAL_THREADS = 3;
 
 export const ENVIRONMENT_RECONNECT_WARNING_GRACE_MS = 2_000;
 
@@ -1129,7 +1129,12 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   if (!input.localDispatch) {
     return false;
   }
-  if (input.hasPendingApproval || input.hasPendingUserInput || Boolean(input.threadError)) {
+  if (
+    input.hasPendingApproval ||
+    input.hasPendingUserInput ||
+    Boolean(input.threadError) ||
+    (input.localDispatch.runtimeStatus !== null && input.phase === "disconnected")
+  ) {
     return true;
   }
   const latestUserMessageChanged =
@@ -1153,6 +1158,9 @@ export function hasServerAcknowledgedLocalDispatch(input: {
     }
     if (!latestRunChanged) {
       return false;
+    }
+    if (latestRun !== null && latestRun.completedAt !== null) {
+      return true;
     }
     if (latestRun?.startedAt === null || latestRun === null) {
       return false;

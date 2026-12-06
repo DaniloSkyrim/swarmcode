@@ -22322,5 +22322,7 @@
   "250f7265b60987ad": "Recolors buttons, links and focus in the default theme. Named themes keep their own accent.",
   "9b183f440b59e4ff": "Reset accent to default",
   "bf31e122397e33ef": "Low contrast",
-  "67ea0ba58fff6274": "コンパクト"
+  "67ea0ba58fff6274": "コンパクト",
+  "284278382bd0a858": "Could not stop all active turns",
+  "ab13f51c57437a7e": [["failedCount"], " of ", ["totalCount"], " interrupt requests failed."]
 }

@@ -74,6 +74,17 @@ import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPicke
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 
+function startDocumentAnimationVisibility(): void {
+  const sync = () => {
+    document.documentElement.style.setProperty(
+      "--document-animation-state",
+      document.visibilityState === "hidden" ? "paused" : "running",
+    );
+  };
+  sync();
+  document.addEventListener("visibilitychange", sync);
+}
+
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
   const root = document.documentElement;
@@ -293,6 +304,7 @@ export function startAppServices(): AppRouter {
   guardDomAgainstPageTranslation();
 
   startClientAppearance();
+  startDocumentAnimationVisibility();
   startI18n();
   startSafeThemeToast();
   startDocumentTitle(router);

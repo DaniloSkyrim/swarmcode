@@ -844,20 +844,47 @@ export default function ChatView(props: ChatViewProps) {
     );
   // Draft ids survive promotion and expire on navigation, keeping the pending resend scoped correctly.
   const [workLocallyResendDraftId, setWorkLocallyResendDraftId] = useState<DraftId | null>(null);
-  const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
+  const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKeyRaw] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
+  const setFeedbackSubmissionsByThreadKey: typeof setFeedbackSubmissionsByThreadKeyRaw = (action) =>
+    setFeedbackSubmissionsByThreadKeyRaw((current) => {
+      const next = typeof action === "function" ? action(current) : action;
+      const keys = Object.keys(next);
+      if (keys.length <= 20) return next;
+      const pruned: Record<string, ReadonlyArray<CodexFeedbackSubmission>> = {};
+      for (const key of keys.slice(-20)) pruned[key] = next[key]!;
+      return pruned;
+    });
   const feedbackSubmissions =
     feedbackSubmissionsByThreadKey[routeThreadKey] ?? EMPTY_FEEDBACK_SUBMISSIONS;
   const feedbackUploading = feedbackSubmissions.some(
     (submission) => submission.status === "uploading",
   );
-  const [localDraftErrorsByDraftId, setLocalDraftErrorsByDraftId] = useState<
+  const [localDraftErrorsByDraftId, setLocalDraftErrorsByDraftIdRaw] = useState<
     Record<string, LocalThreadErrorEntry>
   >({});
-  const [localServerErrorsByThreadKey, setLocalServerErrorsByThreadKey] = useState<
+  const setLocalDraftErrorsByDraftId: typeof setLocalDraftErrorsByDraftIdRaw = (action) =>
+    setLocalDraftErrorsByDraftIdRaw((current) => {
+      const next = typeof action === "function" ? action(current) : action;
+      const keys = Object.keys(next);
+      if (keys.length <= 20) return next;
+      const pruned: Record<string, LocalThreadErrorEntry> = {};
+      for (const key of keys.slice(-20)) pruned[key] = next[key]!;
+      return pruned;
+    });
+  const [localServerErrorsByThreadKey, setLocalServerErrorsByThreadKeyRaw] = useState<
     Record<string, LocalThreadErrorEntry>
   >({});
+  const setLocalServerErrorsByThreadKey: typeof setLocalServerErrorsByThreadKeyRaw = (action) =>
+    setLocalServerErrorsByThreadKeyRaw((current) => {
+      const next = typeof action === "function" ? action(current) : action;
+      const keys = Object.keys(next);
+      if (keys.length <= 20) return next;
+      const pruned: Record<string, LocalThreadErrorEntry> = {};
+      for (const key of keys.slice(-20)) pruned[key] = next[key]!;
+      return pruned;
+    });
   const isRevertingCheckpoint = useComposerDraftStore((store) =>
     store.rewindingThreadKeys.has(routeThreadKey),
   );

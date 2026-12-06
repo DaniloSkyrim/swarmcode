@@ -328,4 +328,50 @@ describe("DesktopLifecycle", () => {
       ).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("ignores concurrent relaunch requests once quitting has started", () =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      let relaunchCalls = 0;
+      const relaunched = yield* Deferred.make<void>();
+      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "linux",
+        isDevelopment: false,
+        appProtocol: "t3code",
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            appListeners,
+            Effect.void,
+            () => Effect.void,
+            () =>
+              Effect.sync(() => {
+                relaunchCalls += 1;
+              }).pipe(Effect.andThen(Deferred.succeed(relaunched, undefined)), Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+        yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
+        yield* Effect.all([lifecycle.relaunch("first"), lifecycle.relaunch("second")]);
+        yield* Deferred.await(relaunched);
+        yield* Effect.yieldNow;
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3code"),
+        Effect.provideService(HostProcess.Arguments, ["/opt/T3 Code/t3code"]),
+      );
+
+      assert.strictEqual(relaunchCalls, 1);
+    }),
+  );
 });

@@ -210,16 +210,34 @@ function quitFromSignal(
   void runEffect(
     Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ signal });
-      const electronApp = yield* ElectronApp.ElectronApp;
       const state = yield* DesktopState.DesktopState;
+      const electronWindow = yield* ElectronWindow.ElectronWindow;
       const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
       if (wasQuitting) return;
       yield* startWaitingForShutdown(quit);
       yield* logLifecycleInfo("process signal received", { signal });
-      yield* requestDesktopShutdownAndWait();
-      quit.phase = "allowed";
-      yield* electronApp.quit;
-    }).pipe(Effect.withSpan("desktop.lifecycle.processSignal")),
+      yield* requestDesktopShutdownAndWait(
+        electronWindow.destroyAll.pipe(
+          Effect.catchCause((cause) =>
+            logLifecycleError("failed to destroy windows before shutdown", { cause }),
+          ),
+        ),
+      );
+    }).pipe(
+      Effect.withSpan("desktop.lifecycle.processSignal"),
+      Effect.ensuring(
+        Effect.gen(function* () {
+          quit.phase = "allowed";
+          const electronApp = yield* ElectronApp.ElectronApp;
+          yield* electronApp.quit;
+        }).pipe(
+          Effect.withSpan("desktop.lifecycle.quitAfterShutdown"),
+          Effect.catchCause((cause) =>
+            logLifecycleError("failed to quit after desktop shutdown", { cause }),
+          ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -229,10 +247,10 @@ export const make = DesktopLifecycle.of({
     const electronApp = yield* ElectronApp.ElectronApp;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const state = yield* DesktopState.DesktopState;
+    if (yield* Ref.getAndSet(state.quitting, true)) return;
     yield* logLifecycleInfo("desktop relaunch requested", { reason });
     yield* Effect.gen(function* () {
       yield* Effect.yieldNow;
-      yield* Ref.set(state.quitting, true);
       yield* requestDesktopShutdownAndWait();
       if (environment.isDevelopment) {
         yield* electronApp.exit(75);

@@ -80,7 +80,11 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     child.once("close", (status) => {
       if (status === 0) return resolve();
       updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      const error = new Error(`Command ${cmd} exited with code ${status}`) as Error & {
+        exitCode?: number | null;
+      };
+      error.exitCode = status;
+      reject(error);
     });
   });
 };
@@ -110,8 +114,12 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
+    await runWithSudoInBackground(updater, install!).catch((error: unknown) => {
+      const exitCode =
+        error instanceof Error && "exitCode" in error
+          ? (error as { exitCode?: number | null }).exitCode
+          : undefined;
+      if (install![0] !== "dpkg" || exitCode === 126 || exitCode === 127) throw error;
       updater._logger.warn(String(error instanceof Error ? error.message : error));
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",

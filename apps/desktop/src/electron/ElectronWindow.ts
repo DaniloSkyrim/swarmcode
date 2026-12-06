@@ -210,7 +210,11 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     }).pipe(Effect.orDie);
-    if (Option.isSome(focused) && !(yield* isWindowDestroyed(focused.value))) {
+    if (
+      Option.isSome(focused) &&
+      !auxiliaryWindows.has(focused.value) &&
+      !(yield* isWindowDestroyed(focused.value))
+    ) {
       return focused;
     }
     return yield* currentMainOrFirst;
@@ -330,7 +334,9 @@ export const make = Effect.gen(function* () {
                   .catch(() => false);
               }
               if (!window.isDestroyed()) {
-                await activateWindowsForeground(window.getNativeWindowHandle());
+                try {
+                  await activateWindowsForeground(window.getNativeWindowHandle());
+                } catch {}
               }
             }
           }

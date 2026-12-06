@@ -166,4 +166,21 @@ describe("createRunningThreadKeepAliveAtom", () => {
     h.registry.set(h.environmentIds, [LOCAL]);
     expect(h.openStreams()).toEqual([]);
   });
+
+  it("caps retained running threads to maxKeptThreads", () => {
+    const h = makeHarness();
+    const capped = createRunningThreadKeepAliveAtom({
+      environmentIdsAtom: h.environmentIds,
+      threadsAtom: h.threads,
+      stateAtom: h.stateAtom,
+      maxKeptThreads: 2,
+    });
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "running"),
+      shell("c", "running"),
+    ]);
+    const kept = h.registry.get(capped);
+    expect([...(kept.get(LOCAL) ?? [])]).toEqual(["a", "b"]);
+  });
 });

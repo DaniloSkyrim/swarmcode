@@ -56,7 +56,7 @@ function getSlowRpcAckRequestsValue(): ReadonlyArray<SlowRpcAckRequest> {
 
 function shouldTrackRpcAck(method: string): boolean {
   return (
-    !method.includes("subscribe") &&
+    !method.toLowerCase().includes("subscribe") &&
     !method.startsWith("pullRequests.") &&
     !untrackedRpcAckMethods.has(method)
   );

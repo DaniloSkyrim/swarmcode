@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
@@ -136,7 +137,11 @@ export function ThreadAttachmentScreen() {
               url={url}
               icon="doc"
               title={m(msg("Preview not available here"))}
-              detail={m(msg("Open it in Safari or share it to another app."))}
+              detail={
+                Platform.OS === "android"
+                  ? m(msg("Open it in your browser or share it to another app."))
+                  : m(msg("Open it in Safari or share it to another app."))
+              }
             />
           )}
         </>

@@ -291,6 +291,32 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
+/** Moves an existing draft attachment bucket onto `environmentId` (for example on New Chat switch). */
+export function rebindDraftAttachmentsEnvironment(key: string, environmentId: EnvironmentId): void {
+  const current = appAtomRegistry.get(draftsAtom)[key];
+  if (current === undefined || current.environmentId === environmentId) return;
+  setDraft(key, environmentId, current.attachments);
+}
+
+/** Drops every draft attachment bucket belonging to `environmentId` and removes its cached files. */
+export function clearDraftAttachmentsEnvironment(environmentId: EnvironmentId): void {
+  const drafts = appAtomRegistry.get(draftsAtom);
+  let changed = false;
+  const remaining: Record<string, Draft> = {};
+  const removed: DraftAttachment[] = [];
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (draft.environmentId === environmentId) {
+      changed = true;
+      removed.push(...draft.attachments);
+      continue;
+    }
+    remaining[key] = draft;
+  }
+  if (!changed) return;
+  appAtomRegistry.set(draftsAtom, remaining);
+  discardAttachmentFiles(removed);
+}
+
 /** Deletes the attachments' cached copies. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<DraftAttachment>): void {
   for (const attachment of attachments) {

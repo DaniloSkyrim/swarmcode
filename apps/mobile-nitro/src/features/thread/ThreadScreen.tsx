@@ -1187,10 +1187,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               text: shell?.title ?? params.title,
               // A running git action shows here, like apps/mobile's progress toast.
               subtitle:
-                gitMenu.busy ??
-                (environmentLabel !== undefined
-                  ? `${params.subtitle} · ${environmentLabel}`
-                  : params.subtitle),
+                gitMenu.busy ?? [params.subtitle, environmentLabel].filter(Boolean).join(" · "),
             }}
             {...(inspectorPreview !== undefined
               ? {}

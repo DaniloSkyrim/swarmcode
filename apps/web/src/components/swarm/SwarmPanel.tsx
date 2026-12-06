@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   type AgySwarmKind,
   type AgySwarmMember,
@@ -228,9 +229,17 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
   const [viewState, setViewState] = useState<{ key: string; view: SwarmView } | null>(null);
   const selectedView =
     viewState?.key === viewKey ? viewState.view : (lastViewByThread.get(viewKey) ?? "overview");
-  // Kept here so a search or filter survives a visit to another tab.
-  const [filter, setFilter] = useState<PostFilter>(NO_POST_FILTER);
-  const [follow, setFollow] = useState(true);
+  // Keyed by viewKey so a search, filter, or follow toggle survives tab switches within one swarm without leaking across swarms.
+  const [filterState, setFilterState] = useState<{ key: string; filter: PostFilter } | null>(null);
+  const filter = filterState?.key === viewKey ? filterState.filter : NO_POST_FILTER;
+  const setFilter = useStableCallback((next: PostFilter) => {
+    setFilterState({ key: viewKey, filter: next });
+  });
+  const [followState, setFollowState] = useState<{ key: string; follow: boolean } | null>(null);
+  const follow = followState?.key === viewKey ? followState.follow : true;
+  const setFollow = useStableCallback((next: boolean) => {
+    setFollowState({ key: viewKey, follow: next });
+  });
   const [addWorkerOpen, setAddWorkerOpen] = useState(false);
   const [boardSeenState, setBoardSeenState] = useState<{ key: string; head: number } | null>(null);
   const [focusState, setFocusState] = useState<PanelFocusState | null>(null);
@@ -392,7 +401,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
   const handleStopAll = async () => {
     if (!canOperate || stoppingAll || workingMembers.length === 0) return;
     setStoppingAll(true);
-    await Promise.all(
+    const results = await Promise.allSettled(
       workingMembers.map((member) =>
         interruptTurn({
           environmentId: props.environmentId,
@@ -401,6 +410,19 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
       ),
     );
     setStoppingAll(false);
+    const failedCount = results.filter(
+      (entry) =>
+        entry.status === "rejected" ||
+        (entry.value._tag === "Failure" && !isAtomCommandInterrupted(entry.value)),
+    ).length;
+    if (failedCount > 0) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not stop all active turns`,
+        description: gt`${{ failedCount }} of ${{ totalCount: workingMembers.length }} interrupt requests failed.`,
+      });
+      return;
+    }
     toastManager.add({
       type: "info",
       title: gt`Stopped active turns`,

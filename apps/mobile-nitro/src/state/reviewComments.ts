@@ -31,9 +31,27 @@ const pendingFamily = Atom.family((key: string) =>
   ),
 );
 
+const activeKeysByEnvironment = new Map<string, Set<string>>();
+
 /** The review comments the thread's next message carries, as apps/mobile adds them to its draft. */
 export function pendingReviewCommentsAtom(ref: ScopedThreadRef) {
-  return pendingFamily(JSON.stringify([ref.environmentId, ref.threadId]));
+  const key = JSON.stringify([ref.environmentId, ref.threadId]);
+  let keys = activeKeysByEnvironment.get(ref.environmentId);
+  if (keys === undefined) {
+    keys = new Set();
+    activeKeysByEnvironment.set(ref.environmentId, keys);
+  }
+  keys.add(key);
+  return pendingFamily(key);
+}
+
+export function clearReviewCommentsEnvironment(environmentId: string): void {
+  const keys = activeKeysByEnvironment.get(environmentId);
+  if (keys === undefined) return;
+  for (const key of keys) {
+    appAtomRegistry.set(pendingFamily(key), []);
+  }
+  activeKeysByEnvironment.delete(environmentId);
 }
 
 /** Adds a comment on `target`; false when the draft already holds as many records as a message can. */

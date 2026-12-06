@@ -284,8 +284,13 @@ class GlobalVoiceSession {
   }
 
   private startRecordingActivity(): void {
+    if (this.meteringTimer !== null) {
+      clearInterval(this.meteringTimer);
+      this.meteringTimer = null;
+    }
     getNativeVoice().setKeepAwake(true);
     this.sampleRecording();
+    if (this.controller?.currentState.phase !== "recording") return;
     this.meteringTimer = setInterval(() => this.sampleRecording(), METERING_INTERVAL_MS);
   }
 

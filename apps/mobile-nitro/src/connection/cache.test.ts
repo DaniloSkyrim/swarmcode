@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
 import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
@@ -68,5 +69,39 @@ describe("createEnvironmentQueryStore", () => {
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
     }),
+  );
+
+  it.effect(
+    "does not overwrite newer in-memory saves or resurrect cleared environments during in-flight disk loads",
+    () =>
+      Effect.gen(function* () {
+        let releaseRead: ((value: string | undefined) => void) | undefined;
+        const files = new Map<string, string>();
+        const queryStore = createEnvironmentQueryStore({
+          readFile: () =>
+            new Promise<string | undefined>((resolve) => {
+              releaseRead = resolve;
+            }),
+          writeFile: async (path, contents) => {
+            files.set(path, contents);
+          },
+        });
+
+        const loadFiber = yield* Effect.forkChild(queryStore.store.load(envA, "k1"));
+        yield* Effect.yieldNow;
+        yield* queryStore.store.save(envA, "k1", "fresh-payload");
+        releaseRead?.(JSON.stringify({ key: "k1", payload: "stale-disk-payload" }));
+        const loaded = yield* Fiber.join(loadFiber);
+        expect(loaded).toEqual(Option.some("fresh-payload"));
+        expect(yield* queryStore.store.load(envA, "k1")).toEqual(Option.some("fresh-payload"));
+
+        // Clear while readFile is in flight must return Option.none().
+        const loadAfterClear = yield* Effect.forkChild(queryStore.store.load(envA, "k2"));
+        yield* Effect.yieldNow;
+        queryStore.clearEnvironment(envA);
+        releaseRead?.(JSON.stringify({ key: "k2", payload: "deleted-env-payload" }));
+        const clearedResult = yield* Fiber.join(loadAfterClear);
+        expect(clearedResult).toEqual(Option.none());
+      }),
   );
 });

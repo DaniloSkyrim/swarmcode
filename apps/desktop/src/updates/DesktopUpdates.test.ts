@@ -891,4 +891,25 @@ describe("DesktopUpdates under a managed policy", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect("ignores late download-progress events after update-downloaded", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "2.0.0" });
+        yield* Effect.yieldNow;
+        harness.emit("update-downloaded", { version: "2.0.0" });
+        yield* Effect.yieldNow;
+        assert.equal((yield* updates.getState).status, "downloaded");
+
+        harness.emit("download-progress", { percent: 95 });
+        yield* Effect.yieldNow;
+        assert.equal((yield* updates.getState).status, "downloaded");
+        assert.equal((yield* updates.getState).downloadedVersion, "2.0.0");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 });

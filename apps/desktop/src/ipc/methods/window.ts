@@ -113,19 +113,34 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
       Effect.orElseSucceed(() => false),
     );
     const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+    const readRelayTelemetryEnabled = shellEnvironment.discoveryFinished.pipe(
+      Effect.map((known) =>
+        !policyAllows || !isRelayTracingEnabled(env) ? false : known ? true : null,
+      ),
+    );
     yield* ipc.handleSync(
       DesktopIpc.makeSyncIpcMethod({
         channel: IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL,
         result: Schema.NullOr(Schema.Boolean),
         untraced: true,
-        handler: () =>
-          shellEnvironment.discoveryFinished.pipe(
-            Effect.map((known) =>
-              !policyAllows || !isRelayTracingEnabled(env) ? false : known ? true : null,
-            ),
-          ),
+        handler: () => readRelayTelemetryEnabled,
       }),
     );
+    const maybeWindow = yield* Effect.serviceOption(ElectronWindow.ElectronWindow);
+    if (Option.isSome(maybeWindow) && shellEnvironment.awaitSettled !== undefined) {
+      const electronWindow = maybeWindow.value;
+      yield* shellEnvironment.awaitSettled.pipe(
+        Effect.andThen(readRelayTelemetryEnabled),
+        Effect.flatMap((enabled) =>
+          enabled === null
+            ? Effect.void
+            : electronWindow.sendAll(IpcChannels.RELAY_TELEMETRY_ENABLED_CHANGED_CHANNEL, enabled),
+        ),
+        Effect.ignore,
+        Effect.forkScoped,
+      );
+    }
+    return { readRelayTelemetryEnabled };
   },
 );
 
@@ -236,32 +251,39 @@ const PreloadBootstrapSnapshotSchema = Schema.Struct({
   windowFullscreen: Schema.Boolean,
   localEnvironmentEnabled: Schema.Boolean,
   localEnvironmentBootstraps: Schema.Array(DesktopEnvironmentBootstrapSchema),
+  relayTelemetryEnabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
 });
 
-export const getPreloadBootstrapSnapshot = DesktopIpc.makeSyncIpcMethod({
-  channel: IpcChannels.GET_PRELOAD_BOOTSTRAP_SNAPSHOT_CHANNEL,
-  result: PreloadBootstrapSnapshotSchema,
-  untraced: true,
-  handler: Effect.fnUntraced(function* () {
-    const legacy = yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage;
-    const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    const electronApp = yield* ElectronApp.ElectronApp;
-    const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const window = yield* electronWindow.currentMainOrFirst;
-    return {
-      legacyLocalStorage: Option.getOrNull(yield* legacy.take),
-      appBranding: environment.branding,
-      systemLocale: yield* electronApp.systemLocale,
-      preferredSystemLanguages: yield* electronApp.preferredSystemLanguages,
-      primaryPasteEnabled: primaryPaste.enabled,
-      windowFullscreen: Option.isSome(window) && window.value.isFullScreen(),
-      localEnvironmentEnabled: (yield* appSettings.get).localEnvironmentEnabled,
-      localEnvironmentBootstraps: yield* readLocalEnvironmentBootstraps(),
-    };
-  }),
-});
+export const makePreloadBootstrapSnapshot = (
+  readRelayTelemetryEnabled?: Effect.Effect<boolean | null>,
+) =>
+  DesktopIpc.makeSyncIpcMethod({
+    channel: IpcChannels.GET_PRELOAD_BOOTSTRAP_SNAPSHOT_CHANNEL,
+    result: PreloadBootstrapSnapshotSchema,
+    untraced: true,
+    handler: Effect.fnUntraced(function* () {
+      const legacy = yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage;
+      const environment = yield* DesktopEnvironment.DesktopEnvironment;
+      const electronApp = yield* ElectronApp.ElectronApp;
+      const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
+      const electronWindow = yield* ElectronWindow.ElectronWindow;
+      const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+      const window = yield* electronWindow.currentMainOrFirst;
+      const relayTelemetryEnabled =
+        readRelayTelemetryEnabled !== undefined ? yield* readRelayTelemetryEnabled : undefined;
+      return {
+        legacyLocalStorage: Option.getOrNull(yield* legacy.take),
+        appBranding: environment.branding,
+        systemLocale: yield* electronApp.systemLocale,
+        preferredSystemLanguages: yield* electronApp.preferredSystemLanguages,
+        primaryPasteEnabled: primaryPaste.enabled,
+        windowFullscreen: Option.isSome(window) && window.value.isFullScreen(),
+        localEnvironmentEnabled: (yield* appSettings.get).localEnvironmentEnabled,
+        localEnvironmentBootstraps: yield* readLocalEnvironmentBootstraps(),
+        ...(relayTelemetryEnabled !== undefined ? { relayTelemetryEnabled } : {}),
+      };
+    }),
+  });
 
 export const installLocalEnvironmentBootstrapsForwarding = Effect.fn(
   "desktop.ipc.window.installLocalEnvironmentBootstrapsForwarding",
@@ -518,7 +540,10 @@ export const readMedia = DesktopIpc.makeIpcMethod({
     return yield* Effect.tryPromise({
       try: async () => {
         // Like an <img>, send the session's cookies.
-        const response = await session.fetch(url, { credentials: "include" });
+        const response = await session.fetch(url, {
+          credentials: "include",
+          signal: AbortSignal.timeout(30_000),
+        });
         const mimeType = response.headers.get("content-type") ?? "";
         if (!response.ok || !response.body) {
           await response.body?.cancel();

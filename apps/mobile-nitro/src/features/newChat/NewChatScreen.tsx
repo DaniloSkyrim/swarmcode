@@ -20,7 +20,10 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import {
+  rebindDraftAttachmentsEnvironment,
+  type DraftAttachment,
+} from "../../state/composerAttachments.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
@@ -174,6 +177,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     baseBranch,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
+  const newChatDraftKey = `new-chat:${draft.threadId}`;
+
+  useEffect(() => {
+    if (environmentId !== null) {
+      rebindDraftAttachmentsEnvironment(newChatDraftKey, environmentId);
+    }
+  }, [environmentId, newChatDraftKey]);
 
   const addProject = () => {
     dismissKeyboard();
@@ -236,16 +246,20 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
-    const result = await startNewChat({
-      draft: effective,
-      text,
-      attachments,
-      mentions,
-      currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
-      tracksGitRepositories: context.tracksGitRepositories,
-    });
-    setSubmitting(false);
+    let result: Awaited<ReturnType<typeof startNewChat>>;
+    try {
+      result = await startNewChat({
+        draft: effective,
+        text,
+        attachments,
+        mentions,
+        currentBranch,
+        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        tracksGitRepositories: context.tracksGitRepositories,
+      });
+    } finally {
+      setSubmitting(false);
+    }
     if (result.failure !== null) return result.failure;
     if (result.queued || environmentId === null) {
       navigation.goBack();
@@ -532,6 +546,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
+          draftKey={newChatDraftKey}
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
