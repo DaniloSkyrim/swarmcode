@@ -237,11 +237,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent calc(var(--chat-composer-attachment-overlap) + 10px)
     );
   --color-zinc-25: oklch(99.2% 0 0);
-  --animate-skeleton: skeleton 2.4s infinite;
-  /* Duty-cycled indicator animations: long holds with stepped ramps, so the
-     compositor updates discrete frames instead of every vsync. */
-  --animate-status-pulse: status-pulse 2s infinite;
-  --animate-status-ping: status-ping 2s infinite;
   /* Stash pulses hold a highlight for 1.2s; the row then eases back over 200ms, the count snaps.
      The row alternates two identical keyframes so each stash restarts it without a remount. */
   --animate-stash-pulse-row: stash-pulse-row 1400ms;
@@ -626,19 +621,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Pause continuous status/skeleton animations when offscreen or when the window is hidden. */
+/* Duty-cycled status/skeleton animations paused when offscreen or hidden.
+   Shorthands stay inline (not @theme --animate-* tokens) so Tailwind v4 does
+   not emit a second animation rule that resets animation-play-state. */
 @utility animate-status-pulse {
-  animation: var(--animate-status-pulse);
+  animation: status-pulse 2s infinite;
   animation-play-state: var(--visible-animation-state, var(--document-animation-state, running));
 }
 
 @utility animate-status-ping {
-  animation: var(--animate-status-ping);
+  animation: status-ping 2s infinite;
   animation-play-state: var(--visible-animation-state, var(--document-animation-state, running));
 }
 
 @utility animate-skeleton {
-  animation: var(--animate-skeleton);
+  animation: skeleton 2.4s infinite;
   animation-play-state: var(--visible-animation-state, var(--document-animation-state, running));
 }
 
