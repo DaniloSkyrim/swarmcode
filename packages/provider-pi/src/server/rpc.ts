@@ -107,6 +107,7 @@ export interface PiRpcConnection {
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const TERMINATION_GRACE = Duration.seconds(1);
 const TERMINATION_POLL_INTERVAL = Duration.millis(20);
+const wallClock = Clock.Clock.defaultValue();
 
 interface PendingPiRequest {
   readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
@@ -271,6 +272,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
 
   // Windows process.kill leaves extension children and pipes alive; taskkill /T reaps the tree.
   const terminateWindowsTree = Effect.gen(function* () {
+    if (hasExited()) return;
     const taskkill = yield* spawner.spawn(
       ChildProcess.make(windowsSystem32Path(yield* HostProcess.Environment, "taskkill.exe"), [
         "/PID",
@@ -283,6 +285,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   }).pipe(
     Effect.scoped,
     Effect.timeoutOption("5 seconds"),
+    Effect.provideService(Clock.Clock, wallClock),
     Effect.flatMap((result) =>
       result._tag === "None"
         ? Effect.logWarning("Timed out running taskkill for Pi process tree", { pid: child.pid })

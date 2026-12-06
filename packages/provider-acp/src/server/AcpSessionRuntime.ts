@@ -1708,7 +1708,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     );
   const ownWindowsProcessTree =
     hostPlatform === "win32" && options.ownDetachedProcessGroup !== false;
-  const ownsProcessGroup = options.ownDetachedProcessGroup === true || ownWindowsProcessTree;
+  const ownsProcessGroup = options.ownDetachedProcessGroup === true;
   const effectiveProcessGroupPlatform =
     options.processGroupPlatform ?? (ownWindowsProcessTree ? "win32" : undefined);
   const terminateWindowsProcessTree =
@@ -1782,7 +1782,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const terminateProcessGroup = yield* Effect.cached(
     Effect.uninterruptible(terminateOwnedProcessGroupImpl),
   );
-  if (ownsProcessGroup) {
+  if (ownsProcessGroup || ownWindowsProcessTree) {
     const forceTerminateOwnedProcessGroup =
       hostPlatform === "win32"
         ? terminateWindowsProcessTreeWithTaskkill(Number(child.pid)).pipe(
@@ -2756,6 +2756,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     yield* recordTermination(error);
     if (ownsProcessGroup) {
       yield* terminateProcessGroup.pipe(Effect.ignore);
+    } else if (ownWindowsProcessTree) {
+      yield* terminateWindowsProcessTree(Number(child.pid)).pipe(
+        Effect.uninterruptible,
+        Effect.ignore,
+      );
     }
     yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
   });
