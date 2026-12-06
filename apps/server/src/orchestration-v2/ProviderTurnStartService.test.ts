@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
@@ -100,9 +101,12 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  pathLayer: Layer.Layer<Path.Path> = Path.layer,
+) =>
   Layer.mergeAll(
-    Path.layer,
+    pathLayer,
     NodeCrypto.layer,
     Layer.mock(ServerConfig.ServerConfig)({
       worktreesDir,
@@ -549,6 +553,10 @@ function makeLocalCommandHarness(input: {
   readonly interruptRunBeforeOpenFailure?: boolean;
   readonly writeFailure?: unknown;
   readonly failReadsAfterRunning?: boolean;
+  readonly forkBaseline?: RunExecutionService.RunExecutionServiceV2Shape["forkBaseline"];
+  readonly onStartRootRun?: (
+    input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
+  ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>;
   readonly missingProviderSession?: boolean;
   readonly recoveryReadFailure?: string;
   readonly previousTurn?: {
@@ -1305,19 +1313,23 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
-      ? (runInput.resume
-          ? runInput.session.resumeTurn!({
-              ...runInput,
-              messageId: runInput.message.messageId,
-            } as never)
-          : runInput.session.startTurn(runInput as never)
-        ).pipe(Effect.orDie)
-      : input.failReadsAfterRunning === true || input.previousTurn !== undefined
-        ? Effect.suspend(() =>
-            providerBusy ? Effect.die("The previous provider turn is still running.") : Effect.void,
-          )
-        : Effect.die("A local command must not start a native turn."),
+    input.onStartRootRun !== undefined
+      ? input.onStartRootRun(runInput)
+      : input.sideChat !== undefined
+        ? (runInput.resume
+            ? runInput.session.resumeTurn!({
+                ...runInput,
+                messageId: runInput.message.messageId,
+              } as never)
+            : runInput.session.startTurn(runInput as never)
+          ).pipe(Effect.orDie)
+        : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+          ? Effect.suspend(() =>
+              providerBusy
+                ? Effect.die("The previous provider turn is still running.")
+                : Effect.void,
+            )
+          : Effect.die("A local command must not start a native turn."),
   );
   const failReadIfRunning = Effect.suspend(() =>
     input.failReadsAfterRunning === true &&
@@ -1470,7 +1482,10 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(
+          input.worktreesDir,
+          input.fileSystem === undefined ? Path.layer : NodePath.layer,
+        ),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -1552,7 +1567,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),
         Layer.mock(RunExecutionService.RunExecutionServiceV2)({
           startRootRun,
-          forkBaseline: () => Effect.succeed(Effect.void),
+          forkBaseline: input.forkBaseline ?? (() => Effect.succeed(Effect.void)),
         }),
         Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
           runStarted: () => Effect.void,
@@ -3126,4 +3141,76 @@ effectIt.effect(
         },
       ]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+effectIt.effect(
+  "keeps a slow forked baseline alive after start exits Effect.timeoutOrElse and closes it on open failure",
+  () =>
+    Effect.gen(function* () {
+      const baselineStarted = yield* Deferred.make<void>();
+      const releaseBaseline = yield* Deferred.make<void>();
+      const startRootRunEntered = yield* Deferred.make<void>();
+      let baselineInterrupted = false;
+      let baselineCompleted = false;
+      let startTurnInvoked = false;
+
+      const harness = makeLocalCommandHarness({
+        text: "Continue with slow baseline",
+        failReadsAfterRunning: true,
+        forkBaseline: (baselineInput) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(baselineStarted, undefined);
+            yield* Deferred.await(releaseBaseline);
+            baselineCompleted = true;
+          }).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                baselineInterrupted = true;
+              }),
+            ),
+            baselineInput.scope === undefined
+              ? Effect.forkChild({ startImmediately: true })
+              : Effect.forkIn(baselineInput.scope, { startImmediately: true }),
+            Effect.map(Fiber.join),
+          ),
+        onStartRootRun: (runInput) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(startRootRunEntered, undefined);
+            yield* runInput.baseline ?? Effect.void;
+            startTurnInvoked = true;
+          }),
+      });
+
+      const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(baselineStarted);
+      yield* Deferred.await(startRootRunEntered);
+      expect(baselineInterrupted).toBe(false);
+      expect(baselineCompleted).toBe(false);
+
+      yield* Deferred.succeed(releaseBaseline, undefined);
+      yield* Fiber.join(startup);
+      expect(baselineInterrupted).toBe(false);
+      expect(baselineCompleted).toBe(true);
+      expect(startTurnInvoked).toBe(true);
+
+      // When open fails before startRootRun, the outer baseline scope interrupts the baseline fiber.
+      const failingBaselineStarted = yield* Deferred.make<void>();
+      const failingBaselineInterrupted = yield* Deferred.make<void>();
+      const failingHarness = makeLocalCommandHarness({
+        text: "Fail open with in-flight baseline",
+        openFailure: "session open failed",
+        forkBaseline: (baselineInput) =>
+          Deferred.succeed(failingBaselineStarted, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(failingBaselineInterrupted, undefined)),
+            baselineInput.scope === undefined
+              ? Effect.forkChild({ startImmediately: true })
+              : Effect.forkIn(baselineInput.scope, { startImmediately: true }),
+            Effect.map(Fiber.join),
+          ),
+      });
+      yield* failingHarness.start;
+      yield* Deferred.await(failingBaselineStarted);
+      yield* Deferred.await(failingBaselineInterrupted);
+    }),
 );

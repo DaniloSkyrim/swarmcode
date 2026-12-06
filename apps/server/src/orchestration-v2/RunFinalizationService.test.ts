@@ -117,6 +117,53 @@ it.effect("completes finalization without waiting for the display refresh", () =
   }).pipe(Effect.provide(layer));
 });
 
+it.effect(
+  "coalesces concurrent workspace refreshes per cwd without interrupting the active refresh",
+  () => {
+    const threadId = ThreadId.make("thread_coalesce_refresh");
+    const runId1 = RunId.make("run_coalesce_1");
+    const runId2 = RunId.make("run_coalesce_2");
+    const runId3 = RunId.make("run_coalesce_3");
+    const scopeId = CheckpointScopeId.make("scope_coalesce_refresh");
+    const steps: string[] = [];
+    const startedRunIds: string[] = [];
+    const firstStarted = Deferred.makeUnsafe<void>();
+    const releaseFirst = Deferred.makeUnsafe<void>();
+    const secondDone = Deferred.makeUnsafe<void>();
+    let firstInterrupted = false;
+
+    const layer = finalizationLayer(scopeId, runId1, steps, ({ runId }) => {
+      startedRunIds.push(runId);
+      if (startedRunIds.length === 1) {
+        return Deferred.succeed(firstStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseFirst)),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              firstInterrupted = true;
+            }),
+          ),
+        );
+      }
+      return Deferred.succeed(secondDone, undefined).pipe(Effect.asVoid);
+    });
+
+    return Effect.gen(function* () {
+      const service = yield* RunFinalization.RunFinalizationService;
+      yield* service.finalize({ threadId, runId: runId1, scopeId });
+      yield* Deferred.await(firstStarted);
+      yield* service.finalize({ threadId, runId: runId2, scopeId });
+      yield* service.finalize({ threadId, runId: runId3, scopeId });
+      assert.deepEqual(startedRunIds, [runId1]);
+      assert.isFalse(firstInterrupted);
+
+      yield* Deferred.succeed(releaseFirst, undefined);
+      yield* Deferred.await(secondDone);
+      assert.isFalse(firstInterrupted);
+      assert.deepEqual(startedRunIds, [runId1, runId3]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect.each(
   (
     [

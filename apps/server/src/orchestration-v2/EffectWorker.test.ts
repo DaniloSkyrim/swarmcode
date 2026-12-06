@@ -95,6 +95,7 @@ function layerExecutorFor(input: {
   readonly projectionStore?: Partial<ProjectionStore.ProjectionStoreV2["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly interruptAndAwaitTerminal?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interruptAndAwaitTerminal"];
   readonly detach?: ProviderSessionManager.ProviderSessionManagerV2["Service"]["detach"];
   readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
@@ -108,7 +109,7 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         interrupt: input.interrupt ?? (() => Effect.void),
-        steer: () => Effect.void,
+        steer: input.steer ?? (() => Effect.void),
         applyModelSelection: () => Effect.void,
         applyThreadTitle: () => Effect.void,
         interruptAndAwaitTerminal:
@@ -850,8 +851,39 @@ it.effect("runs final-attempt settlement handlers when effects time out through 
     assert.equal(restartOutcome, "succeeded");
     assert.deepEqual(yield* Ref.get(restartSettled), [`${runId}:${attemptId}`]);
 
-    // 3. provider-session.detach handoff timeout settles handoff starting run.
+    // 3. provider-session.detach handoff timeout retries on attempt 1 and settles handoff starting run on final attempt.
     const handoffSettled = yield* Ref.make<ReadonlyArray<string>>([]);
+    const handoffAttempt1Outcome = yield* runFinalAttempt(
+      {
+        id: "effect:final-timeout:detach:attempt1",
+        commandId: CommandId.make("command:final-timeout:detach:attempt1"),
+        threadId,
+        request: {
+          type: "provider-session.detach",
+          providerSessionId: oldSessionId,
+          handoffRunId: runId,
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: workerId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      },
+      layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(startingRun) },
+        detach: () => Effect.never,
+        failStartingRun: (input) =>
+          Ref.update(handoffSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      }),
+      Duration.seconds(90),
+    );
+    assert.equal(handoffAttempt1Outcome, "retried");
+    assert.deepEqual(yield* Ref.get(handoffSettled), []);
+
     const handoffOutcome = yield* runFinalAttempt(
       {
         id: "effect:final-timeout:detach",
@@ -863,7 +895,7 @@ it.effect("runs final-attempt settlement handlers when effects time out through 
           handoffRunId: runId,
         },
         status: "running",
-        attemptCount: 1,
+        attemptCount: 5,
         availableAt: timestamp,
         leaseOwner: workerId,
         createdAt: timestamp,
@@ -1077,5 +1109,279 @@ it.effect(
         assert.isNotNull(error);
         assert.include(error!, "Timed out after 45m");
       }
+    }),
+);
+
+it.effect(
+  "settles starting runs on final-attempt restart control/detach errors and pre-capture start errors",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const replacementAttemptId = RunAttemptId.make("run-attempt:replacement");
+      const rootNodeId = NodeId.make("node:starting-settlement");
+      const replacementStartingRun = {
+        id: runId,
+        threadId,
+        status: "starting",
+        activeAttemptId: replacementAttemptId,
+        rootNodeId,
+      } as OrchestrationV2Run;
+
+      // 1. provider-turn.restart fails in interruptAndAwaitTerminal with ProviderTurnControlError -> settles replacement attempt.
+      const settled = yield* Ref.make<ReadonlyArray<string>>([]);
+      const restartControlLayer = layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(replacementStartingRun) },
+        interruptAndAwaitTerminal: () =>
+          Effect.fail(
+            new ProviderTurnControlService.ProviderTurnControlError({
+              threadId,
+              operation: "interrupt",
+              providerTurnId,
+              cause: "interrupt rpc error",
+            }),
+          ),
+        failStartingRun: (input) =>
+          Ref.update(settled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      });
+      yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+        Effect.flatMap((executor) =>
+          executor.execute(restartEffect(now, { type: "detach" }), { willRetry: false }),
+        ),
+        Effect.provide(restartControlLayer),
+      );
+      assert.deepEqual(yield* Ref.get(settled), [`${runId}:${replacementAttemptId}`]);
+
+      // 2. Does NOT settle if the run is no longer in "starting" status.
+      const unchangedSettled = yield* Ref.make<ReadonlyArray<string>>([]);
+      const unchangedRun = {
+        ...replacementStartingRun,
+        status: "running",
+      } as OrchestrationV2Run;
+      const unchangedLayer = layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(unchangedRun) },
+        detach: () =>
+          Effect.fail(
+            new ProviderSessionManager.ProviderSessionReleaseError({
+              providerSessionId: oldSessionId,
+              reason: "manual_shutdown",
+              cause: "detach failed",
+            }),
+          ),
+        failStartingRun: (input) =>
+          Ref.update(unchangedSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      });
+      yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+        Effect.flatMap((executor) =>
+          executor.execute(restartEffect(now, { type: "detach" }), { willRetry: false }),
+        ),
+        Effect.provide(unchangedLayer),
+      );
+      assert.deepEqual(yield* Ref.get(unchangedSettled), []);
+
+      // 3. Pre-capture ProviderTurnStartError (missing attemptId/rootNodeId) settles via projectionStore.getRun.
+      const preCaptureSettled = yield* Ref.make<ReadonlyArray<string>>([]);
+      const preCaptureLayer = layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(replacementStartingRun) },
+        start: () =>
+          Effect.fail(
+            new ProviderTurnStartService.ProviderTurnStartError({
+              runId,
+              cause: "workspace lease unavailable",
+            }),
+          ),
+        failStartingRun: (input) =>
+          Ref.update(preCaptureSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      });
+      yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+        Effect.flatMap((executor) =>
+          executor.execute(
+            {
+              id: "effect:pre-capture-start",
+              commandId: CommandId.make("command:pre-capture-start"),
+              threadId,
+              request: { type: "provider-turn.start", runId },
+              status: "running",
+              attemptCount: 5,
+              availableAt: timestamp,
+              leaseOwner: "worker:test",
+              createdAt: timestamp,
+              updatedAt: timestamp,
+              completedAt: null,
+              lastError: null,
+            },
+            { willRetry: false },
+          ),
+        ),
+        Effect.provide(preCaptureLayer),
+      );
+      assert.deepEqual(yield* Ref.get(preCaptureSettled), [`${runId}:${replacementAttemptId}`]);
+    }),
+);
+
+it.effect(
+  "does not fail or retry provider-turn.steer when post-steer notification delivery acceptance fails",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const messageId = MessageId.make("message:steer-tap-failure");
+      const steerCalls = yield* Ref.make(0);
+      const acceptCalls = yield* Ref.make(0);
+      const layer = layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        steer: () => Ref.update(steerCalls, (n) => n + 1),
+        threads: {
+          getThreadRecords: () =>
+            Effect.succeed({
+              messages: [
+                {
+                  id: messageId,
+                  delegatedCompletion: { sourceThreadId: threadId },
+                },
+              ],
+              runs: [],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: () =>
+            Ref.update(acceptCalls, (n) => n + 1).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
+                    projectId: ProjectId.make("project:steer-tap"),
+                    instanceId: ProviderInstanceId.make("codex"),
+                  }),
+                ),
+              ),
+            ),
+        },
+      });
+      const steerEffect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:steer-tap-failure",
+        commandId: CommandId.make("command:steer-tap-failure"),
+        threadId,
+        request: {
+          type: "provider-turn.steer",
+          providerSessionId: oldSessionId,
+          providerThreadId,
+          providerTurnId,
+          messageId,
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: "worker:test",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      const fiber = yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+        Effect.flatMap((executor) => executor.execute(steerEffect, { willRetry: true })),
+        Effect.provide(layer),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      for (let i = 0; i < 4; i += 1) {
+        yield* TestClock.adjust(Duration.seconds(1));
+      }
+      yield* Fiber.join(fiber);
+      assert.equal(yield* Ref.get(steerCalls), 1);
+      assert.equal(yield* Ref.get(acceptCalls), 4);
+    }),
+);
+
+it.effect(
+  "claims control-plane effects on the dedicated lane even when all general inFlight permits are saturated",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const controlExecuted = yield* Deferred.make<void>();
+      const generalClaimedCount = yield* Ref.make(0);
+      const allGeneralClaimed = yield* Deferred.make<void>();
+      const controlQueued = yield* Ref.make(false);
+      const generalAvailable = yield* Deferred.make<void>();
+      const controlAvailable = yield* Deferred.make<void>();
+
+      const makePendingEffect = (
+        id: string,
+        request: EffectOutbox.OrchestrationEffectRequestV2,
+      ): EffectOutbox.OrchestrationEffectV2 => ({
+        id,
+        commandId: CommandId.make(`command:${id}`),
+        threadId: ThreadId.make(`thread:${id}`),
+        request,
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: "worker:control-lane",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      });
+
+      const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+        awaitAvailable: Deferred.await(generalAvailable),
+        awaitControlAvailable: Deferred.await(controlAvailable),
+        nextClaimableAt: () => Effect.succeedNone,
+        get: () => Effect.succeedNone,
+        awaitCancellation: () => Effect.never,
+        clearCancellation: () => Effect.void,
+        succeed: () => Effect.succeed(true),
+        claimNext: (input) =>
+          Effect.gen(function* () {
+            if (input.onlyEffectTypes !== undefined) {
+              const ready = yield* Ref.getAndSet(controlQueued, false);
+              if (!ready) return Option.none();
+              return Option.some(
+                makePendingEffect("control-stop", {
+                  type: "provider-turn.interrupt",
+                  providerSessionId: oldSessionId,
+                  providerThreadId,
+                  providerTurnId,
+                }),
+              );
+            }
+            const next = yield* Ref.updateAndGet(generalClaimedCount, (n) => n + 1);
+            if (next <= 4) {
+              if (next === 4) yield* Deferred.succeed(allGeneralClaimed, undefined);
+              return Option.some(
+                makePendingEffect(`slow-start-${next}`, {
+                  type: "provider-turn.start",
+                  runId: RunId.make(`run:slow-${next}`),
+                }),
+              );
+            }
+            return Option.none();
+          }),
+      });
+      const layerExecutor = Layer.succeed(
+        EffectWorker.OrchestrationEffectExecutorV2,
+        EffectWorker.OrchestrationEffectExecutorV2.of({
+          execute: (effect) =>
+            effect.request.type === "provider-turn.interrupt"
+              ? Deferred.succeed(controlExecuted, undefined).pipe(Effect.asVoid)
+              : Effect.never,
+        }),
+      );
+      const layerWorker = EffectWorker.layerWithOptions({ workerId: "worker:control-lane" }).pipe(
+        Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* EffectWorker.runDaemonWithOptions({ concurrency: 1 }).pipe(Effect.forkScoped);
+        // Advance past EFFECT_WORKER_SLOT_WAIT (30s) x 3 so all 4 general inFlight permits are held.
+        for (let i = 0; i < 4; i += 1) {
+          yield* TestClock.adjust(Duration.seconds(31));
+        }
+        yield* Deferred.await(allGeneralClaimed);
+
+        yield* Ref.set(controlQueued, true);
+        yield* Deferred.succeed(controlAvailable, undefined);
+        yield* Deferred.await(controlExecuted);
+      }).pipe(Effect.provide(layerWorker), Effect.scoped);
     }),
 );

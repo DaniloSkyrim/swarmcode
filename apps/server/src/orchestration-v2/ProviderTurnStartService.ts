@@ -30,12 +30,14 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -720,6 +722,7 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      baselineScope: Scope.Scope,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1246,6 +1249,7 @@ export const layer: Layer.Layer<
         run,
         checkpointScope,
         sourceOrdinalWithinScope,
+        scope: baselineScope,
       });
       const brokenNativeThread = providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.
@@ -2918,6 +2922,7 @@ export const layer: Layer.Layer<
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
+        const baselineScope = yield* Scope.make();
         return yield* Effect.gen(function* () {
           // Bound non-setup startup preparation without cutting off >5m synchronous worktreeSetup scripts.
           const providerTurn = yield* Effect.gen(function* () {
@@ -2930,10 +2935,10 @@ export const layer: Layer.Layer<
                 .getById(thread.projectId, { includeDeleted: true })
                 .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
             // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-            const startSettled = start(input, captureStartingRun).pipe(
+            const startSettled = start(input, captureStartingRun, baselineScope).pipe(
               Effect.filterOrElse(
                 (started) => started !== CUT_TURN_SETTLED,
-                () => start(input, captureStartingRun),
+                () => start(input, captureStartingRun, baselineScope),
               ),
               Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
             );
@@ -2960,6 +2965,7 @@ export const layer: Layer.Layer<
             }),
           );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
+            yield* Scope.close(baselineScope, Exit.void);
             yield* providerTurn.worktreeSetup;
           } else if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
@@ -2975,8 +2981,11 @@ export const layer: Layer.Layer<
                   ),
               ),
             );
+          } else {
+            yield* Scope.close(baselineScope, Exit.void);
           }
         }).pipe(
+          Effect.ensuring(Scope.close(baselineScope, Exit.void)),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
