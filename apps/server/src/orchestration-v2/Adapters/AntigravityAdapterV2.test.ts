@@ -4298,10 +4298,92 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           .find((request) => request.method === "session/new");
         const append = JSON.stringify(sessionNew?.params?._meta ?? null);
         // Identity stays per turn either way.
-        assert.include(sent, "through the Antigravity harness, as gemini-test-low");
+        assert.include(sent, "through the Antigravity harness.");
+        assert.notInclude(sent, "gemini-test-low");
         assert.notInclude(append, "systemPrompt");
         assert.include(sent, "<pull_request_linking>");
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves isSwarmMember across runtime restarts even when ProjectionStoreV2 is absent on restart",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const appends: Array<string | undefined> = [];
+        const stubRuntime = {
+          prompt: () => Effect.succeed({ stopReason: "end_turn" }),
+          cancel: Effect.void,
+        } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-swarm-restart-test"),
+          random,
+          fileSystem,
+          path,
+          host: {
+            paths: { attachmentsDir: "/tmp/attachments" },
+          } as unknown as ProviderHost.ProviderHost["Service"],
+          selfInvocation: undefined as never,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              appends.push(input.sessionSystemPromptAppend);
+              return stubRuntime;
+            }),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const swarmThreadId = ThreadId.make("thread-antigravity-swarm-restart");
+        const initWithSystemPrompt = {
+          protocolVersion: 1,
+          agentCapabilities: {
+            _meta: { antigravity: { systemPrompt: { append: true } } },
+          },
+        } as unknown as Parameters<NonNullable<typeof flavor.sessionSystemPromptState>>[1];
+
+        // First runtime creation sees ProjectionStoreV2 with swarmMember: true.
+        const firstRuntime = yield* flavor
+          .makeRuntime({
+            threadId: swarmThreadId,
+            cwd: process.cwd(),
+            hasT3Mcp: true,
+            mcpServers: [],
+          } as unknown as Parameters<typeof flavor.makeRuntime>[0])
+          .pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+              findThread: () =>
+                Effect.succeed({
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: swarmThreadId,
+                    swarmMember: true,
+                  },
+                }),
+            } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          );
+        assert.isDefined(appends[0]);
+        assert.notInclude(appends[0]!, "<pull_request_linking>");
+        assert.isTrue(
+          flavor.sessionSystemPromptState?.(firstRuntime, initWithSystemPrompt)?.staticInstructions
+            ?.isSwarmMember,
+        );
+
+        // Simulated restart/replacement without ProjectionStoreV2 must still remember isSwarmMember: true.
+        const restartedRuntime = yield* flavor.makeRuntime({
+          threadId: swarmThreadId,
+          cwd: process.cwd(),
+          hasT3Mcp: true,
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        assert.isDefined(appends[1]);
+        assert.notInclude(appends[1]!, "<pull_request_linking>");
+        assert.isTrue(
+          flavor.sessionSystemPromptState?.(restartedRuntime, initWithSystemPrompt)
+            ?.staticInstructions?.isSwarmMember,
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
 

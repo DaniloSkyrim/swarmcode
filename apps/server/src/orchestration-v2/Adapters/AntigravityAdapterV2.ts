@@ -9,6 +9,7 @@ import {
   type AntigravityOrchestratorSettings,
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -193,6 +194,15 @@ export function makeAntigravityAcpAdapterFlavor(
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     NonNullable<AcpSessionSystemPromptState["staticInstructions"]>
   >();
+  const swarmMemberByThreadId = new Map<ThreadId, boolean>();
+  const rememberSwarmMember = (threadId: ThreadId, value: boolean) => {
+    swarmMemberByThreadId.delete(threadId);
+    swarmMemberByThreadId.set(threadId, value);
+    if (swarmMemberByThreadId.size > 512) {
+      const oldest = swarmMemberByThreadId.keys().next().value;
+      if (oldest !== undefined) swarmMemberByThreadId.delete(oldest);
+    }
+  };
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
@@ -202,14 +212,21 @@ export function makeAntigravityAcpAdapterFlavor(
       const projectionStore = Option.getOrUndefined(
         yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2),
       );
-      const isSwarmMember =
-        input.isSwarmMember ??
-        (input.threadId != null && projectionStore !== undefined
-          ? yield* projectionStore.findThread(input.threadId).pipe(
-              Effect.map((thread) => thread?.lineage.swarmMember === true),
-              Effect.orElseSucceed(() => false),
-            )
-          : false);
+      let isSwarmMember: boolean;
+      if (input.isSwarmMember !== undefined) {
+        isSwarmMember = input.isSwarmMember;
+        if (input.threadId != null) rememberSwarmMember(input.threadId, isSwarmMember);
+      } else if (input.threadId != null && projectionStore !== undefined) {
+        isSwarmMember = yield* projectionStore.findThread(input.threadId).pipe(
+          Effect.map((thread) => thread?.lineage.swarmMember === true),
+          Effect.orElseSucceed(() => swarmMemberByThreadId.get(input.threadId!) ?? false),
+        );
+        rememberSwarmMember(input.threadId, isSwarmMember);
+      } else if (input.threadId != null) {
+        isSwarmMember = swarmMemberByThreadId.get(input.threadId) ?? false;
+      } else {
+        isSwarmMember = false;
+      }
       const hasT3Mcp = input.hasT3Mcp === true;
       const hasDeviceTools = input.hasDeviceTools === true;
       const toolExposure = input.toolExposure ?? "deferred-proxy";

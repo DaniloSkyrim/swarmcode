@@ -3043,7 +3043,15 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(loadNatively(runtime.ensureThread(input))),
+              Effect.andThen(
+                loadNatively(
+                  runtime
+                    .ensureThread(input)
+                    .pipe(
+                      Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+                    ),
+                ),
+              ),
               Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -3062,7 +3070,9 @@ export const layerWithOptions = (
           resumeThread: (input) => {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return runtime.resumeThread(input);
+              return runtime
+                .resumeThread(input)
+                .pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
             }
             const providerThreadKey = providerThreadLoadKey({
               runtime,
@@ -3103,7 +3113,13 @@ export const layerWithOptions = (
                       loaded: input.providerThread,
                       linkedEnvironments: undefined,
                     })
-                  : loadNatively(runtime.resumeThread(input)),
+                  : loadNatively(
+                      runtime
+                        .resumeThread(input)
+                        .pipe(
+                          Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+                        ),
+                    ),
               ),
               Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                 markProviderThreadLoaded({
@@ -3134,7 +3150,15 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(loadNatively(runtime.forkThread(input))),
+              Effect.andThen(
+                loadNatively(
+                  runtime
+                    .forkThread(input)
+                    .pipe(
+                      Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+                    ),
+                ),
+              ),
               Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -3157,7 +3181,13 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  runtime
+                    .startTurn({ ...input, agentFeedback })
+                    .pipe(
+                      Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+                    ),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3167,6 +3197,7 @@ export const layerWithOptions = (
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
                     runtime.resumeTurn!(input).pipe(
+                      Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),
@@ -3177,6 +3208,7 @@ export const layerWithOptions = (
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
                     runtime.compactThread!(input).pipe(
+                      Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),

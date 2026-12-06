@@ -1335,8 +1335,17 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     repoCwd: string,
     baseRef: string,
     branch: string,
+    landedBranchSha?: string | null,
   ): Effect.fn.Return<number> {
     if (branch === baseRef) return 0;
+    if (landedBranchSha != null && landedBranchSha.length > 0) {
+      const headRes = yield* runGit(repoCwd, ["rev-parse", branch]).pipe(
+        Effect.orElseSucceed(() => ({ stdout: "", stderr: "", exitCode: 1 })),
+      );
+      if (headRes.exitCode === 0 && headRes.stdout.trim() === landedBranchSha) {
+        return 0;
+      }
+    }
     const result = yield* runGit(repoCwd, ["rev-list", "--count", `${baseRef}..${branch}`]).pipe(
       Effect.orElseSucceed(() => ({ stdout: "", stderr: "", exitCode: 1 })),
     );
@@ -1364,7 +1373,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         const repoCwd = coordinatorShell?.worktreePath ?? projectRoot ?? worktreePath;
         const baseRef = coordinatorShell?.branch ?? "HEAD";
         const unmergedCommits =
-          branch === null ? 0 : yield* countUnmergedCommits(repoCwd, baseRef, branch);
+          branch === null
+            ? 0
+            : yield* countUnmergedCommits(repoCwd, baseRef, branch, member.landedBranchSha);
         const dirty =
           localStatus !== null && localStatus.isRepo && localStatus.hasWorkingTreeChanges;
         const prev = worktreeStatusByThread.get(member.threadId);
@@ -1703,6 +1714,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       ...(previousLastReadSeqByChannel === undefined
         ? {}
         : { lastReadSeqByChannel: previousLastReadSeqByChannel }),
+      ...(previousRungSeq === undefined ? {} : { rungSeq: previousRungSeq }),
       wakeSeqs: shown.map((post) => post.seq),
     };
     const heading =
@@ -1783,11 +1795,13 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       if (previousPendingRollback === undefined) delete target.pendingWakeRollback;
       else target.pendingWakeRollback = previousPendingRollback;
     };
+    const wakeAttempt = target.wakeAttempt ?? 0;
+    const wakeKey = wakeAttempt > 0 ? `${latest.seq}:r${wakeAttempt}` : `${latest.seq}`;
     const delivered = yield* threads
       .sendToThread({
         projectId: ProjectId.make(swarm.projectId),
-        commandId: CommandId.make(`agy-swarm:${swarm.id}:wake:${target.name}:${latest.seq}`),
-        messageId: MessageId.make(`agy-swarm:${swarm.id}:wake:${target.name}:${latest.seq}`),
+        commandId: CommandId.make(`agy-swarm:${swarm.id}:wake:${target.name}:${wakeKey}`),
+        messageId: MessageId.make(`agy-swarm:${swarm.id}:wake:${target.name}:${wakeKey}`),
         threadId: ThreadId.make(target.threadId),
         text,
         attachments: [],
@@ -2158,6 +2172,33 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               .pipe(Effect.ignore),
           ),
         );
+      const forkRuntimeMode = spec.readOnly ? "approval-required" : adderShell.runtimeMode;
+      const forkInteractionMode = spec.readOnly ? "plan" : "default";
+      yield* threads
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`${commandId}:runtime-mode`),
+          threadId,
+          runtimeMode: forkRuntimeMode,
+        })
+        .pipe(
+          Effect.andThen(
+            threads.dispatch({
+              type: "thread.interaction-mode.set",
+              commandId: CommandId.make(`${commandId}:interaction-mode`),
+              threadId,
+              interactionMode: forkInteractionMode,
+            }),
+          ),
+          Effect.tapError(() => cleanupForkThread),
+          Effect.mapError(
+            (error) =>
+              new AgySwarmError({
+                reason: `Fork mode setup failed: ${error.message}`,
+              }),
+          ),
+        );
+
       let forkWorktreePath: string | null = null;
       let forkBranch: string | null = null;
       let cleanupForkWorktree: Effect.Effect<void> = Effect.void;
@@ -3053,6 +3094,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                     targetRepoCwd ?? item.ownWorktreePath!,
                     targetBaseRef,
                     item.ownBranch,
+                    item.target.landedBranchSha,
                   ),
             ]).pipe(
               Effect.map(([localStatus, unmergedCommits]) => ({
@@ -3343,6 +3385,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       prepared.targetRepoCwd,
       prepared.targetBaseRef,
       prepared.branch,
+      prepared.target.landedBranchSha,
     );
     if (unmergedCommits === 0) {
       let extra = "";
@@ -3355,8 +3398,12 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
 
     const landed = yield* worktreeLock.withPermits(1)(
       Effect.gen(function* () {
-        const beforeHeadRes = yield* runGit(prepared.targetRepoCwd, ["rev-parse", "HEAD"]);
+        const [beforeHeadRes, branchHeadRes] = yield* Effect.all([
+          runGit(prepared.targetRepoCwd, ["rev-parse", "HEAD"]),
+          runGit(prepared.targetRepoCwd, ["rev-parse", prepared.branch]),
+        ]);
         const beforeHead = beforeHeadRes.exitCode === 0 ? beforeHeadRes.stdout.trim() : "";
+        const branchHeadSha = branchHeadRes.exitCode === 0 ? branchHeadRes.stdout.trim() : "";
 
         const readConflicts = () =>
           runGit(prepared.targetRepoCwd, ["diff", "--name-only", "--diff-filter=U"]).pipe(
@@ -3432,13 +3479,16 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         const diffStat = statRes.stdout.trim();
         yield* gitWorkflow.invalidateStatus(prepared.targetRepoCwd).pipe(Effect.ignore);
         worktreeStatusByThread.delete(prepared.target.threadId);
-        return { diffStat };
+        return { diffStat, branchHeadSha };
       }),
     );
 
     yield* withSwarmLock(
       prepared.swarm.id,
       Effect.gen(function* () {
+        if (landed.branchHeadSha.length > 0) {
+          prepared.target.landedBranchSha = landed.branchHeadSha;
+        }
         yield* appendOrRefuse(prepared.swarm, {
           from: prepared.caller.name,
           text: `landed ${prepared.target.name} (${prepared.branch}, ${strategy}): ${unmergedCommits} commit(s)`,
@@ -4472,7 +4522,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                   metricsDirty = true;
                 }
                 let stateDirty = false;
-                if (STOPPED_STATUSES.includes(event.payload.status)) {
+                let batchCompleted = false;
+                const isStopped = STOPPED_STATUSES.includes(event.payload.status);
+                if (isStopped) {
                   const rollback = found.member.pendingWakeRollback;
                   if (rollback !== undefined && rollback !== null) {
                     found.member.lastReadSeq = rollback.lastReadSeq;
@@ -4486,6 +4538,14 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                     } else {
                       found.member.lastReadSeqByChannel = { ...rollback.lastReadSeqByChannel };
                     }
+                    const restoredRungSeq =
+                      rollback.rungSeq ?? rollback.lastDeliveredWakeSeq ?? rollback.lastReadSeq;
+                    if (restoredRungSeq <= 0) {
+                      rungSeq.delete(found.member.threadId);
+                    } else {
+                      rungSeq.set(found.member.threadId, restoredRungSeq);
+                    }
+                    found.member.wakeAttempt = (found.member.wakeAttempt ?? 0) + 1;
                     delete found.member.pendingWakeRollback;
                     stateDirty = true;
                   }
@@ -4494,7 +4554,10 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                       found.swarm,
                       new Set([found.member.name]),
                     );
-                    if (completedAny) stateDirty = true;
+                    if (completedAny) {
+                      batchCompleted = true;
+                      stateDirty = true;
+                    }
                   }
                 } else {
                   if (found.member.pendingWakeRollback !== undefined) {
@@ -4589,6 +4652,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                   yield* save(found.swarm);
                 }
                 if (
+                  !isStopped &&
                   !(
                     found.member.role === "coordinator" &&
                     pendingCoordinatorWakes.has(found.swarm.id)
@@ -4596,11 +4660,13 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                 ) {
                   yield* ring(found.swarm, found.member);
                 }
-                // If the last working worker just finished, flush any coalesced coordinator wake immediately.
+                // If the last working worker just finished or a wake batch just completed,
+                // flush any coalesced coordinator wake immediately.
                 if (
                   found.member.role !== "coordinator" &&
                   pendingCoordinatorWakes.has(found.swarm.id) &&
-                  !(yield* hasOtherWorkingWorker(found.swarm, found.member.threadId))
+                  (batchCompleted ||
+                    !(yield* hasOtherWorkingWorker(found.swarm, found.member.threadId)))
                 ) {
                   yield* cancelPendingCoordinatorWake(found.swarm.id);
                   const coordinator = found.swarm.members.find(

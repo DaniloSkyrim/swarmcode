@@ -838,3 +838,47 @@ it("detects prolonged needs-input stall when nobody else is working and supports
   assert.isTrue(alert!.key.startsWith("needs-input:api:"));
   assert.include(alert!.text, "waiting for user input/approval");
 });
+
+it("detectStall honors coordinator.lastReadSeqByChannel so read #main posts do not trigger false stalls", () => {
+  const swarm = swarmWith(["api", "ui"]);
+  swarm.channels.push({
+    name: "private-ui",
+    topic: "ui only",
+    createdBy: "coordinator",
+    archived: false,
+  });
+  const coordinator = Board.memberByName(swarm, "coordinator")!;
+  const ui = Board.memberByName(swarm, "ui")!;
+  ui.channels.push("private-ui");
+
+  // Private post #1 keeps coordinator.lastReadSeq frozen at 0 while #2 on #main is already read.
+  const mainDone = post(swarm, "api", "@coordinator [done] api finished", 0);
+  const mainNote = post(swarm, "api", "status note on main without mention", 1);
+  coordinator.lastReadSeq = 0;
+  coordinator.lastReadSeqByChannel = { main: mainNote.seq };
+
+  const states: Board.MemberLiveState[] = [
+    { name: "coordinator", state: "waiting", lastPostSeq: null },
+    { name: "api", state: "waiting", lastPostSeq: mainNote.seq },
+    { name: "ui", state: "waiting", lastPostSeq: null },
+  ];
+  const readMainAlert = Board.detectStall(swarm, states, {
+    nowMs: Date.parse(at(10)),
+    quietMs: 3 * 60_000,
+    repeatMs: 10 * 60_000,
+  });
+  // Already-read #main posts must NOT be flagged as `unaddressed` or `unread` (falls through to `idle`).
+  assert.isNotNull(readMainAlert);
+  assert.strictEqual(readMainAlert!.key, `idle:${mainNote.seq}`);
+  assert.isAbove(mainDone.seq, 0);
+
+  // An unread post on #main past the channel cursor still triggers a stall alert.
+  const unreadMain = post(swarm, "api", "unaddressed follow-up after channel cursor", 2);
+  const stall = Board.detectStall(swarm, states, {
+    nowMs: Date.parse(at(15)),
+    quietMs: 3 * 60_000,
+    repeatMs: 10 * 60_000,
+  });
+  assert.isNotNull(stall);
+  assert.strictEqual(stall!.key, `unaddressed:${unreadMain.seq}`);
+});

@@ -3135,6 +3135,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (context !== undefined && context !== null && context.nativeThreadId === sessionId) {
             context.nativeMetadata = metadata;
           }
+          if (
+            context === undefined ||
+            context === null ||
+            context.finalized ||
+            followsAgentWorkState
+          ) {
+            yield* publishProviderThreadState(
+              sessionId,
+              context === undefined || context === null || context.finalized ? null : context,
+            );
+          }
         });
         // The next prompt in a compacted session resends T3's instructions and runtime notes.
         // Only root sessions get prompts, so a marker on a child session is never read.
@@ -3173,11 +3184,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return updated;
           });
           const currentTurn = yield* Ref.get(activeTurn);
-          if (currentTurn !== null && currentTurn.nativeThreadId === sessionId) {
-            currentTurn.appContextOffered = undefined;
-            currentTurn.appContextCommittedSequence.clear();
+          const matchingTurn =
+            currentTurn !== null && currentTurn.nativeThreadId === sessionId ? currentTurn : null;
+          if (matchingTurn !== null) {
+            matchingTurn.appContextOffered = undefined;
+            matchingTurn.appContextCommittedSequence.clear();
           }
-          yield* syncPersistedAcpDeliveredState(sessionId, currentTurn);
+          yield* syncPersistedAcpDeliveredState(sessionId, matchingTurn);
         });
         const advertisedCommandNames = yield* SubscriptionRef.make(
           new Map<string, ReadonlySet<string>>(),

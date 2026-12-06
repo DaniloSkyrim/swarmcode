@@ -52,6 +52,7 @@ export interface StoredWakeRollback {
   readonly lastReadSeq: number;
   readonly lastDeliveredWakeSeq?: number | undefined;
   readonly lastReadSeqByChannel?: Record<string, number> | undefined;
+  readonly rungSeq?: number | undefined;
   readonly wakeSeqs: number[];
 }
 
@@ -72,6 +73,8 @@ export interface StoredMember {
   readonly workspace: "inherit" | "worktree";
   worktreePath?: string | null;
   branch?: string | null;
+  /** Worker branch HEAD SHA last landed via `t3_swarm{action:"land"}` (covers squash/cherry-pick). */
+  landedBranchSha?: string | null;
   owns?: string[];
   canManage?: boolean;
   readOnly?: boolean;
@@ -89,6 +92,8 @@ export interface StoredMember {
   lastDeliveredWakeSeq?: number;
   /** Saved read cursors for the most recent queued wake, restored if that turn fails/interrupts. */
   pendingWakeRollback?: StoredWakeRollback | null;
+  /** Monotonic wake retry counter bumped on rollback so redelivered wakes get fresh IDs. */
+  wakeAttempt?: number;
   /** Last structured terminal failure class for this member (cleared on next completed turn). */
   lastFailureClass?: AgySwarmMemberFailureClass | null;
   /** Provider reset timestamp when `lastFailureClass === "usage_limit"`. */
@@ -758,7 +763,8 @@ export function detectStall(
             post.kind === "post" &&
             post.from !== COORDINATOR &&
             post.mentions.length === 0 &&
-            post.seq > (coordinator?.lastReadSeq ?? 0),
+            (coordinator === undefined ||
+              post.seq > effectiveReadSeqForChannel(coordinator, post.channel)),
         );
   if (unaddressed.length > 0) {
     const refs = unaddressed.map((post) => `#${post.seq} (${post.from})`).join(", ");
@@ -775,7 +781,8 @@ export function detectStall(
     (post) =>
       post.kind === "post" &&
       post.from !== COORDINATOR &&
-      post.seq > (coordinator?.lastReadSeq ?? 0),
+      (coordinator === undefined ||
+        post.seq > effectiveReadSeqForChannel(coordinator, post.channel)),
   );
   if (alert === null && unread.length > 0) {
     const refs = unread.map((post) => `#${post.seq} (${post.from})`).join(", ");

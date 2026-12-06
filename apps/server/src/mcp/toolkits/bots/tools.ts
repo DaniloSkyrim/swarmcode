@@ -87,7 +87,7 @@ const botSummary = Schema.Struct({
 const BotListTool = Tool.make("bot_list", {
   ...shared,
   description:
-    "List non-archived bots with their main chat and their project, model, app, browser, skill and factory settings. To give a bot work, send it to the bot's main chat with t3_thread_send.",
+    "List active bots with their main chat, project, model, app, browser, skill and factory settings. Send work to a bot's main chat with t3_thread_send.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
   }),
@@ -115,7 +115,7 @@ const factoryResult = Schema.Struct({ id: BotId, handle: BotHandle, link: Schema
 const BotCreateTool = Tool.make("bot_create", {
   ...shared,
   description:
-    "Create a persistent R3 bot once the user approves it. Read bot_design_guide first. Pass name and rolePrompt, plus optional playbooks and routines that schedule one. Optional firstTask is sent to its main chat as its first job. Omit preferredModelSelection unless the user explicitly asked for a specific model. The factory cannot grant itself access or install templates.",
+    "Create a persistent R3 bot after user approval (read bot_design_guide first). Pass name and rolePrompt, plus optional playbooks, routines, and firstTask. Omit preferredModelSelection unless explicitly asked. Cannot self-grant access or install templates.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...BotFactoryCreateInput.fields,
@@ -142,7 +142,7 @@ const BotCreateTool = Tool.make("bot_create", {
 const BotUpdateTool = Tool.make("bot_update", {
   ...shared,
   description:
-    "Update an R3 bot by id. Omitted fields keep their values. archived=true archives it, archived=false restores it. Read bot_design_guide for permissions and field meanings.",
+    "Update an R3 bot by id (omitted fields stay unchanged; archived toggles archive state). Read bot_design_guide for fields and permissions.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...BotFactoryUpdateInput.fields,
@@ -157,8 +157,7 @@ const BotUpdateTool = Tool.make("bot_update", {
 
 const BotDesignGuideTool = Tool.make("bot_design_guide", {
   ...shared,
-  description:
-    "Read the R3 bot design guide, including field meanings, permissions and worked examples.",
+  description: "Read the R3 bot design guide: field meanings, permissions, examples.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({ guide: Schema.String }),
 })
@@ -186,7 +185,7 @@ const BotHatchSetupTool = Tool.make("bot_hatch_setup", {
 const BotOpenTool = Tool.make("bot_open", {
   ...shared,
   description:
-    "Open a bot's main thread by `botId` or `handle`, creating it if needed, and optionally send a message.",
+    "Open a bot's main thread by `botId` or `handle` (creating if needed) and optionally send a message.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     botId: Schema.optional(BotId),

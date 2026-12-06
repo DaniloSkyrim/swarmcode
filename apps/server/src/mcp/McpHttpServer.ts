@@ -1868,9 +1868,20 @@ const layerToolExposure = Layer.effect(
         })),
       (target) =>
         listChangedPermit.withPermits(1)(
-          server.notifications["notifications/tools/list_changed"](
-            target === undefined ? {} : { _meta: { [MCP_LIST_CHANGED_TARGET_META]: target } },
-          ),
+          Effect.gen(function* () {
+            yield* server.notifications["notifications/tools/list_changed"](
+              target === undefined ? {} : { _meta: { [MCP_LIST_CHANGED_TARGET_META]: target } },
+            );
+            const hasRequestContext = Option.isSome(
+              yield* Effect.serviceOption(McpSchema.McpRequestContext),
+            );
+            if (!hasRequestContext) {
+              // Without McpRequestContext, Effect's McpServer acknowledges before its scheduled
+              // pendingListChanges task drains; yield a macrotask so targeted alerts don't coalesce.
+              // @effect-diagnostics-next-line effectSleepZeroToYieldNow:off -- must yield a macrotask to drain scheduleTask(..., 0).
+              yield* Effect.sleep(Duration.zero);
+            }
+          }),
         ),
     );
     if (serverConfig !== undefined) {
