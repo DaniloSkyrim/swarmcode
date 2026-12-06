@@ -474,10 +474,10 @@ export default function DiffPanel({
       ignoreWhitespace: diffIgnoreWhitespace,
       cacheScope: selectedTurn ? `turn:${selectedTurn.runId}` : null,
     },
-    { enabled: (isGitRepo || hasRepositoryChanges) && selectedTurn !== undefined },
+    { enabled: visible && (isGitRepo || hasRepositoryChanges) && selectedTurn !== undefined },
   );
   const branchDiffPreviewInput =
-    canReadFiles && isGitSelection && activeThread && gitCwd
+    visible && canReadFiles && isGitSelection && activeThread && gitCwd
       ? {
           cwd: gitCwd,
           ...(selectedBaseRef ? { baseRef: selectedBaseRef } : {}),
@@ -508,8 +508,8 @@ export default function DiffPanel({
     selectedGitScope === "unstaged"
       ? workingTreeStatusRevision(gitCwdStatusQuery.data)
       : branchChangesStatusRevision(gitCwdStatusQuery.data);
-  // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
-  // mounted while hidden, so a mutation made then is already reflected when it shows.
+  // Read under the workspace mutation id while visible; revisionedQuery tracks the last read
+  // revision outside the atom node, so mutations made while hidden refetch when shown.
   const branchDiffPreviewAtom =
     branchDiffPreviewInput && activeThread
       ? revisionedQuery(
@@ -718,7 +718,8 @@ export default function DiffPanel({
     }
     return currentLoadDiffFiles(fileDiff);
   });
-  const canSelectBranchBase = canReadFiles && canRefreshGitDiff && selectedGitScope === "branch";
+  const canSelectBranchBase =
+    visible && canReadFiles && canRefreshGitDiff && selectedGitScope === "branch";
   const branchRefsCwd = branchDiffPreview.data?.cwd ?? gitCwd;
   const localBranchRefs = useEnvironmentQuery(
     canSelectBranchBase && activeThread && branchRefsCwd

@@ -3787,6 +3787,62 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect(
+      "skips numstat and caps partial untracked intent-to-add when untracked files exceed the review budget",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+          yield* Effect.forEach(
+            Array.from({ length: 160 }, (_, index) => `small-${index}.txt`),
+            (file) => writeTextFile(cwd, file, "tiny\n"),
+            { concurrency: 32, discard: true },
+          );
+          yield* writeTextFile(cwd, "large.data", "");
+          yield* fileSystem.truncate(pathService.join(cwd, "large.data"), 257 * 1024 * 1024);
+
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let numstatCalls = 0;
+          let indexedSmallCount: number | undefined;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes("--numstat")) {
+                numstatCalls += 1;
+              }
+              if (
+                command.args.includes("--patch") &&
+                typeof command.options.env?.GIT_INDEX_FILE === "string"
+              ) {
+                const indexBytes = NodeFS.readFileSync(command.options.env.GIT_INDEX_FILE).toString(
+                  "latin1",
+                );
+                indexedSmallCount = new Set(indexBytes.match(/small-\d+\.txt/g) ?? []).size;
+              }
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
+
+          assert.strictEqual(numstatCalls, 0);
+          assert.isDefined(indexedSmallCount);
+          assert.isAtLeast(indexedSmallCount!, 1);
+          assert.isAtMost(indexedSmallCount!, 128);
+          const source = preview.sources.find((entry) => entry.kind === "working-tree")!;
+          assert.isUndefined(source.files);
+          assert.isUndefined(source.patchesDeferred);
+          assert.isTrue(source.truncated);
+          assert.include(source.diff, "+# tracked change");
+          assert.notInclude(source.diff, "large.data");
+        }).pipe(Effect.provide(layerServerConfig)),
+    );
+
     it.effect("reports renamed and non-ASCII files by paths that can be committed", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

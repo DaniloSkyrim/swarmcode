@@ -106,6 +106,10 @@ const REVIEW_TRACKED_PREVIEW_CAPACITY = 16;
 const REVIEW_TRACKED_PREVIEW_TTL_MS = 30_000;
 // git diff reads every untracked byte (~5 ms/MB), so larger untracked input stays out of the review index.
 const REVIEW_UNTRACKED_MAX_BYTES = 256 * 1024 * 1024;
+// Once untracked files exceed the full budget, getReviewDiffPreview drops per-file stats and emits
+// only a bounded patch; cap partial intent-to-add entries tightly to avoid multi-second git diffs.
+const REVIEW_UNTRACKED_PARTIAL_MAX_FILES = 128;
+const REVIEW_UNTRACKED_PARTIAL_MAX_BYTES = 2 * 1024 * 1024;
 // The listing walks the whole untracked tree before the cap applies, so a folder whose listing
 // failed (too many files, output limit, timeout) is not listed again on every status poll.
 const UNTRACKED_TOTALS_RETRY_MIN_MS = 60_000;
@@ -2456,7 +2460,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly roots: string;
       readonly count: number;
       readonly retryAt: number;
-      readonly detail: string;
     }
   >();
   // Keyed by cwd: the HEAD and merge base whose totals diff failed, retried after a backoff.
@@ -5509,15 +5512,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: 16 },
     );
     // Smallest first, so which files fit does not depend on how their names sort.
+    const sortedSizes = sizes.toSorted((left, right) => left.size - right.size);
+    let totalBytes = 0;
+    let omitted = false;
+    for (const { size } of sortedSizes) {
+      totalBytes += size;
+      if (totalBytes > REVIEW_UNTRACKED_MAX_BYTES) {
+        omitted = true;
+        break;
+      }
+    }
+    if (omitted && !allowPartial) return { env: undefined, omitted: true };
+    const maxFiles = omitted ? REVIEW_UNTRACKED_PARTIAL_MAX_FILES : sortedSizes.length;
+    const maxBytes = omitted ? REVIEW_UNTRACKED_PARTIAL_MAX_BYTES : REVIEW_UNTRACKED_MAX_BYTES;
     const pathsToAdd: string[] = [];
     let bytes = 0;
-    for (const { relativePath, size } of sizes.toSorted((left, right) => left.size - right.size)) {
+    for (const { relativePath, size } of sortedSizes) {
+      if (pathsToAdd.length >= maxFiles) break;
       bytes += size;
-      if (bytes > REVIEW_UNTRACKED_MAX_BYTES) break;
+      if (bytes > maxBytes) break;
       pathsToAdd.push(relativePath);
     }
-    const omitted = pathsToAdd.length < candidates.length;
-    if (pathsToAdd.length === 0 || (omitted && !allowPartial)) return { env: undefined, omitted };
+    if (pathsToAdd.length === 0) return { env: undefined, omitted };
 
     const prefix = `t3code-review-index-${process.pid}-`;
     // The pathspec excludes every other entry, so an index holding only the added paths diffs
@@ -5769,12 +5785,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remembered.roots === rootsKey &&
       (yield* Clock.currentTimeMillis) < remembered.retryAt
     ) {
-      return yield* new GitCommandError({
-        operation: "GitVcsDriver.readBranchChangeTotals",
-        command: "git ls-files",
-        cwd,
-        detail: remembered.detail,
-      });
+      return undefined;
     }
     // Status always lists untracked files, so no roots means there are none to scan.
     const untracked =
@@ -5797,18 +5808,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         retryAt:
           (yield* Clock.currentTimeMillis) +
           Math.min(UNTRACKED_TOTALS_RETRY_MIN_MS * 2 ** (count - 1), UNTRACKED_TOTALS_RETRY_MAX_MS),
-        detail: untracked.unavailable,
       });
       if (untrackedTotalsFailures.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
         const oldestKey = untrackedTotalsFailures.keys().next().value;
         if (oldestKey !== undefined) untrackedTotalsFailures.delete(oldestKey);
       }
-      return yield* new GitCommandError({
-        operation: "GitVcsDriver.readBranchChangeTotals",
-        command: "git ls-files",
-        cwd,
-        detail: untracked.unavailable,
-      });
+      return undefined;
     }
     untrackedTotalsFailures.delete(cwd);
     const readNumstat = (ref: string) =>
@@ -6217,8 +6222,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ref: string | null,
       env?: NodeJS.ProcessEnv,
       metadataOnly = false,
+      includeStats = true,
     ) {
       if (ref === null) return { stdout: "", stdoutTruncated: false, files: [] };
+      if (!includeStats) {
+        const result = yield* executeGit(
+          "GitVcsDriver.getReviewDiffPreview.patch",
+          cwd,
+          [...diffArgs, "--patch", ref, "--", ...pathArgs],
+          {
+            allowNonZeroExit: true,
+            maxOutputBytes: patchLimit,
+            appendTruncationMarker: true,
+            env,
+          },
+        );
+        if (result.exitCode === 0) return { ...result, files: undefined };
+        if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
+          const emptyTree = yield* readEmptyTreeHash(cwd);
+          const unbornPatch = yield* executeGit(
+            "GitVcsDriver.getReviewDiffPreview.unbornPatch",
+            cwd,
+            [...diffArgs, "--patch", emptyTree, "--", ...pathArgs],
+            { maxOutputBytes: patchLimit, appendTruncationMarker: true, env },
+          );
+          return { ...unbornPatch, files: undefined };
+        }
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.getReviewDiffPreview.patch",
+          cwd,
+          command: "git diff --patch",
+          detail: "Could not read diff patch.",
+          exitCode: result.exitCode,
+        });
+      }
       const stat =
         env === undefined && ref === indexedRef && indexedStat !== undefined
           ? indexedStat
@@ -6248,13 +6285,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const metadataOnly = input.metadataOnly === true && !input.file && complete;
       const [dirty, base] =
         review.mergeBase === dirtyRef
-          ? yield* readTrackedDiff(dirtyRef, untracked?.env, metadataOnly).pipe(
+          ? yield* readTrackedDiff(dirtyRef, untracked?.env, metadataOnly, complete).pipe(
               Effect.map((result) => [result, result] as const),
             )
           : yield* Effect.all(
               [
-                readTrackedDiff(dirtyRef, untracked?.env, metadataOnly),
-                readTrackedDiff(review.mergeBase, untracked?.env, metadataOnly),
+                readTrackedDiff(dirtyRef, untracked?.env, metadataOnly, complete),
+                readTrackedDiff(review.mergeBase, untracked?.env, metadataOnly, complete),
               ],
               { concurrency: 2 },
             );
