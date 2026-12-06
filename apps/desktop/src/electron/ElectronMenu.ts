@@ -216,7 +216,7 @@ export const make = Effect.gen(function* () {
       const focused = Electron.webContents.getFocusedWebContents();
       // Only fall back to hostWebContents when the guest itself does not own a focused frame.
       const target =
-        focused && focused.focusedFrame !== null ? focused : (focused?.hostWebContents ?? focused);
+        focused?.focusedFrame != null ? focused : (focused?.hostWebContents ?? focused);
       if (target && !target.isDestroyed()) {
         target.pasteAndMatchStyle();
       }

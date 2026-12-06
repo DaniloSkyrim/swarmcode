@@ -401,19 +401,15 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
   const handleStopAll = async () => {
     if (!canOperate || stoppingAll || workingMembers.length === 0) return;
     setStoppingAll(true);
-    let results: PromiseSettledResult<Awaited<ReturnType<typeof interruptTurn>>>[];
-    try {
-      results = await Promise.allSettled(
-        workingMembers.map((member) =>
-          interruptTurn({
-            environmentId: props.environmentId,
-            input: { threadId: member.threadId },
-          }),
-        ),
-      );
-    } finally {
-      setStoppingAll(false);
-    }
+    const results = await Promise.allSettled(
+      workingMembers.map((member) =>
+        interruptTurn({
+          environmentId: props.environmentId,
+          input: { threadId: member.threadId },
+        }),
+      ),
+    );
+    setStoppingAll(false);
     const failedCount = results.filter(
       (entry) =>
         entry.status === "rejected" ||

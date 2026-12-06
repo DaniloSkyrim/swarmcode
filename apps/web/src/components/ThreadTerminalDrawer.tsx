@@ -1283,10 +1283,6 @@ function TerminalSessionViewport({
 
     return () => {
       cancelled = true;
-      if (exitNotificationTimerRef.current !== null) {
-        window.clearTimeout(exitNotificationTimerRef.current);
-        exitNotificationTimerRef.current = null;
-      }
       const hadFocus = mount.contains(document.activeElement);
       teardown?.();
       if (hasTerminalWriteAccess() && hadFocus && mount.isConnected) {

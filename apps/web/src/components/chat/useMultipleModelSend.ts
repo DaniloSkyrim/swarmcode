@@ -131,7 +131,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     let releasedComposer = false;
     let canRestoreDraft = () => false;
     let startedCount = 0;
-    try {
+    const runMultipleModelSend = async () => {
       // Anything thrown here (an attachment the server can no longer take)
       // fails every selection; the draft restore below still runs.
       const sendResult = await settlePromise(async () => {
@@ -324,11 +324,12 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           );
         }
       }
-    } finally {
+    };
+    await runMultipleModelSend().finally(() => {
       if (!releasedComposer) {
         sendInFlightRef.current = false;
         resetLocalDispatch();
       }
-    }
+    });
   };
 }

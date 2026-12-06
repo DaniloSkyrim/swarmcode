@@ -713,8 +713,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
       sendInFlightRef.current = true;
-      let started: AtomCommandResult<boolean, unknown>;
-      try {
+      const runSideChatSend = async () => {
         if (capabilities.supportsAttachmentUploads)
           startDraftAttachmentUploads(snapshot.attachments);
         // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
@@ -725,7 +724,7 @@ export function useComposerSend(input: ComposerSendInput) {
             composerRef.current?.resetCursorState();
           }
         }
-        started = await settlePromise(async () => {
+        return settlePromise(async () => {
           if (!hasSendableContent) return onSideChat(undefined);
           const attachments = await prepareTurnAttachments({
             environmentId,
@@ -751,9 +750,10 @@ export function useComposerSend(input: ComposerSendInput) {
             titleSeed: deriveComposerSendTitle(snapshot),
           });
         });
-      } finally {
+      };
+      const started = await runSideChatSend().finally(() => {
         sendInFlightRef.current = false;
-      }
+      });
       const startedOk = started._tag === "Success" && started.value;
       if (started._tag === "Failure") {
         const error = squashAtomCommandFailure(started);
@@ -1130,8 +1130,7 @@ export function useComposerSend(input: ComposerSendInput) {
       sendInFlightRef.current = true;
       // The commands are read as they are now, which takes a round trip, so the send shows as sending.
       const showsWait = isCurrentRouteThread();
-      let layoutApproval: Awaited<ReturnType<typeof ensureWorktreeLayoutApproved>>;
-      try {
+      const requestLayoutApproval = async () => {
         if (showsWait) {
           beginLocalDispatch({
             preparingWorktree: true,
@@ -1141,15 +1140,16 @@ export function useComposerSend(input: ComposerSendInput) {
                 : submissionIntent,
           });
         }
-        layoutApproval = await ensureWorktreeLayoutApproved({
+        return ensureWorktreeLayoutApproved({
           environmentId,
           projectId: activeProject.id,
           projectTitle: activeProject.title,
         });
-      } finally {
+      };
+      const layoutApproval = await requestLayoutApproval().finally(() => {
         sendInFlightRef.current = false;
         if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
-      }
+      });
       if (layoutApproval.status === "cancelled") return;
       if (layoutApproval.status === "blocked") {
         setThreadError(threadIdForSend, layoutApproval.message);
@@ -1238,7 +1238,7 @@ export function useComposerSend(input: ComposerSendInput) {
     let delegatedSendInFlight = false;
     let startedLocalDispatch = false;
     let turnStartSucceeded = false;
-    try {
+    const runSend = async () => {
       const sendGeneration = ++composerSendGenerationRef.current;
       const attachmentCapabilitiesBeforeUpload = readLiveAttachmentCapabilities();
       if (attachmentCapabilitiesBeforeUpload.fileBlockReason !== null) {
@@ -1975,7 +1975,8 @@ export function useComposerSend(input: ComposerSendInput) {
           }
         }
       }
-    } finally {
+    };
+    await runSend().finally(() => {
       if (!delegatedSendInFlight) {
         sendInFlightRef.current = false;
         setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
@@ -1988,7 +1989,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }
         }
       }
-    }
+    });
   };
 
   const onSendLatest = useStableCallback(onSend);

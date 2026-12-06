@@ -103,7 +103,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     const threadId = activeThread.id;
     sendInFlightRef.current = true;
     setResumingThreadKeys((current) => new Set(current).add(routeThreadKey));
-    try {
+    const runResume = async () => {
       setThreadError(threadId, null);
       // Commands settle into a result, so this always runs.
       const resume = async () => {
@@ -158,14 +158,15 @@ export function useComposerResume(input: ComposerResumeInput) {
         clearUsageLimitsFor(routeThreadKey);
         if (currentRouteThreadKeyRef.current === routeThreadKey) scrollToEnd();
       }
-    } finally {
+    };
+    await runResume().finally(() => {
       sendInFlightRef.current = false;
       setResumingThreadKeys((current) => {
         const next = new Set(current);
         next.delete(routeThreadKey);
         return next;
       });
-    }
+    });
   };
 
   return { onResume, isResuming };
