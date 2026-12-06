@@ -486,13 +486,18 @@ export const layer: Layer.Layer<
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
+        readonly dirtyChanged?: boolean;
         /** Epoch seconds. */
         readonly seenAt: number;
       }
     >();
     const noteRepositoryState = Effect.fnUntraced(function* (
       scopeId: CheckpointScopeId,
-      state: { readonly ordinal: number; readonly cleanHead: string | null },
+      state: {
+        readonly ordinal: number;
+        readonly cleanHead: string | null;
+        readonly dirtyChanged?: boolean;
+      },
     ) {
       const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       setBoundedEntry(
@@ -796,8 +801,9 @@ export const layer: Layer.Layer<
           const captureRootOrFallback = Effect.gen(function* () {
             if (input.skipFastPath !== true && input.ordinalWithinScope > 0) {
               const stored = repositoryStates.get(input.scope.id);
-              const previousCleanHead =
-                stored?.ordinal === input.ordinalWithinScope - 1 ? stored.cleanHead : null;
+              const previousState =
+                stored?.ordinal === input.ordinalWithinScope - 1 ? stored : undefined;
+              const previousCleanHead = previousState?.cleanHead ?? null;
               if (
                 previousCleanHead !== null &&
                 (input.excludePaths === undefined || input.excludePaths.length === 0)
@@ -836,23 +842,29 @@ export const layer: Layer.Layer<
                   }
                 }
               }
-              const copiedUnchanged = yield* Effect.suspend(() =>
-                checkpointStore.copyCheckpointRefIfUnchanged({
-                  cwd: input.scope.cwd,
-                  fromCheckpointRef: previousCheckpointRef,
-                  toCheckpointRef: checkpointRef,
-                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-                }),
-              ).pipe(
-                Effect.catchCause((cause) =>
-                  Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(false),
-                ),
-              );
-              if (copiedUnchanged) {
-                repositoryStates.delete(input.scope.id);
-                yield* Cache.invalidate(captureTimeouts, input.scope.cwd);
-                yield* noteCapture(input.scope.cwd, false);
-                return { status: "ready" as const, unchanged: true as const };
+              // Skip the unchanged-index status scan during active dirty edit streaks to avoid
+              // scanning the worktree twice; a settled unchanged capture clears dirtyChanged.
+              if (previousState?.dirtyChanged !== true) {
+                const copiedUnchanged = yield* Effect.suspend(() =>
+                  checkpointStore.copyCheckpointRefIfUnchanged({
+                    cwd: input.scope.cwd,
+                    fromCheckpointRef: previousCheckpointRef,
+                    toCheckpointRef: checkpointRef,
+                    ...(input.excludePaths === undefined
+                      ? {}
+                      : { excludePaths: input.excludePaths }),
+                  }),
+                ).pipe(
+                  Effect.catchCause((cause) =>
+                    Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(false),
+                  ),
+                );
+                if (copiedUnchanged) {
+                  repositoryStates.delete(input.scope.id);
+                  yield* Cache.invalidate(captureTimeouts, input.scope.cwd);
+                  yield* noteCapture(input.scope.cwd, false);
+                  return { status: "ready" as const, unchanged: true as const };
+                }
               }
             }
             repositoryStates.delete(input.scope.id);
@@ -870,6 +882,13 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+            if (input.skipFastPath !== true && range !== null && !range.unchanged) {
+              yield* noteRepositoryState(input.scope.id, {
+                ordinal: input.ordinalWithinScope,
+                cleanHead: null,
+                dirtyChanged: true,
+              });
+            }
             return { status: "ready" as const, range };
           }).pipe(
             Effect.timeout(POST_TURN_CAPTURE_BUDGET),
