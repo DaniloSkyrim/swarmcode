@@ -29,6 +29,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -37,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
@@ -749,6 +751,7 @@ function layerTest(input: {
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly botStoreLayer?: Layer.Layer<BotStore.BotStore>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly providerEventIngestorLayer?: Layer.Layer<ProviderEventIngestor.ProviderEventIngestorV2>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -822,22 +825,24 @@ function layerTest(input: {
     input.pauseResolve === undefined
       ? layerTestMcpRegistry
       : layerPausingMcpRegistry(input.pauseResolve);
-  const layerProviderEventIngestorTest = ProviderEventIngestor.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: () => Effect.undefined,
-        }),
-        layerConfiguredEventSink,
-        IdAllocator.layer,
-        layerTestStores,
-        ThreadCommandExecutor.layer,
-        Layer.mock(GitVcsDriver.GitVcsDriver)({
-          resolveBranchName: () => Effect.succeed(null),
-        }),
+  const layerProviderEventIngestorTest =
+    input.providerEventIngestorLayer ??
+    ProviderEventIngestor.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+            getInstance: () => Effect.undefined,
+          }),
+          layerConfiguredEventSink,
+          IdAllocator.layer,
+          layerTestStores,
+          ThreadCommandExecutor.layer,
+          Layer.mock(GitVcsDriver.GitVcsDriver)({
+            resolveBranchName: () => Effect.succeed(null),
+          }),
+        ),
       ),
-    ),
-  );
+    );
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
@@ -5391,6 +5396,180 @@ it.effect(
             state,
             idleTimeoutMs: 60 * 60_000,
             maxWarmSessions: 2,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 preserves Cause.interrupt on interrupted detach and returns from open without blocking on slow LRU eviction",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const scopeCloseReached = yield* Deferred.make<void>();
+      const scopeCloseGate = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const openFor = Effect.fnUntraced(function* (label: string) {
+          const threadId = ThreadId.make(`thread-async-evict-${label}`);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [
+              yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return { threadId, providerSessionId };
+        });
+
+        const first = yield* openFor("first");
+        yield* TestClock.adjust("1 second");
+        // Opening second exceeds maxWarmSessions=1; open() must return while first's scope close is still blocked.
+        const second = yield* openFor("second");
+        assert.isFalse(yield* manager.isLive(first.providerSessionId));
+        assert.isTrue(yield* manager.isLive(second.providerSessionId));
+        yield* Deferred.await(scopeCloseReached);
+        yield* Deferred.succeed(scopeCloseGate, undefined);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            maxWarmSessions: 1,
+            hangSessionScopeClose: true,
+            scopeCloseReached,
+            scopeCloseGate,
+          }),
+        ),
+      );
+
+      // Interrupting detach while scope close is blocked propagates Cause.interrupt (not ProviderSessionReleaseError).
+      const detachState = yield* Ref.make(emptyState);
+      const detachCloseReached = yield* Deferred.make<void>();
+      const detachCloseGate = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-detach-interrupt");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const detachFiber = yield* manager
+          .detach({
+            providerSessionId,
+            threadId,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(detachCloseReached);
+        yield* Fiber.interrupt(detachFiber);
+        const detachExit = yield* Fiber.await(detachFiber);
+        assert.isTrue(Exit.isFailure(detachExit));
+        if (Exit.isFailure(detachExit)) {
+          assert.isTrue(Cause.hasInterruptsOnly(detachExit.cause));
+        }
+        yield* Deferred.succeed(detachCloseGate, undefined);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state: detachState,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60 * 60_000,
+            hangSessionScopeClose: true,
+            scopeCloseReached: detachCloseReached,
+            scopeCloseGate: detachCloseGate,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 retries transient SQLite LockTimeoutError in startEventPump without releasing the shared session",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const attempts = yield* Ref.make(0);
+      const firstAttemptFailed = yield* Deferred.make<void>();
+      const ingested = yield* Deferred.make<void>();
+      const threadId = ThreadId.make("thread-pump-retry");
+      const ingestorLayer = Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+        ingestNormalized: (input) =>
+          Ref.updateAndGet(attempts, (n) => n + 1).pipe(
+            Effect.flatMap((attempt) =>
+              attempt === 1
+                ? Deferred.succeed(firstAttemptFailed, undefined).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ProviderEventIngestor.ProviderEventPublishError({
+                          providerSessionId: input.providerSessionId,
+                          eventCount: 1,
+                          cause: new SqlError.SqlError({
+                            reason: new SqlError.LockTimeoutError({
+                              cause: new Error("SQLITE_BUSY: database is locked"),
+                            }),
+                          }),
+                        }),
+                      ),
+                    ),
+                  )
+                : Deferred.succeed(ingested, undefined).pipe(Effect.as([])),
+            ),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const queue = (yield* Ref.get(state)).eventQueues.get(providerSessionId);
+        assert.isDefined(queue);
+        const now = yield* DateTime.now;
+        yield* Queue.offer(queue!, {
+          type: "provider_thread.updated",
+          driver: CODEX_DRIVER,
+          sessionScoped: true,
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId: "native-pump-retry",
+          }),
+        });
+        yield* Deferred.await(firstAttemptFailed);
+        yield* TestClock.adjust(Duration.millis(200));
+        yield* Deferred.await(ingested);
+        assert.equal(yield* Ref.get(attempts), 2);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            providerEventIngestorLayer: ingestorLayer,
           }),
         ),
       );

@@ -224,6 +224,7 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
+  readonly awaitControlAvailable?: Effect.Effect<void>;
   readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
   readonly enqueue: (
@@ -261,9 +262,11 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly excludeRestartContinuations?: boolean;
     readonly maxRunningTitleGenerations?: number;
+    readonly onlyEffectTypes?: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
+    readonly onlyEffectTypes?: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
@@ -331,24 +334,33 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const available = yield* Queue.dropping<void>(64);
+    const controlAvailable = yield* Queue.dropping<void>(64);
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
-    const settledSignals = new Map<string, Deferred.Deferred<void>>();
+    const settledSignals = new Map<
+      string,
+      { readonly deferred: Deferred.Deferred<void>; waiters: number }
+    >();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
       Effect.forEach(
         effectIds,
         (effectId) => {
-          const signal = settledSignals.get(effectId);
-          if (signal === undefined) return Effect.void;
+          const entry = settledSignals.get(effectId);
+          if (entry === undefined) return Effect.void;
           settledSignals.delete(effectId);
-          return Deferred.succeed(signal, undefined);
+          return Deferred.succeed(entry.deferred, undefined);
         },
         { discard: true },
       );
-    const notifyAvailable = (count = 1) =>
-      Queue.offerAll(
-        available,
-        Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
-      ).pipe(Effect.asVoid);
+    const notifyAvailable = (count = 1) => {
+      const tokens = Array.from(
+        { length: Math.min(64, Math.max(0, Math.floor(count))) },
+        () => undefined,
+      );
+      return Queue.offerAll(available, tokens).pipe(
+        Effect.andThen(Queue.offerAll(controlAvailable, tokens)),
+        Effect.asVoid,
+      );
+    };
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
@@ -399,8 +411,29 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
             -- not wait for it. A steer the interrupt overtakes is requeued as unread.
             AND NOT (
-              candidate.effect_type = 'provider-turn.interrupt'
-              AND active.effect_type = 'provider-turn.steer'
+              candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
+              AND (
+                active.effect_type IN (
+                  'provider-turn.steer',
+                  'provider-turn.start',
+                  'checkpoint.capture',
+                  'provider-session.apply-model-selection',
+                  'provider-session.apply-thread-title'
+                )
+                OR (active.status = 'pending' AND active.attempt_count > 0)
+              )
+            )
+            AND NOT (
+              candidate.effect_type = 'provider-session.detach'
+              AND COALESCE(json_extract(candidate.payload_json, '$.revokeMcpCredential'), 0) = 1
+              AND (
+                active.effect_type IN (
+                  'checkpoint.capture',
+                  'provider-session.apply-model-selection',
+                  'provider-session.apply-thread-title'
+                )
+                OR (active.status = 'pending' AND active.attempt_count > 0)
+              )
             )
         )
         AND ${
@@ -506,6 +539,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       awaitAvailable: Queue.take(available),
+      awaitControlAvailable: Queue.take(controlAvailable),
       notifyAvailable,
       listByCommandId: (commandId) =>
         sql<EffectRow>`
@@ -581,13 +615,28 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }),
       awaitSettled: Effect.fn("EffectOutbox.awaitSettled")(function* (effectId) {
         // Registered before the read, so a settle right after it still resolves.
-        const signal = settledSignals.get(effectId) ?? Deferred.makeUnsafe<void>();
-        settledSignals.set(effectId, signal);
-        const effect = yield* service.get(effectId);
-        if (Option.exists(effect, ({ status }) => status === "pending" || status === "running")) {
-          return yield* Deferred.await(signal);
-        }
-        yield* signalSettled([effectId]);
+        const entry = settledSignals.get(effectId) ?? {
+          deferred: Deferred.makeUnsafe<void>(),
+          waiters: 0,
+        };
+        entry.waiters += 1;
+        settledSignals.set(effectId, entry);
+        yield* Effect.gen(function* () {
+          const effect = yield* service.get(effectId);
+          if (Option.exists(effect, ({ status }) => status === "pending" || status === "running")) {
+            return yield* Deferred.await(entry.deferred);
+          }
+          yield* signalSettled([effectId]);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              entry.waiters -= 1;
+              if (entry.waiters <= 0 && settledSignals.get(effectId) === entry) {
+                settledSignals.delete(effectId);
+              }
+            }),
+          ),
+        );
       }),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
@@ -624,7 +673,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, excludeRestartContinuations = false, maxRunningTitleGenerations }) {
+        function* ({
+          workerId,
+          excludeRestartContinuations = false,
+          maxRunningTitleGenerations,
+          onlyEffectTypes,
+        }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
@@ -645,6 +699,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 maxRunningTitleGenerations,
               )}
                 AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
+                AND ${
+                  onlyEffectTypes !== undefined && onlyEffectTypes.length > 0
+                    ? sql`candidate.effect_type IN ${sql.in(onlyEffectTypes)}`
+                    : sql`1 = 1`
+                }
               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
               LIMIT 1
             )
@@ -679,11 +738,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       nextClaimableAt: Effect.fnUntraced(
         function* ({
           maxRunningTitleGenerations,
-        }: { readonly maxRunningTitleGenerations?: number } = {}) {
+          onlyEffectTypes,
+        }: {
+          readonly maxRunningTitleGenerations?: number;
+          readonly onlyEffectTypes?: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+        } = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT MIN(candidate.available_at) AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
+              AND ${
+                onlyEffectTypes !== undefined && onlyEffectTypes.length > 0
+                  ? sql`candidate.effect_type IN ${sql.in(onlyEffectTypes)}`
+                  : sql`1 = 1`
+              }
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
           const availableAt = rows[0]?.available_at;
           if (availableAt === undefined || availableAt === null) return Option.none();

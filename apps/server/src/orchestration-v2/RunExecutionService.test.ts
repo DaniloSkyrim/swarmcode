@@ -42,6 +42,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
@@ -4642,5 +4643,303 @@ it.effect.each(["timeout", "external-interrupt"] as const)(
           ["node.updated", "failed"],
         ],
       );
+    }),
+);
+
+it.effect(
+  "continues to startTurn if a forked baseline fiber is interrupted prematurely before join",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:run-execution-baseline-interrupted");
+      const runId = RunId.make("run:run-execution-baseline-interrupted");
+      const attemptId = RunAttemptId.make("attempt:run-execution-baseline-interrupted");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      const checkpointScope = {
+        id: CheckpointScopeId.make("scope:run-execution-baseline-interrupted"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("node:run-execution-baseline-interrupted"),
+        parentScopeId: null,
+        providerThreadId: ProviderThreadId.make(
+          "provider-thread:run-execution-baseline-interrupted",
+        ),
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: process.cwd(),
+        createdAt: DateTime.makeUnsafe("2026-09-01T12:00:00Z"),
+      } satisfies OrchestrationV2CheckpointScope;
+      const run = {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        status: "running",
+      } as OrchestrationV2Run;
+      const promptStarted = yield* Deferred.make<void>();
+      const layerTest = RunExecutionService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            McpAppModelContext.layerEmpty,
+            PreviewAgentActivity.layer,
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              captureBaseline: () => Effect.never,
+            }),
+            layerTurnItemPositionsTest,
+            mockEventSink({}),
+            IdAllocator.layer,
+            ThreadCommandExecutor.layer,
+            Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+              ingestNormalized: () => Effect.succeed([]),
+            }),
+            ServerSettings.layerTest(),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
+        const shortLivedScope = yield* Scope.make();
+        const baseline = yield* runExecution.forkBaseline({
+          appThread: rootAppThread(threadId),
+          run,
+          checkpointScope,
+          scope: shortLivedScope,
+        });
+        yield* Scope.close(shortLivedScope, Exit.void);
+
+        yield* runExecution.startRootRun({
+          commandId: CommandId.make("command:run-execution-baseline-interrupted"),
+          appThread: rootAppThread(threadId),
+          providerSessionId: ProviderSessionId.make("session:run-execution-baseline-interrupted"),
+          session: {
+            events: Stream.never,
+            startTurn: () => Deferred.succeed(promptStarted, undefined).pipe(Effect.asVoid),
+            interruptTurn: () => Effect.void,
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          run,
+          rootNode: {
+            id: NodeId.make("node:run-execution-baseline-interrupted"),
+            status: "running",
+          } as OrchestrationV2ExecutionNode,
+          checkpointScope,
+          providerThread: {
+            id: ProviderThreadId.make("provider-thread:run-execution-baseline-interrupted"),
+            driver,
+          } as OrchestrationV2ProviderThread,
+          attempt: {
+            id: attemptId,
+            providerTurnId: null,
+            status: "running",
+          } as OrchestrationV2RunAttempt,
+          attemptId,
+          baseline,
+          providerTurnOrdinal: 1,
+          message: {
+            messageId: MessageId.make("message:run-execution-baseline-interrupted"),
+            text: "Prompt must still run.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+            approvalPolicy: "never",
+            sandboxPolicy: {
+              type: "readOnly",
+              access: { type: "fullAccess" },
+              networkAccess: false,
+            },
+          },
+        });
+        yield* Deferred.await(promptStarted);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
+
+it.effect(
+  "settles the running run and interrupts providerEventFiber when post-subscription setup fails, and interrupts in-flight startTurn on external interrupt",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:run-execution-post-start-hardening");
+      const runId = RunId.make("run:run-execution-post-start-hardening");
+      const attemptId = RunAttemptId.make("attempt:run-execution-post-start-hardening");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      const providerThreadId = ProviderThreadId.make("provider-thread:run-execution-post-start");
+      const rootNodeId = NodeId.make("node:run-execution-post-start");
+      const checkpointScope = {
+        id: CheckpointScopeId.make("scope:run-execution-post-start"),
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        parentScopeId: null,
+        providerThreadId,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: process.cwd(),
+        createdAt: DateTime.makeUnsafe("2026-09-01T12:00:00Z"),
+      } satisfies OrchestrationV2CheckpointScope;
+
+      // 1. Failure inside McpAppModelContext (after providerEventFiber is forked) settles the run and closes subscription.
+      const writes = yield* Ref.make<ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>>>([]);
+      const subscriptionClosed = yield* Deferred.make<void>();
+      const failingContextLayer = RunExecutionService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(McpAppModelContext.McpAppModelContext, {
+              listForThread: () => Effect.die("mcp app context read defect"),
+              update: () => Effect.void,
+              clear: () => Effect.void,
+            } as unknown as McpAppModelContext.McpAppModelContext["Service"]),
+            PreviewAgentActivity.layer,
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              captureBaseline: () => Effect.void,
+            }),
+            layerTurnItemPositionsTest,
+            mockEventSink({
+              writeIfRunCurrent: (input) =>
+                Ref.update(writes, (current) => [...current, input.events]).pipe(
+                  Effect.as({ committed: true, storedEvents: [] }),
+                ),
+            }),
+            IdAllocator.layer,
+            ThreadCommandExecutor.layer,
+            Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+              ingestNormalized: () => Effect.succeed([]),
+            }),
+            ServerSettings.layerTest(),
+          ),
+        ),
+      );
+      const baseInput = {
+        commandId: CommandId.make("command:run-execution-post-start"),
+        appThread: rootAppThread(threadId),
+        providerSessionId: ProviderSessionId.make("session:run-execution-post-start"),
+        run: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId,
+          status: "running",
+        } as OrchestrationV2Run,
+        rootNode: { id: rootNodeId, status: "running" } as OrchestrationV2ExecutionNode,
+        checkpointScope,
+        providerThread: { id: providerThreadId, driver } as OrchestrationV2ProviderThread,
+        attempt: {
+          id: attemptId,
+          providerTurnId: null,
+          status: "running",
+        } as OrchestrationV2RunAttempt,
+        attemptId,
+        providerTurnOrdinal: 1,
+        message: {
+          messageId: MessageId.make("message:run-execution-post-start"),
+          text: "Hello",
+          attachments: [],
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+        },
+        modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+        runtimePolicy: {
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          cwd: process.cwd(),
+          approvalPolicy: "never" as const,
+          sandboxPolicy: {
+            type: "readOnly" as const,
+            access: { type: "fullAccess" as const },
+            networkAccess: false,
+          },
+        },
+      };
+      yield* RunExecutionService.RunExecutionServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.startRootRun({
+            ...baseInput,
+            session: {
+              events: Stream.never,
+              subscribeEvents: Effect.succeed({
+                events: Stream.never,
+                close: Deferred.succeed(subscriptionClosed, undefined).pipe(Effect.asVoid),
+              }),
+              startTurn: () => Effect.void,
+              interruptTurn: () => Effect.void,
+            } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          }),
+        ),
+        Effect.provide(failingContextLayer),
+      );
+      yield* Deferred.await(subscriptionClosed);
+      assert.deepEqual(
+        (yield* Ref.get(writes))
+          .flat()
+          .filter(
+            (event) =>
+              event.type === "run.updated" ||
+              event.type === "run-attempt.updated" ||
+              event.type === "node.updated",
+          )
+          .map((event) => [event.type, event.payload.status]),
+        [
+          ["run-attempt.updated", "failed"],
+          ["run.updated", "failed"],
+          ["node.updated", "failed"],
+        ],
+      );
+
+      // 2. External interrupt while startTurn is in-flight invokes best-effort session.interruptTurn.
+      const startEntered = yield* Deferred.make<void>();
+      const interruptCalled =
+        yield* Deferred.make<ProviderAdapter.ProviderAdapterV2InterruptInput>();
+      const interruptSubClosed = yield* Deferred.make<void>();
+      const interruptLayer = RunExecutionService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            McpAppModelContext.layerEmpty,
+            PreviewAgentActivity.layer,
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              captureBaseline: () => Effect.void,
+            }),
+            layerTurnItemPositionsTest,
+            mockEventSink({}),
+            IdAllocator.layer,
+            ThreadCommandExecutor.layer,
+            Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+              ingestNormalized: () => Effect.succeed([]),
+            }),
+            ServerSettings.layerTest(),
+          ),
+        ),
+      );
+      const fiber = yield* RunExecutionService.RunExecutionServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.startRootRun({
+            ...baseInput,
+            session: {
+              events: Stream.never,
+              subscribeEvents: Effect.succeed({
+                events: Stream.never,
+                close: Deferred.succeed(interruptSubClosed, undefined).pipe(Effect.asVoid),
+              }),
+              startTurn: () =>
+                Deferred.succeed(startEntered, undefined).pipe(Effect.andThen(Effect.never)),
+              interruptTurn: (req: ProviderAdapter.ProviderAdapterV2InterruptInput) =>
+                Deferred.succeed(interruptCalled, req).pipe(Effect.asVoid),
+            } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          }),
+        ),
+        Effect.provide(interruptLayer),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(startEntered);
+      yield* Fiber.interrupt(fiber);
+      yield* Deferred.await(interruptSubClosed);
+      const interruptedReq = yield* Deferred.await(interruptCalled);
+      assert.equal(interruptedReq.providerThread.id, providerThreadId);
     }),
 );
