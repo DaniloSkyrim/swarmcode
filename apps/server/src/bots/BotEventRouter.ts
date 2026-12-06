@@ -36,6 +36,7 @@ const EVENT_RETRY_BASE_DELAY_MS = 100;
 const EVENT_RETRY_MAX_DELAY_MS = 1_000;
 const STREAM_RESTART_BASE_DELAY_MS = 250;
 const STREAM_RESTART_MAX_DELAY_MS = 30_000;
+const MAX_NON_BOT_THREAD_CACHE = 2_048;
 
 const boundedBackoffMs = (attempt: number, baseMs: number, maxMs: number) =>
   Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt - 1));
@@ -129,6 +130,32 @@ const make = Effect.gen(function* () {
   const memoryUpkeep = yield* Effect.serviceOption(BotMemoryUpkeepService.BotMemoryUpkeepService);
   const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const botLocks = new Map<BotId, Semaphore.Semaphore>();
+  const nonBotThreadIds = new Set<string>();
+  let lastBotsSignature = "";
+
+  const syncBotCacheState = (
+    activeBots: ReadonlyArray<{ readonly id: BotId; readonly mainThreadId: string | null }>,
+  ) => {
+    const signature = activeBots.map((bot) => `${bot.id}:${bot.mainThreadId ?? ""}`).join("\0");
+    if (signature === lastBotsSignature) return;
+    lastBotsSignature = signature;
+    nonBotThreadIds.clear();
+    if (botLocks.size > 0) {
+      const liveBotIds = new Set(activeBots.map((bot) => bot.id));
+      for (const botId of botLocks.keys()) {
+        if (!liveBotIds.has(botId)) botLocks.delete(botId);
+      }
+    }
+  };
+
+  const rememberNonBotThread = (threadId: string) => {
+    if (nonBotThreadIds.has(threadId)) return;
+    if (nonBotThreadIds.size >= MAX_NON_BOT_THREAD_CACHE) {
+      const oldest = nonBotThreadIds.values().next().value;
+      if (oldest !== undefined) nonBotThreadIds.delete(oldest);
+    }
+    nonBotThreadIds.add(threadId);
+  };
 
   const botLockFor = (botId: BotId) => {
     let lock = botLocks.get(botId);
@@ -161,6 +188,13 @@ const make = Effect.gen(function* () {
     run: OrchestrationV2Run,
   ) {
     if (Option.isNone(memoryUpkeep) || !isTerminalRunStatus(run.status)) return false;
+    // Fast in-memory check via BotStore cache so non-bot threads skip ProjectionStore SQLite lookups.
+    const activeBots = yield* store.listBots().pipe(Effect.mapError(routerError("bots.list")));
+    syncBotCacheState(activeBots);
+    if (activeBots.length === 0 || !activeBots.some((bot) => bot.mainThreadId !== null)) {
+      return false;
+    }
+    if (nonBotThreadIds.has(threadId)) return false;
     const thread = yield* findThread(threadId);
     if (thread === null) return false;
     const bot = yield* threadOwningBotByLookup(
@@ -171,7 +205,10 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(routerError("bots.getByMainThreadId"))),
       findThread,
     );
-    if (bot === null) return false;
+    if (bot === null) {
+      rememberNonBotThread(threadId);
+      return false;
+    }
     const { messages } = yield* projections
       .getThreadRecords(thread.id, ["messages"])
       .pipe(Effect.mapError(routerError("thread.records")));
