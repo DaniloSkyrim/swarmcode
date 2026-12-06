@@ -168,14 +168,13 @@ const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
 const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
-const DEFAULT_THREAD_RUN_LIMIT = 10;
+const DEFAULT_THREAD_RUN_LIMIT = 3;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
-// Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
-// chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
-const THREAD_READ_RESULT_MAX_BYTES = 30_000;
+// Keep MCP read results compact so repeated thread reads do not inflate context or trip client file spills.
+const THREAD_READ_RESULT_MAX_BYTES = 20_000;
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -1027,6 +1026,7 @@ function threadPullRequests(
   "pullRequests" | "pullRequestCount" | "openPullRequestCount"
 > {
   const visible = visibleThreadPullRequests(links ?? []);
+  if (visible.length === 0) return {};
   if (!includeLinks) return { pullRequestCount: visible.length };
   const open = visible.filter(
     (link) => link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed",

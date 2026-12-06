@@ -2128,6 +2128,66 @@ it.effect(
     ),
 );
 
+it.effect(
+  "detects rapid compaction loops on a worker, flags status, and alerts both worker and coordinator wakes",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, setStatus, emitProviderThreadContext, nextWake }) =>
+        Effect.gen(function* () {
+          // Single compaction does not trigger a loop alert.
+          yield* emitProviderThreadContext(workerId, {
+            usedTokens: 150_000,
+            maxTokens: 300_000,
+          });
+          yield* Effect.yieldNow;
+          yield* emitProviderThreadContext(workerId, {
+            usedTokens: 32_000,
+            maxTokens: 300_000,
+          });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          const afterOne = yield* swarm.status(coordinatorId);
+          assert.include(afterOne, "1 compaction");
+          assert.notInclude(afterOne, "[compaction loop]");
+
+          // Second compaction within the loop window (past debounce) triggers loop detection.
+          yield* TestClock.adjust("20 seconds");
+          yield* emitProviderThreadContext(workerId, {
+            usedTokens: 145_000,
+            maxTokens: 300_000,
+          });
+          yield* Effect.yieldNow;
+          yield* emitProviderThreadContext(workerId, {
+            usedTokens: 34_000,
+            maxTokens: 300_000,
+          });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          const afterTwo = yield* swarm.status(coordinatorId);
+          assert.include(afterTwo, "ctx ~34k/300k [compaction loop], 2 compactions");
+
+          yield* swarm.read(coordinatorId, {});
+          const coordWake = nextWake();
+          yield* swarm.post(workerId, { text: "@coordinator still digging" });
+          yield* coordWake;
+          assert.include(
+            sent.at(-1)!.text,
+            "Compaction loop: @worker (ctx ~34k/300k [compaction loop]): replace with a fresh worker",
+          );
+
+          setStatus(workerId, "completed");
+          const workerWake = nextWake();
+          yield* swarm.post(coordinatorId, { text: "@worker status?" });
+          yield* workerWake;
+          assert.include(
+            sent.at(-1)!.text,
+            "Compaction loop (ctx ~34k/300k [compaction loop], 2 compactions in 15m): stop re-reading files",
+          );
+        }),
+    ),
+);
+
 it.live(
   "guards against consecutive swarm_wait timeouts in one turn and resets on turn completion or board action",
   () =>

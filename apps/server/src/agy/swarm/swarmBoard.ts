@@ -21,6 +21,7 @@ export interface StoredMemberMetrics {
   totalTokens: number;
   lastContextTokens?: number;
   maxContextTokens?: number | null;
+  compactionCount?: number;
 }
 
 export const emptyMetrics = (): StoredMemberMetrics => ({
@@ -36,6 +37,7 @@ export function sumMetrics(
   entries: ReadonlyArray<StoredMemberMetrics | undefined>,
 ): StoredMemberMetrics {
   const total = emptyMetrics();
+  let compactions = 0;
   for (const item of entries) {
     if (item === undefined) continue;
     total.turns += item.turns;
@@ -44,7 +46,9 @@ export function sumMetrics(
     total.cachedInputTokens += item.cachedInputTokens;
     total.reasoningTokens += item.reasoningTokens;
     total.totalTokens += item.totalTokens;
+    compactions += item.compactionCount ?? 0;
   }
+  if (compactions > 0) total.compactionCount = compactions;
   return total;
 }
 

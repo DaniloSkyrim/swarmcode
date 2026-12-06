@@ -791,6 +791,11 @@ const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const formatK = (tokens: number) => `${Math.round(tokens / 1_000)}k`;
 
 const NEAR_COMPACTION_CAP_TOKENS = 140_000;
+const COMPACTION_DROP_MIN_PREV_TOKENS = 80_000;
+const COMPACTION_DROP_RATIO = 0.65;
+const COMPACTION_DEBOUNCE_MS = 15_000;
+const COMPACTION_LOOP_WINDOW_MS = 15 * 60_000;
+const COMPACTION_LOOP_THRESHOLD = 2;
 
 const contextWindowCap = (metrics: Board.StoredMemberMetrics): number | null =>
   metrics.maxContextTokens !== undefined &&
@@ -811,23 +816,33 @@ const isNearCompaction = (metrics: Board.StoredMemberMetrics | undefined): boole
   return metrics.lastContextTokens >= nearLimit;
 };
 
-const formatContextUsage = (metrics: Board.StoredMemberMetrics): string | null => {
+const formatContextUsage = (
+  metrics: Board.StoredMemberMetrics,
+  isLooping = false,
+): string | null => {
   if (metrics.lastContextTokens === undefined || metrics.lastContextTokens <= 0) {
     return null;
   }
   const ctxCap = contextWindowCap(metrics);
-  const nearTag = isNearCompaction(metrics) ? " [near compaction]" : "";
+  const pressureTag = isLooping
+    ? " [compaction loop]"
+    : isNearCompaction(metrics)
+      ? " [near compaction]"
+      : "";
   return ctxCap !== null
-    ? `ctx ~${formatK(metrics.lastContextTokens)}/${formatK(ctxCap)}${nearTag}`
-    : `ctx ~${formatK(metrics.lastContextTokens)}${nearTag}`;
+    ? `ctx ~${formatK(metrics.lastContextTokens)}/${formatK(ctxCap)}${pressureTag}`
+    : `ctx ~${formatK(metrics.lastContextTokens)}${pressureTag}`;
 };
 
-const formatStatusTelemetry = (member: Board.StoredMember): string => {
+const formatStatusTelemetry = (member: Board.StoredMember, isLooping = false): string => {
   if (!Board.isLive(member) || member.metrics === undefined) return "";
   const metrics = member.metrics;
   const parts: string[] = [];
-  const ctxLabel = formatContextUsage(metrics);
+  const ctxLabel = formatContextUsage(metrics, isLooping);
   if (ctxLabel !== null) parts.push(ctxLabel);
+  if ((metrics.compactionCount ?? 0) > 0) {
+    parts.push(`${metrics.compactionCount} compaction${metrics.compactionCount === 1 ? "" : "s"}`);
+  }
   if (metrics.inputTokens > 0) {
     const cachePct = Math.min(
       100,
@@ -988,6 +1003,51 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     });
   const coordinatorWakeCountBySwarm = new Map<string, number>();
   const coordinatorLastCtxBySwarm = new Map<string, number>();
+  const compactionTimestampsByThread = new Map<string, number[]>();
+  const pruneRecentCompactions = (threadId: string, nowMs: number): number[] => {
+    const existing = compactionTimestampsByThread.get(threadId);
+    if (existing === undefined) return [];
+    const cutoff = nowMs - COMPACTION_LOOP_WINDOW_MS;
+    const recent = existing.filter((ts) => ts >= cutoff);
+    if (recent.length === 0) compactionTimestampsByThread.delete(threadId);
+    else if (recent.length !== existing.length) compactionTimestampsByThread.set(threadId, recent);
+    return recent;
+  };
+  const isCompactionLooping = (threadId: string, nowMs: number): boolean =>
+    pruneRecentCompactions(threadId, nowMs).length >= COMPACTION_LOOP_THRESHOLD;
+  const recordMemberContextUsage = (
+    member: Board.StoredMember,
+    usedTokens: number,
+    maxTokens: number | null | undefined,
+    nowMs: number,
+  ): boolean => {
+    const current = (member.metrics ??= Board.emptyMetrics());
+    const prevCtx = current.lastContextTokens ?? 0;
+    let dirty = false;
+    if (
+      prevCtx >= COMPACTION_DROP_MIN_PREV_TOKENS &&
+      usedTokens > 0 &&
+      usedTokens < prevCtx * COMPACTION_DROP_RATIO
+    ) {
+      const recent = pruneRecentCompactions(member.threadId, nowMs);
+      const lastTs = recent.at(-1);
+      if (lastTs === undefined || nowMs - lastTs >= COMPACTION_DEBOUNCE_MS) {
+        recent.push(nowMs);
+        compactionTimestampsByThread.set(member.threadId, recent);
+        current.compactionCount = (current.compactionCount ?? 0) + 1;
+        dirty = true;
+      }
+    }
+    if (current.lastContextTokens !== usedTokens) {
+      current.lastContextTokens = usedTokens;
+      dirty = true;
+    }
+    if (maxTokens !== undefined && current.maxContextTokens !== maxTokens) {
+      current.maxContextTokens = maxTokens;
+      dirty = true;
+    }
+    return dirty;
+  };
   const dirtyMetricsSwarms = new Set<string>();
   const metricsDirtyGen = new Map<string, number>();
   const pendingMetricsFlushes = new Map<
@@ -1122,6 +1182,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       needsInputSinceByThread.clear();
       coordinatorWakeCountBySwarm.clear();
       coordinatorLastCtxBySwarm.clear();
+      compactionTimestampsByThread.clear();
       warmupSignalsByThread.clear();
       liveActivityByThread.clear();
       activeSinceBySwarm.clear();
@@ -2003,12 +2064,27 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         : skippedPrivateCount > 0
           ? `Caught up on #main through #${latest.seq} (+${skippedPrivateCount} unmentioned private-channel post${skippedPrivateCount === 1 ? "" : "s"}; read_board{channel:"*"} if needed).`
           : `Caught up #${latest.seq} (no need to call read_board).`;
+    const wakeNowMs = yield* Clock.currentTimeMillis;
     let contextPressureNote = "";
     if (target.role === "coordinator") {
+      const loopingWorkers: string[] = [];
+      const loopingNames = new Set<string>();
+      for (const member of swarm.members) {
+        if (
+          member.role !== "coordinator" &&
+          Board.isLive(member) &&
+          member.metrics !== undefined &&
+          isCompactionLooping(member.threadId, wakeNowMs)
+        ) {
+          const usage = formatContextUsage(member.metrics, true) ?? "ctx [compaction loop]";
+          loopingWorkers.push(`@${member.name} (${usage})`);
+          loopingNames.add(member.name);
+        }
+      }
       const saturatedSenders: string[] = [];
       const seenSenders = new Set<string>();
       for (const post of shown) {
-        if (seenSenders.has(post.from)) continue;
+        if (seenSenders.has(post.from) || loopingNames.has(post.from)) continue;
         seenSenders.add(post.from);
         const senderMember = Board.memberByName(swarm, post.from);
         if (
@@ -2024,9 +2100,29 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           }
         }
       }
-      if (saturatedSenders.length > 0) {
-        contextPressureNote = `\nContext pressure: ${saturatedSenders.join(", ")}: prefer a fresh worker for new large tasks instead of piling onto it.`;
+      const notes: string[] = [];
+      if (loopingWorkers.length > 0) {
+        notes.push(
+          `Compaction loop: ${loopingWorkers.join(", ")}: replace with a fresh worker instead of sending more work to it.`,
+        );
       }
+      if (saturatedSenders.length > 0) {
+        notes.push(
+          `Context pressure: ${saturatedSenders.join(", ")}: prefer a fresh worker for new large tasks instead of piling onto it.`,
+        );
+      }
+      if (isCompactionLooping(target.threadId, wakeNowMs)) {
+        notes.push(
+          "Coordinator compaction loop: keep wakes minimal (1-2 lines), avoid broad file reads, judge/direct only.",
+        );
+      }
+      if (notes.length > 0) {
+        contextPressureNote = `\n${notes.join("\n")}`;
+      }
+    } else if (target.metrics !== undefined && isCompactionLooping(target.threadId, wakeNowMs)) {
+      const recentCount = pruneRecentCompactions(target.threadId, wakeNowMs).length;
+      const usage = formatContextUsage(target.metrics, true) ?? "ctx [compaction loop]";
+      contextPressureNote = `\nCompaction loop (${usage}, ${recentCount} compactions in 15m): stop re-reading files, write current state/findings to sharedDir, and ask @coordinator for a fresh successor.`;
     } else if (target.metrics !== undefined && isNearCompaction(target.metrics)) {
       const usage = formatContextUsage(target.metrics);
       if (usage !== null) {
@@ -2622,6 +2718,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   const status: AgySwarmShape["status"] = Effect.fn("AgySwarm.status")(function* (callerThreadId) {
     const { swarm } = yield* requireMember(callerThreadId);
     const states = yield* memberStates(swarm);
+    const nowMs = yield* Clock.currentTimeMillis;
     const lines = states.map(({ member, shell, state, activity }) => {
       const last = Board.lastPostSeq(swarm, member.name);
       const model = liveModel(member, shell);
@@ -2639,7 +2736,10 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       ].join(", ");
       const ownsTag =
         member.owns && member.owns.length > 0 ? `; owns: ${member.owns.join(", ")}` : "";
-      const telemetryTag = formatStatusTelemetry(member);
+      const telemetryTag = formatStatusTelemetry(
+        member,
+        isCompactionLooping(member.threadId, nowMs),
+      );
       return `- ${member.name} (${roleTags}${model === null ? "" : `, ${model}`}${workspaceTag}): ${state}; last post ${last === null ? "none" : `#${last}`}; read up to #${member.lastReadSeq}${ownsTag}${telemetryTag}${activity === null ? "" : `; ${activity.replace(/\s+/gu, " ").slice(0, 100)}`}`;
     });
     const planNotes: string[] = [];
@@ -3511,6 +3611,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             needsInputSinceByThread.delete(target.threadId);
             preparingSinceByThread.delete(target.threadId);
             lastActivityAtByThread.delete(target.threadId);
+            compactionTimestampsByThread.delete(target.threadId);
             worktreeStatusByThread.delete(target.threadId);
             activeSwarmThreads.delete(target.threadId);
             spawningThreads.delete(target.threadId);
@@ -4948,18 +5049,12 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                 dirty = true;
               }
             } else {
-              const current = (found.member.metrics ??= Board.emptyMetrics());
-              if (current.lastContextTokens !== contextUsage.usedTokens) {
-                current.lastContextTokens = contextUsage.usedTokens;
-                dirty = true;
-              }
-              if (
-                contextUsage.maxTokens !== undefined &&
-                current.maxContextTokens !== contextUsage.maxTokens
-              ) {
-                current.maxContextTokens = contextUsage.maxTokens;
-                dirty = true;
-              }
+              dirty = recordMemberContextUsage(
+                found.member,
+                contextUsage.usedTokens,
+                contextUsage.maxTokens,
+                nowMs,
+              );
             }
             if (!dirty) return;
             yield* notifySwarmChanged(found.swarm.id, "activity");
@@ -5032,15 +5127,14 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               current.totalTokens += delta.totalTokens;
             }
             if (fallbackUsage !== undefined) {
-              if (current.lastContextTokens !== fallbackUsage.usedTokens) {
-                current.lastContextTokens = fallbackUsage.usedTokens;
-                dirty = true;
-              }
               if (
-                fallbackUsage.maxTokens !== undefined &&
-                current.maxContextTokens !== fallbackUsage.maxTokens
+                recordMemberContextUsage(
+                  found.member,
+                  fallbackUsage.usedTokens,
+                  fallbackUsage.maxTokens,
+                  nowMs,
+                )
               ) {
-                current.maxContextTokens = fallbackUsage.maxTokens;
                 dirty = true;
               }
             }
