@@ -1201,9 +1201,52 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
 
+  const MAX_UNFLAGGED_INDEXES = 256;
+  const MAX_HEAD_MOVES_CACHE = 128;
+  const setBoundedEntry = <K, V>(map: Map<K, V>, key: K, value: V, capacity: number) => {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    while (map.size > capacity) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  };
+
+  type HeadMove = { readonly to: string; readonly at: string; readonly reason: string };
+  const headMovesCache = new Map<
+    string,
+    { readonly token: string; readonly moves: ReadonlyArray<HeadMove> }
+  >();
+
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
-  const readHeadMoves = (cwd: string) =>
-    execute({
+  const readHeadMoves = Effect.fnUntraced(function* (
+    cwd: string,
+    options?: { readonly indexPath?: string | undefined; readonly head?: string | undefined },
+  ) {
+    const headLogPath =
+      options?.indexPath !== undefined
+        ? path.join(path.dirname(options.indexPath), "logs", "HEAD")
+        : path.join(cwd, ".git", "logs", "HEAD");
+    const logToken = yield* fileSystem.stat(headLogPath).pipe(
+      Effect.map((info) =>
+        Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    if (logToken !== null) {
+      const cached = headMovesCache.get(headLogPath);
+      if (
+        cached !== undefined &&
+        cached.token === logToken &&
+        (options?.head === undefined ||
+          cached.moves.length === 0 ||
+          cached.moves[0]?.to === options.head)
+      ) {
+        return cached.moves;
+      }
+    }
+    const moves = yield* execute({
       operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
       cwd,
       args: [
@@ -1230,8 +1273,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 : [{ to, at, reason }];
             }),
       ),
-      Effect.orElseSucceed(() => []),
+      Effect.orElseSucceed((): ReadonlyArray<HeadMove> => []),
     );
+    if (logToken !== null) {
+      setBoundedEntry(
+        headMovesCache,
+        headLogPath,
+        { token: logToken, moves },
+        MAX_HEAD_MOVES_CACHE,
+      );
+    }
+    return moves;
+  });
 
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
   // the switch applied, which is where that turn started. Other ranges start at `from` itself.
@@ -1279,13 +1332,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     cwd: string,
   ) {
     // A linked worktree keeps its index elsewhere; it is scanned every time.
-    const indexStat = yield* fileSystem.stat(path.join(cwd, ".git", "index")).pipe(
+    const indexKey = path.resolve(path.join(cwd, ".git", "index"));
+    const indexStat = yield* fileSystem.stat(indexKey).pipe(
       Effect.map((info) =>
         Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
       ),
       Effect.orElseSucceed(() => null),
     );
-    if (indexStat !== null && unflaggedIndexes.get(cwd) === indexStat) return false;
+    if (indexStat !== null && unflaggedIndexes.get(indexKey) === indexStat) return false;
     let flagged = false;
     let recordStart = true;
     yield* vcsProcess.run({
@@ -1310,8 +1364,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       },
     });
-    if (flagged) unflaggedIndexes.delete(cwd);
-    else if (indexStat !== null) unflaggedIndexes.set(cwd, indexStat);
+    if (flagged) unflaggedIndexes.delete(indexKey);
+    else if (indexStat !== null) {
+      setBoundedEntry(unflaggedIndexes, indexKey, indexStat, MAX_UNFLAGGED_INDEXES);
+    }
     return flagged;
   });
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
@@ -1377,7 +1433,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* resolveCaptureRepository(input.cwd);
       // Read before the snapshot and pinned to the same HEAD: a switch that lands while files are
       // being staged then belongs to the next checkpoint instead of being applied to this one.
-      const headMoves = head === undefined ? [] : yield* readHeadMoves(input.cwd);
+      const headMoves =
+        head === undefined ? [] : yield* readHeadMoves(input.cwd, { indexPath, head });
       const lastMove = headMoves.at(0);
       // Moves share a second, so the mark also counts how many of that second it has seen.
       const headMark =
@@ -1563,8 +1620,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 cwd: input.cwd,
                 args: ["rev-parse", "--path-format=absolute", "--git-path", "index"],
               })).stdout.trim();
-            const { mtime } = yield* fileSystem.stat(userIndexPath);
+            const { mtime, size } = yield* fileSystem.stat(userIndexPath);
             if (Option.isNone(mtime)) return false;
+            const userIndexKey = path.resolve(userIndexPath);
+            const userIndexStat = `${mtime.value.getTime()}:${size}`;
             // Stay below the source timestamp even if Date rounded up, preserving Git's racy check.
             const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
             if (indexTime <= 0) return false;
@@ -1586,59 +1645,85 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             let record: Uint8Array[] = [];
             const flagged: string[] = [];
             const skipped: string[] = [];
-            yield* vcsProcess.run({
-              operation,
-              command: "git",
-              cwd: input.cwd,
-              args: [...indexConfig, "ls-files", "--full-name", "--sparse", "--stage", "-v", "-z"],
-              env: commitEnv,
-              maxOutputBytes: 4_096,
-              outputMode: "truncate",
-              // Only tags and flagged or skip-worktree records matter; scan NUL-delimited records.
-              onStdoutChunk: (chunk) => {
-                let start = 0;
-                while (start < chunk.length && !fallback) {
-                  const end = chunk.indexOf(0, start);
-                  if (recordStart) {
-                    const tag = chunk[start]!;
-                    record = [];
-                    // Sparse skip-worktree bits are expected; only in-cone ones are manual.
-                    collect =
-                      tag === 83 && sparseCheckout
-                        ? "skipped"
-                        : (tag >= 97 && tag <= 122) || tag === 83
-                          ? "flagged"
-                          : undefined;
-                    // index-info cannot keep skip-worktree while dropping assume-unchanged.
-                    if (tag === 115 && sparseCheckout) fallback = true;
-                  }
-                  if (collect !== undefined && !fallback) {
-                    const piece = chunk.subarray(start, end === -1 ? undefined : end);
-                    record.push(Buffer.from(piece));
-                    if (
-                      collect === "flagged" &&
-                      (flaggedBytes += piece.length) > FLAGGED_INDEX_ENTRIES_MAX_BYTES
-                    )
-                      fallback = true;
-                    if (end !== -1 && !fallback) {
-                      const full = Buffer.concat(record);
+            const knownUnflagged =
+              !sparseCheckout && unflaggedIndexes.get(userIndexKey) === userIndexStat;
+            if (!knownUnflagged) {
+              yield* vcsProcess.run({
+                operation,
+                command: "git",
+                cwd: input.cwd,
+                args: [
+                  ...indexConfig,
+                  "ls-files",
+                  "--full-name",
+                  "--sparse",
+                  "--stage",
+                  "-v",
+                  "-z",
+                ],
+                env: commitEnv,
+                maxOutputBytes: 4_096,
+                outputMode: "truncate",
+                // Only tags and flagged or skip-worktree records matter; scan NUL-delimited records.
+                onStdoutChunk: (chunk) => {
+                  let start = 0;
+                  while (start < chunk.length && !fallback) {
+                    const end = chunk.indexOf(0, start);
+                    if (recordStart) {
+                      const tag = chunk[start]!;
                       record = [];
-                      // Sparse directory entries stay collapsed.
-                      if (collect === "flagged" || full.at(-1) !== 47) {
-                        // Drop the "<tag> " prefix, leaving index-info's "<mode> <oid> <stage>\t<path>".
-                        const entry = full.subarray(2);
-                        if (!NodeBuffer.isUtf8(entry)) fallback = true;
-                        else
-                          (collect === "flagged" ? flagged : skipped).push(entry.toString("utf8"));
+                      // Sparse skip-worktree bits are expected; only in-cone ones are manual.
+                      collect =
+                        tag === 83 && sparseCheckout
+                          ? "skipped"
+                          : (tag >= 97 && tag <= 122) || tag === 83
+                            ? "flagged"
+                            : undefined;
+                      // index-info cannot keep skip-worktree while dropping assume-unchanged.
+                      if (tag === 115 && sparseCheckout) fallback = true;
+                    }
+                    if (collect !== undefined && !fallback) {
+                      const piece = chunk.subarray(start, end === -1 ? undefined : end);
+                      record.push(Buffer.from(piece));
+                      if (
+                        collect === "flagged" &&
+                        (flaggedBytes += piece.length) > FLAGGED_INDEX_ENTRIES_MAX_BYTES
+                      )
+                        fallback = true;
+                      if (end !== -1 && !fallback) {
+                        const full = Buffer.concat(record);
+                        record = [];
+                        // Sparse directory entries stay collapsed.
+                        if (collect === "flagged" || full.at(-1) !== 47) {
+                          // Drop the "<tag> " prefix, leaving index-info's "<mode> <oid> <stage>\t<path>".
+                          const entry = full.subarray(2);
+                          if (!NodeBuffer.isUtf8(entry)) fallback = true;
+                          else
+                            (collect === "flagged" ? flagged : skipped).push(
+                              entry.toString("utf8"),
+                            );
+                        }
                       }
                     }
+                    recordStart = end !== -1;
+                    if (!recordStart) break;
+                    start = end + 1;
                   }
-                  recordStart = end !== -1;
-                  if (!recordStart) break;
-                  start = end + 1;
+                },
+              });
+              if (!sparseCheckout) {
+                if (!fallback && flagged.length === 0 && skipped.length === 0) {
+                  setBoundedEntry(
+                    unflaggedIndexes,
+                    userIndexKey,
+                    userIndexStat,
+                    MAX_UNFLAGGED_INDEXES,
+                  );
+                } else {
+                  unflaggedIndexes.delete(userIndexKey);
                 }
-              },
-            });
+              }
+            }
             if (fallback) return false;
             if (skipped.length > 0) {
               const paths = skipped.map((entry) => entry.slice(entry.indexOf("\t") + 1));

@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -5,6 +6,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import { moveNoticeEvent } from "../ThreadTransfer.ts";
+
+const REPAIR_MOVE_NOTICES_METADATA_NAME = "r3-move-notices-repaired-v1";
 
 /** Notice rows show plain text: `**Mac**` and `[title](t3-thread://…)` become `Mac` and `title`. */
 const plainMoveNotice = (text: string) =>
@@ -17,6 +20,14 @@ const plainMoveNotice = (text: string) =>
  */
 export const repairMoveNotices = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const alreadyRepaired = yield* sql<{ readonly done: number }>`
+    SELECT 1 AS done
+    FROM orchestration_v2_projection_metadata
+    WHERE projection_name = ${REPAIR_MOVE_NOTICES_METADATA_NAME}
+    LIMIT 1
+  `.pipe(NodeSqliteClient.readOnly);
+  if (alreadyRepaired.length > 0) return;
+
   const sink = yield* EventSink.EventSinkV2;
   const rows = yield* sql<{
     readonly thread_id: string;
@@ -41,7 +52,7 @@ export const repairMoveNotices = Effect.gen(function* () {
         OR json_extract(message.payload_json, '$.text') LIKE 'Moved here from %'
         OR json_extract(message.payload_json, '$.text') LIKE 'Moved to %'
       )
-  `;
+  `.pipe(NodeSqliteClient.readOnly);
   for (const row of rows) {
     yield* sink.write({
       events: [
@@ -56,6 +67,16 @@ export const repairMoveNotices = Effect.gen(function* () {
       ],
     });
   }
+  const repairedAt = DateTime.formatIso(yield* DateTime.now);
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_metadata (
+      projection_name, schema_version, last_sequence, updated_at
+    )
+    VALUES (${REPAIR_MOVE_NOTICES_METADATA_NAME}, 1, ${rows.length}, ${repairedAt})
+    ON CONFLICT(projection_name) DO UPDATE SET
+      last_sequence = excluded.last_sequence,
+      updated_at = excluded.updated_at
+  `;
   if (rows.length > 0) {
     yield* Effect.logInfo("R3 moves: move notices no longer hide answers", {
       notices: rows.length,

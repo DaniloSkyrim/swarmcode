@@ -18,8 +18,10 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -496,4 +498,87 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       ]);
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+it.effect("uses clean-HEAD and unchanged-index fast paths for root scopes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "checkpoint-root-fastpath-" });
+    yield* fs.makeDirectory(path.join(cwd, ".git"));
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:root-fastpath"),
+      threadId: ThreadId.make("thread:root-fastpath"),
+      runId: RunId.make("run:root-fastpath:1"),
+      nodeId: NodeId.make("node:root-fastpath:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:root-fastpath"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd,
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const head = "c".repeat(40);
+    const cleanRef = yield* Ref.make<string | null>(head);
+    const unchangedRef = yield* Ref.make(true);
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            resolveCleanHead: () =>
+              record("resolveCleanHead").pipe(Effect.andThen(Ref.get(cleanRef))),
+            captureHeadCheckpoint: () => record("captureHeadCheckpoint"),
+            copyCheckpointRef: () => record("copyCheckpointRef").pipe(Effect.as(true)),
+            copyCheckpointRefIfUnchanged: () =>
+              record("copyCheckpointRefIfUnchanged").pipe(Effect.andThen(Ref.get(unchangedRef))),
+            captureCheckpoint: () => record("captureCheckpoint").pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      // Clean root baseline uses captureHeadCheckpoint without full captureCheckpoint.
+      yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
+      assert.deepEqual(yield* Ref.get(calls), ["resolveCleanHead", "captureHeadCheckpoint"]);
+
+      // Clean unchanged root turn copies the ref directly without staging or diffing.
+      yield* Ref.set(calls, []);
+      const cleanTurn = yield* checkpoints.capture({
+        scope,
+        ordinalWithinScope: 1,
+        runId: scope.runId!,
+        nodeId: scope.nodeId!,
+        appRunOrdinal: 1,
+        capturedAt: scope.createdAt,
+      });
+      assert.equal(cleanTurn.status, "ready");
+      assert.deepEqual(cleanTurn.files, []);
+      assert.deepEqual(yield* Ref.get(calls), ["resolveCleanHead", "copyCheckpointRef"]);
+
+      // Dirty unchanged root turn uses copyCheckpointRefIfUnchanged without captureCheckpoint.
+      yield* Ref.set(cleanRef, null);
+      yield* Ref.set(calls, []);
+      const dirtyUnchanged = yield* checkpoints.capture({
+        scope,
+        ordinalWithinScope: 2,
+        runId: scope.runId!,
+        nodeId: scope.nodeId!,
+        appRunOrdinal: 2,
+        capturedAt: scope.createdAt,
+      });
+      assert.equal(dirtyUnchanged.status, "ready");
+      assert.deepEqual(dirtyUnchanged.files, []);
+      assert.deepEqual(yield* Ref.get(calls), ["resolveCleanHead", "copyCheckpointRefIfUnchanged"]);
+    }).pipe(Effect.provide(layerTest));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

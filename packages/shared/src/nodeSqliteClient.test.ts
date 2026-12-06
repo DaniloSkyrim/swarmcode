@@ -730,3 +730,44 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live("wakes and closes cleanly without Atomics.wait deadlock during multi-batch streaming", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "node-sqlite-multibatch-" });
+    const filename = path.join(dir, "state.sqlite");
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL;`;
+      yield* sql`CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT)`;
+      const pad = "x".repeat(512);
+      yield* sql.withTransaction(
+        sql`
+          WITH RECURSIVE cnt(n) AS (
+            SELECT 1 UNION ALL SELECT n + 1 FROM cnt WHERE n < 18000
+          )
+          INSERT INTO items (id, body) SELECT n, ${pad} FROM cnt
+        `,
+      );
+      // Query exceeds the 16,384-row batch threshold, exercising the Atomics.wait handoff.
+      const rows = yield* sql<{ readonly id: number }>`SELECT id, body FROM items`.pipe(
+        SqliteClient.readOnly,
+      );
+      assert.equal(rows.length, 18000);
+      // Interrupted mid-stream reader query must not wedge the worker on subsequent queries.
+      const fiber = yield* sql<{ readonly id: number }>`SELECT id, body FROM items`.pipe(
+        SqliteClient.readOnly,
+        Effect.forkChild,
+      );
+      yield* Fiber.interrupt(fiber);
+      const count = yield* sql<{
+        readonly count: number;
+      }>`SELECT COUNT(*) AS count FROM items`.pipe(SqliteClient.readOnly);
+      assert.equal(count[0]?.count, 18000);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, readerWorker: true, writerWorker: true })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

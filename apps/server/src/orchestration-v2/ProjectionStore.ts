@@ -2468,6 +2468,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
 
+    // Avoid full-table JSON scans in getLimitRecoveryWakeAt without adding a fork-only migration.
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_threads_limit_recovery_wake_idx
+      ON orchestration_v2_projection_threads(
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END,
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END
+      )
+      WHERE deleted_at IS NULL
+        AND CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+          ELSE 0 END
+    `.pipe(Effect.ignore);
+
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
       `(${DEFERRED_WORK_ITEM_TYPES.map((type) => `'${type}'`).join(", ")})`,
@@ -5472,11 +5485,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             MIN(CASE WHEN julianday(snoozed_until) > julianday(${nowIso})
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
-            SELECT json_extract(payload_json, '$.limitRecovery.resetAt') AS reset_at,
-              json_extract(payload_json, '$.snoozedUntil') AS snoozed_until
+            SELECT
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
-              AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+              AND CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+                ELSE 0 END
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
@@ -9101,35 +9117,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = presented.run_id
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
               ) AS latest_run_stop_requested,
-              ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
+              CASE
+                WHEN presented.run_id IS NULL THEN 0
+                ELSE ${isBackgroundWakeShellRun("presented")}
+              END AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
-              (
-                SELECT r.status
-                -- Read active runs by status. Walking the ordinal index to skip this sort
-                -- reads every run of a thread with none active.
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
-                ORDER BY r.ordinal DESC, r.run_id DESC
-                LIMIT 1
-              ) AS activity_run_status,
-              (
-                -- Mirrors orchestrationV2RunWorkStartedAt.
-                SELECT COALESCE(
-                  json_extract(r.payload_json, '$.workStartedAt'),
-                  json_extract(r.payload_json, '$.startedAt'),
-                  r.requested_at
-                )
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
-                ORDER BY r.ordinal DESC, r.run_id DESC
-                LIMIT 1
+              activity.status AS activity_run_status,
+              -- Mirrors orchestrationV2RunWorkStartedAt.
+              COALESCE(
+                json_extract(activity.payload_json, '$.workStartedAt'),
+                json_extract(activity.payload_json, '$.startedAt'),
+                activity.requested_at
               ) AS activity_run_started_at,
               (
                 SELECT json_extract(session.payload_json, '$.lastError')
@@ -9157,17 +9156,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               blocked.requested_at AS blocking_run_requested_at,
               json_extract(blocked.payload_json, '$.startedAt') AS blocking_run_started_at,
               blocked.completed_at AS blocking_run_completed_at,
-              EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
-                  INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
-                WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = blocked.run_id
-                  AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
-              ) AS blocking_run_stop_requested,
-              ${isBackgroundWakeShellRun("blocked")} AS blocking_run_background_wake,
+              CASE
+                WHEN blocked.run_id IS NULL OR blocked.run_id = presented.run_id THEN 0
+                ELSE EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
+                    INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
+                  WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = blocked.run_id
+                    AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
+                )
+              END AS blocking_run_stop_requested,
+              CASE
+                WHEN blocked.run_id IS NULL OR blocked.run_id = presented.run_id THEN 0
+                ELSE ${isBackgroundWakeShellRun("blocked")}
+              END AS blocking_run_background_wake,
               (
                 SELECT item.payload_json
                 FROM orchestration_v2_projection_turn_items item
-                WHERE item.thread_id = t.thread_id
+                WHERE blocked.run_id IS NOT NULL
+                  AND blocked.run_id <> COALESCE(presented.run_id, '')
+                  AND item.thread_id = t.thread_id
                   AND item.run_id = blocked.run_id
                   AND item.type = 'error' AND item.status = 'failed'
                   AND item.node_id IS json_extract(blocked.payload_json, '$.rootNodeId')
@@ -9249,6 +9256,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 INDEXED BY orchestration_v2_projection_runs_thread_status_idx
               WHERE r.thread_id = t.thread_id
                 AND r.status IN ('preparing', 'starting', 'running')
+                AND NOT ${isSilentShellRun("r")}
+              ORDER BY r.ordinal DESC, r.run_id DESC
+              LIMIT 1
+            )
+            LEFT JOIN orchestration_v2_projection_runs activity ON activity.run_id = (
+              SELECT r.run_id
+              -- Read active runs by status. Walking the ordinal index to skip this sort
+              -- reads every run of a thread with none active.
+              FROM orchestration_v2_projection_runs r
+                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+              WHERE r.thread_id = t.thread_id
+                AND r.status IN ('preparing', 'starting', 'running', 'waiting')
                 AND NOT ${isSilentShellRun("r")}
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
@@ -9970,20 +9989,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : DateTime.makeUnsafe(row.latest_run_completed_at);
         let latestRunStopRequested = row.latest_run_stop_requested === 1;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
-        if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
-          const blockingFailure = yield* decodeTurnItemPayload(
-            row.blocking_failure_payload_json,
-          ).pipe(Effect.orElseSucceed(() => null));
+        const blockingFailurePayloadJson =
+          row.blocking_run_id !== null && row.blocking_run_id === row.latest_run_id
+            ? row.terminal_failure_payload_json
+            : row.blocking_failure_payload_json;
+        if (row.blocking_run_id !== null && blockingFailurePayloadJson !== null) {
+          const blockingFailure = yield* decodeTurnItemPayload(blockingFailurePayloadJson).pipe(
+            Effect.orElseSucceed(() => null),
+          );
           const blocksQueue =
             threadErrorSummary(
               blockingFailure?.type === "error" ? blockingFailure.failure : null,
               row.last_error,
             ).lastErrorClass === "usage_limit";
           if (blocksQueue && blockingFailure !== null) {
+            const sameAsPresented = row.blocking_run_id === row.latest_run_id;
             terminalFailureItem = blockingFailure;
             latestRunId = RunId.make(row.blocking_run_id);
-            latestRunStopRequested = row.blocking_run_stop_requested === 1;
-            latestRunBackgroundWake = row.blocking_run_background_wake === 1;
+            latestRunStopRequested = sameAsPresented
+              ? row.latest_run_stop_requested === 1
+              : row.blocking_run_stop_requested === 1;
+            latestRunBackgroundWake = sameAsPresented
+              ? row.latest_run_background_wake === 1
+              : row.blocking_run_background_wake === 1;
             latestRunStatus = "failed";
             latestRunRequestedAt =
               row.blocking_run_requested_at === null

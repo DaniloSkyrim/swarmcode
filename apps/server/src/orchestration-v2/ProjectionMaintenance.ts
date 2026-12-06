@@ -58,8 +58,9 @@ export class ProjectionMaintenanceV2 extends Context.Service<
 
 // Reconnect replay and command-id retries read this tail; older cursors resync from a snapshot.
 const RETAINED_EVENT_HISTORY = Duration.days(1);
-// Small pages bound work on the reader worker and synchronous fallback.
-const PAGE_SIZE = 50;
+// Bounded pages balance reader throughput against IPC round-trips.
+const PAGE_SIZE = 250;
+const TURN_ITEM_COMPACT_WINDOW_ROWS = 1000;
 const REFERENCE_SCAN_WINDOW = 1000;
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
@@ -577,6 +578,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       let compactedTurnItemCount = 0;
       let compactedTurnItemBytes = 0;
       while (cursor < throughRowId) {
+        const windowEnd = Math.min(cursor + TURN_ITEM_COMPACT_WINDOW_ROWS, throughRowId);
         const rows = yield* sql<{
           readonly row_id: number;
           readonly turn_item_id: string;
@@ -595,11 +597,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             END AS payload_json
           FROM orchestration_v2_projection_turn_items
           WHERE rowid > ${cursor}
-            AND rowid <= ${throughRowId}
+            AND rowid <= ${windowEnd}
+            AND type IN ('dynamic_tool', 'file_change', 'command_execution', 'notification')
           ORDER BY rowid ASC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
-        if (rows.length === 0) break;
         const updates: Array<{
           readonly turnItemId: string;
           readonly updatedAt: string;
@@ -618,9 +620,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               Buffer.byteLength(row.payload_json, "utf8") - Buffer.byteLength(nextJson, "utf8"),
           });
         }
-        const nextCursor = rows.at(-1)!.row_id;
+        const nextCursor = rows.length === PAGE_SIZE ? rows.at(-1)!.row_id : windowEnd;
         pagesSinceCheckpoint += 1;
-        const isLastPage = rows.length < PAGE_SIZE || nextCursor >= throughRowId;
+        const isLastPage = nextCursor >= throughRowId;
         const shouldCheckpoint =
           updates.length > 0 ||
           pagesSinceCheckpoint >= TURN_ITEM_COMPACT_CHECKPOINT_PAGES ||

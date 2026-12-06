@@ -292,7 +292,7 @@ parentPort.on("message", (request) => {
         }
         if (rows.length > 0 && (rows.length >= 16384 || bytes + rowBytes > 8 * 1024 * 1024)) {
           // Build the next batch during receipt, but allow only one unacknowledged message.
-          if (pendingBatch) Atomics.wait(received, 0, 0);
+          if (pendingBatch) Atomics.wait(received, 0, 0, 30000);
           Atomics.store(received, 0, 0);
           parentPort.postMessage({ id, rows, more: true });
           rows = [];
@@ -302,7 +302,7 @@ parentPort.on("message", (request) => {
         rows.push(row);
         bytes += rowBytes;
       }
-      if (pendingBatch) Atomics.wait(received, 0, 0);
+      if (pendingBatch) Atomics.wait(received, 0, 0, 30000);
       parentPort.postMessage({ id, rows });
     } else if (!raw && incrementalVacuumPattern.test(sql)) {
       // statement.run() steps once; draining the iterator frees all requested pages in one call.
@@ -321,7 +321,7 @@ parentPort.on("message", (request) => {
     try {
       iterator?.return();
     } catch {}
-    if (pendingBatch) Atomics.wait(received, 0, 0);
+    if (pendingBatch) Atomics.wait(received, 0, 0, 30000);
     // A failed iterator can report its previous SQLite error when the statement is reused.
     statements.delete(sql);
     parentPort.postMessage({ id, error: { operation, ...describe(error) } });
@@ -405,6 +405,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readonly worker: NodeWorkerThreads.Worker;
         readonly connection: Connection;
         readonly started: Promise<WorkerStartup>;
+        readonly received: Int32Array;
       }
     | undefined;
   let nextRequestId = 0;
@@ -445,6 +446,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     const stop = (message: string) => {
       stoppedMessage = message;
       if (options.role === "writer") writerStopped = message;
+      Atomics.store(received, 0, 1);
+      Atomics.notify(received, 0);
       announce({ type: "unavailable", message });
       if (current?.worker === worker) current = undefined;
       for (const [id, request] of pending) {
@@ -462,14 +465,18 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         if (pending.size === 0) worker.unref();
         return;
       }
-      const request = pending.get(reply.id);
-      if (request === undefined) return;
       if ("rows" in reply && reply.more) {
-        for (const row of reply.rows) request.rows.push(row);
+        const request = pending.get(reply.id);
+        if (request !== undefined) {
+          for (const row of reply.rows) request.rows.push(row);
+        }
+        // Always wake the worker before dropping an orphaned reply so Atomics.wait cannot deadlock.
         Atomics.store(received, 0, 1);
         Atomics.notify(received, 0);
         return;
       }
+      const request = pending.get(reply.id);
+      if (request === undefined) return;
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
       if ("rows" in reply && options.onReply !== undefined) {
@@ -583,7 +590,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         return Stream.die(new UnsupportedNodeSqliteOperationError());
       },
     });
-    current = { worker, connection, started };
+    current = { worker, connection, started, received };
     return current;
   };
 
@@ -591,6 +598,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     Effect.promise(async () => {
       const open = current;
       if (open === undefined) return;
+      Atomics.store(open.received, 0, 1);
+      Atomics.notify(open.received, 0);
       if (options.role === "writer") {
         await new Promise<void>((resolve) => {
           open.worker.once("exit", () => resolve());
@@ -717,6 +726,9 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
 // write would wait for that sync, so a second connection checkpoints beside the writes.
 const CHECKPOINT_FRAMES = 1000;
 const CHECKPOINT_IDLE_MS = 100;
+// Shrink idle WAL files once they pass 32 MiB (~8192 4 KiB pages) so peak churn does not pin disk space.
+const CHECKPOINT_TRUNCATE_FRAMES = 8192;
+const CHECKPOINT_WAL_SIZE_LIMIT_BYTES = 32 * 1024 * 1024;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
 const WRITER_BACKSTOP_FRAMES = 10_000;
 
@@ -726,6 +738,7 @@ const { DatabaseSync } = require("node:sqlite");
 let db;
 let frames;
 let passive;
+let truncate;
 let idle;
 const check = (force) => {
   if (db === undefined) {
@@ -733,8 +746,10 @@ const check = (force) => {
     db.exec("PRAGMA busy_timeout = 5000;");
     // macOS requires F_FULLFSYNC to flush the drive cache.
     db.exec("PRAGMA checkpoint_fullfsync = ON;");
+    db.exec("PRAGMA journal_size_limit = " + workerData.walSizeLimitBytes + ";");
     frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
     passive = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+    truncate = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
   }
   const before = frames.get();
   let state = before;
@@ -742,10 +757,21 @@ const check = (force) => {
     passive.get();
     state = frames.get();
   }
+  if (force && state.log >= workerData.truncateFrames && state.log === state.checkpointed) {
+    db.exec("PRAGMA busy_timeout = 50;");
+    try {
+      truncate.get();
+      state = frames.get();
+    } catch {} finally {
+      db.exec("PRAGMA busy_timeout = 5000;");
+    }
+  }
   // The WAL restarts only once every frame is checkpointed, so catch up when writes pause.
   // A reader pinning the WAL stops progress; the next write retries instead of a timer loop.
   const progressed = !force || state.checkpointed > before.checkpointed;
-  if (state.log > state.checkpointed && progressed) {
+  const needsIdleCatchup = state.log > state.checkpointed && progressed;
+  const needsIdleTruncate = !force && state.log >= workerData.truncateFrames && state.log === state.checkpointed;
+  if (needsIdleCatchup || needsIdleTruncate) {
     idle = setTimeout(() => run(true), workerData.idleMs);
   }
   parentPort.postMessage({ type: "checked", log: state.log, checkpointed: state.checkpointed });
@@ -787,7 +813,13 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     () =>
       new NodeWorkerThreads.Worker(checkpointWorkerSource, {
         eval: true,
-        workerData: { filename, frames: CHECKPOINT_FRAMES, idleMs: CHECKPOINT_IDLE_MS },
+        workerData: {
+          filename,
+          frames: CHECKPOINT_FRAMES,
+          idleMs: CHECKPOINT_IDLE_MS,
+          truncateFrames: CHECKPOINT_TRUNCATE_FRAMES,
+          walSizeLimitBytes: CHECKPOINT_WAL_SIZE_LIMIT_BYTES,
+        },
       }),
   );
   if (Result.isFailure(started)) {

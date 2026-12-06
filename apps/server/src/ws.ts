@@ -4304,6 +4304,26 @@ export const WS_RPC_SERVER_OPTIONS = {
   disableFatalDefects: true,
 } as const;
 
+// Share server-lifetime discovery/VCS caches across all WebSocket connections instead of rebuilding per socket.
+const layerSharedSourceControlProviderRegistry = Layer.unwrap(
+  Effect.gen(function* () {
+    const existing = yield* Effect.serviceOption(
+      SourceControlProviderRegistry.SourceControlProviderRegistry,
+    );
+    if (Option.isSome(existing)) {
+      return Layer.succeed(
+        SourceControlProviderRegistry.SourceControlProviderRegistry,
+        existing.value,
+      );
+    }
+    return SourceControlProviderRegistry.layer.pipe(
+      Layer.provide(SourceControlBuiltInDrivers.layer),
+      Layer.provideMerge(GitVcsDriver.layer),
+      Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+    );
+  }),
+);
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
@@ -4323,6 +4343,9 @@ export const layer = Layer.unwrap(
     const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const threadMove = yield* ThreadMove.ThreadMove;
+    const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+    const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
+    const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4402,7 +4425,9 @@ export const layer = Layer.unwrap(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
-              Layer.provide(AcpRegistrySessions.layer),
+              Layer.provide(
+                Layer.succeed(AcpRegistrySessions.AcpRegistrySessions, acpRegistrySessions),
+              ),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
@@ -4420,7 +4445,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
-              Layer.provide(OtlpEndpointCheck.layer),
+              Layer.provide(Layer.succeed(OtlpEndpointCheck.OtlpEndpointCheck, otlpEndpointCheck)),
               Layer.provide(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,
@@ -4440,18 +4465,9 @@ export const layer = Layer.unwrap(
                     ? Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)
                     : Layer.empty,
                   Layer.succeed(PreviewAutomationBroker.PreviewAutomationBroker, previewAutomation),
-                ),
-              ),
-              Layer.provide(
-                SourceControlDiscovery.layer.pipe(
-                  Layer.provide(
-                    SourceControlProviderRegistry.layer.pipe(
-                      Layer.provide(SourceControlBuiltInDrivers.layer),
-                      Layer.provideMerge(GitVcsDriver.layer),
-                      Layer.provide(
-                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
-                      ),
-                    ),
+                  Layer.succeed(
+                    SourceControlDiscovery.SourceControlDiscovery,
+                    sourceControlDiscovery,
                   ),
                 ),
               ),
@@ -4496,4 +4512,11 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(
+  Layer.provide(NpmRelease.layer),
+  Layer.provide(AcpRegistrySessions.layer),
+  Layer.provide(OtlpEndpointCheck.layer),
+  Layer.provide(
+    SourceControlDiscovery.layer.pipe(Layer.provide(layerSharedSourceControlProviderRegistry)),
+  ),
+);

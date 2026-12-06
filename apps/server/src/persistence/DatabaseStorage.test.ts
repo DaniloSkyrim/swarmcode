@@ -45,10 +45,10 @@ it.effect("a new database returns freed pages online without losing data", () =>
     yield* sql`CREATE TABLE retained (value TEXT)`;
     yield* sql`INSERT INTO retained VALUES ('keep')`;
     yield* sql`CREATE TABLE discarded (value BLOB)`;
-    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
+    yield* sql`INSERT INTO discarded VALUES (zeroblob(20971520))`;
     yield* sql`DROP TABLE discarded`;
     const before = yield* freePages;
-    assert.isAbove(before, 1024);
+    assert.isAbove(before, 4096);
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
       span(options) {
@@ -58,13 +58,13 @@ it.effect("a new database returns freed pages online without losing data", () =>
       },
     });
     yield* storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
-    assert.equal(before - (yield* freePages), 1024);
+    assert.equal(before - (yield* freePages), 4096);
     assert.lengthOf(spans, 1);
     assert.deepEqual(
       spans.map((span) => span.name),
       ["DatabaseStorage.reclaim"],
     );
-    assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 1024);
+    assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 4096);
     yield* storage.reclaim;
     assert.equal(yield* freePages, 0);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);

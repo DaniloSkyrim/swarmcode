@@ -19,11 +19,13 @@ import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenanc
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
-// Bound each reclaim pass to one minute of churn, batched to keep IPC overhead low.
-const RECLAIM_PAGES_PER_PASS = 1024;
-const RECLAIM_CHUNK_PAGES = 32;
+// Time-budgeted reclaim: 256-page chunks (1 MiB) keep writer locks brief (~5-15ms) while clearing large backlogs quickly.
+const RECLAIM_PAGES_PER_PASS = 4096;
+const RECLAIM_CHUNK_PAGES = 256;
+const RECLAIM_PASS_BUDGET_NANOS = 200_000_000n;
+const RECLAIM_CONTENTION_CHUNK_NANOS = 100_000_000n;
 const RECLAIM_IDLE_INTERVAL = Duration.minutes(1);
-const RECLAIM_BACKLOG_INTERVAL = Duration.seconds(15);
+const RECLAIM_BACKLOG_INTERVAL = Duration.seconds(3);
 const COMPACTION_INTERVAL = Duration.hours(6);
 
 export class DatabaseStorage extends Context.Service<
@@ -125,16 +127,27 @@ const make = Effect.gen(function* () {
     let hasBacklog = false;
     return Effect.gen(function* () {
       if (!(yield* readLayout).incrementalVacuum) return false;
-      while (page < RECLAIM_PAGES_PER_PASS) {
-        const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-        const available = free[0]?.freelist_count ?? 0;
-        if (available === 0) break;
-        const chunk = Math.min(RECLAIM_CHUNK_PAGES, RECLAIM_PAGES_PER_PASS - page, available);
+      const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+      let remaining = free[0]?.freelist_count ?? 0;
+      if (remaining === 0) return false;
+      const passStarted = yield* Clock.monotonicTimeNanos;
+      while (page < RECLAIM_PAGES_PER_PASS && remaining > 0) {
+        if (
+          page > 0 &&
+          (yield* Clock.monotonicTimeNanos) - passStarted >= RECLAIM_PASS_BUDGET_NANOS
+        ) {
+          break;
+        }
+        const chunk = Math.min(RECLAIM_CHUNK_PAGES, RECLAIM_PAGES_PER_PASS - page, remaining);
+        const chunkStarted = yield* Clock.monotonicTimeNanos;
         yield* sql.unsafe(`PRAGMA incremental_vacuum(${chunk})`);
+        const chunkElapsed = (yield* Clock.monotonicTimeNanos) - chunkStarted;
         page += chunk;
-        hasBacklog = available > chunk;
+        remaining -= chunk;
         yield* Effect.yieldNow;
+        if (chunkElapsed >= RECLAIM_CONTENTION_CHUNK_NANOS) break;
       }
+      hasBacklog = remaining > 0;
       return hasBacklog;
     }).pipe(
       Effect.ensuring(Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", page))),
@@ -157,8 +170,8 @@ const make = Effect.gen(function* () {
     const betweenPages = Effect.gen(function* () {
       const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
       if (elapsed < 25_000_000n) return;
-      // Keep background maintenance at 10% duty, including pages that exceed the budget.
-      yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
+      // Keep background maintenance at 25% duty so multi-GB backlogs finish without starving foreground work.
+      yield* Effect.sleep((Number(elapsed) / 1_000_000) * 3);
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
     const result = yield* maintenance.pruneEventStore(betweenPages);

@@ -807,9 +807,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
-  Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(ServerActivation.forkParked(ProjectSettingsOverrideSweep.sweep)),
   // R3: notices earlier moves wrote as replies.
-  Layer.effectDiscard(repairMoveNotices).pipe(Layer.provide(RuntimeLayer.layerEventSink)),
+  Layer.effectDiscard(ServerActivation.forkParked(repairMoveNotices)).pipe(
+    Layer.provide(RuntimeLayer.layerEventSink),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.

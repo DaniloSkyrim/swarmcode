@@ -823,8 +823,9 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       yield* git(cwd, ["add", "."]);
       yield* git(cwd, ["commit", "-m", "feature"]);
       const lookups = () => {
-        const count = spawnedArgs.filter((args) =>
-          args.includes("branch.feature/x.t3-merge-base-ref"),
+        // Count uncached base-branch resolution passes (effective config reads are cached).
+        const count = spawnedArgs.filter(
+          (args) => args.includes("show-ref") && args.includes("refs/heads/main"),
         ).length;
         spawnedArgs.length = 0;
         return count;
@@ -872,6 +873,11 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       // Git for Windows' no-op `fetch --dry-run` touches a refs directory without moving a ref.
       NodeFS.utimesSync(`${cwd}/.git/refs/heads`, 1_893_456_000, 1_893_456_000);
       yield* driver.statusDetailsLocal(cwd);
+      assert.equal(
+        spawnedArgs.filter((args) => args.includes("config") && args.includes("--list")).length,
+        0,
+        "baseBranchCache hit must not spawn git config --list -z",
+      );
       assert.equal(lookups(), 0);
 
       yield* git(cwd, ["config", "branch.feature/x.t3-merge-base-ref", "refs/heads/main"]);
@@ -7788,5 +7794,78 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       assert.strictEqual(listings, 3);
       assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
     }),
+  );
+
+  it.effect(
+    "coalesces concurrent getReviewDiffPreview calls and caches short-TTL metadata previews",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir("git-review-coalesce-");
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "updated\n");
+
+        let diffStatSpawns = 0;
+        const firstDiffStarted = yield* Deferred.make<void>();
+        const releaseFirstDiff = yield* Deferred.make<void>();
+        let blockFirst = true;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("diff") &&
+              command.args.includes("--numstat")
+            ) {
+              diffStatSpawns++;
+              if (blockFirst) {
+                blockFirst = false;
+                yield* Deferred.succeed(firstDiffStarted, undefined);
+                yield* Deferred.await(releaseFirstDiff);
+              }
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        // Concurrent identical metadataOnly previews coalesce into a single git execution.
+        const first = yield* driver
+          .getReviewDiffPreview({ cwd, sourceKind: "working-tree", metadataOnly: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(firstDiffStarted);
+        const second = yield* driver
+          .getReviewDiffPreview({ cwd, sourceKind: "working-tree", metadataOnly: true })
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releaseFirstDiff, undefined);
+        const [firstResult, secondResult] = yield* Effect.all([
+          Fiber.join(first),
+          Fiber.join(second),
+        ]);
+        assert.strictEqual(diffStatSpawns, 1);
+        assert.deepStrictEqual(secondResult.sources, firstResult.sources);
+
+        // Immediate repeat within short TTL hits cache without spawning git diff again.
+        const cachedResult = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        assert.strictEqual(diffStatSpawns, 1);
+        assert.deepStrictEqual(cachedResult.sources, firstResult.sources);
+
+        // Modifying a tracked file invalidates the short-TTL cache immediately.
+        yield* writeTextFile(cwd, "README.md", "updated again\nsecond line\n");
+        const refreshed = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        assert.strictEqual(diffStatSpawns, 2);
+        assert.notEqual(refreshed.sources[0]!.diffHash, firstResult.sources[0]!.diffHash);
+      }),
   );
 });

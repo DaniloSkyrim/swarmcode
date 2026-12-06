@@ -6,8 +6,11 @@ import {
   OrchestrationV2StoredEvent,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -81,6 +84,36 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
     EventStoreV2,
     Effect.gen(function* () {
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const inFlightLatestSequence = new Map<
+        string,
+        Deferred.Deferred<number, EventStoreReadEventsError>
+      >();
+
+      // Shares the enclosing latestSequence/latestApplicationSequence span.
+      const coalesceLatestSequence = Effect.fnUntraced(function* (
+        key: string,
+        load: Effect.Effect<number, EventStoreReadEventsError>,
+      ) {
+        const existing = inFlightLatestSequence.get(key);
+        if (existing !== undefined) {
+          const joined = yield* Effect.exit(Deferred.await(existing));
+          if (Exit.isSuccess(joined)) return joined.value;
+          if (!Cause.hasInterruptsOnly(joined.cause)) {
+            return yield* Effect.failCause(joined.cause);
+          }
+        }
+        const deferred = yield* Deferred.make<number, EventStoreReadEventsError>();
+        inFlightLatestSequence.set(key, deferred);
+        return yield* load.pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (inFlightLatestSequence.get(key) === deferred) {
+                inFlightLatestSequence.delete(key);
+              }
+            }).pipe(Effect.andThen(Deferred.done(deferred, exit))),
+          ),
+        );
+      });
 
       const read: EventStoreV2Shape["read"] = (input) =>
         applicationEvents
@@ -131,18 +164,25 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
             .readAgentEvents({ commandId })
             .pipe(Stream.mapError((cause) => new EventStoreReadEventsError({ cause }))),
         latestSequence: Effect.fn("EventStoreV2.latestSequence")(function (input) {
-          return applicationEvents.latestAgentSequence(input?.threadId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new EventStoreReadEventsError({
-                  ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-                  cause,
-                }),
+          const key = input?.threadId === undefined ? "__all__" : `thread:${input.threadId}`;
+          return coalesceLatestSequence(
+            key,
+            applicationEvents.latestAgentSequence(input?.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EventStoreReadEventsError({
+                    ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
+                    cause,
+                  }),
+              ),
             ),
           );
         }),
-        latestApplicationSequence: applicationEvents.latestApplicationSequence.pipe(
-          Effect.mapError((cause) => new EventStoreReadEventsError({ cause })),
+        latestApplicationSequence: coalesceLatestSequence(
+          "__app__",
+          applicationEvents.latestApplicationSequence.pipe(
+            Effect.mapError((cause) => new EventStoreReadEventsError({ cause })),
+          ),
         ),
         publishCommitted: applicationEvents.publishCommitted,
       });

@@ -242,12 +242,20 @@ export const make = Effect.gen(function* () {
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
+  const MAX_KEYED_PROCESSES = 512;
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
     if (semaphore === undefined) {
       semaphore = Semaphore.makeUnsafe(concurrency.limit);
-      keyedProcesses.set(concurrency.key, semaphore);
+    } else {
+      keyedProcesses.delete(concurrency.key);
+    }
+    keyedProcesses.set(concurrency.key, semaphore);
+    while (keyedProcesses.size > MAX_KEYED_PROCESSES) {
+      const oldest = keyedProcesses.keys().next().value;
+      if (oldest === undefined) break;
+      keyedProcesses.delete(oldest);
     }
     return semaphore.withPermits(1);
   };

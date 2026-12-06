@@ -234,6 +234,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("repairMoveNotice
         yield* repairMoveNotices;
         assert.deepStrictEqual(yield* events, written);
         assert.deepStrictEqual(yield* shape, after);
+
+        // Once stamped in orchestration_v2_projection_metadata, subsequent boots skip the scan immediately.
+        const stamp = yield* sql<{
+          readonly projection_name: string;
+          readonly last_sequence: number;
+        }>`
+          SELECT projection_name, last_sequence
+          FROM orchestration_v2_projection_metadata
+          WHERE projection_name = 'r3-move-notices-repaired-v1'
+        `;
+        assert.lengthOf(stamp, 1);
+        assert.equal(stamp[0]!.last_sequence, 2);
+
+        yield* sink.write({
+          events: oldNoticeReply(`${threadId}:late-notice`, "Moved to **Later**.", movedAt),
+        });
+        const countBeforeSkippedRepair = yield* events;
+        yield* repairMoveNotices;
+        assert.deepStrictEqual(yield* events, countBeforeSkippedRepair);
       }).pipe(Effect.provide(storeLayer(path.join(dir, "statev2.sqlite"))));
     }).pipe(Effect.scoped),
   );
