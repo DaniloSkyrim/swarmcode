@@ -629,6 +629,9 @@ export interface MemberLiveState {
   readonly state: "working" | "waiting" | "needs-input" | "stopped" | "killed";
   readonly lastPostSeq: number | null;
   readonly needsInputSinceMs?: number | null | undefined;
+  readonly preparingSinceMs?: number | null | undefined;
+  readonly lastActivityMs?: number | null | undefined;
+  readonly role?: "coordinator" | "worker" | undefined;
 }
 
 export function isStoredSwarm(value: unknown): value is StoredSwarm {
@@ -713,125 +716,181 @@ function nonStallHead(swarm: StoredSwarm): number {
   return lastNonStallPost(swarm)?.seq ?? 0;
 }
 
+const DEFAULT_PREPARING_STALL_MS = 3 * 60_000;
+const DEFAULT_SILENT_HANG_MS = 6 * 60_000;
+
 /**
  * The server-side stall monitor. A swarm is stalled when no live member is working, the
- * coordinator has not posted `[done]`, and the board has been quiet for `quietMs`. Returns the
- * one post to make, or null. Mirrors the rules a monitor worker would follow, without a worker.
+ * coordinator has not posted `[done]`, and the board has been quiet for `quietMs` — or when
+ * a live worker is stuck in "Preparing workspace" or silently hung with no tool/turn activity.
+ * Returns the one post to make, or null.
  */
 export function detectStall(
   swarm: StoredSwarm,
   states: ReadonlyArray<MemberLiveState>,
-  input: { readonly nowMs: number; readonly quietMs: number; readonly repeatMs: number },
+  input: {
+    readonly nowMs: number;
+    readonly quietMs: number;
+    readonly repeatMs: number;
+    readonly preparingStallMs?: number;
+    readonly silentHangMs?: number;
+  },
 ): { readonly to: string; readonly text: string; readonly key: string } | null {
   if (swarm.doneAt !== null) return null;
   const live = states.filter((state) => state.state !== "killed");
   if (live.length <= 1) return null;
-  if (live.some((state) => state.state === "working")) return null;
-  const last = swarm.posts.at(-1);
-  if (last === undefined) return null;
-  const lastPostMs = Date.parse(last.createdAt);
 
-  const needsInputMembers = live.filter((state) => state.state === "needs-input");
+  const preparingStallMs = input.preparingStallMs ?? DEFAULT_PREPARING_STALL_MS;
+  const silentHangMs = input.silentHangMs ?? DEFAULT_SILENT_HANG_MS;
   let alert: { to: string; text: string; key: string } | null = null;
-  if (needsInputMembers.length > 0) {
-    const overdue = needsInputMembers.filter(
-      (state) => input.nowMs - (state.needsInputSinceMs ?? lastPostMs) >= input.quietMs,
-    );
-    if (overdue.length === 0) return null;
-    const earliestMs = Math.min(...overdue.map((state) => state.needsInputSinceMs ?? lastPostMs));
+
+  const stuckPreparing = live.filter(
+    (state) =>
+      state.state === "working" &&
+      state.preparingSinceMs != null &&
+      input.nowMs - state.preparingSinceMs >= preparingStallMs,
+  );
+  if (stuckPreparing.length > 0) {
+    const earliestMs = Math.min(...stuckPreparing.map((state) => state.preparingSinceMs!));
     const since = DateTime.formatIso(DateTime.makeUnsafe(earliestMs)).slice(11, 16);
-    const names = overdue.map((state) => state.name).toSorted();
+    const names = stuckPreparing.map((state) => state.name).toSorted();
     const joined = names.join(", ");
     alert = {
       to: COORDINATOR,
-      key: `needs-input:${names.join(",")}:${nonStallHead(swarm)}`,
-      text: `@coordinator [stall] ${joined} ${names.length === 1 ? "has" : "have"} been waiting for user input/approval since ${since} UTC while everyone else is idle. Resolve the pending prompt or switch approach.`,
-    };
-  } else {
-    if (input.nowMs - lastPostMs < input.quietMs) return null;
-  }
-
-  const coordinator = memberByName(swarm, COORDINATOR);
-  const lastNonStall = lastNonStallPost(swarm);
-  const since = (lastNonStall ?? last).createdAt.slice(11, 16);
-
-  const unaddressed =
-    alert !== null
-      ? []
-      : swarm.posts.filter(
-          (post) =>
-            post.kind === "post" &&
-            post.from !== COORDINATOR &&
-            post.mentions.length === 0 &&
-            (coordinator === undefined ||
-              post.seq > effectiveReadSeqForChannel(coordinator, post.channel)),
-        );
-  if (unaddressed.length > 0) {
-    const refs = unaddressed.map((post) => `#${post.seq} (${post.from})`).join(", ");
-    alert = {
-      to: COORDINATOR,
-      key: `unaddressed:${unaddressed.at(-1)?.seq}`,
-      text: `@coordinator [stall] ${refs} addressed nobody; everyone has been waiting since ${since} UTC.`,
-    };
-  }
-
-  // Workers who finished but only talked to each other leave the coordinator asleep; it decides
-  // what happens next, so it hears first, before anyone is nudged to answer a peer.
-  const unread = swarm.posts.filter(
-    (post) =>
-      post.kind === "post" &&
-      post.from !== COORDINATOR &&
-      (coordinator === undefined ||
-        post.seq > effectiveReadSeqForChannel(coordinator, post.channel)),
-  );
-  if (alert === null && unread.length > 0) {
-    const refs = unread.map((post) => `#${post.seq} (${post.from})`).join(", ");
-    alert = {
-      to: COORDINATOR,
-      key: `unread:${unread.at(-1)?.seq}`,
-      text: `@coordinator [stall] everyone has been waiting since ${since} UTC and you have not read ${refs}. Read them, then hand out the next step by name or post [done].`,
+      key: `preparing-stall:${names.join(",")}:${nonStallHead(swarm)}`,
+      text: `@coordinator [stall] ${joined} ${names.length === 1 ? "has" : "have"} been stuck in "Preparing workspace" since ${since} UTC. Retry, check worktree setup, or kill and respawn.`,
     };
   }
 
   if (alert === null) {
-    for (const member of swarm.members) {
-      if (!isLive(member) || member.role === "coordinator") continue;
-      const own = lastPostSeq(swarm, member.name) ?? 0;
-      const mention = swarm.posts.find(
-        (post) =>
-          post.seq > own &&
-          post.from !== member.name &&
-          post.kind !== "stall" &&
-          visibleTo(member, post) &&
-          mentionsMember(swarm, post, member),
-      );
-      if (mention === undefined) continue;
-      const key = `unanswered:${member.name}:${mention.seq}`;
-      const pinged = swarm.stall?.key === key;
-      alert = pinged
-        ? {
-            to: COORDINATOR,
-            key: `${key}:escalated`,
-            text: `@coordinator [stall] ${member.name} has not answered #${mention.seq} since ${since} UTC, even after a reminder. Its turn may have failed or run out of quota: check its thread or switch its model.`,
-          }
-        : { to: member.name, key, text: `@${member.name} [stall] #${mention.seq} is for you.` };
-      break;
+    const silentHung = live.filter(
+      (state) =>
+        state.state === "working" &&
+        state.role !== "coordinator" &&
+        state.name !== COORDINATOR &&
+        state.lastActivityMs != null &&
+        input.nowMs - state.lastActivityMs >= silentHangMs,
+    );
+    if (silentHung.length > 0) {
+      const earliestMs = Math.min(...silentHung.map((state) => state.lastActivityMs!));
+      const since = DateTime.formatIso(DateTime.makeUnsafe(earliestMs)).slice(11, 16);
+      const names = silentHung.map((state) => state.name).toSorted();
+      const joined = names.join(", ");
+      alert = {
+        to: COORDINATOR,
+        key: `silent-hang:${names.join(",")}:${nonStallHead(swarm)}`,
+        text: `@coordinator [stall] ${joined} ${names.length === 1 ? "has" : "have"} been working with no turn/tool activity since ${since} UTC. Check ${names.length === 1 ? "its thread" : "their threads"}, retry, or kill and replace.`,
+      };
     }
   }
 
   if (alert === null) {
-    const roster = live
-      .filter((state) => state.name !== COORDINATOR)
-      .map(
-        (state) =>
-          `${state.name} (last post ${state.lastPostSeq === null ? "none" : `#${state.lastPostSeq}`})`,
-      )
-      .join(", ");
-    alert = {
-      to: COORDINATOR,
-      key: `idle:${nonStallHead(swarm)}`,
-      text: `@coordinator [stall] every member is waiting and the job is not done: ${roster}. Hand out the next step by name, or post [done] if it is finished.`,
-    };
+    if (live.some((state) => state.state === "working")) return null;
+    const last = swarm.posts.at(-1);
+    if (last === undefined) return null;
+    const lastPostMs = Date.parse(last.createdAt);
+
+    const needsInputMembers = live.filter((state) => state.state === "needs-input");
+    if (needsInputMembers.length > 0) {
+      const overdue = needsInputMembers.filter(
+        (state) => input.nowMs - (state.needsInputSinceMs ?? lastPostMs) >= input.quietMs,
+      );
+      if (overdue.length === 0) return null;
+      const earliestMs = Math.min(...overdue.map((state) => state.needsInputSinceMs ?? lastPostMs));
+      const since = DateTime.formatIso(DateTime.makeUnsafe(earliestMs)).slice(11, 16);
+      const names = overdue.map((state) => state.name).toSorted();
+      const joined = names.join(", ");
+      alert = {
+        to: COORDINATOR,
+        key: `needs-input:${names.join(",")}:${nonStallHead(swarm)}`,
+        text: `@coordinator [stall] ${joined} ${names.length === 1 ? "has" : "have"} been waiting for user input/approval since ${since} UTC while everyone else is idle. Resolve the pending prompt or switch approach.`,
+      };
+    } else {
+      if (input.nowMs - lastPostMs < input.quietMs) return null;
+    }
+
+    const coordinator = memberByName(swarm, COORDINATOR);
+    const lastNonStall = lastNonStallPost(swarm);
+    const since = (lastNonStall ?? last).createdAt.slice(11, 16);
+
+    const unaddressed =
+      alert !== null
+        ? []
+        : swarm.posts.filter(
+            (post) =>
+              post.kind === "post" &&
+              post.from !== COORDINATOR &&
+              post.mentions.length === 0 &&
+              (coordinator === undefined ||
+                post.seq > effectiveReadSeqForChannel(coordinator, post.channel)),
+          );
+    if (unaddressed.length > 0) {
+      const refs = unaddressed.map((post) => `#${post.seq} (${post.from})`).join(", ");
+      alert = {
+        to: COORDINATOR,
+        key: `unaddressed:${unaddressed.at(-1)?.seq}`,
+        text: `@coordinator [stall] ${refs} addressed nobody; everyone has been waiting since ${since} UTC.`,
+      };
+    }
+
+    // Workers who finished but only talked to each other leave the coordinator asleep; it decides
+    // what happens next, so it hears first, before anyone is nudged to answer a peer.
+    const unread = swarm.posts.filter(
+      (post) =>
+        post.kind === "post" &&
+        post.from !== COORDINATOR &&
+        (coordinator === undefined ||
+          post.seq > effectiveReadSeqForChannel(coordinator, post.channel)),
+    );
+    if (alert === null && unread.length > 0) {
+      const refs = unread.map((post) => `#${post.seq} (${post.from})`).join(", ");
+      alert = {
+        to: COORDINATOR,
+        key: `unread:${unread.at(-1)?.seq}`,
+        text: `@coordinator [stall] everyone has been waiting since ${since} UTC and you have not read ${refs}. Read them, then hand out the next step by name or post [done].`,
+      };
+    }
+
+    if (alert === null) {
+      for (const member of swarm.members) {
+        if (!isLive(member) || member.role === "coordinator") continue;
+        const own = lastPostSeq(swarm, member.name) ?? 0;
+        const mention = swarm.posts.find(
+          (post) =>
+            post.seq > own &&
+            post.from !== member.name &&
+            post.kind !== "stall" &&
+            visibleTo(member, post) &&
+            mentionsMember(swarm, post, member),
+        );
+        if (mention === undefined) continue;
+        const key = `unanswered:${member.name}:${mention.seq}`;
+        const pinged = swarm.stall?.key === key;
+        alert = pinged
+          ? {
+              to: COORDINATOR,
+              key: `${key}:escalated`,
+              text: `@coordinator [stall] ${member.name} has not answered #${mention.seq} since ${since} UTC, even after a reminder. Its turn may have failed or run out of quota: check its thread or switch its model.`,
+            }
+          : { to: member.name, key, text: `@${member.name} [stall] #${mention.seq} is for you.` };
+        break;
+      }
+    }
+
+    if (alert === null) {
+      const roster = live
+        .filter((state) => state.name !== COORDINATOR)
+        .map(
+          (state) =>
+            `${state.name} (last post ${state.lastPostSeq === null ? "none" : `#${state.lastPostSeq}`})`,
+        )
+        .join(", ");
+      alert = {
+        to: COORDINATOR,
+        key: `idle:${nonStallHead(swarm)}`,
+        text: `@coordinator [stall] every member is waiting and the job is not done: ${roster}. Hand out the next step by name, or post [done] if it is finished.`,
+      };
+    }
   }
 
   const previous = swarm.stall;

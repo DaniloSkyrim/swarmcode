@@ -144,7 +144,10 @@ const withSwarmHarness = <A, E>(
       readonly interactionMode?: string;
       readonly runtimeMode?: string;
       readonly linkOrigin?: unknown;
+      readonly skipSetup?: boolean;
+      readonly workspaceStrategy?: unknown;
     }>;
+    readonly cancelledPreparations: Array<ThreadId>;
     readonly removedWorktrees: Array<string>;
     readonly dispatched: Array<{
       readonly type: string;
@@ -192,6 +195,7 @@ const withSwarmHarness = <A, E>(
     ) => Effect.Effect<void>;
     readonly emitDomainEvent: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
     readonly getThreadShellCalls: () => number;
+    readonly domainSubscriptionCount: () => number;
     readonly awaitDomainSubscription: () => Effect.Effect<void>;
     readonly nextWake: () => Effect.Effect<void>;
     readonly nextLaunch: () => Effect.Effect<void>;
@@ -222,7 +226,10 @@ const withSwarmHarness = <A, E>(
         readonly interactionMode?: string;
         readonly runtimeMode?: string;
         readonly linkOrigin?: unknown;
+        readonly skipSetup?: boolean;
+        readonly workspaceStrategy?: unknown;
       }> = [];
+      const cancelledPreparations: Array<ThreadId> = [];
       const removedWorktrees: Array<string> = [];
       const dispatched: Array<{
         readonly type: string;
@@ -236,7 +243,7 @@ const withSwarmHarness = <A, E>(
       let launchSignal = yield* Deferred.make<void>();
       const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
       const eventsSubscribed = yield* Deferred.make<void>();
-      let nextDomainSub = yield* Deferred.make<void>();
+      let domainSubscriptions = 0;
       let threadShellCalls = 0;
 
       const threads = {
@@ -310,24 +317,27 @@ const withSwarmHarness = <A, E>(
         },
         streamDomainEvents: Stream.unwrap(
           Effect.gen(function* () {
+            domainSubscriptions += 1;
             const subscription = yield* PubSub.subscribe(events);
             yield* Deferred.succeed(eventsSubscribed, undefined);
-            const currentSub = nextDomainSub;
-            nextDomainSub = yield* Deferred.make<void>();
-            yield* Deferred.succeed(currentSub, undefined);
             return Stream.fromSubscription(subscription);
           }),
         ),
       } as unknown as ThreadManagementService.ThreadManagementService["Service"];
 
       const launches = {
+        cancelPreparation: (threadId: ThreadId) =>
+          Effect.sync(() => {
+            cancelledPreparations.push(threadId);
+          }),
         launch: (input: {
           readonly threadId: ThreadId;
           readonly interactionMode?: string;
           readonly runtimeMode?: string;
           readonly linkOrigin?: unknown;
+          readonly skipSetup?: boolean;
           readonly workspaceStrategy?:
-            | { readonly type: "worktree" }
+            | { readonly type: "worktree"; readonly branch?: string }
             | { readonly type: "existing_worktree"; readonly worktreePath: string }
             | { readonly type: string };
           readonly initialMessage?: { readonly text: string };
@@ -341,6 +351,10 @@ const withSwarmHarness = <A, E>(
                 : {}),
               ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
               ...(input.linkOrigin !== undefined ? { linkOrigin: input.linkOrigin } : {}),
+              ...(input.skipSetup !== undefined ? { skipSetup: input.skipSetup } : {}),
+              ...(input.workspaceStrategy !== undefined
+                ? { workspaceStrategy: input.workspaceStrategy }
+                : {}),
             });
             const worktreePath =
               input.workspaceStrategy?.type === "worktree"
@@ -423,6 +437,7 @@ const withSwarmHarness = <A, E>(
         stateDir,
         sent,
         launchedPrompts,
+        cancelledPreparations,
         removedWorktrees,
         dispatched,
         setStatus: (threadId, status) => {
@@ -544,7 +559,8 @@ const withSwarmHarness = <A, E>(
           } as unknown as OrchestrationV2DomainEvent).pipe(Effect.asVoid),
         emitDomainEvent: (event) => PubSub.publish(events, event).pipe(Effect.asVoid),
         getThreadShellCalls: () => threadShellCalls,
-        awaitDomainSubscription: () => Deferred.await(nextDomainSub),
+        domainSubscriptionCount: () => domainSubscriptions,
+        awaitDomainSubscription: () => Deferred.await(eventsSubscribed),
         nextWake: () => Deferred.await(wakeSignal),
         nextLaunch: () => Deferred.await(launchSignal),
       });
@@ -2225,7 +2241,7 @@ it.effect(
 );
 
 it.effect(
-  "workers inherit linkOrigin while preventing plan-mode leakage and enforcing readOnly plan/approval",
+  "workers inherit linkOrigin and runtimeMode while preventing plan-mode leakage on readOnly workers",
   () =>
     withSwarmHarness(({ swarm, coordinatorId, launchedPrompts, setShellFields }) =>
       Effect.gen(function* () {
@@ -2241,8 +2257,8 @@ it.effect(
         assert.strictEqual(launchedPrompts[before]!.interactionMode, "default");
         assert.strictEqual(launchedPrompts[before]!.runtimeMode, "full-access");
         assert.deepStrictEqual(launchedPrompts[before]!.linkOrigin, origin);
-        assert.strictEqual(launchedPrompts[before + 1]!.interactionMode, "plan");
-        assert.strictEqual(launchedPrompts[before + 1]!.runtimeMode, "approval-required");
+        assert.strictEqual(launchedPrompts[before + 1]!.interactionMode, "default");
+        assert.strictEqual(launchedPrompts[before + 1]!.runtimeMode, "full-access");
         assert.deepStrictEqual(launchedPrompts[before + 1]!.linkOrigin, origin);
       }),
     ),
@@ -4751,8 +4767,8 @@ it.effect(
         assert.isAtLeast(forkIdx, 0);
         assert.isAbove(rtIdx, forkIdx);
         assert.isAbove(imIdx, rtIdx);
-        assert.strictEqual(auditorCmds[rtIdx]!.runtimeMode, "approval-required");
-        assert.strictEqual(auditorCmds[imIdx]!.interactionMode, "plan");
+        assert.strictEqual(auditorCmds[rtIdx]!.runtimeMode, "full-access");
+        assert.strictEqual(auditorCmds[imIdx]!.interactionMode, "default");
         assert.isAbove(sent.length, sentBefore);
         assert.strictEqual(sent.at(-1)!.threadId, auditorId);
 
@@ -4819,5 +4835,112 @@ it.effect(
           assert.include(sent.at(-1)!.text, "ib1 finished");
         }),
       { tuning: { batchWarmupStaggerMs: 0 } },
+    ),
+);
+
+it.effect("enforces readOnly inheritance on helpers and blocks land from readOnly workers", () =>
+  withSwarmHarness(({ swarm, coordinatorId }) =>
+    Effect.gen(function* () {
+      yield* swarm.add(coordinatorId, { name: "auditor", brief: "audit only", readOnly: true });
+      yield* swarm.add(coordinatorId, {
+        name: "builder",
+        brief: "build in wt",
+        workspace: "worktree",
+      });
+      const snap = yield* swarm.snapshot(coordinatorId);
+      const auditorId = ThreadId.make(snap!.members.find((m) => m.name === "auditor")!.threadId);
+
+      const wtErr = yield* swarm
+        .add(auditorId, {
+          name: "bad-helper",
+          brief: "try worktree",
+          workspace: "worktree",
+          readOnly: false,
+        })
+        .pipe(Effect.flip);
+      assert.include(wtErr.reason, "Read-only");
+
+      yield* swarm.add(auditorId, {
+        name: "sub-auditor",
+        brief: "sub audit",
+        readOnly: false,
+      });
+      const snap2 = yield* swarm.snapshot(coordinatorId);
+      const subAuditor = snap2!.members.find((m) => m.name === "sub-auditor")!;
+      assert.isTrue(subAuditor.readOnly);
+
+      const landErr = yield* swarm.land(auditorId, { name: "builder" }).pipe(Effect.flip);
+      assert.include(landErr.reason, "Read-only");
+    }),
+  ),
+);
+
+it.effect(
+  "shares one service-level domain subscription across concurrent changes() and activeChanges watchers",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, domainSubscriptionCount }) =>
+      Effect.gen(function* () {
+        const boardQueues = yield* Effect.all([
+          Queue.unbounded<AgySwarmSnapshot | null>(),
+          Queue.unbounded<AgySwarmSnapshot | null>(),
+          Queue.unbounded<AgySwarmSnapshot | null>(),
+        ]);
+        const activeQueues = yield* Effect.all([
+          Queue.unbounded<AgyActiveSwarmsSnapshot>(),
+          Queue.unbounded<AgyActiveSwarmsSnapshot>(),
+        ]);
+        const fibers = [
+          ...(yield* Effect.forEach(boardQueues, (queue) =>
+            Effect.forkChild(
+              Stream.runForEach(swarm.changes(coordinatorId), (snap) =>
+                Queue.offer(queue, snap).pipe(Effect.asVoid),
+              ),
+            ),
+          )),
+          ...(yield* Effect.forEach(activeQueues, (queue) =>
+            Effect.forkChild(
+              Stream.runForEach(swarm.activeChanges, (snap) =>
+                Queue.offer(queue, snap).pipe(Effect.asVoid),
+              ),
+            ),
+          )),
+        ];
+        yield* Effect.forEach(boardQueues, (queue) => Queue.take(queue));
+        yield* Effect.forEach(activeQueues, (queue) => Queue.take(queue));
+        assert.strictEqual(domainSubscriptionCount(), 1);
+        yield* Fiber.interruptAll(fibers);
+      }),
+    ),
+);
+
+it.effect(
+  "passes deterministic worktree branch, skips setup on inherit, and cancels preparation on kill",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, launchedPrompts, cancelledPreparations }) =>
+      Effect.gen(function* () {
+        const before = launchedPrompts.length;
+        yield* swarm.add(coordinatorId, {
+          name: "wt-worker",
+          brief: "isolated change",
+          workspace: "worktree",
+        });
+        yield* swarm.add(coordinatorId, {
+          name: "inh-worker",
+          brief: "shared change",
+          workspace: "inherit",
+        });
+        const wtLaunch = launchedPrompts[before]!;
+        const inhLaunch = launchedPrompts[before + 1]!;
+        const wtStrategy = wtLaunch.workspaceStrategy as {
+          readonly type: string;
+          readonly branch?: string;
+        };
+        assert.strictEqual(wtStrategy.type, "worktree");
+        assert.isTrue(wtStrategy.branch?.startsWith("swarm/wt-worker-"));
+        assert.isTrue(inhLaunch.skipSetup);
+
+        yield* swarm.kill(coordinatorId, "wt-worker");
+        assert.include(cancelledPreparations, wtLaunch.threadId);
+      }),
     ),
 );

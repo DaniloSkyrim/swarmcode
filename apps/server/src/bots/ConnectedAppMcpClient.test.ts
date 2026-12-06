@@ -112,3 +112,29 @@ it("finds the answer among several server-sent events", () => {
   });
   assert.isUndefined(ConnectedAppMcpClient.responseFor("application/json", "nope", 1));
 });
+
+it.effect("coalesces concurrent listTools and session handshakes for the same endpoint", () =>
+  Effect.gen(function* () {
+    const { url, seen } = yield* serve(false);
+    const client = yield* ConnectedAppMcpClient.ConnectedAppMcpClient;
+    const endpoint = { url, bearerToken: "secret" };
+    const results = yield* Effect.all(
+      [
+        client.listTools(endpoint),
+        client.listTools(endpoint),
+        client.listTools(endpoint),
+        client.listTools(endpoint),
+      ],
+      { concurrency: "unbounded" },
+    );
+    for (const listed of results) {
+      assert.deepStrictEqual(
+        listed.map((tool) => tool.name),
+        ["search", "send"],
+      );
+    }
+    // Single handshake + single paginated tools/list across all 4 concurrent callers:
+    // initialize, initialized, page 1, page 2 = 4 calls total.
+    assert.strictEqual(seen.length, 4);
+  }).pipe(Effect.provide(ConnectedAppMcpClient.layer), Effect.scoped),
+);

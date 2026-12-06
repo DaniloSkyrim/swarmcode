@@ -38,6 +38,7 @@ import * as Effect from "effect/Effect";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Duration from "effect/Duration";
 import * as Metric from "effect/Metric";
 import * as Layer from "effect/Layer";
@@ -554,6 +555,8 @@ export const layer = Layer.effect(
       ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>
     >(new Map());
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
+    const outcomeWatchersByTask = new Map<ScheduledTaskId, Set<Fiber.Fiber<unknown, unknown>>>();
+    const DUE_TASK_CONCURRENCY = 4;
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
@@ -797,6 +800,9 @@ export const layer = Layer.effect(
       sql
         .withTransaction(
           sql`DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${id}`.pipe(
+            Effect.andThen(
+              sql`DELETE FROM scheduled_task_webhook_relay_deliveries WHERE task_id = ${id}`,
+            ),
             Effect.andThen(sql`DELETE FROM scheduled_tasks WHERE task_id = ${id}`),
           ),
         )
@@ -1050,19 +1056,52 @@ export const layer = Layer.effect(
       yield* finished;
     });
 
-    const watchRunOutcome = (
+    const cancelOutcomeWatchers = (taskId: ScheduledTaskId) =>
+      Effect.suspend(() => {
+        const watchers = outcomeWatchersByTask.get(taskId);
+        if (watchers === undefined || watchers.size === 0) return Effect.void;
+        outcomeWatchersByTask.delete(taskId);
+        return Fiber.interruptAll([...watchers]).pipe(Effect.ignoreCause);
+      });
+
+    const watchRunOutcome = Effect.fn("ScheduledTaskService.watchRunOutcome")(function* (
       taskId: ScheduledTaskId,
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
-    ) =>
-      recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
-        ),
-        Effect.forkIn(serviceScope),
-        Effect.asVoid,
-      );
+    ) {
+      const watcher = yield* Effect.gen(function* () {
+        const self = yield* Effect.fiber;
+        let bucket = outcomeWatchersByTask.get(taskId);
+        if (bucket === undefined) {
+          bucket = new Set();
+          outcomeWatchersByTask.set(taskId, bucket);
+        }
+        bucket.add(self);
+        yield* recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              const current = outcomeWatchersByTask.get(taskId);
+              if (current !== undefined) {
+                current.delete(self);
+                if (current.size === 0) outcomeWatchersByTask.delete(taskId);
+              }
+            }),
+          ),
+        );
+      }).pipe(Effect.forkIn(serviceScope));
+      let bucket = outcomeWatchersByTask.get(taskId);
+      if (bucket === undefined) {
+        bucket = new Set();
+        outcomeWatchersByTask.set(taskId, bucket);
+      }
+      bucket.add(watcher);
+    });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
@@ -1461,7 +1500,7 @@ export const layer = Layer.effect(
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
               ),
             ),
-          { concurrency: 1, discard: true },
+          { concurrency: DUE_TASK_CONCURRENCY, discard: true },
         );
       },
     );
@@ -1881,6 +1920,25 @@ export const layer = Layer.effect(
             next.delete(id);
             return next;
           }),
+          Ref.update(webhookQueued, (counts) => {
+            const prefix = `${id}\u0000`;
+            let mutated = false;
+            const next = new Map(counts);
+            for (const key of counts.keys()) {
+              if (key.startsWith(prefix)) {
+                next.delete(key);
+                mutated = true;
+              }
+            }
+            return mutated ? next : counts;
+          }),
+          Ref.update(pendingInFlight, (active) => {
+            if (!active.has(id)) return active;
+            const next = new Set(active);
+            next.delete(id);
+            return next;
+          }),
+          cancelOutcomeWatchers(id),
         ],
         { discard: true },
       );
@@ -1902,6 +1960,10 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             yield* sql`
             DELETE FROM scheduled_task_webhook_deliveries
+            WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
+          `;
+            yield* sql`
+            DELETE FROM scheduled_task_webhook_relay_deliveries
             WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
           `;
             return yield* sql<{ task_id: ScheduledTaskId }>`

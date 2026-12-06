@@ -3304,3 +3304,54 @@ it.effect("leaves swarm members out of the top-level list, under their swarm's t
     });
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect("skips setup scripts when skipSetup is true on existing_worktree launch", () => {
+  let setupCalls = 0;
+  const harness = makeHarness({
+    runSetup: () =>
+      Effect.sync(() => {
+        setupCalls += 1;
+        return { ran: true, mode: "sync" as const };
+      }) as never,
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    yield* launches.launch({
+      ...launchInput({
+        command: "command:skip-setup",
+        thread: "thread:skip-setup",
+        workspace: { type: "existing_worktree", worktreePath: "/tmp/repo-wt" },
+      }),
+      skipSetup: true,
+    });
+    assert.equal(setupCalls, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("cancelPreparation interrupts an in-flight worktree preparation", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      createWorktree: () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)),
+        ) as never,
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threadId = ThreadId.make("thread:cancel-prep");
+      yield* launches.launch(
+        launchInput({
+          command: "command:cancel-prep",
+          thread: threadId,
+          workspace: { type: "worktree", baseRef: "main", branch: "swarm/cancel-prep" },
+        }),
+      );
+      yield* Deferred.await(started);
+      yield* launches.cancelPreparation!(threadId);
+      yield* Deferred.await(interrupted);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);

@@ -1071,3 +1071,100 @@ it.effect("checks a task's destination thread only when the destination changes"
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("delete cascades scheduled_task_webhook_relay_deliveries rows", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const project = ProjectId.make("project:relay-cascade");
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:relay-cascade");
+      yield* service.upsert({
+        id,
+        title: "Relay task",
+        prompt: "Handle hook",
+        enabled: true,
+        schedule: { type: "webhook" },
+        projectId: project,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* sql`
+        INSERT INTO scheduled_task_webhook_relay_deliveries (relay_delivery_id, task_id, seen_at)
+        VALUES ('deliv-1', ${id}, '2026-11-05T00:00:00.000Z')
+      `;
+      yield* service.delete({ id });
+      const remaining = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count
+        FROM scheduled_task_webhook_relay_deliveries
+        WHERE task_id = ${id}
+      `;
+      assert.equal(remaining[0]?.count ?? 0, 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("runs multiple due tasks concurrently", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(sql, { id: "due-conc-1", next: now, enabled: 1, status: "never" }, now);
+    yield* insertRow(sql, { id: "due-conc-2", next: now, enabled: 1, status: "never" }, now);
+    yield* TestClock.setTime(Date.parse(now) + 1_000);
+    const bothEntered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let inFlight = 0;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          Layer.provideMerge(
+            ScheduledTaskService.layer,
+            Layer.mergeAll(
+              ManagedPolicy.layerTest(),
+              Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                launch: () =>
+                  Effect.gen(function* () {
+                    inFlight += 1;
+                    if (inFlight === 2) {
+                      yield* Deferred.succeed(bothEntered, undefined);
+                    }
+                    yield* Deferred.await(release);
+                    return yield* Effect.die(new Error("done"));
+                  }),
+              }),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "/projects",
+                isScratchProject: () => Effect.succeed(false),
+              }),
+              NodeCrypto.layer,
+              Scheduler.layer,
+            ),
+          ),
+        );
+        yield* TestClock.adjust("6 seconds");
+        yield* Deferred.await(bothEntered);
+        yield* Deferred.succeed(release, undefined);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

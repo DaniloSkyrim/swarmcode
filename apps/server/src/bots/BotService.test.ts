@@ -36,7 +36,9 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -63,8 +65,10 @@ import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as BotDatabase from "./BotDatabase.ts";
+import * as BotEventRouter from "./BotEventRouter.ts";
 import type { BotFactoryCaller } from "./BotFactoryPolicy.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
+import * as BotMemoryUpkeepService from "./BotMemoryUpkeepService.ts";
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 import { hatchRetiredPromptHashes, hatchTemplate } from "./BotHatch.ts";
@@ -1594,4 +1598,63 @@ it.effect("retries coalesced listSummaries waiters when the leader fiber is inte
       assert.isAtLeast(listBotsCalls, 2);
     }).pipe(Effect.provide(serviceLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.effect(
+  "BotEventRouter skips ProjectionStore reads when no active bots exist and caches non-bot threads",
+  () =>
+    Effect.gen(function* () {
+      let findThreadCalls = 0;
+      let botsList: Array<{ readonly id: string; readonly mainThreadId: string | null }> = [];
+      const nonBotThread = ThreadId.make("thread:normal-3");
+      const routerLayer = BotEventRouter.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(BotMemoryUpkeepService.BotMemoryUpkeepService)({}),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              findThread: (id) =>
+                Effect.sync(() => {
+                  findThreadCalls += 1;
+                  return id === nonBotThread
+                    ? ({
+                        id,
+                        lineage: { relationshipToParent: "root", parentThreadId: null },
+                        projectId: ProjectId.make("project:1"),
+                        title: "t",
+                      } as never)
+                    : null;
+                }),
+            }),
+            Layer.mock(BotStore.BotStore)({
+              listBots: () => Effect.sync(() => botsList as never),
+              getBotByMainThreadId: () => Effect.succeed(null),
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const router = yield* BotEventRouter.BotEventRouter;
+        const makeCompletedRunEvent = (threadId: ThreadIdType) =>
+          ({
+            id: "event:1",
+            type: "run.updated",
+            threadId,
+            occurredAt: "2026-11-05T00:00:00.000Z",
+            payload: { id: "run:1", status: "completed" },
+          }) as never;
+
+        // With 0 active bots, handle() never queries ProjectionStore.
+        yield* router.handle(makeCompletedRunEvent(ThreadId.make("thread:normal-1")));
+        yield* router.handle(makeCompletedRunEvent(ThreadId.make("thread:normal-2")));
+        assert.strictEqual(findThreadCalls, 0);
+
+        // With an active bot, repeated events for the same non-bot thread hit the in-memory cache.
+        botsList = [{ id: "bot:1", mainThreadId: "thread:bot-main" }];
+        yield* router.handle(makeCompletedRunEvent(nonBotThread));
+        yield* router.handle(makeCompletedRunEvent(nonBotThread));
+        assert.strictEqual(findThreadCalls, 1);
+      }).pipe(Effect.provide(routerLayer));
+    }),
 );

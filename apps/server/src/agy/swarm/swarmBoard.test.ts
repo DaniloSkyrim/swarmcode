@@ -882,3 +882,107 @@ it("detectStall honors coordinator.lastReadSeqByChannel so read #main posts do n
   assert.isNotNull(stall);
   assert.strictEqual(stall!.key, `unaddressed:${unreadMain.seq}`);
 });
+
+it("detectStall detects stuck preparing and silent hung workers even while members are working", () => {
+  const swarm = swarmWith(["api", "ui"]);
+  post(swarm, "coordinator", "@api build backend", 0);
+
+  const prepAlert = Board.detectStall(
+    swarm,
+    [
+      { name: "coordinator", state: "waiting", lastPostSeq: 1, role: "coordinator" },
+      {
+        name: "api",
+        state: "working",
+        lastPostSeq: null,
+        role: "worker",
+        preparingSinceMs: Date.parse(at(0)),
+      },
+      {
+        name: "ui",
+        state: "working",
+        lastPostSeq: null,
+        role: "worker",
+        lastActivityMs: Date.parse(at(4)),
+      },
+    ],
+    {
+      nowMs: Date.parse(at(4)),
+      quietMs: 3 * 60_000,
+      repeatMs: 10 * 60_000,
+      preparingStallMs: 3 * 60_000,
+      silentHangMs: 6 * 60_000,
+    },
+  );
+  assert.isNotNull(prepAlert);
+  assert.strictEqual(prepAlert!.to, Board.COORDINATOR);
+  assert.isTrue(prepAlert!.key.startsWith("preparing-stall:api:"));
+  assert.include(prepAlert!.text, "Preparing workspace");
+
+  const hangAlert = Board.detectStall(
+    swarm,
+    [
+      {
+        name: "coordinator",
+        state: "working",
+        lastPostSeq: 1,
+        role: "coordinator",
+        lastActivityMs: Date.parse(at(0)),
+      },
+      {
+        name: "api",
+        state: "working",
+        lastPostSeq: null,
+        role: "worker",
+        lastActivityMs: Date.parse(at(0)),
+      },
+      {
+        name: "ui",
+        state: "working",
+        lastPostSeq: null,
+        role: "worker",
+        lastActivityMs: Date.parse(at(5)),
+      },
+    ],
+    {
+      nowMs: Date.parse(at(7)),
+      quietMs: 3 * 60_000,
+      repeatMs: 10 * 60_000,
+      preparingStallMs: 3 * 60_000,
+      silentHangMs: 6 * 60_000,
+    },
+  );
+  assert.isNotNull(hangAlert);
+  assert.strictEqual(hangAlert!.to, Board.COORDINATOR);
+  assert.strictEqual(hangAlert!.key, "silent-hang:api:1");
+  assert.include(hangAlert!.text, "no turn/tool activity");
+
+  // Repeat suppression respects swarm.stall repeatMs.
+  swarm.stall = {
+    key: hangAlert!.key,
+    lastAt: at(7),
+    count: 1,
+    headAtAlert: Board.head(swarm),
+  };
+  const suppressed = Board.detectStall(
+    swarm,
+    [
+      { name: "coordinator", state: "waiting", lastPostSeq: 1, role: "coordinator" },
+      {
+        name: "api",
+        state: "working",
+        lastPostSeq: null,
+        role: "worker",
+        lastActivityMs: Date.parse(at(0)),
+      },
+    ],
+    {
+      nowMs: Date.parse(at(10)),
+      quietMs: 3 * 60_000,
+      repeatMs: 10 * 60_000,
+      preparingStallMs: 3 * 60_000,
+      silentHangMs: 6 * 60_000,
+    },
+  );
+  assert.isNull(suppressed);
+});

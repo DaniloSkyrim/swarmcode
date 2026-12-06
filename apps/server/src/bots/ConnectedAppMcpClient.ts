@@ -1,8 +1,10 @@
 import type { BotConnectedAppAuthHeaderContract } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -154,13 +156,26 @@ const endpointCacheKey = (endpoint: ConnectedAppEndpoint) =>
     (tokenHash) => `${endpoint.url}\0${endpoint.authHeader ?? "authorization"}\0${tokenHash}`,
   );
 
+const drainResponse = (response: HttpClientResponse.HttpClientResponse) =>
+  Stream.runDrain(response.stream).pipe(
+    Effect.timeoutOption(DELETE_TIMEOUT),
+    Effect.asVoid,
+    Effect.ignoreCause,
+  );
+
 const readBoundedResponseText = (
   response: HttpClientResponse.HttpClientResponse,
   timeout: Duration.Duration,
 ): Effect.Effect<string, ConnectedAppMcpError> => {
   const contentLength = Number(response.headers["content-length"]);
   if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
-    return Effect.fail(failure("The app's MCP server sent a response exceeding the 4 MiB limit."));
+    return Stream.take(response.stream, 0).pipe(
+      Stream.runDrain,
+      Effect.ignoreCause,
+      Effect.andThen(
+        Effect.fail(failure("The app's MCP server sent a response exceeding the 4 MiB limit.")),
+      ),
+    );
   }
   return Effect.gen(function* () {
     const chunks: Array<Uint8Array> = [];
@@ -194,6 +209,7 @@ const readBoundedResponseText = (
 };
 
 interface PooledSession {
+  readonly instanceId: number;
   readonly endpoint: ConnectedAppEndpoint;
   readonly sessionId: string | undefined;
   lastUsedAtMs: number;
@@ -206,9 +222,19 @@ interface CachedToolList {
 
 const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
+  const serviceScope = yield* Effect.scope;
   const sessions = new Map<string, PooledSession>();
   const toolListCache = new Map<string, CachedToolList>();
+  const inFlightSessions = new Map<
+    string,
+    Deferred.Deferred<PooledSession, ConnectedAppMcpError>
+  >();
+  const inFlightToolLists = new Map<
+    string,
+    Deferred.Deferred<ReadonlyArray<RemoteTool>, ConnectedAppMcpError>
+  >();
   let nextRpcId = 1;
+  let nextSessionInstanceId = 1;
 
   const post = (
     endpoint: ConnectedAppEndpoint,
@@ -248,8 +274,18 @@ const make = Effect.gen(function* () {
           }),
         ),
       )
-      .pipe(Effect.timeoutOption(DELETE_TIMEOUT), Effect.asVoid, Effect.ignoreCause);
+      .pipe(
+        Effect.flatMap(drainResponse),
+        Effect.timeoutOption(DELETE_TIMEOUT),
+        Effect.asVoid,
+        Effect.ignoreCause,
+      );
   };
+
+  const closeSessionInBackground = (entry: PooledSession) =>
+    entry.sessionId === undefined
+      ? Effect.void
+      : closeSession(entry).pipe(Effect.forkIn(serviceScope), Effect.asVoid);
 
   yield* Effect.addFinalizer(() =>
     Effect.forEach([...sessions.values()], closeSession, { concurrency: 4, discard: true }).pipe(
@@ -263,8 +299,12 @@ const make = Effect.gen(function* () {
     const initialized = yield* post(endpoint, INITIALIZE).pipe(
       Effect.timeoutOrElse({ duration: HANDSHAKE_TIMEOUT, orElse: () => Effect.fail(slow) }),
     );
-    if (initialized.status === 401 || initialized.status === 403) return yield* authRejected;
+    if (initialized.status === 401 || initialized.status === 403) {
+      yield* drainResponse(initialized);
+      return yield* authRejected;
+    }
     if (initialized.status < 200 || initialized.status >= 300) {
+      yield* drainResponse(initialized);
       return yield* failure(
         `The app's MCP server refused to start a session (HTTP ${initialized.status}).`,
       );
@@ -284,10 +324,19 @@ const make = Effect.gen(function* () {
     const ack = yield* post(endpoint, INITIALIZED, sessionHeaders).pipe(
       Effect.timeoutOrElse({ duration: HANDSHAKE_TIMEOUT, orElse: () => Effect.fail(slow) }),
     );
+    yield* drainResponse(ack);
     if (ack.status === 401 || ack.status === 403) return yield* authRejected;
     const nowMs = yield* Clock.currentTimeMillis;
-    return { endpoint, sessionId, lastUsedAtMs: nowMs } satisfies PooledSession;
+    const instanceId = nextSessionInstanceId;
+    nextSessionInstanceId += 1;
+    return { instanceId, endpoint, sessionId, lastUsedAtMs: nowMs } satisfies PooledSession;
   });
+
+  const touchSessionLru = (key: string, entry: PooledSession, nowMs: number) => {
+    entry.lastUsedAtMs = nowMs;
+    sessions.delete(key);
+    sessions.set(key, entry);
+  };
 
   const acquireSession = Effect.fnUntraced(function* (
     key: string,
@@ -299,26 +348,61 @@ const make = Effect.gen(function* () {
     if (existing !== undefined) {
       const expired = nowMs - existing.lastUsedAtMs > SESSION_IDLE_TTL_MS;
       if (!forceFresh && !expired) {
-        existing.lastUsedAtMs = nowMs;
+        touchSessionLru(key, existing, nowMs);
         return existing;
       }
       sessions.delete(key);
-      yield* closeSession(existing);
+      yield* closeSessionInBackground(existing);
     }
-    if (sessions.size >= MAX_POOLED_SESSIONS) {
-      const oldestKey = sessions.keys().next().value;
-      if (oldestKey !== undefined) {
-        const oldest = sessions.get(oldestKey);
-        sessions.delete(oldestKey);
-        if (oldest !== undefined) yield* closeSession(oldest);
-      }
+    const inFlight = inFlightSessions.get(key);
+    if (inFlight !== undefined) {
+      return yield* Deferred.await(inFlight);
     }
-    const fresh = yield* openSession(endpoint);
-    if (fresh.sessionId !== undefined) {
-      sessions.set(key, fresh);
-    }
-    return fresh;
+    const deferred = yield* Deferred.make<PooledSession, ConnectedAppMcpError>();
+    inFlightSessions.set(key, deferred);
+    return yield* openSession(endpoint).pipe(
+      Effect.tap((fresh) =>
+        Effect.gen(function* () {
+          if (fresh.sessionId !== undefined) {
+            const displaced = sessions.get(key);
+            if (displaced !== undefined && displaced.instanceId !== fresh.instanceId) {
+              sessions.delete(key);
+              yield* closeSessionInBackground(displaced);
+            }
+            if (sessions.size >= MAX_POOLED_SESSIONS && !sessions.has(key)) {
+              const oldestKey = sessions.keys().next().value;
+              if (oldestKey !== undefined) {
+                const oldest = sessions.get(oldestKey);
+                sessions.delete(oldestKey);
+                if (oldest !== undefined) yield* closeSessionInBackground(oldest);
+              }
+            }
+            sessions.set(key, fresh);
+          }
+          yield* Deferred.succeed(deferred, fresh).pipe(Effect.ignore);
+        }),
+      ),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (inFlightSessions.get(key) === deferred) {
+            inFlightSessions.delete(key);
+          }
+        }).pipe(
+          Effect.andThen(
+            Exit.isFailure(exit)
+              ? Deferred.failCause(deferred, exit.cause).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        ),
+      ),
+    );
   });
+
+  const invalidateSessionIfSame = (key: string, pooled: PooledSession) => {
+    if (sessions.get(key)?.instanceId === pooled.instanceId) {
+      sessions.delete(key);
+    }
+  };
 
   /** Sends one JSON-RPC request over a pooled session, retrying once on expired 404/410 sessions. */
   const request = Effect.fn("ConnectedAppMcpClient.request")(function* (
@@ -339,7 +423,8 @@ const make = Effect.gen(function* () {
         Effect.timeoutOrElse({ duration: CALL_TIMEOUT, orElse: () => Effect.fail(slow) }),
       );
       if (response.status === 401 || response.status === 403) {
-        sessions.delete(key);
+        yield* drainResponse(response);
+        invalidateSessionIfSame(key, pooled);
         return yield* authRejected;
       }
       if (
@@ -347,7 +432,8 @@ const make = Effect.gen(function* () {
         attempt === 0 &&
         pooled.sessionId !== undefined
       ) {
-        sessions.delete(key);
+        yield* drainResponse(response);
+        invalidateSessionIfSame(key, pooled);
         continue;
       }
       const text = yield* readBoundedResponseText(response, CALL_TIMEOUT);
@@ -396,15 +482,44 @@ const make = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const cached = toolListCache.get(key);
     if (cached !== undefined && cached.expiresAtMs > nowMs) {
+      toolListCache.delete(key);
+      toolListCache.set(key, cached);
       return cached.tools;
     }
-    const tools = yield* listToolsUncached(endpoint);
-    if (toolListCache.size >= MAX_CACHED_TOOL_LISTS && !toolListCache.has(key)) {
-      const oldestKey = toolListCache.keys().next().value;
-      if (oldestKey !== undefined) toolListCache.delete(oldestKey);
+    const inFlight = inFlightToolLists.get(key);
+    if (inFlight !== undefined) {
+      return yield* Deferred.await(inFlight);
     }
-    toolListCache.set(key, { tools, expiresAtMs: nowMs + TOOL_LIST_CACHE_TTL_MS });
-    return tools;
+    const deferred = yield* Deferred.make<ReadonlyArray<RemoteTool>, ConnectedAppMcpError>();
+    inFlightToolLists.set(key, deferred);
+    return yield* listToolsUncached(endpoint).pipe(
+      Effect.tap((tools) =>
+        Effect.gen(function* () {
+          const completedAtMs = yield* Clock.currentTimeMillis;
+          if (toolListCache.has(key)) {
+            toolListCache.delete(key);
+          } else if (toolListCache.size >= MAX_CACHED_TOOL_LISTS) {
+            const oldestKey = toolListCache.keys().next().value;
+            if (oldestKey !== undefined) toolListCache.delete(oldestKey);
+          }
+          toolListCache.set(key, { tools, expiresAtMs: completedAtMs + TOOL_LIST_CACHE_TTL_MS });
+          yield* Deferred.succeed(deferred, tools).pipe(Effect.ignore);
+        }),
+      ),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (inFlightToolLists.get(key) === deferred) {
+            inFlightToolLists.delete(key);
+          }
+        }).pipe(
+          Effect.andThen(
+            Exit.isFailure(exit)
+              ? Deferred.failCause(deferred, exit.cause).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        ),
+      ),
+    );
   });
 
   const testConnection: ConnectedAppMcpClient["Service"]["testConnection"] = Effect.fn(
