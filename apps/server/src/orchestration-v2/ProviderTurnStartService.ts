@@ -28,6 +28,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -114,6 +115,22 @@ export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStart
     rootNodeId: Schema.optional(NodeId),
   },
 ) {}
+
+export class ProviderTurnStartTimeoutError extends Schema.TaggedError<ProviderTurnStartTimeoutError>()(
+  "ProviderTurnStartTimeoutError",
+  {
+    runId: RunId,
+    duration: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Timed out starting turn after ${this.duration}.`;
+  }
+}
+
+export const isProviderTurnStartTimeoutError = Schema.is(ProviderTurnStartTimeoutError);
+
+const PROVIDER_TURN_START_TIMEOUT = Duration.minutes(5);
 
 class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScriptFailedError>()(
   "WorktreeSetupScriptFailedError",
@@ -2879,32 +2896,46 @@ export const layer: Layer.Layer<
           startingRun = run;
         };
         return yield* Effect.gen(function* () {
-          // Storage cleanup removes worktrees under the same lease. Only startup
-          // holds it; the provider turn runs after it is released.
-          const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
-          const cwd =
-            thread.worktreePath ??
-            (yield* projects
-              .getById(thread.projectId, { includeDeleted: true })
-              .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
-          // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-          const startSettled = start(input, captureStartingRun).pipe(
-            Effect.filterOrElse(
-              (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
-            ),
-            Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
+          // Bound non-setup startup preparation without cutting off >5m synchronous worktreeSetup scripts.
+          const providerTurn = yield* Effect.gen(function* () {
+            // Storage cleanup removes worktrees under the same lease. Only startup
+            // holds it; the provider turn runs after it is released.
+            const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+            const cwd =
+              thread.worktreePath ??
+              (yield* projects
+                .getById(thread.projectId, { includeDeleted: true })
+                .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
+            // Settling a turn a restart cut off changes what a start reads, so it starts once more.
+            const startSettled = start(input, captureStartingRun).pipe(
+              Effect.filterOrElse(
+                (started) => started !== CUT_TURN_SETTLED,
+                () => start(input, captureStartingRun),
+              ),
+              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
+            );
+            return yield* cwd === undefined
+              ? startSettled
+              : withTurnStartReservation(
+                  fileSystem,
+                  path,
+                  path.resolve(cwd),
+                  thread.worktreePath === null
+                    ? startSettled
+                    : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+                );
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: PROVIDER_TURN_START_TIMEOUT,
+              orElse: () =>
+                Effect.fail(
+                  new ProviderTurnStartTimeoutError({
+                    runId: input.runId,
+                    duration: Duration.format(PROVIDER_TURN_START_TIMEOUT),
+                  }),
+                ),
+            }),
           );
-          const providerTurn = yield* cwd === undefined
-            ? startSettled
-            : withTurnStartReservation(
-                fileSystem,
-                path,
-                path.resolve(cwd),
-                thread.worktreePath === null
-                  ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
-              );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;
           } else if (providerTurn !== undefined) {

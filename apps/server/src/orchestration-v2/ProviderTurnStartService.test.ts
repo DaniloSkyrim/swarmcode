@@ -33,7 +33,9 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -2976,4 +2978,87 @@ effectIt.effect.each([
       expect.objectContaining({ sentByPerson: false }),
     );
   }),
+);
+
+effectIt.effect(
+  "does not kill a legitimate >5m synchronous worktreeSetup script before starting the turn",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-long-setup-",
+      });
+      const worktreePath = path.join(worktreesDir, "project", "long-setup");
+      yield* fileSystem.makeDirectory(path.join(worktreePath, ".git"), { recursive: true });
+      const setupStarted = yield* Deferred.make<void>();
+      const setupDone =
+        yield* Deferred.make<ProjectSetupScriptRunner.ProjectSetupScriptCompletion>();
+      const harness = makeLocalCommandHarness({
+        text: "Continue after long setup",
+        worktreesDir,
+        worktreePath,
+        fileSystem,
+        failReadsAfterRunning: true,
+        recreatedBeforeDispatch: true,
+        runSetup: () =>
+          withWorkspaceLease(worktreePath, Deferred.succeed(setupStarted, undefined)).pipe(
+            Effect.as({
+              status: "started",
+              scriptId: "setup",
+              scriptName: "Setup",
+              scriptCommand: "pnpm install",
+              terminalId: "setup-long",
+              cwd: worktreePath,
+              async: false,
+              completion: Deferred.await(setupDone),
+            }),
+          ),
+      });
+
+      const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(setupStarted);
+      // Advance past the 5m provider startup cap while synchronous worktreeSetup is still running.
+      yield* TestClock.adjust(Duration.minutes(6));
+      expect(harness.open).not.toHaveBeenCalled();
+
+      yield* Deferred.succeed(setupDone, { exitCode: 0, durationMs: 360_000 });
+      yield* Fiber.join(startup);
+      expect(harness.setupDone).toHaveBeenCalledTimes(1);
+      expect(harness.open).toHaveBeenCalledTimes(1);
+      expect(harness.projection().runs.at(-1)?.status).toBe("running");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+effectIt.effect(
+  "bounds hung non-setup provider startup at 5m with attempt and root metadata preserved",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Hung open",
+        failReadsAfterRunning: true,
+      });
+      const openStarted = yield* Deferred.make<void>();
+      harness.open.mockImplementation(() =>
+        Deferred.succeed(openStarted, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      const hungStart = yield* harness.start.pipe(
+        Effect.exit,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(openStarted);
+      yield* TestClock.adjust(Duration.zero);
+      yield* TestClock.adjust(Duration.minutes(5));
+      const exit = yield* Fiber.join(hungStart);
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+        expect(ProviderTurnStart.isProviderTurnStartError(failure)).toBe(true);
+        if (ProviderTurnStart.isProviderTurnStartError(failure)) {
+          expect(ProviderTurnStart.isProviderTurnStartTimeoutError(failure.cause)).toBe(true);
+          expect(failure.attemptId).toBeDefined();
+          expect(failure.rootNodeId).toBeDefined();
+        }
+      }
+    }),
 );

@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -11,8 +12,10 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   VcsProcessExitError,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -89,8 +92,13 @@ function layerExecutorFor(input: {
   readonly events: Ref.Ref<ReadonlyArray<string>>;
   readonly failFirstStart?: Ref.Ref<boolean>;
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
+  readonly projectionStore?: Partial<ProjectionStore.ProjectionStoreV2["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
+  readonly interruptAndAwaitTerminal?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interruptAndAwaitTerminal"];
+  readonly detach?: ProviderSessionManager.ProviderSessionManagerV2["Service"]["detach"];
+  readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
+  readonly failStartingRun?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["failStartingRun"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
 }) {
@@ -103,12 +111,14 @@ function layerExecutorFor(input: {
         steer: () => Effect.void,
         applyModelSelection: () => Effect.void,
         applyThreadTitle: () => Effect.void,
-        interruptAndAwaitTerminal: (request) =>
-          record(
-            request.replacementProviderSessionId === undefined
-              ? "interrupt"
-              : `interrupt:${request.replacementProviderSessionId}`,
-          ),
+        interruptAndAwaitTerminal:
+          input.interruptAndAwaitTerminal ??
+          ((request) =>
+            record(
+              request.replacementProviderSessionId === undefined
+                ? "interrupt"
+                : `interrupt:${request.replacementProviderSessionId}`,
+            )),
       }),
     ),
     Layer.succeed(
@@ -122,7 +132,7 @@ function layerExecutorFor(input: {
         close: () => Effect.void,
         closeInstance: () => Effect.void,
         release: () => record("release"),
-        detach: () => record("detach"),
+        detach: input.detach ?? (() => record("detach")),
         otherWorkingThreads: () => Effect.succeed([]),
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
@@ -132,20 +142,22 @@ function layerExecutorFor(input: {
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
-        failStartingRun: () => Effect.void,
-        start: () =>
-          Effect.gen(function* () {
-            yield* record("start");
-            if (
-              input.failFirstStart !== undefined &&
-              (yield* Ref.getAndSet(input.failFirstStart, false))
-            ) {
-              return yield* new ProviderTurnStartService.ProviderTurnStartError({
-                runId,
-                cause: "simulated first start failure",
-              });
-            }
-          }),
+        failStartingRun: input.failStartingRun ?? (() => Effect.void),
+        start:
+          input.start ??
+          (() =>
+            Effect.gen(function* () {
+              yield* record("start");
+              if (
+                input.failFirstStart !== undefined &&
+                (yield* Ref.getAndSet(input.failFirstStart, false))
+              ) {
+                return yield* new ProviderTurnStartService.ProviderTurnStartError({
+                  runId,
+                  cause: "simulated first start failure",
+                });
+              }
+            })),
       }),
     ),
     Layer.succeed(
@@ -176,7 +188,7 @@ function layerExecutorFor(input: {
       Layer.mergeAll(
         layerDependencies,
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)(input.projectionStore ?? {}),
         Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
@@ -673,60 +685,306 @@ it.effect.each([3, 4])(
     }),
 );
 
-it.effect("times out a hung provider-turn.steer effect so it cannot wedge a thread lane", () =>
-  Effect.gen(function* () {
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const effectId = "effect:worker-hung-steer-timeout";
-    const workerId = "worker-hung-steer-timeout";
-    const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
-      id: effectId,
-      commandId: CommandId.make("command:worker-hung-steer-timeout"),
-      threadId,
-      request: {
-        type: "provider-turn.steer",
-        providerSessionId: oldSessionId,
-        providerThreadId,
-        providerTurnId,
-        messageId: "message:steer-timeout" as never,
-      },
-      status: "running",
-      attemptCount: 1,
-      availableAt: now,
-      leaseOwner: workerId,
-      createdAt: now,
-      updatedAt: now,
-      completedAt: null,
-      lastError: null,
-    };
-    const retriedError = yield* Ref.make<string | null>(null);
-    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
-      claimNext: () => Effect.succeedSome(claimedEffect),
-      get: () => Effect.succeedSome(claimedEffect),
-      awaitCancellation: () => Effect.never,
-      clearCancellation: () => Effect.void,
-      retry: (input) => Ref.set(retriedError, input.error).pipe(Effect.as(true)),
-    });
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: () => Effect.never,
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
-      Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
-    );
+it.effect(
+  "terminalizes a timed-out provider-turn.steer without retrying so duplicate prompts are not injected",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const effectId = "effect:worker-hung-steer-timeout";
+      const workerId = "worker-hung-steer-timeout";
+      const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
+        id: effectId,
+        commandId: CommandId.make("command:worker-hung-steer-timeout"),
+        threadId,
+        request: {
+          type: "provider-turn.steer",
+          providerSessionId: oldSessionId,
+          providerThreadId,
+          providerTurnId,
+          messageId: MessageId.make("message:steer-timeout"),
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: now,
+        leaseOwner: workerId,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        lastError: null,
+      };
+      const retries = yield* Ref.make(0);
+      const failedError = yield* Ref.make<string | null>(null);
+      const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+        claimNext: () => Effect.succeedSome(claimedEffect),
+        get: () => Effect.succeedSome(claimedEffect),
+        awaitCancellation: () => Effect.never,
+        clearCancellation: () => Effect.void,
+        retry: () => Ref.update(retries, (count) => count + 1).pipe(Effect.as(true)),
+        fail: (input) => Ref.set(failedError, input.error).pipe(Effect.as(true)),
+      });
+      const layerExecutor = Layer.succeed(
+        EffectWorker.OrchestrationEffectExecutorV2,
+        EffectWorker.OrchestrationEffectExecutorV2.of({
+          execute: () => Effect.never,
+        }),
+      );
+      const layerWorker = EffectWorker.layerWithOptions({ workerId, maxAttempts: 5 }).pipe(
+        Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+      );
 
-    const workerFiber = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
-      Effect.flatMap((worker) => worker.runOnce()),
-      Effect.provide(layerWorker),
-      Effect.forkChild,
+      const workerFiber = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+        Effect.flatMap((worker) => worker.runOnce()),
+        Effect.provide(layerWorker),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust(Duration.seconds(119));
+      assert.isNull(yield* Ref.get(failedError));
+      yield* TestClock.adjust(Duration.seconds(1));
+      assert.isTrue(yield* Fiber.join(workerFiber));
+      assert.equal(yield* Ref.get(retries), 0);
+      const error = yield* Ref.get(failedError);
+      assert.isNotNull(error);
+      assert.include(error!, "Timed out after 2m");
+    }),
+);
+
+it.effect("runs final-attempt settlement handlers when effects time out through the worker", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const timestamp = DateTime.formatIso(now);
+    const workerId = "worker-final-timeout-settlement";
+    const rootNodeId = NodeId.make("node:final-timeout-settlement");
+    const startingRun = {
+      id: runId,
+      threadId,
+      status: "starting",
+      activeAttemptId: attemptId,
+      rootNodeId,
+    } as unknown as OrchestrationV2Run;
+
+    const runFinalAttempt = <E>(
+      claimedEffect: EffectOutbox.OrchestrationEffectV2,
+      executorLayer: Layer.Layer<EffectWorker.OrchestrationEffectExecutorV2, E>,
+      advanceBy: Duration.Duration,
+    ) =>
+      Effect.gen(function* () {
+        const outcome = yield* Ref.make<"pending" | "succeeded" | "failed" | "retried">("pending");
+        const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+          claimNext: () => Effect.succeedSome(claimedEffect),
+          get: () => Effect.succeedSome(claimedEffect),
+          awaitCancellation: () => Effect.never,
+          clearCancellation: () => Effect.void,
+          succeed: () => Ref.set(outcome, "succeeded").pipe(Effect.as(true)),
+          fail: () => Ref.set(outcome, "failed").pipe(Effect.as(true)),
+          retry: () => Ref.set(outcome, "retried").pipe(Effect.as(true)),
+        });
+        const layerWorker = EffectWorker.layerWithOptions({ workerId, maxAttempts: 5 }).pipe(
+          Layer.provide(Layer.merge(layerOutbox, executorLayer)),
+        );
+        const fiber = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+          Effect.flatMap((worker) => worker.runOnce()),
+          Effect.provide(layerWorker),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(advanceBy);
+        assert.isTrue(yield* Fiber.join(fiber));
+        return yield* Ref.get(outcome);
+      });
+
+    // 1. provider-turn.start final-attempt timeout (even without captured attemptId/rootNodeId) settles starting run.
+    const startSettled = yield* Ref.make<ReadonlyArray<string>>([]);
+    const startOutcome = yield* runFinalAttempt(
+      {
+        id: "effect:final-timeout:start",
+        commandId: CommandId.make("command:final-timeout:start"),
+        threadId,
+        request: { type: "provider-turn.start", runId },
+        status: "running",
+        attemptCount: 5,
+        availableAt: timestamp,
+        leaseOwner: workerId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      },
+      layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(startingRun) },
+        start: () =>
+          Effect.fail(
+            new ProviderTurnStartService.ProviderTurnStartError({
+              runId,
+              cause: new ProviderTurnStartService.ProviderTurnStartTimeoutError({
+                runId,
+                duration: "5m",
+              }),
+            }),
+          ),
+        failStartingRun: (input) =>
+          Ref.update(startSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      }),
+      Duration.zero,
     );
-    yield* TestClock.adjust(Duration.seconds(119));
-    assert.isNull(yield* Ref.get(retriedError));
-    yield* TestClock.adjust(Duration.seconds(1));
-    assert.isTrue(yield* Fiber.join(workerFiber));
-    const error = yield* Ref.get(retriedError);
-    assert.isNotNull(error);
-    assert.include(error!, "Timed out after 2m");
+    assert.equal(startOutcome, "succeeded");
+    assert.deepEqual(yield* Ref.get(startSettled), [`${runId}:${attemptId}`]);
+
+    // 2. provider-turn.restart hung interruptAndAwaitTerminal times out on final attempt and settles starting run.
+    const restartSettled = yield* Ref.make<ReadonlyArray<string>>([]);
+    const restartOutcome = yield* runFinalAttempt(
+      {
+        ...restartEffect(now, { type: "detach" }),
+        id: "effect:final-timeout:restart",
+        attemptCount: 5,
+        leaseOwner: workerId,
+      },
+      layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(startingRun) },
+        interruptAndAwaitTerminal: () => Effect.never,
+        failStartingRun: (input) =>
+          Ref.update(restartSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      }),
+      Duration.seconds(90),
+    );
+    assert.equal(restartOutcome, "succeeded");
+    assert.deepEqual(yield* Ref.get(restartSettled), [`${runId}:${attemptId}`]);
+
+    // 3. provider-session.detach handoff timeout settles handoff starting run.
+    const handoffSettled = yield* Ref.make<ReadonlyArray<string>>([]);
+    const handoffOutcome = yield* runFinalAttempt(
+      {
+        id: "effect:final-timeout:detach",
+        commandId: CommandId.make("command:final-timeout:detach"),
+        threadId,
+        request: {
+          type: "provider-session.detach",
+          providerSessionId: oldSessionId,
+          handoffRunId: runId,
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: workerId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      },
+      layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        projectionStore: { getRun: () => Effect.succeed(startingRun) },
+        detach: () => Effect.never,
+        failStartingRun: (input) =>
+          Ref.update(handoffSettled, (ids) => [...ids, `${input.runId}:${input.attemptId}`]),
+      }),
+      Duration.seconds(90),
+    );
+    assert.equal(handoffOutcome, "succeeded");
+    assert.deepEqual(yield* Ref.get(handoffSettled), [`${runId}:${attemptId}`]);
+
+    // 4. runtime-request.respond final-attempt timeout dispatches runtime-request.delivery.fail.
+    const respondDispatched = yield* Ref.make<ReadonlyArray<string>>([]);
+    const respondOutcome = yield* runFinalAttempt(
+      {
+        id: "effect:final-timeout:respond",
+        commandId: CommandId.make("command:final-timeout:respond"),
+        threadId,
+        request: {
+          type: "runtime-request.respond",
+          providerSessionId: oldSessionId,
+          requestId: RuntimeRequestId.make("request:final-timeout"),
+        },
+        status: "running",
+        attemptCount: 5,
+        availableAt: timestamp,
+        leaseOwner: workerId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      },
+      layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        respond: () => Effect.never,
+        threads: {
+          dispatch: (command) =>
+            Ref.update(respondDispatched, (types) => [...types, command.type]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] }),
+            ),
+        },
+      }),
+      Duration.seconds(90),
+    );
+    assert.equal(respondOutcome, "failed");
+    assert.deepEqual(yield* Ref.get(respondDispatched), ["runtime-request.delivery.fail"]);
+
+    // 5. provider-thread.rollback final-attempt timeout dispatches checkpoint.rollback.fail.
+    const rollbackDispatched = yield* Ref.make<ReadonlyArray<string>>([]);
+    const rollbackOutcome = yield* runFinalAttempt(
+      {
+        id: "effect:final-timeout:rollback",
+        commandId: CommandId.make("command:final-timeout:rollback"),
+        threadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId,
+          checkpointId: CheckpointId.make("checkpoint:final-timeout"),
+          scopeId: CheckpointScopeId.make("scope:final-timeout"),
+        },
+        status: "running",
+        attemptCount: 5,
+        availableAt: timestamp,
+        leaseOwner: workerId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      },
+      layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        rollback: () => Effect.never,
+        threads: {
+          dispatch: (command) =>
+            Ref.update(rollbackDispatched, (types) => [...types, command.type]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] }),
+            ),
+        },
+      }),
+      Duration.minutes(3),
+    );
+    assert.equal(rollbackOutcome, "failed");
+    assert.deepEqual(yield* Ref.get(rollbackDispatched), ["checkpoint.rollback.fail"]);
+
+    // 6. provider-runtime.continue final-attempt timeout calls threads.recoverDelegatedTask.
+    const recoveredChildren = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+    const continueOutcome = yield* runFinalAttempt(
+      {
+        id: "effect:final-timeout:continue",
+        commandId: CommandId.make("command:final-timeout:continue"),
+        threadId,
+        request: { type: "provider-runtime.continue", sourceRunId: runId },
+        status: "running",
+        attemptCount: 5,
+        availableAt: timestamp,
+        leaseOwner: workerId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      },
+      layerExecutorFor({
+        events: yield* Ref.make<ReadonlyArray<string>>([]),
+        continueAfterRestart: true,
+        threads: {
+          getThreadRecords: () => Effect.never,
+          recoverDelegatedTask: (childThreadId) =>
+            Ref.update(recoveredChildren, (ids) => [...ids, childThreadId]),
+        },
+      }),
+      Duration.minutes(5),
+    );
+    assert.equal(continueOutcome, "failed");
+    assert.deepEqual(yield* Ref.get(recoveredChildren), [threadId]);
   }),
 );
