@@ -525,6 +525,7 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
     const threadId = ThreadId.make("thread:shared-live");
     const messageId = MessageId.make("message:shared-live");
     const at = DateTime.makeUnsafe("2026-10-31T00:00:00.000Z");
+    const occurredAt = DateTime.makeUnsafe("2026-10-31T00:00:00.000Z");
     const owner = { threadId, runId: null, nodeId: null, createdAt: at, updatedAt: at };
     // DateTime memoizes its formatted parts, so only the plain records are frozen.
     const freeze = <A>(value: A): A => {
@@ -542,7 +543,7 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
           id: EventId.make("event:shared-live:message"),
           type: "message.updated",
           threadId,
-          occurredAt: at,
+          occurredAt,
           payload: {
             ...owner,
             id: messageId,
@@ -562,7 +563,7 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
           id: EventId.make("event:shared-live:reply"),
           type: "turn-item.updated",
           threadId,
-          occurredAt: at,
+          occurredAt,
           payload: {
             ...owner,
             id: TurnItemId.make("item:shared-live:reply"),
@@ -585,6 +586,10 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
     ] as ReadonlyArray<OrchestrationV2StoredEvent>);
     const stringify = yield* Effect.acquireRelease(
       Effect.sync(() => vi.spyOn(JSON, "stringify")),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+    const occurredAtToJson = yield* Effect.acquireRelease(
+      Effect.sync(() => vi.spyOn(occurredAt, "toJSON")),
       (spy) => Effect.sync(() => spy.mockRestore()),
     );
     // The EventSink hands every subscriber the same projected objects.
@@ -610,11 +615,12 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       text: "",
       textOmitted: true,
     });
-    // The live buffer sizes each shared item once, not once per subscriber.
+    // The live buffer sizes each shared item once without JSON.stringify, not once per subscriber.
     assert.lengthOf(
       stringify.mock.calls.filter(([value]) => value?.kind === "event"),
-      live.length,
+      0,
     );
+    assert.lengthOf(occurredAtToJson.mock.calls, live.length);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
