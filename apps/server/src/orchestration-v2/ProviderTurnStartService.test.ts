@@ -3062,3 +3062,68 @@ effectIt.effect(
       }
     }),
 );
+
+effectIt.effect(
+  "times out a hung synchronous worktreeSetup script at 30m and settles the run cleanly",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-hung-setup-",
+      });
+      const worktreePath = path.join(worktreesDir, "project", "hung-setup");
+      yield* fileSystem.makeDirectory(path.join(worktreePath, ".git"), { recursive: true });
+      const setupStarted = yield* Deferred.make<void>();
+      let setupInterrupted = false;
+      const harness = makeLocalCommandHarness({
+        text: "Continue after hung setup",
+        worktreesDir,
+        worktreePath,
+        fileSystem,
+        failReadsAfterRunning: true,
+        recreatedBeforeDispatch: true,
+        runSetup: () =>
+          withWorkspaceLease(worktreePath, Deferred.succeed(setupStarted, undefined)).pipe(
+            Effect.as({
+              status: "started",
+              scriptId: "setup",
+              scriptName: "Setup",
+              scriptCommand: "pnpm install",
+              terminalId: "setup-hung",
+              cwd: worktreePath,
+              async: false,
+              completion: Effect.never.pipe(
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    setupInterrupted = true;
+                  }),
+                ),
+              ),
+            }),
+          ),
+      });
+
+      const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(setupStarted);
+      yield* TestClock.adjust(Duration.seconds(29 * 60 + 59));
+      expect(setupInterrupted).toBe(false);
+      expect(harness.projection().runs.at(-1)?.status).toBe("starting");
+
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* Fiber.join(startup);
+      expect(setupInterrupted).toBe(true);
+      expect(harness.setupDone).not.toHaveBeenCalled();
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+      expect(harness.projection().turnItems).toMatchObject([
+        {
+          type: "error",
+          title: "Couldn't set up restored workspace",
+          failure: {
+            message: `Setup script timed out after 30m in '${worktreePath}'.`,
+          },
+        },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

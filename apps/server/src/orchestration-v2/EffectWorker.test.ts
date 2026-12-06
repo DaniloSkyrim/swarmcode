@@ -988,3 +988,94 @@ it.effect("runs final-attempt settlement handlers when effects time out through 
     assert.deepEqual(yield* Ref.get(recoveredChildren), [threadId]);
   }),
 );
+
+it.effect(
+  "bounds provider-turn.start and provider-turn.restart with a 45m outer fallback without killing a 10m setup",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const workerId = "worker-turn-start-outer-fallback";
+      const effects: ReadonlyArray<EffectOutbox.OrchestrationEffectV2> = [
+        {
+          id: "effect:outer-fallback:start",
+          commandId: CommandId.make("command:outer-fallback:start"),
+          threadId,
+          request: { type: "provider-turn.start", runId },
+          status: "running",
+          attemptCount: 1,
+          availableAt: timestamp,
+          leaseOwner: workerId,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          completedAt: null,
+          lastError: null,
+        },
+        {
+          ...restartEffect(now, { type: "detach" }),
+          id: "effect:outer-fallback:restart",
+          attemptCount: 1,
+          leaseOwner: workerId,
+        },
+      ];
+
+      for (const claimedEffect of effects) {
+        const runWith = (
+          execute: Effect.Effect<void, EffectWorker.OrchestrationEffectExecutionError>,
+        ) =>
+          Effect.gen(function* () {
+            const outcome = yield* Ref.make<"pending" | "succeeded" | "retried" | "failed">(
+              "pending",
+            );
+            const errorMessage = yield* Ref.make<string | null>(null);
+            const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+              claimNext: () => Effect.succeedSome(claimedEffect),
+              get: () => Effect.succeedSome(claimedEffect),
+              awaitCancellation: () => Effect.never,
+              clearCancellation: () => Effect.void,
+              succeed: () => Ref.set(outcome, "succeeded").pipe(Effect.as(true)),
+              retry: (input) =>
+                Ref.set(errorMessage, input.error).pipe(
+                  Effect.andThen(Ref.set(outcome, "retried")),
+                  Effect.as(true),
+                ),
+              fail: (input) =>
+                Ref.set(errorMessage, input.error).pipe(
+                  Effect.andThen(Ref.set(outcome, "failed")),
+                  Effect.as(true),
+                ),
+            });
+            const layerExecutor = Layer.succeed(
+              EffectWorker.OrchestrationEffectExecutorV2,
+              EffectWorker.OrchestrationEffectExecutorV2.of({ execute: () => execute }),
+            );
+            const layerWorker = EffectWorker.layerWithOptions({ workerId, maxAttempts: 5 }).pipe(
+              Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+            );
+            const fiber = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+              Effect.flatMap((worker) => worker.runOnce()),
+              Effect.provide(layerWorker),
+              Effect.forkChild,
+            );
+            return { fiber, outcome, errorMessage };
+          });
+
+        // A 10m setup/start completes cleanly under the 45m outer ceiling.
+        const longSetup = yield* runWith(Effect.sleep(Duration.minutes(10)));
+        yield* TestClock.adjust(Duration.minutes(10));
+        assert.isTrue(yield* Fiber.join(longSetup.fiber));
+        assert.equal(yield* Ref.get(longSetup.outcome), "succeeded");
+
+        // A hung execution is still running at 44m, then bounded by the 45m outer fallback ceiling.
+        const hungStart = yield* runWith(Effect.never);
+        yield* TestClock.adjust(Duration.minutes(44));
+        assert.equal(yield* Ref.get(hungStart.outcome), "pending");
+        yield* TestClock.adjust(Duration.minutes(2));
+        assert.isTrue(yield* Fiber.join(hungStart.fiber));
+        assert.equal(yield* Ref.get(hungStart.outcome), "retried");
+        const error = yield* Ref.get(hungStart.errorMessage);
+        assert.isNotNull(error);
+        assert.include(error!, "Timed out after 45m");
+      }
+    }),
+);

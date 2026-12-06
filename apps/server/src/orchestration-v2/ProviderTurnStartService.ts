@@ -131,6 +131,7 @@ export class ProviderTurnStartTimeoutError extends Schema.TaggedError<ProviderTu
 export const isProviderTurnStartTimeoutError = Schema.is(ProviderTurnStartTimeoutError);
 
 const PROVIDER_TURN_START_TIMEOUT = Duration.minutes(5);
+const WORKTREE_SETUP_TIMEOUT = Duration.minutes(30);
 
 class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScriptFailedError>()(
   "WorktreeSetupScriptFailedError",
@@ -138,6 +139,15 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
 ) {
   override get message(): string {
     return `Setup script exited with ${this.exitCode ?? "no exit code"} in '${this.worktreePath}'.`;
+  }
+}
+
+class WorktreeSetupScriptTimeoutError extends Schema.TaggedError<WorktreeSetupScriptTimeoutError>()(
+  "WorktreeSetupScriptTimeoutError",
+  { worktreePath: Schema.String, duration: Schema.String },
+) {
+  override get message(): string {
+    return `Setup script timed out after ${this.duration} in '${this.worktreePath}'.`;
   }
 }
 
@@ -1049,33 +1059,46 @@ export const layer: Layer.Layer<
         return {
           worktreeSetup: Effect.gen(function* () {
             const setupResult = yield* Effect.result(
-              worktreeRestore.runSetupOnce(
-                worktreePath,
-                Effect.gen(function* () {
-                  const setup = yield* setupScripts.runForThread({
-                    threadId: projection.thread.id,
-                    projectId: project.id,
-                    projectCwd: project.workspaceRoot,
-                    worktreePath,
-                    project,
-                    observeCompletion: {},
-                  });
-                  if (setup.status === "started" && setup.completion) {
-                    if (setup.async) {
-                      yield* setup.completion.pipe(Effect.forkDetach);
-                    } else {
-                      const { exitCode } = yield* setup.completion;
-                      if (exitCode !== 0)
-                        return yield* new WorktreeSetupScriptFailedError({
-                          worktreePath,
-                          exitCode,
-                        });
+              worktreeRestore
+                .runSetupOnce(
+                  worktreePath,
+                  Effect.gen(function* () {
+                    const setup = yield* setupScripts.runForThread({
+                      threadId: projection.thread.id,
+                      projectId: project.id,
+                      projectCwd: project.workspaceRoot,
+                      worktreePath,
+                      project,
+                      observeCompletion: {},
+                    });
+                    if (setup.status === "started" && setup.completion) {
+                      if (setup.async) {
+                        yield* setup.completion.pipe(Effect.forkDetach);
+                      } else {
+                        const { exitCode } = yield* setup.completion;
+                        if (exitCode !== 0)
+                          return yield* new WorktreeSetupScriptFailedError({
+                            worktreePath,
+                            exitCode,
+                          });
+                      }
                     }
-                  }
-                  yield* worktreeRestore.setupDone(worktreePath);
-                }),
-                { recreated: recreateResult.success !== undefined },
-              ),
+                    yield* worktreeRestore.setupDone(worktreePath);
+                  }),
+                  { recreated: recreateResult.success !== undefined },
+                )
+                .pipe(
+                  Effect.timeoutOrElse({
+                    duration: WORKTREE_SETUP_TIMEOUT,
+                    orElse: () =>
+                      Effect.fail(
+                        new WorktreeSetupScriptTimeoutError({
+                          worktreePath,
+                          duration: Duration.format(WORKTREE_SETUP_TIMEOUT),
+                        }),
+                      ),
+                  }),
+                ),
             );
             if (setupResult._tag === "Failure") {
               yield* settleStartFailure({

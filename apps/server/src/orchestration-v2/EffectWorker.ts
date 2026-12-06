@@ -860,6 +860,7 @@ const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
 const PROVIDER_CONTROL_EFFECT_TIMEOUT = Duration.seconds(90);
 const PROVIDER_STEER_EFFECT_TIMEOUT = Duration.minutes(2);
 const PROVIDER_TURN_START_EFFECT_TIMEOUT = Duration.minutes(5);
+const PROVIDER_TURN_START_FALLBACK_TIMEOUT = Duration.minutes(45);
 const MAINTENANCE_EFFECT_TIMEOUT = Duration.minutes(3);
 const CLEANUP_EFFECT_TIMEOUT = Duration.minutes(2);
 const SETTLEMENT_GRACE_TIMEOUT = Duration.seconds(30);
@@ -919,13 +920,13 @@ const withExecutionTimeout =
 
 function workerFallbackTimeout(
   effectType: EffectOutbox.OrchestrationEffectV2["request"]["type"],
-): Duration.Duration | undefined {
+): Duration.Duration {
   switch (effectType) {
-    // Non-setup provider start steps are bounded inside ProviderTurnStartService and
-    // RunExecutionService so legitimate >5m synchronous worktreeSetup scripts are not killed.
+    // Exceeds synchronous worktreeSetup (30m) + provider startup (5m) + settlement grace so
+    // legitimate >5m installs finish while still bounding unexpected hangs outside inner blocks.
     case "provider-turn.start":
     case "provider-turn.restart":
-      return undefined;
+      return PROVIDER_TURN_START_FALLBACK_TIMEOUT;
     // Leave room for layerExecutor's inner timeout to run final-attempt settlement handlers.
     case "provider-runtime.continue":
     case "provider-session.detach":
@@ -941,7 +942,6 @@ const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
   (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) => {
     const duration = workerFallbackTimeout(effect.request.type);
-    if (duration === undefined) return execution;
     return execution.pipe(
       Effect.timeoutOrElse({
         duration,
