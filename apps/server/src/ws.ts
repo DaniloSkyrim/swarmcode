@@ -1353,24 +1353,26 @@ const coalescedGetThreadShell = (
           ),
         );
       }
-      return Effect.gen(function* () {
-        const deferred = yield* Deferred.make<SharedThreadShellOutcome, GetThreadShellError>();
-        rememberSharedThreadShell(cache, key, deferred);
-        return yield* threadManagement.getThreadShell(threadId).pipe(
-          Effect.onExit((exit) => {
-            if (Exit.isSuccess(exit)) {
-              return Deferred.succeed(deferred, { _tag: "ok", shell: exit.value }).pipe(
-                Effect.asVoid,
-              );
-            }
-            if (cache.get(key) === deferred) cache.delete(key);
-            if (Exit.hasInterrupts(exit)) {
-              return Deferred.succeed(deferred, { _tag: "retry" }).pipe(Effect.asVoid);
-            }
-            return Deferred.failCause(deferred, exit.cause).pipe(Effect.asVoid);
-          }),
-        );
-      });
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const deferred = yield* Deferred.make<SharedThreadShellOutcome, GetThreadShellError>();
+          rememberSharedThreadShell(cache, key, deferred);
+          return yield* restore(threadManagement.getThreadShell(threadId)).pipe(
+            Effect.onExit((exit) => {
+              if (Exit.isSuccess(exit)) {
+                return Deferred.succeed(deferred, { _tag: "ok", shell: exit.value }).pipe(
+                  Effect.asVoid,
+                );
+              }
+              if (cache.get(key) === deferred) cache.delete(key);
+              if (Exit.hasInterrupts(exit)) {
+                return Deferred.succeed(deferred, { _tag: "retry" }).pipe(Effect.asVoid);
+              }
+              return Deferred.failCause(deferred, exit.cause).pipe(Effect.asVoid);
+            }),
+          );
+        }),
+      );
     },
   );
   return run;

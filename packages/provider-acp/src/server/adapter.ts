@@ -837,6 +837,11 @@ export interface AcpAdapterV2Flavor {
    * agent request, tool or subagent is open, and replaces the agent before the next turn.
    */
   readonly promptInactivityTimeout?: Duration.Input;
+  /**
+   * Hard silence ceiling while open tools or subagents pause `promptInactivityTimeout`.
+   * Pending user approvals/requests still pause indefinitely; unset keeps open tools unbounded.
+   */
+  readonly promptToolInactivityTimeout?: Duration.Input;
   /** Grok can retain task_already_running until process exit. */
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
@@ -3673,6 +3678,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.promptInactivityTimeout === undefined
             ? undefined
             : Duration.toMillis(flavor.promptInactivityTimeout);
+        const promptToolInactivityTimeoutMillis =
+          flavor.promptToolInactivityTimeout === undefined
+            ? undefined
+            : Duration.toMillis(flavor.promptToolInactivityTimeout);
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Set<string>();
@@ -10952,20 +10961,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         );
 
-        const promptInactivityPaused = Effect.fn("AcpAdapterV2.promptInactivityPaused")(function* (
-          context: ActiveAcpTurn,
-        ) {
-          if (openAgentRequests.size > 0) return true;
-          if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
-          for (const tool of context.tools.values()) {
-            const status = toolStatus(tool.status);
-            if (status === "pending" || status === "running" || status === "waiting") return true;
-          }
-          for (const subagent of context.subagents.values()) {
-            if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return true;
-          }
-          return false;
-        });
+        const promptInactivityPauseReason = Effect.fn("AcpAdapterV2.promptInactivityPaused")(
+          function* (context: ActiveAcpTurn) {
+            if (openAgentRequests.size > 0) return "request" as const;
+            if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return "request" as const;
+            for (const tool of context.tools.values()) {
+              const status = toolStatus(tool.status);
+              if (status === "pending" || status === "running" || status === "waiting") {
+                return "work" as const;
+              }
+            }
+            for (const subagent of context.subagents.values()) {
+              if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) {
+                return "work" as const;
+              }
+            }
+            return "none" as const;
+          },
+        );
 
         /**
          * Holds the transition permit from the deadline check through process teardown,
@@ -10977,6 +10990,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           timeoutMillis: number,
           dispatched: Deferred.Deferred<void, never>,
         ) {
+          let retiredTimeoutMillis = timeoutMillis;
           const retired = yield* runRuntimeCallbackAtGeneration(
             generation,
             Effect.gen(function* () {
@@ -10985,14 +10999,39 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context.interrupted ||
                 context.promptDispatched !== dispatched
               )
-                return "done" as const;
-              if ((yield* Ref.get(activeTurn)) !== context) return "done" as const;
-              if (yield* Deferred.isDone(context.promptWireSettled)) return "done" as const;
+                return { _tag: "done" as const };
+              if ((yield* Ref.get(activeTurn)) !== context) return { _tag: "done" as const };
+              if (yield* Deferred.isDone(context.promptWireSettled)) {
+                return { _tag: "done" as const };
+              }
               const now = yield* Clock.currentTimeMillis;
-              if (context.lastProgressAt + timeoutMillis > now) return "rearm" as const;
-              if (yield* promptInactivityPaused(context)) {
+              if (context.lastProgressAt + timeoutMillis > now) {
+                return {
+                  _tag: "rearm" as const,
+                  waitUntil: context.lastProgressAt + timeoutMillis,
+                };
+              }
+              const pauseReason = yield* promptInactivityPauseReason(context);
+              if (pauseReason === "request") {
                 context.lastProgressAt = now;
-                return "rearm" as const;
+                return { _tag: "rearm" as const, waitUntil: now + timeoutMillis };
+              }
+              if (pauseReason === "work") {
+                if (promptToolInactivityTimeoutMillis === undefined) {
+                  context.lastProgressAt = now;
+                  return { _tag: "rearm" as const, waitUntil: now + timeoutMillis };
+                }
+                const effectiveToolTimeoutMillis = Math.max(
+                  timeoutMillis,
+                  promptToolInactivityTimeoutMillis,
+                );
+                if (context.lastProgressAt + effectiveToolTimeoutMillis > now) {
+                  return {
+                    _tag: "rearm" as const,
+                    waitUntil: context.lastProgressAt + effectiveToolTimeoutMillis,
+                  };
+                }
+                retiredTimeoutMillis = effectiveToolTimeoutMillis;
               }
               context.inactivityWatchdog = undefined;
               openAgentRequests.clear();
@@ -11017,9 +11056,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
               if (recorded === "completed") {
                 yield* finalizeTurn(context, "completed");
-                return "retired" as const;
+                return { _tag: "retired" as const };
               }
-              const minutes = Math.max(1, Math.round(timeoutMillis / 60_000));
+              const minutes = Math.max(1, Math.round(retiredTimeoutMillis / 60_000));
               yield* finalizeTurn(
                 context,
                 "failed",
@@ -11032,22 +11071,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? undefined
                   : { threadDisposition: recorded.threadDisposition },
               );
-              return "retired" as const;
+              return { _tag: "retired" as const };
             }),
           );
-          if (Option.isNone(retired) || retired.value !== "retired") {
-            return Option.getOrElse(retired, () => "done" as const);
+          if (Option.isNone(retired) || retired.value._tag !== "retired") {
+            return Option.getOrElse(retired, () => ({ _tag: "done" as const }));
           }
           yield* Effect.logWarning("orchestration-v2.acp-prompt-inactive", {
             driver,
             providerSessionId: input.providerSessionId,
             providerTurnId: context.providerTurnId,
-            timeoutMillis,
+            timeoutMillis: retiredTimeoutMillis,
           });
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
           }
-          return "retired" as const;
+          return { _tag: "retired" as const };
         });
 
         const watchPromptInactivity = Effect.fn("AcpAdapterV2.watchPromptInactivity")(function* (
@@ -11060,9 +11099,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const dispatchedAt = yield* Clock.currentTimeMillis;
           if (context.promptDispatched !== dispatched) return;
           context.lastProgressAt = dispatchedAt;
+          let nextCheckAt = dispatchedAt + timeoutMillis;
           while (context.promptDispatched === dispatched) {
             const sliceStartedAt = yield* Clock.currentTimeMillis;
-            const remaining = context.lastProgressAt + timeoutMillis - sliceStartedAt;
+            const deadline = Math.max(nextCheckAt, context.lastProgressAt + timeoutMillis);
+            const remaining = deadline - sliceStartedAt;
             if (remaining > 0) {
               const slice = Math.min(remaining, ACP_PROMPT_INACTIVITY_SLICE_MILLIS);
               yield* Effect.sleep(Duration.millis(slice));
@@ -11074,13 +11115,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 now - sliceStartedAt > slice + ACP_HOST_SLEEP_TOLERANCE_MILLIS
               ) {
                 context.lastProgressAt = now;
+                nextCheckAt = now + timeoutMillis;
               }
               continue;
             }
             const outcome = yield* runtimeTransitionPermit.withPermit(
               retireInactivePrompt(context, generation, timeoutMillis, dispatched),
             );
-            if (outcome !== "rearm") return;
+            if (outcome._tag !== "rearm") return;
+            nextCheckAt = outcome.waitUntil;
           }
         });
 

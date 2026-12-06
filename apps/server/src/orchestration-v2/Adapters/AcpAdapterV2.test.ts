@@ -482,6 +482,7 @@ const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapter
 const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
   readonly environment: (runtimeOrdinal: number) => Readonly<Record<string, string>>;
   readonly runtimeMode?: "full-access" | "approval-required";
+  readonly promptToolInactivityTimeout?: Duration.Input;
   readonly watchPromptOutcome?: AcpAdapterV2Flavor["watchPromptOutcome"];
   readonly wrapPrompt?: (
     prompt: AcpSessionRuntime.AcpSessionRuntime["Service"]["prompt"],
@@ -499,6 +500,9 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
       driver: ACP_TEST_DRIVER,
       capabilities: AcpProviderCapabilitiesV2,
       promptInactivityTimeout: "15 minutes",
+      ...(input.promptToolInactivityTimeout === undefined
+        ? {}
+        : { promptToolInactivityTimeout: input.promptToolInactivityTimeout }),
       ...(input.watchPromptOutcome === undefined
         ? {}
         : { watchPromptOutcome: input.watchPromptOutcome }),
@@ -5264,6 +5268,49 @@ describe("AcpAdapterV2", () => {
         yield* harness.startTurn(2);
         const [silent, next] = yield* harness.terminals(2);
         assert.equal(silent?.status, "failed");
+        assert.equal(next?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "retires a silent open tool call once promptToolInactivityTimeout elapses without updates",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makePromptInactivityHarness({
+          promptToolInactivityTimeout: "30 minutes",
+          environment: (runtimeOrdinal) =>
+            runtimeOrdinal === 1 ? { T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" } : {},
+        });
+        yield* harness.startTurn(1);
+        yield* harness.runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "tracked-tool-call",
+          ),
+          Stream.runHead,
+        );
+        // Past the base 15m inactivity timeout, the open tool holds until the 30m ceiling.
+        yield* TestClock.adjust("20 minutes");
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+
+        // A live tool update resets the 30m tool silence clock.
+        yield* harness.emitUpdate({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tracked-tool-call",
+            status: "in_progress",
+          },
+        });
+        yield* TestClock.adjust(Duration.millis(30 * 60_000 - 1));
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+
+        yield* TestClock.adjust("1 millis");
+        yield* harness.startTurn(2);
+        const [silent, next] = yield* harness.terminals(2);
+        assert.equal(silent?.status, "failed");
+        assert.include(silent?.failure?.message, "30 minutes");
         assert.equal(next?.status, "completed");
       }).pipe(Effect.provide(layerTest)),
   );

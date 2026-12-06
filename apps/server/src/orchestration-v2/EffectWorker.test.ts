@@ -672,3 +672,61 @@ it.effect.each([3, 4])(
       );
     }),
 );
+
+it.effect("times out a hung provider-turn.steer effect so it cannot wedge a thread lane", () =>
+  Effect.gen(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const effectId = "effect:worker-hung-steer-timeout";
+    const workerId = "worker-hung-steer-timeout";
+    const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
+      id: effectId,
+      commandId: CommandId.make("command:worker-hung-steer-timeout"),
+      threadId,
+      request: {
+        type: "provider-turn.steer",
+        providerSessionId: oldSessionId,
+        providerThreadId,
+        providerTurnId,
+        messageId: "message:steer-timeout" as never,
+      },
+      status: "running",
+      attemptCount: 1,
+      availableAt: now,
+      leaseOwner: workerId,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+      lastError: null,
+    };
+    const retriedError = yield* Ref.make<string | null>(null);
+    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      claimNext: () => Effect.succeedSome(claimedEffect),
+      get: () => Effect.succeedSome(claimedEffect),
+      awaitCancellation: () => Effect.never,
+      clearCancellation: () => Effect.void,
+      retry: (input) => Ref.set(retriedError, input.error).pipe(Effect.as(true)),
+    });
+    const layerExecutor = Layer.succeed(
+      EffectWorker.OrchestrationEffectExecutorV2,
+      EffectWorker.OrchestrationEffectExecutorV2.of({
+        execute: () => Effect.never,
+      }),
+    );
+    const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
+      Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+    );
+
+    const workerFiber = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => worker.runOnce()),
+      Effect.provide(layerWorker),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust(Duration.seconds(119));
+    assert.isNull(yield* Ref.get(retriedError));
+    yield* TestClock.adjust(Duration.seconds(1));
+    assert.isTrue(yield* Fiber.join(workerFiber));
+    const error = yield* Ref.get(retriedError);
+    assert.isNotNull(error);
+    assert.include(error!, "Timed out after 2m");
+  }),
+);

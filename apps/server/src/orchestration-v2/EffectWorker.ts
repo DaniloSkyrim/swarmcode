@@ -769,28 +769,74 @@ export const layerExecutor: Layer.Layer<
   }),
 );
 
-// A running effect blocks later work on its thread and its lease is never reclaimed in-process,
-// so a stop that hangs must give up and fall through to the normal retry/fail path.
+// Running effects block later work on their thread and hold global inFlight daemon permits
+// without in-process lease reclamation, so every effect type needs an upper execution bound.
 const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
+const PROVIDER_CONTROL_EFFECT_TIMEOUT = Duration.seconds(90);
+const PROVIDER_STEER_EFFECT_TIMEOUT = Duration.minutes(2);
+const PROVIDER_TURN_START_EFFECT_TIMEOUT = Duration.minutes(5);
+const MAINTENANCE_EFFECT_TIMEOUT = Duration.minutes(3);
+const CLEANUP_EFFECT_TIMEOUT = Duration.minutes(2);
+
+function effectExecutionTimeout(
+  effectType: EffectOutbox.OrchestrationEffectV2["request"]["type"],
+): Duration.Duration {
+  switch (effectType) {
+    case "delegated-tasks.stop":
+      return DELEGATED_TASKS_STOP_TIMEOUT;
+    case "provider-turn.interrupt":
+    case "provider-session.detach":
+    case "provider-session.apply-model-selection":
+    case "provider-session.apply-thread-title":
+    case "runtime-request.respond":
+      return PROVIDER_CONTROL_EFFECT_TIMEOUT;
+    case "provider-turn.steer":
+      return PROVIDER_STEER_EFFECT_TIMEOUT;
+    case "provider-turn.start":
+    case "provider-turn.restart":
+    case "provider-runtime.continue":
+      return PROVIDER_TURN_START_EFFECT_TIMEOUT;
+    case "checkpoint.capture":
+    case "provider-thread.rollback":
+    case "thread-title.generate":
+      return MAINTENANCE_EFFECT_TIMEOUT;
+    case "scheduled-tasks.cleanup":
+    case "terminal.cleanup":
+    case "preview.cleanup":
+    case "attachment.cleanup":
+    case "thread-content.purge":
+      return CLEANUP_EFFECT_TIMEOUT;
+  }
+}
+
+const isExecutionTimeout = (cause: Cause.Cause<unknown>) =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists(
+      (error) =>
+        isOrchestrationEffectExecutionError(error) &&
+        typeof error.cause === "string" &&
+        error.cause.startsWith("Timed out after "),
+    ),
+  );
 
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
-  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
-    effect.request.type === "delegated-tasks.stop"
-      ? execution.pipe(
-          Effect.timeoutOrElse({
-            duration: DELEGATED_TASKS_STOP_TIMEOUT,
-            orElse: () =>
-              Effect.fail(
-                new OrchestrationEffectExecutionError({
-                  effectId: effect.id,
-                  effectType: effect.request.type,
-                  cause: `Timed out after ${Duration.format(DELEGATED_TASKS_STOP_TIMEOUT)}.`,
-                }),
-              ),
-          }),
-        )
-      : execution;
+  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) => {
+    const duration = effectExecutionTimeout(effect.request.type);
+    return execution.pipe(
+      Effect.timeoutOrElse({
+        duration,
+        orElse: () =>
+          Effect.fail(
+            new OrchestrationEffectExecutionError({
+              effectId: effect.id,
+              effectType: effect.request.type,
+              cause: `Timed out after ${Duration.format(duration)}.`,
+            }),
+          ),
+      }),
+    );
+  };
 
 export class OrchestrationEffectWorkerError extends Schema.TaggedError<OrchestrationEffectWorkerError>()(
   "OrchestrationEffectWorkerError",
@@ -1029,6 +1075,7 @@ export const layerWithOptions = (
             : effect.attemptCount >= maxAttempts &&
                 (!ownsStartingRun(effect.request) ||
                   cannotSettleRun(exit.cause) ||
+                  isExecutionTimeout(exit.cause) ||
                   effect.attemptCount >= maxStartingRunAttempts)
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })

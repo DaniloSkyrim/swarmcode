@@ -500,8 +500,10 @@ export function makeAntigravityAcpAdapterFlavor(
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
     checksVersionAtHandshake: true,
-    // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
+    // Antigravity can leave a prompt open without updates; approvals pause indefinitely while
+    // silent open tools/subagents get a bounded 30-minute ceiling matching postSettleCommandHold.
     promptInactivityTimeout: "15 minutes",
+    promptToolInactivityTimeout: "30 minutes",
     reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
     ...(profileDirectory === undefined
