@@ -2,14 +2,13 @@ import {
   clientRpcRequiredScopes,
   sessionGrantsScope,
   type EnvironmentId,
-  type AuthSessionState,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { scopeRequiredError } from "../rpc/client.ts";
+import { EnvironmentRpcUnavailableError, scopeRequiredError } from "../rpc/client.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
 
 function makeCommandPermissions<R, E>(
@@ -48,12 +47,16 @@ function makeCommandPermissions<R, E>(
       return Effect.scoped(
         Effect.gen(function* () {
           yield* AtomRegistry.mount(registry, atom);
-          const session = yield* AtomRegistry.getResult(registry, atom, {
+          const timed = yield* AtomRegistry.getResult(registry, atom, {
             suspendOnWaiting: false,
-          }).pipe(
-            Effect.timeoutOption(6_000),
-            Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
-          );
+          }).pipe(Effect.option, Effect.timeoutOption(6_000));
+          if (Option.isNone(timed)) {
+            return yield* new EnvironmentRpcUnavailableError({
+              environmentId,
+              message: "Could not verify session permissions before the request timed out.",
+            });
+          }
+          const session = timed.value;
           const missing = scopes.find(
             (scope) => Option.isNone(session) || !sessionGrantsScope(session.value, scope),
           );

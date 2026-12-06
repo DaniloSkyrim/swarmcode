@@ -38,13 +38,41 @@ export function reuseUnchangedThreadShells(
   return changed ? { ...next, threads } : next;
 }
 
+// Single-entry hint recording when a shell delta replaced exactly one thread row in place,
+// avoiding WeakMap allocations while giving downstream atoms O(1) change detection.
+let lastShellThreadsReplacement:
+  | {
+      readonly previous: ReadonlyArray<OrchestrationV2ThreadShell>;
+      readonly next: ReadonlyArray<OrchestrationV2ThreadShell>;
+      readonly index: number;
+    }
+  | undefined;
+
+export function getShellThreadsReplacementIndex(
+  previous: ReadonlyArray<OrchestrationV2ThreadShell>,
+  next: ReadonlyArray<OrchestrationV2ThreadShell>,
+): number {
+  const hint = lastShellThreadsReplacement;
+  return hint !== undefined && hint.previous === previous && hint.next === next ? hint.index : -1;
+}
+
+function recordShellThreadsReplacement(
+  previous: ReadonlyArray<OrchestrationV2ThreadShell>,
+  next: ReadonlyArray<OrchestrationV2ThreadShell>,
+  index: number,
+): void {
+  lastShellThreadsReplacement = { previous, next, index };
+}
+
 function upsertById<T extends { readonly id: unknown }>(
   items: ReadonlyArray<T>,
   item: T,
-): ReadonlyArray<T> {
+): readonly [next: ReadonlyArray<T>, replacedIndex: number] {
   const index = items.findIndex((candidate) => candidate.id === item.id);
-  if (index === -1) return [...items, item];
-  return items.map((candidate, candidateIndex) => (candidateIndex === index ? item : candidate));
+  if (index === -1) return [[...items, item], -1];
+  const next = items.slice();
+  next[index] = item;
+  return [next, index];
 }
 
 function retainRepositoryIdentity(
@@ -134,9 +162,10 @@ export function applyShellStreamEvent(
       // grouping does not split until a full snapshot refresh arrives.
       const previous = snapshot.projects.find((project) => project.id === event.project.id);
       const project = retainRepositoryIdentity(previous, event.project);
+      const [projects] = upsertById(snapshot.projects, project);
       return {
         ...snapshot,
-        projects: upsertById(snapshot.projects, project),
+        projects,
         snapshotSequence: event.sequence,
       };
     }
@@ -167,12 +196,19 @@ export function applyShellStreamEvent(
         const index = threads.findIndex((thread) => thread.id === event.thread.id);
         return index === -1 ? threads : [...threads.slice(0, index), ...threads.slice(index + 1)];
       };
+      let threads: OrchestrationV2ShellSnapshot["threads"];
+      if (event.location === "active") {
+        const [nextThreads, replacedIndex] = upsertById(snapshot.threads, event.thread);
+        if (replacedIndex >= 0) {
+          recordShellThreadsReplacement(snapshot.threads, nextThreads, replacedIndex);
+        }
+        threads = nextThreads;
+      } else {
+        threads = withoutThread(snapshot.threads);
+      }
       return {
         ...snapshot,
-        threads:
-          event.location === "active"
-            ? upsertById(snapshot.threads, event.thread)
-            : withoutThread(snapshot.threads),
+        threads,
         // The archive has its own bounded query/subscription. Older servers may
         // still send archive-located deltas here; remove them from the normal
         // shell instead of growing its persisted cache again.

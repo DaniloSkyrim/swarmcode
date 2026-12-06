@@ -273,8 +273,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // The server snapshot the in-memory rows descend from, directly or through the cache.
   // Only a server snapshot renews it; `snapshot-required` drops it.
   const origin = yield* Ref.make(cachedOrigin);
-  const reloadRequests = yield* Queue.unbounded<void>();
+  const reloadRequests = yield* Queue.sliding<void>(1);
   let defectRetries = 0;
+  let lastStreamingPersistOfferAtMs = 0;
+  const STREAMING_SHELL_PERSIST_INTERVAL_MS = 60_000;
+  const hasStreamingThread = (snapshot: OrchestrationV2ShellSnapshot) =>
+    snapshot.threads.some(
+      (thread) =>
+        thread.status === "preparing" ||
+        thread.status === "starting" ||
+        thread.status === "running",
+    );
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
   const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
 
@@ -478,13 +487,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           }
           sequence = delta.sequence;
         }
-        next = {
-          ...next,
-          removedAt: removedAt ?? next.removedAt,
-          snapshot: Option.some(applyShellStreamEvents(next.snapshot.value, deltas)),
-          status: waiting ? "synchronizing" : "live",
-          error: Option.none(),
-        };
+        const updated = applyShellStreamEvents(next.snapshot.value, deltas);
+        const targetStatus = waiting ? "synchronizing" : "live";
+        if (
+          updated !== next.snapshot.value ||
+          removedAt !== undefined ||
+          next.status !== targetStatus ||
+          Option.isSome(next.error)
+        ) {
+          next = {
+            ...next,
+            removedAt: removedAt ?? next.removedAt,
+            snapshot: Option.some(updated),
+            status: targetStatus,
+            error: Option.none(),
+          };
+        }
       }
       deltas = [];
     };
@@ -591,7 +609,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
-      yield* Queue.offer(persistence, next.snapshot.value);
+      const streaming = hasStreamingThread(next.snapshot.value);
+      if (
+        !streaming ||
+        lastPersisted === undefined ||
+        receivedAtMs - lastStreamingPersistOfferAtMs >= STREAMING_SHELL_PERSIST_INTERVAL_MS
+      ) {
+        if (streaming) lastStreamingPersistOfferAtMs = receivedAtMs;
+        yield* Queue.offer(persistence, next.snapshot.value);
+      }
     }
   });
 
@@ -614,7 +640,18 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const subscription = yield* Ref.get(activeSubscription);
         if (subscription?.verification !== undefined) {
           const settled = yield* pollOpeningVerification(subscription.verification);
-          if (Option.isNone(settled) || settled.value.kind !== "matched") return;
+          if (Option.isNone(settled)) return;
+          if (settled.value.kind !== "matched") {
+            if (settled.value.kind === "rejected") {
+              yield* Ref.set(awaitingCompletion, false);
+              yield* cancelSyncWatchdog;
+              const ready = yield* SubscriptionRef.get(supervisor.session);
+              if (Option.isSome(ready)) {
+                yield* Queue.offer(reloadRequests, undefined);
+              }
+            }
+            return;
+          }
         }
         const matchedItems = entries.flatMap(([session, item]) =>
           session === subscription?.session ? [item] : [],
@@ -858,7 +895,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const verifiedConfigIdentity = new WeakMap<RpcSession, ShellOriginIdentity | null>();
 
   yield* setSynchronizing;
-  yield* Effect.forkScoped(
+  const followShell = (): Effect.Effect<void, never, EnvironmentSupervisor.EnvironmentSupervisor> =>
     subscribeDynamicWithSession(
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
@@ -1111,8 +1148,21 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ),
         ),
       ),
-    ),
-  );
+      // Recover from reducer/apply defects by dropping the origin and resubscribing for a fresh snapshot.
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Environment shell subscription failed; resubscribing.", {
+              cause: Cause.pretty(cause),
+              environmentId: supervisor.target.environmentId,
+            }).pipe(
+              Effect.andThen(Ref.set(origin, undefined)),
+              Effect.andThen(Effect.sleep(subscriptionRetryDelay("250 millis", defectRetries++))),
+              Effect.andThen(Effect.suspend(followShell)),
+            ),
+      ),
+    );
+  yield* Effect.forkScoped(followShell());
   yield* SubscriptionRef.changes(supervisor.state).pipe(
     Stream.runForEach((connectionState) => {
       switch (connectionProjectionPhase(connectionState)) {

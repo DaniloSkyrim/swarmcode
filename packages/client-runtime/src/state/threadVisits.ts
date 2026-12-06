@@ -162,30 +162,41 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
             },
           },
           { reportFailure: false },
-        ).then((result) => {
-          if (!active) return;
-          if (!AsyncResult.isFailure(result)) {
-            accept(requestVisitedAt);
-            return;
-          }
-          const currentShell = registry.get(options.threadShellAtom(ref));
-          const baseline = { openedAtBefore, alreadySeenBefore };
-          const openConfirmed =
-            !opened || openConfirmedByShell(currentShell, baseline, visitedAtMs);
-          const watermarkConfirmed =
-            lastAcceptedUpdatedAt !== null && Date.parse(lastAcceptedUpdatedAt) >= visitedAtMs;
-          // Keep acceptance across a subsequent mark-unread, even if the ack was lost.
-          if (openConfirmed && watermarkConfirmed) return;
-          if (opened && openAdvanced(currentShell, openedAtBefore) && markedUnread(currentShell))
-            return;
-          if (lastDispatchedUpdatedAt !== visitedAt) return;
-          if (opened && !openConfirmed) {
-            openPending = true;
-            pendingOpenConfirmation = baseline;
-          }
-          retryPending = true;
-          onShell(currentShell);
-        });
+        ).then(
+          (result) => {
+            if (!active) return;
+            try {
+              if (!AsyncResult.isFailure(result)) {
+                accept(requestVisitedAt);
+                return;
+              }
+              const currentShell = registry.get(options.threadShellAtom(ref));
+              const baseline = { openedAtBefore, alreadySeenBefore };
+              const openConfirmed =
+                !opened || openConfirmedByShell(currentShell, baseline, visitedAtMs);
+              const watermarkConfirmed =
+                lastAcceptedUpdatedAt !== null && Date.parse(lastAcceptedUpdatedAt) >= visitedAtMs;
+              // Keep acceptance across a subsequent mark-unread, even if the ack was lost.
+              if (openConfirmed && watermarkConfirmed) return;
+              if (
+                opened &&
+                openAdvanced(currentShell, openedAtBefore) &&
+                markedUnread(currentShell)
+              )
+                return;
+              if (lastDispatchedUpdatedAt !== visitedAt) return;
+              if (opened && !openConfirmed) {
+                openPending = true;
+                pendingOpenConfirmation = baseline;
+              }
+              retryPending = true;
+              onShell(currentShell);
+            } catch {
+              // Registry may be disposed during shutdown or HMR; ignore post-teardown ticks.
+            }
+          },
+          () => {},
+        );
       };
 
       const onShell = (shell: VisitedShell | null) => {
@@ -234,10 +245,14 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
         const elapsed = Date.now() - lastDispatchAt;
         if (retryPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
-          timer = setTimeout(
-            () => onShell(registry.get(options.threadShellAtom(ref))),
-            VISIT_DISPATCH_THROTTLE_MS - elapsed,
-          );
+          timer = setTimeout(() => {
+            if (!active) return;
+            try {
+              onShell(registry.get(options.threadShellAtom(ref)));
+            } catch {
+              // Registry disposed.
+            }
+          }, VISIT_DISPATCH_THROTTLE_MS - elapsed);
           return;
         }
         // The open rides on the first visit the server hears, however late
@@ -284,10 +299,14 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           dispatch(shell, visitedAt, false);
           return;
         }
-        timer = setTimeout(
-          () => dispatch(shell, visitedAt, false),
-          VISIT_DISPATCH_THROTTLE_MS - elapsed,
-        );
+        timer = setTimeout(() => {
+          if (!active) return;
+          try {
+            dispatch(shell, visitedAt, false);
+          } catch {
+            // Registry disposed.
+          }
+        }, VISIT_DISPATCH_THROTTLE_MS - elapsed);
       };
 
       // `subscribe`, not `get`: a rebuild would reset the open and throttle

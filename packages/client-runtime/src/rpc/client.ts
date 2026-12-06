@@ -18,6 +18,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -210,7 +211,7 @@ export class RpcPermissionGuard extends Context.Reference<{
     environmentId: EnvironmentId,
     method: string,
     input: unknown,
-  ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+  ) => Effect.Effect<void, EnvironmentAuthorizationError | EnvironmentRpcUnavailableError>;
 }>("@t3tools/client-runtime/rpc/RpcPermissionGuard", {
   defaultValue: () => ({
     authorize: (_environmentId, method, input) => {
@@ -280,7 +281,9 @@ export function runStreamInSession<TTag extends EnvironmentStreamCommandRpcTag>(
   input: EnvironmentRpcInput<TTag>,
 ): Stream.Stream<
   EnvironmentRpcStreamValue<TTag>,
-  EnvironmentRpcStreamFailure<TTag> | EnvironmentAuthorizationError,
+  | EnvironmentRpcStreamFailure<TTag>
+  | EnvironmentAuthorizationError
+  | EnvironmentRpcUnavailableError,
   EnvironmentSupervisor.EnvironmentSupervisor
 > {
   const method = session.client[tag] as (
@@ -367,11 +370,13 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 EnvironmentRpcStreamFailure<TTag>
               >;
               let expectedFailureRetries = 0;
-              // Not reset by a first value: a stream can emit before every chunk failure.
+              // Reset only after the stream emits and stays healthy across the reset window.
               let streamFailureRetries = 0;
+              const STREAM_HEALTHY_RESET_WINDOW_MS = 30_000;
               const subscribeToSession = (): Stream.Stream<A, EnvironmentRpcStreamFailure<TTag>> =>
-                Stream.suspend(() =>
-                  Stream.unwrap(
+                Stream.suspend(() => {
+                  let firstItemAtMs: number | undefined;
+                  return Stream.unwrap(
                     Effect.gen(function* () {
                       const input = yield* makeInput(session);
                       const completeObservation = yield* observer.observe({
@@ -385,9 +390,15 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         Stream.suspend(() => method(input)),
                       ).pipe(
                         Stream.onFirst(() =>
-                          Effect.sync(() => {
-                            expectedFailureRetries = 0;
-                          }),
+                          Clock.currentTimeMillis.pipe(
+                            Effect.tap((now) =>
+                              Effect.sync(() => {
+                                expectedFailureRetries = 0;
+                                firstItemAtMs = now;
+                              }),
+                            ),
+                            Effect.asVoid,
+                          ),
                         ),
                       );
                       const completedStream =
@@ -421,10 +432,19 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       const hasOnlyExpectedFailures =
                         cause.reasons.length > 0 &&
                         cause.reasons.every((reason) => reason._tag === "Fail");
+                      const isRpcDefectReason = (reason: Cause.Reason<unknown>) =>
+                        reason._tag === "Fail" &&
+                        isRpcClientError(reason.error) &&
+                        reason.error.reason._tag === "RpcClientDefect";
+                      // When a caller supplies `onDefect`, it owns RpcClientDefect recovery so both
+                      // `onDefect` and same-session transport retry do not race with double subscribes.
                       const isTransportFailure =
                         hasOnlyExpectedFailures &&
                         cause.reasons.every(
-                          (reason) => reason._tag === "Fail" && isRpcClientError(reason.error),
+                          (reason) =>
+                            reason._tag === "Fail" &&
+                            isRpcClientError(reason.error) &&
+                            !(options?.onDefect !== undefined && isRpcDefectReason(reason)),
                         );
                       // The RPC client dies with a SchemaError when one stream chunk fails to
                       // decode, ending only that request while the socket stays open. A caller
@@ -457,22 +477,35 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         resubscribesOnSameSession &&
                         (isTransportFailure || isChunkDecodeDefect)
                       ) {
-                        return Stream.fromEffect(
-                          Effect.logWarning(
-                            "Durable RPC subscription stream ended; resubscribing.",
-                            {
-                              cause: Cause.pretty(cause),
-                              method: tag,
-                              environmentId: supervisor.target.environmentId,
-                            },
-                          ),
-                        ).pipe(
-                          Stream.drain,
-                          Stream.concat(
-                            retryAfter(
-                              options?.retryExpectedFailureAfter ?? STREAM_FAILURE_RETRY_DELAY,
-                              streamFailureRetries++,
-                            ),
+                        return Stream.unwrap(
+                          Clock.currentTimeMillis.pipe(
+                            Effect.map((now) => {
+                              if (
+                                firstItemAtMs !== undefined &&
+                                now - firstItemAtMs >= STREAM_HEALTHY_RESET_WINDOW_MS
+                              ) {
+                                streamFailureRetries = 0;
+                              }
+                              return Stream.fromEffect(
+                                Effect.logWarning(
+                                  "Durable RPC subscription stream ended; resubscribing.",
+                                  {
+                                    cause: Cause.pretty(cause),
+                                    method: tag,
+                                    environmentId: supervisor.target.environmentId,
+                                  },
+                                ),
+                              ).pipe(
+                                Stream.drain,
+                                Stream.concat(
+                                  retryAfter(
+                                    options?.retryExpectedFailureAfter ??
+                                      STREAM_FAILURE_RETRY_DELAY,
+                                    streamFailureRetries++,
+                                  ),
+                                ),
+                              );
+                            }),
                           ),
                         );
                       }
@@ -535,8 +568,8 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       }
                       return Stream.failCause(cause);
                     }),
-                  ),
-                );
+                  );
+                });
               return subscribeToSession();
             },
           }),

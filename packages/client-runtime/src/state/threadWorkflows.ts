@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import * as DateTime from "effect/DateTime";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -18,6 +19,11 @@ type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
 
 const ACTIVE_RUN_STATUSES = new Set<Run["status"]>(["preparing", "starting", "running", "waiting"]);
+const EXECUTED_TERMINAL_RUN_STATUSES = new Set<Run["status"]>([
+  "completed",
+  "failed",
+  "interrupted",
+]);
 const MERGE_BACK_RUN_STATUSES = new Set<Run["status"]>(["waiting", "completed"]);
 const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "preparing",
@@ -47,8 +53,28 @@ export interface ThreadQueueWorkflowState {
   readonly canSendNow: boolean;
 }
 
+// An older non-terminal run whose ordinal precedes a newer executed terminal run is stale unless
+// it actually started after that newer run completed (e.g., a queued run dequeued after a steer).
+export function isSupersededActiveRun(candidate: Run, runs: ReadonlyArray<Run>): boolean {
+  if (!ACTIVE_RUN_STATUSES.has(candidate.status)) return false;
+  const candidateTimestamp = candidate.startedAt ?? candidate.requestedAt ?? null;
+  const candidateStartedMs =
+    candidateTimestamp !== null ? DateTime.toEpochMillis(candidateTimestamp) : null;
+  for (const newer of runs) {
+    if (newer.ordinal <= candidate.ordinal) continue;
+    if (!EXECUTED_TERMINAL_RUN_STATUSES.has(newer.status)) continue;
+    if (newer.completedAt == null || candidateStartedMs === null) return true;
+    if (candidateStartedMs <= DateTime.toEpochMillis(newer.completedAt)) return true;
+  }
+  return false;
+}
+
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
-  return projection.runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? null;
+  return (
+    projection.runs.findLast(
+      (run) => ACTIVE_RUN_STATUSES.has(run.status) && !isSupersededActiveRun(run, projection.runs),
+    ) ?? null
+  );
 }
 
 /**

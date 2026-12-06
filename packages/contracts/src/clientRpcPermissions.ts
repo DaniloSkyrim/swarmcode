@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
@@ -147,9 +148,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
-const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
-const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
-const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodePrepareThread = Schema.decodeUnknownOption(GitPreparePullRequestThreadInput);
+const decodeStackedAction = Schema.decodeUnknownOption(GitRunStackedActionInput);
+const decodeLinkPairing = Schema.decodeUnknownOption(PeerLinkLinkPairingInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -157,20 +158,27 @@ export function clientRpcRequiredScopes(
 ): readonly AuthEnvironmentScope[] {
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
-    if (payload.mode === "worktree" && payload.threadId !== undefined)
+    if (Option.isNone(payload)) {
+      return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
+    }
+    if (payload.value.mode === "worktree" && payload.value.threadId !== undefined)
       return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.gitRunStackedAction && input !== undefined) {
     const payload = decodeStackedAction(input);
+    if (Option.isNone(payload)) {
+      return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
+    }
     if (
-      payload.threadId !== undefined &&
-      (payload.action === "create_pr" || payload.action === "commit_push_pr")
+      payload.value.threadId !== undefined &&
+      (payload.value.action === "create_pr" || payload.value.action === "commit_push_pr")
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
   }
   // Handing out access takes holding it: the caller gets back a credential it can spend itself.
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
-    const held = mcpClientScopes(decodeLinkPairing(input).access);
+    const payload = decodeLinkPairing(input);
+    const held = mcpClientScopes(Option.isSome(payload) ? payload.value.access : "full-access");
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate) {

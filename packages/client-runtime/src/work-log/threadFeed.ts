@@ -2558,6 +2558,8 @@ function liveToolActivitySummary(
   );
 }
 
+import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
+
 interface ThreadFeedBuild {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly locale: string | undefined;
@@ -2565,9 +2567,66 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly compactPromptRunIds: ReadonlySet<RunId>;
+  readonly compactedRunIds: ReadonlySet<RunId>;
+  readonly messageIds: ReadonlySet<string>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
+}
+
+const attemptByRootNodeIdCache = new WeakMap<
+  ReadonlyArray<OrchestrationV2RunAttempt>,
+  ReadonlyMap<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>
+>();
+const nodeByIdCache = new WeakMap<
+  ReadonlyArray<OrchestrationV2ExecutionNode>,
+  ReadonlyMap<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode>
+>();
+const EMPTY_ATTEMPT_MAP: ReadonlyMap<
+  OrchestrationV2ExecutionNode["id"],
+  OrchestrationV2RunAttempt
+> = new Map();
+const EMPTY_NODE_MAP: ReadonlyMap<
+  OrchestrationV2ExecutionNode["id"],
+  OrchestrationV2ExecutionNode
+> = new Map();
+
+function getAttemptByRootNodeId(
+  attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined,
+): ReadonlyMap<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt> {
+  if (attempts === undefined || attempts.length === 0) return EMPTY_ATTEMPT_MAP;
+  let cached = attemptByRootNodeIdCache.get(attempts);
+  if (cached === undefined) {
+    const map = new Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>();
+    for (const attempt of attempts) map.set(attempt.rootNodeId, attempt);
+    cached = map;
+    attemptByRootNodeIdCache.set(attempts, cached);
+  }
+  return cached;
+}
+
+function getNodeById(
+  nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined,
+): ReadonlyMap<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode> {
+  if (nodes === undefined || nodes.length === 0) return EMPTY_NODE_MAP;
+  let cached = nodeByIdCache.get(nodes);
+  if (cached === undefined) {
+    const map = new Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode>();
+    for (const node of nodes) map.set(node.id, node);
+    cached = map;
+    nodeByIdCache.set(nodes, cached);
+  }
+  return cached;
+}
+
+function itemAffectsThreadWideFacts(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "user_input_request" ||
+    item.type === "subagent" ||
+    item.type === "user_message" ||
+    item.type === "compaction"
+  );
 }
 
 /**
@@ -2632,10 +2691,8 @@ export function buildThreadFeed(
   const anchoredMessages = options?.anchoredMessages ?? [];
   const resolve = options?.resolve ?? mFallback;
   const locale = options?.locale;
-  const attemptByRootNodeId = new Map(
-    (options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
-  );
-  const nodeById = new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
+  const attemptByRootNodeId = getAttemptByRootNodeId(options?.attempts);
+  const nodeById = getNodeById(options?.nodes);
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (item.nodeId === null || item.runId === null) return null;
     let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
@@ -2652,198 +2709,268 @@ export function buildThreadFeed(
     }
     return null;
   };
-  // Thread-wide facts that change rows anywhere in the feed. A cached prefix
-  // is reused only while these match the build that produced it.
-  // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
-  const delegatedChildrenByRun = new Map<RunId, Set<string>>();
-  for (const { item } of visibleTurnItems) {
-    if (item.type === "user_input_request" && item.questionAnswer) {
-      foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
-    } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
-      const children = delegatedChildrenByRun.get(item.runId) ?? new Set<string>();
-      children.add(item.subagentId);
-      delegatedChildrenByRun.set(item.runId, children);
-    }
-  }
 
   const cache = options?.cache;
   const previous = cache?.feedBuild ?? null;
-  let restartIndex = -1;
-  if (
+  const previousMatchesInputs =
     previous !== null &&
-    anchoredMessages.length === 0 &&
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
-    mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
-  ) {
-    const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
-    restartIndex = previous.restarts.length - 1;
-    while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
-      restartIndex -= 1;
-    }
-  }
-  // Unchanged rows rebuild the same feed; returning it keeps the screen's props equal.
-  if (restartIndex !== -1 && previous!.rows === visibleTurnItems) return previous!.feed;
-  const restart = restartIndex === -1 ? null : previous!.restarts[restartIndex]!;
-  const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
-  const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
+    previous.nodes === options?.nodes;
+  const replacedIndex =
+    previousMatchesInputs && previous.rows !== visibleTurnItems
+      ? getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems)
+      : undefined;
+  const reuseThreadWideFacts =
+    previousMatchesInputs &&
+    (previous.rows === visibleTurnItems ||
+      (replacedIndex !== undefined &&
+        !itemAffectsThreadWideFacts(previous.rows[replacedIndex]!.item) &&
+        !itemAffectsThreadWideFacts(visibleTurnItems[replacedIndex]!.item)));
 
-  const entries: RawThreadFeedEntry[] = [];
-  const entryRows: number[] = [];
-  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
-  // before its provider started has no such row, so it keeps the interrupted one.
-  const compactPromptRunIds = new Set<RunId>();
-  const compactedRunIds = new Set<RunId>();
-  for (const { item } of visibleTurnItems) {
-    if (item.runId === null) continue;
-    if (item.type === "user_message" && isCompactionCommandMessage({ role: "user", ...item })) {
-      compactPromptRunIds.add(item.runId);
-    } else if (item.type === "compaction") {
-      compactedRunIds.add(item.runId);
+  let foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
+  let delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  let compactPromptRunIds: ReadonlySet<RunId>;
+  let compactedRunIds: ReadonlySet<RunId>;
+  if (reuseThreadWideFacts) {
+    foldedAnswerRunIdByMessageId = previous.foldedAnswerRunIdByMessageId;
+    delegatedChildrenByRun = previous.delegatedChildrenByRun;
+    compactPromptRunIds = previous.compactPromptRunIds;
+    compactedRunIds = previous.compactedRunIds;
+  } else {
+    // Thread-wide facts that change rows anywhere in the feed. Computed in a single pass.
+    const nextFolded = new Map<string, RunId | null>();
+    const nextDelegated = new Map<RunId, Set<string>>();
+    const nextCompactPrompt = new Set<RunId>();
+    const nextCompacted = new Set<RunId>();
+    for (const { item } of visibleTurnItems) {
+      if (item.type === "user_input_request" && item.questionAnswer) {
+        nextFolded.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+      } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
+        const children = nextDelegated.get(item.runId) ?? new Set<string>();
+        children.add(item.subagentId);
+        nextDelegated.set(item.runId, children);
+      } else if (item.runId !== null) {
+        if (item.type === "user_message" && isCompactionCommandMessage({ role: "user", ...item })) {
+          nextCompactPrompt.add(item.runId);
+        } else if (item.type === "compaction") {
+          nextCompacted.add(item.runId);
+        }
+      }
     }
+    foldedAnswerRunIdByMessageId = nextFolded;
+    delegatedChildrenByRun = nextDelegated;
+    compactPromptRunIds = nextCompactPrompt;
+    compactedRunIds = nextCompacted;
   }
-  for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
-    const row = visibleTurnItems[index]!;
-    const item = row.item;
-    if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
-    if (turnItemIsWithdrawnReply(item)) continue;
+
+  let serverBuild: ThreadFeedBuild;
+  if (previousMatchesInputs && previous.rows === visibleTurnItems) {
+    serverBuild = previous;
+  } else {
+    let restartIndex = -1;
     if (
-      item.type === "user_message" &&
-      item.inputIntent === "queued_turn" &&
-      item.status === "pending"
-    )
-      continue;
-    if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
-    )
-      continue;
-    if (
-      item.type === "run_interrupt_request" ||
-      (item.type === "run_interrupt_result" &&
-        item.runId !== null &&
-        compactPromptRunIds.has(item.runId) &&
-        compactedRunIds.has(item.runId))
+      previousMatchesInputs &&
+      (reuseThreadWideFacts ||
+        (mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
+          setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
+          setsEqual(previous.compactPromptRunIds, compactPromptRunIds) &&
+          setsEqual(previous.compactedRunIds, compactedRunIds)))
     ) {
-      continue;
+      const firstChanged =
+        replacedIndex !== undefined
+          ? replacedIndex
+          : firstChangedIndex(previous.rows, visibleTurnItems);
+      restartIndex = previous.restarts.length - 1;
+      while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
+        restartIndex -= 1;
+      }
     }
-    const attemptId = resolveAttemptId(item);
-    const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
-      for (const entry of cached.entries) {
+    const restart = restartIndex === -1 ? null : previous!.restarts[restartIndex]!;
+    const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
+    const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
+
+    const entries: RawThreadFeedEntry[] = [];
+    const entryRows: number[] = [];
+    for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
+      const row = visibleTurnItems[index]!;
+      const item = row.item;
+      if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
+      if (item.type === "todo_list" || item.type === "checkpoint") continue;
+      if (turnItemIsWithdrawnReply(item)) continue;
+      if (
+        item.type === "user_message" &&
+        item.inputIntent === "queued_turn" &&
+        item.status === "pending"
+      )
+        continue;
+      if (
+        item.type === "user_message" &&
+        foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
+      )
+        continue;
+      if (
+        item.type === "run_interrupt_request" ||
+        (item.type === "run_interrupt_result" &&
+          item.runId !== null &&
+          compactPromptRunIds.has(item.runId) &&
+          compactedRunIds.has(item.runId))
+      ) {
+        continue;
+      }
+      const attemptId = resolveAttemptId(item);
+      const cached = projectedEntriesCache.get(row);
+      if (cached?.attemptId === attemptId && cached.locale === locale) {
+        for (const entry of cached.entries) {
+          entries.push(entry);
+          entryRows.push(index);
+        }
+        continue;
+      }
+      const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
+      const render =
+        item.type === "dynamic_tool" && item.status === "completed"
+          ? htmlRenderFromToolItem(item)
+          : undefined;
+      if (render) {
+        const entry: RawThreadFeedEntry = {
+          type: "html-render",
+          id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+          historyEndOrdinal: item.ordinal,
+          createdAt,
+          runId: item.runId,
+          render,
+        };
+        projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+        entries.push(entry);
+        entryRows.push(index);
+        continue;
+      }
+      const sentMessage =
+        item.type === "dynamic_tool" && item.status === "completed"
+          ? sentMessageFromToolItem(item)
+          : undefined;
+      if (sentMessage !== undefined) {
+        const entry: RawThreadFeedEntry = {
+          type: "sent-message",
+          id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+          historyEndOrdinal: item.ordinal,
+          createdAt,
+          runId: item.runId,
+          text: sentMessage,
+        };
+        projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+        entries.push(entry);
+        entryRows.push(index);
+        continue;
+      }
+      if (item.type === "user_message" || item.type === "assistant_message") {
+        const updatedAt = DateTime.formatIso(item.updatedAt);
+        const entry: RawThreadFeedEntry = {
+          type: "message",
+          id: item.messageId,
+          createdAt,
+          message: {
+            id: item.messageId,
+            role: item.type === "user_message" ? "user" : "assistant",
+            text: item.text,
+            ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
+            attachments: item.attachments ?? [],
+            runId: item.runId,
+            streaming: item.type === "assistant_message" && item.streaming,
+            ...(item.type === "user_message"
+              ? {
+                  inputIntent: item.inputIntent,
+                  createdBy: item.createdBy,
+                  creationSource: item.creationSource,
+                  ...(item.scheduledTaskId ? { scheduledTaskId: item.scheduledTaskId } : {}),
+                  ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
+                  ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
+                  ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
+                }
+              : {}),
+            visibility: row.visibility,
+            sourceThreadId: row.sourceThreadId,
+            createdAt,
+            updatedAt,
+            projectedItem: row,
+          },
+        };
+        projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+        entries.push(entry);
+        entryRows.push(index);
+        continue;
+      }
+      const activity = toFeedActivity(row, attemptId, resolve);
+      const rowEntries: RawThreadFeedEntry[] = [
+        { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
+      ];
+      // The card follows its tool activity: a feed restart resumes after a row's last entry.
+      const app = item.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
+      if (app) {
+        rowEntries.push({
+          type: "mcp-app",
+          id: `mcp-app:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+          historyEndOrdinal: item.ordinal,
+          createdAt,
+          runId: item.runId,
+          sourceThreadId: row.sourceThreadId,
+          itemId: row.sourceItemId,
+          revision: turnItemDetailRevision(item),
+          app,
+        });
+      }
+      projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+      for (const entry of rowEntries) {
         entries.push(entry);
         entryRows.push(index);
       }
-      continue;
     }
-    const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
-    const render =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? htmlRenderFromToolItem(item)
-        : undefined;
-    if (render) {
-      const entry: RawThreadFeedEntry = {
-        type: "html-render",
-        id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
-        historyEndOrdinal: item.ordinal,
-        createdAt,
-        runId: item.runId,
-        render,
-      };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
-      continue;
+    const grouped = groupAdjacentActivities(
+      entries,
+      delegatedChildrenByRun,
+      (entryIndex, groupedLength) =>
+        restarts.push({
+          row: entryRows[entryIndex]! + 1,
+          feedLength: prefix.length + groupedLength,
+        }),
+    );
+    const serverFeed = prefix.length === 0 ? grouped : prefix.concat(grouped);
+    let messageIds: Set<string>;
+    if (restart !== null && previous !== null) {
+      messageIds = new Set(previous.messageIds);
+      for (let idx = restart.feedLength; idx < previous.feed.length; idx += 1) {
+        const oldEntry = previous.feed[idx]!;
+        if (oldEntry.type === "message") messageIds.delete(oldEntry.id);
+      }
+      for (const entry of grouped) {
+        if (entry.type === "message") messageIds.add(entry.id);
+      }
+    } else {
+      messageIds = new Set<string>();
+      for (const entry of serverFeed) {
+        if (entry.type === "message") messageIds.add(entry.id);
+      }
     }
-    const sentMessage =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? sentMessageFromToolItem(item)
-        : undefined;
-    if (sentMessage !== undefined) {
-      const entry: RawThreadFeedEntry = {
-        type: "sent-message",
-        id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
-        historyEndOrdinal: item.ordinal,
-        createdAt,
-        runId: item.runId,
-        text: sentMessage,
-      };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
-      continue;
-    }
-    if (item.type === "user_message" || item.type === "assistant_message") {
-      const updatedAt = DateTime.formatIso(item.updatedAt);
-      const entry: RawThreadFeedEntry = {
-        type: "message",
-        id: item.messageId,
-        createdAt,
-        message: {
-          id: item.messageId,
-          role: item.type === "user_message" ? "user" : "assistant",
-          text: item.text,
-          ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
-          attachments: item.attachments ?? [],
-          runId: item.runId,
-          streaming: item.type === "assistant_message" && item.streaming,
-          ...(item.type === "user_message"
-            ? {
-                inputIntent: item.inputIntent,
-                createdBy: item.createdBy,
-                creationSource: item.creationSource,
-                ...(item.scheduledTaskId ? { scheduledTaskId: item.scheduledTaskId } : {}),
-                ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
-                ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
-                ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
-              }
-            : {}),
-          visibility: row.visibility,
-          sourceThreadId: row.sourceThreadId,
-          createdAt,
-          updatedAt,
-          projectedItem: row,
-        },
-      };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
-      continue;
-    }
-    const activity = toFeedActivity(row, attemptId, resolve);
-    const rowEntries: RawThreadFeedEntry[] = [
-      { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
-    ];
-    // The card follows its tool activity: a feed restart resumes after a row's last entry.
-    const app = item.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
-    if (app) {
-      rowEntries.push({
-        type: "mcp-app",
-        id: `mcp-app:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
-        historyEndOrdinal: item.ordinal,
-        createdAt,
-        runId: item.runId,
-        sourceThreadId: row.sourceThreadId,
-        itemId: row.sourceItemId,
-        revision: turnItemDetailRevision(item),
-        app,
-      });
-    }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
-    for (const entry of rowEntries) {
-      entries.push(entry);
-      entryRows.push(index);
-    }
+    serverBuild = {
+      rows: visibleTurnItems,
+      locale,
+      attempts: options?.attempts,
+      nodes: options?.nodes,
+      foldedAnswerRunIdByMessageId,
+      delegatedChildrenByRun,
+      compactPromptRunIds,
+      compactedRunIds,
+      messageIds,
+      feed: serverFeed,
+      restarts,
+    };
+    if (cache) cache.feedBuild = serverBuild;
   }
-  const retainedMessageIds = new Set([
-    ...foldedAnswerRunIdByMessageId.keys(),
-    ...entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),
-  ]);
-  const appendLocalMessage = (message: LocalThreadMessage): RawThreadFeedEntry => {
+
+  if (anchoredMessages.length === 0) return serverBuild.feed;
+
+  const appendLocalMessage = (message: LocalThreadMessage): ThreadFeedEntry => {
     const cached = localMessageEntriesCache.get(message);
     if (cached) return cached;
     const entry: Extract<RawThreadFeedEntry, { readonly type: "message" }> = {
@@ -2867,43 +2994,32 @@ export function buildThreadFeed(
     localMessageEntriesCache.set(message, entry);
     return entry;
   };
+
+  const addedIds = new Set<string>();
+  const toInsert: ThreadFeedEntry[] = [];
   for (const message of anchoredMessages) {
-    if (retainedMessageIds.has(message.id)) continue;
-    retainedMessageIds.add(message.id);
-    const entry = appendLocalMessage(message);
-    const insertionIndex = entries.findIndex(
-      (candidate) => candidate.createdAt > message.createdAt,
-    );
-    if (insertionIndex === -1) entries.push(entry);
-    else entries.splice(insertionIndex, 0, entry);
+    if (
+      serverBuild.foldedAnswerRunIdByMessageId.has(message.id) ||
+      serverBuild.messageIds.has(message.id) ||
+      addedIds.has(message.id)
+    ) {
+      continue;
+    }
+    addedIds.add(message.id);
+    toInsert.push(appendLocalMessage(message));
   }
-  const grouped = groupAdjacentActivities(
-    entries,
-    delegatedChildrenByRun,
-    // Anchored messages shift entries away from their rows; such a build is not reused.
-    anchoredMessages.length > 0
-      ? undefined
-      : (entryIndex, groupedLength) =>
-          restarts.push({
-            row: entryRows[entryIndex]! + 1,
-            feedLength: prefix.length + groupedLength,
-          }),
-  );
-  const feed = prefix.length === 0 ? grouped : prefix.concat(grouped);
-  if (cache) {
-    cache.feedBuild =
-      anchoredMessages.length > 0
-        ? null
-        : {
-            rows: visibleTurnItems,
-            locale,
-            attempts: options?.attempts,
-            nodes: options?.nodes,
-            foldedAnswerRunIdByMessageId,
-            delegatedChildrenByRun,
-            feed,
-            restarts,
-          };
+  if (toInsert.length === 0) return serverBuild.feed;
+
+  const result = serverBuild.feed.slice();
+  for (const entry of toInsert) {
+    const last = result.at(-1);
+    if (last === undefined || last.createdAt <= entry.createdAt) {
+      result.push(entry);
+    } else {
+      const insertionIndex = result.findIndex((candidate) => candidate.createdAt > entry.createdAt);
+      if (insertionIndex === -1) result.push(entry);
+      else result.splice(insertionIndex, 0, entry);
+    }
   }
-  return feed;
+  return result;
 }

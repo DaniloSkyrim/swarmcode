@@ -383,10 +383,37 @@ export function historyGapSeamsByRow<Row extends { readonly id: string }>(
 ): ReadonlyMap<string | null, ReadonlyArray<string>> {
   const byRow = new Map<string | null, string[]>();
   if (!seams?.length) return byRow;
-  const ordinals = rows.map(endOrdinal);
+  // Collect monotonic defined ordinals once and binary-search per seam instead of O(S * R) scans.
+  const indexed: Array<{ readonly rowIndex: number; readonly ordinal: number }> = [];
+  let monotonic = true;
+  let lastOrdinal = -Infinity;
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const ordinal = endOrdinal(rows[rowIndex]!);
+    if (ordinal === undefined) continue;
+    if (ordinal < lastOrdinal) monotonic = false;
+    lastOrdinal = ordinal;
+    indexed.push({ rowIndex, ordinal });
+  }
   for (const seam of seams) {
-    const index = ordinals.findIndex((ordinal) => ordinal !== undefined && ordinal >= seam.ordinal);
-    const key = rows[index]?.id ?? null;
+    let matchedRowIndex = -1;
+    if (monotonic) {
+      let low = 0;
+      let high = indexed.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (indexed[mid]!.ordinal >= seam.ordinal) high = mid;
+        else low = mid + 1;
+      }
+      if (low < indexed.length) matchedRowIndex = indexed[low]!.rowIndex;
+    } else {
+      for (const entry of indexed) {
+        if (entry.ordinal >= seam.ordinal) {
+          matchedRowIndex = entry.rowIndex;
+          break;
+        }
+      }
+    }
+    const key = matchedRowIndex === -1 ? null : (rows[matchedRowIndex]?.id ?? null);
     const existing = byRow.get(key);
     if (existing) existing.push(seam.seamItemId);
     else byRow.set(key, [seam.seamItemId]);
@@ -431,12 +458,50 @@ export const EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET: EarlierHistoryContinuati
  * "Load earlier" should fetch another page to reach the preceding user message (or, when none
  * exists earlier, a human steer, agent turn or notification boundary), or `null` when it should stop.
  */
+// Estimate serialized byte footprint without allocating multi-megabyte JSON.stringify strings.
+function estimateSerializedBytes(value: unknown, depth = 0): number {
+  if (value === null || value === undefined) return 4;
+  switch (typeof value) {
+    case "string":
+      return value.length + 2;
+    case "number":
+      return 8;
+    case "boolean":
+      return 5;
+    case "object": {
+      if (depth > 8) return 16;
+      if (Array.isArray(value)) {
+        let total = 2;
+        for (let index = 0; index < value.length; index += 1) {
+          total += estimateSerializedBytes(value[index], depth + 1) + 1;
+        }
+        return total;
+      }
+      if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+        // DateTime / Date values serialize as ~24-byte ISO strings.
+        return 26;
+      }
+      let total = 2;
+      const record = value as Record<string, unknown>;
+      for (const key in record) {
+        const entry = record[key];
+        if (entry === undefined) continue;
+        total += key.length + 4 + estimateSerializedBytes(entry, depth + 1);
+      }
+      return total;
+    }
+    default:
+      return 0;
+  }
+}
+
 export function nextEarlierHistoryContinuationBudget(
   page: Pick<
     OrchestrationV2ThreadHistoryPage,
     "items" | "hasMoreHistory" | "detached" | "hasEarlierUserMessage"
   >,
   budget: EarlierHistoryContinuationBudget,
+  pageBytes?: number,
 ): EarlierHistoryContinuationBudget | null {
   if (page.detached === true || !page.hasMoreHistory) {
     return null;
@@ -454,7 +519,7 @@ export function nextEarlierHistoryContinuationBudget(
   if (pages >= MAX_AUTO_CONTINUE_HISTORY_PAGES || items >= MAX_AUTO_CONTINUE_HISTORY_ITEMS) {
     return null;
   }
-  const bytes = budget.bytes + JSON.stringify(page.items).length;
+  const bytes = budget.bytes + (pageBytes ?? estimateSerializedBytes(page.items));
   if (bytes >= MAX_AUTO_CONTINUE_HISTORY_BYTES) {
     return null;
   }

@@ -34,7 +34,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { WsRpcClientGroup } from "./clientGroup.ts";
-import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import { createWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
@@ -327,10 +327,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                       pendingUnaryRequests.set(requestId, now);
                     }
                     return protocol.send(clientId, request, transferables).pipe(
-                      Effect.tapError(() =>
-                        Effect.sync(() => {
-                          if (tracksUnary) pendingUnaryRequests.delete(requestId);
-                        }),
+                      Effect.onExit((exit) =>
+                        Exit.isSuccess(exit)
+                          ? Effect.void
+                          : Effect.sync(() => {
+                              if (tracksUnary) pendingUnaryRequests.delete(requestId);
+                            }),
                       ),
                     );
                   }),
@@ -370,7 +372,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.ignore,
       Effect.forkScoped,
     );
-    const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const protocolClient = yield* createWsRpcProtocolClient().pipe(Effect.provide(protocolContext));
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
       void,

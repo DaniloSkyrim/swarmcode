@@ -632,4 +632,46 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Fiber.join(visitFiber);
     }),
   );
+
+  it.effect("does not let a stalled startTurn block interruptTurn on the same thread", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const startFiber = yield* Effect.forkChild(
+        h.commands.startTurn.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            threadId: THREAD_ID,
+            message: {
+              messageId: MessageId.make("msg-stalled"),
+              role: "user",
+              text: "hello",
+              attachments: [],
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+        }),
+      );
+      const startRequest = yield* Queue.take(h.requests);
+      expect(startRequest.command.type).toBe("message.dispatch");
+
+      // Stop must dispatch immediately on its own lane without waiting for the wedged startTurn.
+      const stopFiber = yield* Effect.forkChild(
+        h.commands.interruptTurn.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            threadId: THREAD_ID,
+            runId: RunId.make("run-active"),
+          },
+        }),
+      );
+      const stopRequest = yield* Queue.take(h.requests);
+      expect(stopRequest.command.type).toBe("run.interrupt");
+
+      yield* Deferred.succeed(stopRequest.reply, { sequence: 2 });
+      yield* Fiber.join(stopFiber);
+      yield* Deferred.succeed(startRequest.reply, { sequence: 3 });
+      yield* Fiber.join(startFiber);
+    }),
+  );
 });

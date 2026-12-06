@@ -16,6 +16,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  clientRpcRequiredScopes,
   ThreadId,
   EnvironmentId,
   ScheduledTaskId,
@@ -28,6 +29,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { TestClock } from "effect/testing";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
@@ -217,9 +219,9 @@ it.effect(
       const registry = yield* setup;
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       const git = createCommandPermissions(runtime, WS_METHODS.vcsInit);
-      expect((yield* git.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
-        AuthSourceControlWriteScope,
-      );
+      expect(yield* git.authorize(registry, env).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: AuthSourceControlWriteScope,
+      });
       registry.set(
         sessions(env),
         AsyncResult.success({
@@ -237,9 +239,9 @@ it.effect(
         threadId: ThreadId.make("thread"),
       };
       expect(registry.get(prepare.permissionAtom(env, input))).toBe(false);
-      expect((yield* prepare.authorize(registry, env, input).pipe(Effect.flip)).requiredScope).toBe(
-        AuthOrchestrationOperateScope,
-      );
+      expect(yield* prepare.authorize(registry, env, input).pipe(Effect.flip)).toMatchObject({
+        requiredScope: AuthOrchestrationOperateScope,
+      });
       yield* prepare.authorize(registry, env, { ...input, threadId: undefined });
       registry.set(
         sessions(env),
@@ -426,9 +428,9 @@ it.effect("requires access management to answer a link request", () =>
     registry.set(sessions(env), AsyncResult.success(grant(true)));
     const answer = createCommandPermissions(runtime, WS_METHODS.peerLinksAnswerRequest);
     expect(registry.get(answer.permissionAtom(env))).toBe(false);
-    expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
-      AuthAccessWriteScope,
-    );
+    expect(yield* answer.authorize(registry, env).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthAccessWriteScope,
+    });
     registry.set(
       sessions(env),
       AsyncResult.success({
@@ -494,4 +496,28 @@ it.effect("rejects protected unary and streamed RPCs outside a guarded command",
     expect(streamed._tag).toBe("EnvironmentAuthorizationError");
     expect(writes).toBe(0);
   }),
+);
+
+it.effect(
+  "falls back to strict scopes on malformed RPC payloads and reports session timeout as unavailable",
+  () =>
+    Effect.gen(function* () {
+      expect(
+        clientRpcRequiredScopes(WS_METHODS.gitPreparePullRequestThread, { bad: true }),
+      ).toEqual([AuthSourceControlWriteScope, AuthOrchestrationOperateScope]);
+      expect(clientRpcRequiredScopes(WS_METHODS.gitRunStackedAction, { bad: true })).toEqual([
+        AuthSourceControlWriteScope,
+        AuthOrchestrationReadScope,
+      ]);
+      expect(clientRpcRequiredScopes(WS_METHODS.peerLinksPairLink, { bad: true })).toContain(
+        AuthAccessWriteScope,
+      );
+
+      const registry = yield* setup;
+      registry.set(sessions(env), AsyncResult.initial(true));
+      const fiber = yield* permissions.authorize(registry, env).pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("6 seconds");
+      const error = yield* Fiber.join(fiber);
+      expect(error._tag).toBe("EnvironmentRpcUnavailableError");
+    }),
 );

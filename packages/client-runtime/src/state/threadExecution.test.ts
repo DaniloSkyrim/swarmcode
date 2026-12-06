@@ -355,6 +355,49 @@ describe("thread execution presentation", () => {
     ).toBe(expected);
   });
 
+  it("ignores a stale non-terminal older run when a newer run has already terminated", () => {
+    const staleRunning = {
+      ...run("run-stale", 1, "running"),
+      startedAt: now,
+    };
+    const newerCompleted = {
+      ...run("run-newer", 2, "completed"),
+      startedAt: DateTime.add(now, { minutes: 1 }),
+      completedAt: DateTime.add(now, { minutes: 1, seconds: 30 }),
+    };
+    const projection = { ...v2Projection, runs: [staleRunning, newerCompleted], updatedAt: now };
+
+    expect(deriveThreadActivityRun(projection)).toMatchObject({
+      runId: newerCompleted.id,
+      status: "completed",
+    });
+    expect(deriveThreadRuntime(projection)).toMatchObject({
+      status: "completed",
+      activeRunId: null,
+      activityStartedAt: null,
+    });
+
+    // A queued run dequeued after a higher-ordinal steer completed remains active.
+    const dequeuedRunning = {
+      ...run("run-dequeued", 2, "running"),
+      startedAt: DateTime.add(now, { minutes: 2 }),
+    };
+    const earlierSteer = {
+      ...run("run-steer", 3, "completed"),
+      startedAt: DateTime.add(now, { minutes: 1 }),
+      completedAt: DateTime.add(now, { minutes: 1, seconds: 30 }),
+    };
+    const dequeuedProjection = {
+      ...v2Projection,
+      runs: [dequeuedRunning, earlierSteer],
+      updatedAt: now,
+    };
+    expect(deriveThreadRuntime(dequeuedProjection)).toMatchObject({
+      status: "running",
+      activeRunId: dequeuedRunning.id,
+    });
+  });
+
   it("does not expose a queued-only run as interruptible", () => {
     const queuedRun = run("run-queued", 1, "queued");
     const projection = { ...v2Projection, runs: [queuedRun], updatedAt: now };

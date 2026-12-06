@@ -59,6 +59,7 @@ import {
 } from "../antigravityOrchestrator.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
+import { isSupersededActiveRun } from "./threadWorkflows.ts";
 import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
 import type { M } from "gt-i18n";
@@ -284,8 +285,12 @@ export function deriveThreadActivityRun(
   providers?: ProviderDrivers,
 ): ThreadRunSummary | null {
   const run =
-    latestMatchingRun(projection, (candidate) => ACTIVITY_RUN_STATUSES.has(candidate.status)) ??
-    presentedLatestRun(projection);
+    latestMatchingRun(
+      projection,
+      (candidate) =>
+        ACTIVITY_RUN_STATUSES.has(candidate.status) &&
+        !isSupersededActiveRun(candidate, projection.runs),
+    ) ?? presentedLatestRun(projection);
   return run === null ? null : summarizeThreadRun(projection, run, providers);
 }
 
@@ -527,8 +532,9 @@ export function deriveThreadStructureRuntime(
   const usageLimitedRun = presentedUsageLimitRun(projection);
   const latestRunProjection = presentedLatestRun(projection);
   const activityRun = deriveThreadActivityRun(projection);
-  const liveActivityRun = latestMatchingRun(projection, (run) =>
-    ACTIVITY_RUN_STATUSES.has(run.status),
+  const liveActivityRun = latestMatchingRun(
+    projection,
+    (run) => ACTIVITY_RUN_STATUSES.has(run.status) && !isSupersededActiveRun(run, projection.runs),
   );
   const backgroundWorkHoldsRun = backgroundWorkHoldsCompletion(
     derivePendingBackgroundWork({
@@ -543,7 +549,11 @@ export function deriveThreadStructureRuntime(
   // A pull request watch can hold a thread that never ran.
   if (latestRun === null && !backgroundWorkHoldsRun) return null;
   const activeRunId =
-    latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
+    latestMatchingRun(
+      projection,
+      (run) =>
+        INTERRUPTIBLE_RUN_STATUSES.has(run.status) && !isSupersededActiveRun(run, projection.runs),
+    )?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
   const sessionError = providerSession?.lastError ?? null;
   return {

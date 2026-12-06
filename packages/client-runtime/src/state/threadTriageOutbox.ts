@@ -126,6 +126,11 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
             : stored,
         ).pipe(provideAtomRuntime(registry, input.runtime), Effect.ignore);
 
+  // Cap family re-reads per entry so unrelated streaming ticks advancing snapshotSequence
+  // cannot trigger an unbounded getThreadFamily RPC storm.
+  const MAX_FAMILY_REFRESH_ATTEMPTS = 2;
+  const familyRefreshAttempts = new Map<string, number>();
+
   // The live shell is the server's state: it wins over a change made against an older one.
   const replay = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
@@ -133,6 +138,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   ) {
     for (const entry of yield* read(registry)) {
       if (entry.environmentId !== environmentId) continue;
+      const attemptKey = `${environmentId}:${entry.commandId}`;
       const find = (rows: OrchestrationV2ThreadFamily | null) =>
         rows?.threads.find((candidate) => candidate.id === entry.threadId);
       const shell = () => registry.get(input.sourceSnapshotAtom(environmentId));
@@ -145,14 +151,35 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       // Read again: this or another tab may have cancelled or replaced it while an earlier
       // change was being sent.
       const stored = yield* read(registry);
-      if (!stored.some((current) => current.commandId === entry.commandId)) continue;
-      // A shell past the host's read may have changed or removed the row: replay with a new read.
-      if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence)
-        return void registry.refresh(syncAtom(environmentId));
+      if (!stored.some((current) => current.commandId === entry.commandId)) {
+        familyRefreshAttempts.delete(attemptKey);
+        continue;
+      }
+      const currentShell = shell();
+      const shellRow = find(currentShell);
+      // Only re-read if the target row itself reappeared in the shell or within the bounded cap;
+      // unrelated streaming threads advancing snapshotSequence must not spin getThreadFamily.
+      if (
+        family &&
+        shellRow === undefined &&
+        (currentShell?.snapshotSequence ?? 0) > family.value.snapshotSequence
+      ) {
+        const attempts = (familyRefreshAttempts.get(attemptKey) ?? 0) + 1;
+        if (attempts <= MAX_FAMILY_REFRESH_ATTEMPTS) {
+          familyRefreshAttempts.set(attemptKey, attempts);
+          return void registry.refresh(syncAtom(environmentId));
+        }
+      }
       // The shell may have trimmed the row while storage was read; the host may still have it.
-      if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined)
-        return void registry.refresh(syncAtom(environmentId));
-      const thread = find(family?.value ?? shell());
+      if (!family && shellRow === undefined && currentShell?.olderSettled !== undefined) {
+        const attempts = (familyRefreshAttempts.get(attemptKey) ?? 0) + 1;
+        if (attempts <= MAX_FAMILY_REFRESH_ATTEMPTS) {
+          familyRefreshAttempts.set(attemptKey, attempts);
+          return void registry.refresh(syncAtom(environmentId));
+        }
+      }
+      familyRefreshAttempts.delete(attemptKey);
+      const thread = shellRow ?? find(family?.value ?? null);
       if (
         thread !== undefined &&
         // A change stored before order keys were compared has none, so it matches without them.
