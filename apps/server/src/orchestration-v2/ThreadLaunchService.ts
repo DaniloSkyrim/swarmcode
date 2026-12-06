@@ -656,6 +656,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     runId: RunId | null,
     releaseWorkspace: Effect.Effect<void>,
+    onWorkspaceReleased?: () => void,
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError(mapError(input, "resolve-project", threadId)),
@@ -676,6 +677,7 @@ const make = Effect.gen(function* () {
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     let workspaceReleased = false;
+    let asyncSetupFiber: Fiber.Fiber<void, never> | null = null;
     // Stop background renames before forgetting worktrees; completed renames record them again.
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
@@ -697,7 +699,7 @@ const make = Effect.gen(function* () {
       });
     }
     const projectCommandsNow = projectCommandsFor(input, threadId);
-    yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
@@ -1227,8 +1229,9 @@ const make = Effect.gen(function* () {
                     failureDetail(Cause.squash(cause)),
                   ),
                 ),
-                Effect.forkChild,
+                Effect.forkIn(preparationScope),
               );
+              asyncSetupFiber = asyncSetup;
               awaitAsyncSetup = Fiber.join(asyncSetup);
             } else {
               yield* awaitCompletion;
@@ -1259,26 +1262,31 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
         }
         workspaceReleased = true;
+        onWorkspaceReleased?.();
         yield* releaseWorkspace;
+        yield* setupTracker.stageStatus(threadId, "agent", "done");
       }).pipe(Effect.uninterruptible);
-      yield* setupTracker.stageStatus(threadId, "agent", "done");
-      yield* awaitAsyncSetup;
-      yield* setupTracker.finish(threadId, "done");
+      return awaitAsyncSetup.pipe(Effect.andThen(setupTracker.finish(threadId, "done")));
     }).pipe(
       Effect.onError((cause) =>
         Effect.gen(function* () {
           const cancelled = Cause.hasInterruptsOnly(cause);
           // Not yet handed to a rename, so nothing will use the name.
           if (branchRename === null) yield* stopBranchName;
-          yield* setupTracker.finish(
-            threadId,
-            cancelled ? "cancelled" : "failed",
-            cancelled ? null : failureDetail(Cause.squash(cause)),
-          );
-          if (cancelled && setupTerminalId)
-            yield* terminals
-              .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
-              .pipe(Effect.ignore);
+          if (!workspaceReleased) {
+            if (asyncSetupFiber !== null) {
+              yield* Fiber.interrupt(asyncSetupFiber).pipe(Effect.ignoreCause);
+            }
+            yield* setupTracker.finish(
+              threadId,
+              cancelled ? "cancelled" : "failed",
+              cancelled ? null : failureDetail(Cause.squash(cause)),
+            );
+            if (cancelled && setupTerminalId)
+              yield* terminals
+                .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
+                .pipe(Effect.ignore);
+          }
           if (
             tracked &&
             createdWorktreePath &&
@@ -1466,13 +1474,18 @@ const make = Effect.gen(function* () {
       input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined
         ? yield* setupTracker.holdWorkspace(threadId)
         : Effect.void;
+    let workspaceReleased = false;
     const preparation = Effect.gen(function* () {
-      const prepare = prepareInBackground(input, threadId, runId, releaseWorkspace);
+      const prepare = prepareInBackground(input, threadId, runId, releaseWorkspace, () => {
+        workspaceReleased = true;
+      });
       if (
         runId === null ||
         (input.workspaceStrategy.type !== "worktree" && input.reusedWorktree === undefined)
       ) {
-        return yield* prepare;
+        const afterRelease = yield* prepare;
+        yield* afterRelease;
+        return;
       }
       const afterSequence = yield* threads.getThreadEventSequence(threadId);
       const projection = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
@@ -1495,52 +1508,46 @@ const make = Effect.gen(function* () {
           Stream.runHead,
           Effect.flatMap((event) => (Option.isSome(event) ? Effect.interrupt : Effect.never)),
         );
-      yield* Effect.raceFirst(prepare, interruption);
+      const afterRelease = yield* Effect.raceFirst(prepare, interruption);
+      yield* afterRelease;
     });
-    const trackedFiber = yield* Effect.gen(function* () {
-      const self = yield* Effect.fiber;
+    const trackedFiber = yield* preparation.pipe(
+      Effect.onError((cause) =>
+        workspaceReleased
+          ? Effect.void
+          : failPreparedRun(
+              input,
+              threadId,
+              runId,
+              Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
+            ),
+      ),
+      Effect.ignoreCause,
+      Effect.ensuring(releaseWorkspace.pipe(Effect.andThen(releasePreparation(input.commandId)))),
+      Effect.forkIn(preparationScope),
+    );
+    if (trackedFiber.pollUnsafe() === undefined) {
       let bucket = activePreparationsByThread.get(threadId);
       if (bucket === undefined) {
         bucket = new Set();
         activePreparationsByThread.set(threadId, bucket);
       }
-      bucket.add(self);
-      yield* preparation.pipe(
-        Effect.onError((cause) =>
-          failPreparedRun(
-            input,
-            threadId,
-            runId,
-            Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
-          ),
-        ),
-        Effect.ignoreCause,
-        Effect.ensuring(
-          Effect.sync(() => {
-            const current = activePreparationsByThread.get(threadId);
-            if (current !== undefined) {
-              current.delete(self);
-              if (current.size === 0) activePreparationsByThread.delete(threadId);
-            }
-          }).pipe(
-            Effect.andThen(releaseWorkspace),
-            Effect.andThen(releasePreparation(input.commandId)),
-          ),
-        ),
-      );
-    }).pipe(Effect.forkIn(preparationScope));
-    let bucket = activePreparationsByThread.get(threadId);
-    if (bucket === undefined) {
-      bucket = new Set();
-      activePreparationsByThread.set(threadId, bucket);
+      bucket.add(trackedFiber);
+      trackedFiber.addObserver(() => {
+        const current = activePreparationsByThread.get(threadId);
+        if (current !== undefined) {
+          current.delete(trackedFiber);
+          if (current.size === 0) activePreparationsByThread.delete(threadId);
+        }
+      });
     }
-    bucket.add(trackedFiber);
   });
 
   const cancelPreparation: NonNullable<ThreadLaunchService["Service"]["cancelPreparation"]> =
     Effect.fn("ThreadLaunchService.cancelPreparation")(function* (threadId) {
       const active = activePreparationsByThread.get(threadId);
       if (active === undefined || active.size === 0) return;
+      activePreparationsByThread.delete(threadId);
       const fibers = [...active];
       yield* Fiber.interruptAll(fibers).pipe(Effect.ignoreCause);
     });
@@ -1660,6 +1667,10 @@ const make = Effect.gen(function* () {
                   : { outputSchema: input.initialMessage.outputSchema }),
                 ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
               };
+        const bypassDeferStart =
+          input.skipSetup === true &&
+          workspaceStrategy.type !== "worktree" &&
+          input.reuseExistingThread !== true;
         const claimDispatch =
           input.reuseExistingThread === true
             ? threads.dispatch({
@@ -1696,7 +1707,11 @@ const make = Effect.gen(function* () {
                 creationSource: input.creationSource,
                 ...(initialMessage === undefined
                   ? {}
-                  : { initialMessage: { ...initialMessage, workspaceStrategy } }),
+                  : {
+                      initialMessage: bypassDeferStart
+                        ? initialMessage
+                        : { ...initialMessage, workspaceStrategy },
+                    }),
               });
         const claimed = yield* claimDispatch.pipe(
           Effect.mapError(
@@ -1734,7 +1749,9 @@ const make = Effect.gen(function* () {
                 commandId: messageCommandId,
                 threadId,
                 modelSelection: input.modelSelection,
-                dispatchMode: { type: "defer_start", workspaceStrategy },
+                dispatchMode: bypassDeferStart
+                  ? { type: "start_immediately" }
+                  : { type: "defer_start", workspaceStrategy },
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,
               })
@@ -1769,7 +1786,11 @@ const make = Effect.gen(function* () {
         }
 
         // Fork preparation before the full projection read; it is only part of the reply.
-        const shouldSchedule = runId === null ? Option.isNone(launchReceipt) : true;
+        const shouldSchedule = bypassDeferStart
+          ? false
+          : runId === null
+            ? Option.isNone(launchReceipt)
+            : true;
         if (shouldSchedule && (yield* reservePreparation(input.commandId))) {
           yield* Effect.gen(function* () {
             const current =

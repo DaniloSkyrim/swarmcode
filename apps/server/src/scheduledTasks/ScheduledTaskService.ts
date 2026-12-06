@@ -1070,37 +1070,29 @@ export const layer = Layer.effect(
       threadId: ThreadId,
       messageId: MessageId,
     ) {
-      const watcher = yield* Effect.gen(function* () {
-        const self = yield* Effect.fiber;
+      const watcher = yield* recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
+        ),
+        Effect.forkIn(serviceScope),
+      );
+      if (watcher.pollUnsafe() === undefined) {
         let bucket = outcomeWatchersByTask.get(taskId);
         if (bucket === undefined) {
           bucket = new Set();
           outcomeWatchersByTask.set(taskId, bucket);
         }
-        bucket.add(self);
-        yield* recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.void
-              : Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
-          ),
-          Effect.ensuring(
-            Effect.sync(() => {
-              const current = outcomeWatchersByTask.get(taskId);
-              if (current !== undefined) {
-                current.delete(self);
-                if (current.size === 0) outcomeWatchersByTask.delete(taskId);
-              }
-            }),
-          ),
-        );
-      }).pipe(Effect.forkIn(serviceScope));
-      let bucket = outcomeWatchersByTask.get(taskId);
-      if (bucket === undefined) {
-        bucket = new Set();
-        outcomeWatchersByTask.set(taskId, bucket);
+        bucket.add(watcher);
+        watcher.addObserver(() => {
+          const current = outcomeWatchersByTask.get(taskId);
+          if (current !== undefined) {
+            current.delete(watcher);
+            if (current.size === 0) outcomeWatchersByTask.delete(taskId);
+          }
+        });
       }
-      bucket.add(watcher);
     });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (

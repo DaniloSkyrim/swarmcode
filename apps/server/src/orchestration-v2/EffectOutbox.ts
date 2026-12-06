@@ -222,10 +222,21 @@ export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
 
 const isEffectOutboxError = Schema.is(EffectOutboxError);
 
+export const CONTROL_PLANE_EFFECT_TYPES: ReadonlyArray<OrchestrationEffectRequestV2["type"]> = [
+  "provider-turn.interrupt",
+  "runtime-request.respond",
+  "provider-session.detach",
+];
+
+const CONTROL_PLANE_EFFECT_TYPE_SET = new Set<string>(CONTROL_PLANE_EFFECT_TYPES);
+
 export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
   readonly awaitControlAvailable?: Effect.Effect<void>;
-  readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
+  readonly notifyAvailable: (
+    count?: number,
+    options?: { readonly control?: boolean },
+  ) => Effect.Effect<void>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
@@ -335,6 +346,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     const sql = yield* SqlClient.SqlClient;
     const available = yield* Queue.dropping<void>(64);
     const controlAvailable = yield* Queue.dropping<void>(64);
+    let sawEnqueueSinceNotify = false;
+    let pendingControlEnqueues = 0;
+    const unsettledControlByThread = new Map<string, number>();
+    const noteControlEnqueued = (threadId: string) => {
+      unsettledControlByThread.set(threadId, (unsettledControlByThread.get(threadId) ?? 0) + 1);
+    };
+    const noteControlSettled = (threadId: string) => {
+      const current = unsettledControlByThread.get(threadId) ?? 0;
+      if (current <= 1) {
+        unsettledControlByThread.delete(threadId);
+      } else {
+        unsettledControlByThread.set(threadId, current - 1);
+      }
+    };
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<
       string,
@@ -351,16 +376,31 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         { discard: true },
       );
-    const notifyAvailable = (count = 1) => {
-      const tokens = Array.from(
-        { length: Math.min(64, Math.max(0, Math.floor(count))) },
-        () => undefined,
-      );
-      return Queue.offerAll(available, tokens).pipe(
-        Effect.andThen(Queue.offerAll(controlAvailable, tokens)),
-        Effect.asVoid,
-      );
-    };
+    const notifyAvailable = Effect.fnUntraced(function* (
+      count = 1,
+      options?: { readonly control?: boolean },
+    ) {
+      const tokenCount = Math.min(64, Math.max(0, Math.floor(count)));
+      const tokens = Array.from({ length: tokenCount }, () => undefined);
+      let controlCount: number;
+      if (options?.control !== undefined) {
+        controlCount = options.control ? tokenCount : 0;
+      } else if (sawEnqueueSinceNotify) {
+        controlCount = Math.min(64, pendingControlEnqueues);
+        pendingControlEnqueues = 0;
+        sawEnqueueSinceNotify = false;
+      } else {
+        controlCount = tokenCount;
+      }
+      const controlTokens =
+        controlCount === tokenCount
+          ? tokens
+          : Array.from({ length: controlCount }, () => undefined);
+      yield* Queue.offerAll(available, tokens);
+      if (controlTokens.length > 0) {
+        yield* Queue.offerAll(controlAvailable, controlTokens);
+      }
+    });
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
@@ -500,6 +540,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             `,
             { concurrency: 1, discard: true },
           );
+          sawEnqueueSinceNotify = true;
+          for (const effect of effects) {
+            if (CONTROL_PLANE_EFFECT_TYPE_SET.has(effect.request.type)) {
+              pendingControlEnqueues += 1;
+              noteControlEnqueued(effect.threadId);
+            }
+          }
           // EventSink owns the corresponding post-commit notification.
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
@@ -579,7 +626,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({ threadId, effectTypes, reason }) {
           if (effectTypes.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<{
+            readonly effect_id: string;
+            readonly thread_id: string;
+            readonly effect_type: string;
+          }>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'cancelled',
@@ -590,8 +641,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE thread_id = ${threadId}
               AND status IN ('pending', 'running')
               AND effect_type IN ${sql.in(effectTypes)}
-            RETURNING effect_id
+            RETURNING effect_id, thread_id, effect_type
           `;
+          for (const row of rows) {
+            if (CONTROL_PLANE_EFFECT_TYPE_SET.has(row.effect_type)) {
+              noteControlSettled(row.thread_id);
+            }
+          }
           return rows.map(({ effect_id }) => effect_id);
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "cancel-unsettled", cause })),
@@ -606,7 +662,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           { discard: true },
         );
         yield* signalSettled(effectIds);
-        if (effectIds.length > 0) yield* notifyAvailable(effectIds.length);
+        if (effectIds.length > 0) {
+          yield* notifyAvailable(effectIds.length, { control: unsettledControlByThread.size > 0 });
+        }
       }),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
       clearCancellation: (effectId) =>
@@ -652,7 +710,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
           RETURNING effect_id
         `;
-        const requeuedRows = yield* sql<{ readonly effect_id: string }>`
+        const requeuedRows = yield* sql<{
+          readonly effect_id: string;
+          readonly thread_id: string;
+          readonly effect_type: string;
+        }>`
           UPDATE orchestration_v2_effect_outbox
           SET
             status = 'pending',
@@ -662,9 +724,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             last_error = 'Requeued after the previous server process ended.'
           WHERE status = 'running'
             AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
-          RETURNING effect_id
+          RETURNING effect_id, thread_id, effect_type
         `;
-        if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);
+        let requeuedControlCount = 0;
+        for (const row of requeuedRows) {
+          if (CONTROL_PLANE_EFFECT_TYPE_SET.has(row.effect_type)) {
+            requeuedControlCount += 1;
+            noteControlEnqueued(row.thread_id);
+          }
+        }
+        if (requeuedRows.length > 0) {
+          yield* notifyAvailable(requeuedRows.length, { control: requeuedControlCount > 0 });
+        }
         return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
       }).pipe(
         Effect.mapError(
@@ -773,7 +844,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       succeed: Effect.fn("EffectOutbox.succeed")(
         function* ({ effectId, workerId }) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<{
+            readonly effect_id: string;
+            readonly thread_id: string;
+            readonly effect_type: string;
+          }>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'succeeded',
@@ -784,12 +859,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id
+            RETURNING effect_id, thread_id, effect_type
           `;
           if (rows.length === 1) {
+            const row = rows[0]!;
+            if (CONTROL_PLANE_EFFECT_TYPE_SET.has(row.effect_type)) {
+              noteControlSettled(row.thread_id);
+            }
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
+            yield* notifyAvailable(1, {
+              control: (unsettledControlByThread.get(row.thread_id) ?? 0) > 0,
+            });
           }
           return rows.length === 1;
         },
@@ -807,7 +888,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const availableAt = DateTime.formatIso(
             DateTime.add(now, { milliseconds: Math.max(0, delayMs) }),
           );
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<{
+            readonly effect_id: string;
+            readonly effect_type: string;
+          }>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'pending',
@@ -818,11 +902,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id
+            RETURNING effect_id, effect_type
           `;
           if (rows.length === 1) {
+            const row = rows[0]!;
             cancellationSignals.delete(effectId);
-            yield* notifyAvailable();
+            yield* notifyAvailable(1, {
+              control: CONTROL_PLANE_EFFECT_TYPE_SET.has(row.effect_type),
+            });
           }
           return rows.length === 1;
         },
@@ -836,7 +923,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       fail: Effect.fn("EffectOutbox.fail")(
         function* ({ effectId, workerId, error }) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<{
+            readonly effect_id: string;
+            readonly thread_id: string;
+            readonly effect_type: string;
+          }>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'failed',
@@ -847,12 +938,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id
+            RETURNING effect_id, thread_id, effect_type
           `;
           if (rows.length === 1) {
+            const row = rows[0]!;
+            if (CONTROL_PLANE_EFFECT_TYPE_SET.has(row.effect_type)) {
+              noteControlSettled(row.thread_id);
+            }
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
+            yield* notifyAvailable(1, {
+              control: (unsettledControlByThread.get(row.thread_id) ?? 0) > 0,
+            });
           }
           return rows.length === 1;
         },

@@ -1785,18 +1785,27 @@ export const layerWithOptions = (
           readonly lateCloseKeys?: ReadonlyArray<string>;
         },
       ) {
+        const trackedKeys = annotations.lateCloseKeys ?? [];
         const closeFiber = yield* Scope.close(scope, Exit.void).pipe(
           Effect.exit,
           Effect.forkDetach({ startImmediately: true }),
         );
+        if (trackedKeys.length > 0 && closeFiber.pollUnsafe() === undefined) {
+          for (const trackedKey of trackedKeys) {
+            lateClosingScopes.set(trackedKey, closeFiber);
+          }
+          closeFiber.addObserver(() => {
+            for (const trackedKey of trackedKeys) {
+              if (lateClosingScopes.get(trackedKey) === closeFiber) {
+                lateClosingScopes.delete(trackedKey);
+              }
+            }
+          });
+        }
         const closeExit = yield* Fiber.join(closeFiber).pipe(
           Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
         );
         if (Option.isNone(closeExit)) {
-          const trackedKeys = annotations.lateCloseKeys ?? [];
-          for (const trackedKey of trackedKeys) {
-            lateClosingScopes.set(trackedKey, closeFiber);
-          }
           yield* Effect.logWarning("orchestration-v2.provider-session-scope-close-timeout", {
             providerSessionId: annotations.providerSessionId,
             reason: annotations.reason,
@@ -1814,15 +1823,6 @@ export const layerWithOptions = (
                     providerSessionId: annotations.providerSessionId,
                     reason: annotations.reason,
                   }),
-            ),
-            Effect.ensuring(
-              Effect.sync(() => {
-                for (const trackedKey of trackedKeys) {
-                  if (lateClosingScopes.get(trackedKey) === closeFiber) {
-                    lateClosingScopes.delete(trackedKey);
-                  }
-                }
-              }),
             ),
             Effect.forkDetach,
           );
@@ -1883,6 +1883,14 @@ export const layerWithOptions = (
                       input.detachedThreadId,
                     );
                   }
+                  const records = {
+                    entry,
+                    reason: input.reason,
+                    ...(input.detail === undefined ? {} : { detail: input.detail }),
+                    releasedProviderThreads,
+                    releasedAt,
+                    ...detachedThread,
+                  };
                   const closeExit = yield* closeScopeWithin(entry.scope, {
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,
@@ -1892,15 +1900,13 @@ export const layerWithOptions = (
                         lateCloseThreadKey(entry.runtime.instanceId, threadId),
                       ),
                     ],
-                  });
-                  const records = {
-                    entry,
-                    reason: input.reason,
-                    ...(input.detail === undefined ? {} : { detail: input.detail }),
-                    releasedProviderThreads,
-                    releasedAt,
-                    ...detachedThread,
-                  };
+                  }).pipe(
+                    Effect.onInterrupt(() =>
+                      writeReleaseRecords(records).pipe(
+                        Effect.catchCause(() => retryReleaseRecords(records)),
+                      ),
+                    ),
+                  );
                   const recorded = yield* Effect.exit(writeReleaseRecords(records));
                   if (Exit.isFailure(recorded)) {
                     yield* retryReleaseRecords(records);
