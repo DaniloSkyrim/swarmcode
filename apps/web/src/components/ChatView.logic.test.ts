@@ -232,6 +232,43 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       }),
     ).toBe(true);
   });
+
+  it("clears local dispatch when a previously connected thread disconnects or a newer run finishes without starting", () => {
+    const localDispatch = createLocalDispatchSnapshot(
+      makeThread({ latestRun: completedTurn, runtime: readySession }),
+    );
+    expect(
+      hasServerAcknowledgedLocalDispatch({
+        localDispatch,
+        phase: "disconnected",
+        latestRun: completedTurn,
+        runtime: readySession,
+        hasPendingApproval: false,
+        hasPendingUserInput: false,
+        threadError: null,
+      }),
+    ).toBe(true);
+
+    const abortedRun = {
+      ...completedTurn,
+      runId: RunId.make("turn-aborted"),
+      status: "interrupted" as const,
+      requestedAt: "2026-03-29T00:01:00.000Z",
+      startedAt: null,
+      completedAt: "2026-03-29T00:01:02.000Z",
+    };
+    expect(
+      hasServerAcknowledgedLocalDispatch({
+        localDispatch,
+        phase: "running",
+        latestRun: abortedRun,
+        runtime: { ...readySession, status: "running" },
+        hasPendingApproval: false,
+        hasPendingUserInput: false,
+        threadError: null,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("resolveThreadSwitchTimeline", () => {

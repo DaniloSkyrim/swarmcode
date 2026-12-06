@@ -160,6 +160,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --glass-blur: 16px;
     --glass-saturation: 1.08;
   }
+
+  @media (prefers-reduced-transparency: reduce) {
+    --glass-opacity: 100%;
+    --glass-blur: 0px;
+    --glass-saturation: 1;
+  }
 }
 
 .wco {
@@ -405,6 +411,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
   }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--background) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @utility alert-glass {
@@ -598,32 +610,27 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @keyframes live-tool-shine {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
+  0%,
+  100% {
+    opacity: 0.65;
   }
-  to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
+  50% {
+    opacity: 1;
   }
 }
 
 @utility live-tool-shine {
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
+    animation: live-tool-shine 2s ease-in-out infinite;
+    animation-play-state: var(--visible-animation-state, var(--document-animation-state, paused));
   }
+}
+
+/* Pause continuous status/skeleton animations when offscreen or when the window is hidden. */
+.animate-status-pulse,
+.animate-status-ping,
+.animate-skeleton {
+  animation-play-state: var(--visible-animation-state, var(--document-animation-state, running));
 }
 
 @utility visible-animate-spin {

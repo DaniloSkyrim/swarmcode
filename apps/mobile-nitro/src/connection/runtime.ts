@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
+import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
@@ -149,6 +150,7 @@ const layerHostWithRelay = Relay.layer.pipe(Layer.provideMerge(layerHost));
 export const serverConfigOptions = {
   omitKeybindings: true,
   usageLimitSources: true,
+  hostPressure: true,
   usageLimitsCommand: true,
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
@@ -167,6 +169,7 @@ const layerConnection = Layer.mergeAll(
   Layer.provideMerge(
     Connection.layerWithOptions({
       ...serverConfigOptions,
+      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),

@@ -807,6 +807,9 @@ export class GhosttyTerminalSurface {
       this.linkRowStability = [];
       this.cancelRender();
       this.setSelectionAutoscroll(0);
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+      this.canvasConfigured = false;
       return;
     }
     this.fit();

@@ -65,6 +65,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import {
@@ -587,10 +588,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const browserSession = yield* BrowserSession.BrowserSession;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+  const maybeElectronWindow = yield* Effect.serviceOption(ElectronWindow.ElectronWindow);
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const resolvedArtifactDirectory = path.resolve(artifactDirectory);
+  const MAX_SAVED_ARTIFACTS = 200;
   // Captures this process saved, by id, with the identity of the file it wrote: the only files
   // readArtifact will open.
   const savedArtifacts = new Map<
@@ -618,12 +621,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ),
       Effect.map((info) => {
         if (info.type === "File" && Option.isSome(info.ino)) {
+          savedArtifacts.delete(id);
           savedArtifacts.set(id, {
             path: errorContext.artifactPath,
             dev: info.dev,
             ino: info.ino.value,
             size: info.size,
           });
+          while (savedArtifacts.size > MAX_SAVED_ARTIFACTS) {
+            const oldestKey = savedArtifacts.keys().next().value;
+            if (oldestKey === undefined) break;
+            savedArtifacts.delete(oldestKey);
+          }
         }
       }),
     );
@@ -654,11 +663,25 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const pictureInPictureAspectRatiosRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const pictureInPictureMutationSemaphore = yield* Semaphore.make(1);
   const closingTabIdsRef = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const MAX_CLOSED_TAB_IDS = 500;
+  const closedTabIds = new Set<string>();
+  const markTabClosed = (tabId: string) => {
+    closedTabIds.delete(tabId);
+    closedTabIds.add(tabId);
+    while (closedTabIds.size > MAX_CLOSED_TAB_IDS) {
+      const oldest = closedTabIds.values().next().value;
+      if (oldest === undefined) break;
+      closedTabIds.delete(oldest);
+    }
+  };
   // Legacy tab capture is unsupported (electron/electron#44618); recording uses setDisplayMediaRequestHandler.
   let pendingRecording: PendingRecording | null = null;
   const displayMediaHandlerSessions = new WeakSet<Session>();
   let frameCaptureWindowOpen = true;
   let currentMainWindow: BrowserWindow | undefined;
+  let currentOnQuitShortcut:
+    | ((event: { preventDefault: () => void }, input: Electron.Input) => void)
+    | undefined;
   let mainWindowCleanupFiber: Fiber.Fiber<void, never> | undefined;
   const tabLifecycleLocks = new Map<
     string,
@@ -1644,6 +1667,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
+      if (currentOnQuitShortcut && (input.type === "keyUp" || holdsKeyboardFocus(wc))) {
+        let handled = false;
+        currentOnQuitShortcut(
+          {
+            preventDefault: () => {
+              handled = true;
+              event.preventDefault();
+            },
+          },
+          input,
+        );
+        if (handled) return;
+      }
       const host = wc.hostWebContents;
       const forwarded =
         input.type === "keyDown" &&
@@ -1677,7 +1713,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (isPreviewRefreshShortcut(input, hostPlatform)) {
+      if (
+        !input.isAutoRepeat &&
+        !input.isComposing &&
+        holdsKeyboardFocus(wc) &&
+        isPreviewRefreshShortcut(input, hostPlatform)
+      ) {
         event.preventDefault();
         runFork(
           attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () =>
@@ -1788,6 +1829,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const setMainWindow = Effect.fn("PreviewManager.setMainWindow")(function* (
     window: BrowserWindow,
+    options?: {
+      readonly onQuitShortcut?: (
+        event: { preventDefault: () => void },
+        input: Electron.Input,
+      ) => void;
+    },
   ) {
     if (mainWindowCleanupFiber) {
       yield* Fiber.join(mainWindowCleanupFiber);
@@ -1802,10 +1849,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         yield* Ref.set(mainWindowRef, Option.some(window));
         currentMainWindow = window;
+        currentOnQuitShortcut = options?.onQuitShortcut;
         frameCaptureWindowOpen = true;
         window.once("closed", () => {
           if (currentMainWindow !== window) return;
           currentMainWindow = undefined;
+          currentOnQuitShortcut = undefined;
           frameCaptureWindowOpen = false;
           mainWindowCleanupFiber = runFork(
             Effect.all([closeAllPictureInPicture(), stopAllRecordings()], {
@@ -1860,6 +1909,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       },
     );
     if (result.created) {
+      closedTabIds.delete(tabId);
       tabLifecycleGenerations.set(tabId, (tabLifecycleGenerations.get(tabId) ?? 0) + 1);
     }
     yield* emit(tabId, result.state);
@@ -1899,6 +1949,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ] as const;
     });
     if (Option.isNone(tab)) return;
+    markTabClosed(tabId);
+    tabLifecycleGenerations.delete(tabId);
     const closedTab = tab.value;
     if (closedTab.serverTab) {
       browserHost.setShown(closedTab.serverTab, undefined);
@@ -2134,8 +2186,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               detachControlSession(webContentsId),
               detachListeners(webContentsId),
               cancelPickElement(tabId),
+              closePictureInPicture(tabId),
+              stopFrameCapture(tabId, "recording"),
             ],
-            { concurrency: 3, discard: true },
+            { concurrency: 5, discard: true },
           );
           const detached = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
             const current = tabs.get(tabId);
@@ -2225,38 +2279,50 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       normalizePreviewUrl(rawUrl),
     );
     const updatedAt = yield* currentIso;
-    const pending = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
-      const current = tabs.get(tabId);
-      const next: PreviewTabState = {
-        tabId,
-        webContentsId: current?.webContentsId ?? null,
-        navStatus: {
-          kind: "Loading",
-          url,
-          title: current?.navStatus.kind === "Idle" || !current ? "" : current.navStatus.title,
-        },
-        canGoBack: current?.canGoBack ?? false,
-        canGoForward: current?.canGoForward ?? false,
-        zoomFactor: current?.zoomFactor ?? DEFAULT_ZOOM_FACTOR,
-        pictureInPicture: current?.pictureInPicture ?? false,
-        colorScheme: current?.colorScheme ?? "system",
-        // Keep audibility until Chromium replaces the document; clearing it here can lose the final transition.
-        audioMuted: current?.audioMuted ?? false,
-        audible: current?.audible ?? false,
-        controller: current?.controller ?? "none",
-        capturing: current?.capturing ?? false,
-        viewerSize: current?.viewerSize ?? null,
-        ...(current?.favicon ? { favicon: current.favicon } : {}),
-        ...(current?.serverTab ? { serverTab: current.serverTab } : {}),
-        updatedAt,
-      };
-      return [
-        next,
-        replaceMap(tabs, (copy) => {
-          copy.set(tabId, next);
-        }),
-      ] as const;
-    });
+    const pendingOption = yield* withTabLifecycleLock(
+      tabId,
+      Effect.gen(function* () {
+        if ((yield* Ref.get(closingTabIdsRef)).has(tabId) || closedTabIds.has(tabId)) {
+          return Option.none<PreviewTabState>();
+        }
+        return yield* SynchronizedRef.modify(tabsRef, (tabs) => {
+          const current = tabs.get(tabId);
+          const next: PreviewTabState = {
+            tabId,
+            webContentsId: current?.webContentsId ?? null,
+            navStatus: {
+              kind: "Loading",
+              url,
+              title: current?.navStatus.kind === "Idle" || !current ? "" : current.navStatus.title,
+            },
+            canGoBack: current?.canGoBack ?? false,
+            canGoForward: current?.canGoForward ?? false,
+            zoomFactor: current?.zoomFactor ?? DEFAULT_ZOOM_FACTOR,
+            pictureInPicture: current?.pictureInPicture ?? false,
+            colorScheme: current?.colorScheme ?? "system",
+            // Keep audibility until Chromium replaces the document; clearing it here can lose the final transition.
+            audioMuted: current?.audioMuted ?? false,
+            audible: current?.audible ?? false,
+            controller: current?.controller ?? "none",
+            capturing: current?.capturing ?? false,
+            viewerSize: current?.viewerSize ?? null,
+            ...(current?.favicon ? { favicon: current.favicon } : {}),
+            ...(current?.serverTab ? { serverTab: current.serverTab } : {}),
+            updatedAt,
+          };
+          return [
+            Option.some(next),
+            replaceMap(tabs, (copy) => {
+              copy.set(tabId, next);
+            }),
+          ] as const;
+        });
+      }),
+    );
+    if (Option.isNone(pendingOption)) {
+      return yield* new PreviewTabNotFoundError({ tabId });
+    }
+    const pending = pendingOption.value;
     yield* emitIfCurrent(tabId, pending);
     if (pending.webContentsId == null) return;
     const webContentsId = pending.webContentsId;
@@ -2934,6 +3000,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const captureSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
     if (!captureSession?.consumers.has("picture-in-picture") || captureSession.scope === null)
       return;
+    const currentTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+    if (currentTab?.webContentsId == null) return;
     const wc = yield* requireWebContents(tabId);
     const captureContext = { operation: "frameCapture.capturePage", tabId, webContentsId: wc.id };
     const image = yield* attemptPromise(captureContext, () => wc.capturePage()).pipe(
@@ -3240,38 +3308,52 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           },
           () => wc.getTitle().trim(),
         );
-        const pictureInPictureWindow = yield* attempt(
-          {
-            operation: "pictureInPicture.create",
-            tabId,
-            webContentsId: wc.id,
+        const pictureInPictureOptions: Electron.BrowserWindowConstructorOptions = {
+          width: PICTURE_IN_PICTURE_INITIAL_WIDTH,
+          height: PICTURE_IN_PICTURE_INITIAL_HEIGHT,
+          minWidth: PICTURE_IN_PICTURE_MIN_WIDTH,
+          minHeight: PICTURE_IN_PICTURE_MIN_HEIGHT,
+          title: title.length > 0 ? m(msg`Preview · ${{ title }}`) : m(msg("Browser preview")),
+          show: false,
+          alwaysOnTop: true,
+          autoHideMenuBar: true,
+          fullscreenable: false,
+          maximizable: false,
+          minimizable: false,
+          resizable: true,
+          skipTaskbar: true,
+          backgroundColor: "#111111",
+          ...(hostPlatform === "darwin" ? { type: "panel" as const } : {}),
+          webPreferences: {
+            preload: pictureInPicturePreloadPath,
+            backgroundThrottling: false,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
           },
-          () =>
-            new BrowserWindow({
-              width: PICTURE_IN_PICTURE_INITIAL_WIDTH,
-              height: PICTURE_IN_PICTURE_INITIAL_HEIGHT,
-              minWidth: PICTURE_IN_PICTURE_MIN_WIDTH,
-              minHeight: PICTURE_IN_PICTURE_MIN_HEIGHT,
-              title: title.length > 0 ? m(msg`Preview · ${{ title }}`) : m(msg("Browser preview")),
-              show: false,
-              alwaysOnTop: true,
-              autoHideMenuBar: true,
-              fullscreenable: false,
-              maximizable: false,
-              minimizable: false,
-              resizable: true,
-              skipTaskbar: true,
-              backgroundColor: "#111111",
-              ...(hostPlatform === "darwin" ? { type: "panel" as const } : {}),
-              webPreferences: {
-                preload: pictureInPicturePreloadPath,
-                backgroundThrottling: false,
-                contextIsolation: true,
-                nodeIntegration: false,
-                sandbox: true,
+        };
+        const pictureInPictureWindow = Option.isSome(maybeElectronWindow)
+          ? yield* maybeElectronWindow.value
+              .create(pictureInPictureOptions, { auxiliary: true })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new PreviewOperationError({
+                      operation: "pictureInPicture.create",
+                      tabId,
+                      webContentsId: wc.id,
+                      cause,
+                    }),
+                ),
+              )
+          : yield* attempt(
+              {
+                operation: "pictureInPicture.create",
+                tabId,
+                webContentsId: wc.id,
               },
-            }),
-        );
+              () => new BrowserWindow(pictureInPictureOptions),
+            );
         yield* rendererHistory.register(pictureInPictureWindow.webContents, {
           surface: "picture-in-picture",
           tabId,
@@ -4103,7 +4185,15 @@ export type PreviewManagerError = typeof PreviewManagerError.Type;
 export class PreviewManager extends Context.Service<
   PreviewManager,
   {
-    readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
+    readonly setMainWindow: (
+      window: BrowserWindow,
+      options?: {
+        readonly onQuitShortcut?: (
+          event: { preventDefault: () => void },
+          input: Electron.Input,
+        ) => void;
+      },
+    ) => Effect.Effect<void, PreviewManagerError>;
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
     ) => Effect.Effect<void>;

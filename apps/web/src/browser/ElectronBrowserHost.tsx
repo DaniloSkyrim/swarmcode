@@ -64,9 +64,17 @@ function hostedBrowserSessions(
   );
 }
 
+function isStylesheetHeadNode(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node.tagName === "STYLE") return true;
+  return node.tagName === "LINK" && node.getAttribute("rel")?.toLowerCase() === "stylesheet";
+}
+
 function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   let lastSerializedTheme = "";
+  let pendingFrameId: number | null = null;
   const syncTheme = () => {
+    pendingFrameId = null;
     const theme = readPreviewAnnotationTheme();
     const serializedTheme = JSON.stringify(theme);
     if (serializedTheme === lastSerializedTheme) return;
@@ -75,21 +83,38 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
       lastSerializedTheme = "";
     });
   };
+  const scheduleSyncTheme = () => {
+    if (pendingFrameId !== null) return;
+    pendingFrameId = window.requestAnimationFrame(syncTheme);
+  };
   // App services start before the first paint, when the theme styles may not be applied yet.
-  const frameId = window.requestAnimationFrame(syncTheme);
-  const observer = new MutationObserver(syncTheme);
+  scheduleSyncTheme();
+  const observer = new MutationObserver(scheduleSyncTheme);
   observer.observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["class", "style"],
   });
-  const headObserver = new MutationObserver(syncTheme);
+  const headObserver = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (isStylesheetHeadNode(node)) {
+          scheduleSyncTheme();
+          return;
+        }
+      }
+      for (const node of record.removedNodes) {
+        if (isStylesheetHeadNode(node)) {
+          scheduleSyncTheme();
+          return;
+        }
+      }
+    }
+  });
   headObserver.observe(document.head, {
     childList: true,
-    subtree: true,
-    characterData: true,
   });
   return () => {
-    window.cancelAnimationFrame(frameId);
+    if (pendingFrameId !== null) window.cancelAnimationFrame(pendingFrameId);
     observer.disconnect();
     headObserver.disconnect();
   };

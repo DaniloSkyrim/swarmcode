@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -264,60 +265,68 @@ export const listen: Effect.Effect<
     }
   });
 
+  const showMutex = yield* Semaphore.make(1);
+
   const show = Effect.fn("desktop.startupRecovery.show")(
     function* () {
-      if (yield* Ref.get(quitting)) return;
-      // A visible boot shell still needs recovery if the backend has never started.
-      const main = yield* electronWindow.main;
-      if (
-        backendHasStarted &&
-        Option.isSome(main) &&
-        !main.value.isDestroyed() &&
-        main.value.isVisible()
-      )
-        return;
-      const existing = yield* Ref.get(windowRef);
-      if (Option.isSome(existing) && !existing.value.isDestroyed()) {
-        yield* electronWindow.reveal(existing.value);
-        return;
-      }
-      const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-      const window = yield* electronWindow.create(
-        {
-          width: 640,
-          height: 480,
-          minWidth: 420,
-          minHeight: 320,
-          show: false,
-          title: m(msg("T3 Code could not start")),
-          autoHideMenuBar: true,
-          backgroundColor: shouldUseDarkColors ? "#000000" : "#ffffff",
-          webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            javascript: false,
-          },
-        },
-        { auxiliary: true },
+      return yield* showMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (yield* Ref.get(quitting)) return;
+          // A visible boot shell still needs recovery if the backend has never started.
+          const main = yield* electronWindow.main;
+          if (
+            backendHasStarted &&
+            Option.isSome(main) &&
+            !main.value.isDestroyed() &&
+            main.value.isVisible()
+          )
+            return;
+          const existing = yield* Ref.get(windowRef);
+          if (Option.isSome(existing) && !existing.value.isDestroyed()) {
+            yield* electronWindow.reveal(existing.value);
+            return;
+          }
+          const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+          const window = yield* electronWindow.create(
+            {
+              width: 640,
+              height: 480,
+              minWidth: 420,
+              minHeight: 320,
+              show: false,
+              title: m(msg("T3 Code could not start")),
+              autoHideMenuBar: true,
+              backgroundColor: shouldUseDarkColors ? "#000000" : "#ffffff",
+              webPreferences: {
+                contextIsolation: true,
+                nodeIntegration: false,
+                sandbox: true,
+                javascript: false,
+              },
+            },
+            { auxiliary: true },
+          );
+          window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+          window.webContents.on("will-navigate", (event, url) => {
+            event.preventDefault();
+            const action = STARTUP_RECOVERY_ACTIONS.find(
+              (name) => url === `${ACTION_ORIGIN}/${name}`,
+            );
+            if (action !== undefined) runFork(runAction(action));
+          });
+          window.once("ready-to-show", () => {
+            if (!window.isDestroyed()) window.show();
+          });
+          window.once("closed", () => {
+            runFork(
+              Ref.set(windowRef, Option.none()).pipe(Effect.andThen(Ref.set(renderedHtmlRef, ""))),
+            );
+          });
+          yield* Ref.set(windowRef, Option.some(window));
+          yield* render;
+          yield* logInfo("startup recovery window shown");
+        }),
       );
-      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      window.webContents.on("will-navigate", (event, url) => {
-        event.preventDefault();
-        const action = STARTUP_RECOVERY_ACTIONS.find((name) => url === `${ACTION_ORIGIN}/${name}`);
-        if (action !== undefined) runFork(runAction(action));
-      });
-      window.once("ready-to-show", () => {
-        if (!window.isDestroyed()) window.show();
-      });
-      window.once("closed", () => {
-        runFork(
-          Ref.set(windowRef, Option.none()).pipe(Effect.andThen(Ref.set(renderedHtmlRef, ""))),
-        );
-      });
-      yield* Ref.set(windowRef, Option.some(window));
-      yield* render;
-      yield* logInfo("startup recovery window shown");
     },
     Effect.catch((error) =>
       logWarning("could not show startup recovery", { errorTag: error._tag }),
@@ -338,7 +347,8 @@ export const listen: Effect.Effect<
   yield* electronApp.on(
     "browser-window-created",
     (_event: Electron.Event, window: Electron.BrowserWindow) => {
-      window.on("show", () => runFork(closeWhenMainReady));
+      if (backendHasStarted) return;
+      window.once("show", () => runFork(closeWhenMainReady));
     },
   );
 

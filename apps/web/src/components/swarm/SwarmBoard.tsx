@@ -26,7 +26,17 @@ import {
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { type KeyboardEvent, memo, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  memo,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -529,6 +539,20 @@ function PostRowView(props: {
   );
 }
 
+const SEQ_REF_SCAN_RE = /#(\d+)/g;
+
+function maxSeqAffectsPost(text: string, previousMaxSeq: number, nextMaxSeq: number): boolean {
+  if (previousMaxSeq === nextMaxSeq || !text.includes("#")) return false;
+  const low = Math.min(previousMaxSeq, nextMaxSeq);
+  const high = Math.max(previousMaxSeq, nextMaxSeq);
+  SEQ_REF_SCAN_RE.lastIndex = 0;
+  for (let match = SEQ_REF_SCAN_RE.exec(text); match !== null; match = SEQ_REF_SCAN_RE.exec(text)) {
+    const seq = Number(match[1]);
+    if (seq > low && seq <= high) return true;
+  }
+  return false;
+}
+
 // Posts never change once written, so a new snapshot re-renders only new or re-marked rows.
 const PostRow = memo(
   PostRowView,
@@ -541,7 +565,7 @@ const PostRow = memo(
     previous.expanded === next.expanded &&
     previous.highlighted === next.highlighted &&
     previous.canPost === next.canPost &&
-    previous.maxSeq === next.maxSeq &&
+    !maxSeqAffectsPost(next.post.text, previous.maxSeq, next.maxSeq) &&
     previous.canNavigateMember === next.canNavigateMember &&
     previous.timestampFormat === next.timestampFormat &&
     previous.threadRef.environmentId === next.threadRef.environmentId &&
@@ -648,32 +672,54 @@ function BoardFilterMenu(props: {
   );
 }
 
+interface BoardComposerHandle {
+  readonly reply: (post: AgySwarmPost) => void;
+  readonly cite: (seq: number) => void;
+}
+
 function BoardComposer(props: {
   swarm: AgySwarmSnapshot;
   beeByName: ReadonlyMap<string, BeeColors>;
   threadRef: ScopedThreadRef;
   defaultChannel: string;
-  draft: string;
-  onDraftChange: (value: string) => void;
-  channelOverride: { readonly swarmId: string; readonly channel: string } | null;
-  onChannelOverrideChange: (
-    next: { readonly swarmId: string; readonly channel: string } | null,
-  ) => void;
-  focusSignal: number;
+  composerHandleRef: RefObject<BoardComposerHandle | null>;
   onPosted: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const listboxId = useId();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [draft, setDraft] = useState("");
+  const [channelOverride, setChannelOverride] = useState<{
+    readonly swarmId: string;
+    readonly channel: string;
+  } | null>(null);
   const [sending, setSending] = useState(false);
   const [cursorPos, setCursorPos] = useState(0);
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
   const [autocompleteIndex, setAutocompleteIndex] = useState(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer textarea when a post row Reply or Cite action runs
-  useEffect(() => {
-    if (props.focusSignal > 0) textareaRef.current?.focus();
-  }, [props.focusSignal]);
+  useImperativeHandle(props.composerHandleRef, () => ({
+    reply(post) {
+      const prefix = `@${post.from} `;
+      setDraft((current) => {
+        if (current.includes(`@${post.from}`)) return current;
+        const trimmed = current.trimStart();
+        return trimmed.length === 0 ? prefix : `${prefix}${trimmed}`;
+      });
+      setChannelOverride({ swarmId: props.swarm.id, channel: post.channel });
+      textareaRef.current?.focus();
+    },
+    cite(seq) {
+      const token = `#${seq}`;
+      setDraft((current) => {
+        if (current.includes(token)) return current;
+        const suffix = current.length === 0 || current.endsWith(" ") ? "" : " ";
+        return `${current}${suffix}${token} `;
+      });
+      textareaRef.current?.focus();
+    },
+  }));
 
   const postToBoard = useOrchestrationCommand(agySwarmEnvironment.post, {
     label: "post to swarm board",
@@ -681,24 +727,24 @@ function BoardComposer(props: {
 
   const channels = visibleChannels(props.swarm);
   const activeChannel =
-    props.channelOverride?.swarmId === props.swarm.id &&
-    channels.includes(props.channelOverride.channel)
-      ? props.channelOverride.channel
+    channelOverride?.swarmId === props.swarm.id && channels.includes(channelOverride.channel)
+      ? channelOverride.channel
       : channels.includes(props.defaultChannel)
         ? props.defaultChannel
         : MAIN_CHANNEL;
 
   const insertMention = (token: string) => {
     const prefix = `@${token} `;
-    if (!props.draft.includes(`@${token}`)) {
-      const trimmed = props.draft.trimStart();
-      props.onDraftChange(trimmed.length === 0 ? prefix : `${prefix}${trimmed}`);
-    }
+    setDraft((current) => {
+      if (current.includes(`@${token}`)) return current;
+      const trimmed = current.trimStart();
+      return trimmed.length === 0 ? prefix : `${prefix}${trimmed}`;
+    });
     textareaRef.current?.focus();
   };
 
   const handleSubmit = async () => {
-    const trimmed = props.draft.trim();
+    const trimmed = draft.trim();
     if (!trimmed || sending) return;
     setSending(true);
     const result = await postToBoard({
@@ -719,7 +765,7 @@ function BoardComposer(props: {
       });
       return;
     }
-    props.onDraftChange("");
+    setDraft("");
     props.onPosted();
     if (result.value.note) {
       toastManager.add({
@@ -733,7 +779,7 @@ function BoardComposer(props: {
   const autocomplete =
     !autocompleteDismissed && !sending
       ? composerAutocompleteSuggestions(
-          props.draft,
+          draft,
           cursorPos,
           props.swarm.members,
           channels,
@@ -744,14 +790,15 @@ function BoardComposer(props: {
     autocomplete !== null && autocomplete.items.length > 0
       ? Math.min(autocompleteIndex, autocomplete.items.length - 1)
       : 0;
+  const autocompleteOpen = autocomplete !== null && autocomplete.items.length > 0;
 
   const applyAutocomplete = (item: ComposerAutocompleteItem) => {
     if (autocomplete === null) return;
-    const before = props.draft.slice(0, autocomplete.start);
-    const after = props.draft.slice(autocomplete.end);
+    const before = draft.slice(0, autocomplete.start);
+    const after = draft.slice(autocomplete.end);
     const nextDraft = `${before}${item.insertText}${after}`;
     const nextCursor = before.length + item.insertText.length;
-    props.onDraftChange(nextDraft);
+    setDraft(nextDraft);
     setCursorPos(nextCursor);
     setAutocompleteIndex(0);
     setAutocompleteDismissed(false);
@@ -800,7 +847,7 @@ function BoardComposer(props: {
 
   const quickWorkers = sortedQuickMentionMembers(props.swarm.members).slice(0, 6);
   const wakePreview =
-    props.draft.trim().length > 0 ? composerWakeTargets(props.swarm.members, props.draft) : null;
+    draft.trim().length > 0 ? composerWakeTargets(props.swarm.members, draft) : null;
   const previewNames = wakePreview
     ? wakePreview.targets
         .slice(0, 4)
@@ -824,7 +871,7 @@ function BoardComposer(props: {
               <MenuRadioGroup
                 value={activeChannel}
                 onValueChange={(next) =>
-                  props.onChannelOverrideChange({
+                  setChannelOverride({
                     swarmId: props.swarm.id,
                     channel: String(next),
                   })
@@ -879,8 +926,9 @@ function BoardComposer(props: {
         })}
       </div>
       <div className="relative flex items-end gap-1.5">
-        {autocomplete !== null && autocomplete.items.length > 0 ? (
+        {autocompleteOpen ? (
           <div
+            id={listboxId}
             role="listbox"
             aria-label={gt`Mention and reference suggestions`}
             data-testid="swarm-board-autocomplete"
@@ -891,6 +939,7 @@ function BoardComposer(props: {
               return (
                 <button
                   key={`${item.kind}:${item.label}`}
+                  id={`${listboxId}-option-${idx}`}
                   type="button"
                   role="option"
                   aria-selected={selected}
@@ -924,12 +973,19 @@ function BoardComposer(props: {
             ref={textareaRef}
             size="sm"
             rows={1}
-            value={props.draft}
+            value={draft}
             disabled={sending}
+            role="combobox"
+            aria-expanded={autocompleteOpen}
+            aria-controls={autocompleteOpen ? listboxId : undefined}
+            aria-activedescendant={
+              autocompleteOpen ? `${listboxId}-option-${activeAutocompleteIndex}` : undefined
+            }
+            aria-autocomplete="list"
             placeholder={gt`Message the board… (@coordinator, @all, #seq)`}
             aria-label={gt`Message the board`}
             onChange={(event) => {
-              props.onDraftChange(event.currentTarget.value);
+              setDraft(event.currentTarget.value);
               setCursorPos(event.currentTarget.selectionStart ?? event.currentTarget.value.length);
               setAutocompleteDismissed(false);
               setAutocompleteIndex(0);
@@ -951,7 +1007,7 @@ function BoardComposer(props: {
                 variant="default"
                 size="icon-sm"
                 aria-label={gt`Send board message`}
-                disabled={sending || props.draft.trim().length === 0}
+                disabled={sending || draft.trim().length === 0}
                 onClick={() => void handleSubmit()}
               />
             }
@@ -1004,16 +1060,11 @@ function SwarmBoardView(props: {
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const listRef = useRef<LegendListRef | null>(null);
-  const [composerFocusSignal, setComposerFocusSignal] = useState(0);
+  const composerHandleRef = useRef<BoardComposerHandle | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const [quickFilter, setQuickFilter] = useState<BoardQuickFilter>("all");
   const [localHighlightSeq, setLocalHighlightSeq] = useState<number | null>(null);
   const [unfollowHead, setUnfollowHead] = useState<number | null>(null);
-  const [composerDraft, setComposerDraft] = useState("");
-  const [composerChannelOverride, setComposerChannelOverride] = useState<{
-    readonly swarmId: string;
-    readonly channel: string;
-  } | null>(null);
   // Only posts that land while the board is open animate their sender's bee.
   const [openedSeq] = useState(props.swarm.head);
   const [history, setHistory] = useState<{
@@ -1160,22 +1211,11 @@ function SwarmBoardView(props: {
   });
 
   const handleReply = useStableCallback((post: AgySwarmPost) => {
-    const prefix = `@${post.from} `;
-    if (!composerDraft.includes(`@${post.from}`)) {
-      const trimmed = composerDraft.trimStart();
-      setComposerDraft(trimmed.length === 0 ? prefix : `${prefix}${trimmed}`);
-    }
-    setComposerChannelOverride({ swarmId: props.swarm.id, channel: post.channel });
-    setComposerFocusSignal((count) => count + 1);
+    composerHandleRef.current?.reply(post);
   });
 
   const handleCite = useStableCallback((seq: number) => {
-    const token = `#${seq}`;
-    if (!composerDraft.includes(token)) {
-      const suffix = composerDraft.length === 0 || composerDraft.endsWith(" ") ? "" : " ";
-      setComposerDraft(`${composerDraft}${suffix}${token} `);
-    }
-    setComposerFocusSignal((count) => count + 1);
+    composerHandleRef.current?.cite(seq);
   });
 
   const handleCopy = useStableCallback((post: AgySwarmPost) => {
@@ -1539,11 +1579,7 @@ function SwarmBoardView(props: {
           beeByName={beeByName}
           threadRef={props.threadRef}
           defaultChannel={effectiveChannel ?? MAIN_CHANNEL}
-          draft={composerDraft}
-          onDraftChange={setComposerDraft}
-          channelOverride={composerChannelOverride}
-          onChannelOverrideChange={setComposerChannelOverride}
-          focusSignal={composerFocusSignal}
+          composerHandleRef={composerHandleRef}
           onPosted={() => setFollow(true)}
         />
       ) : null}

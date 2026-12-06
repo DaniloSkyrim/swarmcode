@@ -4,7 +4,12 @@ import {
   Connectivity,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
-import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
+import {
+  ClientCapabilities,
+  Persistence,
+  PlatformConnectionSource,
+} from "@t3tools/client-runtime/platform";
+import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -12,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -26,7 +32,9 @@ import {
   onAppStateChange,
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
+import { clearComposerDraftsEnvironment } from "../state/composerDrafts.ts";
 import { appAtomRegistry } from "../state/registry.ts";
+import { clearReviewCommentsEnvironment } from "../state/reviewComments.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
 
@@ -204,11 +212,55 @@ const layerPlatformConnectionSource = Layer.succeed(
   PlatformConnectionSource.PlatformConnectionSource.of({ registrations: Stream.empty }),
 );
 
+class EnvironmentOwnedDataClearError extends Schema.TaggedError<EnvironmentOwnedDataClearError>()(
+  "EnvironmentOwnedDataClearError",
+  { cause: Schema.Defect() },
+) {}
+
+const layerEnvironmentOwnedDataCleanup = Layer.succeed(
+  Persistence.EnvironmentOwnedDataCleanup,
+  Persistence.EnvironmentOwnedDataCleanup.of({
+    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
+      const settle = (operation: string, run: () => Promise<void>) =>
+        Effect.tryPromise({
+          try: run,
+          catch: (cause) => new EnvironmentOwnedDataClearError({ cause }),
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not clear mobile-nitro environment-owned data.", {
+              environmentId,
+              operation,
+              cause: String(error.cause),
+            }),
+          ),
+        );
+      return Effect.all(
+        [
+          settle("outbox", async () => {
+            const { clearThreadOutboxEnvironment } = await import("../state/threadOutbox.ts");
+            await clearThreadOutboxEnvironment(environmentId);
+          }),
+          settle("attachments", async () => {
+            const { clearDraftAttachmentsEnvironment } =
+              await import("../state/composerAttachments.ts");
+            clearDraftAttachmentsEnvironment(environmentId);
+          }),
+          settle("drafts", () => clearComposerDraftsEnvironment(environmentId)),
+          Effect.sync(() => clearReviewCommentsEnvironment(environmentId)),
+          Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
+    }),
+  }),
+);
+
 export const layer = Layer.mergeAll(
   layerConnectivity,
   layerWakeups,
   layerCapabilities,
   layerPlatformConnectionSource,
+  layerEnvironmentOwnedDataCleanup,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
 );

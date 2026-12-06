@@ -23,7 +23,13 @@ export function resolveAppleSpeechLocale(
   return system.find((locale) => supportsAppleSpeechLocale(available, locale)) ?? system[0];
 }
 
+function isAppleSpeechSupportedPlatform(): boolean {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  return Boolean(bridge?.appleSpeech) && bridge?.getClientPlatform() === "darwin";
+}
+
 function probeLocales() {
+  if (!isAppleSpeechSupportedPlatform()) return;
   if (locales.length === 0 && !probe && window.desktopBridge?.appleSpeech) {
     probe = window.desktopBridge.appleSpeech
       .supportedLocales()
@@ -40,6 +46,7 @@ function probeLocales() {
 }
 
 function subscribe(listener: () => void) {
+  if (!isAppleSpeechSupportedPlatform()) return () => {};
   if (listeners.size === 0) window.addEventListener("focus", probeLocales);
   listeners.add(listener);
   probeLocales();

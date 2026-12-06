@@ -336,7 +336,7 @@ function shouldBroadcastDownloadProgress(
   nextPercent: number,
 ): boolean {
   if (currentState.status !== "downloading") {
-    return true;
+    return false;
   }
 
   const currentPercent = currentState.downloadPercent;
@@ -456,12 +456,19 @@ export const make = Effect.gen(function* () {
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
-    Ref.get(updateStateRef).pipe(
-      Effect.flatMap((state) => {
-        const nextState = f(state);
-        return setState(nextState).pipe(Effect.as(nextState));
-      }),
-    );
+    stateMutex
+      .withPermits(1)(
+        Ref.get(updateStateRef).pipe(
+          Effect.flatMap((state) => {
+            const nextState = f(state);
+            return Ref.set(updateStateRef, nextState).pipe(
+              Effect.andThen(PubSub.publish(stateChanges, nextState)),
+              Effect.as(nextState),
+            );
+          }),
+        ),
+      )
+      .pipe(Effect.tap(() => emitState));
 
   const readPackagedFeed = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
     Effect.flatMap((raw) =>
@@ -657,7 +664,7 @@ export const make = Effect.gen(function* () {
     });
 
     return yield* actionReservation === "held"
-      ? check
+      ? check.pipe(Effect.onInterrupt(() => setState(state)))
       : check.pipe(
           Effect.onInterrupt(() => setState(state)),
           Effect.ensuring(finishUpdateAction("check")),
@@ -1279,14 +1286,39 @@ export const make = Effect.gen(function* () {
     yield* decodeDownloadProgressInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
-          const state = yield* Ref.get(updateStateRef);
           const percent = Math.floor(progress.percent);
-          if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
-            yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
+          const applied = yield* stateMutex.withPermits(1)(
+            Effect.gen(function* () {
+              const activeAction = yield* Ref.get(activeUpdateActionRef);
+              const state = yield* Ref.get(updateStateRef);
+              if (
+                state.status !== "downloading" ||
+                Option.isNone(activeAction) ||
+                activeAction.value !== "download"
+              ) {
+                return false;
+              }
+              if (
+                shouldBroadcastDownloadProgress(state, progress.percent) ||
+                state.message !== null
+              ) {
+                const nextState = reduceDesktopUpdateStateOnDownloadProgress(
+                  state,
+                  progress.percent,
+                );
+                yield* Ref.set(updateStateRef, nextState);
+                yield* PubSub.publish(stateChanges, nextState);
+                return true;
+              }
+              return false;
+            }),
+          );
+          if (applied) {
+            yield* emitState;
           }
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
-          if (milestone > lastLoggedMilestone) {
+          if (applied && milestone > lastLoggedMilestone) {
             yield* Ref.set(lastLoggedDownloadMilestoneRef, milestone);
             yield* logUpdaterInfo("download progress", { percent });
           }
@@ -1499,6 +1531,7 @@ export const make = Effect.gen(function* () {
         );
 
         const disabledReason = yield* resolveDisabledReason;
+        yield* Ref.set(downloadedFileRef, Option.none());
         yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
 
         if (Option.isSome(disabledReason) || !(yield* Ref.get(updaterConfiguredRef))) {

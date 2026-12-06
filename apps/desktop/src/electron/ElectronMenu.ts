@@ -214,8 +214,9 @@ export const make = Effect.gen(function* () {
   return ElectronMenu.of({
     pasteAndMatchStyle: Effect.sync(() => {
       const focused = Electron.webContents.getFocusedWebContents();
-      // A mounted guest can report focus while the host owns the focused frame.
-      const target = focused?.hostWebContents ?? focused;
+      // Only fall back to hostWebContents when the guest itself does not own a focused frame.
+      const target =
+        focused && focused.focusedFrame !== null ? focused : (focused?.hostWebContents ?? focused);
       if (target && !target.isDestroyed()) {
         target.pasteAndMatchStyle();
       }

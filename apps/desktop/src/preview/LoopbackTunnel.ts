@@ -177,10 +177,43 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   });
   // Effect's WebSocket writer never waits for the send buffer; `ws` calls back once it is written.
   const sendAll = (chunks: NonEmptyReadonlyArray<Uint8Array>) =>
-    Effect.callback<void>((resume) => {
+    Effect.callback<void, Socket.SocketError>((resume) => {
+      if (tunnel.readyState !== NodeWS.WebSocket.OPEN) {
+        resume(
+          Effect.fail(
+            new Socket.SocketError({
+              reason: new Socket.SocketWriteError({
+                cause: new Error("Tunnel WebSocket is not open."),
+              }),
+            }),
+          ),
+        );
+        return;
+      }
       const last = chunks.length - 1;
+      let settled = false;
+      const fail = (cause: Error) => {
+        if (settled) return;
+        settled = true;
+        resume(
+          Effect.fail(
+            new Socket.SocketError({
+              reason: new Socket.SocketWriteError({ cause }),
+            }),
+          ),
+        );
+      };
       chunks.forEach((chunk, index) =>
-        tunnel.send(chunk, index === last ? () => resume(Effect.void) : undefined),
+        tunnel.send(chunk, (error) => {
+          if (error) {
+            fail(error);
+            return;
+          }
+          if (index === last && !settled) {
+            settled = true;
+            resume(Effect.void);
+          }
+        }),
       );
     });
   return {

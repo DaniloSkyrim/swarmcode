@@ -104,6 +104,37 @@ describe("ElectronWindow", () => {
       getAllWindowsMock.mockReturnValue([auxiliary, ordinary]);
       const current = yield* electronWindow.currentMainOrFirst;
       assert.isTrue(current._tag === "Some" && current.value === ordinary);
+
+      getFocusedWindowMock.mockReturnValue(auxiliary);
+      const focused = yield* electronWindow.focusedMainOrFirst;
+      assert.isTrue(focused._tag === "Some" && focused.value === ordinary);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not die in reveal when Windows refuses foreground activation", () =>
+    Effect.gen(function* () {
+      const electronWindow = yield* ElectronWindow.ElectronWindow;
+      activateWindowsForegroundMock.mockRejectedValue(
+        new Error("Windows refused to activate the T3 Code window."),
+      );
+      const window = {
+        id: 1,
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        isVisible: () => true,
+        restore: vi.fn(),
+        show: vi.fn(),
+        moveTop: vi.fn(),
+        focus: vi.fn(),
+        getBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+        getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+        getTitle: () => "T3 Code",
+        getNativeWindowHandle: () => Buffer.alloc(8),
+      } as unknown as Electron.BrowserWindow;
+
+      yield* electronWindow.prepareReveal(window);
+      yield* electronWindow.reveal(window);
+      assert.isAtLeast(activateWindowsForegroundMock.mock.calls.length, 1);
+    }).pipe(Effect.provide(layerTestFor("win32"))),
   );
 });

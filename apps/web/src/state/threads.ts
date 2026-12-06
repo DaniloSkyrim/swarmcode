@@ -84,6 +84,8 @@ function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState,
   );
 }
 
+const DEFAULT_MAX_KEPT_RUNNING_THREADS = 8;
+
 /** Keeps stopped threads mounted until their independent detail stream is live and also reports stopped. */
 export function createRunningThreadKeepAliveAtom<E>(input: {
   readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
@@ -94,7 +96,9 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>;
+  readonly maxKeptThreads?: number;
 }) {
+  const maxKeptThreads = input.maxKeptThreads ?? DEFAULT_MAX_KEPT_RUNNING_THREADS;
   const runningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ThreadId> = [];
     return Atom.make((get) => {
@@ -110,14 +114,22 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   return Atom.make((get): KeptThreads => {
     const previous = Option.getOrUndefined(get.self<KeptThreads>());
     const kept = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
+    let remaining = maxKeptThreads;
     for (const environmentId of get(input.environmentIdsAtom)) {
-      const threadIds = new Set(get(runningThreadIdsAtom(environmentId)));
+      const threadIds = new Set<ThreadId>();
+      for (const threadId of get(runningThreadIdsAtom(environmentId))) {
+        if (remaining <= 0) break;
+        threadIds.add(threadId);
+        remaining -= 1;
+      }
       for (const threadId of previous?.get(environmentId) ?? []) {
+        if (remaining <= 0) break;
         if (threadIds.has(threadId)) continue;
         const stateAtom = input.stateAtom(environmentId, threadId);
         // A get dependency would hold stopped streams open until another change rebuilds this atom.
         if (isDetailDone(get.once(stateAtom))) continue;
         threadIds.add(threadId);
+        remaining -= 1;
         get.subscribe(stateAtom, (state) => {
           if (isDetailDone(state)) get.refreshSelf();
         });

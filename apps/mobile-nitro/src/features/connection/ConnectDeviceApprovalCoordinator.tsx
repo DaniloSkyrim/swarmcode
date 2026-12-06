@@ -113,34 +113,38 @@ const markConnectDevicesSeen = (environmentId: EnvironmentId, newest: number) =>
 
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, answer) => {
   void (async () => {
-    const host = announcedHosts.get(notice.environmentId);
-    const seen = host ? await loadSeenThrough(notice.environmentId) : null;
-    const current = announcedHosts.get(notice.environmentId);
-    if (!current || seen === null || seen.seenThrough === undefined) return answer("done");
-    const { unseen, newest } = unseenConnectDevices(current.devices, seen.seenThrough);
-    if (unseen.length === 0) return answer("done");
-    const [firstDevice = ""] = unseen.map(({ client: device }) => describeConnectDevice(device));
-    const choice = await showAlert(
-      m(msg`New device signed in to ${{ environment: current.label }}`),
-      unseen.length === 1
-        ? m(
-            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
-          )
-        : m(
-            msg`${plural(
-              { count: unseen.length },
-              {
-                one: part`${{ count: unseen.length }} device`,
-                other: part`${{ count: unseen.length }} devices`,
-              },
-            )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
-          ),
-      [{ title: m(msg("OK")), style: "default" }],
-    );
-    if (choice === 0) {
-      await markConnectDevicesSeen(notice.environmentId, newest);
-      answer("done");
-    } else {
+    try {
+      const host = announcedHosts.get(notice.environmentId);
+      const seen = host ? await loadSeenThrough(notice.environmentId) : null;
+      const current = announcedHosts.get(notice.environmentId);
+      if (!current || seen === null || seen.seenThrough === undefined) return answer("done");
+      const { unseen, newest } = unseenConnectDevices(current.devices, seen.seenThrough);
+      if (unseen.length === 0) return answer("done");
+      const [firstDevice = ""] = unseen.map(({ client: device }) => describeConnectDevice(device));
+      const choice = await showAlert(
+        m(msg`New device signed in to ${{ environment: current.label }}`),
+        unseen.length === 1
+          ? m(
+              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
+            )
+          : m(
+              msg`${plural(
+                { count: unseen.length },
+                {
+                  one: part`${{ count: unseen.length }} device`,
+                  other: part`${{ count: unseen.length }} devices`,
+                },
+              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
+            ),
+        [{ title: m(msg("OK")), style: "default" }],
+      );
+      if (choice === 0) {
+        await markConnectDevicesSeen(notice.environmentId, newest);
+        answer("done");
+      } else {
+        answer("later");
+      }
+    } catch {
       answer("later");
     }
   })();
@@ -208,39 +212,43 @@ const watchedEnvironments = new Set<EnvironmentId>();
 
 const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt, answer) => {
   void (async () => {
-    const choice = await showAlert(prompt.title, prompt.message, [
-      { title: m(msg("Deny")), style: "destructive" },
-      { title: m(msg("Approve")), style: "default" },
-    ]);
-    if (choice !== 0 && choice !== 1) {
-      answer("later");
-      return;
-    }
-    const action = choice === 1 ? prompt.approve : prompt.deny;
-    const failure =
-      choice === 1 ? m(msg("Could not approve the device")) : m(msg("Could not deny the device"));
-    const outcome = await action();
-    if (outcome === "done" || !watchedEnvironments.has(prompt.environmentId)) {
-      answer("done");
-      return;
-    }
-    if (outcome === "gone") {
-      await showAlert(
-        m(msg("Request no longer waiting")),
-        m(msg("It expired or was answered elsewhere.")),
+    try {
+      const choice = await showAlert(prompt.title, prompt.message, [
+        { title: m(msg("Deny")), style: "destructive" },
+        { title: m(msg("Approve")), style: "default" },
+      ]);
+      if (choice !== 0 && choice !== 1) {
+        answer("later");
+        return;
+      }
+      const action = choice === 1 ? prompt.approve : prompt.deny;
+      const failure =
+        choice === 1 ? m(msg("Could not approve the device")) : m(msg("Could not deny the device"));
+      const outcome = await action();
+      if (outcome === "done" || !watchedEnvironments.has(prompt.environmentId)) {
+        answer("done");
+        return;
+      }
+      if (outcome === "gone") {
+        await showAlert(
+          m(msg("Request no longer waiting")),
+          m(msg("It expired or was answered elsewhere.")),
+          [{ title: m(msg("OK")), style: "default" }],
+        );
+        answer("done");
+        return;
+      }
+      const retryChoice = await showAlert(
+        failure,
+        m(msg("The request is still waiting. Try again.")),
         [{ title: m(msg("OK")), style: "default" }],
       );
-      answer("done");
-      return;
-    }
-    const retryChoice = await showAlert(
-      failure,
-      m(msg("The request is still waiting. Try again.")),
-      [{ title: m(msg("OK")), style: "default" }],
-    );
-    if (retryChoice === 0) {
-      answer(watchedEnvironments.has(prompt.environmentId) ? "retry" : "done");
-    } else {
+      if (retryChoice === 0) {
+        answer(watchedEnvironments.has(prompt.environmentId) ? "retry" : "done");
+      } else {
+        answer("later");
+      }
+    } catch {
       answer("later");
     }
   })();

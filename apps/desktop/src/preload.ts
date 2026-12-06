@@ -44,6 +44,7 @@ interface PreloadBootstrapSnapshot {
   readonly windowFullscreen?: boolean;
   readonly localEnvironmentEnabled?: boolean;
   readonly localEnvironmentBootstraps?: ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
+  readonly relayTelemetryEnabled?: boolean | null;
 }
 
 let preloadSnapshot: PreloadBootstrapSnapshot | null = null;
@@ -139,7 +140,20 @@ let cachedLocalEnvironmentBootstraps: ReturnType<DesktopBridge["getLocalEnvironm
           return [];
         }
       })();
-let cachedRelayTelemetryEnabled: boolean | null = null;
+let cachedRelayTelemetryEnabled: boolean | null =
+  preloadSnapshot !== null && "relayTelemetryEnabled" in preloadSnapshot
+    ? preloadSnapshot.relayTelemetryEnabled === null
+      ? null
+      : preloadSnapshot.relayTelemetryEnabled === true
+    : null;
+let relayTelemetryInitialized =
+  preloadSnapshot !== null && "relayTelemetryEnabled" in preloadSnapshot;
+
+ipcRenderer.on(IpcChannels.RELAY_TELEMETRY_ENABLED_CHANGED_CHANNEL, (_event, enabled: unknown) => {
+  if (typeof enabled !== "boolean") return;
+  cachedRelayTelemetryEnabled = enabled;
+  relayTelemetryInitialized = true;
+});
 
 ipcRenderer.on(
   IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
@@ -198,15 +212,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return cachedAppBranding;
   },
   getRelayTelemetryEnabled: () => {
-    if (cachedRelayTelemetryEnabled !== null) {
-      return cachedRelayTelemetryEnabled;
+    if (!relayTelemetryInitialized) {
+      relayTelemetryInitialized = true;
+      try {
+        const enabled = ipcRenderer.sendSync(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
+        cachedRelayTelemetryEnabled = enabled === null ? null : enabled === true;
+      } catch {}
     }
-    const enabled = ipcRenderer.sendSync(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
-    const resolved = enabled === null ? null : enabled === true;
-    if (resolved !== null) {
-      cachedRelayTelemetryEnabled = resolved;
-    }
-    return resolved;
+    return cachedRelayTelemetryEnabled;
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,

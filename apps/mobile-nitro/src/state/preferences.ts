@@ -1,17 +1,14 @@
 import { T3Voice } from "app-t3voice";
 import { Atom } from "effect/reactivity";
-import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { setAndroidNavigationStyle } from "../ui/uikit.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
-  resolveAndroidNavigationStyle,
   type Preferences,
 } from "./preferences.logic.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -47,16 +44,14 @@ function systemLocales(): ReadonlyArray<string> {
 
 let loaded: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
-let changedBeforeLoad = false;
+let hasLoaded = false;
+let pendingBeforeLoad: Partial<Preferences> = {};
 
-function applyAndroidNav(preference: Preferences["androidNavigationStyle"]): void {
-  if (Platform.OS !== "android") return;
-  try {
-    const manufacturer = t3Platform().deviceManufacturer();
-    setAndroidNavigationStyle(resolveAndroidNavigationStyle(preference, manufacturer));
-  } catch {
-    // Non-fatal on stub or non-Android runtimes.
-  }
+function flushPreferences(next: Preferences): Promise<void> {
+  writes = writes
+    .catch(() => undefined)
+    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+  return writes;
 }
 
 /** Reads the saved preferences and applies the theme. Call once at app start. */
@@ -65,15 +60,22 @@ export function loadPreferences(): Promise<void> {
     .readCacheFile(PREFERENCES_FILE)
     .catch(() => undefined)
     .then((raw) => {
-      if (!changedBeforeLoad) {
-        const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
-        if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
-        Appearance.setColorScheme(preferences.theme);
-        applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
-        applyAndroidNav(preferences.androidNavigationStyle);
-        void applyLanguage(preferences.language, systemLocales());
+      const fromDisk = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+      const pending = pendingBeforeLoad;
+      const hasPending = Object.keys(pending).length > 0;
+      pendingBeforeLoad = {};
+      hasLoaded = true;
+      const merged = hasPending ? { ...fromDisk, ...pending } : fromDisk;
+      if (merged !== DEFAULT_PREFERENCES || hasPending) {
+        appAtomRegistry.set(preferencesAtom, merged);
       }
+      Appearance.setColorScheme(merged.theme);
+      applyLoadedConnectionTraces(merged.connectionTracesEnabled);
+      void applyLanguage(merged.language, systemLocales());
       appAtomRegistry.set(preferencesLoadedAtom, true);
+      if (hasPending) {
+        return flushPreferences(merged);
+      }
     });
   return loaded;
 }
@@ -84,7 +86,6 @@ export function readPreferences(): Preferences {
 
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  changedBeforeLoad = true;
   const next = { ...readPreferences(), ...patch };
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
@@ -92,11 +93,19 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
-  if (patch.androidNavigationStyle !== undefined) {
-    applyAndroidNav(patch.androidNavigationStyle);
+  if (!hasLoaded) {
+    pendingBeforeLoad = { ...pendingBeforeLoad, ...patch };
+    return loadPreferences();
   }
-  writes = writes
-    .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
-  return writes;
+  return flushPreferences(next);
+}
+
+/** Resets in-memory load state for unit tests. */
+export function resetPreferencesForTesting(): void {
+  loaded = undefined;
+  writes = Promise.resolve();
+  hasLoaded = false;
+  pendingBeforeLoad = {};
+  appAtomRegistry.set(preferencesAtom, DEFAULT_PREFERENCES);
+  appAtomRegistry.set(preferencesLoadedAtom, false);
 }

@@ -433,7 +433,7 @@ export const listen: Effect.Effect<
                 (requestId) => requestId !== cancellation.requestId,
               ),
               cancellation.requestId,
-            ],
+            ].slice(-100),
           },
         ] as const;
       });

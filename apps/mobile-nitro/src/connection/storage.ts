@@ -70,7 +70,21 @@ const makeCatalog = Effect.gen(function* () {
     const document =
       raw === undefined || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* decodeCatalog(raw).pipe(Effect.mapError(catalogError("decode")));
+        : yield* decodeCatalog(raw).pipe(
+            Effect.catch((cause) =>
+              Effect.gen(function* () {
+                yield* Effect.logWarning(
+                  "Stored connection catalog was unreadable; resetting to empty catalog.",
+                  { cause: String(cause) },
+                );
+                yield* Effect.try({
+                  try: () => t3Platform().removeSecureItem(CONNECTION_CATALOG_KEY),
+                  catch: () => undefined,
+                }).pipe(Effect.ignore);
+                return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+              }),
+            ),
+          );
     yield* Ref.set(cached, Option.some(document));
     markStartupPhase("Connection catalog decoded");
     return document;

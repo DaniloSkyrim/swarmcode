@@ -45,9 +45,9 @@ import {
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
   getLocalEnvironmentBearerToken,
-  getPreloadBootstrapSnapshot,
   installLocalEnvironmentBootstrapsForwarding,
   installRelayTelemetryEnabled,
+  makePreloadBootstrapSnapshot,
   getSystemLocale,
   getPreferredSystemLanguages,
   getPrimaryPasteEnabled,
@@ -106,13 +106,13 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(AppActivationIpc.complete);
   yield* ipc.handle(WebLinksIpc.setReady);
 
-  yield* ipc.handleSync(getPreloadBootstrapSnapshot);
+  const { readRelayTelemetryEnabled } = yield* installRelayTelemetryEnabled();
+  yield* ipc.handleSync(makePreloadBootstrapSnapshot(readRelayTelemetryEnabled));
   yield* installLocalEnvironmentBootstrapsForwarding();
   yield* ipc.handleSync(takeLegacyLocalStorage);
   yield* ipc.handle(completeLegacyLocalStorage);
   yield* ipc.handleSync(getAppBranding);
   yield* ipc.handle(getDatabaseMigrationProgress);
-  yield* installRelayTelemetryEnabled();
   yield* ipc.handleSync(getSystemLocale);
   yield* ipc.handleSync(getPreferredSystemLanguages);
   yield* ipc.handleSync(getPrimaryPasteEnabled);

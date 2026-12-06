@@ -325,4 +325,70 @@ describe("DesktopLocalEnvironmentAuth", () => {
       assert.strictEqual(yield* Ref.get(requestCount), 4);
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect(
+    "invalidates the cached bearer token when the primary backend restarts with a new PID",
+    () =>
+      Effect.gen(function* () {
+        const requestCount = yield* Ref.make(0);
+        const pidRef = yield* Ref.make(100);
+        const layerHttpClient = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Ref.updateAndGet(requestCount, (count) => count + 1).pipe(
+              Effect.map((count) =>
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify({
+                      access_token: `desktop-bearer-token-${count}`,
+                      issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                      token_type: "Bearer",
+                      expires_in: 3600,
+                      scope: "orchestration:read",
+                    }),
+                    { status: 200, headers: { "content-type": "application/json" } },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const layerRestartablePool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+          list: Effect.succeed([
+            {
+              id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+              label: Effect.succeed("Windows"),
+              currentConfig: Effect.succeedSome(config),
+              waitForReady: () => Effect.succeed(true),
+              snapshot: Ref.get(pidRef).pipe(
+                Effect.map((pid) => ({
+                  desiredRunning: true,
+                  ready: true,
+                  activePid: { _tag: "Some", value: pid },
+                  restartAttempt: 0,
+                  restartScheduled: false,
+                })),
+              ),
+            },
+          ]),
+        } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+
+        const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
+          Effect.provide(
+            DesktopLocalEnvironmentAuth.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(layerRestartablePool, layerHttpClient, NodeCrypto.layerMac),
+              ),
+            ),
+          ),
+        );
+
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
+        yield* Ref.set(pidRef, 200);
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
+        assert.strictEqual(yield* Ref.get(requestCount), 2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
 });
