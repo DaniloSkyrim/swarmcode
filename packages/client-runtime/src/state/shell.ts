@@ -1068,8 +1068,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             Effect.andThen(Queue.offer(reloadRequests, undefined)),
           ),
         onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
-        // A clean EOF before `synchronized` (without `snapshot-required` replacing it) would park
-        // the shell in `synchronizing` while the socket stays connected.
+        // A clean EOF on a live session (before or after `synchronized`) would park the shell
+        // permanently while the socket stays connected.
         onComplete: Effect.fn("EnvironmentShellState.onComplete")(function* (completedSession) {
           yield* Effect.sleep(subscriptionRetryDelay("250 millis", defectRetries));
           const [waiting, active, readySession] = yield* Effect.all([
@@ -1078,17 +1078,23 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             SubscriptionRef.get(supervisor.session),
           ]);
           if (
-            !waiting ||
             active?.session !== completedSession ||
             Option.getOrNull(readySession) !== completedSession
           ) {
             return;
           }
           defectRetries += 1;
-          yield* Ref.set(origin, undefined);
-          yield* setStreamError(
-            new Error("Environment shell subscription ended before synchronizing."),
-          );
+          if (waiting) {
+            yield* Ref.set(origin, undefined);
+            yield* setStreamError(
+              new Error("Environment shell subscription ended before synchronizing."),
+            );
+          } else {
+            yield* Effect.logWarning(
+              "Environment shell subscription ended unexpectedly; resubscribing.",
+              { environmentId: supervisor.target.environmentId },
+            );
+          }
           yield* Queue.offer(reloadRequests, undefined);
         }),
         retryExpectedFailureAfter: "250 millis",

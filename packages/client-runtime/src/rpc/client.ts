@@ -498,9 +498,40 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         return Stream.empty;
                       }
                       // Closing an RpcClient (e.g. a failed opening route) fails its open streams
-                      // with an interrupt. Park until the next session rather than end for good.
+                      // with an interrupt. Wait out the retry delay so a closing or replaced
+                      // session parks cleanly, while a single stream interrupted on a live
+                      // session resubscribes instead of stalling permanently.
                       if (Cause.hasInterruptsOnly(cause)) {
-                        return Stream.empty;
+                        if (!resubscribesOnSameSession) {
+                          return Stream.empty;
+                        }
+                        const delay = subscriptionRetryDelay(
+                          options?.retryExpectedFailureAfter ?? STREAM_FAILURE_RETRY_DELAY,
+                          streamFailureRetries++,
+                        );
+                        return Stream.unwrap(
+                          Effect.gen(function* () {
+                            const stillAlive = yield* session.closed.pipe(
+                              Effect.ignore,
+                              Effect.as(false),
+                              Effect.timeoutOrElse({
+                                duration: delay,
+                                orElse: () => Effect.succeed(true),
+                              }),
+                            );
+                            if (!stillAlive || Option.getOrNull(yield* readSession()) !== session) {
+                              return Stream.empty;
+                            }
+                            yield* Effect.logWarning(
+                              "Durable RPC subscription interrupted on active session; resubscribing.",
+                              {
+                                method: tag,
+                                environmentId: supervisor.target.environmentId,
+                              },
+                            );
+                            return subscribeToSession();
+                          }),
+                        );
                       }
                       return Stream.failCause(cause);
                     }),

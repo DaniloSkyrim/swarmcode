@@ -336,13 +336,33 @@ export function withCommandDispatch<A, E, R, D>(
   });
 }
 
-const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
+// A live socket can still carry a command the host never answers; bound every
+// dispatch so a wedged non-message command cannot hold the thread queue forever.
+const COMMAND_DISPATCH_TIMEOUT = "30 seconds";
+
+const dispatchRaw = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
   const observe = yield* CommandDispatchObserver;
   if (observe === undefined)
     return yield* request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
   const session = yield* currentSession();
   observe(session);
   return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
+});
+
+const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  return yield* dispatchRaw(command).pipe(
+    Effect.timeoutOrElse({
+      duration: COMMAND_DISPATCH_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            message: `${supervisor.target.label} did not confirm the command within 30 seconds.`,
+          }),
+        ),
+    }),
+  );
 });
 
 // The socket can close after the server accepted the frame but before it answered.
@@ -392,7 +412,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
   maxResends?: number,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const attempt = dispatch(command).pipe(
+  const attempt = dispatchRaw(command).pipe(
     Effect.timeoutOrElse({
       duration: MESSAGE_DISPATCH_TIMEOUT,
       orElse: () =>

@@ -330,6 +330,10 @@ describe("environment RPC", () => {
     ),
   );
 
+  it.effect("resubscribes on the same session after a stream interrupt on an active session", () =>
+    resumesOnTheSameSession(Stream.failCause(Cause.interrupt(1))),
+  );
+
   it.effect(
     "backs off a same-session stream that keeps failing to decode after its first value",
     () =>

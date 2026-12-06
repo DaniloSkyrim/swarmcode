@@ -357,11 +357,17 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    // Keep passive read-receipts off the thread's mutation lane so a slow visit
+    // cannot block message dispatch or turn interrupts.
     visit: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:visit",
       execute: visitThread,
       scheduler,
-      concurrency,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          `visit:${JSON.stringify([environmentId, input.threadId])}`,
+      },
     }),
     markUnread: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:mark-unread",

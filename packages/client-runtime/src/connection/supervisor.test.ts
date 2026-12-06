@@ -210,6 +210,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
   readonly inboundFrames?: Effect.Effect<number>;
   readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
+  readonly oldestPendingRequest?: (
+    attempt: number,
+  ) => Effect.Effect<{ readonly id: string; readonly sentAtNanos: bigint } | undefined>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
@@ -277,6 +280,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
         probe: options?.probe?.(attempt) ?? Effect.void,
         inboundFrames: options?.inboundFrames ?? Effect.succeed(0),
         awaitingReply: options?.awaitingReply?.(attempt) ?? Effect.succeed(false),
+        ...(options?.oldestPendingRequest
+          ? { oldestPendingRequest: options.oldestPendingRequest(attempt) }
+          : {}),
         closed: Deferred.await(closed),
       } satisfies RpcSession.RpcSession),
       () =>
@@ -2299,6 +2305,37 @@ describe("EnvironmentSupervisor routes", () => {
         yield* TestClock.adjust("1 second");
         expect(yield* Ref.get(hostCheckCount)).toBe(2);
         expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "probes and replaces a session with an unanswered unary request even while frames arrive",
+    () =>
+      Effect.gen(function* () {
+        let frames = 0;
+        const harness = yield* makeHarness({
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          inboundFrames: Effect.sync(() => ++frames),
+          awaitingReply: () => Effect.succeed(false),
+          oldestPendingRequest: (attempt) =>
+            Effect.succeed(attempt === 1 ? { id: "42", sentAtNanos: 0n } : undefined),
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* TestClock.adjust("14 seconds");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+        yield* TestClock.adjust("16 seconds");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 });

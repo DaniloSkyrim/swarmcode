@@ -29,9 +29,11 @@ import * as Stream from "effect/Stream";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcClientError from "effect/rpc/RpcClientError";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { WsRpcClientGroup } from "./clientGroup.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
@@ -54,6 +56,12 @@ import { recordServerClock } from "../clock.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
+const STREAMING_RPC_METHODS: ReadonlySet<string> = new Set(
+  [...WsRpcClientGroup.requests.values()]
+    .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema))
+    .map((rpc) => rpc._tag),
+);
+
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
@@ -66,6 +74,10 @@ export interface RpcSession {
   readonly inboundFrames: Effect.Effect<number>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
+  /** Oldest unary request still waiting for its own response, even if other frames arrived. */
+  readonly oldestPendingRequest?: Effect.Effect<
+    { readonly id: string; readonly sentAtNanos: bigint } | undefined
+  >;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -244,11 +256,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
+    const pendingUnaryRequests = new Map<string, bigint>();
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
-      onDisconnect: Effect.suspend(() => Deferred.fail(disconnected, socketFailure())).pipe(
-        Effect.asVoid,
-      ),
+      onDisconnect: Effect.suspend(() => {
+        pendingUnaryRequests.clear();
+        return Deferred.fail(disconnected, socketFailure());
+      }).pipe(Effect.asVoid),
     });
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
@@ -293,14 +307,47 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // Requests still go through, so they fail with the protocol error.
         Effect.map((protocol) => ({
           ...protocol,
+          run: (clientId, f) =>
+            protocol.run(clientId, (response) => {
+              if (response._tag === "Exit" || response._tag === "Chunk") {
+                pendingUnaryRequests.delete(String(response.requestId));
+              }
+              return f(response);
+            }),
           send: (clientId, request, transferables) =>
             request._tag === "Request"
-              ? Effect.sync(() => {
-                  awaitingReply = true;
-                }).pipe(Effect.andThen(protocol.send(clientId, request, transferables)))
-              : Deferred.isDoneUnsafe(disconnected)
-                ? Effect.void
-                : protocol.send(clientId, request, transferables),
+              ? Clock.monotonicTimeNanos.pipe(
+                  Effect.flatMap((now) => {
+                    const requestId = String(request.id);
+                    awaitingReply = true;
+                    const tracksUnary =
+                      !STREAMING_RPC_METHODS.has(request.tag) &&
+                      request.tag !== WS_METHODS.serverProbe;
+                    if (tracksUnary) {
+                      pendingUnaryRequests.set(requestId, now);
+                    }
+                    return protocol.send(clientId, request, transferables).pipe(
+                      Effect.tapError(() =>
+                        Effect.sync(() => {
+                          if (tracksUnary) pendingUnaryRequests.delete(requestId);
+                        }),
+                      ),
+                    );
+                  }),
+                )
+              : request._tag === "Interrupt"
+                ? Effect.sync(() => {
+                    pendingUnaryRequests.delete(String(request.requestId));
+                  }).pipe(
+                    Effect.andThen(
+                      Deferred.isDoneUnsafe(disconnected)
+                        ? Effect.void
+                        : protocol.send(clientId, request, transferables),
+                    ),
+                  )
+                : Deferred.isDoneUnsafe(disconnected)
+                  ? Effect.void
+                  : protocol.send(clientId, request, transferables),
         })),
       ),
     ).pipe(
@@ -564,6 +611,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply),
+      oldestPendingRequest: Effect.sync(() => {
+        const first = pendingUnaryRequests.entries().next();
+        return first.done ? undefined : { id: first.value[0], sentAtNanos: first.value[1] };
+      }),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

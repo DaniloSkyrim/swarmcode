@@ -604,4 +604,32 @@ describe("settle and snooze while the environment is offline", () => {
       yield* nothingPending(h);
     }),
   );
+
+  it.effect("does not let a pending visit block another thread mutation", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const visitFiber = yield* Effect.forkChild(
+        h.commands.visit.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, visitedAt: "2026-09-12T10:00:00.000Z" },
+        }),
+      );
+      const visitRequest = yield* Queue.take(h.requests);
+      expect(visitRequest.command.type).toBe("thread.visit");
+
+      const archiveFiber = yield* Effect.forkChild(
+        h.commands.archive.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+      );
+      const archiveRequest = yield* Queue.take(h.requests);
+      expect(archiveRequest.command.type).toBe("thread.archive");
+
+      yield* Deferred.succeed(archiveRequest.reply, { sequence: 2 });
+      yield* Fiber.join(archiveFiber);
+      yield* Deferred.succeed(visitRequest.reply, { sequence: 3 });
+      yield* Fiber.join(visitFiber);
+    }),
+  );
 });

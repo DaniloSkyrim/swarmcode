@@ -458,6 +458,37 @@ describe("RpcSessionFactory", () => {
     }),
   );
 
+  it.effect("tracks oldestPendingRequest across unrelated Pong frames until its Exit arrives", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+      expect(yield* session.oldestPendingRequest!).toBeUndefined();
+
+      const configFiber = yield* Effect.forkChild(session.client[WS_METHODS.serverGetConfig]({}));
+      const request = yield* awaitRequest(socket, 1);
+      expect((yield* session.oldestPendingRequest!)?.id).toBe(String(request.id));
+
+      socket.serverMessage(encodeJson({ _tag: "Pong" }));
+      expect(yield* session.awaitingReply).toBe(false);
+      expect((yield* session.oldestPendingRequest!)?.id).toBe(String(request.id));
+
+      socket.serverMessage(
+        encodeJson({
+          _tag: "Exit",
+          requestId: request.id,
+          exit: { _tag: "Success", value: ENCODED_SERVER_CONFIG },
+        }),
+      );
+      yield* Fiber.join(configFiber);
+      expect(yield* session.oldestPendingRequest!).toBeUndefined();
+    }),
+  );
+
   it.effect("closes the websocket when the session scope is released", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();

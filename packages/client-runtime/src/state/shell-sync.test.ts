@@ -1496,6 +1496,96 @@ describe("environment shell cold start", () => {
   );
 
   it.effect(
+    "resubscribes when subscribeShell ends cleanly after synchronizing on a live session",
+    () =>
+      Effect.gen(function* () {
+        let attempt = 0;
+        const subscriptions = yield* Queue.unbounded<unknown>();
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                attempt += 1;
+                yield* Queue.offer(subscriptions, input);
+                if (attempt === 1) {
+                  return Stream.fromIterable<OrchestrationV2ShellStreamItem>([
+                    { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 21 } },
+                    { kind: "synchronized" },
+                  ]);
+                }
+                return Stream.fromIterable<OrchestrationV2ShellStreamItem>([
+                  { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 22 } },
+                  { kind: "synchronized" },
+                ]).pipe(Stream.concat(Stream.never));
+              }),
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            network: "online",
+            phase: "connected",
+            attempt: 1,
+            generation: 1,
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          openingSession: yield* SubscriptionRef.make(Option.none<RpcSession.RpcSession>()),
+          prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: () => Effect.succeedNone,
+          saveThread: () => Effect.void,
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
+          load: () => Effect.succeedNone,
+        });
+        const shellState = yield* makeEnvironmentShellState().pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+          Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+        );
+
+        yield* Queue.take(subscriptions);
+        yield* SubscriptionRef.changes(shellState).pipe(
+          Stream.filter(
+            (state) =>
+              state.status === "live" && Option.getOrNull(state.snapshot)?.snapshotSequence === 21,
+          ),
+          Stream.runHead,
+        );
+
+        yield* TestClock.adjust("250 millis");
+        yield* Queue.take(subscriptions);
+        const recovered = Option.getOrThrow(
+          yield* SubscriptionRef.changes(shellState).pipe(
+            Stream.filter(
+              (state) =>
+                state.status === "live" &&
+                Option.getOrNull(state.snapshot)?.snapshotSequence === 22,
+            ),
+            Stream.runHead,
+          ),
+        );
+        expect(Option.getOrThrow(recovered.snapshot).snapshotSequence).toBe(22);
+      }),
+  );
+
+  it.effect(
     "preserves the active subscription for a promoted session when prepared updates on a relay route",
     () =>
       Effect.gen(function* () {

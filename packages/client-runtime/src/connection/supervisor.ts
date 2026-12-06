@@ -86,6 +86,9 @@ const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
 // ping timeout would otherwise leave stalled for 15 seconds or more.
 const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
+// A unary request still missing its own reply this long triggers a health check even
+// when heartbeats or subscription frames keep arriving on the socket.
+const UNANSWERED_UNARY_REQUEST_AFTER = "15 seconds";
 // Off the LAN one lost packet can stall a live socket for a second, so a remote
 // socket must stay silent this long, except after a long resume. It must end
 // before QUICK_CONNECTION_PROBE_TIMEOUT so a resume replaces a silent socket
@@ -1146,8 +1149,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
+    let probedRequestId: string | undefined;
     // Ends once a request sent before one check still has no frame after the
-    // next, so an idle socket is never checked.
+    // next, or once a unary request goes unanswered past its deadline even while
+    // unrelated frames arrive, so an idle socket is never checked.
     const requestUnanswered = Effect.gen(function* () {
       let awaitingAtFrames: number | undefined;
       for (;;) {
@@ -1157,6 +1162,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return { _tag: "RequestUnanswered" } as const;
         }
         awaitingAtFrames = (yield* lease.session.awaitingReply) ? frames : undefined;
+        if (lease.session.oldestPendingRequest !== undefined) {
+          const oldest = yield* lease.session.oldestPendingRequest;
+          if (oldest === undefined) {
+            probedRequestId = undefined;
+          } else if (
+            oldest.id !== probedRequestId &&
+            (yield* Clock.monotonicTimeNanos) - oldest.sentAtNanos >=
+              Duration.toNanosUnsafe(UNANSWERED_UNARY_REQUEST_AFTER)
+          ) {
+            probedRequestId = oldest.id;
+            return { _tag: "RequestUnanswered" } as const;
+          }
+        }
       }
     });
     for (;;) {

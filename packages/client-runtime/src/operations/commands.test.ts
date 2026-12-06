@@ -51,6 +51,7 @@ import {
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  visitThread,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -80,13 +81,18 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projection?: OrchestrationV2ThreadProjection;
   readonly projectionRequests?: ThreadId[];
   readonly advertiseThreadStop?: boolean;
+  readonly dispatchCommand?: (
+    command: OrchestrationV2Command,
+  ) => Effect.Effect<{ readonly sequence: number }>;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
-      Effect.sync(() => {
-        input.commands.push(command);
-        return { sequence: input.commands.length };
-      }),
+      input.dispatchCommand
+        ? input.dispatchCommand(command)
+        : Effect.sync(() => {
+            input.commands.push(command);
+            return { sequence: input.commands.length };
+          }),
     [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: {
       readonly threadId: ThreadId;
     }) =>
@@ -1019,6 +1025,36 @@ describe("V2 environment commands", () => {
           threadId: v2ThreadId,
         },
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("times out a hung non-message dispatchCommand instead of waiting forever", () =>
+    Effect.gen(function* () {
+      const supervisor = yield* makeSupervisor({
+        commands: [],
+        projects: [],
+        dispatchCommand: () => Effect.never,
+      });
+
+      const fiber = yield* Effect.forkChild(
+        visitThread({
+          commandId: CommandId.make("hung-visit"),
+          threadId: v2ThreadId,
+          visitedAt: "2026-06-06T00:00:00.000Z",
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor)),
+      );
+
+      yield* TestClock.adjust("29 seconds");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+
+      yield* TestClock.adjust("1 second");
+      const exit = yield* Fiber.await(fiber);
+      assert(Exit.isFailure(exit));
+      const error = Cause.squash(exit.cause);
+      expect(error).toMatchObject({
+        _tag: "EnvironmentRpcUnavailableError",
+        message: "Test environment did not confirm the command within 30 seconds.",
+      });
     }).pipe(Effect.provide(layerTestRandom)),
   );
 });

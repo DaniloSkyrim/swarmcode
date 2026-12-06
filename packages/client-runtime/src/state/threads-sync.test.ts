@@ -2194,4 +2194,70 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
   );
+
+  it.effect("resubscribes when subscribeThread ends cleanly after synchronizing", () =>
+    Effect.gen(function* () {
+      const updated = {
+        ...BASE_PROJECTION,
+        thread: { ...BASE_PROJECTION.thread, title: "After EOF" },
+      };
+      const harness = yield* makeHarness({
+        completionMarker: true,
+        httpSnapshot: { _tag: "unavailable" },
+        streamFor: (subscription) =>
+          subscription === 1
+            ? Stream.fromArray<OrchestrationV2ThreadStreamItem>([
+                snapshot(BASE_PROJECTION, 10),
+                synchronized(),
+              ])
+            : Stream.fromArray<OrchestrationV2ThreadStreamItem>([
+                snapshot(updated, 11),
+                synchronized(),
+              ]).pipe(Stream.concat(Stream.never)),
+      });
+
+      yield* awaitThreadState(
+        harness.observed,
+        (state) => state.status === "live" && state.sequence === 10,
+      );
+      yield* TestClock.adjust("250 millis");
+
+      const recovered = yield* awaitThreadState(
+        harness.observed,
+        (state) =>
+          state.status === "live" &&
+          Option.isSome(state.data) &&
+          state.data.value.thread.title === "After EOF",
+      );
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+      expect(recovered.sequence).toBe(11);
+    }),
+  );
+
+  it.effect("resubscribes when subscribeThread stalls before emitting synchronized", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        completionMarker: true,
+        httpSnapshot: { _tag: "unavailable" },
+        streamFor: (subscription) =>
+          subscription === 1
+            ? Stream.never
+            : Stream.fromArray<OrchestrationV2ThreadStreamItem>([
+                snapshot(BASE_PROJECTION, 12),
+                synchronized(),
+              ]).pipe(Stream.concat(Stream.never)),
+      });
+
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* TestClock.adjust("30 seconds");
+      yield* TestClock.adjust("250 millis");
+
+      const recovered = yield* awaitThreadState(
+        harness.observed,
+        (state) => state.status === "live" && state.sequence === 12,
+      );
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+      expect(Option.isNone(recovered.error)).toBe(true);
+    }),
+  );
 });

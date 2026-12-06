@@ -44,6 +44,7 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -76,6 +77,7 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+const THREAD_SYNC_COMPLETION_TIMEOUT = "30 seconds";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -321,6 +323,25 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   };
   if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
+  const stateScope = yield* Scope.Scope;
+  const activeSession = yield* Ref.make<RpcSession | null>(null);
+  // A stream defect parks the subscription until something resubscribes it.
+  const resubscribes = yield* Queue.unbounded<void>();
+  // A subagent can settle on the server without an event a replay would carry, so a cached
+  // live subagent opens with a snapshot rather than resuming from the saved cursor.
+  const forceSnapshot = yield* Ref.make(
+    Option.exists(cachedThread, (thread) =>
+      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+    ),
+  );
+  let defectRetries = 0;
+  let syncAttemptId = 0;
+  let syncWatchdog: Fiber.Fiber<void> | undefined;
+  const cancelSyncWatchdog = Effect.suspend(() => {
+    const fiber = syncWatchdog;
+    syncWatchdog = undefined;
+    return fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
+  });
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
@@ -473,23 +494,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           error: Option.none(),
         },
   );
-  const setReady = SubscriptionRef.update(state, (current) =>
-    current.status === "live" || current.status === "deleted" || Option.isSome(current.error)
-      ? current
-      : {
-          ...current,
-          status: "synchronizing" as const,
-          error: Option.none(),
-        },
-  );
-  const setDisconnected = Effect.gen(function* () {
-    yield* Ref.set(awaitingCompletion, false);
-    yield* SubscriptionRef.update(state, (current) => ({
-      ...current,
-      status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
-    }));
-  });
-  const setStreamError = (message: string) =>
+  const setStreamErrorState = (message: string) =>
     Ref.set(awaitingCompletion, false).pipe(
       Effect.andThen(
         SubscriptionRef.update(state, (current) => ({
@@ -500,6 +505,74 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         })),
       ),
     );
+  const setStreamError = (message: string) =>
+    cancelSyncWatchdog.pipe(Effect.andThen(setStreamErrorState(message)));
+  const armSyncWatchdog = Effect.fnUntraced(function* (session: RpcSession, attemptId: number) {
+    yield* cancelSyncWatchdog;
+    const fiber = yield* Effect.gen(function* () {
+      yield* Effect.sleep(THREAD_SYNC_COMPLETION_TIMEOUT);
+      const [waiting, active, readySession, current] = yield* Effect.all([
+        Ref.get(awaitingCompletion),
+        Ref.get(activeSession),
+        SubscriptionRef.get(supervisor.session),
+        SubscriptionRef.get(state),
+      ]);
+      if (
+        !waiting ||
+        current.status === "deleted" ||
+        attemptId !== syncAttemptId ||
+        active !== session ||
+        Option.getOrNull(readySession) !== session
+      ) {
+        return;
+      }
+      yield* Effect.logWarning("Thread synchronization timed out; resubscribing.", {
+        environmentId,
+        threadId,
+      });
+      yield* Ref.set(forceSnapshot, true);
+      yield* setStreamErrorState(THREAD_SYNC_ERROR);
+      yield* Effect.sleep(subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries++));
+      const currentReady = yield* SubscriptionRef.get(supervisor.session);
+      if (attemptId === syncAttemptId && Option.getOrNull(currentReady) === session) {
+        yield* Queue.offer(resubscribes, undefined);
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (attemptId === syncAttemptId) syncWatchdog = undefined;
+        }),
+      ),
+      Effect.forkIn(stateScope),
+    );
+    syncWatchdog = fiber;
+  });
+  const setReady = Effect.gen(function* () {
+    yield* SubscriptionRef.update(state, (current) =>
+      current.status === "live" || current.status === "deleted" || Option.isSome(current.error)
+        ? current
+        : {
+            ...current,
+            status: "synchronizing" as const,
+            error: Option.none(),
+          },
+    );
+    const [waiting, active] = yield* Effect.all([
+      Ref.get(awaitingCompletion),
+      Ref.get(activeSession),
+    ]);
+    if (waiting && active !== null && syncWatchdog === undefined) {
+      yield* armSyncWatchdog(active, syncAttemptId);
+    }
+  });
+  const setDisconnected = Effect.gen(function* () {
+    yield* cancelSyncWatchdog;
+    yield* Ref.set(awaitingCompletion, false);
+    yield* SubscriptionRef.update(state, (current) => ({
+      ...current,
+      status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
+    }));
+  });
 
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
@@ -558,6 +631,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
+    yield* cancelSyncWatchdog;
     yield* Ref.set(awaitingCompletion, false);
     yield* SubscriptionRef.set(state, {
       data: Option.none(),
@@ -804,10 +878,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let attempt: unknown;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
-    Effect.sync(() => {
-      attempt = undefined;
-      catchUp = [];
-    }),
+    cancelSyncWatchdog.pipe(
+      Effect.andThen(Ref.set(activeSession, null)),
+      Effect.andThen(
+        Effect.sync(() => {
+          attempt = undefined;
+          catchUp = [];
+        }),
+      ),
+    ),
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
   const receiveItems = Effect.fnUntraced(function* (
@@ -823,6 +902,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
         if (catchUp.length === 0) return;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
+          const active = yield* Ref.get(activeSession);
+          if (active !== null) yield* armSyncWatchdog(active, syncAttemptId);
           // A warm resume keeps its "live" status until it learns it is behind.
           yield* SubscriptionRef.updateSome(state, (current) =>
             current.status === "live"
@@ -831,6 +912,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           );
           return;
         }
+        if (completes) yield* cancelSyncWatchdog;
         const items = catchUp;
         catchUp = [];
         let live = !(yield* Ref.get(awaitingCompletion));
@@ -1177,18 +1259,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (yield* Ref.get(socketOnlyOpen)) && Option.isNone((yield* SubscriptionRef.get(state)).data)
     );
   });
-  // A stream defect parks the subscription until something resubscribes it.
-  const resubscribes = yield* Queue.unbounded<void>();
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
-  // A subagent can settle on the server without an event a replay would carry, so a cached
-  // live subagent opens with a snapshot rather than resuming from the saved cursor.
-  const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
-  );
   const markSynchronizing = Effect.gen(function* () {
     if (yield* Ref.get(resumingLive)) return;
     yield* SubscriptionRef.update(state, (current) =>
@@ -1199,7 +1272,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   yield* markSynchronizing;
-  let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
     const retryDelay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
     defectRetries += 1;
@@ -1311,6 +1383,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             : {}),
           acceptDedupedBodies: true as const,
         };
+        const attemptId = ++syncAttemptId;
+        yield* Ref.set(activeSession, session);
+        yield* armSyncWatchdog(session, attemptId);
         attempt = input;
         return input;
       }),
@@ -1335,6 +1410,37 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
+        }),
+        // A clean EOF on a live session (before or after `synchronized`) would freeze the
+        // thread view permanently while the socket stays connected.
+        onComplete: Effect.fn("EnvironmentThreadState.onComplete")(function* (completedSession) {
+          yield* Effect.sleep(
+            subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries),
+          );
+          const [waiting, active, readySession, current] = yield* Effect.all([
+            Ref.get(awaitingCompletion),
+            Ref.get(activeSession),
+            SubscriptionRef.get(supervisor.session),
+            SubscriptionRef.get(state),
+          ]);
+          if (
+            current.status === "deleted" ||
+            active !== completedSession ||
+            Option.getOrNull(readySession) !== completedSession
+          ) {
+            return;
+          }
+          defectRetries += 1;
+          if (waiting) {
+            yield* Ref.set(forceSnapshot, true);
+            yield* setStreamError(THREAD_SYNC_ERROR);
+          } else {
+            yield* Effect.logWarning("Thread subscription ended unexpectedly; resubscribing.", {
+              environmentId,
+              threadId,
+            });
+          }
+          yield* Queue.offer(resubscribes, undefined);
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),

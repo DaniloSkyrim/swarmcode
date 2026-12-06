@@ -48,7 +48,7 @@ function ResumeButton(props: {
     readonly interactionMode: "default" | "plan";
   }) => Promise<AtomCommandResult<void, unknown>>;
 }) {
-  const { onResume } = useComposerResume({
+  const { onResume, isResuming } = useComposerResume({
     environmentId: EnvironmentId.make("environment:test"),
     routeThreadKey: "environment:test:thread:a",
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
@@ -72,7 +72,11 @@ function ResumeButton(props: {
     setThreadError: () => undefined,
   });
   return (
-    <button type="button" onClick={() => void onResume()}>
+    <button
+      type="button"
+      data-resuming={isResuming ? "true" : "false"}
+      onClick={() => void onResume().catch(() => undefined)}
+    >
       Resume
     </button>
   );
@@ -120,4 +124,31 @@ it("preserves plan interactionMode when resuming an interrupted /plan thread", a
     threadId: threadA,
     interactionMode: "plan",
   });
+});
+
+it("releases sendInFlight and isResuming if resume throws unexpectedly", async () => {
+  const { startedTurn } = setup();
+  let calls = 0;
+  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
+  await using screen = await render(
+    <ResumeButton
+      composerRef={composerRef}
+      persistSettings={async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("unexpected failure");
+        return AsyncResult.success(undefined);
+      }}
+    />,
+  );
+
+  const button = screen.getByRole("button", { name: "Resume" });
+  await button.click();
+  await expect.element(button).toHaveAttribute("data-resuming", "false");
+
+  await button.click();
+  expect(await startedTurn.promise).toMatchObject({
+    threadId: threadA,
+    manualContinuationOfRunId: "run:interrupted",
+  });
+  expect(calls).toBe(2);
 });
