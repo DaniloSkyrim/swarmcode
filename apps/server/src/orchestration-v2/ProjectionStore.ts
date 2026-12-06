@@ -110,7 +110,6 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
-import { getCachedEncodedV2PayloadJson } from "../persistence/OrchestrationEventStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -1419,57 +1418,48 @@ const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
   filters.some((values) => values?.length === 0);
 
-const encodeWithEventStoreCache =
-  <A extends object>(encode: (value: A) => Effect.Effect<string, Schema.SchemaError>) =>
-  (value: A): Effect.Effect<string, Schema.SchemaError> => {
-    const cached = getCachedEncodedV2PayloadJson(value);
-    return cached !== undefined ? Effect.succeed(cached) : encode(value);
-  };
-
-const encodeThreadPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema)),
+const encodeThreadPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
 const encodeThreadUpdatedAt = Schema.encodeEffect(
   OrchestrationV2AppThreadJsonSchema.fields.updatedAt,
 );
-const encodeRunPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJsonSchema)),
-);
+const encodeRunPayload = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJsonSchema));
 const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.restartCancelledBackgroundWork),
 );
 const encodeRunOutput = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.output),
 );
-const encodeRunAttemptPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema)),
+const encodeRunAttemptPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema),
 );
-const encodeNodePayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema)),
+const encodeNodePayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema),
 );
-export const encodeSubagentPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2SubagentJsonSchema)),
+export const encodeSubagentPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
 );
-const encodeProviderSessionPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ProviderSessionJsonSchema)),
+const encodeProviderSessionPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ProviderSessionJsonSchema),
 );
-export const encodeProviderThreadPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema)),
+export const encodeProviderThreadPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
-const encodeProviderTurnPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema)),
+const encodeProviderTurnPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );
-const encodeRuntimeRequestPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema)),
+const encodeRuntimeRequestPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema),
 );
-const encodeMessagePayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema)),
+const encodeMessagePayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
 );
-const encodePlanPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2PlanArtifactSchema)),
+const encodePlanPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
-export const encodeTurnItemPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema)),
+export const encodeTurnItemPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
 // The codec every *Json payload schema uses for timestamps, so index columns match payload_json.
 const encodePayloadTimestamp = Schema.encodeEffect(Schema.DateTimeUtcFromString);
@@ -1477,17 +1467,17 @@ const encodeNullablePayloadTimestamp = (
   value: DateTime.Utc | null | undefined,
 ): Effect.Effect<string | null, Schema.SchemaError> =>
   value == null ? Effect.succeed(null) : encodePayloadTimestamp(value);
-const encodeCheckpointScopePayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2CheckpointScopeJsonSchema)),
+const encodeCheckpointScopePayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2CheckpointScopeJsonSchema),
 );
-const encodeCheckpointPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2CheckpointJsonSchema)),
+const encodeCheckpointPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2CheckpointJsonSchema),
 );
-const encodeContextHandoffPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ContextHandoffJsonSchema)),
+const encodeContextHandoffPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ContextHandoffJsonSchema),
 );
-const encodeContextTransferPayload = encodeWithEventStoreCache(
-  Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ContextTransferJsonSchema)),
+const encodeContextTransferPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ContextTransferJsonSchema),
 );
 
 const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(

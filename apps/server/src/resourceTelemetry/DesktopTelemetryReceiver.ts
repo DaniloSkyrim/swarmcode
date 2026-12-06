@@ -646,15 +646,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         );
       }),
       Effect.andThen(
-        Deferred.succeed(streamClosed, undefined).pipe(
-          Effect.andThen(
-            updateHealth((current): DesktopTelemetryReceiverHealth => ({
-              ...current,
-              status: "stopped",
-              lastError: Option.some(new DesktopTelemetryStreamClosed({ fd }).message),
-            })),
-          ),
-        ),
+        updateHealth((current): DesktopTelemetryReceiverHealth => ({
+          ...current,
+          status: "stopped",
+          lastError: Option.some(new DesktopTelemetryStreamClosed({ fd }).message),
+        })),
       ),
       Effect.catch((error) =>
         updateHealth((current): DesktopTelemetryReceiverHealth => ({
@@ -663,6 +659,8 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
           lastError: Option.some(error.message),
         })),
       ),
+      // The stream is never retried, so any terminal exit (EOF, pipe error, decode error) closes it.
+      Effect.ensuring(Deferred.succeed(streamClosed, undefined)),
       Effect.forkScoped,
     );
 

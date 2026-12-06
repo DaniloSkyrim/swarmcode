@@ -19,6 +19,7 @@ import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -490,7 +491,11 @@ const layerBase: Layer.Layer<
         // every subscriber must hear about it before this writer can exit.
         // Otherwise a failed child run can leave its parent's task running.
         return sql.withTransaction(Effect.tap(restore(transaction), () => takeLane)).pipe(
-          Effect.tapError(() => Effect.sync(() => turnItemPositions.invalidateCache?.())),
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit)
+              ? Effect.sync(() => turnItemPositions.invalidateCache?.())
+              : Effect.void,
+          ),
           Effect.tap(publish),
           Effect.ensuring(Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void))),
         );

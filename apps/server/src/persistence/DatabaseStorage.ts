@@ -19,9 +19,8 @@ import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenanc
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
-// Bound each reclaim pass to one minute of churn, batched in 32-page chunks.
+// Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
-const RECLAIM_CHUNK_PAGES = 32;
 const COMPACTION_INTERVAL = Duration.hours(6);
 
 export class DatabaseStorage extends Context.Service<
@@ -119,23 +118,20 @@ const make = Effect.gen(function* () {
   );
 
   const reclaim = Effect.suspend(() => {
-    let reclaimed = 0;
+    let page = 0;
     return Effect.gen(function* () {
       if (!(yield* readLayout).incrementalVacuum) return;
-      const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      const target = Math.min(free[0]?.freelist_count ?? 0, RECLAIM_PAGES_PER_PASS);
-      while (reclaimed < target) {
-        const chunk = Math.min(RECLAIM_CHUNK_PAGES, target - reclaimed);
-        yield* sql.unsafe(`PRAGMA incremental_vacuum(${chunk})`);
-        reclaimed += chunk;
-        if (reclaimed < target) yield* Effect.yieldNow;
+      // The driver steps once per statement; incremental_vacuum frees one page per step. Yield between pages.
+      for (; page < RECLAIM_PAGES_PER_PASS; page++) {
+        const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+        if ((free[0]?.freelist_count ?? 0) === 0) break;
+        yield* sql`PRAGMA incremental_vacuum(1)`;
+        yield* Effect.yieldNow;
       }
     }).pipe(
-      Effect.ensuring(
-        Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
-      ),
+      Effect.ensuring(Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", page))),
       Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
-      // The pass owns the span; tracing each chunk's PRAGMA floods the server trace.
+      // The pass owns the span; tracing each page's two PRAGMAs floods the server trace.
       Effect.withTracerEnabled(false),
       Effect.withSpan("DatabaseStorage.reclaim"),
     );

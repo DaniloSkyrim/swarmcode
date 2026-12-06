@@ -137,7 +137,11 @@ interface ClosingRegisteredInstance {
 type RegisteredInstance = ActiveRegisteredInstance | ClosingRegisteredInstance;
 
 type RegisterAction =
-  | { readonly _tag: "Registered"; readonly instance: DesktopBackendInstance }
+  | {
+      readonly _tag: "Registered";
+      readonly instance: DesktopBackendInstance;
+      readonly scope: Scope.Closeable;
+    }
   | { readonly _tag: "Wait"; readonly done: Deferred.Deferred<void> };
 
 type UnregisterAction =
@@ -361,8 +365,6 @@ export const layer = Layer.effect(
                 Scope.provide(instanceScope),
                 Effect.provide(factoryContext),
               );
-              yield* watchInstance(instance, instanceScope);
-              yield* notifyChanged;
               const next = new Map(current);
               next.set(spec.id, {
                 _tag: "Active",
@@ -370,7 +372,7 @@ export const layer = Layer.effect(
                 scope: Option.some(instanceScope),
               });
               return [
-                { _tag: "Registered", instance } as const,
+                { _tag: "Registered", instance, scope: instanceScope } as const,
                 next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
               ] as const;
             });
@@ -378,7 +380,11 @@ export const layer = Layer.effect(
         ).pipe(
           Effect.flatMap((result) =>
             result._tag === "Registered"
-              ? Effect.succeed(result.instance)
+              ? watchInstance(result.instance, result.scope).pipe(
+                  Effect.andThen(notifyChanged),
+                  Effect.uninterruptible,
+                  Effect.as(result.instance),
+                )
               : Deferred.await(result.done).pipe(Effect.andThen(register(spec))),
           ),
         ),

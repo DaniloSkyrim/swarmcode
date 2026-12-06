@@ -1523,3 +1523,75 @@ it.effect("persists, preserves, updates, and clears optional bee personality met
     }),
   ),
 );
+
+it.effect("retries coalesced listSummaries waiters when the leader fiber is interrupted", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-service-coalesce-" });
+    const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer));
+    const configLayer = ServerConfig.ServerConfig.layerTest(
+      process.cwd(),
+      path.join(directory, "home"),
+    ).pipe(Layer.provideMerge(platformLayer));
+    const baseStoreLayer = BotStore.layer.pipe(
+      Layer.provide(BotDatabase.layerConfig),
+      Layer.provide(configLayer),
+    );
+    const firstListStarted = yield* Deferred.make<void>();
+    const blockFirstList = yield* Deferred.make<void>();
+    let armed = false;
+    let listBotsCalls = 0;
+    const interceptingStoreLayer = Layer.effect(
+      BotStore.BotStore,
+      Effect.map(BotStore.BotStore, (store) => ({
+        ...store,
+        listBots: (input) =>
+          Effect.suspend(() => {
+            if (!armed) return store.listBots(input);
+            listBotsCalls += 1;
+            if (listBotsCalls === 1) {
+              return Deferred.succeed(firstListStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(blockFirstList)),
+                Effect.andThen(store.listBots(input)),
+              );
+            }
+            return store.listBots(input);
+          }),
+      })),
+    ).pipe(Layer.provide(baseStoreLayer));
+    const serviceLayer = BotService.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(interceptingStoreLayer, memoryLayer, configLayer)),
+    );
+
+    return yield* Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const created = yield* service.create({ name: "Coalesce Bot" });
+      armed = true;
+
+      const leader = yield* Effect.forkChild(service.listSummaries());
+      yield* Deferred.await(firstListStarted);
+
+      const waiterA = yield* Effect.forkChild(service.listSummaries());
+      const waiterB = yield* Effect.forkChild(service.listSummaries());
+      yield* Effect.yieldNow;
+
+      yield* Fiber.interrupt(leader);
+
+      const [summariesA, summariesB] = yield* Effect.all([
+        Fiber.join(waiterA),
+        Fiber.join(waiterB),
+      ]);
+      assert.deepStrictEqual(
+        summariesA.map((bot) => bot.id),
+        [created.id],
+      );
+      assert.deepStrictEqual(
+        summariesB.map((bot) => bot.id),
+        [created.id],
+      );
+      assert.isAtLeast(listBotsCalls, 2);
+    }).pipe(Effect.provide(serviceLayer));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);

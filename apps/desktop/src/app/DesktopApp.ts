@@ -104,13 +104,16 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
 
   const net = yield* NetService.NetService;
   for (let port = startPort; port <= MAX_TCP_PORT; port += 1) {
-    const probes = yield* Effect.forEach(
-      DESKTOP_BACKEND_PORT_PROBE_HOSTS,
-      (host) => net.canListenOnHost(port, host),
-      { concurrency: "unbounded" },
-    );
+    // Probe overlapping loopback/wildcard hosts sequentially so dual-stack binds do not self-collide.
+    let available = true;
+    for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
+      if (!(yield* net.canListenOnHost(port, host))) {
+        available = false;
+        break;
+      }
+    }
 
-    if (probes.every(Boolean)) {
+    if (available) {
       return {
         port,
         selectedByScan: true,

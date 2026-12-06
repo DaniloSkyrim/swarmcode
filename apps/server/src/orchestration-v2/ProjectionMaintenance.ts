@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -14,6 +15,7 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -93,6 +95,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const turnItemPositions = yield* Effect.serviceOption(
+      TurnItemPositionStore.TurnItemPositionStoreV2,
+    );
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -462,7 +467,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             AND ${stillDeleted}
         `;
         for (const table of DELETED_THREAD_CONTENT_TABLES) {
-          yield* drain(sql`
+          const before = purged;
+          const deleteTable = drain(sql`
             DELETE FROM ${sql(table)}
             WHERE rowid IN (
               SELECT rowid FROM ${sql(table)} WHERE thread_id = ${threadId} LIMIT ${PURGE_BATCH_SIZE}
@@ -470,6 +476,20 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND ${stillDeleted}
             RETURNING 1 AS purged
           `);
+          if (
+            table === "orchestration_v2_turn_item_positions" &&
+            Option.isSome(turnItemPositions)
+          ) {
+            yield* deleteTable.pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (purged > before) turnItemPositions.value.invalidateCache?.();
+                }),
+              ),
+            );
+          } else {
+            yield* deleteTable;
+          }
         }
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
         yield* drain(sql`

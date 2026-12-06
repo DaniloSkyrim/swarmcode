@@ -25,6 +25,7 @@ import {
   linkOriginIsFenced,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -287,36 +288,62 @@ const make = Effect.gen(function* () {
   });
 
   // Coalesce concurrent listSummaries calls (e.g. N WS subscribers waking together) into one read.
-  let inFlightAllSummaries: Deferred.Deferred<ReadonlyArray<BotSummary>, BotServiceError> | null =
-    null;
-  const loadAllSummariesCoalesced = Effect.fnUntraced(function* () {
-    if (inFlightAllSummaries !== null) {
-      return yield* Deferred.await(inFlightAllSummaries);
+  type AllSummariesOutcome =
+    | { readonly _tag: "ok"; readonly summaries: ReadonlyArray<BotSummary> }
+    | { readonly _tag: "retry" };
+  let inFlightAllSummaries: Deferred.Deferred<AllSummariesOutcome, BotServiceError> | null = null;
+  const loadAllSummariesCoalesced: Effect.Effect<
+    ReadonlyArray<BotSummary>,
+    BotServiceError
+  > = Effect.suspend(() => {
+    const existing = inFlightAllSummaries;
+    if (existing !== null) {
+      return Deferred.await(existing).pipe(
+        Effect.flatMap((outcome) =>
+          outcome._tag === "ok" ? Effect.succeed(outcome.summaries) : loadAllSummariesCoalesced,
+        ),
+      );
     }
-    const deferred = yield* Deferred.make<ReadonlyArray<BotSummary>, BotServiceError>();
-    inFlightAllSummaries = deferred;
-    const exit = yield* Effect.exit(
+    return Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const bots = yield* store
-          .listBots({ includeArchived: true })
-          .pipe(Effect.mapError(serviceError("bots.list")));
-        return yield* Effect.forEach(bots, summarize, { concurrency: 8 });
+        const raced = inFlightAllSummaries;
+        if (raced !== null) {
+          const outcome = yield* restore(Deferred.await(raced));
+          return outcome._tag === "ok"
+            ? outcome.summaries
+            : yield* restore(loadAllSummariesCoalesced);
+        }
+        const deferred = yield* Deferred.make<AllSummariesOutcome, BotServiceError>();
+        inFlightAllSummaries = deferred;
+        return yield* restore(
+          Effect.gen(function* () {
+            const bots = yield* store
+              .listBots({ includeArchived: true })
+              .pipe(Effect.mapError(serviceError("bots.list")));
+            return yield* Effect.forEach(bots, summarize, { concurrency: 8 });
+          }),
+        ).pipe(
+          Effect.onExit((exit) => {
+            if (inFlightAllSummaries === deferred) inFlightAllSummaries = null;
+            if (Exit.isSuccess(exit)) {
+              return Deferred.succeed(deferred, { _tag: "ok", summaries: exit.value }).pipe(
+                Effect.asVoid,
+              );
+            }
+            if (Cause.hasInterruptsOnly(exit.cause)) {
+              return Deferred.succeed(deferred, { _tag: "retry" }).pipe(Effect.asVoid);
+            }
+            return Deferred.failCause(deferred, exit.cause).pipe(Effect.asVoid);
+          }),
+        );
       }),
-    ).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (inFlightAllSummaries === deferred) inFlightAllSummaries = null;
-        }),
-      ),
     );
-    yield* Deferred.done(deferred, exit);
-    return yield* Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.failCause(exit.cause);
   });
 
   const listSummaries: BotService["Service"]["listSummaries"] = Effect.fn(
     "BotService.listSummaries",
   )(function* (input) {
-    const all = yield* loadAllSummariesCoalesced();
+    const all = yield* loadAllSummariesCoalesced;
     return input?.includeArchived === true ? all : all.filter((bot) => bot.archivedAt === null);
   });
 

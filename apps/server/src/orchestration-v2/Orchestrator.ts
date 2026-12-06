@@ -18652,6 +18652,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
+  // Start at the latest sequence; awareness needs no historical replay.
+  const defaultStreamDomainEvents = Stream.unwrap(
+    eventSink
+      .latestSequence()
+      .pipe(Effect.map((latest) => eventSink.stream({ afterSequence: latest }))),
+  ).pipe(
+    Stream.map((stored) => stored.event),
+    Stream.mapError(
+      (cause) =>
+        new OrchestratorDomainEventStreamError({
+          cause,
+        }),
+    ),
+  );
+
   return OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,
@@ -18909,22 +18924,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       ),
-    // Start at the latest sequence; awareness needs no historical replay.
-    streamDomainEvents: Stream.unwrap(
-      eventSink
-        .latestSequence()
-        .pipe(Effect.map((latest) => eventSink.stream({ afterSequence: latest }))),
-    ).pipe(
-      Stream.map((stored) => stored.event),
-      Stream.mapError(
-        (cause) =>
-          new OrchestratorDomainEventStreamError({
-            cause,
-          }),
-      ),
-    ),
-    streamDomainEventsByTypes: (eventTypes) =>
-      Stream.unwrap(
+    streamDomainEvents: defaultStreamDomainEvents,
+    // Respect `{ ...orchestrator, streamDomainEvents }` overrides instead of bypassing them.
+    streamDomainEventsByTypes(eventTypes) {
+      if (this.streamDomainEvents !== defaultStreamDomainEvents) {
+        const allowed = new Set(eventTypes);
+        return this.streamDomainEvents.pipe(Stream.filter((event) => allowed.has(event.type)));
+      }
+      return Stream.unwrap(
         eventSink
           .latestSequence()
           .pipe(Effect.map((latest) => eventSink.stream({ afterSequence: latest, eventTypes }))),
@@ -18936,7 +18943,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause,
             }),
         ),
-      ),
+      );
+    },
   });
 });
 

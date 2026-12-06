@@ -924,12 +924,16 @@ export const make = Effect.gen(function* () {
     const agentReads = yield* FiberMap.make<string>();
     const syncReads = yield* FiberMap.make<string>();
     const finished = new Set<string>();
+    // Layer.mock proxies unprovided optional methods as throwing stubs; check own-property presence.
     const watchEvents =
-      engine.streamDomainEventsByTypes?.([
-        "run.updated",
-        "turn-item.updated",
-        "thread.pull-request-synced",
-      ]) ?? engine.streamDomainEvents;
+      Object.hasOwn(engine, "streamDomainEventsByTypes") &&
+      typeof engine.streamDomainEventsByTypes === "function"
+        ? engine.streamDomainEventsByTypes([
+            "run.updated",
+            "turn-item.updated",
+            "thread.pull-request-synced",
+          ])
+        : engine.streamDomainEvents;
     yield* forkParked(
       Stream.runForEach(watchEvents, (event) => {
         if (event.type === "thread.pull-request-synced") {
