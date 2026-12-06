@@ -127,7 +127,11 @@ export type DesktopWindowError =
   | PreviewManager.PreviewManagerError;
 
 export type MainWindowZoomDirection = "in" | "out" | "reset";
-export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
+export type MainWindowContentsCommand =
+  | "reload"
+  | "forceReload"
+  | "reloadSafeTheme"
+  | "toggleDevTools";
 
 export class DesktopWindow extends Context.Service<
   DesktopWindow,
@@ -1334,7 +1338,13 @@ export const make = Effect.gen(function* () {
       const webContents = window.value.webContents;
       if (command === "reload") webContents.reload();
       else if (command === "forceReload") webContents.reloadIgnoringCache();
-      else webContents.toggleDevTools();
+      else if (command === "reloadSafeTheme") {
+        const currentUrl = webContents.getURL();
+        const url = currentUrl ? URL.parse(currentUrl) : null;
+        if (url === null) return;
+        url.searchParams.set("safeTheme", "1");
+        void webContents.loadURL(url.toString());
+      } else webContents.toggleDevTools();
     }),
     syncAppearance: Effect.gen(function* () {
       const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;

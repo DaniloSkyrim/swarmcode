@@ -402,13 +402,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     typeof requestAnimationFrame === "function" &&
     typeof document !== "undefined" &&
     document.visibilityState === "visible"
-      ? Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              requestAnimationFrame(() => {
-                requestAnimationFrame(() => resolve());
-              });
-            }),
+      ? Effect.callback<void>((resume) => {
+          let firstFrameId: number | null = null;
+          let secondFrameId: number | null = null;
+          firstFrameId = requestAnimationFrame(() => {
+            firstFrameId = null;
+            secondFrameId = requestAnimationFrame(() => {
+              secondFrameId = null;
+              resume(Effect.void);
+            });
+          });
+          return Effect.sync(() => {
+            if (typeof cancelAnimationFrame === "function") {
+              if (firstFrameId !== null) cancelAnimationFrame(firstFrameId);
+              if (secondFrameId !== null) cancelAnimationFrame(secondFrameId);
+            }
+          });
+        }).pipe(
+          // Backgrounding or unloading stalls rAF; bound the finalizer wait so persist runs.
+          Effect.interruptible,
+          Effect.timeoutOption("64 millis"),
+          Effect.asVoid,
         )
       : Effect.void;
 

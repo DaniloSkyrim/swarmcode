@@ -37,6 +37,7 @@ function readTops(list: HTMLElement) {
 export function createSidebarShiftGuard(list: HTMLElement) {
   const view = list.ownerDocument.defaultView;
   let tops = readTops(list);
+  let knownRows = new Set<HTMLElement>(tops.keys());
   const movedAt = new WeakMap<Element, number>();
   let lastInputAt = Number.NEGATIVE_INFINITY;
   // Pointers still down on a dropped press. Only their own release or cancel ends the drop, so
@@ -111,12 +112,21 @@ export function createSidebarShiftGuard(list: HTMLElement) {
       const now = performance.now();
       // A list filling from empty slid nothing under the pointer.
       const ownMove = tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
+      const syncKnownRows = () => {
+        const current = new Set<HTMLElement>();
+        for (const child of list.children) {
+          if (child instanceof HTMLElement) current.add(child);
+        }
+        knownRows = current;
+      };
       if (measured !== undefined) {
         const next = new Map<HTMLElement, number>();
         for (const [row, position] of measured) {
           next.set(row, position.top);
           const previous = tops.get(row);
           if (previous === position.top) continue;
+          // Known rows entering viewport visibility establish a baseline without dropping clicks.
+          if (previous === undefined && knownRows.has(row)) continue;
           if (previous !== undefined && Math.abs(position.top - previous) * 2 < position.height) {
             continue;
           }
@@ -124,6 +134,7 @@ export function createSidebarShiftGuard(list: HTMLElement) {
           else movedAt.set(row, now);
         }
         tops = next;
+        syncKnownRows();
         return;
       }
       const next = readTops(list);
@@ -138,6 +149,7 @@ export function createSidebarShiftGuard(list: HTMLElement) {
         else movedAt.set(row, now);
       }
       tops = next;
+      syncKnownRows();
     },
     dispose() {
       view?.removeEventListener("pointerdown", onPointerDown, { capture: true });

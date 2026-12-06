@@ -88,7 +88,7 @@ export function SwarmHoneycombArt({ compact = false }: { readonly compact?: bool
           <path
             d="M28 66L0 50V16L28 0l28 16v34L28 66v34"
             style={{ stroke: "var(--stage-night-line)" }}
-            strokeWidth="1"
+            strokeWidth="2.78"
             strokeOpacity="0.14"
           />
         </pattern>

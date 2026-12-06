@@ -85,7 +85,11 @@ export interface InterfaceDensityStop {
 }
 
 export const INTERFACE_DENSITY_STOPS: ReadonlyArray<InterfaceDensityStop> = [
-  { id: "compact", label: msg("Compact"), fontSize: 14 },
+  {
+    id: "compact",
+    label: msg({ context: "interface density stop, adjective" })`Compact`,
+    fontSize: 14,
+  },
   { id: "comfortable", label: msg("Comfortable"), fontSize: 16 },
   { id: "spacious", label: msg("Spacious"), fontSize: 18 },
 ];
@@ -233,7 +237,7 @@ export function AccentPresetRow() {
         control={
           <RadioGroupPrimitive
             aria-label={gt`Accent`}
-            className="flex flex-wrap items-center gap-1"
+            className="flex flex-wrap items-center"
             value={settings.accentPreset}
             onValueChange={(value) => {
               if (isAccentPreset(value)) {
@@ -250,13 +254,18 @@ export function AccentPresetRow() {
                   value={preset.id}
                   aria-label={presetLabel}
                   title={presetLabel}
-                  className="relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none transition-shadow duration-150 hover:ring-2 hover:ring-inset hover:ring-ring/50 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring data-checked:ring-2 data-checked:ring-inset data-checked:ring-ring"
+                  className="group relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
                 >
                   <span
                     aria-hidden
-                    className="size-5 rounded-full"
-                    style={{ backgroundColor: fill }}
-                  />
+                    className="flex size-7 items-center justify-center rounded-full transition-shadow duration-150 group-hover:ring-2 group-hover:ring-inset group-hover:ring-ring/50 group-data-checked:ring-2 group-data-checked:ring-inset group-data-checked:ring-ring"
+                  >
+                    <span
+                      aria-hidden
+                      className="size-5 rounded-full"
+                      style={{ backgroundColor: fill }}
+                    />
+                  </span>
                 </RadioPrimitive.Root>
               );
             })}

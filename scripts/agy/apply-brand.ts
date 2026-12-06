@@ -411,8 +411,19 @@ const edits = (
     ],
   },
   {
+    file: "apps/web/src/components/swarm/SwarmAppearanceControls.tsx",
+    replace: [
+      [`themeState.theme !== "system" ||`, `themeState.theme !== "swarmcode" ||`],
+      [`  setTheme("system");`, `  setTheme("swarmcode");`],
+    ],
+  },
+  {
     file: "apps/web/src/components/settings/ThemePreviewCircles.tsx",
     replace: [[`label: "T3 Code",`, `label: "Neutral",`]],
+  },
+  {
+    file: "packages/shared/src/mobileTheme.ts",
+    replace: [[`label: "T3 Code" },`, `label: "Neutral" },`]],
   },
   {
     file: "apps/web/src/components/SidebarStageBackdrop.tsx",

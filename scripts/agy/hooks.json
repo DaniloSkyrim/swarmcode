@@ -859,11 +859,11 @@
     },
     {
       "file": "apps/web/index.html",
-      "snippets": ["swarmcode: {", "\"swarmcode-hive\""]
+      "snippets": ["swarmcode: {", "\"swarmcode-hive\"", "builtInModes?.[0] ?? \"light\""]
     },
     {
       "file": "apps/web/src/components/settings/ThemeSettings.tsx",
-      "snippets": ["...SWARMCODE_THEMES,"]
+      "snippets": ["...SWARMCODE_THEMES,", "singleAppearanceOf(maintainerTheme)"]
     },
     {
       "file": "apps/web/src/components/settings/AppearanceSettingsPanel.tsx",
@@ -883,7 +883,11 @@
     },
     {
       "file": "apps/desktop/src/window/DesktopApplicationMenu.ts",
-      "snippets": ["safeTheme"]
+      "snippets": ["reloadSafeTheme"]
+    },
+    {
+      "file": "apps/desktop/src/window/DesktopWindow.ts",
+      "snippets": ["reloadSafeTheme"]
     },
     {
       "file": "apps/web/src/components/settings/ThemeEditorPanel.tsx",

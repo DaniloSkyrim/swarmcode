@@ -27,6 +27,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
   const observedRows = new Set<HTMLElement>();
   const visibleRows = new Set<HTMLElement>();
+  const knownRows = new Set<HTMLElement>();
   let hasObservedVisibility = false;
   const visibilityObserver =
     scroller !== null && typeof IntersectionObserver !== "undefined"
@@ -176,8 +177,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       for (const node of parent.children) {
         if (node instanceof HTMLElement && !exiting.has(node)) children.push(node);
       }
+      const currentSet = new Set(children);
       if (visibilityObserver !== null) {
-        const currentSet = new Set(children);
         for (const node of observedRows) {
           if (!currentSet.has(node)) {
             visibilityObserver.unobserve(node);
@@ -195,13 +196,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       const filterByVisibility =
         visibilityObserver !== null &&
         hasObservedVisibility &&
+        visibleRows.size > 0 &&
         children.length > VIEWPORT_OBSERVER_ROW_THRESHOLD;
       const next = new Map<HTMLElement, RowPosition>();
       for (const node of children) {
-        if (filterByVisibility && !visibleRows.has(node) && positions?.has(node) !== true) {
-          continue;
-        }
-        if (filterByVisibility && !visibleRows.has(node)) {
+        if (
+          filterByVisibility &&
+          !visibleRows.has(node) &&
+          (positions === null || knownRows.has(node))
+        ) {
           // Off-screen content-visibility:auto rows stay layout-skipped.
           continue;
         }
@@ -215,10 +218,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       let fadeCount = 0;
       if (positions !== null) {
         for (const [node, position] of positions) {
-          if (!next.has(node) && position.height > 0) fadeCount++;
+          if (!currentSet.has(node) && position.height > 0) fadeCount++;
         }
         for (const [node, position] of next) {
-          if (!positions.has(node) && position.height > 0) fadeCount++;
+          if (!positions.has(node) && !knownRows.has(node) && position.height > 0) fadeCount++;
         }
       }
       const shouldAnimate =
@@ -258,7 +261,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           movedDelta.set(node, previousTop + remainingOffset(node) - position.top + shift);
         }
         for (const [node, position] of positions!) {
-          if (next.has(node)) continue;
+          if (currentSet.has(node)) continue;
           const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), (n) => next.has(n));
           fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
         }
@@ -277,8 +280,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           const position = next.get(node)!;
           const previousTop = positions!.get(node)?.top;
           if (previousTop === undefined) {
-            if (position.height > 0) {
-              const delta = ridingDelta(nextOrder, index, (n) => positions!.has(n));
+            if (!knownRows.has(node) && position.height > 0) {
+              const delta = ridingDelta(
+                nextOrder,
+                index,
+                (n) => positions!.has(n) || knownRows.has(n),
+              );
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
               const animation = node.animate(
                 [
@@ -313,6 +320,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         }
         released = null;
       }
+      for (const node of knownRows) {
+        if (!currentSet.has(node)) knownRows.delete(node);
+      }
+      for (const node of children) {
+        knownRows.add(node);
+      }
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
       return next;
@@ -337,6 +350,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       visibilityObserver?.disconnect();
       observedRows.clear();
       visibleRows.clear();
+      knownRows.clear();
       scroller?.removeEventListener("scroll", trackScroll);
       parent.style.paddingBottom = originalPaddingBottom;
       disposed = true;

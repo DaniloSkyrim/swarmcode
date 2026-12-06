@@ -854,7 +854,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const activeThreadSwarmOpen = useRightPanelStore(
     (state) =>
-      activeThread !== null &&
+      activeThread != null &&
       selectActiveRightPanel(
         state.byThreadKey,
         scopeThreadRef(activeThread.environmentId, activeThread.id),

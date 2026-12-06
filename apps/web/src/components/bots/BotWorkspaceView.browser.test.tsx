@@ -155,6 +155,7 @@ vi.mock("~/state/entities", async (importOriginal) => ({
 vi.mock("~/state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/environments")>()),
   usePrimaryEnvironmentId: () => "environment:a",
+  useEnvironmentHttpBaseUrl: () => "http://localhost:3773",
 }));
 vi.mock("~/state/preview", () => ({ previewEnvironment: { open: {} } }));
 vi.mock("~/state/server", async (importOriginal) => ({
@@ -213,15 +214,20 @@ vi.mock("~/state/bots", () => {
     },
     botsListAtom: "bots-list",
     botsListStatusAtom: "bots-list-status",
+    botsWithArchivedListAtom: "bots-list",
     useBotsSupported: () => true,
     useConfigureBotConnectedApp: command,
     useCreateBrowserProfileForBot: () => vi.fn(async () => null),
+    useDeleteBot: command,
+    useDeleteBotMemoryFile: command,
+    useDeleteBotPlaybook: command,
     useDeleteBotScheduledTask: command,
     useEnsureBotMainThread: command,
     useRunBotScheduledTaskNow: command,
     useSaveBotPlaybook: command,
     useStartBotWorkflow: () => fixture.startWorkflow,
     useStopBotWorkflow: () => fixture.stopWorkflow,
+    useTestBotConnectedApp: command,
     useToggleBotScheduledTask: command,
     useUpdateBot: command,
     useUpsertBotScheduledTask: command,

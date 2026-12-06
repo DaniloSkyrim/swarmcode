@@ -60,33 +60,59 @@ html[data-theme-id="swarmcode-hive"] {
   --stage-night-sparkle: var(--stage-night-line);
 }
 
-/* Accent presets repaint only the Neutral theme (no data-theme-id). Named themes own their accent. */
+/* Accent presets repaint only the Neutral theme (no data-theme-id). Named themes own their accent.
+   Literal per-appearance values are required so Canvas 2D consumers can assign --primary directly. */
 html[data-accent-preset="honey"]:is(:not([data-theme-id]), [data-theme-id=""]) {
-  --primary: light-dark(oklch(0.52 0.112 74), oklch(0.845 0.16 88));
-  --primary-foreground: light-dark(oklch(0.995 0.012 95), oklch(0.19 0.035 290));
+  --primary: oklch(0.52 0.112 74);
+  --primary-foreground: oklch(0.995 0.012 95);
   --update-foreground: var(--primary);
+
+  @variant dark {
+    --primary: oklch(0.845 0.16 88);
+    --primary-foreground: oklch(0.19 0.035 290);
+  }
 }
 
 html[data-accent-preset="violet"]:is(:not([data-theme-id]), [data-theme-id=""]) {
-  --primary: light-dark(oklch(0.5 0.19 291), oklch(0.74 0.15 292));
-  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.17 0.03 290));
+  --primary: oklch(0.5 0.19 291);
+  --primary-foreground: oklch(1 0 0);
   --update-foreground: var(--primary);
+
+  @variant dark {
+    --primary: oklch(0.74 0.15 292);
+    --primary-foreground: oklch(0.17 0.03 290);
+  }
 }
 
 html[data-accent-preset="frost"]:is(:not([data-theme-id]), [data-theme-id=""]) {
-  --primary: light-dark(oklch(0.52 0.115 246), oklch(0.8 0.075 244));
-  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.2 0.03 250));
+  --primary: oklch(0.52 0.115 246);
+  --primary-foreground: oklch(1 0 0);
   --update-foreground: var(--primary);
+
+  @variant dark {
+    --primary: oklch(0.8 0.075 244);
+    --primary-foreground: oklch(0.2 0.03 250);
+  }
 }
 
 html[data-accent-preset="emerald"]:is(:not([data-theme-id]), [data-theme-id=""]) {
-  --primary: light-dark(oklch(0.5 0.115 160), oklch(0.8 0.13 160));
-  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.19 0.03 165));
+  --primary: oklch(0.5 0.115 160);
+  --primary-foreground: oklch(1 0 0);
   --update-foreground: var(--primary);
+
+  @variant dark {
+    --primary: oklch(0.8 0.13 160);
+    --primary-foreground: oklch(0.19 0.03 165);
+  }
 }
 
 html[data-accent-preset="rose"]:is(:not([data-theme-id]), [data-theme-id=""]) {
-  --primary: light-dark(oklch(0.53 0.185 14), oklch(0.76 0.15 12));
-  --primary-foreground: light-dark(oklch(1 0 0), oklch(0.2 0.035 10));
+  --primary: oklch(0.53 0.185 14);
+  --primary-foreground: oklch(1 0 0);
   --update-foreground: var(--primary);
+
+  @variant dark {
+    --primary: oklch(0.76 0.15 12);
+    --primary-foreground: oklch(0.2 0.035 10);
+  }
 }

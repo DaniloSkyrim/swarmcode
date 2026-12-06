@@ -121,7 +121,11 @@ import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "..
 import { Skeleton } from "../ui/skeleton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { createModelSelection, modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  modelSelectionsEqual,
+  pickModelSelection,
+} from "@t3tools/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -1972,7 +1976,10 @@ function ScheduledTaskEditorForm({
                 isComposerOwned={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onInstanceModelChange={(instanceId, model, nextModelOptions) => {
-                  const nextSelection = createModelSelection(instanceId, model, nextModelOptions);
+                  const nextSelection =
+                    nextModelOptions !== undefined
+                      ? createModelSelection(instanceId, model, nextModelOptions)
+                      : pickModelSelection(activeSelection ?? null, instanceId, model);
                   if (activeSelection && modelSelectionsEqual(activeSelection, nextSelection))
                     return;
                   setDraft((current) => ({
