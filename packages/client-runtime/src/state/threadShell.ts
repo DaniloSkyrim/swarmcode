@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { sameData, sameDataExceptKeys } from "./sameData.ts";
-import { getShellThreadsReplacementIndex } from "./shellReducer.ts";
+import { getShellThreadsReplacementIndices } from "./shellReducer.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } from "./models.ts";
@@ -445,18 +445,23 @@ export function createEnvironmentThreadShellAtoms(input: {
     return Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
       const next = get(environmentThreadsAtom(environmentId));
       if (next === lastSeen) return previous;
-      const replacedIndex = getShellThreadsReplacementIndex(lastSeen, next);
-      if (replacedIndex >= 0) {
-        const before = lastSeen[replacedIndex];
-        const after = next[replacedIndex];
-        lastSeen = next;
-        if (
-          before !== undefined &&
-          after !== undefined &&
-          sameThreadShellStructure(before, after)
-        ) {
-          return previous;
+      const replacedIndices = getShellThreadsReplacementIndices(lastSeen, next);
+      if (replacedIndices !== undefined) {
+        let structureUnchanged = true;
+        for (const index of replacedIndices) {
+          const before = lastSeen[index];
+          const after = next[index];
+          if (
+            before === undefined ||
+            after === undefined ||
+            !sameThreadShellStructure(before, after)
+          ) {
+            structureUnchanged = false;
+            break;
+          }
         }
+        lastSeen = next;
+        if (structureUnchanged) return previous;
         previous = next;
         return previous;
       }
@@ -481,27 +486,28 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-structure-index:${environmentId}`)),
   );
 
-  // Per-environment incremental thread store: a single-thread update notifies only that
-  // thread's listeners in O(1) instead of waking every mounted threadShellAtom row.
+  // Per-environment incremental thread store tied 1:1 to mount lifetime so removed environments
+  // clean up automatically and multi-thread swarm batches notify only changed threads in O(K).
   type ThreadListener = (thread: OrchestrationV2ThreadShell | null) => void;
   interface EnvironmentThreadStore {
     lastSeen: ReadonlyArray<OrchestrationV2ThreadShell>;
     byId: Map<ThreadId, OrchestrationV2ThreadShell>;
     readonly listeners: Map<ThreadId, Set<ThreadListener>>;
   }
-  const threadStores = new Map<EnvironmentId, EnvironmentThreadStore>();
-  const getThreadStore = (environmentId: EnvironmentId): EnvironmentThreadStore => {
-    let store = threadStores.get(environmentId);
-    if (store === undefined) {
-      store = {
+  const environmentThreadStoreAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): EnvironmentThreadStore => {
+      const store: EnvironmentThreadStore = {
         lastSeen: EMPTY_THREADS,
         byId: new Map(),
         listeners: new Map(),
       };
-      threadStores.set(environmentId, store);
-    }
-    return store;
-  };
+      get.addFinalizer(() => {
+        store.listeners.clear();
+        store.byId.clear();
+      });
+      return store;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-store:${environmentId}`)),
+  );
   const notifyThreadListeners = (
     store: EnvironmentThreadStore,
     threadId: ThreadId,
@@ -512,20 +518,22 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const listener of set) listener(thread);
   };
   const environmentThreadStoreSyncAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const store = getThreadStore(environmentId);
+    Atom.make((get): EnvironmentThreadStore => {
+      const store = get(environmentThreadStoreAtom(environmentId));
       const next = get(environmentThreadsAtom(environmentId));
-      if (next === store.lastSeen) return store.byId;
-      const replacedIndex = getShellThreadsReplacementIndex(store.lastSeen, next);
-      if (replacedIndex >= 0) {
-        const updated = next[replacedIndex]!;
-        const prior = store.byId.get(updated.id);
+      if (next === store.lastSeen) return store;
+      const replacedIndices = getShellThreadsReplacementIndices(store.lastSeen, next);
+      if (replacedIndices !== undefined) {
         store.lastSeen = next;
-        if (prior !== updated) {
-          store.byId.set(updated.id, updated);
-          notifyThreadListeners(store, updated.id, updated);
+        for (const index of replacedIndices) {
+          const updated = next[index]!;
+          const prior = store.byId.get(updated.id);
+          if (prior !== updated) {
+            store.byId.set(updated.id, updated);
+            notifyThreadListeners(store, updated.id, updated);
+          }
         }
-        return store.byId;
+        return store;
       }
       const nextById = new Map<ThreadId, OrchestrationV2ThreadShell>();
       for (const thread of next) nextById.set(thread.id, thread);
@@ -542,8 +550,8 @@ export function createEnvironmentThreadShellAtoms(input: {
           notifyThreadListeners(store, threadId, null);
         }
       }
-      return store.byId;
-    }).pipe(Atom.withLabel(`environment-thread-store-sync:${environmentId}`)),
+      return store;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-store-sync:${environmentId}`)),
   );
 
   const threadSourceAtomFamily = Atom.family((key: string) => {
@@ -551,8 +559,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     return Atom.make((get): OrchestrationV2ThreadShell | null => {
       const syncAtom = environmentThreadStoreSyncAtom(ref.environmentId);
       get.mount(syncAtom);
-      const byId = get.once(syncAtom);
-      const store = getThreadStore(ref.environmentId);
+      const store = get.once(syncAtom);
       const listener: ThreadListener = (next) => get.setSelf(next);
       let set = store.listeners.get(ref.threadId);
       if (set === undefined) {
@@ -566,7 +573,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         current.delete(listener);
         if (current.size === 0) store.listeners.delete(ref.threadId);
       });
-      return byId.get(ref.threadId) ?? null;
+      return store.byId.get(ref.threadId) ?? null;
     }).pipe(Atom.withLabel(`environment-thread-source:${key}`));
   });
 

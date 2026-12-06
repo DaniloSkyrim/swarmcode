@@ -1142,6 +1142,13 @@ export interface AcpSessionRuntimeStartOverrides {
   readonly extraRoots?: ReadonlyArray<string>;
   readonly sessionMeta?: AcpSessionRuntimeOptions["sessionMeta"];
   readonly protocolLogging?: AcpSessionRuntimeOptions["protocolLogging"];
+  readonly requestLogger?: AcpSessionRuntimeOptions["requestLogger"];
+  readonly interruptPromptOnCancel?: AcpSessionRuntimeOptions["interruptPromptOnCancel"];
+  readonly onTermination?: AcpSessionRuntimeOptions["onTermination"];
+  readonly onIncomingRequest?: AcpSessionRuntimeOptions["onIncomingRequest"];
+  readonly onOutgoingResponse?: AcpSessionRuntimeOptions["onOutgoingResponse"];
+  readonly onOutgoingResponseFailure?: AcpSessionRuntimeOptions["onOutgoingResponseFailure"];
+  readonly onUndecodableNotification?: AcpSessionRuntimeOptions["onUndecodableNotification"];
 }
 
 export class AcpSessionRuntime extends Context.Service<
@@ -1440,12 +1447,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     yield* Effect.gen(function* () {
       yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
       yield* Queue.offer(eventQueue, { _tag: "ConnectionTerminated", error: enriched });
-      yield* options.onTermination?.(enriched) ?? Effect.void;
+      yield* (startOverrides.onTermination ?? options.onTermination)?.(enriched) ?? Effect.void;
     }).pipe(Effect.ensuring(Deferred.succeed(terminationRecorded, undefined)));
   });
 
-  const logRequest = (event: AcpSessionRequestLogEvent) =>
-    options.requestLogger ? options.requestLogger(event) : Effect.void;
+  const logRequest = (event: AcpSessionRequestLogEvent) => {
+    const effectiveRequestLogger = startOverrides.requestLogger ?? options.requestLogger;
+    return effectiveRequestLogger ? effectiveRequestLogger(event) : Effect.void;
+  };
 
   const runLoggedSessionWrite = <A>(
     method: string,
@@ -1826,26 +1835,43 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         : {}),
       ...(options.protocolLogging?.logger
         ? {
-            logger: (event) =>
-              (startOverrides.protocolLogging?.logger ?? options.protocolLogging?.logger)?.(
-                event,
-              ) ?? Effect.void,
+            logger: (event) => {
+              const activeLogging = startOverrides.protocolLogging ?? options.protocolLogging;
+              if (event.direction === "incoming" && activeLogging?.logIncoming === false) {
+                return Effect.void;
+              }
+              if (event.direction === "outgoing" && activeLogging?.logOutgoing === false) {
+                return Effect.void;
+              }
+              return activeLogging?.logger?.(event) ?? Effect.void;
+            },
           }
         : {}),
-      ...(options.onIncomingRequest ? { onIncomingRequest: options.onIncomingRequest } : {}),
+      onIncomingRequest: (requestId, tag, payload) =>
+        (startOverrides.onIncomingRequest ?? options.onIncomingRequest)?.(
+          requestId,
+          tag,
+          payload,
+        ) ?? Effect.void,
       onTermination: (error) =>
         recordTermination(error).pipe(
           Effect.ensuring(
             Scope.close(runtimeScope, Exit.fail(error)).pipe(Effect.forkDetach, Effect.asVoid),
           ),
         ),
-      ...(options.onOutgoingResponseFailure
-        ? { onOutgoingResponseFailure: options.onOutgoingResponseFailure }
-        : {}),
-      ...(options.onOutgoingResponse ? { onOutgoingResponse: options.onOutgoingResponse } : {}),
-      ...(options.onUndecodableNotification
-        ? { onUndecodableNotification: options.onUndecodableNotification }
-        : {}),
+      onOutgoingResponseFailure: (requestId, error) =>
+        (startOverrides.onOutgoingResponseFailure ?? options.onOutgoingResponseFailure)?.(
+          requestId,
+          error,
+        ) ?? Effect.void,
+      onOutgoingResponse: (requestId) =>
+        (startOverrides.onOutgoingResponse ?? options.onOutgoingResponse)?.(requestId) ??
+        Effect.void,
+      onUndecodableNotification: (method, payload) =>
+        (startOverrides.onUndecodableNotification ?? options.onUndecodableNotification)?.(
+          method,
+          payload,
+        ) ?? Effect.void,
     }),
   ).pipe(Effect.provideService(Scope.Scope, runtimeScope));
 
@@ -2760,7 +2786,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         )
       : Effect.void;
     if (options.cancelBehavior !== "wait-for-prompt") {
-      if (options.interruptPromptOnCancel === false) {
+      if ((startOverrides.interruptPromptOnCancel ?? options.interruptPromptOnCancel) === false) {
         yield* promptQueued;
         return yield* acp.agent.cancel(cancelPayload);
       }
@@ -2848,7 +2874,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         Effect.flatMap((started) => {
           const requestPayload = {
             sessionId,
-            cwd: options.cwd,
+            cwd: startOverrides.cwd ?? options.cwd,
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.LoadSessionRequest;
@@ -2863,7 +2889,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         Effect.flatMap((started) => {
           const requestPayload = {
             sessionId,
-            cwd: options.cwd,
+            cwd: startOverrides.cwd ?? options.cwd,
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
@@ -2881,7 +2907,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         Effect.flatMap((started) => {
           const requestPayload = {
             sessionId,
-            cwd: options.cwd,
+            cwd: startOverrides.cwd ?? options.cwd,
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             ...(meta === undefined ? {} : { _meta: meta }),
@@ -2896,7 +2922,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     listSessions: (cursor) => {
       const requestPayload = {
-        cwd: options.cwd,
+        cwd: startOverrides.cwd ?? options.cwd,
         ...(cursor === undefined ? {} : { cursor }),
       } satisfies EffectAcpSchema.ListSessionsRequest;
       return initialize.pipe(
@@ -3089,10 +3115,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
     // A cancel that waits for its prompt holds the dispatch permit, so a next prompt cannot reach
     // the agent ahead of it and take the cancel meant for the prompt before.
-    cancel:
-      options.cancelBehavior === "wait-for-prompt" || options.interruptPromptOnCancel === false
+    cancel: Effect.suspend(() =>
+      options.cancelBehavior === "wait-for-prompt" ||
+      (startOverrides.interruptPromptOnCancel ?? options.interruptPromptOnCancel) === false
         ? promptDispatchSemaphore.withPermit(cancel)
         : cancel,
+    ),
     ...(ownsProcessGroup ? { terminateProcessGroup } : {}),
     // A session's mode is its `category: "mode"` config option. ACP v1 agents
     // that only advertise `modes` (gemini-cli) take `session/set_mode`

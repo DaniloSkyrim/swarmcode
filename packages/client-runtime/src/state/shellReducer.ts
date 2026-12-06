@@ -38,30 +38,36 @@ export function reuseUnchangedThreadShells(
   return changed ? { ...next, threads } : next;
 }
 
-// Single-entry hint recording when a shell delta replaced exactly one thread row in place,
-// avoiding WeakMap allocations while giving downstream atoms O(1) change detection.
-let lastShellThreadsReplacement:
-  | {
-      readonly previous: ReadonlyArray<OrchestrationV2ThreadShell>;
-      readonly next: ReadonlyArray<OrchestrationV2ThreadShell>;
-      readonly index: number;
-    }
-  | undefined;
-
-export function getShellThreadsReplacementIndex(
-  previous: ReadonlyArray<OrchestrationV2ThreadShell>,
-  next: ReadonlyArray<OrchestrationV2ThreadShell>,
-): number {
-  const hint = lastShellThreadsReplacement;
-  return hint !== undefined && hint.previous === previous && hint.next === next ? hint.index : -1;
+// WeakMap hint recording when a shell delta (or batch of deltas) replaced thread rows in place,
+// avoiding strong retention and multi-env/multi-event clobbering while giving downstream atoms O(K) updates.
+interface ShellThreadsReplacementHint {
+  readonly previous: WeakRef<ReadonlyArray<OrchestrationV2ThreadShell>>;
+  readonly indices: ReadonlyArray<number>;
 }
 
-function recordShellThreadsReplacement(
+const shellThreadsReplacements = new WeakMap<
+  ReadonlyArray<OrchestrationV2ThreadShell>,
+  ShellThreadsReplacementHint
+>();
+
+export function getShellThreadsReplacementIndices(
   previous: ReadonlyArray<OrchestrationV2ThreadShell>,
   next: ReadonlyArray<OrchestrationV2ThreadShell>,
-  index: number,
+): ReadonlyArray<number> | undefined {
+  const hint = shellThreadsReplacements.get(next);
+  return hint !== undefined && hint.previous.deref() === previous ? hint.indices : undefined;
+}
+
+function recordShellThreadsReplacements(
+  previous: ReadonlyArray<OrchestrationV2ThreadShell>,
+  next: ReadonlyArray<OrchestrationV2ThreadShell>,
+  indices: ReadonlyArray<number>,
 ): void {
-  lastShellThreadsReplacement = { previous, next, index };
+  if (indices.length === 0) return;
+  shellThreadsReplacements.set(next, {
+    previous: new WeakRef(previous),
+    indices,
+  });
 }
 
 function upsertById<T extends { readonly id: unknown }>(
@@ -200,7 +206,7 @@ export function applyShellStreamEvent(
       if (event.location === "active") {
         const [nextThreads, replacedIndex] = upsertById(snapshot.threads, event.thread);
         if (replacedIndex >= 0) {
-          recordShellThreadsReplacement(snapshot.threads, nextThreads, replacedIndex);
+          recordShellThreadsReplacements(snapshot.threads, nextThreads, [replacedIndex]);
         }
         threads = nextThreads;
       } else {
@@ -237,24 +243,53 @@ export function applyShellStreamEvent(
 /** Index a collection lazily and materialize it only if a delta changes its rows. */
 function batchRows<T extends { readonly id: unknown }>(rows: ReadonlyArray<T>) {
   let byId: Map<T["id"], T> | undefined;
+  let indexById: Map<T["id"], number> | undefined;
   let changed = false;
+  let structuralChange = false;
+  const replacedIndices = new Set<number>();
   const index = () => {
     if (byId === undefined) {
       byId = new Map();
-      for (const row of rows) byId.set(row.id, row);
+      indexById = new Map();
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i]!;
+        byId.set(row.id, row);
+        indexById.set(row.id, i);
+      }
     }
     return byId;
   };
   return {
     get: (id: T["id"]) => index().get(id),
     set: (row: T) => {
-      index().set(row.id, row);
+      const map = index();
+      const existingIndex = indexById!.get(row.id);
+      if (existingIndex === undefined) {
+        structuralChange = true;
+      } else {
+        replacedIndices.add(existingIndex);
+      }
+      map.set(row.id, row);
       changed = true;
     },
     remove: (id: T["id"]) => {
-      if (index().delete(id)) changed = true;
+      if (index().delete(id)) {
+        indexById!.delete(id);
+        structuralChange = true;
+        changed = true;
+      }
     },
-    finish: () => (changed ? Array.from(index().values()) : rows),
+    finish: (): readonly [
+      next: ReadonlyArray<T>,
+      replacedIndices: ReadonlyArray<number> | undefined,
+    ] => {
+      if (!changed) return [rows, undefined];
+      const next = Array.from(index().values());
+      return [
+        next,
+        !structuralChange && replacedIndices.size > 0 ? Array.from(replacedIndices) : undefined,
+      ];
+    },
   };
 }
 
@@ -306,11 +341,17 @@ export function applyShellStreamEvents(
     sequence = event.sequence;
   }
   if (sequence === snapshot.snapshotSequence) return snapshot;
+  const [nextProjects] = projects.finish();
+  const [nextThreads, replacedThreadIndices] = threads.finish();
+  const [nextArchivedThreads] = archivedThreads.finish();
+  if (replacedThreadIndices !== undefined) {
+    recordShellThreadsReplacements(snapshot.threads, nextThreads, replacedThreadIndices);
+  }
   return {
     ...snapshot,
     snapshotSequence: sequence,
-    projects: projects.finish(),
-    threads: threads.finish(),
-    archivedThreads: archivedThreads.finish(),
+    projects: nextProjects,
+    threads: nextThreads,
+    archivedThreads: nextArchivedThreads,
   };
 }

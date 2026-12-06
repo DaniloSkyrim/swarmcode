@@ -139,6 +139,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                     ),
                     Effect.andThen(flushDirty),
                     Effect.interruptible,
+                    Effect.ensuring(Ref.set(flushScheduled, false)),
                     Effect.forkIn(coalescerScope),
                   );
                 }

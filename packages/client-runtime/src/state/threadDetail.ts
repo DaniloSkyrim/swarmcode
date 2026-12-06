@@ -402,6 +402,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     let previousRows: OrchestrationV2ThreadProjection["visibleTurnItems"] | null = null;
     let previousNotice: UsageLimitNoticeRows | null = null;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
+    let cachedRawIndex = -1;
+    let cachedFilteredIndex = -1;
     return Atom.make((get): OrchestrationV2ThreadProjection["visibleTurnItems"] => {
       const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
       if (projection === null) return EMPTY_VISIBLE_TURN_ITEMS;
@@ -423,20 +425,30 @@ export function createEnvironmentThreadDetailAtoms<E>(
             if (isHidden) {
               return priorFiltered;
             }
-            const filtered = withoutUsageLimitNoticeRows(rows, notice);
-            if (filtered.length === priorFiltered.length) {
-              const filteredIndex = filtered.findIndex((row) => row.item.id === replaced.item.id);
-              if (
-                filteredIndex >= 0 &&
-                priorFiltered[filteredIndex]?.item.id === replaced.item.id
-              ) {
+            const priorAtIndex = priorRows[replacedIndex];
+            if (priorAtIndex?.item.id === replaced.item.id) {
+              let filteredIndex =
+                cachedRawIndex === replacedIndex &&
+                priorFiltered[cachedFilteredIndex]?.item.id === replaced.item.id
+                  ? cachedFilteredIndex
+                  : -1;
+              if (filteredIndex < 0) {
+                filteredIndex = priorFiltered.findIndex((row) => row.item.id === replaced.item.id);
+              }
+              if (filteredIndex >= 0) {
+                cachedRawIndex = replacedIndex;
+                cachedFilteredIndex = filteredIndex;
+                const filtered = priorFiltered.slice();
+                filtered[filteredIndex] = replaced;
                 recordProjectionArrayReplacement(priorFiltered, filtered, filteredIndex);
+                previous = filtered;
+                return previous;
               }
             }
-            previous = filtered;
-            return previous;
           }
         }
+        cachedRawIndex = -1;
+        cachedFilteredIndex = -1;
         previous = withoutUsageLimitNoticeRows(rows, notice);
       }
       return previous;
@@ -488,27 +500,31 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
-  // Per-thread incremental text store: a streaming token notifies only the 1 atom mounted for
-  // that itemId instead of fanning out O(M) across every mounted historical message/reasoning row.
+  // Per-thread incremental text store tied 1:1 to syncAtom mount lifetime so remounting while
+  // syncAtom stays live can never split listener registration from the active store.
   type StreamedItemListener = (item: TurnItem | null) => void;
   interface ThreadStreamedItemStore {
     lastSeen: OrchestrationV2ThreadProjection["visibleTurnItems"];
     byId: Map<string, TurnItem>;
     readonly listeners: Map<string, Set<StreamedItemListener>>;
   }
-  const streamedItemStores = new Map<string, ThreadStreamedItemStore>();
-  const getStreamedItemStore = (thread: string): ThreadStreamedItemStore => {
-    let store = streamedItemStores.get(thread);
-    if (store === undefined) {
-      store = {
+  const streamedItemStoreAtomFamily = Atom.family((thread: string) =>
+    Atom.make((get): ThreadStreamedItemStore => {
+      const store: ThreadStreamedItemStore = {
         lastSeen: EMPTY_VISIBLE_TURN_ITEMS,
         byId: new Map(),
         listeners: new Map(),
       };
-      streamedItemStores.set(thread, store);
-    }
-    return store;
-  };
+      get.addFinalizer(() => {
+        store.listeners.clear();
+        store.byId.clear();
+      });
+      return store;
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-streamed-items-store:${thread}`),
+    ),
+  );
   const notifyStreamedItemListeners = (
     store: ThreadStreamedItemStore,
     itemId: string,
@@ -519,10 +535,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     for (const listener of set) listener(item);
   };
   const streamedItemStoreSyncAtomFamily = Atom.family((thread: string) =>
-    Atom.make((get) => {
-      const store = getStreamedItemStore(thread);
+    Atom.make((get): ThreadStreamedItemStore => {
+      const store = get(streamedItemStoreAtomFamily(thread));
       const next = get(visibleTurnItemsAtomFamily(thread));
-      if (next === store.lastSeen) return store.byId;
+      if (next === store.lastSeen) return store;
       const replacedIndex = getProjectionArrayReplacementIndex(store.lastSeen, next);
       if (replacedIndex !== undefined) {
         const replaced = next[replacedIndex]!.item;
@@ -537,7 +553,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
             notifyStreamedItemListeners(store, replaced.id, null);
           }
         }
-        return store.byId;
+        return store;
       }
       const nextById = new Map<string, TurnItem>();
       for (const row of next) {
@@ -559,7 +575,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
           notifyStreamedItemListeners(store, id, null);
         }
       }
-      return store.byId;
+      return store;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-streamed-items-sync:${thread}`)),
   );
 
@@ -574,8 +590,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
       return Atom.make((get): string | null => {
         const syncAtom = streamedItemStoreSyncAtomFamily(thread);
         get.mount(syncAtom);
-        const byId = get.once(syncAtom);
-        const store = getStreamedItemStore(thread);
+        const store = get.once(syncAtom);
         const listener: StreamedItemListener = (item) => get.setSelf(extract(item));
         let set = store.listeners.get(itemId);
         if (set === undefined) {
@@ -589,11 +604,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
             current.delete(listener);
             if (current.size === 0) store.listeners.delete(itemId);
           }
-          if (store.listeners.size === 0) {
-            streamedItemStores.delete(thread);
-          }
         });
-        return extract(byId.get(itemId) ?? null);
+        return extract(store.byId.get(itemId) ?? null);
       }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`${labelPrefix}:${key}`));
     });
 

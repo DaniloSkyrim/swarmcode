@@ -1113,7 +1113,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       item.effectiveMtimeMs + MTIME_WINDOW_SKEW_MS < sinceMs
     ) {
       skippedOlder = true;
-      allCacheHit = false;
+      if (signatureParts !== undefined) {
+        signatureParts.push(`${item.root}\0${item.canonical}\0${item.fingerprint}`);
+      }
       continue;
     } else {
       allCacheHit = false;

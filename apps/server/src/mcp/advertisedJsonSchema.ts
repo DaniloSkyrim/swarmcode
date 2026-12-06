@@ -114,6 +114,12 @@ const canonicalizeObject = (object: JsonObject): JsonObject => {
         new Set(value.filter((item): item is string => typeof item === "string")),
       ).toSorted(compareLex);
       sorted[key] = unique;
+    } else if (
+      key === "enum" &&
+      Array.isArray(value) &&
+      value.every((item): item is string => typeof item === "string")
+    ) {
+      sorted[key] = value.toSorted(compareLex);
     } else {
       sorted[key] = canonicalizeJson(value);
     }

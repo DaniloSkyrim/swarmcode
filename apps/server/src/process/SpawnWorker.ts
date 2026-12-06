@@ -537,6 +537,7 @@ class SpawnWorker {
 class SpawnWorkerPool {
   readonly workers = new Set<SpawnWorker>();
   readonly platform: NodeJS.Platform;
+  closing = false;
   #nextId = 0;
 
   constructor(platform: NodeJS.Platform) {
@@ -605,8 +606,10 @@ class SpawnWorkerPool {
       stdio: "ignore",
       windowsHide: true,
     };
-    // Bypass workers when all existing workers are stalled inside CreateProcess / windowsSpawnLock.
-    const hasFreeWorker = [...this.workers].some((candidate) => candidate.launching === 0);
+    // Bypass workers during pool shutdown or when all existing workers are stalled inside
+    // CreateProcess / windowsSpawnLock so sibling worker termination cannot abort taskkill.exe.
+    const hasFreeWorker =
+      !this.closing && [...this.workers].some((candidate) => candidate.launching === 0);
     killer = hasFreeWorker
       ? this.spawn(taskkillPath, taskkillArgs, taskkillOptions)
       : NodeChildProcess.spawn(taskkillPath, taskkillArgs, taskkillOptions);
@@ -630,12 +633,18 @@ class SpawnWorkerPool {
   }
 
   close(): void {
-    for (const worker of this.workers) worker.close();
+    this.closing = true;
+    const workers = [...this.workers];
+    this.workers.clear();
+    for (const worker of workers) worker.close();
   }
 
   closeAsync(timeoutMs = 1_500): Promise<void> {
+    this.closing = true;
+    const workers = [...this.workers];
+    this.workers.clear();
     const pending: Array<Promise<void>> = [];
-    for (const worker of this.workers) {
+    for (const worker of workers) {
       worker.close({
         onChildSettled: (promise) => pending.push(promise),
       });

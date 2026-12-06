@@ -213,7 +213,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   // Counts the commands that move or remove a thread's row. A list that holds its rows while
   // environments synchronize (`stepSteadyShells`) shows the user's own change at once.
   const rowActionsAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make(0).pipe(Atom.keepAlive),
+    Atom.make(0).pipe(Atom.setIdleTTL(30 * 60_000)),
   );
   const rowAction = <W extends { readonly environmentId: EnvironmentId }, A, E>(
     command: AtomCommand<W, A, E>,
@@ -530,7 +530,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:cancel-queued-run",
       execute: cancelQueuedRun,
       scheduler,
-      concurrency,
+      concurrency: interruptConcurrency,
     }),
     retryWorkspacePreparation: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:retry-workspace-preparation",

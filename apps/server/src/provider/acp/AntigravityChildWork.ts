@@ -1473,12 +1473,14 @@ async function readDetachedSubagent(
     (decoded.conversationId === undefined || decoded.conversationId === childId)
       ? decoded
       : undefined;
-  setBoundedEntry(
-    cachedDetachedSubagentFiles,
-    file.path,
-    { mtimeMs: file.info.mtimeMs, size: file.info.size, record },
-    MAX_CACHED_SUBAGENT_RECORDS,
-  );
+  if (record !== undefined) {
+    setBoundedEntry(
+      cachedDetachedSubagentFiles,
+      file.path,
+      { mtimeMs: file.info.mtimeMs, size: file.info.size, record },
+      MAX_CACHED_SUBAGENT_RECORDS,
+    );
+  }
   return record;
 }
 
