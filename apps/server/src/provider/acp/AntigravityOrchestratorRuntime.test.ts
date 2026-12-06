@@ -723,6 +723,128 @@ describe("AntigravityOrchestratorRuntime", () => {
       }),
   );
 
+  it.effect(
+    "delegates shell and MCP execute permissions during planning while blocking file mutations and recovering from silent agy aborts",
+    () =>
+      Effect.gen(function* () {
+        let cmdOutcome: EffectAcpSchema.RequestPermissionResponse | undefined;
+        let mcpOutcome: EffectAcpSchema.RequestPermissionResponse | undefined;
+        let editOutcome: EffectAcpSchema.RequestPermissionResponse | undefined;
+        const mock = makeMockAcpRuntime([
+          // Turn 1: planner runs shell command + MCP call, both must delegate to handler (no silent abort)
+          { chunks: ["Fetched X post and analyzed it."] },
+          // Turn 2: planner tries edit_file, gets rejected, and agy aborts silently with zero chunks
+          { chunks: [] },
+          // Turn 2 Phase 2: automatic Executor handoff completes the edit
+          {
+            toolUpdates: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "tc-exec-edit",
+                title: "Edit file",
+                kind: "edit",
+                status: "completed",
+              },
+            ],
+            chunks: ["Executor applied the edit."],
+          },
+          // Turn 2 Phase 3: review tries an edit and agy aborts silently -> 1 bounded recovery prompt
+          { chunks: [] },
+          { chunks: ["Review summary after recovery."] },
+        ]);
+        let promptSeq = 0;
+        const runtimeWithPermissionTrigger: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
+          ...mock.runtime,
+          prompt: (payload) =>
+            Effect.gen(function* () {
+              promptSeq += 1;
+              if (promptSeq === 1) {
+                cmdOutcome = yield* mock.requestPermission({
+                  sessionId: "session-1",
+                  toolCall: { toolCallId: "tc-cmd", title: "Ran command", kind: "execute" },
+                  options: [
+                    { optionId: "allow", name: "Allow", kind: "allow_once" },
+                    { optionId: "deny", name: "Deny", kind: "reject_once" },
+                  ],
+                });
+                mcpOutcome = yield* mock.requestPermission({
+                  sessionId: "session-1",
+                  toolCall: {
+                    toolCallId: "tc-mcp",
+                    title: "Run mcp_agy-fast_fast_batch_search",
+                    kind: "other",
+                  },
+                  options: [
+                    { optionId: "allow", name: "Allow", kind: "allow_once" },
+                    { optionId: "deny", name: "Deny", kind: "reject_once" },
+                  ],
+                });
+              } else if (promptSeq === 2 || promptSeq === 4) {
+                editOutcome = yield* mock.requestPermission({
+                  sessionId: "session-1",
+                  toolCall: {
+                    toolCallId: `tc-edit-${promptSeq}`,
+                    title: "Edit app.ts",
+                    kind: "edit",
+                  },
+                  options: [
+                    { optionId: "allow", name: "Allow", kind: "allow_once" },
+                    { optionId: "deny", name: "Deny", kind: "reject_once" },
+                  ],
+                });
+              }
+              return yield* mock.runtime.prompt(payload);
+            }),
+        };
+
+        const { runtime, controller } = wrapAntigravityOrchestratorRuntime(
+          runtimeWithPermissionTrigger,
+        );
+        controller.setPair({
+          plannerModel: "gemini-4-neon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-neon",
+          executorEffort: "low",
+        });
+
+        let delegatedPermissions = 0;
+        yield* runtime.handleRequestPermission(() =>
+          Effect.sync(() => {
+            delegatedPermissions += 1;
+            return { outcome: { outcome: "selected" as const, optionId: "allow" } };
+          }),
+        );
+        const visible: string[] = [];
+        yield* runtime.handleSessionUpdate((notification) =>
+          Effect.sync(() => {
+            if (
+              notification.update.sessionUpdate === "agent_message_chunk" &&
+              notification.update.content.type === "text"
+            ) {
+              visible.push(notification.update.content.text);
+            }
+          }),
+        );
+
+        // Turn 1: Q&A with shell command + MCP lookup completes directly without invoking Executor
+        yield* runtime.prompt({ prompt: [{ type: "text", text: "Read this X post" }] });
+        expect(cmdOutcome).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+        expect(mcpOutcome).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+        expect(delegatedPermissions).toBe(2);
+        expect(mock.calls.filter((call) => call.type === "prompt")).toHaveLength(1);
+
+        // Turn 2: planner silent abort after blocked edit hands off to Executor, and review recovers
+        yield* runtime.prompt({ prompt: [{ type: "text", text: "Fix app.ts" }] });
+        expect(editOutcome).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+        const promptCalls = mock.calls.filter((call) => call.type === "prompt");
+        expect(promptCalls).toHaveLength(5);
+        expect(promptCalls[2]?.detail).toMatchObject({ model: "gemini-4-neon", effort: "low" });
+        expect(visible.join("")).toContain("Fetched X post and analyzed it.");
+        expect(visible.join("")).toContain("Executor applied the edit.");
+        expect(visible.join("")).toContain("Review summary after recovery.");
+      }),
+  );
+
   it.effect("aborts before launching runtime.prompt when cancelled during model setup", () =>
     Effect.gen(function* () {
       const mock = makeMockAcpRuntime([{ chunks: ["Should never run"] }]);

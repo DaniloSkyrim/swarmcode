@@ -32,8 +32,12 @@ const EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra",
 };
 
+const FILE_MUTATION_TITLE_RE = /\b(write|edit|patch|replace|create|delete|remove|rename|move)\b/i;
+
 const EDIT_OR_COMMAND_TITLE_RE =
   /\b(write|edit|patch|replace|create|delete|remove|rename|move|run|exec|shell|command|terminal)\b/i;
+
+const ANTIGRAVITY_MCP_TITLE_RE = /^(Run mcp_|MCP Tool )/i;
 
 export interface ParsedOrchestratorHandoff {
   readonly action: "execute" | "replan";
@@ -236,11 +240,35 @@ function mergeAcpPromptUsage(
   };
 }
 
+function isWorkspaceFileMutationToolCall(toolCall: {
+  readonly kind?: EffectAcpSchema.ToolKind | null | undefined;
+  readonly title?: string | null | undefined;
+}): boolean {
+  if (toolCall.kind === "edit" || toolCall.kind === "delete" || toolCall.kind === "move") {
+    return true;
+  }
+  // In Antigravity ACP, shell commands (e.g. git log, Invoke-RestMethod) and MCP tools arrive
+  // with kind "execute". Blocking them with reject_once aborts the whole agy turn silently.
+  if (toolCall.kind !== undefined && toolCall.kind !== null && toolCall.kind !== "other") {
+    return false;
+  }
+  const title = toolCall.title ?? "";
+  if (ANTIGRAVITY_MCP_TITLE_RE.test(title)) {
+    return false;
+  }
+  return FILE_MUTATION_TITLE_RE.test(title);
+}
+
 function isMutatingToolCall(toolCall: {
   readonly kind?: EffectAcpSchema.ToolKind | null | undefined;
   readonly title?: string | null | undefined;
 }): boolean {
-  if (toolCall.kind === "edit" || toolCall.kind === "delete" || toolCall.kind === "execute") {
+  if (
+    toolCall.kind === "edit" ||
+    toolCall.kind === "delete" ||
+    toolCall.kind === "move" ||
+    toolCall.kind === "execute"
+  ) {
     return true;
   }
   const title = toolCall.title ?? "";
@@ -259,9 +287,9 @@ function isMutatingOrFailedToolUpdate(
 
 const ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT = [
   "[Swarmcode Orchestrator: Planning Phase]",
-  "You are acting as the Orchestrator Planner. The workspace is read-only during planning and review phases.",
-  "- If the user's request is a question, explanation, brainstorm, or read-only analysis that requires no file edits, code changes, or shell commands: answer directly and completely. Do NOT emit a handoff block.",
-  "- If the request requires creating or editing files, running builds/tests, or making workspace changes: inspect relevant files, present a concise concrete plan, and end your response with:",
+  "You are acting as the Orchestrator Planner. Do NOT edit, create, or delete workspace files during planning or review phases (read-only inspection, web/MCP lookups, and read-only commands are allowed).",
+  "- If the user's request is a question, research, explanation, brainstorm, or read-only analysis that requires no workspace file edits: gather what you need and answer directly and completely. Do NOT emit a handoff block.",
+  "- If the request requires creating, editing, or deleting workspace files, or running mutating builds/tests: inspect relevant files, present a concise concrete plan, and end your response with:",
   '<t3_orchestrator_handoff action="execute">',
   "Concise execution instructions for the Executor model.",
   "</t3_orchestrator_handoff>",
@@ -367,6 +395,8 @@ export function wrapAntigravityOrchestratorRuntime(
   let phase: "idle" | "planner" | "executor" | "review" = "idle";
   let activeFilter: HandoffStreamFilter | null = null;
   let hadEditsOrErrors = false;
+  let phaseDeniedMutations: Array<string> = [];
+  let visibleCharsAfterDenial = 0;
   let appliedModel: string | undefined;
   let appliedEffort: string | undefined;
   let plannerInstructionsDelivered = options?.systemPromptCarriesOrchestratorRules === true;
@@ -494,7 +524,14 @@ export function wrapAntigravityOrchestratorRuntime(
     }).pipe(Effect.andThen(runtime.cancel)),
     handleRequestPermission: (handler) =>
       runtime.handleRequestPermission((request, context) => {
-        if ((phase === "planner" || phase === "review") && isMutatingToolCall(request.toolCall)) {
+        if (
+          (phase === "planner" || phase === "review") &&
+          isWorkspaceFileMutationToolCall(request.toolCall)
+        ) {
+          phaseDeniedMutations.push(
+            request.toolCall.title?.trim() || request.toolCall.kind || "edit",
+          );
+          visibleCharsAfterDenial = 0;
           const rejectOption =
             request.options.find((option) => option.kind === "reject_once") ??
             request.options.find((option) => option.kind === "reject_always");
@@ -512,17 +549,6 @@ export function wrapAntigravityOrchestratorRuntime(
           return Effect.fail(
             EffectAcpErrors.AcpRequestError.invalidParams(
               "Workspace file writes are disabled during Orchestrator planning/review phase.",
-            ),
-          );
-        }
-        return handler(request, context);
-      }),
-    handleCreateTerminal: (handler) =>
-      runtime.handleCreateTerminal((request, context) => {
-        if (phase === "planner" || phase === "review") {
-          return Effect.fail(
-            EffectAcpErrors.AcpRequestError.invalidParams(
-              "Terminal commands are disabled during Orchestrator planning/review phase.",
             ),
           );
         }
@@ -548,7 +574,15 @@ export function wrapAntigravityOrchestratorRuntime(
               ...notification.update,
               content: { ...notification.update.content, text: visible },
             },
-          });
+          }).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (phaseDeniedMutations.length > 0) {
+                  visibleCharsAfterDenial += visible.trim().length;
+                }
+              }),
+            ),
+          );
         }
         return handler(notification);
       });
@@ -578,7 +612,14 @@ export function wrapAntigravityOrchestratorRuntime(
             nextPhase: "planner" | "review",
             blocks: ReadonlyArray<EffectAcpSchema.ContentBlock>,
             phasePromptOptions?: Parameters<typeof runtime.prompt>[1],
-          ) {
+            allowSilentDenialRecovery = true,
+          ): Effect.fn.Return<
+            {
+              readonly response: EffectAcpSchema.PromptResponse;
+              readonly handoff: ParsedOrchestratorHandoff | undefined;
+            },
+            EffectAcpErrors.AcpError
+          > {
             if (cancelled) {
               return {
                 response: { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse,
@@ -598,6 +639,8 @@ export function wrapAntigravityOrchestratorRuntime(
             const filter = new HandoffStreamFilter();
             phase = nextPhase;
             activeFilter = filter;
+            phaseDeniedMutations = [];
+            visibleCharsAfterDenial = 0;
             const response = yield* runtime
               .prompt({ ...payload, prompt: blocks }, phasePromptOptions)
               .pipe(
@@ -607,6 +650,9 @@ export function wrapAntigravityOrchestratorRuntime(
                     activeFilter = null;
                     phase = "idle";
                     if (flushed.visible) {
+                      if (phaseDeniedMutations.length > 0) {
+                        visibleCharsAfterDenial += flushed.visible.trim().length;
+                      }
                       yield* emitMessageText(flushed.visible);
                     }
                   }),
@@ -614,6 +660,41 @@ export function wrapAntigravityOrchestratorRuntime(
               );
             totalUsage = mergeAcpPromptUsage(totalUsage, response.usage);
             const { handoff } = filter.flush();
+            const deniedMutations = phaseDeniedMutations;
+            const silentDenialAbort =
+              deniedMutations.length > 0 &&
+              visibleCharsAfterDenial === 0 &&
+              handoff === undefined &&
+              !cancelled &&
+              response.stopReason === "end_turn";
+            if (silentDenialAbort) {
+              // agy acp ends the prompt immediately without another model step on reject_once.
+              const deniedSummary = [...new Set(deniedMutations)].slice(0, 3).join(", ");
+              if (nextPhase === "planner" && !planOnly) {
+                yield* emitThought(
+                  `\n\nWorkspace edit (${deniedSummary}) intercepted during planning; delegating to Executor…\n`,
+                );
+                return {
+                  response,
+                  handoff: {
+                    action: "execute",
+                    summary: `The Orchestrator Planner attempted workspace edits directly (${deniedSummary}) during the read-only planning phase. Complete the user's request based on the conversation context above, run relevant verification checks, and summarize what you changed.`,
+                  },
+                };
+              }
+              if (allowSilentDenialRecovery) {
+                const recoveryPrompt =
+                  nextPhase === "review"
+                    ? `[Swarmcode Orchestrator: Review Phase]\nWorkspace file edits (${deniedSummary}) are blocked during review. Do NOT call edit/write/delete tools. Summarize your review directly, or emit <t3_orchestrator_handoff action="replan"> with the specific fixes for the Executor.`
+                    : `[Swarmcode Orchestrator: Planning Phase]\nWorkspace file edits (${deniedSummary}) are blocked in Plan mode. Do NOT call edit/write/delete tools. Present your complete plan directly to the user.`;
+                return yield* runPlannerOrReview(
+                  nextPhase,
+                  [{ type: "text", text: recoveryPrompt }],
+                  undefined,
+                  false,
+                );
+              }
+            }
             return { response, handoff };
           },
         );
@@ -716,6 +797,8 @@ export function wrapAntigravityOrchestratorRuntime(
             inOrchestratedTurn = false;
             phase = "idle";
             activeFilter = null;
+            phaseDeniedMutations = [];
+            visibleCharsAfterDenial = 0;
           }),
         ),
       );
