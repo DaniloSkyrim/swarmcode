@@ -31,6 +31,7 @@ const SAMPLE_ITEMS: ScopedNeedsYouItem[] = [
     threadId: THREAD,
     providerSessionId: null,
     requestId: "req-q1",
+    questionId: "q-deploy-target",
     title: "Choose deployment target",
     summary: "Should we deploy to staging or prod?",
     detail: null,
@@ -193,6 +194,8 @@ vi.mock("../../../state/agyNeedsYou", () => ({
   }),
   useMobileNeedsYouPermissions: () => ({
     canResolve: true,
+    canOperatePreview: true,
+    canLandWorktree: true,
     canSnooze: true,
     canUnsnooze: true,
     canDismiss: true,
@@ -240,6 +243,9 @@ vi.mock("../../swarm-bot/swarm-bot-palette", () => ({
   }),
 }));
 
+import { Linking } from "react-native";
+
+import { AgyAuthHandoffModal } from "./AgyAuthHandoffModal";
 import { AgyNeedsYouInboxScreen } from "./AgyNeedsYouInboxScreen";
 
 describe("AgyNeedsYouInboxScreen", () => {
@@ -281,7 +287,7 @@ describe("AgyNeedsYouInboxScreen", () => {
     expect(mockResolve).toHaveBeenCalledWith(ENV, {
       itemId: "ny-question",
       actionType: "answer",
-      answers: { "req-q1": "staging" },
+      answers: { "q-deploy-target": "staging" },
       feedback: "Staging",
     });
 
@@ -336,6 +342,54 @@ describe("AgyNeedsYouInboxScreen", () => {
       { itemId: "ny-auth", actionType: "cancel_handoff" },
       expect.any(String),
     );
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("AgyAuthHandoffModal suppresses unsafe javascript: URLs and opens safe https: URLs", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    const unsafeAuthItem: ScopedNeedsYouItem = {
+      ...SAMPLE_ITEMS[1]!,
+      id: "ny-auth-unsafe",
+      authHandoff: {
+        ...SAMPLE_ITEMS[1]!.authHandoff!,
+        previewTabId: null,
+        url: "javascript:alert(1)",
+      },
+    };
+
+    await act(async () => {
+      root.render(<AgyAuthHandoffModal visible item={unsafeAuthItem} onClose={vi.fn()} />);
+    });
+    const unsafeOpenLink = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Open link",
+    );
+    expect(unsafeOpenLink).toBeUndefined();
+    expect(Linking.openURL).not.toHaveBeenCalled();
+
+    const safeAuthItem: ScopedNeedsYouItem = {
+      ...unsafeAuthItem,
+      id: "ny-auth-safe",
+      authHandoff: {
+        ...unsafeAuthItem.authHandoff!,
+        url: "https://example.com/auth",
+      },
+    };
+    await act(async () => {
+      root.render(<AgyAuthHandoffModal visible item={safeAuthItem} onClose={vi.fn()} />);
+    });
+    const safeOpenLink = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Open link",
+    );
+    expect(safeOpenLink).toBeDefined();
+    await act(async () => {
+      safeOpenLink!.click();
+    });
+    expect(Linking.openURL).toHaveBeenCalledWith("https://example.com/auth");
 
     await act(async () => {
       root.unmount();

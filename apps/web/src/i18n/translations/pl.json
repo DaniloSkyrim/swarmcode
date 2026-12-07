@@ -26060,5 +26060,14 @@
     }
   ],
   "61f13f9fce328a03": "Wymaga uwagi: Przełącz skrzynkę akcji",
-  "019f0e083f7c963b": "Boty: Otwórz Ul"
+  "019f0e083f7c963b": "Boty: Otwórz Ul",
+  "93d2de452faec09a": "Wersje playbooka",
+  "6c494634a40ab3be": "Wybierz playbook dla historii wersji",
+  "8670885b9801c9c0": "Historia wersji",
+  "45fd1cd64fb239e0": "Dodaj krok",
+  "646b09e4c70ba364": "Usuń krok",
+  "e38da5860d11347c": "Playbook przepływu pracy",
+  "31b590211ea569b4": "Wybierz playbook dla kroków przepływu pracy",
+  "034149be10075aa7": "Ładowanie zapisanych kroków przepływu pracy...",
+  "9e7a44aeacd410f2": ["Krok ", ["stepNumber"]]
 }

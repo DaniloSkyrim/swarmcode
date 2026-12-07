@@ -40,6 +40,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import {
+  useAgyNeedsYouActionPermissions,
   useDismissAgyNeedsYou,
   useReopenAgyNeedsYou,
   useResolveAgyNeedsYou,
@@ -130,11 +131,17 @@ export function AgyNeedsYouItemCard({
   const gt = useGT();
   const m = useMessages();
 
+  const actionPermissions = useAgyNeedsYouActionPermissions(item.environmentId);
   const resolveAction = useResolveAgyNeedsYou(item.environmentId);
   const snoozeAction = useSnoozeAgyNeedsYou(item.environmentId);
   const unsnoozeAction = useUnsnoozeAgyNeedsYou(item.environmentId);
   const dismissAction = useDismissAgyNeedsYou(item.environmentId);
   const reopenAction = useReopenAgyNeedsYou(item.environmentId);
+  const canOperatePreview = resolveAction.allowed && actionPermissions.canOperatePreview;
+  const canLandWorktree = resolveAction.allowed && actionPermissions.canLandWorktree;
+  const canDismissItem =
+    dismissAction.allowed && (item.kind !== "auth_handoff" || actionPermissions.canOperatePreview);
+  const questionKey = item.questionId?.trim() || item.requestId?.trim() || "answer";
 
   const [busy, setBusy] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -313,7 +320,7 @@ export function AgyNeedsYouItemCard({
         <AgyAuthHandoffCard
           item={item}
           busy={busy}
-          allowed={resolveAction.allowed}
+          allowed={canOperatePreview}
           onResolve={runResolve}
         />
       ) : null}
@@ -398,7 +405,7 @@ export function AgyNeedsYouItemCard({
                     void runResolve({
                       itemId: item.id,
                       actionType: "answer",
-                      answers: { answer: option.label },
+                      answers: { [questionKey]: option.label },
                       payload: { optionId: option.id },
                     });
                   }}
@@ -430,7 +437,7 @@ export function AgyNeedsYouItemCard({
                 void runResolve({
                   itemId: item.id,
                   actionType: "answer",
-                  answers: { answer: trimmed },
+                  answers: { [questionKey]: trimmed },
                 });
               }}
             >
@@ -550,24 +557,34 @@ export function AgyNeedsYouItemCard({
 
       {isOpen && extraQuickActions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
-          {extraQuickActions.map((action) => (
-            <Button
-              key={action.id}
-              size="xs"
-              variant={quickActionButtonVariant(action.style)}
-              disabled={busy || !resolveAction.allowed}
-              onClick={() => {
-                void runResolve({
-                  itemId: item.id,
-                  actionType: action.actionType,
-                  ...(action.payload ? { payload: action.payload } : {}),
-                });
-              }}
-            >
-              <ShieldQuestionIcon aria-hidden />
-              {action.label}
-            </Button>
-          ))}
+          {extraQuickActions.map((action) => {
+            const actionAllowed =
+              action.actionType === "land_worktree"
+                ? canLandWorktree
+                : action.actionType === "open_browser_takeover" ||
+                    action.actionType === "resume_after_auth" ||
+                    action.actionType === "cancel_handoff"
+                  ? canOperatePreview
+                  : resolveAction.allowed;
+            return (
+              <Button
+                key={action.id}
+                size="xs"
+                variant={quickActionButtonVariant(action.style)}
+                disabled={busy || !actionAllowed}
+                onClick={() => {
+                  void runResolve({
+                    itemId: item.id,
+                    actionType: action.actionType,
+                    ...(action.payload ? { payload: action.payload } : {}),
+                  });
+                }}
+              >
+                <ShieldQuestionIcon aria-hidden />
+                {action.label}
+              </Button>
+            );
+          })}
         </div>
       ) : null}
 
@@ -627,7 +644,7 @@ export function AgyNeedsYouItemCard({
               <Button
                 size="xs"
                 variant="ghost-muted"
-                disabled={busy || !dismissAction.allowed}
+                disabled={busy || !canDismissItem}
                 onClick={() => {
                   void runDismiss();
                 }}
@@ -654,7 +671,7 @@ export function AgyNeedsYouItemCard({
               <Button
                 size="xs"
                 variant="ghost-muted"
-                disabled={busy || !dismissAction.allowed}
+                disabled={busy || !canDismissItem}
                 onClick={() => {
                   void runDismiss();
                 }}

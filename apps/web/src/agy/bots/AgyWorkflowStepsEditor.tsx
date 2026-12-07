@@ -4,7 +4,9 @@ import type {
   AgyWorkflowStep,
   AgyWorkflowStepReplayResult,
   BotId,
+  BotPlaybook,
   EnvironmentId,
+  PreviewAutomationWorkflowStep,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -14,8 +16,10 @@ import {
   CheckCircle2Icon,
   LockIcon,
   PlayIcon,
+  PlusIcon,
   SaveIcon,
   ShieldAlertIcon,
+  Trash2Icon,
   XCircleIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -25,9 +29,17 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import {
   useAgyBotsV2Available,
+  useAgyPlaybookVersions,
   useReplayAgyWorkflow,
   useUpdateAgyWorkflowSteps,
 } from "~/state/agyBotsV2";
@@ -55,6 +67,56 @@ function stepResultBadgeVariant(status: AgyWorkflowStepReplayResult["status"]) {
   if (status === "failed") return "destructive" as const;
   if (status === "waiting_human_auth") return "warning" as const;
   return "secondary" as const;
+}
+
+type RecordedWorkflowStepInput = PreviewAutomationWorkflowStep & {
+  readonly text?: string | undefined;
+  readonly sensitiveRedacted?: boolean | undefined;
+};
+
+function buildRecordedStepLabel(step: RecordedWorkflowStepInput, index: number): string {
+  const target =
+    step.ariaLabel?.trim() ||
+    step.placeholder?.trim() ||
+    step.text?.trim() ||
+    step.dataTestId?.trim() ||
+    step.role?.trim() ||
+    step.selector?.trim() ||
+    step.url.trim();
+  const raw = target.length > 0 ? `${step.action}: ${target}` : `Step ${index + 1}: ${step.action}`;
+  return raw.slice(0, 200);
+}
+
+/**
+ * Converts recorded Show Me browser workflow steps into structured `AgyWorkflowStep[]`
+ * while preserving every Playwright semantic locator and sensitive redaction marker.
+ */
+export function convertRecordedWorkflowSteps(
+  steps: readonly RecordedWorkflowStepInput[],
+): AgyWorkflowStep[] {
+  return steps.map((step, index) => {
+    const redacted =
+      step.sensitiveRedacted === true ||
+      (typeof step.value === "string" && step.value.includes("[REDACTED]"));
+    return {
+      action: step.action,
+      url: step.url,
+      timestamp: step.timestamp || new Date().toISOString(),
+      ...(step.role !== undefined ? { role: step.role } : {}),
+      ...(step.ariaLabel !== undefined ? { ariaLabel: step.ariaLabel } : {}),
+      ...(step.placeholder !== undefined ? { placeholder: step.placeholder } : {}),
+      ...(step.dataTestId !== undefined ? { dataTestId: step.dataTestId } : {}),
+      ...(step.selector !== undefined ? { selector: step.selector } : {}),
+      ...(step.event !== undefined ? { event: step.event } : {}),
+      ...(step.value !== undefined ? { value: step.value } : {}),
+      ...(step.checked !== undefined ? { checked: step.checked } : {}),
+      ...(step.text !== undefined ? { text: step.text } : {}),
+      ...(redacted ? { sensitiveRedacted: true } : {}),
+      stepId: `step-${index + 1}`,
+      enabled: true,
+      label: buildRecordedStepLabel(step, index),
+    };
+  });
 }
 
 export interface AgyWorkflowStepsEditorProps {
@@ -126,6 +188,27 @@ export function AgyWorkflowStepsEditor({
     setFeedback(null);
   };
 
+  const handleAddStep = () => {
+    const nextIndex = steps.length + 1;
+    const lastUrl = steps.at(-1)?.url?.trim();
+    const nextStep: AgyWorkflowStep = {
+      stepId: `step-${Date.now()}-${nextIndex}`,
+      action: "navigate",
+      url: lastUrl && lastUrl.length > 0 ? lastUrl : "https://example.com",
+      timestamp: new Date().toISOString(),
+      enabled: true,
+      label: gt`Step ${{ stepNumber: nextIndex }}`,
+    };
+    setStepsOverride([...steps, nextStep]);
+    setFeedback(null);
+  };
+
+  const removeStepAt = (index: number) => {
+    const next = steps.filter((_, currentIndex) => currentIndex !== index);
+    setStepsOverride(next);
+    setFeedback(null);
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setFeedback(null);
@@ -192,6 +275,15 @@ export function AgyWorkflowStepsEditor({
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={saving || !updateSteps.allowed}
+            onClick={handleAddStep}
+          >
+            <PlusIcon aria-hidden />
+            {gt`Add Step`}
+          </Button>
           <Button
             size="xs"
             variant="secondary"
@@ -342,6 +434,15 @@ export function AgyWorkflowStepsEditor({
                     >
                       <ArrowDownIcon aria-hidden />
                     </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={saving || !updateSteps.allowed}
+                      aria-label={gt`Remove step`}
+                      onClick={() => removeStepAt(index)}
+                    >
+                      <Trash2Icon aria-hidden />
+                    </Button>
                   </div>
                 </div>
 
@@ -432,6 +533,94 @@ export function AgyWorkflowStepsEditor({
           />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+export interface ConnectedAgyWorkflowStepsEditorProps {
+  readonly environmentId: EnvironmentId | null;
+  readonly botId: BotId | null;
+  readonly playbooks: readonly Pick<BotPlaybook, "slug" | "title">[];
+  readonly initialPlaybookSlug?: string | null | undefined;
+}
+
+export function ConnectedAgyWorkflowStepsEditor({
+  environmentId,
+  botId,
+  playbooks,
+  initialPlaybookSlug,
+}: ConnectedAgyWorkflowStepsEditorProps) {
+  const gt = useGT();
+  const available = useAgyBotsV2Available(environmentId);
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(initialPlaybookSlug ?? null);
+
+  const activePlaybook =
+    playbooks.find((entry) => entry.slug === selectedSlug) ?? playbooks[0] ?? null;
+  const versionsQuery = useAgyPlaybookVersions(
+    environmentId,
+    available && botId !== null && activePlaybook !== null
+      ? { botId, playbookSlug: activePlaybook.slug, limit: 10 }
+      : null,
+  );
+
+  if (!available || environmentId === null || botId === null || activePlaybook === null) {
+    return null;
+  }
+
+  const versions = versionsQuery.data?.versions ?? [];
+  const latestVersion = versions[0] ?? null;
+  const fetchedSteps = latestVersion?.steps ?? [];
+  const stepsSignature = fetchedSteps
+    .map((step) => `${step.stepId}:${step.label}:${step.enabled ? "1" : "0"}`)
+    .join("|");
+
+  return (
+    <div
+      className="mt-4 space-y-3 rounded-lg border border-border bg-card p-3"
+      data-slot="connected-workflow-steps-editor"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Label htmlFor="connected-workflow-playbook-select">{gt`Workflow Playbook`}</Label>
+        <div className="min-w-44 flex-1 sm:max-w-xs">
+          <Select
+            value={activePlaybook.slug}
+            onValueChange={(value) => {
+              if (value !== null) setSelectedSlug(value);
+            }}
+          >
+            <SelectTrigger
+              id="connected-workflow-playbook-select"
+              size="sm"
+              aria-label={gt`Select playbook for workflow steps`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {playbooks.map((playbook) => (
+                <SelectItem key={playbook.slug} value={playbook.slug}>
+                  {playbook.title || playbook.slug}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+      </div>
+
+      {versionsQuery.isPending && versions.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{gt`Loading saved workflow steps...`}</p>
+      ) : (
+        <AgyWorkflowStepsEditor
+          key={`${activePlaybook.slug}:${latestVersion?.version ?? 0}:${stepsSignature}`}
+          environmentId={environmentId}
+          botId={botId}
+          playbookSlug={activePlaybook.slug}
+          initialSteps={fetchedSteps}
+          version={latestVersion?.version}
+          onStepsSaved={() => {
+            versionsQuery.refresh();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,5 +1,9 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  dedupeNeedsYouNotificationKeys,
+  threadNotificationBadgeKey,
+} from "@t3tools/client-runtime/agy/selectors";
+import { EnvironmentId, PreviewTabId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -18,6 +22,7 @@ const state = vi.hoisted(() => ({
   sound: vi.fn(),
   unlock: vi.fn(),
   badge: vi.fn(),
+  badgeKeys: new Map<string, readonly string[]>(),
   settingsListeners: new Set<() => void>(),
 }));
 vi.mock(import("./ui/toast"), async (original) => {
@@ -78,18 +83,27 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     inAppNotificationsEnabled: state.inApp,
   })) as never,
 }));
-vi.mock(import("../threadNotifications"), async (original) => ({
-  ...(await original()),
-  playNotificationSound: state.sound,
-  unlockNotificationAudio: state.unlock,
-  setNotificationBadge: state.badge,
-  setNotificationBadgeSource: (_source: unknown, keys: readonly string[] | ReadonlySet<string>) => {
-    const count = keys instanceof Set ? keys.size : keys.length;
-    state.badge(count);
-    return count;
-  },
-}));
+vi.mock(import("../threadNotifications"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    playNotificationSound: state.sound,
+    unlockNotificationAudio: state.unlock,
+    setNotificationBadge: state.badge,
+    setNotificationBadgeSource: (
+      source: "threads" | "needsYou",
+      keys: readonly string[] | ReadonlySet<string>,
+    ) => {
+      const normalized = Array.isArray(keys) ? keys : [...keys];
+      state.badgeKeys.set(source, normalized);
+      const count = actual.setNotificationBadgeSource(source, normalized);
+      state.badge(count);
+      return count;
+    },
+  };
+});
 
+import { setNotificationBadgeSource, threadNotificationTag } from "../threadNotifications";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -198,7 +212,15 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 // starting the service.
 function setup() {
   vi.clearAllMocks();
+  state.badgeKeys.clear();
+  setNotificationBadgeSource("threads", []);
+  setNotificationBadgeSource("needsYou", []);
+  state.badge.mockClear();
   const stack = new AsyncDisposableStack();
+  stack.defer(() => {
+    setNotificationBadgeSource("threads", []);
+    setNotificationBadgeSource("needsYou", []);
+  });
   registry = AtomRegistry.make();
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
@@ -421,4 +443,94 @@ it("closes a completion notification once the thread is read on another client",
   state.shells.set("one", completed("2026-09-13T07:06:00.000Z"));
   expect(notification.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("deduplicates overlapping pending thread approvals with needsYou and preserves non-overlapping items when threads clear", async () => {
+  await using app = setup();
+  app.start();
+
+  const envId = EnvironmentId.make("one");
+  const threadId = ThreadId.make("thread");
+
+  // Pending thread approval triggers ThreadNotificationCoordinator.
+  state.shells.set("one", shell({ id: "thread", hasPendingApprovals: true }));
+  const notification = TestNotification.sent[0]!;
+  expect(notification.title).toBe("Approval needed");
+  // Windows toast tag stays as the compact 16-char hash, while badge uses the canonical key.
+  expect(notification.tag).toBe(threadNotificationTag(envId, threadId));
+  expect(state.badgeKeys.get("threads")).toEqual([threadNotificationBadgeKey(envId, threadId)]);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  const now = "2026-09-13T07:05:00.000Z";
+  const overlappingApproval = {
+    environmentId: envId,
+    id: "ny-approval-1",
+    kind: "approval" as const,
+    source: "bot" as const,
+    priority: "high" as const,
+    status: "open" as const,
+    botId: null,
+    swarmId: null,
+    memberName: null,
+    threadId,
+    providerSessionId: null,
+    requestId: "request-1",
+    title: "Approve command",
+    summary: "Run deploy script",
+    detail: null,
+    authHandoff: null,
+    questionOptions: [],
+    deliverableRef: null,
+    quickActions: [],
+    createdAt: now,
+    updatedAt: now,
+    snoozedUntil: null,
+    expiresAt: null,
+  };
+  const distinctHandoff = {
+    ...overlappingApproval,
+    id: "ny-handoff-1",
+    kind: "auth_handoff" as const,
+    priority: "critical" as const,
+    threadId: null,
+    requestId: null,
+    authHandoff: {
+      handoffId: "handoff-1",
+      reason: "login" as const,
+      url: "https://example.com/login",
+      previewTabId: PreviewTabId.make("tab-1"),
+      browserProfileId: null,
+      instructions: "Sign in to continue",
+    },
+  };
+
+  // Reporting the exact same approval through needsYou keeps the badge count at 1 (not 2).
+  expect(
+    setNotificationBadgeSource(
+      "needsYou",
+      dedupeNeedsYouNotificationKeys([overlappingApproval]).itemKeys,
+    ),
+  ).toBe(1);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  // Adding a non-overlapping needsYou handoff raises the deduplicated count to 2.
+  expect(
+    setNotificationBadgeSource(
+      "needsYou",
+      dedupeNeedsYouNotificationKeys([overlappingApproval, distinctHandoff]).itemKeys,
+    ),
+  ).toBe(2);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+
+  // When only the non-overlapping needsYou handoff remains and threads clear on window focus,
+  // badge count stays 1 (never zeroed by clearing threads).
+  expect(
+    setNotificationBadgeSource(
+      "needsYou",
+      dedupeNeedsYouNotificationKeys([distinctHandoff]).itemKeys,
+    ),
+  ).toBe(2);
+  window.dispatchEvent(new Event("focus"));
+  expect(state.badgeKeys.get("threads")).toEqual([]);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
 });

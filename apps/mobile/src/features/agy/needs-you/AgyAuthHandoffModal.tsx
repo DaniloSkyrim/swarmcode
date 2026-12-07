@@ -14,7 +14,11 @@ import { useMobileNeedsYouPermissions, useMobileResolveNeedsYou } from "../../..
 import { PreviewStreamWebView } from "../../browser/PreviewStreamWebView";
 import { SwarmBotButton } from "../../swarm-bot/SwarmBotButton";
 import { useSwarmBotPalette } from "../../swarm-bot/swarm-bot-palette";
-import { AUTH_HANDOFF_REASON_LABELS, buildNeedsYouResolveInput } from "./needsYouHelpers";
+import {
+  AUTH_HANDOFF_REASON_LABELS,
+  buildNeedsYouResolveInput,
+  toSafeExternalHttpUrl,
+} from "./needsYouHelpers";
 
 export interface AgyAuthHandoffModalProps {
   readonly visible: boolean;
@@ -30,7 +34,9 @@ export function AgyAuthHandoffModal(props: AgyAuthHandoffModalProps) {
   const insets = useSafeAreaInsets();
   const item = props.item;
   const environmentId = item?.environmentId ?? null;
-  const { canResolve } = useMobileNeedsYouPermissions(environmentId);
+  const permissions = useMobileNeedsYouPermissions(environmentId);
+  const canOperateHandoff =
+    permissions.canResolve && (permissions.canOperatePreview ?? permissions.canResolve);
   const { resolve } = useMobileResolveNeedsYou(environmentId);
 
   const [overridePreviewTabId, setOverridePreviewTabId] = useState<PreviewTabId | null>(null);
@@ -43,6 +49,7 @@ export function AgyAuthHandoffModal(props: AgyAuthHandoffModalProps) {
   if (!props.visible || item === null) return null;
 
   const handoff = item.authHandoff;
+  const safeExternalUrl = toSafeExternalHttpUrl(handoff?.url);
   const activePreviewTabId =
     (overrideItemId === item.id ? overridePreviewTabId : null) ?? handoff?.previewTabId ?? null;
   const threadId = item.threadId;
@@ -50,7 +57,7 @@ export function AgyAuthHandoffModal(props: AgyAuthHandoffModalProps) {
   const reasonLabel = handoff ? m(AUTH_HANDOFF_REASON_LABELS[handoff.reason]) : gt`Auth handoff`;
 
   const startBrowserTakeover = async () => {
-    if (!canResolve || busyAction !== null) return;
+    if (!canOperateHandoff || busyAction !== null) return;
     setBusyAction("open_browser_takeover");
     const result = await resolve(
       item.environmentId,
@@ -65,7 +72,7 @@ export function AgyAuthHandoffModal(props: AgyAuthHandoffModalProps) {
   };
 
   const finishHandoff = async (action: "resume_after_auth" | "cancel_handoff") => {
-    if (!canResolve || busyAction !== null) return;
+    if (!canOperateHandoff || busyAction !== null) return;
     setBusyAction(action);
     const result = await resolve(
       item.environmentId,
@@ -204,15 +211,15 @@ export function AgyAuthHandoffModal(props: AgyAuthHandoffModalProps) {
                   >
                     <SwarmBotButton
                       label={gt`Start interactive browser`}
-                      disabled={!canResolve}
+                      disabled={!canOperateHandoff}
                       loading={busyAction === "open_browser_takeover"}
                       onPress={() => void startBrowserTakeover()}
                     />
-                    {handoff?.url ? (
+                    {safeExternalUrl !== null ? (
                       <SwarmBotButton
                         tone="quiet"
                         label={gt`Open link`}
-                        onPress={() => void Linking.openURL(handoff.url!)}
+                        onPress={() => void Linking.openURL(safeExternalUrl)}
                       />
                     ) : null}
                   </View>
@@ -241,14 +248,14 @@ export function AgyAuthHandoffModal(props: AgyAuthHandoffModalProps) {
                 <SwarmBotButton
                   flex
                   label={gt`I'm Done, Resume`}
-                  disabled={!canResolve || busyAction !== null}
+                  disabled={!canOperateHandoff || busyAction !== null}
                   loading={busyAction === "resume_after_auth"}
                   onPress={() => void finishHandoff("resume_after_auth")}
                 />
                 <SwarmBotButton
                   tone="danger"
                   label={gt`Cancel`}
-                  disabled={!canResolve || busyAction !== null}
+                  disabled={!canOperateHandoff || busyAction !== null}
                   loading={busyAction === "cancel_handoff"}
                   onPress={() => void finishHandoff("cancel_handoff")}
                 />

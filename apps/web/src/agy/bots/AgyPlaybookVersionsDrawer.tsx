@@ -3,6 +3,7 @@ import type {
   AgyPlaybookVersion,
   AgyPlaybookVersionCreatedBy,
   BotId,
+  BotPlaybook,
   EnvironmentId,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
@@ -13,6 +14,14 @@ import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import {
   Sheet,
   SheetDescription,
@@ -393,5 +402,79 @@ export function AgyPlaybookVersionsDrawer({
         </div>
       </SheetPopup>
     </Sheet>
+  );
+}
+
+export interface ConnectedAgyPlaybookVersionsSectionProps {
+  readonly environmentId: EnvironmentId | null;
+  readonly botId: BotId | null;
+  readonly playbooks: readonly Pick<BotPlaybook, "slug" | "title" | "description" | "content">[];
+}
+
+export function ConnectedAgyPlaybookVersionsSection({
+  environmentId,
+  botId,
+  playbooks,
+}: ConnectedAgyPlaybookVersionsSectionProps) {
+  const gt = useGT();
+  const available = useAgyBotsV2Available(environmentId);
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  if (!available || environmentId === null || botId === null || playbooks.length === 0) {
+    return null;
+  }
+
+  const activePlaybook = playbooks.find((entry) => entry.slug === selectedSlug) ?? playbooks[0]!;
+
+  return (
+    <div
+      className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-3"
+      data-slot="playbook-versions-bar"
+    >
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <Label htmlFor="playbook-version-history-select">{gt`Playbook Versions`}</Label>
+        <div className="min-w-44 flex-1 sm:max-w-xs">
+          <Select
+            value={activePlaybook.slug}
+            onValueChange={(value) => {
+              if (value !== null) setSelectedSlug(value);
+            }}
+          >
+            <SelectTrigger
+              id="playbook-version-history-select"
+              size="sm"
+              aria-label={gt`Select playbook for version history`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {playbooks.map((playbook) => (
+                <SelectItem key={playbook.slug} value={playbook.slug}>
+                  {playbook.title || playbook.slug}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+      </div>
+
+      <Button size="xs" variant="secondary" onClick={() => setDrawerOpen(true)}>
+        <HistoryIcon aria-hidden />
+        {gt`Version history`}
+      </Button>
+
+      <AgyPlaybookVersionsDrawer
+        key={activePlaybook.slug}
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        environmentId={environmentId}
+        botId={botId}
+        playbookSlug={activePlaybook.slug}
+        currentTitle={activePlaybook.title}
+        currentDescription={activePlaybook.description}
+        currentContent={activePlaybook.content}
+      />
+    </div>
   );
 }

@@ -88,6 +88,7 @@ import {
   useUpsertBotScheduledTask,
   useWriteBotMemoryFile,
 } from "~/state/bots";
+import { convertRecordedWorkflowSteps } from "~/agy/bots";
 import { useAgyBotsV2Available, useSaveAgyPlaybookVersion } from "~/state/agyBotsV2";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -758,14 +759,19 @@ function BotWorkspace({
     updateBotFields({ rolePrompt: bot.rolePrompt }),
   );
   const onSavePlaybook = useStableCallback(async (input: BotPlaybookDraftInput) => {
+    const recordedSteps =
+      recording.status === "review" && recording.steps.length > 0
+        ? convertRecordedWorkflowSteps(recording.steps)
+        : undefined;
     await commandPromise(savePlaybook({ botId: bot.id, ...input }));
-    if (agyV2Available) {
-      void saveAgyPlaybookVersion.run({
+    if (agyV2Available && saveAgyPlaybookVersion.allowed) {
+      await saveAgyPlaybookVersion.run({
         botId: bot.id,
         playbookSlug: input.slug,
         title: input.title,
         description: input.description ?? null,
         content: input.content,
+        ...(recordedSteps !== undefined ? { steps: recordedSteps } : {}),
       });
     }
   });

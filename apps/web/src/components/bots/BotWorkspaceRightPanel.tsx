@@ -27,11 +27,11 @@ import {
 import {
   AgyBotProfileV2Section,
   AgyBotSpaceMembershipSection,
-  AgyPlaybookVersionsDrawer,
   AgyStructuredMemoryPanel,
   AgyTriggersAndAuditPanel,
-  AgyWorkflowStepsEditor,
   ConnectedAgyBotLiveStatusStrip,
+  ConnectedAgyPlaybookVersionsSection,
+  ConnectedAgyWorkflowStepsEditor,
 } from "~/agy/bots";
 import type { ThreadStatusPill } from "~/components/Sidebar.logic";
 import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
@@ -451,14 +451,11 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                     profiles={props.browserProfiles}
                     recording={props.recording}
                   />
-                  {props.playbooks[0] ? (
-                    <AgyWorkflowStepsEditor
-                      botId={props.bot.id}
-                      environmentId={props.environmentId}
-                      initialSteps={[]}
-                      playbookSlug={props.playbooks[0].slug}
-                    />
-                  ) : null}
+                  <ConnectedAgyWorkflowStepsEditor
+                    botId={props.bot.id}
+                    environmentId={props.environmentId}
+                    playbooks={props.playbooks}
+                  />
                 </>
               ) : null}
               {activeTab === "playbooks" ? (
@@ -474,15 +471,11 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                     onSchedulePlaybook={schedulePlaybook}
                     playbooks={props.playbooks}
                   />
-                  {props.playbooks[0] ? (
-                    <AgyPlaybookVersionsDrawer
-                      botId={props.bot.id}
-                      environmentId={props.environmentId}
-                      onOpenChange={() => {}}
-                      open={false}
-                      playbookSlug={props.playbooks[0].slug}
-                    />
-                  ) : null}
+                  <ConnectedAgyPlaybookVersionsSection
+                    botId={props.bot.id}
+                    environmentId={props.environmentId}
+                    playbooks={props.playbooks}
+                  />
                 </>
               ) : null}
               {activeTab === "schedules" ? (

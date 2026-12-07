@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
+import { threadNotificationBadgeKey } from "@t3tools/client-runtime/agy/selectors";
 import {
   type EnvironmentThreadShell,
   type PendingSubagentRequest,
@@ -83,6 +84,14 @@ export function startThreadNotifications(
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
+  const syncThreadNotificationBadge = () => {
+    setNotificationBadgeSource(
+      "threads",
+      [...pending.values()].map((entry) =>
+        threadNotificationBadgeKey(entry.environmentId, entry.threadId),
+      ),
+    );
+  };
   const trackNotification = (
     environmentId: EnvironmentId,
     thread: EnvironmentThreadShell,
@@ -95,7 +104,7 @@ export function startThreadNotifications(
       notification,
       visitedAtMs: visitedAtMs(thread),
     });
-    setNotificationBadgeSource("threads", [...pending.keys()]);
+    syncThreadNotificationBadge();
   };
   // Visits are only recorded while a window is focused, so a later visit means another client read it.
   const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
@@ -104,7 +113,7 @@ export function startThreadNotifications(
     if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
     entry.notification.close();
     pending.delete(tag);
-    setNotificationBadgeSource("threads", [...pending.keys()]);
+    syncThreadNotificationBadge();
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<ToastId>>();
@@ -146,7 +155,7 @@ export function startThreadNotifications(
       entry.notification.close();
       pending.delete(tag);
     }
-    if (count !== pending.size) setNotificationBadgeSource("threads", [...pending.keys()]);
+    if (count !== pending.size) syncThreadNotificationBadge();
   };
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
@@ -410,7 +419,7 @@ export function startThreadNotifications(
       entry.notification.close();
       pending.delete(tag);
     }
-    if (count !== pending.size) setNotificationBadgeSource("threads", [...pending.keys()]);
+    if (count !== pending.size) syncThreadNotificationBadge();
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.

@@ -103,6 +103,20 @@ export function useMobileNeedsYouPermissions(environmentId: EnvironmentId | null
       ? agyNeedsYouEnvironment.resolve.permissionAtom(environmentId)
       : EMPTY_FALSE_ATOM,
   );
+  const canOperatePreview = useAtomValue(
+    environmentId !== null && hasV2
+      ? agyNeedsYouEnvironment.resolve.permissionAtom(environmentId, {
+          actionType: "open_browser_takeover",
+        })
+      : EMPTY_FALSE_ATOM,
+  );
+  const canLandWorktree = useAtomValue(
+    environmentId !== null && hasV2
+      ? agyNeedsYouEnvironment.resolve.permissionAtom(environmentId, {
+          actionType: "land_worktree",
+        })
+      : EMPTY_FALSE_ATOM,
+  );
   const canSnooze = useAtomValue(
     environmentId !== null && hasV2
       ? agyNeedsYouEnvironment.snooze.permissionAtom(environmentId)
@@ -125,6 +139,8 @@ export function useMobileNeedsYouPermissions(environmentId: EnvironmentId | null
   );
   return {
     canResolve,
+    canOperatePreview,
+    canLandWorktree,
     canSnooze,
     canUnsnooze,
     canDismiss,

@@ -38,6 +38,21 @@ const AUTH_REASON_LABELS: Readonly<Record<AgyAuthHandoffReason, string | Msg>> =
   manual_step: msg({ context: "auth handoff reason" })`Manual step`,
 };
 
+function toSafeExternalHttpUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function formatCountdownHint(expiresAt: string | null | undefined): string | null {
   if (!expiresAt) return null;
   const remainingMs = Date.parse(expiresAt) - Date.now();
@@ -72,6 +87,7 @@ export function AgyAuthHandoffCard({ item, busy, allowed, onResolve }: AgyAuthHa
 
   const activeTabId = overrideTabId ?? handoff.previewTabId;
   const canStreamTakeover = activeTabId !== null && item.threadId !== null;
+  const safeExternalUrl = toSafeExternalHttpUrl(handoff.url);
   const countdown = formatCountdownHint(item.expiresAt);
   const isOpen = item.status === "open";
 
@@ -123,15 +139,17 @@ export function AgyAuthHandoffCard({ item, busy, allowed, onResolve }: AgyAuthHa
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <GlobeIcon aria-hidden className="size-3.5 shrink-0" />
             <span className="max-w-xs truncate font-mono">{handoff.url}</span>
-            <a
-              href={handoff.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center text-foreground hover:underline"
-              aria-label={gt`Open target URL in external browser`}
-            >
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
-            </a>
+            {safeExternalUrl !== null ? (
+              <a
+                href={safeExternalUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center text-foreground hover:underline"
+                aria-label={gt`Open target URL in external browser`}
+              >
+                <ExternalLinkIcon aria-hidden className="size-3.5" />
+              </a>
+            ) : null}
           </div>
         ) : null}
       </div>

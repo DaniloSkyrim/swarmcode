@@ -94,4 +94,91 @@ describe("setNotificationBadgeSource", () => {
     expect(setNotificationBadgeSource("needsYou", ["", "   "])).toBe(0);
     expect(setDesktopBadge).toHaveBeenLastCalledWith({ count: 0, image: null });
   });
+
+  it("deduplicates overlapping pending thread approvals between canonical thread keys and dedupeNeedsYouNotificationKeys", async () => {
+    const setDesktopBadge = vi.fn(async () => undefined);
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        getClientPlatform: () => "darwin",
+        setNotificationBadge: setDesktopBadge,
+      },
+    });
+
+    const [
+      { setNotificationBadgeSource },
+      { dedupeNeedsYouNotificationKeys, threadNotificationBadgeKey },
+    ] = await Promise.all([
+      import("./threadNotifications"),
+      import("@t3tools/client-runtime/agy/selectors"),
+    ]);
+    const { EnvironmentId, PreviewTabId, ThreadId } = await import("@t3tools/contracts");
+
+    const envId = EnvironmentId.make("env-1");
+    const threadId = ThreadId.make("thread-42");
+    const now = "2026-04-01T12:00:00.000Z";
+    const openApproval = {
+      environmentId: envId,
+      id: "ny-approval-overlap",
+      kind: "approval" as const,
+      source: "bot" as const,
+      priority: "high" as const,
+      status: "open" as const,
+      botId: null,
+      swarmId: null,
+      memberName: null,
+      threadId,
+      providerSessionId: null,
+      requestId: "req-42",
+      title: "Approve push",
+      summary: "Push release branch",
+      detail: null,
+      authHandoff: null,
+      questionOptions: [],
+      deliverableRef: null,
+      quickActions: [],
+      createdAt: now,
+      updatedAt: now,
+      snoozedUntil: null,
+      expiresAt: null,
+    };
+    const nonOverlappingHandoff = {
+      ...openApproval,
+      id: "ny-handoff-1",
+      kind: "auth_handoff" as const,
+      priority: "critical" as const,
+      threadId: null,
+      requestId: null,
+      authHandoff: {
+        handoffId: "handoff-99",
+        reason: "2fa" as const,
+        url: "https://github.com/sessions/two-factor",
+        previewTabId: PreviewTabId.make("tab-1"),
+        browserProfileId: null,
+        instructions: "Enter 2FA code",
+      },
+    };
+
+    const threadBadgeKey = threadNotificationBadgeKey(envId, threadId);
+    expect(setNotificationBadgeSource("threads", [threadBadgeKey])).toBe(1);
+
+    // Same thread approval reported by Needs You must deduplicate to badge count 1 (never 2).
+    const dedupedApprovalOnly = dedupeNeedsYouNotificationKeys([openApproval]);
+    expect(dedupedApprovalOnly.itemKeys).toEqual([threadBadgeKey]);
+    expect(setNotificationBadgeSource("needsYou", dedupedApprovalOnly.itemKeys)).toBe(1);
+    expect(setDesktopBadge).toHaveBeenLastCalledWith({ count: 1, image: null });
+
+    // Adding a non-overlapping Needs You auth handoff raises the count to 2.
+    const dedupedWithHandoff = dedupeNeedsYouNotificationKeys([
+      openApproval,
+      nonOverlappingHandoff,
+    ]);
+    expect(setNotificationBadgeSource("needsYou", dedupedWithHandoff.itemKeys)).toBe(2);
+    expect(setDesktopBadge).toHaveBeenLastCalledWith({ count: 2, image: null });
+
+    // Clearing threads preserves active non-overlapping Needs You items.
+    const handoffOnly = dedupeNeedsYouNotificationKeys([nonOverlappingHandoff]);
+    expect(setNotificationBadgeSource("needsYou", handoffOnly.itemKeys)).toBe(2);
+    expect(setNotificationBadgeSource("threads", [])).toBe(1);
+    expect(setDesktopBadge).toHaveBeenLastCalledWith({ count: 1, image: null });
+  });
 });

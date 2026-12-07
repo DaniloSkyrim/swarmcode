@@ -24512,5 +24512,14 @@
     " fichiers"
   ],
   "61f13f9fce328a03": "Vous attendent : Afficher/masquer la boîte d’actions",
-  "019f0e083f7c963b": "Bots : Ouvrir la Ruche"
+  "019f0e083f7c963b": "Bots : Ouvrir la Ruche",
+  "93d2de452faec09a": "Versions du playbook",
+  "6c494634a40ab3be": "Sélectionner un playbook pour l'historique des versions",
+  "8670885b9801c9c0": "Historique des versions",
+  "45fd1cd64fb239e0": "Ajouter une étape",
+  "646b09e4c70ba364": "Supprimer l'étape",
+  "e38da5860d11347c": "Playbook de workflow",
+  "31b590211ea569b4": "Sélectionner un playbook pour les étapes du workflow",
+  "034149be10075aa7": "Chargement des étapes de workflow enregistrées...",
+  "9e7a44aeacd410f2": ["Étape ", ["stepNumber"]]
 }

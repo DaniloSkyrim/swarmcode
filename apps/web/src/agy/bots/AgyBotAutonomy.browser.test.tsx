@@ -30,6 +30,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { AgyAuthHandoffCard } from "../needs-you/AgyAuthHandoffCard";
 import { AgyNeedsYouInboxView } from "../needs-you";
 import { AgySpacesView } from "../spaces";
 import {
@@ -37,6 +38,9 @@ import {
   AgyPlaybookVersionsDrawer,
   AgyTriggersAndAuditPanel,
   AgyWorkflowStepsEditor,
+  ConnectedAgyPlaybookVersionsSection,
+  ConnectedAgyWorkflowStepsEditor,
+  convertRecordedWorkflowSteps,
 } from "./index";
 
 const ENV_PRIMARY = EnvironmentId.make("env:primary");
@@ -86,6 +90,7 @@ const SAMPLE_NEEDS_YOU_ITEMS: readonly ScopedNeedsYouItem[] = [
     threadId: THREAD_ID,
     providerSessionId: null,
     requestId: "req-2",
+    questionId: "q-rollout-strategy",
     title: "Select rollout strategy",
     summary: "Should we enable the flag for 10% or 100%?",
     detail: null,
@@ -414,6 +419,11 @@ vi.mock("~/state/agyNeedsYou", () => ({
     byBot: {},
     bySwarm: {},
   }),
+  useAgyNeedsYouActionPermissions: () => ({
+    canResolve: true,
+    canOperatePreview: true,
+    canLandWorktree: true,
+  }),
   useResolveAgyNeedsYou: () => ({ allowed: true, run: mocks.resolveRun }),
   useSnoozeAgyNeedsYou: () => ({ allowed: true, run: mocks.snoozeRun }),
   useUnsnoozeAgyNeedsYou: () => ({ allowed: true, run: mocks.unsnoozeRun }),
@@ -463,20 +473,57 @@ vi.mock("~/state/agyBotsV2", () => ({
   useDeleteAgySpace: () => ({ allowed: true, run: mocks.deleteSpaceRun }),
   useWriteAgySpaceArtifact: () => ({ allowed: true, run: mocks.writeArtifactRun }),
   useDeleteAgySpaceArtifact: () => ({ allowed: true, run: mocks.deleteArtifactRun }),
-  useAgyPlaybookVersions: () => ({
-    data: {
-      botId: BOT_ID,
-      playbookSlug: "release-flow",
-      versions: SAMPLE_PLAYBOOK_VERSIONS,
-      latestVersion: 2,
-    },
-    dataUpdatedAt: 1,
-    error: null,
-    failure: null,
-    isPending: false,
-    isSuccess: true,
-    refresh: vi.fn(),
-  }),
+  useAgyPlaybookVersions: (
+    _environmentId: EnvironmentId | null,
+    input: { readonly botId: BotId; readonly playbookSlug: string; readonly limit?: number } | null,
+  ) => {
+    const slug = input?.playbookSlug ?? "release-flow";
+    const versions =
+      slug === "triage-check"
+        ? [
+            {
+              id: "pbv-triage-1",
+              botId: BOT_ID,
+              playbookSlug: "triage-check",
+              version: 1,
+              title: "Triage Check",
+              description: "Daily triage playbook",
+              content: "1. Inspect alerts",
+              steps: [
+                {
+                  stepId: "triage-step-1",
+                  action: "navigate" as const,
+                  label: "Open Alerts Board",
+                  enabled: true,
+                  url: "https://alerts.example.com",
+                  timestamp: NOW,
+                  dataTestId: "alerts-grid",
+                },
+              ],
+              changeNote: "Triage v1 snapshot",
+              createdBy: "user" as const,
+              createdAt: NOW,
+            },
+          ]
+        : SAMPLE_PLAYBOOK_VERSIONS;
+    return {
+      data:
+        input === null
+          ? null
+          : {
+              botId: BOT_ID,
+              playbookSlug: slug,
+              versions,
+              latestVersion: versions[0]?.version ?? null,
+            },
+      dataUpdatedAt: 1,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: input !== null,
+      refresh: vi.fn(),
+    };
+  },
   useSaveAgyPlaybookVersion: () => ({ allowed: true, run: mocks.saveVersionRun }),
   useRollbackAgyPlaybook: () => ({ allowed: true, run: mocks.rollbackRun }),
   useAgyBotTriggers: () => ({
@@ -583,13 +630,24 @@ describe("M3 Web Autonomy & Inbox UI", () => {
       }),
     );
 
-    // 1-click structured question answer
+    // 1-click structured question answer uses exact questionId key
     await userEvent.click(screen.getByRole("button", { name: "Canary 10%" }));
     expect(mocks.resolveRun).toHaveBeenCalledWith(
       expect.objectContaining({
         itemId: "ny-question-1",
         actionType: "answer",
-        answers: { answer: "Canary 10%" },
+        answers: { "q-rollout-strategy": "Canary 10%" },
+      }),
+    );
+
+    // Custom answer also keys by exact questionId
+    await userEvent.fill(screen.getByLabelText("Custom answer"), "Roll out to 25% first");
+    await userEvent.click(screen.getByRole("button", { name: "Submit Answer" }));
+    expect(mocks.resolveRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        itemId: "ny-question-1",
+        actionType: "answer",
+        answers: { "q-rollout-strategy": "Roll out to 25% first" },
       }),
     );
 
@@ -783,5 +841,145 @@ describe("M3 Web Autonomy & Inbox UI", () => {
       instruction: "Prioritize hotfix PR #42",
       threadId: THREAD_ID,
     });
+  });
+
+  it("ConnectedAgyPlaybookVersionsSection switches playbooks and opens AgyPlaybookVersionsDrawer via trigger button", async () => {
+    setupMocks();
+    const playbooks = [
+      {
+        slug: "release-flow",
+        title: "Release Flow",
+        description: "Automated release checklist",
+        content: "1. Build\n2. Verify staging",
+      },
+      {
+        slug: "triage-check",
+        title: "Triage Check",
+        description: "Daily triage playbook",
+        content: "1. Inspect alerts",
+      },
+    ];
+    await using screen = await render(
+      <ConnectedAgyPlaybookVersionsSection
+        environmentId={ENV_PRIMARY}
+        botId={BOT_ID}
+        playbooks={playbooks}
+      />,
+    );
+
+    // Switch to the second playbook before opening Version history
+    await userEvent.click(screen.getByLabelText("Select playbook for version history"));
+    await userEvent.click(page.getByRole("option", { name: "Triage Check" }));
+    await userEvent.click(screen.getByRole("button", { name: "Version history" }));
+
+    await expect.element(page.getByText("Triage v1 snapshot")).toBeVisible();
+  });
+
+  it("ConnectedAgyWorkflowStepsEditor loads persisted steps from useAgyPlaybookVersions, adds steps, saves, and replays", async () => {
+    setupMocks();
+    const playbooks = [
+      { slug: "release-flow", title: "Release Flow" },
+      { slug: "triage-check", title: "Triage Check" },
+    ];
+    await using screen = await render(
+      <ConnectedAgyWorkflowStepsEditor
+        environmentId={ENV_PRIMARY}
+        botId={BOT_ID}
+        playbooks={playbooks}
+      />,
+    );
+
+    // Persisted steps from release-flow v2 should be loaded immediately
+    await expect.element(screen.getByText('data-testid="search-box"')).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Test / Replay" })).toBeEnabled();
+
+    // Switch playbook to triage-check and verify its persisted step loads
+    await userEvent.click(screen.getByLabelText("Select playbook for workflow steps"));
+    await userEvent.click(page.getByRole("option", { name: "Triage Check" }));
+    await expect.element(screen.getByText('data-testid="alerts-grid"')).toBeVisible();
+
+    // Add a step and verify Save Steps becomes enabled and submits the updated steps
+    await userEvent.click(screen.getByRole("button", { name: "Add Step" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save Steps" }));
+    expect(mocks.updateStepsRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: BOT_ID,
+        playbookSlug: "triage-check",
+        steps: expect.arrayContaining([
+          expect.objectContaining({ stepId: "triage-step-1", dataTestId: "alerts-grid" }),
+        ]),
+      }),
+    );
+
+    // Replay executes on the selected playbook
+    await userEvent.click(screen.getByRole("button", { name: "Test / Replay" }));
+    expect(mocks.replayWorkflowRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: BOT_ID,
+        playbookSlug: "triage-check",
+        version: 1,
+      }),
+    );
+  });
+
+  it("convertRecordedWorkflowSteps preserves all semantic Playwright locators and redaction flags", () => {
+    const converted = convertRecordedWorkflowSteps([
+      {
+        action: "input",
+        url: "https://app.example.com/login",
+        timestamp: NOW,
+        role: "textbox",
+        ariaLabel: "API Token",
+        placeholder: "Paste token",
+        dataTestId: "token-input",
+        selector: "#api-token",
+        event: "input",
+        value: "[REDACTED]",
+        checked: false,
+        text: "API Token",
+      },
+    ]);
+    expect(converted).toEqual([
+      expect.objectContaining({
+        stepId: "step-1",
+        enabled: true,
+        action: "input",
+        url: "https://app.example.com/login",
+        role: "textbox",
+        ariaLabel: "API Token",
+        placeholder: "Paste token",
+        dataTestId: "token-input",
+        selector: "#api-token",
+        event: "input",
+        value: "[REDACTED]",
+        checked: false,
+        text: "API Token",
+        sensitiveRedacted: true,
+      }),
+    ]);
+  });
+
+  it("AgyAuthHandoffCard rejects javascript: external URLs while allowing https: URLs", async () => {
+    setupMocks();
+    const maliciousItem: ScopedNeedsYouItem = {
+      ...SAMPLE_NEEDS_YOU_ITEMS[2]!,
+      id: "ny-auth-xss",
+      authHandoff: {
+        ...SAMPLE_NEEDS_YOU_ITEMS[2]!.authHandoff!,
+        url: "javascript:alert(1)",
+      },
+    };
+    await using screen = await render(
+      <AgyAuthHandoffCard
+        item={maliciousItem}
+        busy={false}
+        allowed={true}
+        onResolve={async () => null}
+      />,
+    );
+
+    // Raw text may display for inspection, but no clickable external anchor may exist for javascript:
+    await expect.element(screen.getByText("javascript:alert(1)")).toBeVisible();
+    expect(screen.container.querySelector("a")).toBeNull();
   });
 });

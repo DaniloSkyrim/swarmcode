@@ -213,8 +213,23 @@ export interface BuildResolveInputExtra {
   readonly payload?: Readonly<Record<string, unknown>>;
 }
 
+export function toSafeExternalHttpUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function buildNeedsYouResolveInput(
-  item: Pick<AgyNeedsYouItem, "id" | "requestId">,
+  item: Pick<AgyNeedsYouItem, "id" | "requestId" | "questionId">,
   actionType: AgyNeedsYouQuickActionType,
   extra: BuildResolveInputExtra = {},
 ): AgyNeedsYouResolveInput {
@@ -248,7 +263,7 @@ export function buildNeedsYouResolveInput(
         ...(extra.payload ? { payload: extra.payload } : {}),
       };
     case "answer": {
-      const answerKey = item.requestId ?? "answer";
+      const answerKey = item.questionId?.trim() || item.requestId?.trim() || "answer";
       const answerValue = extra.selectedOptionId ?? trimmedAnswer ?? "";
       return {
         itemId: item.id,

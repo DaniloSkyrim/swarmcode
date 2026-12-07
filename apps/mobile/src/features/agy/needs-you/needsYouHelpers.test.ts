@@ -8,6 +8,7 @@ import {
   filterNeedsYouByTab,
   groupMobileNeedsYouItems,
   resolveQuickActionsForItem,
+  toSafeExternalHttpUrl,
 } from "./needsYouHelpers";
 
 const ENV = EnvironmentId.make("env-1");
@@ -93,6 +94,35 @@ describe("needsYouHelpers", () => {
       answers: { "q-42": "opt-a" },
       feedback: "Use option A",
     });
+    expect(
+      buildNeedsYouResolveInput(
+        makeItem({ id: "ny-2", requestId: "req-99", questionId: "q-deploy-target" }),
+        "answer",
+        {
+          selectedOptionId: "staging",
+          answerText: "Staging",
+        },
+      ),
+    ).toEqual({
+      itemId: "ny-2",
+      actionType: "answer",
+      answers: { "q-deploy-target": "staging" },
+      feedback: "Staging",
+    });
+    expect(
+      buildNeedsYouResolveInput(
+        makeItem({ id: "ny-3", requestId: null, questionId: null }),
+        "answer",
+        {
+          answerText: "Custom answer",
+        },
+      ),
+    ).toEqual({
+      itemId: "ny-3",
+      actionType: "answer",
+      answers: { answer: "Custom answer" },
+      feedback: "Custom answer",
+    });
     expect(buildNeedsYouResolveInput(item, "extend_budget_resume")).toEqual({
       itemId: "ny-1",
       actionType: "extend_budget_resume",
@@ -148,5 +178,19 @@ describe("needsYouHelpers", () => {
       "open_browser_takeover",
       "resume_after_auth",
     ]);
+  });
+
+  it("validates external URLs to allow only http: and https: schemes", () => {
+    expect(toSafeExternalHttpUrl("https://example.com/2fa?step=1")).toBe(
+      "https://example.com/2fa?step=1",
+    );
+    expect(toSafeExternalHttpUrl("http://localhost:3000/login")).toBe(
+      "http://localhost:3000/login",
+    );
+    expect(toSafeExternalHttpUrl("javascript:alert(1)")).toBeNull();
+    expect(toSafeExternalHttpUrl("file:///etc/passwd")).toBeNull();
+    expect(toSafeExternalHttpUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(toSafeExternalHttpUrl("   ")).toBeNull();
+    expect(toSafeExternalHttpUrl(null)).toBeNull();
   });
 });

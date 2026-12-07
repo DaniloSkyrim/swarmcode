@@ -36,10 +36,18 @@ export {
 } from "./AgyBotSpaceMembershipSection";
 export {
   AgyPlaybookVersionsDrawer,
+  ConnectedAgyPlaybookVersionsSection,
   type AgyPlaybookVersionsDrawerProps,
+  type ConnectedAgyPlaybookVersionsSectionProps,
 } from "./AgyPlaybookVersionsDrawer";
 export {
   AgyTriggersAndAuditPanel,
   type AgyTriggersAndAuditPanelProps,
 } from "./AgyTriggersAndAuditPanel";
-export { AgyWorkflowStepsEditor, type AgyWorkflowStepsEditorProps } from "./AgyWorkflowStepsEditor";
+export {
+  AgyWorkflowStepsEditor,
+  ConnectedAgyWorkflowStepsEditor,
+  convertRecordedWorkflowSteps,
+  type AgyWorkflowStepsEditorProps,
+  type ConnectedAgyWorkflowStepsEditorProps,
+} from "./AgyWorkflowStepsEditor";

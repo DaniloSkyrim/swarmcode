@@ -177,7 +177,7 @@ export function useCommandPaletteBotItems(input: {
 /** Mounted once beside the Command Palette so Cmd+K and the Hive Hub share one creator dialog. */
 export function BotCreateDialogHost() {
   const open = useAtomValue(createBotDialogOpenAtom);
-  if (!open) return null;
+  if (open !== true) return null;
   return (
     <Suspense fallback={null}>
       <LazySidebarBotEditor open onClose={closeCreateBotDialog} />

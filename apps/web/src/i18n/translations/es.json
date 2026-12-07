@@ -24401,5 +24401,14 @@
     " archivos"
   ],
   "61f13f9fce328a03": "Te necesitan: Alternar bandeja de acciones",
-  "019f0e083f7c963b": "Bots: Abrir Colmena"
+  "019f0e083f7c963b": "Bots: Abrir Colmena",
+  "93d2de452faec09a": "Versiones del playbook",
+  "6c494634a40ab3be": "Seleccionar playbook para el historial de versiones",
+  "8670885b9801c9c0": "Historial de versiones",
+  "45fd1cd64fb239e0": "Añadir paso",
+  "646b09e4c70ba364": "Eliminar paso",
+  "e38da5860d11347c": "Playbook de flujo de trabajo",
+  "31b590211ea569b4": "Seleccionar playbook para los pasos del flujo de trabajo",
+  "034149be10075aa7": "Cargando pasos guardados del flujo de trabajo...",
+  "9e7a44aeacd410f2": ["Paso ", ["stepNumber"]]
 }

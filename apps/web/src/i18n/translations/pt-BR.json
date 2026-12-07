@@ -24417,5 +24417,14 @@
     " arquivos"
   ],
   "61f13f9fce328a03": "Precisam de você: Alternar caixa de ações",
-  "019f0e083f7c963b": "Bots: Abrir Colmeia"
+  "019f0e083f7c963b": "Bots: Abrir Colmeia",
+  "93d2de452faec09a": "Versões do playbook",
+  "6c494634a40ab3be": "Selecionar playbook para o histórico de versões",
+  "8670885b9801c9c0": "Histórico de versões",
+  "45fd1cd64fb239e0": "Adicionar etapa",
+  "646b09e4c70ba364": "Remover etapa",
+  "e38da5860d11347c": "Playbook de fluxo de trabalho",
+  "31b590211ea569b4": "Selecionar playbook para as etapas do fluxo de trabalho",
+  "034149be10075aa7": "Carregando etapas de fluxo de trabalho salvas...",
+  "9e7a44aeacd410f2": ["Etapa ", ["stepNumber"]]
 }

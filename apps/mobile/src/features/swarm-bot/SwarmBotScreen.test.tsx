@@ -112,6 +112,8 @@ vi.mock("../../state/agyNeedsYou", () => ({
   }),
   useMobileNeedsYouPermissions: () => ({
     canResolve: true,
+    canOperatePreview: true,
+    canLandWorktree: true,
     canSnooze: true,
     canUnsnooze: true,
     canDismiss: true,

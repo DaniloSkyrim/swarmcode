@@ -8,6 +8,7 @@ import {
   createAgyNeedsYouEnvironmentAtoms,
   needsYouEnvironmentIdsKey,
   type AgyNeedsYouAcrossSnapshot,
+  type AgyNeedsYouClientState,
 } from "@t3tools/client-runtime/state/agy-needs-you";
 import type { AtomCommand, AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -115,6 +116,37 @@ export function useAgyNeedsYouAcross(
 export function useAgyNeedsYouCounts(environmentIds?: readonly EnvironmentId[]): AgyNeedsYouCounts {
   const snapshot = useAgyNeedsYouAcross(environmentIds);
   return summarizeNeedsYouCounts(snapshot?.items ?? []);
+}
+
+export interface AgyNeedsYouActionPermissions {
+  readonly canResolve: boolean;
+  readonly canOperatePreview: boolean;
+  readonly canLandWorktree: boolean;
+}
+
+export function useAgyNeedsYouActionPermissions(
+  environmentId: EnvironmentId | null,
+): AgyNeedsYouActionPermissions {
+  const available = useAgyBotsV2Available(environmentId);
+  const resolvePermitted =
+    useAtomValue(agyNeedsYouEnvironment.resolve.permissionAtom(environmentId)) === true;
+  const previewPermitted =
+    useAtomValue(
+      agyNeedsYouEnvironment.resolve.permissionAtom(environmentId, {
+        actionType: "open_browser_takeover",
+      }),
+    ) === true;
+  const landWorktreePermitted =
+    useAtomValue(
+      agyNeedsYouEnvironment.resolve.permissionAtom(environmentId, {
+        actionType: "land_worktree",
+      }),
+    ) === true;
+  return {
+    canResolve: available && resolvePermitted,
+    canOperatePreview: available && previewPermitted,
+    canLandWorktree: available && landWorktreePermitted,
+  };
 }
 
 export function useResolveAgyNeedsYou(

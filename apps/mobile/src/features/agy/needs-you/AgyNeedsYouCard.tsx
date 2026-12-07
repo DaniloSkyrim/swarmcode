@@ -56,6 +56,13 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
   const palette = useSwarmBotPalette();
 
   const permissions = useMobileNeedsYouPermissions(item.environmentId);
+  const canOperatePreview =
+    permissions.canResolve && (permissions.canOperatePreview ?? permissions.canResolve);
+  const canLandWorktree =
+    permissions.canResolve && (permissions.canLandWorktree ?? permissions.canResolve);
+  const canDismissItem =
+    permissions.canDismiss &&
+    (item.kind !== "auth_handoff" || (permissions.canOperatePreview ?? permissions.canResolve));
   const { resolve } = useMobileResolveNeedsYou(item.environmentId);
   const { snooze } = useMobileSnoozeNeedsYou(item.environmentId);
   const { unsnooze } = useMobileUnsnoozeNeedsYou(item.environmentId);
@@ -87,9 +94,23 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
     applyLearnings: gt`Apply learnings`,
   });
 
+  const canRunQuickAction = (actionType: AgyNeedsYouQuickAction["actionType"]): boolean => {
+    if (actionType === "dismiss") return canDismissItem;
+    if (
+      actionType === "open_browser_takeover" ||
+      actionType === "resume_after_auth" ||
+      actionType === "cancel_handoff"
+    ) {
+      return canOperatePreview;
+    }
+    if (actionType === "land_worktree") return canLandWorktree;
+    return permissions.canResolve;
+  };
+
   const handleQuickAction = async (action: AgyNeedsYouQuickAction) => {
     if (isBusy) return;
     if (action.actionType === "open_browser_takeover") {
+      if (!canOperatePreview) return;
       props.onOpenAuthHandoff(item);
       return;
     }
@@ -98,13 +119,13 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
       return;
     }
     if (action.actionType === "dismiss") {
-      if (!permissions.canDismiss) return;
+      if (!canDismissItem) return;
       setBusyKey("dismiss");
       await dismiss(item.environmentId, { itemId: item.id });
       setBusyKey(null);
       return;
     }
-    if (!permissions.canResolve) return;
+    if (!canRunQuickAction(action.actionType)) return;
     setBusyKey(action.id);
     await resolve(
       item.environmentId,
@@ -172,7 +193,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
   };
 
   const handleDismiss = async () => {
-    if (!permissions.canDismiss || isBusy) return;
+    if (!canDismissItem || isBusy) return;
     setBusyKey("dismiss");
     await dismiss(item.environmentId, { itemId: item.id });
     setBusyKey(null);
@@ -332,12 +353,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
               key={action.id}
               label={action.label}
               tone={action.style}
-              disabled={
-                isBusy ||
-                (action.actionType === "dismiss"
-                  ? !permissions.canDismiss
-                  : action.actionType !== "open_browser_takeover" && !permissions.canResolve)
-              }
+              disabled={isBusy || !canRunQuickAction(action.actionType)}
               onPress={() => void handleQuickAction(action)}
               palette={palette}
             />
@@ -416,7 +432,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
                 />
               </>
             ) : null}
-            {permissions.canDismiss ? (
+            {canDismissItem ? (
               <QuietLink
                 label={gt`Dismiss`}
                 disabled={isBusy}
@@ -438,7 +454,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
                 palette={palette}
               />
             ) : null}
-            {permissions.canDismiss ? (
+            {canDismissItem ? (
               <QuietLink
                 label={gt`Dismiss`}
                 disabled={isBusy}

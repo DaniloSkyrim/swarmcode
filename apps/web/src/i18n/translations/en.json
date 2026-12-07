@@ -24115,5 +24115,14 @@
     " files"
   ],
   "61f13f9fce328a03": "Needs You: Toggle Action Inbox",
-  "019f0e083f7c963b": "Bots: Open Hive"
+  "019f0e083f7c963b": "Bots: Open Hive",
+  "93d2de452faec09a": "Playbook Versions",
+  "6c494634a40ab3be": "Select playbook for version history",
+  "8670885b9801c9c0": "Version history",
+  "45fd1cd64fb239e0": "Add Step",
+  "646b09e4c70ba364": "Remove step",
+  "e38da5860d11347c": "Workflow Playbook",
+  "31b590211ea569b4": "Select playbook for workflow steps",
+  "034149be10075aa7": "Loading saved workflow steps...",
+  "9e7a44aeacd410f2": ["Step ", ["stepNumber"]]
 }

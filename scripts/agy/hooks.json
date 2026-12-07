@@ -486,7 +486,8 @@
       "snippets": [
         "customHeader={{",
         "dockFloatingPreviewInPanel(mainThreadRef);",
-        "environmentId={bot.environmentId}"
+        "environmentId={bot.environmentId}",
+        "convertRecordedWorkflowSteps(recording.steps)"
       ]
     },
     {
@@ -1091,7 +1092,9 @@
         "AgyStructuredMemoryPanel,",
         "ConnectedAgyBotLiveStatusStrip,",
         "<AgyStructuredMemoryPanel",
-        "<AgyBotProfileV2Section"
+        "<AgyBotProfileV2Section",
+        "<ConnectedAgyWorkflowStepsEditor",
+        "<ConnectedAgyPlaybookVersionsSection"
       ]
     },
     {
@@ -1108,11 +1111,7 @@
     },
     {
       "file": "apps/web/src/components/ThreadNotificationCoordinator.tsx",
-      "snippets": ["setNotificationBadgeSource(\"threads\", [...pending.keys()])"]
-    },
-    {
-      "file": "apps/web/src/components/chat/useChatShortcuts.ts",
-      "snippets": ["toggleAgyNeedsYouDrawer"]
+      "snippets": ["threadNotificationBadgeKey(entry.environmentId, entry.threadId)"]
     },
     {
       "file": "apps/web/src/components/sidebar/SidebarChrome.tsx",
@@ -1120,11 +1119,19 @@
     },
     {
       "file": "apps/web/src/routes/_chat.tsx",
-      "snippets": ["<AgyNeedsYouDrawer />", "<AgyNotificationCoordinator />"]
+      "snippets": [
+        "<AgyGlobalShortcuts />",
+        "<AgyNeedsYouDrawer />",
+        "<AgyNotificationCoordinator />"
+      ]
     },
     {
       "file": "apps/web/src/threadNotifications.ts",
       "snippets": ["export function setNotificationBadgeSource"]
+    },
+    {
+      "file": "apps/server/src/mcp/toolkits/preview/tools.ts",
+      "snippets": [".annotate(McpClientInput.AsksPerson, true)"]
     }
   ]
 }
