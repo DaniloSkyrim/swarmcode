@@ -3,9 +3,15 @@ import {
   SWARM_STRATEGY_PRESETS,
 } from "@t3tools/client-runtime/agy/selectors";
 import {
+  applySwarmBudgetPresetToComposerText,
+  applySwarmRoleModelsToComposerText,
   applySwarmStrategyToComposerText,
+  extractSwarmBudgetPresetFromComposerText,
+  extractSwarmRoleModelsFromComposerText,
   extractSwarmStrategyFromComposerText,
   isSwarmBoardComposerText,
+  isSwarmBoardUiComposerText,
+  type AgySwarmBudgetPreset,
 } from "@t3tools/client-runtime/agyComposerCommands";
 import type { AgyOperationalBudget, AgySwarmKind, AgySwarmStrategyMode } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
@@ -35,6 +41,23 @@ const BUDGET_PRESET_LABELS: Readonly<Record<SwarmBudgetPresetOption["id"], strin
   extended: msg("Extended ($35 / 3M)"),
 };
 
+const BUDGET_PRESET_ID_TO_DIRECTIVE: Readonly<
+  Record<SwarmBudgetPresetOption["id"], AgySwarmBudgetPreset | null>
+> = {
+  none: null,
+  compact: "light",
+  standard: "standard",
+  extended: "deep",
+};
+
+const DIRECTIVE_TO_BUDGET_PRESET_ID: Readonly<
+  Record<AgySwarmBudgetPreset, SwarmBudgetPresetOption["id"]>
+> = {
+  light: "compact",
+  standard: "standard",
+  deep: "extended",
+};
+
 function StrategyIcon(props: { readonly mode: AgySwarmStrategyMode }) {
   if (props.mode === "fanout_fanin") return <GitForkIcon className="size-3.5 shrink-0" />;
   if (props.mode === "staged_pipeline") return <LayersIcon className="size-3.5 shrink-0" />;
@@ -59,17 +82,20 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
   const gt = useGT();
   const resolve = useMessages();
   const [open, setOpen] = useState(false);
-  const [localBudgetPresetId, setLocalBudgetPresetId] =
-    useState<SwarmBudgetPresetOption["id"]>("none");
-  const [localRoleHints, setLocalRoleHints] = useState<Readonly<Record<string, string>>>({});
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const isBoardCommand = /^\s*\/swarm\s+board\s*$/u.test(props.composerText);
+  const isBoardCommand = isSwarmBoardUiComposerText(props.composerText);
   const activeStrategy = extractSwarmStrategyFromComposerText(props.composerText);
   const activePreset = activeStrategy ? getSwarmStrategyPreset(activeStrategy) : null;
-  const activeBudgetPresetId = props.budgetPresetId ?? localBudgetPresetId;
-  const activeRoleHints = props.roleModelHints ?? localRoleHints;
+  const parsedBudgetDirective = extractSwarmBudgetPresetFromComposerText(props.composerText);
+  const activeBudgetPresetId: SwarmBudgetPresetOption["id"] =
+    props.budgetPresetId ??
+    (parsedBudgetDirective ? DIRECTIVE_TO_BUDGET_PRESET_ID[parsedBudgetDirective] : "none");
+  const activeRoleHints =
+    props.roleModelHints ?? extractSwarmRoleModelsFromComposerText(props.composerText);
   const hasBoardPrefix = isSwarmBoardComposerText(props.composerText);
+  const resolvedDefaultCommand: AgySwarmKind =
+    props.defaultCommand ?? (activePreset ? activePreset.recommendedKind : "swarm");
 
   const handleSelectStrategy = (mode: AgySwarmStrategyMode | null) => {
     const nextText = applySwarmStrategyToComposerText(
@@ -84,7 +110,13 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
   };
 
   const handleBudgetPresetSelect = (preset: SwarmBudgetPresetOption) => {
-    setLocalBudgetPresetId(preset.id);
+    const directivePreset = BUDGET_PRESET_ID_TO_DIRECTIVE[preset.id];
+    const nextText = applySwarmBudgetPresetToComposerText(
+      props.composerText,
+      directivePreset,
+      resolvedDefaultCommand,
+    );
+    props.onComposerTextChange(nextText);
     props.onBudgetPresetChange?.(preset.id, preset.budget);
   };
 
@@ -95,7 +127,12 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
     } else {
       next[roleName] = value;
     }
-    setLocalRoleHints(next);
+    const nextText = applySwarmRoleModelsToComposerText(
+      props.composerText,
+      next,
+      resolvedDefaultCommand,
+    );
+    props.onComposerTextChange(nextText);
     props.onRoleModelHintsChange?.(next);
   };
 
@@ -250,6 +287,7 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
                   size="micro"
                   className="self-start"
                   aria-expanded={showAdvanced}
+                  data-testid="swarm-strategy-role-hints-toggle"
                   onClick={() => setShowAdvanced((current) => !current)}
                 >
                   {showAdvanced ? (
@@ -272,6 +310,7 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
                           value={activeRoleHints[role.name] ?? ""}
                           placeholder={gt`e.g. provider/model`}
                           aria-label={gt`Model hint for ${{ role: role.name }}`}
+                          data-testid={`swarm-strategy-role-hint-${role.name}`}
                           onChange={(event) =>
                             handleRoleHintChange(role.name, event.currentTarget.value)
                           }

@@ -15,6 +15,7 @@ import {
   type AgySwarmTaskNodeStatus,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -90,6 +91,8 @@ const EMPTY_DAG: AgySwarmTaskGraph = {
   progressPercent: 0,
 };
 
+const FALSE_PERMISSION_ATOM = Atom.make(false);
+
 function splitCsvList(raw: string): string[] {
   return raw
     .split(/[,\n]+/u)
@@ -132,7 +135,7 @@ export function SwarmDagView(props: {
   const canMutateDag = useAtomValue(
     props.threadRef
       ? agySwarmEnvironment.mutateDag.permissionAtom(props.threadRef.environmentId)
-      : agySwarmEnvironment.mutateDag.permissionAtom(props.swarm.coordinatorThreadId as never),
+      : FALSE_PERMISSION_ATOM,
   );
   const allowMutation = props.threadRef !== undefined && canMutateDag;
   const mutateDag = useOrchestrationCommand(agySwarmEnvironment.mutateDag, {

@@ -91,6 +91,7 @@ export function SwarmConsolidateWorktreesDrawer(props: {
     preview: null,
   });
   const [orderedNames, setOrderedNames] = useState<ReadonlyArray<string>>([]);
+  const [requestedOrder, setRequestedOrder] = useState<ReadonlyArray<string> | null>(null);
   const [selectedNames, setSelectedNames] = useState<ReadonlySet<string>>(() => new Set());
   const [landing, setLanding] = useState(false);
   const [batchResult, setBatchResult] = useState<AgySwarmLandBatchResult | null>(null);
@@ -118,9 +119,10 @@ export function SwarmConsolidateWorktreesDrawer(props: {
     label: "spawn conflict resolver worker",
   });
 
+  const requestedOrderKey = requestedOrder ? requestedOrder.join(",") : "";
   const requestKey =
     props.open && canPreview
-      ? `${props.threadRef.environmentId}:${props.threadRef.threadId}:${strategy}:${refreshToken}`
+      ? `${props.threadRef.environmentId}:${props.threadRef.threadId}:${strategy}:${requestedOrderKey}:${refreshToken}`
       : null;
 
   const loadPreview = useEffectEvent((activeKey: string, isCancelled: () => boolean) => {
@@ -129,6 +131,7 @@ export function SwarmConsolidateWorktreesDrawer(props: {
       input: {
         threadId: props.threadRef.threadId,
         strategy,
+        ...(requestedOrder && requestedOrder.length > 0 ? { names: requestedOrder } : {}),
       },
     }).then((result) => {
       if (isCancelled()) return;
@@ -187,6 +190,7 @@ export function SwarmConsolidateWorktreesDrawer(props: {
     copy[index] = copy[target]!;
     copy[target] = current;
     setOrderedNames(copy);
+    setRequestedOrder(copy);
   };
 
   const toggleSelected = (name: string) => {
@@ -231,6 +235,14 @@ export function SwarmConsolidateWorktreesDrawer(props: {
         : gt`Landed ${{ count: result.value.landedNames.length }} branches cleanly`,
       description: result.value.message,
     });
+    if (killAfter && result.value.landedNames.length > 0) {
+      const retired = new Set(result.value.landedNames);
+      setRequestedOrder((current) => {
+        if (current === null) return null;
+        const remaining = current.filter((name) => !retired.has(name));
+        return remaining.length > 0 ? remaining : null;
+      });
+    }
     setRefreshToken((count) => count + 1);
   };
 
@@ -280,6 +292,7 @@ export function SwarmConsolidateWorktreesDrawer(props: {
               variant="outline"
               size="micro"
               disabled={loading || !canPreview}
+              data-testid="swarm-consolidate-refresh"
               onClick={() => setRefreshToken((count) => count + 1)}
             >
               <RefreshCwIcon />
@@ -475,6 +488,7 @@ export function SwarmConsolidateWorktreesDrawer(props: {
                           variant="ghost-muted"
                           size="icon-micro"
                           disabled={index === 0 || landing}
+                          data-testid={`swarm-consolidate-move-up-${item.name}`}
                           aria-label={gt`Move @${{ name: item.name }} up`}
                           onClick={() => moveItem(index, -1)}
                         >
@@ -485,6 +499,7 @@ export function SwarmConsolidateWorktreesDrawer(props: {
                           variant="ghost-muted"
                           size="icon-micro"
                           disabled={index === orderedItems.length - 1 || landing}
+                          data-testid={`swarm-consolidate-move-down-${item.name}`}
                           aria-label={gt`Move @${{ name: item.name }} down`}
                           onClick={() => moveItem(index, 1)}
                         >
