@@ -45,6 +45,12 @@ export type VoiceInputSessionDependencies = Omit<
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   /** Holds the screen awake while recording; returns the release. */
   readonly keepAwake: () => () => void;
+  /** Optional interceptor to redirect committed transcripts (e.g. to a Bot or Swarm). Return true when handled. */
+  readonly interceptCommit?: (input: {
+    readonly ownerKey: string;
+    readonly startText: string;
+    readonly committedText: string;
+  }) => boolean;
 };
 
 export function createVoiceInputTarget(
@@ -95,7 +101,19 @@ export class VoiceInputSession {
         const draft = this.target?.readDraft() ?? null;
         return draft?.text === this.startText ? draft : null;
       },
-      commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
+      commitDraft: (text, selection) => {
+        if (
+          this.target &&
+          this.dependencies.interceptCommit?.({
+            ownerKey: this.target.ownerKey,
+            startText: this.startText ?? "",
+            committedText: text,
+          }) === true
+        ) {
+          return;
+        }
+        this.target?.commitDraft(text, selection);
+      },
     });
   }
 

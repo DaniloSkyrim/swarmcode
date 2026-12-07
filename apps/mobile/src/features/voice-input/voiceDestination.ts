@@ -3,10 +3,15 @@ import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import {
   AuthOrchestrationOperateScope,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  MessageId,
+  type BotId,
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   type EnvironmentId,
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type ThreadId,
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import {
@@ -265,3 +270,217 @@ export const voiceRouteAtom = Atom.make((get) => {
       ),
   };
 });
+
+export type VoiceDispatchDestination =
+  | { readonly kind: "active_thread" }
+  | {
+      readonly kind: "bot";
+      readonly environmentId: EnvironmentId;
+      readonly botId: BotId;
+      readonly botName: string;
+      readonly mainThreadId: ThreadId | null;
+    }
+  | {
+      readonly kind: "swarm";
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly swarmTitle: string;
+      readonly channel?: string;
+    };
+
+export const DEFAULT_VOICE_DISPATCH_DESTINATION: VoiceDispatchDestination = {
+  kind: "active_thread",
+};
+
+export const voiceDispatchDestinationAtom = Atom.make<VoiceDispatchDestination>(
+  DEFAULT_VOICE_DISPATCH_DESTINATION,
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input:dispatch-destination"));
+
+export function selectVoiceDispatchDestination(destination: VoiceDispatchDestination): void {
+  appAtomRegistry.set(voiceDispatchDestinationAtom, destination);
+}
+
+export function resetVoiceDispatchDestination(): void {
+  appAtomRegistry.set(voiceDispatchDestinationAtom, DEFAULT_VOICE_DISPATCH_DESTINATION);
+}
+
+export function formatVoiceDispatchDestinationLabel(
+  destination: VoiceDispatchDestination,
+  activeThreadLabel: string,
+): string {
+  switch (destination.kind) {
+    case "active_thread":
+      return activeThreadLabel;
+    case "bot":
+      return `@${destination.botName}`;
+    case "swarm":
+      return destination.swarmTitle.trim().length > 0
+        ? destination.swarmTitle
+        : m(msg({ context: "fallback label for an untitled swarm" })`Swarm`);
+  }
+}
+
+/** Extracts the newly inserted transcript when a composer commit is redirected to a Bot or Swarm. */
+export function extractInsertedTranscript(previousText: string, committedText: string): string {
+  if (previousText.length === 0) return committedText.trim();
+  if (committedText === previousText) return "";
+
+  let prefix = 0;
+  while (
+    prefix < previousText.length &&
+    prefix < committedText.length &&
+    previousText[prefix] === committedText[prefix]
+  ) {
+    prefix += 1;
+  }
+
+  let suffix = 0;
+  while (
+    suffix < previousText.length - prefix &&
+    suffix < committedText.length - prefix &&
+    previousText[previousText.length - 1 - suffix] ===
+      committedText[committedText.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  return committedText.slice(prefix, committedText.length - suffix).trim();
+}
+
+export interface VoiceDispatchDependencies {
+  readonly ensureBotMainThread: (
+    environmentId: EnvironmentId,
+    botId: BotId,
+  ) => Promise<ThreadId | null>;
+  readonly sendBotTurn: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly text: string;
+  }) => Promise<boolean>;
+  readonly postToSwarm: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly text: string;
+    readonly channel?: string;
+  }) => Promise<boolean>;
+}
+
+export type VoiceDispatchResult =
+  | {
+      readonly dispatched: false;
+      readonly reason: "active_thread" | "empty" | "missing_thread" | "failed";
+    }
+  | {
+      readonly dispatched: true;
+      readonly target: "bot" | "swarm";
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+    };
+
+async function createDefaultVoiceDispatchDependencies(): Promise<VoiceDispatchDependencies> {
+  const [
+    { runAtomCommand },
+    { swarmBotEnvironment },
+    { threadEnvironment },
+    { agySwarmEnvironment },
+  ] = await Promise.all([
+    import("@t3tools/client-runtime/state/runtime"),
+    import("../../state/swarmBot"),
+    import("../../state/threads"),
+    import("../../state/agySwarm"),
+  ]);
+
+  return {
+    ensureBotMainThread: async (environmentId, botId) => {
+      const result = await runAtomCommand(appAtomRegistry, swarmBotEnvironment.ensureMainThread, {
+        environmentId,
+        input: { botId },
+      });
+      return result._tag === "Success" ? result.value.threadId : null;
+    },
+    sendBotTurn: async ({ environmentId, threadId, text }) => {
+      const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+        environmentId,
+        input: {
+          threadId,
+          message: {
+            messageId: MessageId.make(uuidv4()),
+            role: "user",
+            text,
+            attachments: [],
+          },
+          runtimeMode: DEFAULT_RUNTIME_MODE,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          dispatchMode: "queue",
+          createdAt: new Date().toISOString(),
+        },
+      });
+      return result._tag === "Success";
+    },
+    postToSwarm: async ({ environmentId, threadId, text, channel }) => {
+      const result = await runAtomCommand(appAtomRegistry, agySwarmEnvironment.post, {
+        environmentId,
+        input: {
+          threadId,
+          text,
+          ...(channel ? { channel } : {}),
+        },
+      });
+      return result._tag === "Success";
+    },
+  };
+}
+
+/** Dispatches a completed voice transcript directly to a Bot's main thread or an active Swarm board. */
+export async function dispatchVoiceTranscript(input: {
+  readonly destination: VoiceDispatchDestination;
+  readonly text: string;
+  readonly deps?: VoiceDispatchDependencies;
+}): Promise<VoiceDispatchResult> {
+  if (input.destination.kind === "active_thread") {
+    return { dispatched: false, reason: "active_thread" };
+  }
+  const trimmed = input.text.trim();
+  if (trimmed.length === 0) {
+    return { dispatched: false, reason: "empty" };
+  }
+
+  const deps = input.deps ?? (await createDefaultVoiceDispatchDependencies());
+
+  if (input.destination.kind === "bot") {
+    const threadId =
+      input.destination.mainThreadId ??
+      (await deps.ensureBotMainThread(input.destination.environmentId, input.destination.botId));
+    if (threadId === null) {
+      return { dispatched: false, reason: "missing_thread" };
+    }
+    const ok = await deps.sendBotTurn({
+      environmentId: input.destination.environmentId,
+      threadId,
+      text: trimmed,
+    });
+    return ok
+      ? {
+          dispatched: true,
+          target: "bot",
+          environmentId: input.destination.environmentId,
+          threadId,
+        }
+      : { dispatched: false, reason: "failed" };
+  }
+
+  const ok = await deps.postToSwarm({
+    environmentId: input.destination.environmentId,
+    threadId: input.destination.threadId,
+    text: trimmed,
+    ...(input.destination.channel ? { channel: input.destination.channel } : {}),
+  });
+  return ok
+    ? {
+        dispatched: true,
+        target: "swarm",
+        environmentId: input.destination.environmentId,
+        threadId: input.destination.threadId,
+      }
+    : { dispatched: false, reason: "failed" };
+}

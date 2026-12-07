@@ -46,6 +46,7 @@ export interface AgyNeedsYouCardProps {
   readonly item: ScopedNeedsYouItem;
   readonly compact?: boolean;
   readonly onOpenAuthHandoff: (item: ScopedNeedsYouItem) => void;
+  readonly onOpenConsolidation?: (item: ScopedNeedsYouItem) => void;
   readonly onOpenThread?: (environmentId: EnvironmentId, threadId: ThreadId) => void;
 }
 
@@ -83,6 +84,11 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
   const isSnoozed = item.status === "snoozed";
   const isHistory = item.status === "resolved" || item.status === "dismissed";
 
+  const hasConsolidationProposal =
+    item.kind === "deliverable_review" &&
+    typeof item.deliverableRef?.consolidationId === "string" &&
+    item.deliverableRef.consolidationId.trim().length > 0;
+
   const actions = resolveQuickActionsForItem(item, {
     approve: gt`Approve`,
     approveSession: gt`Approve session`,
@@ -94,7 +100,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
     extendBudget: gt`Extend budget`,
     redirect: gt`Redirect`,
     landWorktree: gt`Land worktree`,
-    applyLearnings: gt`Apply learnings`,
+    applyLearnings: hasConsolidationProposal ? gt`Apply All` : gt`Apply learnings`,
   });
 
   const canRunQuickAction = (actionType: AgyNeedsYouQuickAction["actionType"]): boolean => {
@@ -349,8 +355,17 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
         </View>
       ) : null}
 
-      {isOpen && actions.length > 0 ? (
+      {isOpen && (actions.length > 0 || (hasConsolidationProposal && props.onOpenConsolidation)) ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {hasConsolidationProposal && props.onOpenConsolidation ? (
+            <ActionPill
+              label={gt`Review & Apply`}
+              tone="primary"
+              disabled={isBusy}
+              onPress={() => props.onOpenConsolidation?.(item)}
+              palette={palette}
+            />
+          ) : null}
           {actions.map((action) => (
             <ActionPill
               key={action.id}

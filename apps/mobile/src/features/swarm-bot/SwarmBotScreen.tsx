@@ -51,9 +51,14 @@ import {
   useSwarmBotPalette,
 } from "./swarm-bot-palette";
 
-export function SwarmBotScreen() {
+export function BotsHiveRouteScreen() {
+  return <SwarmBotScreen showBackButton />;
+}
+
+export function SwarmBotScreen(props: { readonly showBackButton?: boolean } = {}) {
   const m = useMessages();
   const palette = useSwarmBotPalette();
+  const navigation = useNavigation();
   // The workspace can ask a tab for its header alone, as Usage does.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   return (
@@ -62,7 +67,11 @@ export function SwarmBotScreen() {
       className="flex-1 android:bg-header"
       style={Platform.OS === "android" ? undefined : { backgroundColor: palette.ground }}
     >
-      <AppBar title={m(NAVIGATION_TAB_LABELS.bots)} hideBottomBorder />
+      <AppBar
+        title={m(NAVIGATION_TAB_LABELS.bots)}
+        {...(props.showBackButton ? { onBack: () => navigation.goBack() } : {})}
+        hideBottomBorder
+      />
       {headerOnly ? null : (
         <ScreenContent backgroundColor={palette.ground}>
           <SwarmBotHive />

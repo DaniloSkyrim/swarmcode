@@ -177,6 +177,15 @@ vi.mock("../../browser/PreviewStreamWebView", () => ({
   ),
 }));
 vi.mock("../../threads/useOpenLinkedThread", () => ({ useOpenLinkedThread: () => vi.fn() }));
+vi.mock("../unification/MobileConsolidationModal", () => ({
+  MobileConsolidationModal: ({
+    visible,
+    proposalId,
+  }: {
+    visible: boolean;
+    proposalId?: string | null;
+  }) => (visible ? <div data-testid="mobile-consolidation-modal">{proposalId ?? ""}</div> : null),
+}));
 vi.mock("../../../state/swarmBot", () => ({
   useSwarmBotEnvironments: () => ({
     isReady: true,

@@ -297,4 +297,28 @@ describe("installAppShortcuts", () => {
     expect(navigate).toHaveBeenLastCalledWith("/threads/env/stale");
     disposeInvalid();
   });
+
+  it("navigates to Needs You Inbox and Bots Hive quick actions", async () => {
+    quickActionsState.navigationReady = true;
+    const navigate = vi.fn();
+    const dispose = installAppShortcuts(navigate);
+    try {
+      for (const listener of quickActionsState.listeners) {
+        listener({
+          id: "needs-you-inbox",
+          title: "Needs You Inbox",
+          params: { href: "/needs-you" },
+        });
+        listener({
+          id: "bots-hive",
+          title: "Bots Hive",
+          params: { href: "/bots" },
+        });
+      }
+      expect(navigate).toHaveBeenNthCalledWith(1, "/needs-you");
+      expect(navigate).toHaveBeenNthCalledWith(2, "/bots");
+    } finally {
+      dispose();
+    }
+  });
 });

@@ -8,8 +8,18 @@ import type { RecentThreadShortcut } from "../../persistence/imperative";
 
 const MAX_RECENT_THREAD_SHORTCUTS = 3;
 
-const NEW_TASK_SHORTCUT_ID = "new-task";
-const NEW_TASK_SHORTCUT_HREF = "/new";
+export const NEW_TASK_SHORTCUT_ID = "new-task";
+export const NEW_TASK_SHORTCUT_HREF = "/new";
+export const NEEDS_YOU_SHORTCUT_ID = "needs-you-inbox";
+export const NEEDS_YOU_SHORTCUT_HREF = "/needs-you";
+export const BOTS_HIVE_SHORTCUT_ID = "bots-hive";
+export const BOTS_HIVE_SHORTCUT_HREF = "/bots";
+
+const STATIC_SHORTCUT_HREFS = new Set<string>([
+  NEW_TASK_SHORTCUT_HREF,
+  NEEDS_YOU_SHORTCUT_HREF,
+  BOTS_HIVE_SHORTCUT_HREF,
+]);
 
 const SHORTCUT_ICON = "shortcut_icon";
 
@@ -70,7 +80,7 @@ export function shortcutHref(action: Action): string | null {
     return null;
   }
 
-  return href === NEW_TASK_SHORTCUT_HREF || THREAD_SHORTCUT_HREF_PATTERN.test(href) ? href : null;
+  return STATIC_SHORTCUT_HREFS.has(href) || THREAD_SHORTCUT_HREF_PATTERN.test(href) ? href : null;
 }
 
 export function withRecentThreadShortcut(
@@ -92,7 +102,7 @@ export function withRecentThreadShortcut(
   ].slice(0, MAX_RECENT_THREAD_SHORTCUTS);
 }
 
-export function buildShortcutActions(recents: ReadonlyArray<RecentThreadShortcut>): Action[] {
+export function buildStaticShortcutActions(): Action[] {
   return [
     {
       id: NEW_TASK_SHORTCUT_ID,
@@ -100,6 +110,24 @@ export function buildShortcutActions(recents: ReadonlyArray<RecentThreadShortcut
       icon: SHORTCUT_ICON,
       params: { href: NEW_TASK_SHORTCUT_HREF },
     },
+    {
+      id: NEEDS_YOU_SHORTCUT_ID,
+      title: m(msg({ context: "app quick action shortcut" })`Needs You Inbox`),
+      icon: SHORTCUT_ICON,
+      params: { href: NEEDS_YOU_SHORTCUT_HREF },
+    },
+    {
+      id: BOTS_HIVE_SHORTCUT_ID,
+      title: m(msg({ context: "app quick action shortcut" })`Bots Hive`),
+      icon: SHORTCUT_ICON,
+      params: { href: BOTS_HIVE_SHORTCUT_HREF },
+    },
+  ];
+}
+
+export function buildShortcutActions(recents: ReadonlyArray<RecentThreadShortcut>): Action[] {
+  return [
+    ...buildStaticShortcutActions(),
     ...recents.slice(0, MAX_RECENT_THREAD_SHORTCUTS).map((thread): Action => ({
       // URI-encoded hrefs avoid env/thread id collisions that plain hyphen joins allow.
       id: `thread:${threadShortcutHref(thread)}`,

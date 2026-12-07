@@ -27,7 +27,14 @@ import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
-import { voiceRouteAtom } from "./voiceDestination";
+import {
+  dispatchVoiceTranscript,
+  extractInsertedTranscript,
+  selectVoiceDispatchDestination,
+  voiceDispatchDestinationAtom,
+  voiceRouteAtom,
+  type VoiceDispatchDestination,
+} from "./voiceDestination";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   acquireAudioSession,
@@ -163,6 +170,16 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
+    interceptCommit: ({ startText, committedText }) => {
+      const destination = registry.get(voiceDispatchDestinationAtom);
+      if (destination.kind === "active_thread") return false;
+      const transcript = extractInsertedTranscript(startText, committedText);
+      if (transcript.length === 0) return true;
+      void dispatchVoiceTranscript({ destination, text: transcript }).catch((error: unknown) => {
+        console.warn("[voice-input] failed to dispatch transcript to destination", error);
+      });
+      return true;
+    },
   });
   get.subscribe(voiceRouteAtom, () => session.controller.cancel());
   get.addFinalizer(() => {
@@ -176,12 +193,16 @@ export const voiceInputAtom = Atom.make((get) => {
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const dispatchDestination = useAtomValue(voiceDispatchDestinationAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return {
     ...snapshot,
     isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
+    dispatchDestination,
+    selectDispatchDestination: (destination: VoiceDispatchDestination) =>
+      selectVoiceDispatchDestination(destination),
     session,
     stop: () => session.controller.stop(),
     cancel: () => session.controller.cancel(),
