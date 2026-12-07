@@ -444,4 +444,60 @@ describe("M3 Needs You and Bots Hive default keybindings", () => {
       ),
     ).toBe(true);
   });
+
+  it("compiles alt+shift+s (bots.escalateToSwarm) with !terminalFocus && !editableFocus", () => {
+    const escalateDefault = DEFAULT_KEYBINDINGS.find(
+      (rule) => rule.command === "bots.escalateToSwarm",
+    );
+
+    expect(escalateDefault).toEqual({
+      key: "alt+shift+s",
+      command: "bots.escalateToSwarm",
+      when: "!terminalFocus && !editableFocus",
+    });
+
+    const resolvedEscalate = DEFAULT_RESOLVED_KEYBINDINGS.find(
+      (rule) => rule.command === "bots.escalateToSwarm",
+    );
+
+    expect(resolvedEscalate).toBeDefined();
+    expect(resolvedEscalate?.shortcut).toEqual({
+      key: "s",
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: true,
+      altKey: true,
+      modKey: false,
+    });
+    expect(resolvedEscalate?.whenAst).toEqual(expectedWhenAst);
+
+    expect(
+      matchesKeybindingShortcut(
+        {
+          key: "S",
+          code: "KeyS",
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: true,
+          altKey: true,
+        },
+        resolvedEscalate!.shortcut,
+        "Win32",
+      ),
+    ).toBe(true);
+    expect(
+      matchesKeybindingShortcut(
+        {
+          key: "Í",
+          code: "KeyS",
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: true,
+          altKey: true,
+        },
+        resolvedEscalate!.shortcut,
+        "MacIntel",
+      ),
+    ).toBe(true);
+  });
 });

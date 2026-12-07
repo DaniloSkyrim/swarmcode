@@ -8,11 +8,14 @@ import {
   AGY_BOTS_V2_WS_METHODS,
   AGY_NEEDS_YOU_KINDS,
   AGY_NEEDS_YOU_PRIORITIES,
+  AGY_SWARM_CONSOLIDATION_STATUSES,
   AgyBotArchetypeHatchInput,
   AgyBotArchetypeSpec,
   AgyBotAuditListInput,
   AgyBotAuditListResult,
   AgyBotBudgetUsageSnapshot,
+  AgyBotEscalateToSwarmInput,
+  AgyBotEscalateToSwarmResult,
   AgyBotExecutionRecord,
   AgyBotMemoryBulkCleanupInput,
   AgyBotMemoryEntry,
@@ -54,6 +57,16 @@ import {
   AgySpaceUpsertInput,
   AgySpaceWriteArtifactInput,
   AgySpacesListInput,
+  AgySwarmApplyLearningsInput,
+  AgySwarmApplyLearningsResult,
+  AgySwarmApplyLearningsTargetSelection,
+  AgySwarmConsolidationProposal,
+  AgySwarmConsolidationProposedMemory,
+  AgySwarmConsolidationProposedPlaybook,
+  AgySwarmConsolidationStatus,
+  AgySwarmConsolidationTarget,
+  AgySwarmDistillLearningsInput,
+  AgySwarmDistillLearningsResult,
   AgyWorkflowReplayInput,
   AgyWorkflowReplayResult,
   AgyWorkflowStep,
@@ -1015,5 +1028,330 @@ describe("M3 Shared Multi-Bot Spaces schemas", () => {
 
     expect(() => decodeSpaceArtifact({ ...sampleArtifact, sha256: "not-a-sha256" })).toThrow();
     expect(() => decodeSpaceId("   ")).toThrow();
+  });
+});
+
+describe("M5 Pillar 3 Bots × Swarm Unification contracts", () => {
+  const decodeEscalateInput = Schema.decodeUnknownSync(AgyBotEscalateToSwarmInput);
+  const decodeEscalateResult = Schema.decodeUnknownSync(AgyBotEscalateToSwarmResult);
+  const decodeConsolidationStatus = Schema.decodeUnknownSync(AgySwarmConsolidationStatus);
+  const decodeProposedMemory = Schema.decodeUnknownSync(AgySwarmConsolidationProposedMemory);
+  const decodeProposedPlaybook = Schema.decodeUnknownSync(AgySwarmConsolidationProposedPlaybook);
+  const decodeConsolidationTarget = Schema.decodeUnknownSync(AgySwarmConsolidationTarget);
+  const decodeConsolidationProposal = Schema.decodeUnknownSync(AgySwarmConsolidationProposal);
+  const decodeDistillInput = Schema.decodeUnknownSync(AgySwarmDistillLearningsInput);
+  const decodeDistillResult = Schema.decodeUnknownSync(AgySwarmDistillLearningsResult);
+  const decodeApplyTargetSelection = Schema.decodeUnknownSync(
+    AgySwarmApplyLearningsTargetSelection,
+  );
+  const decodeApplyInput = Schema.decodeUnknownSync(AgySwarmApplyLearningsInput);
+  const decodeApplyResult = Schema.decodeUnknownSync(AgySwarmApplyLearningsResult);
+  const decodeNeedsYouItem = Schema.decodeUnknownSync(AgyNeedsYouItem);
+
+  const sampleMemory = {
+    tempId: "mem-prop-1",
+    category: "learned_fact" as const,
+    title: "Windows Vitest runs sequentially per worktree",
+    content: "Always execute vp test run sequentially to avoid SQLite lock contention.",
+    pinned: true,
+    tags: ["windows", "vitest"],
+    selected: true,
+  };
+
+  const samplePlaybook = {
+    tempId: "pb-prop-1",
+    slug: "swarm-verify-checklist",
+    title: "Swarm Verification Checklist",
+    description: "Run targeted tests, typecheck, and lint before landing.",
+    content: "# Checklist\n1. Run targeted Vitest suites\n2. Run typecheck",
+    selected: true,
+  };
+
+  const sampleTarget = {
+    botId: SAMPLE_BOT_ID,
+    botName: "Chief of Staff",
+    proposedMemories: [sampleMemory],
+    proposedPlaybooks: [samplePlaybook],
+    artifactPaths: ["shared/m5-summary.md"],
+  };
+
+  const sampleProposal = {
+    id: "cons-m5-1",
+    swarmId: "swarm-m5-1",
+    swarmTitle: "Unify Bots and Swarm",
+    status: "pending" as const,
+    generatedAt: SAMPLE_TIME,
+    appliedAt: null,
+    targets: [sampleTarget],
+  };
+
+  it("validates AgyBotEscalateToSwarmInput and AgyBotEscalateToSwarmResult", () => {
+    const minimal = decodeEscalateInput({
+      botId: SAMPLE_BOT_ID,
+      sourceThreadId: SAMPLE_THREAD_ID,
+    });
+    expect(minimal.botId).toBe(SAMPLE_BOT_ID);
+    expect(minimal.sourceThreadId).toBe(SAMPLE_THREAD_ID);
+    expect(minimal.inheritMemory).toBeUndefined();
+
+    const full = decodeEscalateInput({
+      botId: SAMPLE_BOT_ID,
+      sourceThreadId: SAMPLE_THREAD_ID,
+      goal: "Investigate flaky CI pipeline and fix root cause across server and web",
+      title: "CI Stabilization Swarm",
+      strategy: "coordinator_specialists",
+      kind: "teamwork",
+      inheritMemory: true,
+      inheritRecentMessages: 25,
+      recruitBotIds: [SAMPLE_BOT_ID, BotId.make("bot-qa-1")],
+      workspace: "worktree",
+      projectId: SAMPLE_PROJECT_ID,
+    });
+    expect(full.strategy).toBe("coordinator_specialists");
+    expect(full.kind).toBe("teamwork");
+    expect(full.inheritRecentMessages).toBe(25);
+    expect(full.workspace).toBe("worktree");
+
+    expect(
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        inheritRecentMessages: 0,
+      }).inheritRecentMessages,
+    ).toBe(0);
+    expect(
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        inheritRecentMessages: 50,
+      }).inheritRecentMessages,
+    ).toBe(50);
+
+    expect(() =>
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        inheritRecentMessages: -1,
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        inheritRecentMessages: 51,
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        title: "x".repeat(121),
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        goal: "x".repeat(8_193),
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        recruitBotIds: Array.from({ length: 21 }, (_, idx) => BotId.make(`bot-${idx}`)),
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeEscalateInput({
+        botId: SAMPLE_BOT_ID,
+        sourceThreadId: SAMPLE_THREAD_ID,
+        workspace: "branch",
+      }),
+    ).toThrow();
+
+    const result = decodeEscalateResult({
+      swarmId: "swarm-m5-1",
+      coordinatorThreadId: ThreadId.make("thread-coord-1"),
+      title: "CI Stabilization Swarm",
+      strategy: "fanout_fanin",
+      kind: "swarm",
+      recruitedMembers: ["chief-1", "qa-reviewer"],
+      inheritedMemoryCount: 4,
+      inheritedMessageCount: 12,
+    });
+    expect(result.recruitedMembers).toEqual(["chief-1", "qa-reviewer"]);
+    expect(result.inheritedMemoryCount).toBe(4);
+
+    expect(() =>
+      decodeEscalateResult({
+        swarmId: "swarm-m5-1",
+        coordinatorThreadId: ThreadId.make("thread-coord-1"),
+        title: "Bad Member",
+        strategy: "fanout_fanin",
+        kind: "swarm",
+        recruitedMembers: ["Invalid Uppercase"],
+        inheritedMemoryCount: 0,
+        inheritedMessageCount: 0,
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeEscalateResult({
+        swarmId: "swarm-m5-1",
+        coordinatorThreadId: ThreadId.make("thread-coord-1"),
+        title: "Bad Count",
+        strategy: "fanout_fanin",
+        kind: "swarm",
+        recruitedMembers: [],
+        inheritedMemoryCount: -1,
+        inheritedMessageCount: 0,
+      }),
+    ).toThrow();
+  });
+
+  it("validates consolidation proposal, target, proposed memory/playbook, distill, and apply schemas", () => {
+    expect(AGY_SWARM_CONSOLIDATION_STATUSES).toEqual(["pending", "applied", "dismissed"]);
+    for (const status of AGY_SWARM_CONSOLIDATION_STATUSES) {
+      expect(decodeConsolidationStatus(status)).toBe(status);
+    }
+    expect(() => decodeConsolidationStatus("archived")).toThrow();
+
+    expect(decodeProposedMemory(sampleMemory).pinned).toBe(true);
+    expect(decodeProposedPlaybook({ ...samplePlaybook, description: null }).description).toBeNull();
+    expect(decodeConsolidationTarget(sampleTarget).artifactPaths).toEqual(["shared/m5-summary.md"]);
+
+    const pendingProposal = decodeConsolidationProposal(sampleProposal);
+    expect(pendingProposal.status).toBe("pending");
+    expect(pendingProposal.appliedAt).toBeNull();
+
+    const appliedProposal = decodeConsolidationProposal({
+      ...sampleProposal,
+      status: "applied",
+      appliedAt: SAMPLE_TIME,
+    });
+    expect(appliedProposal.appliedAt).toBe(SAMPLE_TIME);
+
+    expect(
+      decodeConsolidationProposal({
+        id: "cons-m5-2",
+        swarmId: "swarm-m5-1",
+        swarmTitle: "Optional appliedAt",
+        status: "dismissed",
+        generatedAt: SAMPLE_TIME,
+        targets: [],
+      }).appliedAt,
+    ).toBeUndefined();
+
+    expect(() =>
+      decodeProposedMemory({
+        ...sampleMemory,
+        tags: Array.from({ length: 17 }, (_, idx) => `tag-${idx}`),
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeProposedPlaybook({
+        ...samplePlaybook,
+        slug: "Invalid Slug!",
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeConsolidationTarget({
+        ...sampleTarget,
+        artifactPaths: Array.from({ length: 101 }, (_, idx) => `file-${idx}.md`),
+      }),
+    ).toThrow();
+
+    const distillIn = decodeDistillInput({
+      threadId: SAMPLE_THREAD_ID,
+      proposalId: "cons-m5-1",
+      forceRegenerate: true,
+      targetBotIds: [SAMPLE_BOT_ID],
+      createNeedsYouCard: true,
+    });
+    expect(distillIn.forceRegenerate).toBe(true);
+    expect(distillIn.createNeedsYouCard).toBe(true);
+
+    const distillOut = decodeDistillResult({
+      proposal: sampleProposal,
+      needsYouItemId: "ny-cons-1",
+      reused: false,
+    });
+    expect(distillOut.needsYouItemId).toBe("ny-cons-1");
+    expect(distillOut.reused).toBe(false);
+    expect(
+      decodeDistillResult({
+        proposal: sampleProposal,
+        needsYouItemId: null,
+        reused: true,
+      }).needsYouItemId,
+    ).toBeNull();
+
+    const targetSelection = decodeApplyTargetSelection({
+      botId: SAMPLE_BOT_ID,
+      memories: [sampleMemory],
+      playbooks: [samplePlaybook],
+    });
+    expect(targetSelection.memories).toHaveLength(1);
+
+    const applyIn = decodeApplyInput({
+      threadId: SAMPLE_THREAD_ID,
+      proposalId: "cons-m5-1",
+      targets: [targetSelection],
+      dismiss: false,
+    });
+    expect(applyIn.proposalId).toBe("cons-m5-1");
+    expect(decodeApplyInput({ proposalId: "cons-m5-1", dismiss: true }).dismiss).toBe(true);
+
+    const applyOut = decodeApplyResult({
+      proposal: { ...sampleProposal, status: "applied", appliedAt: SAMPLE_TIME },
+      appliedMemoriesCount: 1,
+      appliedPlaybooksCount: 1,
+      updatedBotIds: [SAMPLE_BOT_ID],
+    });
+    expect(applyOut.appliedMemoriesCount).toBe(1);
+    expect(applyOut.updatedBotIds).toEqual([SAMPLE_BOT_ID]);
+
+    // Consolidation review deliverable card on AgyNeedsYouItem remains fully compatible.
+    const reviewCard = decodeNeedsYouItem({
+      id: "ny-cons-1",
+      kind: "deliverable_review",
+      source: "swarm",
+      priority: "normal",
+      status: "open",
+      botId: SAMPLE_BOT_ID,
+      swarmId: "swarm-m5-1",
+      memberName: null,
+      threadId: SAMPLE_THREAD_ID,
+      providerSessionId: null,
+      requestId: null,
+      title: "Review Swarm learnings for 1 bot",
+      summary: "1 memory and 1 playbook proposed from Unify Bots and Swarm.",
+      detail: null,
+      authHandoff: null,
+      questionOptions: [],
+      deliverableRef: {
+        consolidationId: "cons-m5-1",
+        artifactPaths: ["shared/m5-summary.md"],
+      },
+      quickActions: [
+        {
+          id: "apply",
+          label: "Apply learnings",
+          style: "primary",
+          actionType: "apply_learnings",
+          payload: { consolidationId: "cons-m5-1" },
+        },
+        {
+          id: "dismiss",
+          label: "Dismiss",
+          style: "secondary",
+          actionType: "dismiss",
+        },
+      ],
+      createdAt: SAMPLE_TIME,
+      updatedAt: SAMPLE_TIME,
+      snoozedUntil: null,
+    });
+    expect(reviewCard.deliverableRef?.consolidationId).toBe("cons-m5-1");
   });
 });

@@ -705,3 +705,71 @@ describe("parseAgyPromptCommands and Swarm strategy directives", () => {
     });
   });
 });
+
+describe("Swarm × Bots Pillar 3 backward-compatible fields", () => {
+  const decodeMemberUnknown = Schema.decodeUnknownSync(AgySwarmMember);
+  const decodeSnapshotUnknown = Schema.decodeUnknownSync(AgySwarmSnapshot);
+
+  it("supports optional nullable botBeePersonality on AgySwarmMember", () => {
+    expect(decodeMember(LEGACY_MEMBER).botBeePersonality).toBeUndefined();
+    expect(
+      decodeMember({
+        ...LEGACY_MEMBER,
+        botId: SAMPLE_BOT_ID,
+        botName: "Scout Bot",
+        botHandle: "scout",
+        botBeePersonality: null,
+      }).botBeePersonality,
+    ).toBeNull();
+
+    const withBee = decodeMember({
+      ...LEGACY_MEMBER,
+      botId: SAMPLE_BOT_ID,
+      botName: "Scout Bot",
+      botHandle: "scout",
+      botBeePersonality: { archetype: "scout", wingTint: "honey" },
+    });
+    expect(withBee.botBeePersonality).toEqual({ archetype: "scout", wingTint: "honey" });
+
+    expect(() =>
+      decodeMemberUnknown({
+        ...LEGACY_MEMBER,
+        botBeePersonality: { archetype: "wasp" },
+      }),
+    ).toThrow();
+  });
+
+  it("supports nullable originBotId, originThreadId, and latestConsolidationId on AgySwarmSnapshot", () => {
+    const legacy = decodeSnapshot(LEGACY_SNAPSHOT);
+    expect(legacy.originBotId).toBeUndefined();
+    expect(legacy.originThreadId).toBeUndefined();
+    expect(legacy.latestConsolidationId).toBeUndefined();
+
+    const cleared = decodeSnapshot({
+      ...LEGACY_SNAPSHOT,
+      originBotId: null,
+      originThreadId: null,
+      latestConsolidationId: null,
+    });
+    expect(cleared.originBotId).toBeNull();
+    expect(cleared.originThreadId).toBeNull();
+    expect(cleared.latestConsolidationId).toBeNull();
+
+    const populated = decodeSnapshot({
+      ...LEGACY_SNAPSHOT,
+      originBotId: SAMPLE_BOT_ID,
+      originThreadId: SAMPLE_ORIGIN_THREAD_ID,
+      latestConsolidationId: "cons-42",
+    });
+    expect(populated.originBotId).toBe(SAMPLE_BOT_ID);
+    expect(populated.originThreadId).toBe(SAMPLE_ORIGIN_THREAD_ID);
+    expect(populated.latestConsolidationId).toBe("cons-42");
+
+    expect(() =>
+      decodeSnapshotUnknown({
+        ...LEGACY_SNAPSHOT,
+        latestConsolidationId: "   ",
+      }),
+    ).toThrow();
+  });
+});

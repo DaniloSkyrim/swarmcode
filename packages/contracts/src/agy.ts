@@ -90,6 +90,27 @@ export const AgySwarmMetrics = Schema.Struct({
 });
 export type AgySwarmMetrics = typeof AgySwarmMetrics.Type;
 
+export const BOT_BEE_ARCHETYPES = [
+  "worker",
+  "scout",
+  "queen",
+  "guard",
+  "alchemist",
+  "pollinator",
+] as const;
+export const BotBeeArchetype = Schema.Literals(BOT_BEE_ARCHETYPES);
+export type BotBeeArchetype = typeof BotBeeArchetype.Type;
+
+export const BOT_BEE_WING_TINTS = ["ice", "honey", "violet", "mint", "rose"] as const;
+export const BotBeeWingTint = Schema.Literals(BOT_BEE_WING_TINTS);
+export type BotBeeWingTint = typeof BotBeeWingTint.Type;
+
+export const BotBeePersonality = Schema.Struct({
+  archetype: BotBeeArchetype,
+  wingTint: Schema.optional(BotBeeWingTint),
+});
+export type BotBeePersonality = typeof BotBeePersonality.Type;
+
 export const AgySwarmMemberFailureClass = Schema.Literals(["usage_limit", "error"]);
 export type AgySwarmMemberFailureClass = typeof AgySwarmMemberFailureClass.Type;
 
@@ -124,6 +145,7 @@ export const AgySwarmMember = Schema.Struct({
   botId: Schema.optional(Schema.NullOr(BotId)),
   botName: Schema.optional(Schema.NullOr(Schema.String)),
   botHandle: Schema.optional(Schema.NullOr(Schema.String)),
+  botBeePersonality: Schema.optional(Schema.NullOr(BotBeePersonality)),
   paused: Schema.optional(Schema.Boolean),
   fallbackModels: Schema.optional(
     Schema.Array(AgyFallbackModelEntry).check(
@@ -375,11 +397,12 @@ export const AgySwarmSnapshot = Schema.Struct({
   totalPostCount: Schema.optional(NonNegativeInt),
   oldestIncludedSeq: Schema.optional(NonNegativeInt),
   metrics: Schema.optional(AgySwarmMetrics),
-  originBotId: Schema.optional(BotId),
-  originThreadId: Schema.optional(ThreadId),
+  originBotId: Schema.optional(Schema.NullOr(BotId)),
+  originThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   postsDelta: Schema.optional(Schema.Array(AgySwarmPost)),
   postsBaseHead: Schema.optional(NonNegativeInt),
   pendingConsolidationId: Schema.optional(Schema.String),
+  latestConsolidationId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type AgySwarmSnapshot = typeof AgySwarmSnapshot.Type;
 
@@ -1102,24 +1125,3 @@ export function parseAgySwarmStrategyDirective(text: string): ParsedAgySwarmStra
   const remainder = candidateTask.slice(rawDirective.length).trim();
   return { strategy, task: remainder, rawDirective };
 }
-
-export const BOT_BEE_ARCHETYPES = [
-  "worker",
-  "scout",
-  "queen",
-  "guard",
-  "alchemist",
-  "pollinator",
-] as const;
-export const BotBeeArchetype = Schema.Literals(BOT_BEE_ARCHETYPES);
-export type BotBeeArchetype = typeof BotBeeArchetype.Type;
-
-export const BOT_BEE_WING_TINTS = ["ice", "honey", "violet", "mint", "rose"] as const;
-export const BotBeeWingTint = Schema.Literals(BOT_BEE_WING_TINTS);
-export type BotBeeWingTint = typeof BotBeeWingTint.Type;
-
-export const BotBeePersonality = Schema.Struct({
-  archetype: BotBeeArchetype,
-  wingTint: Schema.optional(BotBeeWingTint),
-});
-export type BotBeePersonality = typeof BotBeePersonality.Type;

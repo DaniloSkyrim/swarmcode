@@ -8,12 +8,15 @@ import {
   AGY_BUDGET_WARNING_MIN_PCT,
   AGY_FAILOVER_TRIGGERS,
   AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
+  AGY_SWARM_TITLE_MAX_LENGTH,
   AgyBotBudgetStatus,
   AgyBudgetExceedAction,
   AgyFailoverTrigger,
   AgyFallbackModelEntry,
   AgyOperationalBudget,
+  AgySwarmKind,
   AgySwarmMemberName,
+  AgySwarmStrategyMode,
   BotBeePersonality,
 } from "./agy.ts";
 import {
@@ -1311,3 +1314,122 @@ export const AgySpaceDeleteArtifactResult = Schema.Struct({
   deleted: Schema.Boolean,
 });
 export type AgySpaceDeleteArtifactResult = typeof AgySpaceDeleteArtifactResult.Type;
+
+export const AgyBotEscalateToSwarmInput = Schema.Struct({
+  botId: BotId,
+  sourceThreadId: ThreadId,
+  goal: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8_192))),
+  title: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_SWARM_TITLE_MAX_LENGTH)),
+  ),
+  strategy: Schema.optional(AgySwarmStrategyMode),
+  kind: Schema.optional(AgySwarmKind),
+  inheritMemory: Schema.optional(Schema.Boolean),
+  inheritRecentMessages: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })),
+  ),
+  recruitBotIds: Schema.optional(Schema.Array(BotId).check(Schema.isMaxLength(20))),
+  workspace: Schema.optional(Schema.Literals(["inherit", "worktree"])),
+  projectId: Schema.optional(ProjectId),
+});
+export type AgyBotEscalateToSwarmInput = typeof AgyBotEscalateToSwarmInput.Type;
+
+export const AgyBotEscalateToSwarmResult = Schema.Struct({
+  swarmId: TrimmedNonEmptyString,
+  coordinatorThreadId: ThreadId,
+  title: Schema.String,
+  strategy: AgySwarmStrategyMode,
+  kind: AgySwarmKind,
+  recruitedMembers: Schema.Array(AgySwarmMemberName),
+  inheritedMemoryCount: NonNegativeInt,
+  inheritedMessageCount: NonNegativeInt,
+});
+export type AgyBotEscalateToSwarmResult = typeof AgyBotEscalateToSwarmResult.Type;
+
+export const AGY_SWARM_CONSOLIDATION_STATUSES = ["pending", "applied", "dismissed"] as const;
+export const AgySwarmConsolidationStatus = Schema.Literals(AGY_SWARM_CONSOLIDATION_STATUSES);
+export type AgySwarmConsolidationStatus = typeof AgySwarmConsolidationStatus.Type;
+
+export const AgySwarmConsolidationProposedMemory = Schema.Struct({
+  tempId: TrimmedNonEmptyString,
+  category: AgyBotMemoryCategory,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  content: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+  pinned: Schema.Boolean,
+  tags: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(16)),
+  selected: Schema.Boolean,
+});
+export type AgySwarmConsolidationProposedMemory = typeof AgySwarmConsolidationProposedMemory.Type;
+
+export const AgySwarmConsolidationProposedPlaybook = Schema.Struct({
+  tempId: TrimmedNonEmptyString,
+  slug: AgyPlaybookSlug,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  description: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_000))),
+  content: TrimmedNonEmptyString.check(Schema.isMaxLength(65_536)),
+  selected: Schema.Boolean,
+});
+export type AgySwarmConsolidationProposedPlaybook =
+  typeof AgySwarmConsolidationProposedPlaybook.Type;
+
+export const AgySwarmConsolidationTarget = Schema.Struct({
+  botId: BotId,
+  botName: Schema.String,
+  proposedMemories: Schema.Array(AgySwarmConsolidationProposedMemory).check(Schema.isMaxLength(50)),
+  proposedPlaybooks: Schema.Array(AgySwarmConsolidationProposedPlaybook).check(
+    Schema.isMaxLength(20),
+  ),
+  artifactPaths: Schema.Array(Schema.String).check(Schema.isMaxLength(100)),
+});
+export type AgySwarmConsolidationTarget = typeof AgySwarmConsolidationTarget.Type;
+
+export const AgySwarmConsolidationProposal = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  swarmId: TrimmedNonEmptyString,
+  swarmTitle: Schema.String,
+  status: AgySwarmConsolidationStatus,
+  generatedAt: IsoDateTime,
+  appliedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  targets: Schema.Array(AgySwarmConsolidationTarget),
+});
+export type AgySwarmConsolidationProposal = typeof AgySwarmConsolidationProposal.Type;
+
+export const AgySwarmDistillLearningsInput = Schema.Struct({
+  threadId: ThreadId,
+  proposalId: Schema.optional(TrimmedNonEmptyString),
+  forceRegenerate: Schema.optional(Schema.Boolean),
+  targetBotIds: Schema.optional(Schema.Array(BotId).check(Schema.isMaxLength(20))),
+  createNeedsYouCard: Schema.optional(Schema.Boolean),
+});
+export type AgySwarmDistillLearningsInput = typeof AgySwarmDistillLearningsInput.Type;
+
+export const AgySwarmDistillLearningsResult = Schema.Struct({
+  proposal: AgySwarmConsolidationProposal,
+  needsYouItemId: Schema.NullOr(TrimmedNonEmptyString),
+  reused: Schema.Boolean,
+});
+export type AgySwarmDistillLearningsResult = typeof AgySwarmDistillLearningsResult.Type;
+
+export const AgySwarmApplyLearningsTargetSelection = Schema.Struct({
+  botId: BotId,
+  memories: Schema.Array(AgySwarmConsolidationProposedMemory).check(Schema.isMaxLength(50)),
+  playbooks: Schema.Array(AgySwarmConsolidationProposedPlaybook).check(Schema.isMaxLength(20)),
+});
+export type AgySwarmApplyLearningsTargetSelection =
+  typeof AgySwarmApplyLearningsTargetSelection.Type;
+
+export const AgySwarmApplyLearningsInput = Schema.Struct({
+  threadId: Schema.optional(ThreadId),
+  proposalId: TrimmedNonEmptyString,
+  targets: Schema.optional(Schema.Array(AgySwarmApplyLearningsTargetSelection)),
+  dismiss: Schema.optional(Schema.Boolean),
+});
+export type AgySwarmApplyLearningsInput = typeof AgySwarmApplyLearningsInput.Type;
+
+export const AgySwarmApplyLearningsResult = Schema.Struct({
+  proposal: AgySwarmConsolidationProposal,
+  appliedMemoriesCount: NonNegativeInt,
+  appliedPlaybooksCount: NonNegativeInt,
+  updatedBotIds: Schema.Array(BotId),
+});
+export type AgySwarmApplyLearningsResult = typeof AgySwarmApplyLearningsResult.Type;
