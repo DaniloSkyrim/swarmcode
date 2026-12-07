@@ -475,7 +475,7 @@
       "file": "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
       "snippets": [
         "expandAgyMessage(",
-        "detectAgyBoardCommandStrategy(",
+        "detectAgyBoardCommandLaunchConfig(",
         "import { makeAgyTurnStartHooks } from \"../agy/bots/providerTurnStartHooks.ts\";",
         "const agyTurnStartHooks = yield* makeAgyTurnStartHooks;"
       ]
@@ -1183,6 +1183,10 @@
     {
       "file": "apps/mobile/src/features/threads/ThreadComposer.tsx",
       "snippets": ["import { MobileSwarmStrategyPicker }", "<MobileSwarmStrategyPicker"]
+    },
+    {
+      "file": "apps/server/src/mcp/toolkits/orchestrator/handlers.ts",
+      "snippets": ["{ allowReadOnlySwarmMember: true }"]
     }
   ]
 }
