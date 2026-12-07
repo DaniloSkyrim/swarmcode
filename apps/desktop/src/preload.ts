@@ -265,14 +265,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   getLocalEnvironmentEnabled: () => {
-    if (cachedLocalEnvironmentEnabled === undefined) {
-      cachedLocalEnvironmentEnabled =
-        ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false;
-    }
+    cachedLocalEnvironmentEnabled ??=
+      ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false;
     return cachedLocalEnvironmentEnabled;
   },
   setLocalEnvironmentEnabled: (enabled) => {
-    cachedLocalEnvironmentEnabled = enabled;
+    cachedLocalEnvironmentEnabled = undefined;
     return ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled);
   },
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),

@@ -20,7 +20,11 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  modelFavoriteChanges,
+  resolveModelFavoriteSlug,
+  resolveModelPreferences,
+} from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -62,6 +66,7 @@ import {
   selectThreadModel,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
+import { readIOSChromePosture } from "../../ui/chromePosture.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -71,6 +76,7 @@ import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   applyModelOption,
   buildModelOptions,
+  findModelOption,
   groupByProvider,
   type ModelOption,
   optionDescriptors,
@@ -111,6 +117,11 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
+/**
+ * The folded iPhone Duo's sheet has its search field in the bar, under the title. The sheet keeps
+ * the bar it opened with, so this is read as it opens, not followed through a fold.
+ */
+const searchInBarAtom = Atom.make(false).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
 export function useThreadPicks(ref: ThreadRef | null) {
@@ -136,12 +147,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     shell?.modelSelection ??
     (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
   const options = buildModelOptions(config, selection, projectId, m);
-  const current =
-    options.find(
-      (option) =>
-        option.selection.instanceId === selection?.instanceId &&
-        option.selection.model === selection.model,
-    ) ?? null;
+  const current = findModelOption(config, options, selection);
   return {
     config,
     projectId,
@@ -252,6 +258,8 @@ const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null
 const OptionsContext = createContext<OptionsState | null>(null);
 /** How far the model list fades out above the pinned options. */
 const OPTIONS_FADE = 20;
+/** How far the lists fade out under a search field in the bar. */
+const SEARCH_FADE = 12;
 /** Below this much room (a phone in landscape) the options scroll at the end of the models. */
 const PINNED_OPTIONS_MIN_HEIGHT = 400;
 
@@ -631,6 +639,7 @@ function ModelPickerContent() {
   const m = useMessages();
   const insets = useSafeArea("top", "bottom", "left", "right");
   const sheetSize = useViewControllerSize(useRootContext());
+  const searchInBar = useAtomValue(searchInBarAtom);
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
@@ -645,11 +654,7 @@ function ModelPickerContent() {
     ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId, m)
     : [];
   const draftCurrent = draftTarget
-    ? (draftOptions.find(
-        (option) =>
-          option.selection.instanceId === draftTarget.selection?.instanceId &&
-          option.selection.model === draftTarget.selection.model,
-      ) ?? null)
+    ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
@@ -658,8 +663,12 @@ function ModelPickerContent() {
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const providers = config?.providers ?? [];
+  // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
-    favorites.map((favorite) => `${favorite.provider}:${favorite.model}`),
+    favorites.map(
+      (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
+    ),
   );
   const groups = groupByProvider(options);
   const validRailChoice =
@@ -744,13 +753,12 @@ function ModelPickerContent() {
           environmentId: target.environmentId,
           input: {
             patch: {
-              setModelFavorites: [
-                {
-                  provider: option.selection.instanceId,
-                  model: option.selection.model,
-                  favorite: !favoriteKeys.has(option.key),
-                },
-              ],
+              setModelFavorites: modelFavoriteChanges(
+                providers,
+                favorites,
+                { provider: option.selection.instanceId, model: option.selection.model },
+                !favoriteKeys.has(option.key),
+              ),
               // A first write claims the list, as apps/mobile's migration does.
               ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
             },
@@ -1023,7 +1031,8 @@ function ModelPickerContent() {
                 background: {
                   type: "linear-gradient",
                   colors: [theme.screen, theme.screenClear],
-                  locations: [0.4, 1],
+                  // Rows fade out behind a title, but would show through a search field.
+                  locations: [searchInBar ? 1 - SEARCH_FADE / insets.top : 0.4, 1],
                   ...fadeIn,
                 },
               }}
@@ -1058,6 +1067,7 @@ function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
+  appAtomRegistry.set(searchInBarAtom, readIOSChromePosture() === "duo-folded");
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(

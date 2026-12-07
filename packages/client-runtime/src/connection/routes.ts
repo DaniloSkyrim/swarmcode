@@ -73,23 +73,34 @@ export function routeEntry(
   return entryWithRoutes(entry, [route]);
 }
 
-export function targetWithLabel(
-  target: ConnectionTarget,
-  label: string,
-  machineLabel: string | null = target.machineLabel ?? null,
-): ConnectionTarget {
-  const { machineLabel: _previous, ...fields } = target;
-  const labels = { label, ...(machineLabel === null ? {} : { machineLabel }) };
-  switch (fields._tag) {
+function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
+  switch (target._tag) {
     case "PrimaryConnectionTarget":
-      return new PrimaryConnectionTarget({ ...fields, ...labels });
+      return new PrimaryConnectionTarget({ ...target, label });
     case "BearerConnectionTarget":
-      return new BearerConnectionTarget({ ...fields, ...labels });
+      return new BearerConnectionTarget({ ...target, label });
     case "RelayConnectionTarget":
-      return new RelayConnectionTarget({ ...fields, ...labels });
+      return new RelayConnectionTarget({ ...target, label });
     case "SshConnectionTarget":
-      return new SshConnectionTarget({ ...fields, ...labels });
+      return new SshConnectionTarget({ ...target, label });
   }
+}
+
+/** Every route of an environment shows the name its server reports; null when all already do. */
+export function routesWithLabel(
+  routes: ReadonlyArray<ConnectionRoute>,
+  label: string,
+): ReadonlyArray<ConnectionRoute> | null {
+  if (routes.every(({ target }) => target.label === label)) return null;
+  return routes.map((route) => ({ ...route, target: targetWithLabel(route.target, label) }));
+}
+
+export function entryWithLabel(
+  entry: ConnectionCatalogEntry,
+  label: string,
+): ConnectionCatalogEntry {
+  const routes = routesWithLabel(connectionRoutes(entry), label);
+  return routes === null ? entry : entryWithRoutes(entry, routes);
 }
 
 export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
@@ -215,20 +226,20 @@ function routeAddressKey(route: ConnectionRoute): string | null {
 
 const T3_CONNECT_NAME = "T3 Connect";
 
-/** The route's label in English. Display sites use `connectionRouteLabelText`. */
-function connectionRouteLabel(route: ConnectionRoute): string {
+/** @public */
+export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
   switch (connectionRouteKind(route)) {
     case "relay":
       return T3_CONNECT_NAME;
     case "loopback":
-      return msg("This device");
+      return resolve(msg("This device"));
     case "lan":
       return "LAN";
     case "tailnet":
       // Tailscale Serve answers over HTTPS on the machine's name; the same machine's
       // plain address is another route, so the two are told apart.
       return routeHttpBaseUrl(route)?.startsWith("https:") === true
-        ? msg("Tailscale HTTPS")
+        ? resolve(msg("Tailscale HTTPS"))
         : "Tailscale";
     case "vpn":
       return "VPN";
@@ -239,19 +250,7 @@ function connectionRouteLabel(route: ConnectionRoute): string {
         : "SSH";
     }
     case "public":
-      return routeHostname(route) ?? msg("Remote link");
-  }
-}
-
-/** @public */
-export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
-  switch (connectionRouteKind(route)) {
-    case "loopback":
-      return resolve(msg("This device"));
-    case "public":
       return routeHostname(route) ?? resolve(msg("Remote link"));
-    default:
-      return connectionRouteLabel(route);
   }
 }
 

@@ -149,6 +149,7 @@ const layerHostWithRelay = Relay.layer.pipe(Layer.provideMerge(layerHost));
 
 export const serverConfigOptions = {
   omitKeybindings: true,
+  sparseSettings: true,
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
@@ -168,6 +169,7 @@ const layerConnection = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
+      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       directWebSocketHeaders: true,
