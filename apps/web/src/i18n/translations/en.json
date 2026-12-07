@@ -23352,5 +23352,326 @@
   "58ff884e88ce0c4e": "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
   "661089f0eb0f9470": "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
   "e9e94123ab5237bf": "Model default",
-  "2dff7f364cca62cb": "Off"
+  "2dff7f364cca62cb": "Off",
+  "c7fd14b083a6ca3b": "Usage limit",
+  "acceaa55a9c228e6": "Rate limit",
+  "bf293a03a48305ec": "Transient error",
+  "0cd04f75c0a939dc": "Supervised",
+  "11c78a231a051218": "Balanced",
+  "8c3900146f2c4fda": "Autonomous",
+  "ca31627df8e28764": "Shell commands",
+  "88c0e37154e17478": "External writes",
+  "d3a725ab2babff4e": "Browser form submits",
+  "c4504e2cc064be66": "Git push",
+  "f75c58a19d976975": "Bot creation / edits",
+  "0e0b2c6bee0af756": "Warn only",
+  "e2d129515c4eae09": "Pause and ask",
+  "9d457343d0b107b5": "Stop run",
+  "d7d499a8f9660d62": "Daily spend",
+  "9430ecb5c65abe6e": "Daily tokens",
+  "5415c1ad1467fa19": "Run tokens",
+  "3cf634184fdcc515": "Run turns",
+  "7fb2163a7a1ad74a": "Run duration",
+  "fbd8703d3261f9f4": "Could not save Profile v2 settings.",
+  "bc16771d29d989ad": "Profile v2 settings saved.",
+  "bdc1effe662eadd1": "Enable automatic failover",
+  "e8125e2b9b643ef7": "Fallback provider instance",
+  "873514949374ce30": "Fallback model slug",
+  "580dc8f1811ed61c": "Move fallback up",
+  "9168a51043385702": "Move fallback down",
+  "51241d6cb3fef6d3": "Remove fallback",
+  "e5ba08a2ea0fac0f": "Connected app ID",
+  "aa587c357c9d1781": "e.g. github",
+  "7db9136d02f8edb0": ["Remove tool ", ["tool"]],
+  "aa4c60051cf4e7fd": ["Allowed tool for ", ["app"]],
+  "f4b90ff796f7ea58": "Tool name (e.g. list_prs)",
+  "249d9bfcec57a85f": "Profile v2 unavailable",
+  "f710d42b4425381c": "Fallback model chains, operational budgets, and granular MCP tool scopes require a Bots v2 server.",
+  "77cc8f0a4c71300c": "Fallback Model Chain",
+  "f52df1be4a14cdc5": "Auto-failover",
+  "b2cd070914f0bfce": "Failover cooldown (seconds)",
+  "47f33ea20cb99b12": "Add fallback model",
+  "fc087383952226c5": "No fallback models configured. Add up to 5 ordered backup models to recover from rate limits or usage caps automatically.",
+  "bc656501019bb9bd": "Trigger on:",
+  "b206b3a7b677f61e": "Operational Budgets",
+  "11dd5d692ad4b42f": "Exceeded",
+  "b196a1570b95dbcb": "Warning",
+  "cea6a5d1ca1bc4ef": "Within limits",
+  "779bc145406a29b9": "Max tokens per run",
+  "0d8eca0b16c8889a": "Max turns per run",
+  "58d1b5ea5a869eda": "Max duration (seconds)",
+  "2c074a35ad6c53c8": "Max daily tokens",
+  "009e01963d5fafa8": "Max daily spend (USD)",
+  "f109b6773f899e72": "Warning threshold (%)",
+  "295026d358af3013": "When budget is exceeded",
+  "ade7085f4eaff18b": "Autonomy Policy & MCP Tool Scopes",
+  "47dcf914d2533386": "Autonomy level",
+  "5f861fbcc8f94d2b": "Require approval before running",
+  "6b0655e532ec98c6": "Per-app allowed MCP tool scopes",
+  "bebd2129035095e6": "Leave an app empty to inherit its default read/write scope, or list exact allowed tool names.",
+  "0d3367c6a0d51486": "Add app",
+  "ba19f83ea7f7af08": "Inherit all",
+  "5676bf5119ba5faa": "Inherits app scope",
+  "3077e8a05f654714": "Add tool",
+  "99875dcac44e7b63": "No app-specific tool allowlists configured.",
+  "7bab6884ebe8705c": "You do not have permission to edit Profile v2 on this environment.",
+  "f1c2b5efcc7cc7e7": "Unsaved changes",
+  "be530daf1ebb05c1": [
+    "Synced with ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ece5e10bd5b5769d": "Saving...",
+  "59e155e42a6c5263": "Save Profile v2",
+  "c66821a5609e2566": "Could not hatch bot from archetype.",
+  "71fd8209ae6d2636": "No environment",
+  "39d9f5a0c41e84c7": "Target environment",
+  "264d6bd553d14146": "Hatch mode",
+  "b89c81e6756456f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " memory"],
+        "other": [["count"], " memories"]
+      }
+    ]
+  ],
+  "05f02a2c5ea6643e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " playbook"],
+        "other": [["count"], " playbooks"]
+      }
+    ]
+  ],
+  "a41980a4981ab67f": "Environment default",
+  "162656b55523f24f": "Remove fallback model",
+  "6ebd70d7ce8347da": "Archetype default",
+  "c0630015241b6b83": "Conservative",
+  "08913a0b418bfffc": "High capacity",
+  "b377c88917784d3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Starts ", ["count"], " curated routine automatically."],
+        "other": ["Starts ", ["count"], " curated routines automatically."]
+      }
+    ]
+  ],
+  "e6194a4f9f1d5dff": "This archetype has no starter triggers; you can add routines later.",
+  "72b81a0cdf4d5b40": "Enable starter triggers",
+  "b2e7869ad2438207": "Add team conventions, repositories, or guardrails for this bot...",
+  "f4a2cf00a4a7c849": "Hatch Studio",
+  "f8b9de84ba6f6178": "Launch a specialized persistent bot from a curated archetype or sculpt one conversationally with Hatch.",
+  "f265a8d3af84d8f5": "Instant Archetypes",
+  "df05b117effeaae9": "Sculpt with Hatch",
+  "06b8126157ca9602": "Instant Archetypes unavailable on this environment",
+  "8306515bf89f272c": "This environment does not advertise Bots v2 support yet. Pick another environment above or switch to Sculpt with Hatch.",
+  "0e6b309ecdda9c76": "Could not load archetypes",
+  "0e2780b716cb1e6d": "Loading curated archetypes...",
+  "32a9767dbce096dc": [
+    "Customize ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9ba847074be0ea3c": "Starter memories seeded",
+  "2c816c984a8f6f0b": "Starter playbooks seeded",
+  "86028d92f38914c4": "Bot name",
+  "763c85c3cc07836e": "Primary model",
+  "ebae8930ff305f94": "Optional fallback models",
+  "605cb0cd20a396f5": "Add fallback",
+  "e621353a1cad844e": "Add backup models to automatically fail over on rate or usage limits.",
+  "bca1bc2e57eb1594": "Operational budget",
+  "4ae93127f23570e4": "Max tokens / run",
+  "8e0a9e778ce73d3e": "Max turns / run",
+  "99a6b3b2f94213a5": "Daily spend ($)",
+  "4ab4d0d69d11271c": "On exceed",
+  "ef7abad62db52ccb": "Enable starter triggers",
+  "b090f5d6cbfa7b43": "Extra role instructions (optional)",
+  "c607db4abb59e850": "Sculpt a custom bot conversationally with Hatch",
+  "b0ca9d4080fd3f2b": [
+    "Describe what you want automated in plain language. Hatch will craft the role, memory rules, playbooks, and connected apps on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "9b0791e734c4e3c3": [
+    "Starting blueprint:",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "f6d5d9a63be901c2": "Start blank instead",
+  "22a14024fb4e10c5": "Start Sculpting with Hatch",
+  "cd15d18a2d2979d6": "Hatching...",
+  "be6dc1cda214666c": "Hatch Bot",
+  "df565d906b8c3aa9": "No providers available on this environment",
+  "9054f2807c272f50": "Server default",
+  "fc77d44a3f00c2b0": "Working",
+  "fcac61e06340f7a9": "Thinking",
+  "7f2b49f16a604ec5": "Running routine",
+  "539eddbbd58521a9": "Waiting approval",
+  "c78cf6d7258055bb": "Blocked",
+  "4917ece35dfa6bef": "Idle",
+  "cbd2d2d3cbee072b": "Budget OK",
+  "f16c7fd56392d942": "Budget warning",
+  "c62ec7426baeb7ca": "Budget exceeded",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ]
+  ],
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " swarm"],
+        "other": [["count"], " swarms"]
+      }
+    ]
+  ],
+  "ade0b15288cf7c0a": ["Failover: ", ["model"]],
+  "5f41ced808ac5131": "Failover active",
+  "d9a51425242fcd03": "Task progress",
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "other": [["count"], " bots"]
+      }
+    ]
+  ],
+  "9c0c5e1845949572": [["count"], " paused"],
+  "144c36399c2bc6d0": "Filter by environment",
+  "6e1cf7870eb5af9c": "Paused",
+  "fad4a00265c312d8": [
+    "Blocked: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4771bd9271582172": "Learned Facts",
+  "6325b56fb02665c4": "Preferences",
+  "90b716490acade05": "Project Context",
+  "3516b1edebe27156": "History",
+  "8264e87841c78bbe": "User",
+  "4f53d4004f8c5f46": "Bot run",
+  "b1cdee8cc79ff8b1": "Swarm distill",
+  "fb135ea15d2753c0": "Archetype",
+  "319137c3c7d5f746": "MEMORY.md",
+  "c432208707bb8ebd": "Could not update pin state.",
+  "8cde61920600d0f3": "Could not delete memory entry.",
+  "c685556afb8c7cf0": "Both a title and content are required.",
+  "7577568611835d5b": "Could not save memory entry.",
+  "5925bdf6b8c71a0c": "Memory updated.",
+  "55628439e8b1e357": "Memory saved.",
+  "6f061abed34b68a1": "No unpinned memories matched that source filter.",
+  "764bfb731afb5e95": "Bulk cleanup failed.",
+  "f2d61292f1a3192a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " unpinned memory."],
+        "other": ["Deleted ", ["count"], " unpinned memories."]
+      }
+    ]
+  ],
+  "e57268f1240bb4bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Archived ", ["count"], " unpinned memory."],
+        "other": ["Archived ", ["count"], " unpinned memories."]
+      }
+    ]
+  ],
+  "04984b0d2a46eb47": "Checked MEMORY.md for importable entries.",
+  "2aa8bc04a390177f": "Unpin memory",
+  "7b01aacba7a5e6cd": "Pin memory",
+  "ea49315a6c681cb1": "Edit memory",
+  "4828e3bbefa21cf6": "Delete memory",
+  "c77a5d15f423fb66": "Memory view",
+  "549fa34febecf603": "Memory category",
+  "2d04e93f4770cfa1": "Search structured memory",
+  "3cfbdd01042f44b8": "Search facts, rules, tags...",
+  "fd6ae3b5e1c4f1bb": "Pinned only",
+  "85df06d5e3c7a3a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " entry from MEMORY.md."],
+        "other": ["Imported ", ["count"], " entries from MEMORY.md."]
+      }
+    ]
+  ],
+  "ef635b74e55a4c54": "Close memory editor",
+  "1e16f739d40b04be": "style, api, repo",
+  "15cb30dde5b63b71": "Short summary of this fact or rule",
+  "5e0e38c95c4e81bf": "Write the exact fact, preference, or operational note...",
+  "14e802436e1ba0b2": "Pin as durable rule",
+  "ed6e828f59427c3f": "Archive (recoverable)",
+  "ae51229185d4513f": "Delete permanently",
+  "20f25c9cee503e5c": "All categories",
+  "68f616beb44f7d1b": "All sources",
+  "ebc21f6efbfdaed9": "Any age",
+  "e3034859eca1a0ad": "Older than 7 days",
+  "c258aaf47d0ce60a": "Older than 30 days",
+  "092109b3d3df7c33": "Older than 90 days",
+  "18bc5b1f94b37c1a": "Structured Memory unavailable",
+  "9b7573733b2afe17": "This environment does not support Bots v2 structured memory yet.",
+  "b4dde8f94d6f54f2": "Pinned rule",
+  "6a4d881eab229f1b": "Structured Memory",
+  "a2c019f5eb6945b9": "Structured",
+  "3f0fdc6d85651311": "Advanced / Raw Files",
+  "f711403ef79fa6c9": "Import from MEMORY.md",
+  "58fde03c60f62c6a": "Bulk Cleanup",
+  "b55405f11ac3955a": "Add Memory",
+  "d3dc6f7fe4fbba8a": "Pinned only",
+  "75b086eb47dd73a8": "Edit memory",
+  "c7f6c3318f146197": "New memory",
+  "b2b4037070e29e7a": "Tags (comma separated)",
+  "b057ae16f512220b": "Content",
+  "d263bde65fc290a3": "Pin as durable rule (always injected, never bulk-evicted)",
+  "b445326cc00f0874": "Save Memory",
+  "e248f3f35ac3a9e2": "Loading structured memory...",
+  "298093db9a9f0b6b": "No memories match this view",
+  "82b37dd991cf127c": "Add a durable rule, clear your search filters, or import existing bullet points from MEMORY.md.",
+  "53ab2ba58cd58b1f": "Bulk Cleanup Structured Memory",
+  "3f8ab340e8a1d1c2": "Archive or permanently delete older unpinned memories to keep this bot focused.",
+  "5bbdab7ae622724b": "Pinned rules are always protected and will never be archived or deleted by bulk cleanup.",
+  "ef72aa560b77e35a": "Action",
+  "b2dfa2f8f5865a75": "Category filter",
+  "f26eaad938b1876f": "Source filter",
+  "55aaf92313e77e0d": "Age filter",
+  "d751ba06509d81f1": "Running cleanup...",
+  "86658abfb17ac46a": "Delete matching unpinned",
+  "1485383255d470dc": "Archive matching unpinned"
 }

@@ -46,6 +46,7 @@ export function SidebarBotEditor({
         description: app.description,
         status: app.status,
       }))}
+      environmentId={primaryEnvironmentId ?? undefined}
       mode="create"
       onClose={onClose}
       onCreateBrowserProfile={createBrowserProfileForBot}

@@ -976,6 +976,7 @@ function BotWorkspace({
       <BotEditorDialog
         browserProfiles={browserProfiles}
         connectedApps={connectedApps}
+        environmentId={bot.environmentId}
         initialBot={bot}
         mode="edit"
         onClose={() => setEditorOpen(false)}

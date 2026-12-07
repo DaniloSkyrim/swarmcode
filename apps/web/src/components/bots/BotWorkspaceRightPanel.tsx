@@ -24,6 +24,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  AgyBotProfileV2Section,
+  AgyStructuredMemoryPanel,
+  ConnectedAgyBotLiveStatusStrip,
+} from "~/agy/bots";
 import type { ThreadStatusPill } from "~/components/Sidebar.logic";
 import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -323,6 +328,11 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
               {gt`Created by ${{ source: provenance.kind === "bot" ? `@${provenance.handle}` : provenance.threadTitle }}`}
             </p>
           ) : null}
+          <ConnectedAgyBotLiveStatusStrip
+            environmentId={props.environmentId}
+            botId={props.bot.id}
+            className="pt-1"
+          />
         </div>
       </header>
 
@@ -404,14 +414,20 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 />
               ) : null}
               {activeTab === "memory" ? (
-                <BotMemoryTab
-                  files={props.memoryFiles}
-                  identityDrift={props.bot.identityDrift}
-                  loading={loading.memory}
-                  onDeleteFile={props.onDeleteMemoryFile}
-                  onRestoreIdentity={props.onRestoreIdentity}
-                  onSaveFile={props.onSaveMemoryFile}
-                  onSyncIdentity={props.onSyncIdentityFromDisk}
+                <AgyStructuredMemoryPanel
+                  environmentId={props.environmentId}
+                  botId={props.bot.id}
+                  rawFilesSlot={
+                    <BotMemoryTab
+                      files={props.memoryFiles}
+                      identityDrift={props.bot.identityDrift}
+                      loading={loading.memory}
+                      onDeleteFile={props.onDeleteMemoryFile}
+                      onRestoreIdentity={props.onRestoreIdentity}
+                      onSaveFile={props.onSaveMemoryFile}
+                      onSyncIdentity={props.onSyncIdentityFromDisk}
+                    />
+                  }
                 />
               ) : null}
               {activeTab === "browser" ? (
@@ -458,14 +474,25 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 />
               ) : null}
               {activeTab === "ecosystem" ? (
-                props.onConfigureApp === undefined ? (
-                  <BotEcosystemTabWithConfigure
-                    {...ecosystemProps}
+                <>
+                  {props.onConfigureApp === undefined ? (
+                    <BotEcosystemTabWithConfigure
+                      {...ecosystemProps}
+                      environmentId={props.environmentId}
+                    />
+                  ) : (
+                    <BotEcosystemTab {...ecosystemProps} onConfigureApp={props.onConfigureApp} />
+                  )}
+                  <AgyBotProfileV2Section
                     environmentId={props.environmentId}
+                    botId={props.bot.id}
+                    connectedApps={props.connectedApps.map((app) => ({
+                      id: app.id,
+                      name: app.name,
+                    }))}
+                    hideWhenUnavailable
                   />
-                ) : (
-                  <BotEcosystemTab {...ecosystemProps} onConfigureApp={props.onConfigureApp} />
-                )
+                </>
               ) : null}
             </div>
           </ScrollArea>

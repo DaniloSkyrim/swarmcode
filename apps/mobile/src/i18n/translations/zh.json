@@ -11448,6 +11448,250 @@
   "801f4cb6cb615722": "无法安全地恢复共享内容。",
   "96b19f9f77cdd2a1": "重试导入",
   "3e57ed46943fa383": "重试取消",
+  "d70b4159cda5342e": "Give the bot a name.",
+  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
+  "d018feff7bdddc33": "无法孵化该机器人",
+  "39d9f5a0c41e84c7": "目标环境",
+  "b3bacc51db2622db": "选择一个原型",
+  "1d9bcf989f7a8c15": "每个原型都会一步预置角色提示词、初始记忆、操作手册、预算和自主策略。",
+  "f9c9e792fcddf2ca": "正在加载原型…",
+  "79838009165f0824": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 条记忆"],
+        "other": [["count"], " 条记忆"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 份操作手册"],
+        "other": [["count"], " 份操作手册"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 个触发器"],
+        "other": [["count"], " 个触发器"]
+      }
+    ]
+  ],
+  "aa5aebf9d67bca1e": ["默认每日上限：$", ["usd"]],
+  "c5a97e1a126d1e0f": ["默认每日上限：", ["tokens"], " tokens"],
+  "a198ba04af7dd84a": ["自定义 ", ["name"]],
+  "0ee232d726ff626b": "原型机器人名称",
+  "cd0f7275b0c275db": "Handle",
+  "d503d6d7c6128e93": "原型机器人标识",
+  "76f0d504c29e24bf": "主模型",
+  "05fd4de0522e2a5a": "选择主模型",
+  "5959da4d876256b1": "使用工作区或蜂巢默认设置",
+  "8b04111fd37b5dbc": "关闭",
+  "692ff3e0ee955789": "更改",
+  "e059faf205935530": "工作区默认",
+  "72b81a0cdf4d5b40": "启用初始触发器",
+  "b3c354a47fb3fb76": "已分配项目",
+  "8698f8f9a498e3ac": "额外指令（可选）",
+  "62bce2f363a2b79a": "添加代码库规范、团队规则或升级偏好。",
+  "8e8fe6226380bb39": "额外角色指令",
+  "f4de879e36c2381e": "隐藏备用模型、预算和自主设置",
+  "1bbc6323c3ed560c": "自定义备用模型、预算和自主设置",
+  "f0878fae5f58d1c5": "你没有权限在此环境中孵化机器人。",
+  "46f93b34326f279f": ["孵化 ", ["name"]],
+  "55b1cfc3103ebe54": "备用模型链",
+  "16e4ab99fdfe1674": [
+    "在遇到用量上限、速率限制或临时错误时自动切换模型（最多 ",
+    ["max"],
+    " 个）。"
+  ],
+  "e408676d335030ea": "自动故障转移",
+  "01ef2d28303a6097": "当触发条件生效时自动沿备用链切换。",
+  "f124f933cb2e49e4": "启用自动故障转移",
+  "9ccee394f3e6df94": "故障转移冷却时间（秒）",
+  "a9c3a4945d2043dd": ["在重试主模型前等待 ", ["min"], " 到 ", ["max"], " 秒。"],
+  "124669be9ada0a22": "尚未配置备用模型。",
+  "5896943b7d57b223": "上移",
+  "8c41eba3aa758251": "下移",
+  "c87b03de05dca925": "移除",
+  "57bd9aa06c76b5a1": "关闭模型列表",
+  "25f9f734de1769a7": "添加备用模型",
+  "763fc305449e6390": ["将 ", ["model"], " 添加为备用"],
+  "3f7bff1fd9d9aacc": "添加",
+  "e9425b1e8580378a": "运行预算",
+  "cd0ce5ab94b7814d": "限制单次运行和每日消耗。留空表示不限制。",
+  "7bd3c190fd830e1a": "单次运行最大 token 数",
+  "51b7a4502718bb66": "无限制",
+  "e1bd34d8b7d847d4": "单次运行最大轮数",
+  "d046c89b36b8e42e": "单次运行最长时长（秒）",
+  "5f60022a4df9b917": "每日最大 token 数",
+  "69d051a54df5e4f2": "每日最高费用（USD）",
+  "00502c95cad780f6": "警告阈值（%）",
+  "7a9ee201147983ca": ["在达到任意已配置限额的 ", ["min"], "% 到 ", ["max"], "% 时发出警告。"],
+  "a961a9ad47a6b827": "超出预算时",
+  "2939e199c0f80a92": "自主策略",
+  "69a7cf4d6c9e284f": "自主级别",
+  "33299adafe036cc4": "需要你审批的操作",
+  "25f958054ccb7c9b": "各应用允许的 MCP 工具",
+  "1a48478a04c20bc8": "每个应用使用逗号分隔的工具名称。留空以继承该应用的读写权限范围。",
+  "ba8d784575b11c36": "继承应用权限范围（例如 list_prs, create_comment）",
+  "818bb56cc70f4a85": ["允许用于 ", ["app"], " 的工具"],
+  "7c7a95f8a7ac114a": "添加应用 ID（例如 github）",
+  "e9935cf910fedddc": "工具白名单的应用 ID",
+  "d73bf3f4aba77c21": "添加应用",
+  "b75a70ea5c71c5ad": "实时预算使用情况",
+  "3f3108ef7e5520d0": [
+    "今日：",
+    ["tokens"],
+    " tokens · $",
+    ["spend"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 次运行"],
+        "other": [["count"], " 次运行"]
+      }
+    ]
+  ],
+  "2720bc97eb338bdd": "无法保存记忆条目",
+  "6b92af8f959bfe89": "已添加记忆条目。",
+  "ec68909a49002cef": "已更新记忆条目。",
+  "14ce71ed1ecdbb1b": "无法更新固定状态",
+  "bd11964ceb190178": ["要永久删除“", ["title"], "”吗？"],
+  "2e8abb07bdf07485": ["要归档“", ["title"], "”吗？"],
+  "c4d190da95d305f4": "此记忆条目将被永久移除。",
+  "02ca4377bf1cf880": "已归档的记忆会离开当前提示词，且可随时恢复。",
+  "ae51229185d4513f": "永久删除",
+  "93849038293bb073": "无法移除记忆条目",
+  "b7ffe16ad48d6f0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["已选 ", ["count"], " 条记录"],
+        "other": ["已选 ", ["count"], " 条记录"]
+      }
+    ]
+  ],
+  "7e922a4fa601f9d4": "所有匹配的条目",
+  "7ed2a6531c851866": ["要永久删除", ["scope"], "吗？"],
+  "ad32037c3fe06559": ["要恢复", ["scope"], "吗？"],
+  "d5386340a75b4f94": ["要归档", ["scope"], "吗？"],
+  "58aa5cd778b4162a": "已固定的规则受保护，不会被更改。",
+  "03924c1642b04cf8": "此批量操作将包含已固定的规则。",
+  "38cff4f1fa314e4a": "恢复",
+  "9f5a5439de8d832d": "无法执行批量清理",
+  "2e21ad2e73ad590a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["已更新 ", ["count"], " 条记忆条目。"],
+        "other": ["已更新 ", ["count"], " 条记忆条目。"]
+      }
+    ]
+  ],
+  "4439779cfab65602": "结构化",
+  "954f9e3d2df0fe9f": "原始文件",
+  "58eed700d05eb3d4": "全部",
+  "1e0496ef538b2b46": "搜索结构化记忆…",
+  "2d04e93f4770cfa1": "搜索结构化记忆",
+  "fd6ae3b5e1c4f1bb": "仅看已固定",
+  "b27e930ba50ceb72": "显示已归档",
+  "f95e0de850103e6b": "批量清理",
+  "8610fc4ff4067d96": "关闭编辑器",
+  "137af1bb5cd33a5a": "添加记忆",
+  "5fbcd145bb51422f": "导入 MEMORY.md",
+  "612a0cc9a3bf7f66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["已从 MEMORY.md 导入 ", ["count"], " 条笔记，未修改原文件。"],
+        "other": ["已从 MEMORY.md 导入 ", ["count"], " 条笔记，未修改原文件。"]
+      }
+    ]
+  ],
+  "51f7c637b858185b": "编辑记忆条目",
+  "ae7d55a488c1e06f": "新建记忆条目",
+  "f91114992aa297de": "简短标题（例如禁止强制推送 main）",
+  "bafe7f409ac815ca": "记忆标题",
+  "5104805973e2f1f6": "机器人应该记住什么？",
+  "c905f496cc8b42f2": "记忆内容",
+  "6e6a39773f403450": "标签，以逗号分隔（可选）",
+  "5538b6b0c2689a67": "记忆标签",
+  "8d86f8d3c7776407": "固定规则",
+  "33a80fd28b89bcc1": "已固定的条目始终优先注入，绝不会自动清除。",
+  "ae55168310682035": "固定记忆条目",
+  "5b60a5794e7d70d3": "保存记忆",
+  "cf6875c0b5ebdcde": "选择性批量清理",
+  "1a4c855da4b33c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["已选择 ", ["count"], " 条"],
+        "other": ["已选择 ", ["count"], " 条"]
+      }
+    ]
+  ],
+  "e62a96080bd4088c": ["轻点下方条目以选择特定笔记，或对 ", ["category"], " 中的所有条目执行。"],
+  "9d91d31c7916bbc8": "轻点下方条目以选择特定笔记，或对所有活跃条目执行。",
+  "f0c6f27fe872fc85": "保护已固定规则",
+  "4278b322b52606e6": "清理期间保持已固定条目不变。",
+  "d0ebbedcdf474031": "执行永久删除",
+  "0734b7e1c179a007": "恢复匹配条目",
+  "57fb69fbd086685a": "归档匹配条目",
+  "0031633220e30c99": "正在加载记忆…",
+  "712dfd7a013db7a5": "没有结构化记忆匹配这些筛选条件。",
+  "b4cc61338d8bf39c": "暂无结构化记忆。请添加规则或从 MEMORY.md 导入。",
+  "5d951bbad16901a1": "已固定",
+  "512c0fd8ae5f4b68": "已归档",
+  "31b2ff2fd55d999b": "选择",
+  "b3b87fb870e58948": "取消固定",
+  "107ff5d9c23c6c12": "固定",
+  "fc77d44a3f00c2b0": "工作中",
+  "fcac61e06340f7a9": "思考中",
+  "d812f61b65a0580e": "例程",
+  "5674342bf67c3bd5": "需要你处理",
+  "c78cf6d7258055bb": "已阻塞",
+  "799dd99f2ebcdefd": "空闲",
+  "6e2ba4b54f1aa83c": "预算正常",
+  "4b1a43b2bd091e8c": "预算警告",
+  "86030fd8581d8bac": "已超出预算",
+  "c7fd14b083a6ca3b": "用量上限",
+  "acceaa55a9c228e6": "速率限制",
+  "bf293a03a48305ec": "临时错误",
+  "d1b0eb7340be6fc2": "仅警告",
+  "7827d6803030c4f5": "暂停并询问",
+  "f930164101875cdd": "停止运行",
+  "0cd04f75c0a939dc": "监督模式",
+  "11c78a231a051218": "均衡模式",
+  "8c3900146f2c4fda": "自主模式",
+  "56de4b3a3704e457": "在执行高风险操作、写入和外部变更前先询问。",
+  "04011d06205f66eb": "自由执行日常工作，同时拦截外部或破坏性步骤。",
+  "f8ed9f3f71cb427e": "在已配置的预算和审批关卡内端到端执行。",
+  "85ed720b1115cb73": "Shell 命令",
+  "506b206259902019": "外部写入",
+  "ce00b470b665fe2b": "浏览器表单提交",
+  "f405723a0b2a99fc": "Git 推送",
+  "423f8f70f8ff81b3": "创建机器人",
+  "98f54d17de390b12": "已习得事实",
+  "1327597d481eb5eb": "偏好设置",
+  "1c720bff6c9378e0": "项目上下文",
+  "5d2f250792041554": "历史记录",
+  "9346874672f89ecd": "用户",
+  "6848ab4e8807a6d0": "机器人运行",
+  "72156ae269afaf74": "蜂群",
+  "3a3474987e5b15b1": "原型",
+  "4a6fb8fc47f92321": "MEMORY.md",
   "49388e728235a63c": "Archived",
   "83b88877826792f8": [
     [
@@ -11483,6 +11727,22 @@
     ]
   ],
   "329d4ca465fd257e": "Resting",
+  "673ab6c65b48abd3": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "需要你审批",
+        "other": ["有 ", ["count"], " 个事项需要你关注"]
+      }
+    ]
+  ],
+  "0fdd9dc7a5766b73": "已阻塞并需要关注",
+  "f2440cbedc42ad92": ["正在运行例程 · ", ["name"]],
+  "4cc15fc5d34d76a8": "正在运行例程",
+  "7bfb3b58e98c48ad": "正在思考下一步",
+  "467471fdbbd1eca6": "已暂停",
+  "99aa2de42d08ad74": ["故障转移已激活 · ", ["model"]],
   "2d46d8d3db4979b7": "Worker",
   "beb4436d51994e93": "Scout",
   "6163ebc86f7e0d1b": "Queen",
@@ -11513,16 +11773,27 @@
   "57b4f9bec85dd124": ["Workspace default · ", ["provider"]],
   "481106c4db196671": "Workspace default",
   "004a7de0ffe24495": "Default model",
+  "73dcec41cc2d8622": ["今日 ", ["tokens"], " tokens · ", ["runs"], " 次运行"],
+  "883d1c82d050e78c": ["每日费用 ", ["pct"], "%（$", ["used"], " / $", ["limit"], "）"],
+  "35edcba4016bef3d": ["每日 tokens ", ["pct"], "%（", ["used"], " / ", ["limit"], "）"],
+  "ebcf62bee201df71": ["单次运行 tokens ", ["pct"], "%（", ["used"], " / ", ["limit"], "）"],
+  "34d8aab6943ac621": ["单次运行轮数 ", ["pct"], "%（", ["used"], " / ", ["limit"], "）"],
+  "fe51dd58e691f731": ["单次运行时长 ", ["pct"], "%（", ["used"], " 秒 / ", ["limit"], " 秒）"],
+  "60005faddf64d3de": ["故障转移冷却时间必须在 ", ["min"], " 到 ", ["max"], " 秒之间。"],
+  "a0702360ae828901": ["警告阈值必须在 ", ["min"], "% 到 ", ["max"], "% 之间。"],
+  "8677d413752b2a05": "预算限额必须为正数或留空。",
   "33c1c64b13b7c2ba": "Edit bot",
   "96b2ca19b37dd0bd": "This bot is gone.",
   "e108c95dfa58affd": "Loading bot…",
   "fb6fa8ab08eee9bd": "Bot designer",
   "0f9badee252bfd31": "Designs bots and reviews the fleet for friction and waste.",
-  "d70b4159cda5342e": "Give the bot a name.",
-  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
   "32104f6bd1782675": "Could not save the bot",
+  "cf909c7955d5e473": "无法保存机器人配置文件设置",
   "f4f5cf723bb8c421": "Could not create the bot",
   "22bce906cfb793b2": "New bot",
+  "9d7d6d2fae9d1ccb": "原型",
+  "7da5d8bdb3f28c1f": "自定义",
+  "edd38945296ae774": "塑形",
   "b13cca978bfcd59d": ["Cell colour ", ["color"]],
   "dccedc8ceff1d6ca": "Initials",
   "99787fcc8906b220": "Emoji",
@@ -11537,7 +11808,6 @@
   "d75a9ade0ecc2faa": [["tint"], " wings"],
   "7864209bcfb85a4a": "Hatch keeps its own name, handle and role. Change them once it is created.",
   "34e97b5947fe9e74": "Release captain",
-  "cd0f7275b0c275db": "Handle",
   "e993657e91cb1c54": ["Mention it as @", ["handle"], " in any thread."],
   "b8280dcc9dac7ca8": "Title",
   "81f0d9c239993173": "Keeps releases on schedule",
@@ -11545,6 +11815,7 @@
   "307e3f1f3b3e8eba": "What the bot does, how it works, and what it must never do.",
   "215ee4bba3451a9e": "The bot reads this before every turn. It is saved as IDENTITY.md.",
   "7495b50cf6f7d2aa": "Where the bot works. It can still be asked about any project.",
+  "213e2e348f728b7d": "正在加载备用链、预算与自主设置…",
   "8866d9e772241d4d": "Create bot",
   "6fbb816eb0f0944c": "Save bot",
   "6dd80a96bc8463a6": "Name the note.",
@@ -11593,6 +11864,18 @@
   "bc55ac26b7b282bf": "Archive bot",
   "70241328b649e90f": "Bot actions",
   "66dc65bf679c4fc6": "Inspect model, runtime mode and connected apps",
+  "37e4abd280c37988": ["故障转移 · ", ["model"]],
+  "5f41ced808ac5131": "故障转移已激活",
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 个蜂群"],
+        "other": [["count"], " 个蜂群"]
+      }
+    ]
+  ],
   "31ce37d21dd2ea9e": "No apps",
   "44e00ea6bb6adace": [
     [
@@ -11648,6 +11931,32 @@
   "83a68f8910fd3f76": "Runtime mode",
   "98fea28c9037db16": "Uses the workspace default runtime mode.",
   "3b8922e976ada8e5": "Default",
+  "717fa6fcb77c798c": "故障转移、预算与自主性",
+  "58253dee2c6ca3ba": "无备用模型",
+  "509d8411ddea8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 个备用模型"],
+        "other": [["count"], " 个备用模型"]
+      }
+    ]
+  ],
+  "a06609d1aae0f37c": ["自动故障转移已开启 · ", ["seconds"], " 秒冷却"],
+  "1193f6a8f148da8e": "自动故障转移已关闭",
+  "b204964e801ef462": ["自主性 · ", ["level"]],
+  "dff867b62c2adebf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 个审批关卡"],
+        "other": [["count"], " 个审批关卡"]
+      }
+    ]
+  ],
+  "e40a0dfeb19b1f25": "编辑备用模型、预算与自主性",
   "844c78b75a6d162c": "Connected apps",
   "ed51c9b46c45480c": "No connected apps are configured on this environment.",
   "6a527b9d97838ab3": ["Allow ", ["app"], " for ", ["bot"]],
@@ -11660,9 +11969,26 @@
   "6dc553296a08b221": "Your bots",
   "d8c5c98c92159fa3": "Hide archived bots",
   "3d956f6fbe93cd41": "Show archived bots",
+  "0f8bf9c96f5dc5c4": [["count"], " 个活跃"],
+  "599b90e5444cf345": [["count"], " 个需要关注"],
+  "9c0c5e1845949572": [["count"], " 个已暂停"],
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 个机器人"],
+        "other": [["count"], " 个机器人"]
+      }
+    ]
+  ],
+  "984fbdda74c92738": "从原型孵化",
   "3888550b6f06a08c": "Create a bot",
   "b05b04251a052997": "Start with Hatch, the bot that designs bots",
+  "db89c921363f79cb": "孵化或创建机器人",
+  "7c62ee765484b652": "孵化 / 新建",
   "3997f35a6b5ab0bc": "No archived bots.",
+  "b130195122f7b983": ["例程：", ["name"]],
   "7f68b90579e6b91a": "Could not start the task",
   "b72e8f72cbb9e9b3": "Start",
   "cb9d20383fa2653d": "Add a project to this environment first. A task runs inside a project.",

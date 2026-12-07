@@ -12389,6 +12389,266 @@
   "801f4cb6cb615722": "Det delade innehållet kunde inte återställas säkert.",
   "96b19f9f77cdd2a1": "Försök importera igen",
   "3e57ed46943fa383": "Försök avbryta igen",
+  "d70b4159cda5342e": "Give the bot a name.",
+  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
+  "d018feff7bdddc33": "Kunde inte kläcka boten",
+  "39d9f5a0c41e84c7": "Målmiljö",
+  "b3bacc51db2622db": "Välj en arketyp",
+  "1d9bcf989f7a8c15": "Varje arketyp förinläser rollprompt, startminnen, handböcker, budget och autonomipolicy i ett steg.",
+  "f9c9e792fcddf2ca": "Läser in arketyper…",
+  "79838009165f0824": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minne"],
+        "other": [["count"], " minnen"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " handbok"],
+        "other": [["count"], " handböcker"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " utlösare"],
+        "other": [["count"], " utlösare"]
+      }
+    ]
+  ],
+  "aa5aebf9d67bca1e": ["Dagligt standardtak: $", ["usd"]],
+  "c5a97e1a126d1e0f": ["Dagligt standardtak: ", ["tokens"], " tokens"],
+  "a198ba04af7dd84a": ["Anpassa ", ["name"]],
+  "0ee232d726ff626b": "Arketypbotens namn",
+  "cd0f7275b0c275db": "Handle",
+  "d503d6d7c6128e93": "Arketypbotens handtag",
+  "76f0d504c29e24bf": "Primär modell",
+  "05fd4de0522e2a5a": "Välj primär modell",
+  "5959da4d876256b1": "Använd arbetsyte- eller svärmstandard",
+  "8b04111fd37b5dbc": "Stäng",
+  "692ff3e0ee955789": "Ändra",
+  "e059faf205935530": "Arbetsytans standard",
+  "72b81a0cdf4d5b40": "Aktivera startutlösare",
+  "b3c354a47fb3fb76": "Tilldelade projekt",
+  "8698f8f9a498e3ac": "Extra instruktioner (valfritt)",
+  "62bce2f363a2b79a": "Lägg till arkivkonventioner, teamregler eller eskaleringsinställningar.",
+  "8e8fe6226380bb39": "Extra rollinstruktioner",
+  "f4de879e36c2381e": "Dölj reservmodeller, budget och autonomi",
+  "1bbc6323c3ed560c": "Anpassa reservmodeller, budget och autonomi",
+  "f0878fae5f58d1c5": "Du har inte behörighet att kläcka botar i den här miljön.",
+  "46f93b34326f279f": ["Kläck ", ["name"]],
+  "55b1cfc3103ebe54": "Reservmodellkedja",
+  "16e4ab99fdfe1674": [
+    "Byt modell automatiskt vid användningsgränser, frekvensgränser eller tillfälliga fel (upp till ",
+    ["max"],
+    ")."
+  ],
+  "e408676d335030ea": "Automatisk failover",
+  "01ef2d28303a6097": "Gå vidare genom kedjan automatiskt när en utlösare aktiveras.",
+  "f124f933cb2e49e4": "Aktivera automatisk failover",
+  "9ccee394f3e6df94": "Väntetid för failover (sekunder)",
+  "a9c3a4945d2043dd": [
+    "Mellan ",
+    ["min"],
+    " och ",
+    ["max"],
+    " sekunder innan den primära modellen provas igen."
+  ],
+  "124669be9ada0a22": "Inga reservmodeller har konfigurerats ännu.",
+  "5896943b7d57b223": "Upp",
+  "8c41eba3aa758251": "Ned",
+  "c87b03de05dca925": "Ta bort",
+  "57bd9aa06c76b5a1": "Stäng modellistan",
+  "25f9f734de1769a7": "Lägg till reservmodell",
+  "763fc305449e6390": ["Lägg till ", ["model"], " som reserv"],
+  "3f7bff1fd9d9aacc": "Lägg till",
+  "e9425b1e8580378a": "Driftsbudgetar",
+  "cd0ce5ab94b7814d": "Begränsa körnings- och dagsförbrukning. Lämna ett fält tomt för ingen gräns.",
+  "7bd3c190fd830e1a": "Max antal tokens per körning",
+  "51b7a4502718bb66": "Obegränsat",
+  "e1bd34d8b7d847d4": "Max antal omgångar per körning",
+  "d046c89b36b8e42e": "Max längd per körning (sekunder)",
+  "5f60022a4df9b917": "Max antal dagliga tokens",
+  "69d051a54df5e4f2": "Max daglig kostnad (USD)",
+  "00502c95cad780f6": "Varningströskel (%)",
+  "7a9ee201147983ca": [
+    "Varna mellan ",
+    ["min"],
+    " % och ",
+    ["max"],
+    " % av valfri konfigurerad gräns."
+  ],
+  "a961a9ad47a6b827": "När budgeten överskrids",
+  "2939e199c0f80a92": "Autonomipolicy",
+  "69a7cf4d6c9e284f": "Autonominivå",
+  "33299adafe036cc4": "Kräv ditt godkännande för",
+  "25f958054ccb7c9b": "Tillåtna MCP-verktyg per app",
+  "1a48478a04c20bc8": "Kommaavgränsade verktygsnamn per app. Lämna tomt för att ärva appens läs-/skrivomfång.",
+  "ba8d784575b11c36": "Ärv appens omfång (t.ex. list_prs, create_comment)",
+  "818bb56cc70f4a85": ["Tillåtna verktyg för ", ["app"]],
+  "7c7a95f8a7ac114a": "Lägg till app-ID (t.ex. github)",
+  "e9935cf910fedddc": "App-ID för lista över tillåtna verktyg",
+  "d73bf3f4aba77c21": "Lägg till app",
+  "b75a70ea5c71c5ad": "Budgetanvändning i realtid",
+  "3f3108ef7e5520d0": [
+    "I dag: ",
+    ["tokens"],
+    " tokens · $",
+    ["spend"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körning"],
+        "other": [["count"], " körningar"]
+      }
+    ]
+  ],
+  "2720bc97eb338bdd": "Kunde inte spara minnesposten",
+  "6b92af8f959bfe89": "Minnespost tillagd.",
+  "ec68909a49002cef": "Minnespost uppdaterad.",
+  "14ce71ed1ecdbb1b": "Kunde inte uppdatera fäststatus",
+  "bd11964ceb190178": ["Ta bort ”", ["title"], "” permanent?"],
+  "2e8abb07bdf07485": ["Arkivera ”", ["title"], "”?"],
+  "c4d190da95d305f4": "Den här minnesposten tas bort permanent.",
+  "02ca4377bf1cf880": "Arkiverade minnen tas bort från den aktiva prompten och kan återställas när som helst.",
+  "ae51229185d4513f": "Ta bort permanent",
+  "93849038293bb073": "Kunde inte ta bort minnesposten",
+  "b7ffe16ad48d6f0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " markerad post"],
+        "other": [["count"], " markerade poster"]
+      }
+    ]
+  ],
+  "7e922a4fa601f9d4": "alla matchande poster",
+  "7ed2a6531c851866": ["Ta bort ", ["scope"], " permanent?"],
+  "ad32037c3fe06559": ["Återställ ", ["scope"], "?"],
+  "d5386340a75b4f94": ["Arkivera ", ["scope"], "?"],
+  "58aa5cd778b4162a": "Fästa regler är skyddade och rörs inte.",
+  "03924c1642b04cf8": "Fästa regler ingår i den här massåtgärden.",
+  "38cff4f1fa314e4a": "Återställ",
+  "9f5a5439de8d832d": "Kunde inte köra massrensning",
+  "2e21ad2e73ad590a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " minnespost."],
+        "other": ["Uppdaterade ", ["count"], " minnesposter."]
+      }
+    ]
+  ],
+  "4439779cfab65602": "Strukturerat",
+  "954f9e3d2df0fe9f": "Råa filer",
+  "58eed700d05eb3d4": "Alla",
+  "1e0496ef538b2b46": "Sök i strukturerat minne…",
+  "2d04e93f4770cfa1": "Sök i strukturerat minne",
+  "fd6ae3b5e1c4f1bb": "Endast fästa",
+  "b27e930ba50ceb72": "Visa arkiverade",
+  "f95e0de850103e6b": "Massrensning",
+  "8610fc4ff4067d96": "Stäng redigerare",
+  "137af1bb5cd33a5a": "Lägg till minne",
+  "5fbcd145bb51422f": "Importera MEMORY.md",
+  "612a0cc9a3bf7f66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importerade ", ["count"], " anteckning från MEMORY.md utan att ändra filen."],
+        "other": ["Importerade ", ["count"], " anteckningar från MEMORY.md utan att ändra filen."]
+      }
+    ]
+  ],
+  "51f7c637b858185b": "Redigera minnespost",
+  "ae7d55a488c1e06f": "Ny minnespost",
+  "f91114992aa297de": "Kort titel (t.ex. Tvinga aldrig push till main)",
+  "bafe7f409ac815ca": "Minnestitel",
+  "5104805973e2f1f6": "Vad ska boten komma ihåg?",
+  "c905f496cc8b42f2": "Minnesinnehåll",
+  "6e6a39773f403450": "Taggar, kommaavgränsade (valfritt)",
+  "5538b6b0c2689a67": "Minnestaggar",
+  "8d86f8d3c7776407": "Fäst regel",
+  "33a80fd28b89bcc1": "Fästa poster infogas alltid först och rensas aldrig ut automatiskt.",
+  "ae55168310682035": "Fäst minnespost",
+  "5b60a5794e7d70d3": "Spara minne",
+  "cf6875c0b5ebdcde": "Selektiv massrensning",
+  "1a4c855da4b33c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " post markerad"],
+        "other": [["count"], " poster markerade"]
+      }
+    ]
+  ],
+  "e62a96080bd4088c": [
+    "Tryck på poster nedan för att välja specifika anteckningar, eller kör på alla poster i ",
+    ["category"],
+    "."
+  ],
+  "9d91d31c7916bbc8": "Tryck på poster nedan för att välja specifika anteckningar, eller kör på alla aktiva poster.",
+  "f0c6f27fe872fc85": "Skydda fästa regler",
+  "4278b322b52606e6": "Behåll fästa poster orörda vid rensning.",
+  "d0ebbedcdf474031": "Kör permanent borttagning",
+  "0734b7e1c179a007": "Återställ matchande poster",
+  "57fb69fbd086685a": "Arkivera matchande poster",
+  "0031633220e30c99": "Läser in minne…",
+  "712dfd7a013db7a5": "Inga strukturerade minnen matchar de här filtren.",
+  "b4cc61338d8bf39c": "Inga strukturerade minnen ännu. Lägg till en regel eller importera från MEMORY.md.",
+  "5d951bbad16901a1": "Fäst",
+  "512c0fd8ae5f4b68": "Arkiverad",
+  "31b2ff2fd55d999b": "Välj",
+  "b3b87fb870e58948": "Lossa",
+  "107ff5d9c23c6c12": "Fäst",
+  "fc77d44a3f00c2b0": "Arbetar",
+  "fcac61e06340f7a9": "Tänker",
+  "d812f61b65a0580e": "Rutin",
+  "5674342bf67c3bd5": "Behöver dig",
+  "c78cf6d7258055bb": "Blockerad",
+  "799dd99f2ebcdefd": "Overksam",
+  "6e2ba4b54f1aa83c": "Budget OK",
+  "4b1a43b2bd091e8c": "Budgetvarning",
+  "86030fd8581d8bac": "Budget överskriden",
+  "c7fd14b083a6ca3b": "Användningsgräns",
+  "acceaa55a9c228e6": "Frekvensgräns",
+  "bf293a03a48305ec": "Tillfälligt fel",
+  "d1b0eb7340be6fc2": "Endast varning",
+  "7827d6803030c4f5": "Pausa och fråga",
+  "f930164101875cdd": "Stoppa körning",
+  "0cd04f75c0a939dc": "Övervakad",
+  "11c78a231a051218": "Balanserad",
+  "8c3900146f2c4fda": "Autonom",
+  "56de4b3a3704e457": "Frågar före riskfyllda åtgärder, skrivningar och externa ändringar.",
+  "04011d06205f66eb": "Kör rutinarbete fritt men spärrar externa eller destruktiva steg.",
+  "f8ed9f3f71cb427e": "Utför från början till slut inom konfigurerade budgetar och godkännandegränser.",
+  "85ed720b1115cb73": "Kommandoradskommandon",
+  "506b206259902019": "Externa skrivningar",
+  "ce00b470b665fe2b": "Formulärskick i webbläsare",
+  "f405723a0b2a99fc": "Git-push",
+  "423f8f70f8ff81b3": "Skapande av botar",
+  "98f54d17de390b12": "Inlärda fakta",
+  "1327597d481eb5eb": "Inställningar",
+  "1c720bff6c9378e0": "Projektkontext",
+  "5d2f250792041554": "Historik",
+  "9346874672f89ecd": "Användare",
+  "6848ab4e8807a6d0": "Botkörning",
+  "72156ae269afaf74": "Svärm",
+  "3a3474987e5b15b1": "Arketyp",
+  "4a6fb8fc47f92321": "MEMORY.md",
   "49388e728235a63c": "Archived",
   "83b88877826792f8": [
     [
@@ -12424,6 +12684,22 @@
     ]
   ],
   "329d4ca465fd257e": "Resting",
+  "673ab6c65b48abd3": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Behöver ditt godkännande",
+        "other": ["Behöver din uppmärksamhet på ", ["count"], " objekt"]
+      }
+    ]
+  ],
+  "0fdd9dc7a5766b73": "Blockerad och behöver uppmärksamhet",
+  "f2440cbedc42ad92": ["Kör rutin · ", ["name"]],
+  "4cc15fc5d34d76a8": "Kör en rutin",
+  "7bfb3b58e98c48ad": "Tänker igenom nästa steg",
+  "467471fdbbd1eca6": "Pausad",
+  "99aa2de42d08ad74": ["Failover aktiv · ", ["model"]],
   "2d46d8d3db4979b7": "Worker",
   "beb4436d51994e93": "Scout",
   "6163ebc86f7e0d1b": "Queen",
@@ -12454,16 +12730,33 @@
   "57b4f9bec85dd124": ["Workspace default · ", ["provider"]],
   "481106c4db196671": "Workspace default",
   "004a7de0ffe24495": "Default model",
+  "73dcec41cc2d8622": [["tokens"], " tokens · ", ["runs"], " körningar i dag"],
+  "883d1c82d050e78c": [["pct"], " % daglig kostnad ($", ["used"], " / $", ["limit"], ")"],
+  "35edcba4016bef3d": [["pct"], " % dagliga tokens (", ["used"], " / ", ["limit"], ")"],
+  "ebcf62bee201df71": [["pct"], " % körningstokens (", ["used"], " / ", ["limit"], ")"],
+  "34d8aab6943ac621": [["pct"], " % körningsomgångar (", ["used"], " / ", ["limit"], ")"],
+  "fe51dd58e691f731": [["pct"], " % körningstid (", ["used"], " s / ", ["limit"], " s)"],
+  "60005faddf64d3de": [
+    "Väntetiden för failover måste vara mellan ",
+    ["min"],
+    " och ",
+    ["max"],
+    " sekunder."
+  ],
+  "a0702360ae828901": ["Varningströskeln måste vara mellan ", ["min"], " % och ", ["max"], " %."],
+  "8677d413752b2a05": "Budgetgränser måste vara positiva tal eller lämnas tomma.",
   "33c1c64b13b7c2ba": "Edit bot",
   "96b2ca19b37dd0bd": "This bot is gone.",
   "e108c95dfa58affd": "Loading bot…",
   "fb6fa8ab08eee9bd": "Bot designer",
   "0f9badee252bfd31": "Designs bots and reviews the fleet for friction and waste.",
-  "d70b4159cda5342e": "Give the bot a name.",
-  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
   "32104f6bd1782675": "Could not save the bot",
+  "cf909c7955d5e473": "Kunde inte spara botens profilinställningar",
   "f4f5cf723bb8c421": "Could not create the bot",
   "22bce906cfb793b2": "New bot",
+  "9d7d6d2fae9d1ccb": "Arketyper",
+  "7da5d8bdb3f28c1f": "Anpassad",
+  "edd38945296ae774": "Forma",
   "b13cca978bfcd59d": ["Cell colour ", ["color"]],
   "dccedc8ceff1d6ca": "Initials",
   "99787fcc8906b220": "Emoji",
@@ -12478,7 +12771,6 @@
   "d75a9ade0ecc2faa": [["tint"], " wings"],
   "7864209bcfb85a4a": "Hatch keeps its own name, handle and role. Change them once it is created.",
   "34e97b5947fe9e74": "Release captain",
-  "cd0f7275b0c275db": "Handle",
   "e993657e91cb1c54": ["Mention it as @", ["handle"], " in any thread."],
   "b8280dcc9dac7ca8": "Title",
   "81f0d9c239993173": "Keeps releases on schedule",
@@ -12486,6 +12778,7 @@
   "307e3f1f3b3e8eba": "What the bot does, how it works, and what it must never do.",
   "215ee4bba3451a9e": "The bot reads this before every turn. It is saved as IDENTITY.md.",
   "7495b50cf6f7d2aa": "Where the bot works. It can still be asked about any project.",
+  "213e2e348f728b7d": "Läser in reservkedja, budgetar och autonomi…",
   "8866d9e772241d4d": "Create bot",
   "6fbb816eb0f0944c": "Save bot",
   "6dd80a96bc8463a6": "Name the note.",
@@ -12534,6 +12827,18 @@
   "bc55ac26b7b282bf": "Archive bot",
   "70241328b649e90f": "Bot actions",
   "66dc65bf679c4fc6": "Inspect model, runtime mode and connected apps",
+  "37e4abd280c37988": ["Failover · ", ["model"]],
+  "5f41ced808ac5131": "Failover aktiv",
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " svärm"],
+        "other": [["count"], " svärmar"]
+      }
+    ]
+  ],
   "31ce37d21dd2ea9e": "No apps",
   "44e00ea6bb6adace": [
     [
@@ -12589,6 +12894,32 @@
   "83a68f8910fd3f76": "Runtime mode",
   "98fea28c9037db16": "Uses the workspace default runtime mode.",
   "3b8922e976ada8e5": "Default",
+  "717fa6fcb77c798c": "Failover, budget och autonomi",
+  "58253dee2c6ca3ba": "Inga reservmodeller",
+  "509d8411ddea8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reservmodell"],
+        "other": [["count"], " reservmodeller"]
+      }
+    ]
+  ],
+  "a06609d1aae0f37c": ["Automatisk failover på · ", ["seconds"], " s väntetid"],
+  "1193f6a8f148da8e": "Automatisk failover av",
+  "b204964e801ef462": ["Autonomi · ", ["level"]],
+  "dff867b62c2adebf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " godkännandegräns"],
+        "other": [["count"], " godkännandegränser"]
+      }
+    ]
+  ],
+  "e40a0dfeb19b1f25": "Redigera reservmodeller, budget och autonomi",
   "844c78b75a6d162c": "Connected apps",
   "ed51c9b46c45480c": "No connected apps are configured on this environment.",
   "6a527b9d97838ab3": ["Allow ", ["app"], " for ", ["bot"]],
@@ -12601,9 +12932,26 @@
   "6dc553296a08b221": "Your bots",
   "d8c5c98c92159fa3": "Hide archived bots",
   "3d956f6fbe93cd41": "Show archived bots",
+  "0f8bf9c96f5dc5c4": [["count"], " aktiva"],
+  "599b90e5444cf345": [["count"], " behöver uppmärksamhet"],
+  "9c0c5e1845949572": [["count"], " pausade"],
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "other": [["count"], " botar"]
+      }
+    ]
+  ],
+  "984fbdda74c92738": "Kläck från arketyp",
   "3888550b6f06a08c": "Create a bot",
   "b05b04251a052997": "Start with Hatch, the bot that designs bots",
+  "db89c921363f79cb": "Kläck eller skapa en bot",
+  "7c62ee765484b652": "Kläck / Ny",
   "3997f35a6b5ab0bc": "No archived bots.",
+  "b130195122f7b983": ["Rutin: ", ["name"]],
   "7f68b90579e6b91a": "Could not start the task",
   "b72e8f72cbb9e9b3": "Start",
   "cb9d20383fa2653d": "Add a project to this environment first. A task runs inside a project.",

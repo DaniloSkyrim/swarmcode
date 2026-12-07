@@ -6,11 +6,18 @@
     "apps/mobile-nitro/src/state/agySwarm.ts",
     "apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/t3_bots.xml",
     "apps/mobile/src/features/settings/AntigravityOrchestratorMobileSection.tsx",
+    "apps/mobile/src/features/swarm-bot/BotArchetypeHatchPicker.test.tsx",
+    "apps/mobile/src/features/swarm-bot/BotArchetypeHatchPicker.tsx",
     "apps/mobile/src/features/swarm-bot/BotCell.test.tsx",
     "apps/mobile/src/features/swarm-bot/BotCell.tsx",
+    "apps/mobile/src/features/swarm-bot/BotProfileV2Section.test.tsx",
+    "apps/mobile/src/features/swarm-bot/BotProfileV2Section.tsx",
+    "apps/mobile/src/features/swarm-bot/BotStructuredMemorySection.test.tsx",
+    "apps/mobile/src/features/swarm-bot/BotStructuredMemorySection.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotButton.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotEditorRouteScreen.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotFileRouteScreen.tsx",
+    "apps/mobile/src/features/swarm-bot/SwarmBotPresence.test.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotRouteScreen.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotScreen.tsx",
     "apps/mobile/src/features/swarm-bot/SwarmBotSheets.tsx",
@@ -32,6 +39,9 @@
     "apps/mobile/src/lib/agyModelOptions.ts",
     "apps/mobile/src/state/agySwarm.ts",
     "apps/mobile/src/state/swarmBot.ts",
+    "apps/server/src/agy/AgyDatabase.test.ts",
+    "apps/server/src/agy/AgyDatabase.ts",
+    "apps/server/src/agy/AgyLayers.ts",
     "apps/server/src/agy/McpThreadApprovals.test.ts",
     "apps/server/src/agy/McpThreadApprovals.ts",
     "apps/server/src/agy/agyPromptExpansion.test.ts",
@@ -41,11 +51,26 @@
     "apps/server/src/agy/antigravityElicitation.ts",
     "apps/server/src/agy/antigravityOrchestratorModel.test.ts",
     "apps/server/src/agy/antigravityOrchestratorModel.ts",
+    "apps/server/src/agy/bots/AgyBotArchetypeService.ts",
+    "apps/server/src/agy/bots/AgyBotCoreServices.test.ts",
+    "apps/server/src/agy/bots/AgyBotPresenceService.ts",
+    "apps/server/src/agy/bots/AgyBotProfileService.ts",
+    "apps/server/src/agy/bots/AgyBotRuntimeServices.test.ts",
+    "apps/server/src/agy/bots/AgyBotStructuredMemoryService.ts",
+    "apps/server/src/agy/bots/AgyBudgetStore.ts",
+    "apps/server/src/agy/bots/AgyBudgetWatchdog.ts",
+    "apps/server/src/agy/bots/AgyModelFailoverService.ts",
+    "apps/server/src/agy/bots/failoverClassifier.ts",
+    "apps/server/src/agy/bots/providerTurnStartHooks.ts",
     "apps/server/src/agy/swarm/AgySwarm.test.ts",
     "apps/server/src/agy/swarm/AgySwarm.ts",
     "apps/server/src/agy/swarm/swarmBoard.test.ts",
     "apps/server/src/agy/swarm/swarmBoard.ts",
     "apps/server/src/agy/swarmToolExposure.test.ts",
+    "apps/server/src/agy/ws/agyBotsV2Handlers.ts",
+    "apps/server/src/mcp/toolkits/agyBots/handlers.test.ts",
+    "apps/server/src/mcp/toolkits/agyBots/handlers.ts",
+    "apps/server/src/mcp/toolkits/agyBots/tools.ts",
     "apps/server/src/mcp/toolkits/swarm/handlers.ts",
     "apps/server/src/mcp/toolkits/swarm/tools.test.ts",
     "apps/server/src/mcp/toolkits/swarm/tools.ts",
@@ -55,6 +80,13 @@
     "apps/web/src/agy/agyMenuItems.test.ts",
     "apps/web/src/agy/agyMenuItems.ts",
     "apps/web/src/agy/agyOrchestratorEffort.tsx",
+    "apps/web/src/agy/bots/AgyBotProfileV2Section.tsx",
+    "apps/web/src/agy/bots/AgyBotsV2.browser.test.tsx",
+    "apps/web/src/agy/bots/AgyHatchDialog.tsx",
+    "apps/web/src/agy/bots/AgyModelSelectionPicker.tsx",
+    "apps/web/src/agy/bots/AgyPresenceWidgets.tsx",
+    "apps/web/src/agy/bots/AgyStructuredMemoryPanel.tsx",
+    "apps/web/src/agy/bots/index.ts",
     "apps/web/src/agy/safeTheme.ts",
     "apps/web/src/agy/swarmTokens.css",
     "apps/web/src/agy/useAgyOrchestratorPicker.tsx",
@@ -112,14 +144,21 @@
     "apps/web/src/components/swarm/useSwarmSurface.browser.test.tsx",
     "apps/web/src/components/swarm/useSwarmSurface.ts",
     "apps/web/src/routes/_chat.bots.index.tsx",
+    "apps/web/src/state/agyBotsV2.ts",
     "apps/web/src/state/agySwarm.ts",
     "docs/agy-fork.md",
+    "packages/client-runtime/src/agy/botsV2.test.ts",
+    "packages/client-runtime/src/agy/botsV2.ts",
+    "packages/client-runtime/src/agy/selectors.test.ts",
+    "packages/client-runtime/src/agy/selectors.ts",
     "packages/client-runtime/src/agyComposerCommands.test.ts",
     "packages/client-runtime/src/agyComposerCommands.ts",
     "packages/client-runtime/src/antigravityOrchestrator.test.ts",
     "packages/client-runtime/src/antigravityOrchestrator.ts",
     "packages/client-runtime/src/state/agySwarm.ts",
     "packages/contracts/src/agy.ts",
+    "packages/contracts/src/agyBots.test.ts",
+    "packages/contracts/src/agyBots.ts",
     "packages/contracts/src/antigravityOrchestrator.test.ts",
     "packages/contracts/src/antigravityOrchestrator.ts",
     "packages/shared/src/beePersonality.test.ts",
@@ -144,7 +183,7 @@
   "hooks": [
     {
       "file": "packages/contracts/src/index.ts",
-      "snippets": ["export * from \"./agy.ts\";"]
+      "snippets": ["export * from \"./agy.ts\";", "export * from \"./agyBots.ts\";"]
     },
     {
       "file": "packages/contracts/src/rpc.ts",
@@ -156,7 +195,8 @@
         "  AgyWsSwarmRetryRpc,",
         "  AgyWsSwarmAddRpc,",
         "  AgyWsSwarmRenameRpc,",
-        "  AgyWsSwarmLoadPostsRpc,"
+        "  AgyWsSwarmLoadPostsRpc,",
+        "AgyBotArchetypeHatchInput,"
       ]
     },
     {
@@ -166,19 +206,25 @@
         "[AGY_WS_METHODS.swarmKill]: AuthOrchestrationOperateScope,",
         "[AGY_WS_METHODS.swarmRetry]: AuthOrchestrationOperateScope,",
         "[AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,",
-        "[AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,"
+        "[AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,",
+        "import { AGY_BOTS_V2_WS_METHODS } from \"./agyBots.ts\";"
       ]
     },
     {
       "file": "packages/client-runtime/src/rpc/client.ts",
       "snippets": [
         "typeof AGY_WS_METHODS.swarmSubscribe",
-        "typeof AGY_WS_METHODS.swarmActiveSubscribe"
+        "typeof AGY_WS_METHODS.swarmActiveSubscribe",
+        "typeof AGY_BOTS_V2_WS_METHODS.presenceSubscribe"
       ]
     },
     {
       "file": "apps/server/src/server.ts",
-      "snippets": ["Layer.provide(AgySwarm.layer)"]
+      "snippets": [
+        "Layer.provideMerge(AgySwarm.layer)",
+        "import * as AgyLayers from \"./agy/AgyLayers.ts\";",
+        "AgyLayers.AgyRuntimeLayer.pipe("
+      ]
     },
     {
       "file": "apps/server/src/ws.ts",
@@ -191,7 +237,9 @@
         "[AGY_WS_METHODS.swarmAdd]",
         "[AGY_WS_METHODS.swarmRename]",
         "[AGY_WS_METHODS.swarmLoadPosts]",
-        "Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)"
+        "Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)",
+        "import * as AgyBotPresenceService from \"./agy/bots/AgyBotPresenceService.ts\";",
+        "import * as AgyBotProfileService from \"./agy/bots/AgyBotProfileService.ts\";"
       ]
     },
     {
@@ -204,7 +252,10 @@
         "[AGY_WS_METHODS.swarmRetry]",
         "[AGY_WS_METHODS.swarmAdd]",
         "[AGY_WS_METHODS.swarmRename]",
-        "[AGY_WS_METHODS.swarmLoadPosts]"
+        "[AGY_WS_METHODS.swarmLoadPosts]",
+        "[AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: AuthOrchestrationReadScope,",
+        "[AGY_BOTS_V2_WS_METHODS.profileUpdate]: AuthOrchestrationOperateScope,",
+        "[AGY_BOTS_V2_WS_METHODS.archetypesHatch]: AuthOrchestrationOperateScope,"
       ]
     },
     {
@@ -217,15 +268,18 @@
         "[AGY_WS_METHODS.swarmRetry]",
         "[AGY_WS_METHODS.swarmAdd]",
         "[AGY_WS_METHODS.swarmRename]",
-        "[AGY_WS_METHODS.swarmLoadPosts]"
+        "[AGY_WS_METHODS.swarmLoadPosts]",
+        "[AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: \"agy\","
       ]
     },
     {
       "file": "apps/server/src/mcp/McpHttpServer.ts",
       "snippets": [
-        "layerMilestoneEvents, layerSwarmToolkit",
+        "layerSwarmToolkit,",
         "Effect.serviceOption(McpThreadApprovals.McpThreadApprovals)",
-        "McpClientInput.markStatelessFallbackClient("
+        "McpClientInput.markStatelessFallbackClient(",
+        "import { AgyBotsV2Toolkit } from \"./toolkits/agyBots/tools.ts\";",
+        "layerAgyBotsV2Toolkit,"
       ]
     },
     {
@@ -250,7 +304,9 @@
         "const layerMcpThreadApprovalsProvided = McpThreadApprovals.layer.pipe(",
         "layerMcpThreadApprovalsProvided,",
         "layerBotStoreProvided,",
-        "Layer.provideMerge(layerBotsCore),"
+        "Layer.provideMerge(layerBotsCore),",
+        "import * as AgyLayers from \"../agy/AgyLayers.ts\";",
+        "AgyLayers.AgyCoreDataLayer,"
       ]
     },
     {
@@ -310,7 +366,8 @@
       "file": "apps/server/src/bots/BotTurnContext.ts",
       "snippets": [
         "const fallbackIdentity = bot.rolePrompt.trim();",
-        "botId=${quoteJsonString(bot.id)}) in thread ${quoteJsonString(thread.id)}."
+        "botId=${quoteJsonString(bot.id)}) in thread ${quoteJsonString(thread.id)}.",
+        "import * as AgyBotStructuredMemoryService from \"../agy/bots/AgyBotStructuredMemoryService.ts\";"
       ]
     },
     {
@@ -319,7 +376,11 @@
     },
     {
       "file": "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
-      "snippets": ["expandAgyMessage("]
+      "snippets": [
+        "expandAgyMessage(",
+        "import { makeAgyTurnStartHooks } from \"../agy/bots/providerTurnStartHooks.ts\";",
+        "const agyTurnStartHooks = yield* makeAgyTurnStartHooks;"
+      ]
     },
     {
       "file": "apps/web/src/rightPanelStore.ts",
@@ -339,7 +400,12 @@
     },
     {
       "file": "packages/client-runtime/package.json",
-      "snippets": ["\"./agyComposerCommands\"", "\"./state/agy-swarm\""]
+      "snippets": [
+        "\"./agyComposerCommands\"",
+        "\"./state/agy-swarm\"",
+        "\"./agy/selectors\":",
+        "\"./state/agy-bots-v2\":"
+      ]
     },
     {
       "file": "apps/web/src/components/chat/RightPanelSurfaceContent.tsx",
@@ -361,7 +427,11 @@
     },
     {
       "file": "apps/web/src/components/bots/BotWorkspaceView.tsx",
-      "snippets": ["customHeader={{", "dockFloatingPreviewInPanel(mainThreadRef);"]
+      "snippets": [
+        "customHeader={{",
+        "dockFloatingPreviewInPanel(mainThreadRef);",
+        "environmentId={bot.environmentId}"
+      ]
     },
     {
       "file": "apps/web/src/components/CommandPalette.tsx",
@@ -901,6 +971,80 @@
     {
       "file": "apps/mobile/src/lib/mobileTheme.test.ts",
       "snippets": ["(getThemeColorsForAppearance(theme, appearance) ?? theme.colors)"]
+    },
+    {
+      "file": "packages/contracts/src/environment.ts",
+      "snippets": ["agyBotsSwarmV2: Schema.optionalKey(Schema.Boolean),"]
+    },
+    {
+      "file": "apps/server/src/environment/ServerEnvironment.ts",
+      "snippets": ["agyBotsSwarmV2: true,"]
+    },
+    {
+      "file": "apps/server/src/mcp/toolkits/bots/apps.ts",
+      "snippets": [
+        "import * as AgyBotProfileService from \"../../../agy/bots/AgyBotProfileService.ts\";"
+      ]
+    },
+    {
+      "file": "apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts",
+      "snippets": [
+        "import { makeUsageLimitFailoverGuard } from \"../agy/bots/providerTurnStartHooks.ts\";",
+        "if (yield* skipLimitRecoveryForAgyFailover(thread.id)) continue;"
+      ]
+    },
+    {
+      "file": "apps/mobile/vite.config.ts",
+      "snippets": [
+        "\"src/features/swarm-bot/SwarmBotPresence.test.tsx\",",
+        "\"src/features/swarm-bot/BotArchetypeHatchPicker.test.tsx\",",
+        "\"src/features/swarm-bot/BotProfileV2Section.test.tsx\",",
+        "\"src/features/swarm-bot/BotStructuredMemorySection.test.tsx\","
+      ]
+    },
+    {
+      "file": "apps/mobile/src/state/swarmBot.ts",
+      "snippets": [
+        "import { createAgyBotsV2EnvironmentAtoms } from \"@t3tools/client-runtime/state/agy-bots-v2\";",
+        "export const agyBotsV2Environment = createAgyBotsV2EnvironmentAtoms(connectionAtomRuntime);"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/bots/BotHiveHubView.tsx",
+      "snippets": [
+        "import { AgyHatchDialog, ConnectedAgyHivePresenceOverviewBar } from \"~/agy/bots\";",
+        "<ConnectedAgyHivePresenceOverviewBar",
+        "<AgyHatchDialog"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/bots/BotHiveCard.tsx",
+      "snippets": [
+        "import { ConnectedAgyBotLiveStatusStrip } from \"~/agy/bots\";",
+        "<ConnectedAgyBotLiveStatusStrip"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/bots/BotWorkspaceRightPanel.tsx",
+      "snippets": [
+        "AgyBotProfileV2Section,",
+        "AgyStructuredMemoryPanel,",
+        "ConnectedAgyBotLiveStatusStrip,",
+        "<AgyStructuredMemoryPanel",
+        "<AgyBotProfileV2Section"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/bots/BotEditorDialog.tsx",
+      "snippets": [
+        "import { AgyBotProfileV2Section } from \"~/agy/bots\";",
+        "readonly environmentId?: EnvironmentId | undefined;",
+        "<AgyBotProfileV2Section"
+      ]
+    },
+    {
+      "file": "apps/web/src/components/sidebar/SidebarBotEditor.tsx",
+      "snippets": ["environmentId={primaryEnvironmentId ?? undefined}"]
     }
   ]
 }

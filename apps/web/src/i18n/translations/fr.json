@@ -23749,5 +23749,326 @@
   "58ff884e88ce0c4e": "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
   "661089f0eb0f9470": "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
   "e9e94123ab5237bf": "Model default",
-  "2dff7f364cca62cb": "Off"
+  "2dff7f364cca62cb": "Off",
+  "c7fd14b083a6ca3b": "Limite d’utilisation",
+  "acceaa55a9c228e6": "Limite de débit",
+  "bf293a03a48305ec": "Erreur transitoire",
+  "0cd04f75c0a939dc": "Supervisé",
+  "11c78a231a051218": "Équilibré",
+  "8c3900146f2c4fda": "Autonome",
+  "ca31627df8e28764": "Commandes shell",
+  "88c0e37154e17478": "Écritures externes",
+  "d3a725ab2babff4e": "Envois de formulaires dans le navigateur",
+  "c4504e2cc064be66": "Push Git",
+  "f75c58a19d976975": "Création / modification de bots",
+  "0e0b2c6bee0af756": "Avertir uniquement",
+  "e2d129515c4eae09": "Mettre en pause et demander",
+  "9d457343d0b107b5": "Arrêter l’exécution",
+  "d7d499a8f9660d62": "Dépenses quotidiennes",
+  "9430ecb5c65abe6e": "Jetons quotidiens",
+  "5415c1ad1467fa19": "Jetons par exécution",
+  "3cf634184fdcc515": "Tours par exécution",
+  "7fb2163a7a1ad74a": "Durée d’exécution",
+  "fbd8703d3261f9f4": "Impossible d’enregistrer les paramètres du Profil v2.",
+  "bc16771d29d989ad": "Paramètres du Profil v2 enregistrés.",
+  "bdc1effe662eadd1": "Activer le basculement automatique",
+  "e8125e2b9b643ef7": "Instance du fournisseur de secours",
+  "873514949374ce30": "Identifiant du modèle de secours",
+  "580dc8f1811ed61c": "Monter le modèle de secours",
+  "9168a51043385702": "Descendre le modèle de secours",
+  "51241d6cb3fef6d3": "Supprimer le modèle de secours",
+  "e5ba08a2ea0fac0f": "ID d’application connectée",
+  "aa587c357c9d1781": "ex. github",
+  "7db9136d02f8edb0": ["Supprimer l’outil ", ["tool"]],
+  "aa4c60051cf4e7fd": ["Outil autorisé pour ", ["app"]],
+  "f4b90ff796f7ea58": "Nom de l’outil (ex. list_prs)",
+  "249d9bfcec57a85f": "Profil v2 indisponible",
+  "f710d42b4425381c": "Les chaînes de modèles de secours, budgets opérationnels et portées d’outils MCP granulaires nécessitent un serveur Bots v2.",
+  "77cc8f0a4c71300c": "Chaîne de modèles de secours",
+  "f52df1be4a14cdc5": "Basculement automatique",
+  "b2cd070914f0bfce": "Délai de basculement (secondes)",
+  "47f33ea20cb99b12": "Ajouter un modèle de secours",
+  "fc087383952226c5": "Aucun modèle de secours configuré. Ajoutez jusqu’à 5 modèles de secours ordonnés pour récupérer automatiquement après une limite de débit ou d’utilisation.",
+  "bc656501019bb9bd": "Déclencher sur :",
+  "b206b3a7b677f61e": "Budgets opérationnels",
+  "11dd5d692ad4b42f": "Dépassé",
+  "b196a1570b95dbcb": "Avertissement",
+  "cea6a5d1ca1bc4ef": "Dans les limites",
+  "779bc145406a29b9": "Jetons max par exécution",
+  "0d8eca0b16c8889a": "Tours max par exécution",
+  "58d1b5ea5a869eda": "Durée max (secondes)",
+  "2c074a35ad6c53c8": "Jetons quotidiens max",
+  "009e01963d5fafa8": "Dépenses quotidiennes max (USD)",
+  "f109b6773f899e72": "Seuil d’avertissement (%)",
+  "295026d358af3013": "En cas de dépassement du budget",
+  "ade7085f4eaff18b": "Politique d’autonomie et portées d’outils MCP",
+  "47dcf914d2533386": "Niveau d’autonomie",
+  "5f861fbcc8f94d2b": "Exiger une approbation avant l’exécution",
+  "6b0655e532ec98c6": "Portées d’outils MCP autorisées par application",
+  "bebd2129035095e6": "Laissez une application vide pour hériter de sa portée lecture/écriture par défaut, ou listez les noms exacts des outils autorisés.",
+  "0d3367c6a0d51486": "Ajouter une application",
+  "ba19f83ea7f7af08": "Tout hériter",
+  "5676bf5119ba5faa": "Hérite de la portée de l’application",
+  "3077e8a05f654714": "Ajouter un outil",
+  "99875dcac44e7b63": "Aucune liste d’autorisation d’outils spécifique à une application n’est configurée.",
+  "7bab6884ebe8705c": "Vous n’avez pas l’autorisation de modifier le Profil v2 sur cet environnement.",
+  "f1c2b5efcc7cc7e7": "Modifications non enregistrées",
+  "be530daf1ebb05c1": [
+    "Synchronisé avec ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ece5e10bd5b5769d": "Enregistrement…",
+  "59e155e42a6c5263": "Enregistrer le Profil v2",
+  "c66821a5609e2566": "Impossible de faire éclore le bot depuis l’archétype.",
+  "71fd8209ae6d2636": "Aucun environnement",
+  "39d9f5a0c41e84c7": "Environnement cible",
+  "264d6bd553d14146": "Mode d’éclosion",
+  "b89c81e6756456f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mémoire"],
+        "other": [["count"], " mémoires"]
+      }
+    ]
+  ],
+  "05f02a2c5ea6643e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " guide"],
+        "other": [["count"], " guides"]
+      }
+    ]
+  ],
+  "a41980a4981ab67f": "Par défaut de l’environnement",
+  "162656b55523f24f": "Supprimer le modèle de secours",
+  "6ebd70d7ce8347da": "Par défaut de l’archétype",
+  "c0630015241b6b83": "Conservateur",
+  "08913a0b418bfffc": "Haute capacité",
+  "b377c88917784d3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Démarre automatiquement ", ["count"], " routine sélectionnée."],
+        "other": ["Démarre automatiquement ", ["count"], " routines sélectionnées."]
+      }
+    ]
+  ],
+  "e6194a4f9f1d5dff": "Cet archétype n’a aucun déclencheur initial ; vous pourrez ajouter des routines plus tard.",
+  "72b81a0cdf4d5b40": "Activer les déclencheurs initiaux",
+  "b2e7869ad2438207": "Ajoutez les conventions d’équipe, dépôts ou garde-fous pour ce bot…",
+  "f4a2cf00a4a7c849": "Studio Hatch",
+  "f8b9de84ba6f6178": "Lancez un bot persistant spécialisé à partir d’un archétype sélectionné ou sculptez-en un par conversation avec Hatch.",
+  "f265a8d3af84d8f5": "Archétypes instantanés",
+  "df05b117effeaae9": "Sculpter avec Hatch",
+  "06b8126157ca9602": "Archétypes instantanés indisponibles sur cet environnement",
+  "8306515bf89f272c": "Cet environnement n’annonce pas encore la prise en charge de Bots v2. Choisissez un autre environnement ci-dessus ou passez à Sculpter avec Hatch.",
+  "0e6b309ecdda9c76": "Impossible de charger les archétypes",
+  "0e2780b716cb1e6d": "Chargement des archétypes sélectionnés…",
+  "32a9767dbce096dc": [
+    "Personnaliser ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9ba847074be0ea3c": "Mémoires initiales amorcées",
+  "2c816c984a8f6f0b": "Guides initiaux amorcés",
+  "86028d92f38914c4": "Nom du bot",
+  "763c85c3cc07836e": "Modèle principal",
+  "ebae8930ff305f94": "Modèles de secours facultatifs",
+  "605cb0cd20a396f5": "Ajouter un secours",
+  "e621353a1cad844e": "Ajoutez des modèles de secours pour basculer automatiquement en cas de limite de débit ou d’utilisation.",
+  "bca1bc2e57eb1594": "Budget opérationnel",
+  "4ae93127f23570e4": "Jetons max / exécution",
+  "8e0a9e778ce73d3e": "Tours max / exécution",
+  "99a6b3b2f94213a5": "Dépenses quotidiennes ($)",
+  "4ab4d0d69d11271c": "En cas de dépassement",
+  "ef7abad62db52ccb": "Activer les déclencheurs initiaux",
+  "b090f5d6cbfa7b43": "Instructions de rôle supplémentaires (facultatif)",
+  "c607db4abb59e850": "Sculpter un bot personnalisé par conversation avec Hatch",
+  "b0ca9d4080fd3f2b": [
+    "Décrivez en langage courant ce que vous souhaitez automatiser. Hatch concevra le rôle, les règles de mémoire, les guides et les applications connectées sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "9b0791e734c4e3c3": [
+    "Modèle de départ :",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "f6d5d9a63be901c2": "Partir de zéro à la place",
+  "22a14024fb4e10c5": "Commencer à sculpter avec Hatch",
+  "cd15d18a2d2979d6": "Éclosion…",
+  "be6dc1cda214666c": "Faire éclore le bot",
+  "df565d906b8c3aa9": "Aucun fournisseur disponible sur cet environnement",
+  "9054f2807c272f50": "Par défaut du serveur",
+  "fc77d44a3f00c2b0": "Au travail",
+  "fcac61e06340f7a9": "Réflexion",
+  "7f2b49f16a604ec5": "Exécution d’une routine",
+  "539eddbbd58521a9": "En attente d’approbation",
+  "c78cf6d7258055bb": "Bloqué",
+  "4917ece35dfa6bef": "Inactif",
+  "cbd2d2d3cbee072b": "Budget OK",
+  "f16c7fd56392d942": "Avertissement de budget",
+  "c62ec7426baeb7ca": "Budget dépassé",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vous attend"],
+        "other": [["count"], " vous attendent"]
+      }
+    ]
+  ],
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " essaim"],
+        "other": [["count"], " essaims"]
+      }
+    ]
+  ],
+  "ade0b15288cf7c0a": ["Basculement : ", ["model"]],
+  "5f41ced808ac5131": "Basculement actif",
+  "d9a51425242fcd03": "Progression de la tâche",
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "other": [["count"], " bots"]
+      }
+    ]
+  ],
+  "9c0c5e1845949572": [["count"], " en pause"],
+  "144c36399c2bc6d0": "Filtrer par environnement",
+  "6e1cf7870eb5af9c": "En pause",
+  "fad4a00265c312d8": [
+    "Bloqué : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4771bd9271582172": "Faits appris",
+  "6325b56fb02665c4": "Préférences",
+  "90b716490acade05": "Contexte du projet",
+  "3516b1edebe27156": "Historique",
+  "8264e87841c78bbe": "Utilisateur",
+  "4f53d4004f8c5f46": "Exécution du bot",
+  "b1cdee8cc79ff8b1": "Synthèse d’essaim",
+  "fb135ea15d2753c0": "Archétype",
+  "319137c3c7d5f746": "MEMORY.md",
+  "c432208707bb8ebd": "Impossible de mettre à jour l’état d’épinglage.",
+  "8cde61920600d0f3": "Impossible de supprimer l’entrée de mémoire.",
+  "c685556afb8c7cf0": "Un titre et un contenu sont tous deux requis.",
+  "7577568611835d5b": "Impossible d’enregistrer l’entrée de mémoire.",
+  "5925bdf6b8c71a0c": "Mémoire mise à jour.",
+  "55628439e8b1e357": "Mémoire enregistrée.",
+  "6f061abed34b68a1": "Aucune mémoire non épinglée ne correspond à ce filtre de source.",
+  "764bfb731afb5e95": "Échec du nettoyage groupé.",
+  "f2d61292f1a3192a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mémoire non épinglée supprimée."],
+        "other": [["count"], " mémoires non épinglées supprimées."]
+      }
+    ]
+  ],
+  "e57268f1240bb4bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mémoire non épinglée archivée."],
+        "other": [["count"], " mémoires non épinglées archivées."]
+      }
+    ]
+  ],
+  "04984b0d2a46eb47": "Vérification des entrées importables dans MEMORY.md effectuée.",
+  "2aa8bc04a390177f": "Désépingler la mémoire",
+  "7b01aacba7a5e6cd": "Épingler la mémoire",
+  "ea49315a6c681cb1": "Modifier la mémoire",
+  "4828e3bbefa21cf6": "Supprimer la mémoire",
+  "c77a5d15f423fb66": "Vue de la mémoire",
+  "549fa34febecf603": "Catégorie de mémoire",
+  "2d04e93f4770cfa1": "Rechercher dans la mémoire structurée",
+  "3cfbdd01042f44b8": "Rechercher faits, règles, étiquettes…",
+  "fd6ae3b5e1c4f1bb": "Épinglées uniquement",
+  "85df06d5e3c7a3a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrée importée depuis MEMORY.md."],
+        "other": [["count"], " entrées importées depuis MEMORY.md."]
+      }
+    ]
+  ],
+  "ef635b74e55a4c54": "Fermer l’éditeur de mémoire",
+  "1e16f739d40b04be": "style, api, dépôt",
+  "15cb30dde5b63b71": "Court résumé de ce fait ou de cette règle",
+  "5e0e38c95c4e81bf": "Rédigez le fait exact, la préférence ou la note opérationnelle…",
+  "14e802436e1ba0b2": "Épingler comme règle durable",
+  "ed6e828f59427c3f": "Archiver (récupérable)",
+  "ae51229185d4513f": "Supprimer définitivement",
+  "20f25c9cee503e5c": "Toutes les catégories",
+  "68f616beb44f7d1b": "Toutes les sources",
+  "ebc21f6efbfdaed9": "Tout âge",
+  "e3034859eca1a0ad": "Plus de 7 jours",
+  "c258aaf47d0ce60a": "Plus de 30 jours",
+  "092109b3d3df7c33": "Plus de 90 jours",
+  "18bc5b1f94b37c1a": "Mémoire structurée indisponible",
+  "9b7573733b2afe17": "Cet environnement ne prend pas encore en charge la mémoire structurée Bots v2.",
+  "b4dde8f94d6f54f2": "Règle épinglée",
+  "6a4d881eab229f1b": "Mémoire structurée",
+  "a2c019f5eb6945b9": "Structurée",
+  "3f0fdc6d85651311": "Avancé / Fichiers bruts",
+  "f711403ef79fa6c9": "Importer depuis MEMORY.md",
+  "58fde03c60f62c6a": "Nettoyage groupé",
+  "b55405f11ac3955a": "Ajouter une mémoire",
+  "d3dc6f7fe4fbba8a": "Épinglées uniquement",
+  "75b086eb47dd73a8": "Modifier la mémoire",
+  "c7f6c3318f146197": "Nouvelle mémoire",
+  "b2b4037070e29e7a": "Étiquettes (séparées par des virgules)",
+  "b057ae16f512220b": "Contenu",
+  "d263bde65fc290a3": "Épingler comme règle durable (toujours injectée, jamais purgée en lot)",
+  "b445326cc00f0874": "Enregistrer la mémoire",
+  "e248f3f35ac3a9e2": "Chargement de la mémoire structurée…",
+  "298093db9a9f0b6b": "Aucune mémoire ne correspond à cette vue",
+  "82b37dd991cf127c": "Ajoutez une règle durable, effacez vos filtres de recherche ou importez des puces existantes depuis MEMORY.md.",
+  "53ab2ba58cd58b1f": "Nettoyage groupé de la mémoire structurée",
+  "3f8ab340e8a1d1c2": "Archivez ou supprimez définitivement les anciennes mémoires non épinglées pour garder ce bot concentré.",
+  "5bbdab7ae622724b": "Les règles épinglées sont toujours protégées et ne seront jamais archivées ni supprimées par le nettoyage groupé.",
+  "ef72aa560b77e35a": "Action",
+  "b2dfa2f8f5865a75": "Filtre de catégorie",
+  "f26eaad938b1876f": "Filtre de source",
+  "55aaf92313e77e0d": "Filtre d’âge",
+  "d751ba06509d81f1": "Nettoyage en cours…",
+  "86658abfb17ac46a": "Supprimer les non épinglées correspondantes",
+  "1485383255d470dc": "Archiver les non épinglées correspondantes"
 }

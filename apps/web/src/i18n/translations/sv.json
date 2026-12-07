@@ -23487,5 +23487,326 @@
   "58ff884e88ce0c4e": "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
   "661089f0eb0f9470": "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
   "e9e94123ab5237bf": "Model default",
-  "2dff7f364cca62cb": "Off"
+  "2dff7f364cca62cb": "Off",
+  "c7fd14b083a6ca3b": "Användningsgräns",
+  "acceaa55a9c228e6": "Frekvensgräns",
+  "bf293a03a48305ec": "Tillfälligt fel",
+  "0cd04f75c0a939dc": "Övervakad",
+  "11c78a231a051218": "Balanserad",
+  "8c3900146f2c4fda": "Autonom",
+  "ca31627df8e28764": "Kommandoradskommandon",
+  "88c0e37154e17478": "Externa skrivningar",
+  "d3a725ab2babff4e": "Formulärskick i webbläsare",
+  "c4504e2cc064be66": "Git-push",
+  "f75c58a19d976975": "Skapande och redigering av botar",
+  "0e0b2c6bee0af756": "Endast varning",
+  "e2d129515c4eae09": "Pausa och fråga",
+  "9d457343d0b107b5": "Stoppa körning",
+  "d7d499a8f9660d62": "Daglig kostnad",
+  "9430ecb5c65abe6e": "Dagliga tokens",
+  "5415c1ad1467fa19": "Körningstokens",
+  "3cf634184fdcc515": "Körningsomgångar",
+  "7fb2163a7a1ad74a": "Körningstid",
+  "fbd8703d3261f9f4": "Kunde inte spara inställningarna för Profil v2.",
+  "bc16771d29d989ad": "Inställningarna för Profil v2 har sparats.",
+  "bdc1effe662eadd1": "Aktivera automatisk failover",
+  "e8125e2b9b643ef7": "Reservinstans för leverantör",
+  "873514949374ce30": "Reservmodellens slug",
+  "580dc8f1811ed61c": "Flytta reservmodell uppåt",
+  "9168a51043385702": "Flytta reservmodell nedåt",
+  "51241d6cb3fef6d3": "Ta bort reservmodell",
+  "e5ba08a2ea0fac0f": "Anslutet app-ID",
+  "aa587c357c9d1781": "t.ex. github",
+  "7db9136d02f8edb0": ["Ta bort verktyget ", ["tool"]],
+  "aa4c60051cf4e7fd": ["Tillåtet verktyg för ", ["app"]],
+  "f4b90ff796f7ea58": "Verktygsnamn (t.ex. list_prs)",
+  "249d9bfcec57a85f": "Profil v2 är inte tillgänglig",
+  "f710d42b4425381c": "Reservmodellkedjor, driftsbudgetar och detaljerade MCP-verktygsomfång kräver en Bots v2-server.",
+  "77cc8f0a4c71300c": "Reservmodellkedja",
+  "f52df1be4a14cdc5": "Automatisk failover",
+  "b2cd070914f0bfce": "Väntetid för failover (sekunder)",
+  "47f33ea20cb99b12": "Lägg till reservmodell",
+  "fc087383952226c5": "Inga reservmodeller har konfigurerats. Lägg till upp till 5 ordnade reservmodeller för att återhämta automatiskt vid frekvens- eller användningsgränser.",
+  "bc656501019bb9bd": "Utlös vid:",
+  "b206b3a7b677f61e": "Driftsbudgetar",
+  "11dd5d692ad4b42f": "Överskriden",
+  "b196a1570b95dbcb": "Varning",
+  "cea6a5d1ca1bc4ef": "Inom gränserna",
+  "779bc145406a29b9": "Max antal tokens per körning",
+  "0d8eca0b16c8889a": "Max antal omgångar per körning",
+  "58d1b5ea5a869eda": "Max längd (sekunder)",
+  "2c074a35ad6c53c8": "Max antal dagliga tokens",
+  "009e01963d5fafa8": "Max daglig kostnad (USD)",
+  "f109b6773f899e72": "Varningströskel (%)",
+  "295026d358af3013": "När budgeten överskrids",
+  "ade7085f4eaff18b": "Autonomipolicy och MCP-verktygsomfång",
+  "47dcf914d2533386": "Autonominivå",
+  "5f861fbcc8f94d2b": "Kräv godkännande före körning",
+  "6b0655e532ec98c6": "Tillåtna MCP-verktygsomfång per app",
+  "bebd2129035095e6": "Lämna en app tom för att ärva dess standardomfång för läsning/skrivning, eller ange exakta tillåtna verktygsnamn.",
+  "0d3367c6a0d51486": "Lägg till app",
+  "ba19f83ea7f7af08": "Ärv alla",
+  "5676bf5119ba5faa": "Ärver appens omfång",
+  "3077e8a05f654714": "Lägg till verktyg",
+  "99875dcac44e7b63": "Inga appspecifika listor över tillåtna verktyg är konfigurerade.",
+  "7bab6884ebe8705c": "Du har inte behörighet att redigera Profil v2 i den här miljön.",
+  "f1c2b5efcc7cc7e7": "Osparade ändringar",
+  "be530daf1ebb05c1": [
+    "Synkad med ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ece5e10bd5b5769d": "Sparar...",
+  "59e155e42a6c5263": "Spara Profil v2",
+  "c66821a5609e2566": "Kunde inte kläcka boten från arketypen.",
+  "71fd8209ae6d2636": "Ingen miljö",
+  "39d9f5a0c41e84c7": "Målmiljö",
+  "264d6bd553d14146": "Kläckningsläge",
+  "b89c81e6756456f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minne"],
+        "other": [["count"], " minnen"]
+      }
+    ]
+  ],
+  "05f02a2c5ea6643e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " handbok"],
+        "other": [["count"], " handböcker"]
+      }
+    ]
+  ],
+  "a41980a4981ab67f": "Miljöstandard",
+  "162656b55523f24f": "Ta bort reservmodell",
+  "6ebd70d7ce8347da": "Arketypstandard",
+  "c0630015241b6b83": "Konservativ",
+  "08913a0b418bfffc": "Hög kapacitet",
+  "b377c88917784d3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Startar ", ["count"], " utvald rutin automatiskt."],
+        "other": ["Startar ", ["count"], " utvalda rutiner automatiskt."]
+      }
+    ]
+  ],
+  "e6194a4f9f1d5dff": "Den här arketypen har inga startutlösare; du kan lägga till rutiner senare.",
+  "72b81a0cdf4d5b40": "Aktivera startutlösare",
+  "b2e7869ad2438207": "Lägg till teamkonventioner, arkiv eller skyddsräcken för den här boten...",
+  "f4a2cf00a4a7c849": "Kläckningsstudio",
+  "f8b9de84ba6f6178": "Starta en specialiserad beständig bot från en utvald arketyp eller forma en i samtal med Hatch.",
+  "f265a8d3af84d8f5": "Snabbarketyper",
+  "df05b117effeaae9": "Forma med Hatch",
+  "06b8126157ca9602": "Snabbarketyper är inte tillgängliga i den här miljön",
+  "8306515bf89f272c": "Den här miljön annonserar inte stöd för Bots v2 ännu. Välj en annan miljö ovan eller byt till Forma med Hatch.",
+  "0e6b309ecdda9c76": "Kunde inte läsa in arketyper",
+  "0e2780b716cb1e6d": "Läser in utvalda arketyper...",
+  "32a9767dbce096dc": [
+    "Anpassa ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9ba847074be0ea3c": "Startminnen förinlästa",
+  "2c816c984a8f6f0b": "Starthandböcker förinlästa",
+  "86028d92f38914c4": "Botnamn",
+  "763c85c3cc07836e": "Primär modell",
+  "ebae8930ff305f94": "Valfria reservmodeller",
+  "605cb0cd20a396f5": "Lägg till reservmodell",
+  "e621353a1cad844e": "Lägg till reservmodeller för automatisk failover vid frekvens- eller användningsgränser.",
+  "bca1bc2e57eb1594": "Driftsbudget",
+  "4ae93127f23570e4": "Max tokens / körning",
+  "8e0a9e778ce73d3e": "Max omgångar / körning",
+  "99a6b3b2f94213a5": "Daglig kostnad ($)",
+  "4ab4d0d69d11271c": "Vid överskridande",
+  "ef7abad62db52ccb": "Aktivera startutlösare",
+  "b090f5d6cbfa7b43": "Extra rollinstruktioner (valfritt)",
+  "c607db4abb59e850": "Forma en anpassad bot i samtal med Hatch",
+  "b0ca9d4080fd3f2b": [
+    "Beskriv på vanligt språk vad du vill automatisera. Hatch skapar rollen, minnesreglerna, handböckerna och anslutna appar i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "9b0791e734c4e3c3": [
+    "Startritning:",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "f6d5d9a63be901c2": "Börja tomt i stället",
+  "22a14024fb4e10c5": "Börja forma med Hatch",
+  "cd15d18a2d2979d6": "Kläcker...",
+  "be6dc1cda214666c": "Kläck bot",
+  "df565d906b8c3aa9": "Inga leverantörer tillgängliga i den här miljön",
+  "9054f2807c272f50": "Serverstandard",
+  "fc77d44a3f00c2b0": "Arbetar",
+  "fcac61e06340f7a9": "Tänker",
+  "7f2b49f16a604ec5": "Kör rutin",
+  "539eddbbd58521a9": "Väntar på godkännande",
+  "c78cf6d7258055bb": "Blockerad",
+  "4917ece35dfa6bef": "Overksam",
+  "cbd2d2d3cbee072b": "Budget OK",
+  "f16c7fd56392d942": "Budgetvarning",
+  "c62ec7426baeb7ca": "Budget överskriden",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver dig"],
+        "other": [["count"], " behöver dig"]
+      }
+    ]
+  ],
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " svärm"],
+        "other": [["count"], " svärmar"]
+      }
+    ]
+  ],
+  "ade0b15288cf7c0a": ["Failover: ", ["model"]],
+  "5f41ced808ac5131": "Failover aktiv",
+  "d9a51425242fcd03": "Uppgiftsförlopp",
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "other": [["count"], " botar"]
+      }
+    ]
+  ],
+  "9c0c5e1845949572": [["count"], " pausade"],
+  "144c36399c2bc6d0": "Filtrera efter miljö",
+  "6e1cf7870eb5af9c": "Pausad",
+  "fad4a00265c312d8": [
+    "Blockerad: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4771bd9271582172": "Inlärda fakta",
+  "6325b56fb02665c4": "Inställningar",
+  "90b716490acade05": "Projektkontext",
+  "3516b1edebe27156": "Historik",
+  "8264e87841c78bbe": "Användare",
+  "4f53d4004f8c5f46": "Botkörning",
+  "b1cdee8cc79ff8b1": "Svärmdestillering",
+  "fb135ea15d2753c0": "Arketyp",
+  "319137c3c7d5f746": "MEMORY.md",
+  "c432208707bb8ebd": "Kunde inte uppdatera fäststatus.",
+  "8cde61920600d0f3": "Kunde inte ta bort minnesposten.",
+  "c685556afb8c7cf0": "Både titel och innehåll krävs.",
+  "7577568611835d5b": "Kunde inte spara minnesposten.",
+  "5925bdf6b8c71a0c": "Minnet uppdaterades.",
+  "55628439e8b1e357": "Minnet sparades.",
+  "6f061abed34b68a1": "Inga ofästa minnen matchade det källfiltret.",
+  "764bfb731afb5e95": "Massrensningen misslyckades.",
+  "f2d61292f1a3192a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " ofäst minne."],
+        "other": ["Tog bort ", ["count"], " ofästa minnen."]
+      }
+    ]
+  ],
+  "e57268f1240bb4bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Arkiverade ", ["count"], " ofäst minne."],
+        "other": ["Arkiverade ", ["count"], " ofästa minnen."]
+      }
+    ]
+  ],
+  "04984b0d2a46eb47": "Kontrollerade MEMORY.md efter poster som kan importeras.",
+  "2aa8bc04a390177f": "Lossa minne",
+  "7b01aacba7a5e6cd": "Fäst minne",
+  "ea49315a6c681cb1": "Redigera minne",
+  "4828e3bbefa21cf6": "Ta bort minne",
+  "c77a5d15f423fb66": "Minnesvy",
+  "549fa34febecf603": "Minneskategori",
+  "2d04e93f4770cfa1": "Sök i strukturerat minne",
+  "3cfbdd01042f44b8": "Sök fakta, regler, taggar...",
+  "fd6ae3b5e1c4f1bb": "Endast fästa",
+  "85df06d5e3c7a3a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importerade ", ["count"], " post från MEMORY.md."],
+        "other": ["Importerade ", ["count"], " poster från MEMORY.md."]
+      }
+    ]
+  ],
+  "ef635b74e55a4c54": "Stäng minnesredigeraren",
+  "1e16f739d40b04be": "stil, api, arkiv",
+  "15cb30dde5b63b71": "Kort sammanfattning av detta faktum eller denna regel",
+  "5e0e38c95c4e81bf": "Skriv det exakta faktumet, preferensen eller driftanteckningen...",
+  "14e802436e1ba0b2": "Fäst som beständig regel",
+  "ed6e828f59427c3f": "Arkivera (återställningsbar)",
+  "ae51229185d4513f": "Ta bort permanent",
+  "20f25c9cee503e5c": "Alla kategorier",
+  "68f616beb44f7d1b": "Alla källor",
+  "ebc21f6efbfdaed9": "Valfri ålder",
+  "e3034859eca1a0ad": "Äldre än 7 dagar",
+  "c258aaf47d0ce60a": "Äldre än 30 dagar",
+  "092109b3d3df7c33": "Äldre än 90 dagar",
+  "18bc5b1f94b37c1a": "Strukturerat minne är inte tillgängligt",
+  "9b7573733b2afe17": "Den här miljön stöder inte Bots v2 strukturerat minne ännu.",
+  "b4dde8f94d6f54f2": "Fäst regel",
+  "6a4d881eab229f1b": "Strukturerat minne",
+  "a2c019f5eb6945b9": "Strukturerat",
+  "3f0fdc6d85651311": "Avancerat / råa filer",
+  "f711403ef79fa6c9": "Importera från MEMORY.md",
+  "58fde03c60f62c6a": "Massrensning",
+  "b55405f11ac3955a": "Lägg till minne",
+  "d3dc6f7fe4fbba8a": "Endast fästa",
+  "75b086eb47dd73a8": "Redigera minne",
+  "c7f6c3318f146197": "Nytt minne",
+  "b2b4037070e29e7a": "Taggar (kommaavgränsade)",
+  "b057ae16f512220b": "Innehåll",
+  "d263bde65fc290a3": "Fäst som beständig regel (infogas alltid, rensas aldrig ut automatiskt)",
+  "b445326cc00f0874": "Spara minne",
+  "e248f3f35ac3a9e2": "Läser in strukturerat minne...",
+  "298093db9a9f0b6b": "Inga minnen matchar den här vyn",
+  "82b37dd991cf127c": "Lägg till en beständig regel, rensa dina sökfilter eller importera befintliga punkter från MEMORY.md.",
+  "53ab2ba58cd58b1f": "Massrensa strukturerat minne",
+  "3f8ab340e8a1d1c2": "Arkivera eller ta bort äldre ofästa minnen permanent för att hålla den här boten fokuserad.",
+  "5bbdab7ae622724b": "Fästa regler är alltid skyddade och kommer aldrig att arkiveras eller tas bort vid massrensning.",
+  "ef72aa560b77e35a": "Åtgärd",
+  "b2dfa2f8f5865a75": "Kategorifilter",
+  "f26eaad938b1876f": "Källfilter",
+  "55aaf92313e77e0d": "Åldersfilter",
+  "d751ba06509d81f1": "Kör rensning...",
+  "86658abfb17ac46a": "Ta bort matchande ofästa",
+  "1485383255d470dc": "Arkivera matchande ofästa"
 }

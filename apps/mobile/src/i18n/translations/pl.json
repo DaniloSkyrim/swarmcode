@@ -13495,6 +13495,282 @@
   "801f4cb6cb615722": "Nie udało się bezpiecznie przywrócić udostępnionej treści.",
   "96b19f9f77cdd2a1": "Ponów import",
   "3e57ed46943fa383": "Ponów anulowanie",
+  "d70b4159cda5342e": "Give the bot a name.",
+  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
+  "d018feff7bdddc33": "Nie udało się wykluć bota",
+  "39d9f5a0c41e84c7": "Środowisko docelowe",
+  "b3bacc51db2622db": "Wybierz archetyp",
+  "1d9bcf989f7a8c15": "Każdy archetyp inicjuje w jednym kroku prompt roli, startową pamięć, scenariusze, budżet i politykę autonomii.",
+  "f9c9e792fcddf2ca": "Wczytywanie archetypów…",
+  "79838009165f0824": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wpis pamięci"],
+        "few": [["count"], " wpisy pamięci"],
+        "many": [["count"], " wpisów pamięci"],
+        "other": [["count"], " wpisu pamięci"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " scenariusz"],
+        "few": [["count"], " scenariusze"],
+        "many": [["count"], " scenariuszy"],
+        "other": [["count"], " scenariusza"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wyzwalacz"],
+        "few": [["count"], " wyzwalacze"],
+        "many": [["count"], " wyzwalaczy"],
+        "other": [["count"], " wyzwalacza"]
+      }
+    ]
+  ],
+  "aa5aebf9d67bca1e": ["Domyślny limit dzienny: $", ["usd"]],
+  "c5a97e1a126d1e0f": ["Domyślny limit dzienny: ", ["tokens"], " tokenów"],
+  "a198ba04af7dd84a": ["Dostosuj ", ["name"]],
+  "0ee232d726ff626b": "Nazwa bota z archetypu",
+  "cd0f7275b0c275db": "Handle",
+  "d503d6d7c6128e93": "Identyfikator bota z archetypu",
+  "76f0d504c29e24bf": "Model główny",
+  "05fd4de0522e2a5a": "Wybierz model główny",
+  "5959da4d876256b1": "Użyj domyślnego dla obszaru roboczego lub ula",
+  "8b04111fd37b5dbc": "Zamknij",
+  "692ff3e0ee955789": "Zmień",
+  "e059faf205935530": "Domyślny obszaru roboczego",
+  "72b81a0cdf4d5b40": "Włącz wyzwalacze startowe",
+  "b3c354a47fb3fb76": "Przypisane projekty",
+  "8698f8f9a498e3ac": "Dodatkowe instrukcje (opcjonalnie)",
+  "62bce2f363a2b79a": "Dodaj konwencje repozytorium, reguły zespołu lub preferencje eskalacji.",
+  "8e8fe6226380bb39": "Dodatkowe instrukcje roli",
+  "f4de879e36c2381e": "Ukryj przełączanie awaryjne, budżet i autonomię",
+  "1bbc6323c3ed560c": "Dostosuj przełączanie awaryjne, budżet i autonomię",
+  "f0878fae5f58d1c5": "Nie masz uprawnień do wykluwania botów w tym środowisku.",
+  "46f93b34326f279f": ["Wykluj ", ["name"]],
+  "55b1cfc3103ebe54": "Łańcuch modeli zapasowych",
+  "16e4ab99fdfe1674": [
+    "Automatycznie przełączaj modele przy limitach użycia, limitach zapytań lub błędach przejściowych (do ",
+    ["max"],
+    ")."
+  ],
+  "e408676d335030ea": "Automatyczne przełączanie awaryjne",
+  "01ef2d28303a6097": "Automatycznie przechodź dalej w łańcuchu po zadziałaniu wyzwalacza.",
+  "f124f933cb2e49e4": "Włącz automatyczne przełączanie awaryjne",
+  "9ccee394f3e6df94": "Czas odczekania po przełączeniu (sekundy)",
+  "a9c3a4945d2043dd": [
+    "Od ",
+    ["min"],
+    " do ",
+    ["max"],
+    " sekund przed ponowną próbą modelu głównego."
+  ],
+  "124669be9ada0a22": "Nie skonfigurowano jeszcze modeli zapasowych.",
+  "5896943b7d57b223": "W górę",
+  "8c41eba3aa758251": "W dół",
+  "c87b03de05dca925": "Usuń",
+  "57bd9aa06c76b5a1": "Zamknij listę modeli",
+  "25f9f734de1769a7": "Dodaj model zapasowy",
+  "763fc305449e6390": ["Dodaj ", ["model"], " jako zapasowy"],
+  "3f7bff1fd9d9aacc": "Dodaj",
+  "e9425b1e8580378a": "Budżety operacyjne",
+  "cd0ce5ab94b7814d": "Ogranicz zużycie na przebieg i na dzień. Pozostaw pole puste, aby nie ustawiać limitu.",
+  "7bd3c190fd830e1a": "Maks. liczba tokenów na przebieg",
+  "51b7a4502718bb66": "Bez limitu",
+  "e1bd34d8b7d847d4": "Maks. liczba tur na przebieg",
+  "d046c89b36b8e42e": "Maks. czas trwania przebiegu (sekundy)",
+  "5f60022a4df9b917": "Maks. dzienna liczba tokenów",
+  "69d051a54df5e4f2": "Maks. dzienny wydatek (USD)",
+  "00502c95cad780f6": "Próg ostrzegawczy (%)",
+  "7a9ee201147983ca": [
+    "Ostrzegaj między ",
+    ["min"],
+    "% a ",
+    ["max"],
+    "% dowolnego skonfigurowanego limitu."
+  ],
+  "a961a9ad47a6b827": "Po przekroczeniu budżetu",
+  "2939e199c0f80a92": "Polityka autonomii",
+  "69a7cf4d6c9e284f": "Poziom autonomii",
+  "33299adafe036cc4": "Wymagaj Twojego zatwierdzenia dla",
+  "25f958054ccb7c9b": "Dozwolone narzędzia MCP dla aplikacji",
+  "1a48478a04c20bc8": "Nazwy narzędzi rozdzielone przecinkami dla każdej aplikacji. Pozostaw puste, aby odziedziczyć zakres odczytu/zapisu aplikacji.",
+  "ba8d784575b11c36": "Dziedzicz zakres aplikacji (np. list_prs, create_comment)",
+  "818bb56cc70f4a85": ["Dozwolone narzędzia dla ", ["app"]],
+  "7c7a95f8a7ac114a": "Dodaj ID aplikacji (np. github)",
+  "e9935cf910fedddc": "ID aplikacji dla listy dozwolonych narzędzi",
+  "d73bf3f4aba77c21": "Dodaj aplikację",
+  "b75a70ea5c71c5ad": "Bieżące wykorzystanie budżetu",
+  "3f3108ef7e5520d0": [
+    "Dziś: ",
+    ["tokens"],
+    " tokenów · $",
+    ["spend"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " przebieg"],
+        "few": [["count"], " przebiegi"],
+        "many": [["count"], " przebiegów"],
+        "other": [["count"], " przebiegu"]
+      }
+    ]
+  ],
+  "2720bc97eb338bdd": "Nie udało się zapisać wpisu pamięci",
+  "6b92af8f959bfe89": "Dodano wpis pamięci.",
+  "ec68909a49002cef": "Zaktualizowano wpis pamięci.",
+  "14ce71ed1ecdbb1b": "Nie udało się zaktualizować stanu przypięcia",
+  "bd11964ceb190178": ["Usunąć trwale „", ["title"], "”?"],
+  "2e8abb07bdf07485": ["Zarchiwizować „", ["title"], "”?"],
+  "c4d190da95d305f4": "Ten wpis pamięci zostanie trwale usunięty.",
+  "02ca4377bf1cf880": "Zarchiwizowane wpisy pamięci opuszczają aktywny prompt i można je przywrócić w dowolnym momencie.",
+  "ae51229185d4513f": "Usuń trwale",
+  "93849038293bb073": "Nie udało się usunąć wpisu pamięci",
+  "b7ffe16ad48d6f0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wybrany wpis"],
+        "few": [["count"], " wybrane wpisy"],
+        "many": [["count"], " wybranych wpisów"],
+        "other": [["count"], " wybranego wpisu"]
+      }
+    ]
+  ],
+  "7e922a4fa601f9d4": "wszystkie pasujące wpisy",
+  "7ed2a6531c851866": ["Usunąć trwale ", ["scope"], "?"],
+  "ad32037c3fe06559": ["Przywrócić ", ["scope"], "?"],
+  "d5386340a75b4f94": ["Zarchiwizować ", ["scope"], "?"],
+  "58aa5cd778b4162a": "Przypięte reguły są chronione i pozostaną nietknięte.",
+  "03924c1642b04cf8": "Przypięte reguły są uwzględnione w tej akcji masowej.",
+  "38cff4f1fa314e4a": "Przywróć",
+  "9f5a5439de8d832d": "Nie udało się wykonać masowego czyszczenia",
+  "2e21ad2e73ad590a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizowano ", ["count"], " wpis pamięci."],
+        "few": ["Zaktualizowano ", ["count"], " wpisy pamięci."],
+        "many": ["Zaktualizowano ", ["count"], " wpisów pamięci."],
+        "other": ["Zaktualizowano ", ["count"], " wpisu pamięci."]
+      }
+    ]
+  ],
+  "4439779cfab65602": "Strukturalna",
+  "954f9e3d2df0fe9f": "Surowe pliki",
+  "58eed700d05eb3d4": "Wszystkie",
+  "1e0496ef538b2b46": "Szukaj w pamięci strukturalnej…",
+  "2d04e93f4770cfa1": "Szukaj w pamięci strukturalnej",
+  "fd6ae3b5e1c4f1bb": "Tylko przypięte",
+  "b27e930ba50ceb72": "Pokaż zarchiwizowane",
+  "f95e0de850103e6b": "Masowe czyszczenie",
+  "8610fc4ff4067d96": "Zamknij edytor",
+  "137af1bb5cd33a5a": "Dodaj pamięć",
+  "5fbcd145bb51422f": "Importuj MEMORY.md",
+  "612a0cc9a3bf7f66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaimportowano ", ["count"], " notatkę z MEMORY.md bez modyfikowania pliku."],
+        "few": ["Zaimportowano ", ["count"], " notatki z MEMORY.md bez modyfikowania pliku."],
+        "many": ["Zaimportowano ", ["count"], " notatek z MEMORY.md bez modyfikowania pliku."],
+        "other": ["Zaimportowano ", ["count"], " notatki z MEMORY.md bez modyfikowania pliku."]
+      }
+    ]
+  ],
+  "51f7c637b858185b": "Edytuj wpis pamięci",
+  "ae7d55a488c1e06f": "Nowy wpis pamięci",
+  "f91114992aa297de": "Krótki tytuł (np. Nigdy nie rób force-push na main)",
+  "bafe7f409ac815ca": "Tytuł pamięci",
+  "5104805973e2f1f6": "Co bot powinien zapamiętać?",
+  "c905f496cc8b42f2": "Treść pamięci",
+  "6e6a39773f403450": "Tagi rozdzielone przecinkami (opcjonalnie)",
+  "5538b6b0c2689a67": "Tagi pamięci",
+  "8d86f8d3c7776407": "Przypnij regułę",
+  "33a80fd28b89bcc1": "Przypięte wpisy są zawsze dołączane jako pierwsze i nigdy nie są automatycznie usuwane.",
+  "ae55168310682035": "Przypnij wpis pamięci",
+  "5b60a5794e7d70d3": "Zapisz pamięć",
+  "cf6875c0b5ebdcde": "Selektywne czyszczenie masowe",
+  "1a4c855da4b33c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wybrano ", ["count"], " wpis"],
+        "few": ["Wybrano ", ["count"], " wpisy"],
+        "many": ["Wybrano ", ["count"], " wpisów"],
+        "other": ["Wybrano ", ["count"], " wpisu"]
+      }
+    ]
+  ],
+  "e62a96080bd4088c": [
+    "Stuknij wpisy poniżej, aby wybrać konkretne notatki, lub uruchom dla wszystkich wpisów w kategorii ",
+    ["category"],
+    "."
+  ],
+  "9d91d31c7916bbc8": "Stuknij wpisy poniżej, aby wybrać konkretne notatki, lub uruchom dla wszystkich aktywnych wpisów.",
+  "f0c6f27fe872fc85": "Chroń przypięte reguły",
+  "4278b322b52606e6": "Zachowaj przypięte wpisy nietknięte podczas czyszczenia.",
+  "d0ebbedcdf474031": "Wykonaj trwałe usunięcie",
+  "0734b7e1c179a007": "Przywróć pasujące wpisy",
+  "57fb69fbd086685a": "Archiwizuj pasujące wpisy",
+  "0031633220e30c99": "Wczytywanie pamięci…",
+  "712dfd7a013db7a5": "Brak wpisów pamięci strukturalnej pasujących do tych filtrów.",
+  "b4cc61338d8bf39c": "Brak jeszcze pamięci strukturalnej. Dodaj regułę lub zaimportuj z MEMORY.md.",
+  "5d951bbad16901a1": "Przypięte",
+  "512c0fd8ae5f4b68": "Zarchiwizowane",
+  "31b2ff2fd55d999b": "Wybierz",
+  "b3b87fb870e58948": "Odepnij",
+  "107ff5d9c23c6c12": "Przypnij",
+  "fc77d44a3f00c2b0": "Pracuje",
+  "fcac61e06340f7a9": "Myśli",
+  "d812f61b65a0580e": "Rutyna",
+  "5674342bf67c3bd5": "Wymaga uwagi",
+  "c78cf6d7258055bb": "Zablokowany",
+  "799dd99f2ebcdefd": "Bezczynny",
+  "6e2ba4b54f1aa83c": "Budżet OK",
+  "4b1a43b2bd091e8c": "Ostrzeżenie o budżecie",
+  "86030fd8581d8bac": "Przekroczono budżet",
+  "c7fd14b083a6ca3b": "Limit użycia",
+  "acceaa55a9c228e6": "Limit zapytań",
+  "bf293a03a48305ec": "Błąd przejściowy",
+  "d1b0eb7340be6fc2": "Tylko ostrzeżenie",
+  "7827d6803030c4f5": "Wstrzymaj i zapytaj",
+  "f930164101875cdd": "Zatrzymaj przebieg",
+  "0cd04f75c0a939dc": "Nadzorowany",
+  "11c78a231a051218": "Zrównoważony",
+  "8c3900146f2c4fda": "Autonomiczny",
+  "56de4b3a3704e457": "Pyta przed ryzykownymi akcjami, zapisami i zmianami zewnętrznymi.",
+  "04011d06205f66eb": "Swobodnie wykonuje rutynową pracę, wymagając zgody przy krokach zewnętrznych lub niszczących.",
+  "f8ed9f3f71cb427e": "Wykonuje zadania od początku do końca w ramach skonfigurowanych budżetów i bramek zatwierdzania.",
+  "85ed720b1115cb73": "Polecenia powłoki",
+  "506b206259902019": "Zapisy zewnętrzne",
+  "ce00b470b665fe2b": "Wysyłanie w przeglądarce",
+  "f405723a0b2a99fc": "Git push",
+  "423f8f70f8ff81b3": "Tworzenie botów",
+  "98f54d17de390b12": "Poznane fakty",
+  "1327597d481eb5eb": "Preferencje",
+  "1c720bff6c9378e0": "Kontekst projektu",
+  "5d2f250792041554": "Historia",
+  "9346874672f89ecd": "Użytkownik",
+  "6848ab4e8807a6d0": "Przebieg bota",
+  "72156ae269afaf74": "Rój",
+  "3a3474987e5b15b1": "Archetyp",
+  "4a6fb8fc47f92321": "MEMORY.md",
   "49388e728235a63c": "Archived",
   "83b88877826792f8": [
     [
@@ -13530,6 +13806,25 @@
     ]
   ],
   "329d4ca465fd257e": "Resting",
+  "673ab6c65b48abd3": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Wymaga Twojego zatwierdzenia",
+        "one": ["Wymaga Twojej uwagi w ", ["count"], " elemencie"],
+        "few": ["Wymaga Twojej uwagi w ", ["count"], " elementach"],
+        "many": ["Wymaga Twojej uwagi w ", ["count"], " elementach"],
+        "other": ["Wymaga Twojej uwagi w ", ["count"], " elementach"]
+      }
+    ]
+  ],
+  "0fdd9dc7a5766b73": "Zablokowany i wymaga uwagi",
+  "f2440cbedc42ad92": ["Wykonuje rutynę · ", ["name"]],
+  "4cc15fc5d34d76a8": "Wykonuje rutynę",
+  "7bfb3b58e98c48ad": "Analizuje kolejne kroki",
+  "467471fdbbd1eca6": "Wstrzymany",
+  "99aa2de42d08ad74": ["Przełączenie awaryjne aktywne · ", ["model"]],
   "2d46d8d3db4979b7": "Worker",
   "beb4436d51994e93": "Scout",
   "6163ebc86f7e0d1b": "Queen",
@@ -13560,16 +13855,33 @@
   "57b4f9bec85dd124": ["Workspace default · ", ["provider"]],
   "481106c4db196671": "Workspace default",
   "004a7de0ffe24495": "Default model",
+  "73dcec41cc2d8622": [["tokens"], " tokenów · uruchomień dziś: ", ["runs"]],
+  "883d1c82d050e78c": [["pct"], "% dziennego wydatku ($", ["used"], " / $", ["limit"], ")"],
+  "35edcba4016bef3d": [["pct"], "% dziennych tokenów (", ["used"], " / ", ["limit"], ")"],
+  "ebcf62bee201df71": [["pct"], "% tokenów przebiegu (", ["used"], " / ", ["limit"], ")"],
+  "34d8aab6943ac621": [["pct"], "% tur przebiegu (", ["used"], " / ", ["limit"], ")"],
+  "fe51dd58e691f731": [["pct"], "% czasu przebiegu (", ["used"], " s / ", ["limit"], " s)"],
+  "60005faddf64d3de": [
+    "Czas odczekania po przełączeniu musi wynosić od ",
+    ["min"],
+    " do ",
+    ["max"],
+    " sekund."
+  ],
+  "a0702360ae828901": ["Próg ostrzegawczy musi wynosić od ", ["min"], "% do ", ["max"], "%."],
+  "8677d413752b2a05": "Limity budżetu muszą być dodatnimi liczbami lub pozostać puste.",
   "33c1c64b13b7c2ba": "Edit bot",
   "96b2ca19b37dd0bd": "This bot is gone.",
   "e108c95dfa58affd": "Loading bot…",
   "fb6fa8ab08eee9bd": "Bot designer",
   "0f9badee252bfd31": "Designs bots and reviews the fleet for friction and waste.",
-  "d70b4159cda5342e": "Give the bot a name.",
-  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
   "32104f6bd1782675": "Could not save the bot",
+  "cf909c7955d5e473": "Nie udało się zapisać ustawień profilu bota",
   "f4f5cf723bb8c421": "Could not create the bot",
   "22bce906cfb793b2": "New bot",
+  "9d7d6d2fae9d1ccb": "Archetypy",
+  "7da5d8bdb3f28c1f": "Własny",
+  "edd38945296ae774": "Modeluj",
   "b13cca978bfcd59d": ["Cell colour ", ["color"]],
   "dccedc8ceff1d6ca": "Initials",
   "99787fcc8906b220": "Emoji",
@@ -13584,7 +13896,6 @@
   "d75a9ade0ecc2faa": [["tint"], " wings"],
   "7864209bcfb85a4a": "Hatch keeps its own name, handle and role. Change them once it is created.",
   "34e97b5947fe9e74": "Release captain",
-  "cd0f7275b0c275db": "Handle",
   "e993657e91cb1c54": ["Mention it as @", ["handle"], " in any thread."],
   "b8280dcc9dac7ca8": "Title",
   "81f0d9c239993173": "Keeps releases on schedule",
@@ -13592,6 +13903,7 @@
   "307e3f1f3b3e8eba": "What the bot does, how it works, and what it must never do.",
   "215ee4bba3451a9e": "The bot reads this before every turn. It is saved as IDENTITY.md.",
   "7495b50cf6f7d2aa": "Where the bot works. It can still be asked about any project.",
+  "213e2e348f728b7d": "Wczytywanie łańcucha zapasowego, budżetów i autonomii…",
   "8866d9e772241d4d": "Create bot",
   "6fbb816eb0f0944c": "Save bot",
   "6dd80a96bc8463a6": "Name the note.",
@@ -13640,6 +13952,20 @@
   "bc55ac26b7b282bf": "Archive bot",
   "70241328b649e90f": "Bot actions",
   "66dc65bf679c4fc6": "Inspect model, runtime mode and connected apps",
+  "37e4abd280c37988": ["Przełączenie awaryjne · ", ["model"]],
+  "5f41ced808ac5131": "Przełączenie awaryjne aktywne",
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rój"],
+        "few": [["count"], " roje"],
+        "many": [["count"], " rojów"],
+        "other": [["count"], " roju"]
+      }
+    ]
+  ],
   "31ce37d21dd2ea9e": "No apps",
   "44e00ea6bb6adace": [
     [
@@ -13695,6 +14021,36 @@
   "83a68f8910fd3f76": "Runtime mode",
   "98fea28c9037db16": "Uses the workspace default runtime mode.",
   "3b8922e976ada8e5": "Default",
+  "717fa6fcb77c798c": "Przełączanie awaryjne, budżet i autonomia",
+  "58253dee2c6ca3ba": "Brak modeli zapasowych",
+  "509d8411ddea8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " model zapasowy"],
+        "few": [["count"], " modele zapasowe"],
+        "many": [["count"], " modeli zapasowych"],
+        "other": [["count"], " modelu zapasowego"]
+      }
+    ]
+  ],
+  "a06609d1aae0f37c": ["Auto-przełączanie wł. · ", ["seconds"], " s odczekania"],
+  "1193f6a8f148da8e": "Auto-przełączanie wył.",
+  "b204964e801ef462": ["Autonomia · ", ["level"]],
+  "dff867b62c2adebf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bramka zatwierdzania"],
+        "few": [["count"], " bramki zatwierdzania"],
+        "many": [["count"], " bramek zatwierdzania"],
+        "other": [["count"], " bramki zatwierdzania"]
+      }
+    ]
+  ],
+  "e40a0dfeb19b1f25": "Edytuj przełączanie awaryjne, budżet i autonomię",
   "844c78b75a6d162c": "Connected apps",
   "ed51c9b46c45480c": "No connected apps are configured on this environment.",
   "6a527b9d97838ab3": ["Allow ", ["app"], " for ", ["bot"]],
@@ -13707,9 +14063,28 @@
   "6dc553296a08b221": "Your bots",
   "d8c5c98c92159fa3": "Hide archived bots",
   "3d956f6fbe93cd41": "Show archived bots",
+  "0f8bf9c96f5dc5c4": [["count"], " w pracy"],
+  "599b90e5444cf345": [["count"], " wymaga uwagi"],
+  "9c0c5e1845949572": [["count"], " wstrzymano"],
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "few": [["count"], " boty"],
+        "many": [["count"], " botów"],
+        "other": [["count"], " bota"]
+      }
+    ]
+  ],
+  "984fbdda74c92738": "Wykluj z archetypu",
   "3888550b6f06a08c": "Create a bot",
   "b05b04251a052997": "Start with Hatch, the bot that designs bots",
+  "db89c921363f79cb": "Wykluj lub utwórz bota",
+  "7c62ee765484b652": "Wykluj / Nowy",
   "3997f35a6b5ab0bc": "No archived bots.",
+  "b130195122f7b983": ["Rutyna: ", ["name"]],
   "7f68b90579e6b91a": "Could not start the task",
   "b72e8f72cbb9e9b3": "Start",
   "cb9d20383fa2653d": "Add a project to this environment first. A task runs inside a project.",

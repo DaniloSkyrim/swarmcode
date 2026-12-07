@@ -6,6 +6,7 @@ import { T, useGT, Var, plural, part } from "gt-react";
 import { ArchiveIcon, HexagonIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 
+import { AgyHatchDialog, ConnectedAgyHivePresenceOverviewBar } from "~/agy/bots";
 import { isElectron } from "~/env";
 import { providerInstanceEntriesFor } from "~/providerInstances";
 import {
@@ -420,6 +421,7 @@ export function BotHiveHubView() {
   const [query, setQuery] = useState("");
   const [environmentFilter, setEnvironmentFilter] = useState<EnvironmentId | null>(null);
   const [hatching, setHatching] = useState(false);
+  const [hatchDialogOpen, setHatchDialogOpen] = useState(false);
   const [pendingDeleteBot, setPendingDeleteBot] = useState<EnvironmentBot | null>(null);
 
   const effectiveBots = withEffectiveBotActivity(rawBots, threads);
@@ -528,7 +530,7 @@ export function BotHiveHubView() {
               size="xs"
               variant="outline"
               disabled={hatching}
-              onClick={() => void hatchFirstBot()}
+              onClick={() => setHatchDialogOpen(true)}
             >
               {hatching ? <Spinner /> : <HexagonIcon aria-hidden />}
               <T>Add Hatch</T>
@@ -627,6 +629,10 @@ export function BotHiveHubView() {
 
               {viewTab === "active" ? (
                 <>
+                  <ConnectedAgyHivePresenceOverviewBar
+                    selectedEnvironmentId={environmentFilter}
+                    onSelectEnvironment={setEnvironmentFilter}
+                  />
                   <BotWaitingDeck
                     bots={activeBots}
                     threads={threads}
@@ -655,7 +661,7 @@ export function BotHiveHubView() {
                     <EmptyHiveOnboarding
                       canCreate={canCreate}
                       hatching={hatching}
-                      onHatchFirstBot={() => void hatchFirstBot()}
+                      onHatchFirstBot={() => setHatchDialogOpen(true)}
                       onCreateCustomBot={openCreateBotDialog}
                     />
                   ) : filteredActiveBots.length === 0 ? (
@@ -701,6 +707,19 @@ export function BotHiveHubView() {
         </div>
       </div>
 
+      <AgyHatchDialog
+        open={hatchDialogOpen}
+        onClose={() => setHatchDialogOpen(false)}
+        defaultEnvironmentId={environmentFilter ?? primaryEnvironmentId}
+        onHatched={(result) => {
+          setHatchDialogOpen(false);
+          openBotWorkspace(result.bot.id);
+        }}
+        onStartConversationalHatch={() => {
+          setHatchDialogOpen(false);
+          void hatchFirstBot();
+        }}
+      />
       <DeleteArchivedBotDialog bot={pendingDeleteBot} onClose={() => setPendingDeleteBot(null)} />
     </SidebarInset>
   );

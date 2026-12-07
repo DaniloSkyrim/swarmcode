@@ -23713,5 +23713,326 @@
   "58ff884e88ce0c4e": "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
   "661089f0eb0f9470": "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
   "e9e94123ab5237bf": "Model default",
-  "2dff7f364cca62cb": "Off"
+  "2dff7f364cca62cb": "Off",
+  "c7fd14b083a6ca3b": "Nutzungslimit",
+  "acceaa55a9c228e6": "Ratenlimit",
+  "bf293a03a48305ec": "Vorübergehender Fehler",
+  "0cd04f75c0a939dc": "Überwacht",
+  "11c78a231a051218": "Ausgewogen",
+  "8c3900146f2c4fda": "Autonom",
+  "ca31627df8e28764": "Shell-Befehle",
+  "88c0e37154e17478": "Externe Schreibvorgänge",
+  "d3a725ab2babff4e": "Browser-Formularabsendungen",
+  "c4504e2cc064be66": "Git-Push",
+  "f75c58a19d976975": "Bot-Erstellung / -Bearbeitung",
+  "0e0b2c6bee0af756": "Nur warnen",
+  "e2d129515c4eae09": "Pausieren und nachfragen",
+  "9d457343d0b107b5": "Lauf stoppen",
+  "d7d499a8f9660d62": "Tagesausgaben",
+  "9430ecb5c65abe6e": "Tages-Tokens",
+  "5415c1ad1467fa19": "Tokens pro Lauf",
+  "3cf634184fdcc515": "Runden pro Lauf",
+  "7fb2163a7a1ad74a": "Laufdauer",
+  "fbd8703d3261f9f4": "Einstellungen für Profil v2 konnten nicht gespeichert werden.",
+  "bc16771d29d989ad": "Einstellungen für Profil v2 gespeichert.",
+  "bdc1effe662eadd1": "Automatisches Failover aktivieren",
+  "e8125e2b9b643ef7": "Fallback-Anbieterinstanz",
+  "873514949374ce30": "Fallback-Modell-Slug",
+  "580dc8f1811ed61c": "Fallback nach oben verschieben",
+  "9168a51043385702": "Fallback nach unten verschieben",
+  "51241d6cb3fef6d3": "Fallback entfernen",
+  "e5ba08a2ea0fac0f": "Verbundene App-ID",
+  "aa587c357c9d1781": "z. B. github",
+  "7db9136d02f8edb0": ["Tool ", ["tool"], " entfernen"],
+  "aa4c60051cf4e7fd": ["Erlaubtes Tool für ", ["app"]],
+  "f4b90ff796f7ea58": "Tool-Name (z. B. list_prs)",
+  "249d9bfcec57a85f": "Profil v2 nicht verfügbar",
+  "f710d42b4425381c": "Fallback-Modellketten, Betriebsbudgets und granulare MCP-Tool-Berechtigungen erfordern einen Bots-v2-Server.",
+  "77cc8f0a4c71300c": "Fallback-Modellkette",
+  "f52df1be4a14cdc5": "Auto-Failover",
+  "b2cd070914f0bfce": "Failover-Abklingzeit (Sekunden)",
+  "47f33ea20cb99b12": "Fallback-Modell hinzufügen",
+  "fc087383952226c5": "Keine Fallback-Modelle konfiguriert. Füge bis zu 5 geordnete Ersatzmodelle hinzu, um Raten- oder Nutzungslimits automatisch aufzufangen.",
+  "bc656501019bb9bd": "Auslösen bei:",
+  "b206b3a7b677f61e": "Betriebsbudgets",
+  "11dd5d692ad4b42f": "Überschritten",
+  "b196a1570b95dbcb": "Warnung",
+  "cea6a5d1ca1bc4ef": "Im Limit",
+  "779bc145406a29b9": "Max. Tokens pro Lauf",
+  "0d8eca0b16c8889a": "Max. Runden pro Lauf",
+  "58d1b5ea5a869eda": "Max. Dauer (Sekunden)",
+  "2c074a35ad6c53c8": "Max. tägliche Tokens",
+  "009e01963d5fafa8": "Max. Tagesausgaben (USD)",
+  "f109b6773f899e72": "Warnschwelle (%)",
+  "295026d358af3013": "Bei Budgetüberschreitung",
+  "ade7085f4eaff18b": "Autonomie-Richtlinie & MCP-Tool-Berechtigungen",
+  "47dcf914d2533386": "Autonomiestufe",
+  "5f861fbcc8f94d2b": "Freigabe erforderlich vor Ausführung von",
+  "6b0655e532ec98c6": "Erlaubte MCP-Tool-Berechtigungen pro App",
+  "bebd2129035095e6": "Lass eine App leer, um ihren Standard-Lese-/Schreibbereich zu erben, oder gib exakte erlaubte Tool-Namen an.",
+  "0d3367c6a0d51486": "App hinzufügen",
+  "ba19f83ea7f7af08": "Alle erben",
+  "5676bf5119ba5faa": "Erbt App-Berechtigung",
+  "3077e8a05f654714": "Tool hinzufügen",
+  "99875dcac44e7b63": "Keine app-spezifischen Tool-Freigabelisten konfiguriert.",
+  "7bab6884ebe8705c": "Du hast keine Berechtigung, Profil v2 in dieser Umgebung zu bearbeiten.",
+  "f1c2b5efcc7cc7e7": "Ungespeicherte Änderungen",
+  "be530daf1ebb05c1": [
+    "Synchronisiert mit ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ece5e10bd5b5769d": "Speichern...",
+  "59e155e42a6c5263": "Profil v2 speichern",
+  "c66821a5609e2566": "Bot konnte nicht aus dem Archetyp ausgebrütet werden.",
+  "71fd8209ae6d2636": "Keine Umgebung",
+  "39d9f5a0c41e84c7": "Zielumgebung",
+  "264d6bd553d14146": "Ausbrütmodus",
+  "b89c81e6756456f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Erinnerung"],
+        "other": [["count"], " Erinnerungen"]
+      }
+    ]
+  ],
+  "05f02a2c5ea6643e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Leitfaden"],
+        "other": [["count"], " Leitfäden"]
+      }
+    ]
+  ],
+  "a41980a4981ab67f": "Umgebungsstandard",
+  "162656b55523f24f": "Fallback-Modell entfernen",
+  "6ebd70d7ce8347da": "Archetyp-Standard",
+  "c0630015241b6b83": "Konservativ",
+  "08913a0b418bfffc": "Hohe Kapazität",
+  "b377c88917784d3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Startet ", ["count"], " kuratierte Routine automatisch."],
+        "other": ["Startet ", ["count"], " kuratierte Routinen automatisch."]
+      }
+    ]
+  ],
+  "e6194a4f9f1d5dff": "Dieser Archetyp hat keine Starter-Trigger; du kannst Routinen später hinzufügen.",
+  "72b81a0cdf4d5b40": "Starter-Trigger aktivieren",
+  "b2e7869ad2438207": "Team-Konventionen, Repositories oder Leitplanken für diesen Bot hinzufügen...",
+  "f4a2cf00a4a7c849": "Hatch Studio",
+  "f8b9de84ba6f6178": "Starte einen spezialisierten persistenten Bot aus einem kuratierten Archetyp oder forme einen im Gespräch mit Hatch.",
+  "f265a8d3af84d8f5": "Sofort-Archetypen",
+  "df05b117effeaae9": "Mit Hatch formen",
+  "06b8126157ca9602": "Sofort-Archetypen in dieser Umgebung nicht verfügbar",
+  "8306515bf89f272c": "Diese Umgebung unterstützt Bots v2 noch nicht. Wähle oben eine andere Umgebung oder wechsle zu Mit Hatch formen.",
+  "0e6b309ecdda9c76": "Archetypen konnten nicht geladen werden",
+  "0e2780b716cb1e6d": "Kuratierte Archetypen werden geladen...",
+  "32a9767dbce096dc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " anpassen"
+  ],
+  "9ba847074be0ea3c": "Starter-Erinnerungen angelegt",
+  "2c816c984a8f6f0b": "Starter-Leitfäden angelegt",
+  "86028d92f38914c4": "Bot-Name",
+  "763c85c3cc07836e": "Primäres Modell",
+  "ebae8930ff305f94": "Optionale Fallback-Modelle",
+  "605cb0cd20a396f5": "Fallback hinzufügen",
+  "e621353a1cad844e": "Füge Ersatzmodelle hinzu, um bei Raten- oder Nutzungslimits automatisch umzuschalten.",
+  "bca1bc2e57eb1594": "Betriebsbudget",
+  "4ae93127f23570e4": "Max. Tokens / Lauf",
+  "8e0a9e778ce73d3e": "Max. Runden / Lauf",
+  "99a6b3b2f94213a5": "Tagesausgaben ($)",
+  "4ab4d0d69d11271c": "Bei Überschreitung",
+  "ef7abad62db52ccb": "Starter-Trigger aktivieren",
+  "b090f5d6cbfa7b43": "Zusätzliche Rollenanweisungen (optional)",
+  "c607db4abb59e850": "Forme einen individuellen Bot im Gespräch mit Hatch",
+  "b0ca9d4080fd3f2b": [
+    "Beschreibe in normaler Sprache, was automatisiert werden soll. Hatch erstellt Rolle, Gedächtnisregeln, Leitfäden und verbundene Apps auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "9b0791e734c4e3c3": [
+    "Ausgangsblaupause:",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "f6d5d9a63be901c2": "Stattdessen leer starten",
+  "22a14024fb4e10c5": "Formen mit Hatch starten",
+  "cd15d18a2d2979d6": "Wird ausgebrütet...",
+  "be6dc1cda214666c": "Bot ausbrüten",
+  "df565d906b8c3aa9": "Keine Anbieter in dieser Umgebung verfügbar",
+  "9054f2807c272f50": "Serverstandard",
+  "fc77d44a3f00c2b0": "Arbeitet",
+  "fcac61e06340f7a9": "Denkt nach",
+  "7f2b49f16a604ec5": "Routine läuft",
+  "539eddbbd58521a9": "Wartet auf Freigabe",
+  "c78cf6d7258055bb": "Blockiert",
+  "4917ece35dfa6bef": "Inaktiv",
+  "cbd2d2d3cbee072b": "Budget OK",
+  "f16c7fd56392d942": "Budget-Warnung",
+  "c62ec7426baeb7ca": "Budget überschritten",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " braucht dich"],
+        "other": [["count"], " brauchen dich"]
+      }
+    ]
+  ],
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Schwarm"],
+        "other": [["count"], " Schwärme"]
+      }
+    ]
+  ],
+  "ade0b15288cf7c0a": ["Failover: ", ["model"]],
+  "5f41ced808ac5131": "Failover aktiv",
+  "d9a51425242fcd03": "Aufgabenfortschritt",
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Bot"],
+        "other": [["count"], " Bots"]
+      }
+    ]
+  ],
+  "9c0c5e1845949572": [["count"], " pausiert"],
+  "144c36399c2bc6d0": "Nach Umgebung filtern",
+  "6e1cf7870eb5af9c": "Pausiert",
+  "fad4a00265c312d8": [
+    "Blockiert: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4771bd9271582172": "Gelernte Fakten",
+  "6325b56fb02665c4": "Präferenzen",
+  "90b716490acade05": "Projektkontext",
+  "3516b1edebe27156": "Verlauf",
+  "8264e87841c78bbe": "Benutzer",
+  "4f53d4004f8c5f46": "Bot-Lauf",
+  "b1cdee8cc79ff8b1": "Schwarm-Destillat",
+  "fb135ea15d2753c0": "Archetyp",
+  "319137c3c7d5f746": "MEMORY.md",
+  "c432208707bb8ebd": "Anheft-Status konnte nicht aktualisiert werden.",
+  "8cde61920600d0f3": "Gedächtniseintrag konnte nicht gelöscht werden.",
+  "c685556afb8c7cf0": "Sowohl ein Titel als auch Inhalt sind erforderlich.",
+  "7577568611835d5b": "Gedächtniseintrag konnte nicht gespeichert werden.",
+  "5925bdf6b8c71a0c": "Erinnerung aktualisiert.",
+  "55628439e8b1e357": "Erinnerung gespeichert.",
+  "6f061abed34b68a1": "Keine nicht angehefteten Erinnerungen entsprachen diesem Quellenfilter.",
+  "764bfb731afb5e95": "Massenbereinigung fehlgeschlagen.",
+  "f2d61292f1a3192a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nicht angeheftete Erinnerung gelöscht."],
+        "other": [["count"], " nicht angeheftete Erinnerungen gelöscht."]
+      }
+    ]
+  ],
+  "e57268f1240bb4bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nicht angeheftete Erinnerung archiviert."],
+        "other": [["count"], " nicht angeheftete Erinnerungen archiviert."]
+      }
+    ]
+  ],
+  "04984b0d2a46eb47": "MEMORY.md auf importierbare Einträge geprüft.",
+  "2aa8bc04a390177f": "Erinnerung loslösen",
+  "7b01aacba7a5e6cd": "Erinnerung anheften",
+  "ea49315a6c681cb1": "Erinnerung bearbeiten",
+  "4828e3bbefa21cf6": "Erinnerung löschen",
+  "c77a5d15f423fb66": "Gedächtnisansicht",
+  "549fa34febecf603": "Gedächtniskategorie",
+  "2d04e93f4770cfa1": "Strukturiertes Gedächtnis durchsuchen",
+  "3cfbdd01042f44b8": "Fakten, Regeln, Tags durchsuchen...",
+  "fd6ae3b5e1c4f1bb": "Nur angeheftete",
+  "85df06d5e3c7a3a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Eintrag aus MEMORY.md importiert."],
+        "other": [["count"], " Einträge aus MEMORY.md importiert."]
+      }
+    ]
+  ],
+  "ef635b74e55a4c54": "Gedächtnis-Editor schließen",
+  "1e16f739d40b04be": "Stil, API, Repo",
+  "15cb30dde5b63b71": "Kurze Zusammenfassung dieses Fakts oder dieser Regel",
+  "5e0e38c95c4e81bf": "Schreibe den genauen Fakt, die Präferenz oder den Betriebshinweis...",
+  "14e802436e1ba0b2": "Als dauerhafte Regel anheften",
+  "ed6e828f59427c3f": "Archivieren (wiederherstellbar)",
+  "ae51229185d4513f": "Dauerhaft löschen",
+  "20f25c9cee503e5c": "Alle Kategorien",
+  "68f616beb44f7d1b": "Alle Quellen",
+  "ebc21f6efbfdaed9": "Beliebiges Alter",
+  "e3034859eca1a0ad": "Älter als 7 Tage",
+  "c258aaf47d0ce60a": "Älter als 30 Tage",
+  "092109b3d3df7c33": "Älter als 90 Tage",
+  "18bc5b1f94b37c1a": "Strukturiertes Gedächtnis nicht verfügbar",
+  "9b7573733b2afe17": "Diese Umgebung unterstützt das strukturierte Gedächtnis von Bots v2 noch nicht.",
+  "b4dde8f94d6f54f2": "Angeheftete Regel",
+  "6a4d881eab229f1b": "Strukturiertes Gedächtnis",
+  "a2c019f5eb6945b9": "Strukturiert",
+  "3f0fdc6d85651311": "Erweitert / Rohdateien",
+  "f711403ef79fa6c9": "Aus MEMORY.md importieren",
+  "58fde03c60f62c6a": "Massenbereinigung",
+  "b55405f11ac3955a": "Erinnerung hinzufügen",
+  "d3dc6f7fe4fbba8a": "Nur angeheftete",
+  "75b086eb47dd73a8": "Erinnerung bearbeiten",
+  "c7f6c3318f146197": "Neue Erinnerung",
+  "b2b4037070e29e7a": "Tags (kommagetrennt)",
+  "b057ae16f512220b": "Inhalt",
+  "d263bde65fc290a3": "Als dauerhafte Regel anheften (immer eingefügt, nie per Massenbereinigung entfernt)",
+  "b445326cc00f0874": "Erinnerung speichern",
+  "e248f3f35ac3a9e2": "Strukturiertes Gedächtnis wird geladen...",
+  "298093db9a9f0b6b": "Keine Erinnerungen in dieser Ansicht",
+  "82b37dd991cf127c": "Füge eine dauerhafte Regel hinzu, setze Suchfilter zurück oder importiere vorhandene Aufzählungspunkte aus MEMORY.md.",
+  "53ab2ba58cd58b1f": "Massenbereinigung – Strukturiertes Gedächtnis",
+  "3f8ab340e8a1d1c2": "Archiviere oder lösche ältere, nicht angeheftete Erinnerungen dauerhaft, um diesen Bot fokussiert zu halten.",
+  "5bbdab7ae622724b": "Angeheftete Regeln sind immer geschützt und werden bei der Massenbereinigung niemals archiviert oder gelöscht.",
+  "ef72aa560b77e35a": "Aktion",
+  "b2dfa2f8f5865a75": "Kategoriefilter",
+  "f26eaad938b1876f": "Quellenfilter",
+  "55aaf92313e77e0d": "Altersfilter",
+  "d751ba06509d81f1": "Bereinigung läuft...",
+  "86658abfb17ac46a": "Passende nicht angeheftete löschen",
+  "1485383255d470dc": "Passende nicht angeheftete archivieren"
 }

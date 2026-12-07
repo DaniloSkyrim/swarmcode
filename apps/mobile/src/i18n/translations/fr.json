@@ -12539,6 +12539,266 @@
   "801f4cb6cb615722": "Le contenu partagé n’a pas pu être restauré en toute sécurité.",
   "96b19f9f77cdd2a1": "Relancer l’import",
   "3e57ed46943fa383": "Relancer l’annulation",
+  "d70b4159cda5342e": "Give the bot a name.",
+  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
+  "d018feff7bdddc33": "Impossible de faire éclore le bot",
+  "39d9f5a0c41e84c7": "Environnement cible",
+  "b3bacc51db2622db": "Choisir un archétype",
+  "1d9bcf989f7a8c15": "Chaque archétype préremplit une invite de rôle, des mémoires initiales, des guides, un budget et une politique d’autonomie en une seule étape.",
+  "f9c9e792fcddf2ca": "Chargement des archétypes…",
+  "79838009165f0824": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mémoire"],
+        "other": [["count"], " mémoires"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " guide"],
+        "other": [["count"], " guides"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " déclencheur"],
+        "other": [["count"], " déclencheurs"]
+      }
+    ]
+  ],
+  "aa5aebf9d67bca1e": ["Plafond quotidien par défaut : $", ["usd"]],
+  "c5a97e1a126d1e0f": ["Plafond quotidien par défaut : ", ["tokens"], " jetons"],
+  "a198ba04af7dd84a": ["Personnaliser ", ["name"]],
+  "0ee232d726ff626b": "Nom du bot d’archétype",
+  "cd0f7275b0c275db": "Handle",
+  "d503d6d7c6128e93": "Identifiant du bot d’archétype",
+  "76f0d504c29e24bf": "Modèle principal",
+  "05fd4de0522e2a5a": "Choisir le modèle principal",
+  "5959da4d876256b1": "Utiliser le défaut de l’espace de travail ou de la ruche",
+  "8b04111fd37b5dbc": "Fermer",
+  "692ff3e0ee955789": "Modifier",
+  "e059faf205935530": "Par défaut de l’espace de travail",
+  "72b81a0cdf4d5b40": "Activer les déclencheurs initiaux",
+  "b3c354a47fb3fb76": "Projets assignés",
+  "8698f8f9a498e3ac": "Instructions supplémentaires (facultatif)",
+  "62bce2f363a2b79a": "Ajoutez des conventions de dépôt, règles d’équipe ou préférences d’escalade.",
+  "8e8fe6226380bb39": "Instructions de rôle supplémentaires",
+  "f4de879e36c2381e": "Masquer secours, budget et autonomie",
+  "1bbc6323c3ed560c": "Personnaliser secours, budget et autonomie",
+  "f0878fae5f58d1c5": "Vous n’avez pas l’autorisation de faire éclore des bots dans cet environnement.",
+  "46f93b34326f279f": ["Faire éclore ", ["name"]],
+  "55b1cfc3103ebe54": "Chaîne de modèles de secours",
+  "16e4ab99fdfe1674": [
+    "Change automatiquement de modèle en cas de limite d’utilisation, de limite de débit ou d’erreur transitoire (jusqu’à ",
+    ["max"],
+    ")."
+  ],
+  "e408676d335030ea": "Basculement automatique",
+  "01ef2d28303a6097": "Passe automatiquement au modèle suivant dans la chaîne lorsqu’un déclencheur s’active.",
+  "f124f933cb2e49e4": "Activer le basculement automatique",
+  "9ccee394f3e6df94": "Délai de basculement (secondes)",
+  "a9c3a4945d2043dd": [
+    "Entre ",
+    ["min"],
+    " et ",
+    ["max"],
+    " secondes avant de réessayer le modèle principal."
+  ],
+  "124669be9ada0a22": "Aucun modèle de secours configuré pour le moment.",
+  "5896943b7d57b223": "Monter",
+  "8c41eba3aa758251": "Descendre",
+  "c87b03de05dca925": "Supprimer",
+  "57bd9aa06c76b5a1": "Fermer la liste des modèles",
+  "25f9f734de1769a7": "Ajouter un modèle de secours",
+  "763fc305449e6390": ["Ajouter ", ["model"], " comme modèle de secours"],
+  "3f7bff1fd9d9aacc": "Ajouter",
+  "e9425b1e8580378a": "Budgets opérationnels",
+  "cd0ce5ab94b7814d": "Limitez la consommation par exécution et par jour. Laissez un champ vide pour aucune limite.",
+  "7bd3c190fd830e1a": "Jetons max par exécution",
+  "51b7a4502718bb66": "Illimité",
+  "e1bd34d8b7d847d4": "Tours max par exécution",
+  "d046c89b36b8e42e": "Durée max par exécution (secondes)",
+  "5f60022a4df9b917": "Jetons quotidiens max",
+  "69d051a54df5e4f2": "Dépenses quotidiennes max (USD)",
+  "00502c95cad780f6": "Seuil d’avertissement (%)",
+  "7a9ee201147983ca": [
+    "Avertir entre ",
+    ["min"],
+    " % et ",
+    ["max"],
+    " % de toute limite configurée."
+  ],
+  "a961a9ad47a6b827": "En cas de dépassement du budget",
+  "2939e199c0f80a92": "Politique d’autonomie",
+  "69a7cf4d6c9e284f": "Niveau d’autonomie",
+  "33299adafe036cc4": "Exiger votre approbation pour",
+  "25f958054ccb7c9b": "Outils MCP autorisés par application",
+  "1a48478a04c20bc8": "Noms d’outils séparés par des virgules par application. Laissez vide pour hériter de la portée lecture/écriture de l’application.",
+  "ba8d784575b11c36": "Hériter de la portée (ex. list_prs, create_comment)",
+  "818bb56cc70f4a85": ["Outils autorisés pour ", ["app"]],
+  "7c7a95f8a7ac114a": "Ajouter un ID d’application (ex. github)",
+  "e9935cf910fedddc": "ID d’application pour la liste d’autorisation d’outils",
+  "d73bf3f4aba77c21": "Ajouter une application",
+  "b75a70ea5c71c5ad": "Utilisation du budget en direct",
+  "3f3108ef7e5520d0": [
+    "Aujourd’hui : ",
+    ["tokens"],
+    " jetons · $",
+    ["spend"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution"],
+        "other": [["count"], " exécutions"]
+      }
+    ]
+  ],
+  "2720bc97eb338bdd": "Impossible d’enregistrer l’entrée de mémoire",
+  "6b92af8f959bfe89": "Entrée de mémoire ajoutée.",
+  "ec68909a49002cef": "Entrée de mémoire mise à jour.",
+  "14ce71ed1ecdbb1b": "Impossible de mettre à jour l’état d’épinglage",
+  "bd11964ceb190178": ["Supprimer « ", ["title"], " » définitivement ?"],
+  "2e8abb07bdf07485": ["Archiver « ", ["title"], " » ?"],
+  "c4d190da95d305f4": "Cette entrée de mémoire sera supprimée définitivement.",
+  "02ca4377bf1cf880": "Les mémoires archivées quittent l’invite active et peuvent être restaurées à tout moment.",
+  "ae51229185d4513f": "Supprimer définitivement",
+  "93849038293bb073": "Impossible de supprimer l’entrée de mémoire",
+  "b7ffe16ad48d6f0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrée sélectionnée"],
+        "other": [["count"], " entrées sélectionnées"]
+      }
+    ]
+  ],
+  "7e922a4fa601f9d4": "toutes les entrées correspondantes",
+  "7ed2a6531c851866": ["Supprimer ", ["scope"], " définitivement ?"],
+  "ad32037c3fe06559": ["Restaurer ", ["scope"], " ?"],
+  "d5386340a75b4f94": ["Archiver ", ["scope"], " ?"],
+  "58aa5cd778b4162a": "Les règles épinglées sont protégées et ne seront pas modifiées.",
+  "03924c1642b04cf8": "Les règles épinglées sont incluses dans cette action groupée.",
+  "38cff4f1fa314e4a": "Restaurer",
+  "9f5a5439de8d832d": "Impossible d’exécuter le nettoyage groupé",
+  "2e21ad2e73ad590a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrée de mémoire mise à jour."],
+        "other": [["count"], " entrées de mémoire mises à jour."]
+      }
+    ]
+  ],
+  "4439779cfab65602": "Structurée",
+  "954f9e3d2df0fe9f": "Fichiers bruts",
+  "58eed700d05eb3d4": "Toutes",
+  "1e0496ef538b2b46": "Rechercher dans la mémoire structurée…",
+  "2d04e93f4770cfa1": "Rechercher dans la mémoire structurée",
+  "fd6ae3b5e1c4f1bb": "Épinglées uniquement",
+  "b27e930ba50ceb72": "Afficher les archivées",
+  "f95e0de850103e6b": "Nettoyage groupé",
+  "8610fc4ff4067d96": "Fermer l’éditeur",
+  "137af1bb5cd33a5a": "Ajouter une mémoire",
+  "5fbcd145bb51422f": "Importer MEMORY.md",
+  "612a0cc9a3bf7f66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note importée depuis MEMORY.md sans modifier le fichier."],
+        "other": [["count"], " notes importées depuis MEMORY.md sans modifier le fichier."]
+      }
+    ]
+  ],
+  "51f7c637b858185b": "Modifier l’entrée de mémoire",
+  "ae7d55a488c1e06f": "Nouvelle entrée de mémoire",
+  "f91114992aa297de": "Titre court (ex. Ne jamais forcer le push sur main)",
+  "bafe7f409ac815ca": "Titre de la mémoire",
+  "5104805973e2f1f6": "Que doit retenir le bot ?",
+  "c905f496cc8b42f2": "Contenu de la mémoire",
+  "6e6a39773f403450": "Étiquettes séparées par des virgules (facultatif)",
+  "5538b6b0c2689a67": "Étiquettes de mémoire",
+  "8d86f8d3c7776407": "Épingler la règle",
+  "33a80fd28b89bcc1": "Les entrées épinglées sont toujours injectées en premier et jamais purgées automatiquement.",
+  "ae55168310682035": "Épingler l’entrée de mémoire",
+  "5b60a5794e7d70d3": "Enregistrer la mémoire",
+  "cf6875c0b5ebdcde": "Nettoyage groupé sélectif",
+  "1a4c855da4b33c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrée sélectionnée"],
+        "other": [["count"], " entrées sélectionnées"]
+      }
+    ]
+  ],
+  "e62a96080bd4088c": [
+    "Touchez des entrées ci-dessous pour choisir des notes précises, ou appliquez l’action à toutes les entrées dans ",
+    ["category"],
+    "."
+  ],
+  "9d91d31c7916bbc8": "Touchez des entrées ci-dessous pour choisir des notes précises, ou appliquez l’action à toutes les entrées actives.",
+  "f0c6f27fe872fc85": "Protéger les règles épinglées",
+  "4278b322b52606e6": "Conserver les entrées épinglées intactes pendant le nettoyage.",
+  "d0ebbedcdf474031": "Exécuter la suppression définitive",
+  "0734b7e1c179a007": "Restaurer les entrées correspondantes",
+  "57fb69fbd086685a": "Archiver les entrées correspondantes",
+  "0031633220e30c99": "Chargement de la mémoire…",
+  "712dfd7a013db7a5": "Aucune mémoire structurée ne correspond à ces filtres.",
+  "b4cc61338d8bf39c": "Aucune mémoire structurée pour le moment. Ajoutez une règle ou importez depuis MEMORY.md.",
+  "5d951bbad16901a1": "Épinglée",
+  "512c0fd8ae5f4b68": "Archivée",
+  "31b2ff2fd55d999b": "Sélectionner",
+  "b3b87fb870e58948": "Désépingler",
+  "107ff5d9c23c6c12": "Épingler",
+  "fc77d44a3f00c2b0": "Au travail",
+  "fcac61e06340f7a9": "Réflexion",
+  "d812f61b65a0580e": "Routine",
+  "5674342bf67c3bd5": "Vous attend",
+  "c78cf6d7258055bb": "Bloqué",
+  "799dd99f2ebcdefd": "Inactif",
+  "6e2ba4b54f1aa83c": "Budget OK",
+  "4b1a43b2bd091e8c": "Avertissement de budget",
+  "86030fd8581d8bac": "Budget dépassé",
+  "c7fd14b083a6ca3b": "Limite d’utilisation",
+  "acceaa55a9c228e6": "Limite de débit",
+  "bf293a03a48305ec": "Erreur transitoire",
+  "d1b0eb7340be6fc2": "Avertir uniquement",
+  "7827d6803030c4f5": "Mettre en pause et demander",
+  "f930164101875cdd": "Arrêter l’exécution",
+  "0cd04f75c0a939dc": "Supervisé",
+  "11c78a231a051218": "Équilibré",
+  "8c3900146f2c4fda": "Autonome",
+  "56de4b3a3704e457": "Demande avant les actions risquées, écritures et modifications externes.",
+  "04011d06205f66eb": "Exécute librement les tâches courantes tout en contrôlant les étapes externes ou destructrices.",
+  "f8ed9f3f71cb427e": "Exécute de bout en bout dans les limites de budget et d’approbation configurées.",
+  "85ed720b1115cb73": "Commandes shell",
+  "506b206259902019": "Écritures externes",
+  "ce00b470b665fe2b": "Envois navigateur",
+  "f405723a0b2a99fc": "Push Git",
+  "423f8f70f8ff81b3": "Création de bot",
+  "98f54d17de390b12": "Faits appris",
+  "1327597d481eb5eb": "Préférences",
+  "1c720bff6c9378e0": "Contexte du projet",
+  "5d2f250792041554": "Historique",
+  "9346874672f89ecd": "Utilisateur",
+  "6848ab4e8807a6d0": "Exécution du bot",
+  "72156ae269afaf74": "Essaim",
+  "3a3474987e5b15b1": "Archétype",
+  "4a6fb8fc47f92321": "MEMORY.md",
   "49388e728235a63c": "Archived",
   "83b88877826792f8": [
     [
@@ -12574,6 +12834,22 @@
     ]
   ],
   "329d4ca465fd257e": "Resting",
+  "673ab6c65b48abd3": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Nécessite votre approbation",
+        "other": ["Nécessite votre attention sur ", ["count"], " éléments"]
+      }
+    ]
+  ],
+  "0fdd9dc7a5766b73": "Bloqué et nécessite votre attention",
+  "f2440cbedc42ad92": ["Exécution de la routine · ", ["name"]],
+  "4cc15fc5d34d76a8": "Exécution d’une routine",
+  "7bfb3b58e98c48ad": "Réflexion sur les prochaines étapes",
+  "467471fdbbd1eca6": "En pause",
+  "99aa2de42d08ad74": ["Basculement actif · ", ["model"]],
   "2d46d8d3db4979b7": "Worker",
   "beb4436d51994e93": "Scout",
   "6163ebc86f7e0d1b": "Queen",
@@ -12604,16 +12880,53 @@
   "57b4f9bec85dd124": ["Workspace default · ", ["provider"]],
   "481106c4db196671": "Workspace default",
   "004a7de0ffe24495": "Default model",
+  "73dcec41cc2d8622": [["tokens"], " jetons · ", ["runs"], " exécutions aujourd’hui"],
+  "883d1c82d050e78c": [
+    ["pct"],
+    " % des dépenses quotidiennes ($",
+    ["used"],
+    " / $",
+    ["limit"],
+    ")"
+  ],
+  "35edcba4016bef3d": [["pct"], " % des jetons quotidiens (", ["used"], " / ", ["limit"], ")"],
+  "ebcf62bee201df71": [["pct"], " % des jetons d’exécution (", ["used"], " / ", ["limit"], ")"],
+  "34d8aab6943ac621": [["pct"], " % des tours d’exécution (", ["used"], " / ", ["limit"], ")"],
+  "fe51dd58e691f731": [
+    ["pct"],
+    " % de la durée d’exécution (",
+    ["used"],
+    " s / ",
+    ["limit"],
+    " s)"
+  ],
+  "60005faddf64d3de": [
+    "Le délai de basculement doit être compris entre ",
+    ["min"],
+    " et ",
+    ["max"],
+    " secondes."
+  ],
+  "a0702360ae828901": [
+    "Le seuil d’avertissement doit être compris entre ",
+    ["min"],
+    " % et ",
+    ["max"],
+    " %."
+  ],
+  "8677d413752b2a05": "Les limites de budget doivent être des nombres positifs ou laissées vides.",
   "33c1c64b13b7c2ba": "Edit bot",
   "96b2ca19b37dd0bd": "This bot is gone.",
   "e108c95dfa58affd": "Loading bot…",
   "fb6fa8ab08eee9bd": "Bot designer",
   "0f9badee252bfd31": "Designs bots and reviews the fleet for friction and waste.",
-  "d70b4159cda5342e": "Give the bot a name.",
-  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
   "32104f6bd1782675": "Could not save the bot",
+  "cf909c7955d5e473": "Impossible d’enregistrer les paramètres du profil de bot",
   "f4f5cf723bb8c421": "Could not create the bot",
   "22bce906cfb793b2": "New bot",
+  "9d7d6d2fae9d1ccb": "Archétypes",
+  "7da5d8bdb3f28c1f": "Personnalisé",
+  "edd38945296ae774": "Sculpter",
   "b13cca978bfcd59d": ["Cell colour ", ["color"]],
   "dccedc8ceff1d6ca": "Initials",
   "99787fcc8906b220": "Emoji",
@@ -12628,7 +12941,6 @@
   "d75a9ade0ecc2faa": [["tint"], " wings"],
   "7864209bcfb85a4a": "Hatch keeps its own name, handle and role. Change them once it is created.",
   "34e97b5947fe9e74": "Release captain",
-  "cd0f7275b0c275db": "Handle",
   "e993657e91cb1c54": ["Mention it as @", ["handle"], " in any thread."],
   "b8280dcc9dac7ca8": "Title",
   "81f0d9c239993173": "Keeps releases on schedule",
@@ -12636,6 +12948,7 @@
   "307e3f1f3b3e8eba": "What the bot does, how it works, and what it must never do.",
   "215ee4bba3451a9e": "The bot reads this before every turn. It is saved as IDENTITY.md.",
   "7495b50cf6f7d2aa": "Where the bot works. It can still be asked about any project.",
+  "213e2e348f728b7d": "Chargement de la chaîne de secours, des budgets et de l’autonomie…",
   "8866d9e772241d4d": "Create bot",
   "6fbb816eb0f0944c": "Save bot",
   "6dd80a96bc8463a6": "Name the note.",
@@ -12684,6 +12997,18 @@
   "bc55ac26b7b282bf": "Archive bot",
   "70241328b649e90f": "Bot actions",
   "66dc65bf679c4fc6": "Inspect model, runtime mode and connected apps",
+  "37e4abd280c37988": ["Basculement · ", ["model"]],
+  "5f41ced808ac5131": "Basculement actif",
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " essaim"],
+        "other": [["count"], " essaims"]
+      }
+    ]
+  ],
   "31ce37d21dd2ea9e": "No apps",
   "44e00ea6bb6adace": [
     [
@@ -12739,6 +13064,32 @@
   "83a68f8910fd3f76": "Runtime mode",
   "98fea28c9037db16": "Uses the workspace default runtime mode.",
   "3b8922e976ada8e5": "Default",
+  "717fa6fcb77c798c": "Basculement, budget et autonomie",
+  "58253dee2c6ca3ba": "Aucun modèle de secours",
+  "509d8411ddea8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modèle de secours"],
+        "other": [["count"], " modèles de secours"]
+      }
+    ]
+  ],
+  "a06609d1aae0f37c": ["Basculement auto activé · délai de ", ["seconds"], " s"],
+  "1193f6a8f148da8e": "Basculement auto désactivé",
+  "b204964e801ef462": ["Autonomie · ", ["level"]],
+  "dff867b62c2adebf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " validation requise"],
+        "other": [["count"], " validations requises"]
+      }
+    ]
+  ],
+  "e40a0dfeb19b1f25": "Modifier secours, budget et autonomie",
   "844c78b75a6d162c": "Connected apps",
   "ed51c9b46c45480c": "No connected apps are configured on this environment.",
   "6a527b9d97838ab3": ["Allow ", ["app"], " for ", ["bot"]],
@@ -12751,9 +13102,26 @@
   "6dc553296a08b221": "Your bots",
   "d8c5c98c92159fa3": "Hide archived bots",
   "3d956f6fbe93cd41": "Show archived bots",
+  "0f8bf9c96f5dc5c4": [["count"], " en activité"],
+  "599b90e5444cf345": [["count"], " en attente d’action"],
+  "9c0c5e1845949572": [["count"], " en pause"],
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "other": [["count"], " bots"]
+      }
+    ]
+  ],
+  "984fbdda74c92738": "Faire éclore depuis un archétype",
   "3888550b6f06a08c": "Create a bot",
   "b05b04251a052997": "Start with Hatch, the bot that designs bots",
+  "db89c921363f79cb": "Faire éclore ou créer un bot",
+  "7c62ee765484b652": "Éclore / Nouveau",
   "3997f35a6b5ab0bc": "No archived bots.",
+  "b130195122f7b983": ["Routine : ", ["name"]],
   "7f68b90579e6b91a": "Could not start the task",
   "b72e8f72cbb9e9b3": "Start",
   "cb9d20383fa2653d": "Add a project to this environment first. A task runs inside a project.",

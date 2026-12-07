@@ -11745,6 +11745,260 @@
   "801f4cb6cb615722": "공유된 콘텐츠를 안전하게 복원할 수 없습니다.",
   "96b19f9f77cdd2a1": "가져오기 다시 시도",
   "3e57ed46943fa383": "취소 다시 시도",
+  "d70b4159cda5342e": "Give the bot a name.",
+  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
+  "d018feff7bdddc33": "봇을 해치하지 못했습니다",
+  "39d9f5a0c41e84c7": "대상 환경",
+  "b3bacc51db2622db": "아키타입 선택",
+  "1d9bcf989f7a8c15": "각 아키타입은 역할 프롬프트, 초기 메모리, 플레이북, 예산, 자율성 정책을 한 단계로 시드합니다.",
+  "f9c9e792fcddf2ca": "아키타입 불러오는 중…",
+  "79838009165f0824": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["메모리 ", ["count"], "개"],
+        "other": ["메모리 ", ["count"], "개"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["플레이북 ", ["count"], "개"],
+        "other": ["플레이북 ", ["count"], "개"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["트리거 ", ["count"], "개"],
+        "other": ["트리거 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "aa5aebf9d67bca1e": ["기본 일일 상한: $", ["usd"]],
+  "c5a97e1a126d1e0f": ["기본 일일 상한: ", ["tokens"], " 토큰"],
+  "a198ba04af7dd84a": [["name"], " 사용자 지정"],
+  "0ee232d726ff626b": "아키타입 봇 이름",
+  "cd0f7275b0c275db": "Handle",
+  "d503d6d7c6128e93": "아키타입 봇 핸들",
+  "76f0d504c29e24bf": "기본 모델",
+  "05fd4de0522e2a5a": "기본 모델 선택",
+  "5959da4d876256b1": "작업 공간 또는 하이브 기본값 사용",
+  "8b04111fd37b5dbc": "닫기",
+  "692ff3e0ee955789": "변경",
+  "e059faf205935530": "작업 공간 기본값",
+  "72b81a0cdf4d5b40": "초기 트리거 사용",
+  "b3c354a47fb3fb76": "할당된 프로젝트",
+  "8698f8f9a498e3ac": "추가 지침 (선택 사항)",
+  "62bce2f363a2b79a": "저장소 규칙, 팀 규칙 또는 에스컬레이션 기본 설정을 추가하세요.",
+  "8e8fe6226380bb39": "추가 역할 지침",
+  "f4de879e36c2381e": "폴백, 예산 및 자율성 숨기기",
+  "1bbc6323c3ed560c": "폴백, 예산 및 자율성 사용자 지정",
+  "f0878fae5f58d1c5": "이 환경에서 봇을 해치할 권한이 없습니다.",
+  "46f93b34326f279f": [["name"], " 해치"],
+  "55b1cfc3103ebe54": "폴백 모델 체인",
+  "16e4ab99fdfe1674": [
+    "사용량 제한, 속도 제한 또는 일시적인 오류가 발생하면 모델을 자동으로 전환합니다 (최대 ",
+    ["max"],
+    "개)."
+  ],
+  "e408676d335030ea": "자동 페일오버",
+  "01ef2d28303a6097": "트리거가 발생하면 체인을 따라 자동으로 전환합니다.",
+  "f124f933cb2e49e4": "자동 페일오버 사용",
+  "9ccee394f3e6df94": "페일오버 쿨다운 (초)",
+  "a9c3a4945d2043dd": [
+    "기본 모델을 다시 시도하기 전 대기 시간 (",
+    ["min"],
+    "~",
+    ["max"],
+    "초)입니다."
+  ],
+  "124669be9ada0a22": "아직 구성된 폴백 모델이 없습니다.",
+  "5896943b7d57b223": "위로",
+  "8c41eba3aa758251": "아래로",
+  "c87b03de05dca925": "제거",
+  "57bd9aa06c76b5a1": "모델 목록 닫기",
+  "25f9f734de1769a7": "폴백 모델 추가",
+  "763fc305449e6390": [["model"], "을(를) 폴백으로 추가"],
+  "3f7bff1fd9d9aacc": "추가",
+  "e9425b1e8580378a": "운영 예산",
+  "cd0ce5ab94b7814d": "실행별 및 일일 소비량을 제한합니다. 제한을 두지 않으려면 비워 두세요.",
+  "7bd3c190fd830e1a": "실행당 최대 토큰",
+  "51b7a4502718bb66": "무제한",
+  "e1bd34d8b7d847d4": "실행당 최대 턴 수",
+  "d046c89b36b8e42e": "실행당 최대 시간 (초)",
+  "5f60022a4df9b917": "일일 최대 토큰",
+  "69d051a54df5e4f2": "일일 최대 지출 (USD)",
+  "00502c95cad780f6": "경고 임계값 (%)",
+  "7a9ee201147983ca": ["설정된 제한의 ", ["min"], "%~", ["max"], "% 사이에서 경고합니다."],
+  "a961a9ad47a6b827": "예산 초과 시 동작",
+  "2939e199c0f80a92": "자율성 정책",
+  "69a7cf4d6c9e284f": "자율성 수준",
+  "33299adafe036cc4": "승인이 필요한 작업",
+  "25f958054ccb7c9b": "앱별 허용된 MCP 도구",
+  "1a48478a04c20bc8": "앱별로 도구 이름을 쉼표로 구분해 입력하세요. 비워 두면 앱의 읽기/쓰기 범위를 상속합니다.",
+  "ba8d784575b11c36": "앱 범위 상속 (예: list_prs, create_comment)",
+  "818bb56cc70f4a85": [["app"], "의 허용된 도구"],
+  "7c7a95f8a7ac114a": "앱 ID 추가 (예: github)",
+  "e9935cf910fedddc": "도구 허용 목록용 앱 ID",
+  "d73bf3f4aba77c21": "앱 추가",
+  "b75a70ea5c71c5ad": "실시간 예산 사용량",
+  "3f3108ef7e5520d0": [
+    "오늘: ",
+    ["tokens"],
+    " 토큰 · $",
+    ["spend"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["실행 ", ["count"], "회"],
+        "other": ["실행 ", ["count"], "회"]
+      }
+    ]
+  ],
+  "2720bc97eb338bdd": "메모리 항목을 저장하지 못했습니다",
+  "6b92af8f959bfe89": "메모리 항목이 추가되었습니다.",
+  "ec68909a49002cef": "메모리 항목이 업데이트되었습니다.",
+  "14ce71ed1ecdbb1b": "고정 상태를 업데이트하지 못했습니다",
+  "bd11964ceb190178": ["\"", ["title"], "\"을(를) 영구 삭제할까요?"],
+  "2e8abb07bdf07485": ["\"", ["title"], "\"을(를) 보관할까요?"],
+  "c4d190da95d305f4": "이 메모리 항목은 영구적으로 제거됩니다.",
+  "02ca4377bf1cf880": "보관된 메모리는 활성 프롬프트에서 제외되며 언제든 복원할 수 있습니다.",
+  "ae51229185d4513f": "영구 삭제",
+  "93849038293bb073": "메모리 항목을 제거하지 못했습니다",
+  "b7ffe16ad48d6f0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["선택한 항목 ", ["count"], "개"],
+        "other": ["선택한 항목 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "7e922a4fa601f9d4": "일치하는 모든 항목",
+  "7ed2a6531c851866": [["scope"], "을(를) 영구 삭제할까요?"],
+  "ad32037c3fe06559": [["scope"], "을(를) 복원할까요?"],
+  "d5386340a75b4f94": [["scope"], "을(를) 보관할까요?"],
+  "58aa5cd778b4162a": "고정된 규칙은 보호되며 변경되지 않습니다.",
+  "03924c1642b04cf8": "이 일괄 작업에는 고정된 규칙이 포함됩니다.",
+  "38cff4f1fa314e4a": "복원",
+  "9f5a5439de8d832d": "일괄 정리를 실행하지 못했습니다",
+  "2e21ad2e73ad590a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["메모리 항목 ", ["count"], "개를 업데이트했습니다."],
+        "other": ["메모리 항목 ", ["count"], "개를 업데이트했습니다."]
+      }
+    ]
+  ],
+  "4439779cfab65602": "구조화됨",
+  "954f9e3d2df0fe9f": "원본 파일",
+  "58eed700d05eb3d4": "전체",
+  "1e0496ef538b2b46": "구조화된 메모리 검색…",
+  "2d04e93f4770cfa1": "구조화된 메모리 검색",
+  "fd6ae3b5e1c4f1bb": "고정된 항목만",
+  "b27e930ba50ceb72": "보관됨 표시",
+  "f95e0de850103e6b": "일괄 정리",
+  "8610fc4ff4067d96": "편집기 닫기",
+  "137af1bb5cd33a5a": "메모리 추가",
+  "5fbcd145bb51422f": "MEMORY.md 가져오기",
+  "612a0cc9a3bf7f66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["파일을 수정하지 않고 MEMORY.md에서 메모 ", ["count"], "개를 가져왔습니다."],
+        "other": ["파일을 수정하지 않고 MEMORY.md에서 메모 ", ["count"], "개를 가져왔습니다."]
+      }
+    ]
+  ],
+  "51f7c637b858185b": "메모리 항목 편집",
+  "ae7d55a488c1e06f": "새 메모리 항목",
+  "f91114992aa297de": "짧은 제목 (예: main에 강제 푸시 금지)",
+  "bafe7f409ac815ca": "메모리 제목",
+  "5104805973e2f1f6": "봇이 무엇을 기억해야 하나요?",
+  "c905f496cc8b42f2": "메모리 내용",
+  "6e6a39773f403450": "태그, 쉼표로 구분 (선택 사항)",
+  "5538b6b0c2689a67": "메모리 태그",
+  "8d86f8d3c7776407": "규칙 고정",
+  "33a80fd28b89bcc1": "고정된 항목은 항상 맨 먼저 주입되며 자동으로 제거되지 않습니다.",
+  "ae55168310682035": "메모리 항목 고정",
+  "5b60a5794e7d70d3": "메모리 저장",
+  "cf6875c0b5ebdcde": "선택적 일괄 정리",
+  "1a4c855da4b33c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "개 항목 선택됨"],
+        "other": [["count"], "개 항목 선택됨"]
+      }
+    ]
+  ],
+  "e62a96080bd4088c": [
+    "아래 항목을 탭해 특정 메모를 선택하거나 ",
+    ["category"],
+    "의 모든 항목에 대해 실행하세요."
+  ],
+  "9d91d31c7916bbc8": "아래 항목을 탭해 특정 메모를 선택하거나 활성화된 모든 항목에 대해 실행하세요.",
+  "f0c6f27fe872fc85": "고정된 규칙 보호",
+  "4278b322b52606e6": "정리하는 동안 고정된 항목을 건드리지 않습니다.",
+  "d0ebbedcdf474031": "영구 삭제 실행",
+  "0734b7e1c179a007": "일치하는 항목 복원",
+  "57fb69fbd086685a": "일치하는 항목 보관",
+  "0031633220e30c99": "메모리 불러오는 중…",
+  "712dfd7a013db7a5": "이 필터와 일치하는 구조화된 메모리가 없습니다.",
+  "b4cc61338d8bf39c": "아직 구조화된 메모리가 없습니다. 규칙을 추가하거나 MEMORY.md에서 가져오세요.",
+  "5d951bbad16901a1": "고정됨",
+  "512c0fd8ae5f4b68": "보관됨",
+  "31b2ff2fd55d999b": "선택",
+  "b3b87fb870e58948": "고정 해제",
+  "107ff5d9c23c6c12": "고정",
+  "fc77d44a3f00c2b0": "작업 중",
+  "fcac61e06340f7a9": "생각 중",
+  "d812f61b65a0580e": "루틴",
+  "5674342bf67c3bd5": "확인 필요",
+  "c78cf6d7258055bb": "차단됨",
+  "799dd99f2ebcdefd": "유휴",
+  "6e2ba4b54f1aa83c": "예산 정상",
+  "4b1a43b2bd091e8c": "예산 경고",
+  "86030fd8581d8bac": "예산 초과",
+  "c7fd14b083a6ca3b": "사용량 제한",
+  "acceaa55a9c228e6": "속도 제한",
+  "bf293a03a48305ec": "일시적인 오류",
+  "d1b0eb7340be6fc2": "경고만",
+  "7827d6803030c4f5": "일시 중지 및 확인",
+  "f930164101875cdd": "실행 중지",
+  "0cd04f75c0a939dc": "감독형",
+  "11c78a231a051218": "균형형",
+  "8c3900146f2c4fda": "자율형",
+  "56de4b3a3704e457": "위험한 작업, 쓰기 및 외부 변경 전에 확인합니다.",
+  "04011d06205f66eb": "일상 작업은 자유롭게 실행하고 외부 또는 파괴적인 단계만 승인 게이트로 제어합니다.",
+  "f8ed9f3f71cb427e": "구성된 예산 및 승인 게이트 내에서 처음부터 끝까지 실행합니다.",
+  "85ed720b1115cb73": "셸 명령",
+  "506b206259902019": "외부 쓰기",
+  "ce00b470b665fe2b": "브라우저 제출",
+  "f405723a0b2a99fc": "Git 푸시",
+  "423f8f70f8ff81b3": "봇 생성",
+  "98f54d17de390b12": "학습된 사실",
+  "1327597d481eb5eb": "기본 설정",
+  "1c720bff6c9378e0": "프로젝트 컨텍스트",
+  "5d2f250792041554": "기록",
+  "9346874672f89ecd": "사용자",
+  "6848ab4e8807a6d0": "봇 실행",
+  "72156ae269afaf74": "스웜",
+  "3a3474987e5b15b1": "아키타입",
+  "4a6fb8fc47f92321": "MEMORY.md",
   "49388e728235a63c": "Archived",
   "83b88877826792f8": [
     [
@@ -11780,6 +12034,22 @@
     ]
   ],
   "329d4ca465fd257e": "Resting",
+  "673ab6c65b48abd3": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "승인이 필요합니다",
+        "other": [["count"], "개 항목에 확인이 필요합니다"]
+      }
+    ]
+  ],
+  "0fdd9dc7a5766b73": "차단되어 확인이 필요합니다",
+  "f2440cbedc42ad92": ["루틴 실행 중 · ", ["name"]],
+  "4cc15fc5d34d76a8": "루틴 실행 중",
+  "7bfb3b58e98c48ad": "다음 단계 구상 중",
+  "467471fdbbd1eca6": "일시 중지됨",
+  "99aa2de42d08ad74": ["페일오버 활성 · ", ["model"]],
   "2d46d8d3db4979b7": "Worker",
   "beb4436d51994e93": "Scout",
   "6163ebc86f7e0d1b": "Queen",
@@ -11810,16 +12080,27 @@
   "57b4f9bec85dd124": ["Workspace default · ", ["provider"]],
   "481106c4db196671": "Workspace default",
   "004a7de0ffe24495": "Default model",
+  "73dcec41cc2d8622": [["tokens"], " 토큰 · 오늘 ", ["runs"], "회 실행"],
+  "883d1c82d050e78c": ["일일 지출 ", ["pct"], "% ($", ["used"], " / $", ["limit"], ")"],
+  "35edcba4016bef3d": ["일일 토큰 ", ["pct"], "% (", ["used"], " / ", ["limit"], ")"],
+  "ebcf62bee201df71": ["실행 토큰 ", ["pct"], "% (", ["used"], " / ", ["limit"], ")"],
+  "34d8aab6943ac621": ["실행 턴 ", ["pct"], "% (", ["used"], " / ", ["limit"], ")"],
+  "fe51dd58e691f731": ["실행 시간 ", ["pct"], "% (", ["used"], "초 / ", ["limit"], "초)"],
+  "60005faddf64d3de": ["페일오버 쿨다운은 ", ["min"], "~", ["max"], "초 사이여야 합니다."],
+  "a0702360ae828901": ["경고 임계값은 ", ["min"], "%~", ["max"], "% 사이여야 합니다."],
+  "8677d413752b2a05": "예산 한도는 양수이거나 비워 두어야 합니다.",
   "33c1c64b13b7c2ba": "Edit bot",
   "96b2ca19b37dd0bd": "This bot is gone.",
   "e108c95dfa58affd": "Loading bot…",
   "fb6fa8ab08eee9bd": "Bot designer",
   "0f9badee252bfd31": "Designs bots and reviews the fleet for friction and waste.",
-  "d70b4159cda5342e": "Give the bot a name.",
-  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
   "32104f6bd1782675": "Could not save the bot",
+  "cf909c7955d5e473": "봇 프로필 설정을 저장하지 못했습니다",
   "f4f5cf723bb8c421": "Could not create the bot",
   "22bce906cfb793b2": "New bot",
+  "9d7d6d2fae9d1ccb": "아키타입",
+  "7da5d8bdb3f28c1f": "사용자 지정",
+  "edd38945296ae774": "대화형 제작",
   "b13cca978bfcd59d": ["Cell colour ", ["color"]],
   "dccedc8ceff1d6ca": "Initials",
   "99787fcc8906b220": "Emoji",
@@ -11834,7 +12115,6 @@
   "d75a9ade0ecc2faa": [["tint"], " wings"],
   "7864209bcfb85a4a": "Hatch keeps its own name, handle and role. Change them once it is created.",
   "34e97b5947fe9e74": "Release captain",
-  "cd0f7275b0c275db": "Handle",
   "e993657e91cb1c54": ["Mention it as @", ["handle"], " in any thread."],
   "b8280dcc9dac7ca8": "Title",
   "81f0d9c239993173": "Keeps releases on schedule",
@@ -11842,6 +12122,7 @@
   "307e3f1f3b3e8eba": "What the bot does, how it works, and what it must never do.",
   "215ee4bba3451a9e": "The bot reads this before every turn. It is saved as IDENTITY.md.",
   "7495b50cf6f7d2aa": "Where the bot works. It can still be asked about any project.",
+  "213e2e348f728b7d": "폴백 체인, 예산 및 자율성 불러오는 중…",
   "8866d9e772241d4d": "Create bot",
   "6fbb816eb0f0944c": "Save bot",
   "6dd80a96bc8463a6": "Name the note.",
@@ -11890,6 +12171,18 @@
   "bc55ac26b7b282bf": "Archive bot",
   "70241328b649e90f": "Bot actions",
   "66dc65bf679c4fc6": "Inspect model, runtime mode and connected apps",
+  "37e4abd280c37988": ["페일오버 · ", ["model"]],
+  "5f41ced808ac5131": "페일오버 활성",
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["스웜 ", ["count"], "개"],
+        "other": ["스웜 ", ["count"], "개"]
+      }
+    ]
+  ],
   "31ce37d21dd2ea9e": "No apps",
   "44e00ea6bb6adace": [
     [
@@ -11945,6 +12238,32 @@
   "83a68f8910fd3f76": "Runtime mode",
   "98fea28c9037db16": "Uses the workspace default runtime mode.",
   "3b8922e976ada8e5": "Default",
+  "717fa6fcb77c798c": "페일오버, 예산 및 자율성",
+  "58253dee2c6ca3ba": "폴백 모델 없음",
+  "509d8411ddea8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["폴백 모델 ", ["count"], "개"],
+        "other": ["폴백 모델 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "a06609d1aae0f37c": ["자동 페일오버 켜짐 · 쿨다운 ", ["seconds"], "초"],
+  "1193f6a8f148da8e": "자동 페일오버 꺼짐",
+  "b204964e801ef462": ["자율성 · ", ["level"]],
+  "dff867b62c2adebf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["승인 게이트 ", ["count"], "개"],
+        "other": ["승인 게이트 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "e40a0dfeb19b1f25": "폴백, 예산 및 자율성 편집",
   "844c78b75a6d162c": "Connected apps",
   "ed51c9b46c45480c": "No connected apps are configured on this environment.",
   "6a527b9d97838ab3": ["Allow ", ["app"], " for ", ["bot"]],
@@ -11957,9 +12276,26 @@
   "6dc553296a08b221": "Your bots",
   "d8c5c98c92159fa3": "Hide archived bots",
   "3d956f6fbe93cd41": "Show archived bots",
+  "0f8bf9c96f5dc5c4": [["count"], "개 활성"],
+  "599b90e5444cf345": [["count"], "개 확인 필요"],
+  "9c0c5e1845949572": [["count"], "개 일시 중지됨"],
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["봇 ", ["count"], "개"],
+        "other": ["봇 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "984fbdda74c92738": "아키타입에서 해치",
   "3888550b6f06a08c": "Create a bot",
   "b05b04251a052997": "Start with Hatch, the bot that designs bots",
+  "db89c921363f79cb": "봇 해치 또는 만들기",
+  "7c62ee765484b652": "해치 / 새로 만들기",
   "3997f35a6b5ab0bc": "No archived bots.",
+  "b130195122f7b983": ["루틴: ", ["name"]],
   "7f68b90579e6b91a": "Could not start the task",
   "b72e8f72cbb9e9b3": "Start",
   "cb9d20383fa2653d": "Add a project to this environment first. A task runs inside a project.",

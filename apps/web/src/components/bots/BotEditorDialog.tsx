@@ -6,6 +6,7 @@ import type {
   BotTemplate,
   BotUpdateInput,
   BrowserProfile,
+  EnvironmentId,
   ModelSelection,
   ProjectId,
   RuntimeMode,
@@ -15,6 +16,7 @@ import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { ArrowLeftIcon, ArrowRightIcon, BlocksIcon, FileTextIcon, PaletteIcon } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 
+import { AgyBotProfileV2Section } from "~/agy/bots";
 import { cn } from "~/lib/utils";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -50,6 +52,7 @@ export type { BotEditorConnectedAppOption, BotEditorProjectOption };
 export interface BotEditorDialogProps {
   readonly open: boolean;
   readonly mode: "create" | "edit";
+  readonly environmentId?: EnvironmentId | undefined;
   readonly initialBot?: BotRecord | undefined;
   readonly initialStarter?: BotStarterKey | undefined;
   readonly projects: readonly BotEditorProjectOption[];
@@ -122,6 +125,7 @@ export function sameBeePersonality(
 export function BotEditorDialog({
   open,
   mode,
+  environmentId,
   initialBot,
   initialStarter,
   projects,
@@ -145,6 +149,7 @@ export function BotEditorDialog({
           <BotEditorBody
             key={bodyKey}
             mode={mode}
+            environmentId={environmentId}
             initialBot={initialBot}
             initialStarter={initialStarter}
             projects={projects}
@@ -160,6 +165,7 @@ export function BotEditorDialog({
           <BotEditorBody
             key={bodyKey}
             mode={mode}
+            environmentId={environmentId}
             initialBot={initialBot}
             initialStarter={initialStarter}
             projects={projects}
@@ -177,6 +183,7 @@ export function BotEditorDialog({
 
 function BotEditorBody({
   mode,
+  environmentId,
   initialBot,
   initialStarter,
   projects,
@@ -720,25 +727,35 @@ function BotEditorBody({
               onRolePromptChange={setRolePrompt}
             />
           ) : (
-            <BotCapabilitiesSection
-              showFactoryGrant
-              canCreateBots={canCreateBots}
-              onCanCreateBotsChange={setCanCreateBots}
-              preferredModel={preferredModel}
-              onPreferredModelChange={setPreferredModel}
-              runtimeMode={runtimeMode}
-              onRuntimeModeChange={setRuntimeMode}
-              browserProfileId={browserProfileId}
-              onBrowserProfileIdChange={setBrowserProfileId}
-              browserProfiles={browserProfiles}
-              canCreateBrowserProfile={onCreateBrowserProfile !== undefined}
-              projects={projects}
-              assignedProjectIds={assignedProjectIds}
-              onAssignedProjectIdsChange={setAssignedProjectIds}
-              connectedApps={connectedApps}
-              connectedAppIds={connectedAppIds}
-              onConnectedAppIdsChange={setConnectedAppIds}
-            />
+            <>
+              <BotCapabilitiesSection
+                showFactoryGrant
+                canCreateBots={canCreateBots}
+                onCanCreateBotsChange={setCanCreateBots}
+                preferredModel={preferredModel}
+                onPreferredModelChange={setPreferredModel}
+                runtimeMode={runtimeMode}
+                onRuntimeModeChange={setRuntimeMode}
+                browserProfileId={browserProfileId}
+                onBrowserProfileIdChange={setBrowserProfileId}
+                browserProfiles={browserProfiles}
+                canCreateBrowserProfile={onCreateBrowserProfile !== undefined}
+                projects={projects}
+                assignedProjectIds={assignedProjectIds}
+                onAssignedProjectIdsChange={setAssignedProjectIds}
+                connectedApps={connectedApps}
+                connectedAppIds={connectedAppIds}
+                onConnectedAppIdsChange={setConnectedAppIds}
+              />
+              {mode === "edit" && initialBot && environmentId ? (
+                <AgyBotProfileV2Section
+                  environmentId={environmentId}
+                  botId={initialBot.id}
+                  connectedApps={connectedApps.map((app) => ({ id: app.id, name: app.name }))}
+                  hideWhenUnavailable
+                />
+              ) : null}
+            </>
           )}
 
           {error ? (

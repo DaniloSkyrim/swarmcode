@@ -25279,5 +25279,344 @@
   "58ff884e88ce0c4e": "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
   "661089f0eb0f9470": "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
   "e9e94123ab5237bf": "Model default",
-  "2dff7f364cca62cb": "Off"
+  "2dff7f364cca62cb": "Off",
+  "c7fd14b083a6ca3b": "Limit użycia",
+  "acceaa55a9c228e6": "Limit zapytań",
+  "bf293a03a48305ec": "Błąd przejściowy",
+  "0cd04f75c0a939dc": "Nadzorowany",
+  "11c78a231a051218": "Zrównoważony",
+  "8c3900146f2c4fda": "Autonomiczny",
+  "ca31627df8e28764": "Polecenia powłoki",
+  "88c0e37154e17478": "Zapisy zewnętrzne",
+  "d3a725ab2babff4e": "Wysyłanie formularzy w przeglądarce",
+  "c4504e2cc064be66": "Git push",
+  "f75c58a19d976975": "Tworzenie / edycja botów",
+  "0e0b2c6bee0af756": "Tylko ostrzeżenie",
+  "e2d129515c4eae09": "Wstrzymaj i zapytaj",
+  "9d457343d0b107b5": "Zatrzymaj przebieg",
+  "d7d499a8f9660d62": "Dzienny wydatek",
+  "9430ecb5c65abe6e": "Dzienne tokeny",
+  "5415c1ad1467fa19": "Tokeny przebiegu",
+  "3cf634184fdcc515": "Tury przebiegu",
+  "7fb2163a7a1ad74a": "Czas trwania przebiegu",
+  "fbd8703d3261f9f4": "Nie udało się zapisać ustawień Profilu v2.",
+  "bc16771d29d989ad": "Zapisano ustawienia Profilu v2.",
+  "bdc1effe662eadd1": "Włącz automatyczne przełączanie awaryjne",
+  "e8125e2b9b643ef7": "Zapasowa instancja dostawcy",
+  "873514949374ce30": "Slug modelu zapasowego",
+  "580dc8f1811ed61c": "Przesuń model zapasowy w górę",
+  "9168a51043385702": "Przesuń model zapasowy w dół",
+  "51241d6cb3fef6d3": "Usuń model zapasowy",
+  "e5ba08a2ea0fac0f": "ID połączonej aplikacji",
+  "aa587c357c9d1781": "np. github",
+  "7db9136d02f8edb0": ["Usuń narzędzie ", ["tool"]],
+  "aa4c60051cf4e7fd": ["Dozwolone narzędzie dla ", ["app"]],
+  "f4b90ff796f7ea58": "Nazwa narzędzia (np. list_prs)",
+  "249d9bfcec57a85f": "Profil v2 niedostępny",
+  "f710d42b4425381c": "Łańcuchy modeli zapasowych, budżety operacyjne i szczegółowe zakresy narzędzi MCP wymagają serwera Bots v2.",
+  "77cc8f0a4c71300c": "Łańcuch modeli zapasowych",
+  "f52df1be4a14cdc5": "Automatyczne przełączanie awaryjne",
+  "b2cd070914f0bfce": "Czas odczekania po przełączeniu (sekundy)",
+  "47f33ea20cb99b12": "Dodaj model zapasowy",
+  "fc087383952226c5": "Brak skonfigurowanych modeli zapasowych. Dodaj do 5 uporządkowanych modeli zapasowych, aby automatycznie odzyskiwać działanie po limitach zapytań lub limitach użycia.",
+  "bc656501019bb9bd": "Wyzwalaj przy:",
+  "b206b3a7b677f61e": "Budżety operacyjne",
+  "11dd5d692ad4b42f": "Przekroczono",
+  "b196a1570b95dbcb": "Ostrzeżenie",
+  "cea6a5d1ca1bc4ef": "W granicach limitów",
+  "779bc145406a29b9": "Maks. liczba tokenów na przebieg",
+  "0d8eca0b16c8889a": "Maks. liczba tur na przebieg",
+  "58d1b5ea5a869eda": "Maks. czas trwania (sekundy)",
+  "2c074a35ad6c53c8": "Maks. dzienna liczba tokenów",
+  "009e01963d5fafa8": "Maks. dzienny wydatek (USD)",
+  "f109b6773f899e72": "Próg ostrzegawczy (%)",
+  "295026d358af3013": "Po przekroczeniu budżetu",
+  "ade7085f4eaff18b": "Polityka autonomii i zakresy narzędzi MCP",
+  "47dcf914d2533386": "Poziom autonomii",
+  "5f861fbcc8f94d2b": "Wymagaj zatwierdzenia przed uruchomieniem",
+  "6b0655e532ec98c6": "Dozwolone zakresy narzędzi MCP dla aplikacji",
+  "bebd2129035095e6": "Pozostaw aplikację pustą, aby odziedziczyć jej domyślny zakres odczytu/zapisu, lub podaj dokładne nazwy dozwolonych narzędzi.",
+  "0d3367c6a0d51486": "Dodaj aplikację",
+  "ba19f83ea7f7af08": "Dziedzicz wszystko",
+  "5676bf5119ba5faa": "Dziedziczy zakres aplikacji",
+  "3077e8a05f654714": "Dodaj narzędzie",
+  "99875dcac44e7b63": "Nie skonfigurowano list dozwolonych narzędzi dla poszczególnych aplikacji.",
+  "7bab6884ebe8705c": "Nie masz uprawnień do edycji Profilu v2 w tym środowisku.",
+  "f1c2b5efcc7cc7e7": "Niezapisane zmiany",
+  "be530daf1ebb05c1": [
+    "Zsynchronizowano z ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ece5e10bd5b5769d": "Zapisywanie...",
+  "59e155e42a6c5263": "Zapisz Profil v2",
+  "c66821a5609e2566": "Nie udało się wykluć bota z archetypu.",
+  "71fd8209ae6d2636": "Brak środowiska",
+  "39d9f5a0c41e84c7": "Środowisko docelowe",
+  "264d6bd553d14146": "Tryb wykluwania",
+  "b89c81e6756456f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wpis pamięci"],
+        "few": [["count"], " wpisy pamięci"],
+        "many": [["count"], " wpisów pamięci"],
+        "other": [["count"], " wpisu pamięci"]
+      }
+    ]
+  ],
+  "05f02a2c5ea6643e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " scenariusz"],
+        "few": [["count"], " scenariusze"],
+        "many": [["count"], " scenariuszy"],
+        "other": [["count"], " scenariusza"]
+      }
+    ]
+  ],
+  "a41980a4981ab67f": "Domyślne dla środowiska",
+  "162656b55523f24f": "Usuń model zapasowy",
+  "6ebd70d7ce8347da": "Domyślne dla archetypu",
+  "c0630015241b6b83": "Oszczędny",
+  "08913a0b418bfffc": "Wysoka pojemność",
+  "b377c88917784d3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Automatycznie uruchamia ", ["count"], " wyselekcjonowaną rutynę."],
+        "few": ["Automatycznie uruchamia ", ["count"], " wyselekcjonowane rutyny."],
+        "many": ["Automatycznie uruchamia ", ["count"], " wyselekcjonowanych rutyn."],
+        "other": ["Automatycznie uruchamia ", ["count"], " wyselekcjonowanej rutyny."]
+      }
+    ]
+  ],
+  "e6194a4f9f1d5dff": "Ten archetyp nie ma wyzwalaczy startowych; rutyny możesz dodać później.",
+  "72b81a0cdf4d5b40": "Włącz wyzwalacze startowe",
+  "b2e7869ad2438207": "Dodaj konwencje zespołu, repozytoria lub wytyczne bezpieczeństwa dla tego bota...",
+  "f4a2cf00a4a7c849": "Hatch Studio",
+  "f8b9de84ba6f6178": "Uruchom wyspecjalizowanego, trwałego bota z wyselekcjonowanego archetypu lub wymodeluj go konwersacyjnie w Hatch.",
+  "f265a8d3af84d8f5": "Gotowe archetypy",
+  "df05b117effeaae9": "Modeluj z Hatch",
+  "06b8126157ca9602": "Gotowe archetypy są niedostępne w tym środowisku",
+  "8306515bf89f272c": "To środowisko nie obsługuje jeszcze Bots v2. Wybierz inne środowisko powyżej lub przełącz się na Modeluj z Hatch.",
+  "0e6b309ecdda9c76": "Nie udało się wczytać archetypów",
+  "0e2780b716cb1e6d": "Wczytywanie wyselekcjonowanych archetypów...",
+  "32a9767dbce096dc": [
+    "Dostosuj ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9ba847074be0ea3c": "Zainicjowano startowe wpisy pamięci",
+  "2c816c984a8f6f0b": "Zainicjowano startowe scenariusze",
+  "86028d92f38914c4": "Nazwa bota",
+  "763c85c3cc07836e": "Model główny",
+  "ebae8930ff305f94": "Opcjonalne modele zapasowe",
+  "605cb0cd20a396f5": "Dodaj model zapasowy",
+  "e621353a1cad844e": "Dodaj modele zapasowe, aby automatycznie przełączać się przy limitach zapytań lub użycia.",
+  "bca1bc2e57eb1594": "Budżet operacyjny",
+  "4ae93127f23570e4": "Maks. tokenów / przebieg",
+  "8e0a9e778ce73d3e": "Maks. tur / przebieg",
+  "99a6b3b2f94213a5": "Dzienny wydatek ($)",
+  "4ab4d0d69d11271c": "Po przekroczeniu",
+  "ef7abad62db52ccb": "Włącz wyzwalacze startowe",
+  "b090f5d6cbfa7b43": "Dodatkowe instrukcje roli (opcjonalnie)",
+  "c607db4abb59e850": "Wymodeluj własnego bota w rozmowie z Hatch",
+  "b0ca9d4080fd3f2b": [
+    "Opisz własnymi słowami, co chcesz zautomatyzować. Hatch przygotuje rolę, reguły pamięci, scenariusze i połączone aplikacje w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "9b0791e734c4e3c3": [
+    "Szablon początkowy:",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "f6d5d9a63be901c2": "Zacznij od zera",
+  "22a14024fb4e10c5": "Rozpocznij modelowanie z Hatch",
+  "cd15d18a2d2979d6": "Wykluwanie...",
+  "be6dc1cda214666c": "Wykluj bota",
+  "df565d906b8c3aa9": "Brak dostępnych dostawców w tym środowisku",
+  "9054f2807c272f50": "Domyślny serwera",
+  "fc77d44a3f00c2b0": "Pracuje",
+  "fcac61e06340f7a9": "Myśli",
+  "7f2b49f16a604ec5": "Wykonuje rutynę",
+  "539eddbbd58521a9": "Oczekuje na zatwierdzenie",
+  "c78cf6d7258055bb": "Zablokowany",
+  "4917ece35dfa6bef": "Bezczynny",
+  "cbd2d2d3cbee072b": "Budżet OK",
+  "f16c7fd56392d942": "Ostrzeżenie o budżecie",
+  "c62ec7426baeb7ca": "Przekroczono budżet",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wymaga Twojej uwagi"],
+        "few": [["count"], " wymagają Twojej uwagi"],
+        "many": [["count"], " wymaga Twojej uwagi"],
+        "other": [["count"], " wymaga Twojej uwagi"]
+      }
+    ]
+  ],
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rój"],
+        "few": [["count"], " roje"],
+        "many": [["count"], " rojów"],
+        "other": [["count"], " roju"]
+      }
+    ]
+  ],
+  "ade0b15288cf7c0a": ["Przełączenie awaryjne: ", ["model"]],
+  "5f41ced808ac5131": "Przełączenie awaryjne aktywne",
+  "d9a51425242fcd03": "Postęp zadania",
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "few": [["count"], " boty"],
+        "many": [["count"], " botów"],
+        "other": [["count"], " bota"]
+      }
+    ]
+  ],
+  "9c0c5e1845949572": [["count"], " wstrzymano"],
+  "144c36399c2bc6d0": "Filtruj według środowiska",
+  "6e1cf7870eb5af9c": "Wstrzymany",
+  "fad4a00265c312d8": [
+    "Zablokowany: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4771bd9271582172": "Poznane fakty",
+  "6325b56fb02665c4": "Preferencje",
+  "90b716490acade05": "Kontekst projektu",
+  "3516b1edebe27156": "Historia",
+  "8264e87841c78bbe": "Użytkownik",
+  "4f53d4004f8c5f46": "Przebieg bota",
+  "b1cdee8cc79ff8b1": "Destylacja z roju",
+  "fb135ea15d2753c0": "Archetyp",
+  "319137c3c7d5f746": "MEMORY.md",
+  "c432208707bb8ebd": "Nie udało się zaktualizować stanu przypięcia.",
+  "8cde61920600d0f3": "Nie udało się usunąć wpisu pamięci.",
+  "c685556afb8c7cf0": "Wymagane są zarówno tytuł, jak i treść.",
+  "7577568611835d5b": "Nie udało się zapisać wpisu pamięci.",
+  "5925bdf6b8c71a0c": "Zaktualizowano pamięć.",
+  "55628439e8b1e357": "Zapisano pamięć.",
+  "6f061abed34b68a1": "Żadne nieprzypięte wpisy pamięci nie pasują do tego filtra źródła.",
+  "764bfb731afb5e95": "Masowe czyszczenie nie powiodło się.",
+  "f2d61292f1a3192a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], " nieprzypięty wpis pamięci."],
+        "few": ["Usunięto ", ["count"], " nieprzypięte wpisy pamięci."],
+        "many": ["Usunięto ", ["count"], " nieprzypiętych wpisów pamięci."],
+        "other": ["Usunięto ", ["count"], " nieprzypiętego wpisu pamięci."]
+      }
+    ]
+  ],
+  "e57268f1240bb4bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zarchiwizowano ", ["count"], " nieprzypięty wpis pamięci."],
+        "few": ["Zarchiwizowano ", ["count"], " nieprzypięte wpisy pamięci."],
+        "many": ["Zarchiwizowano ", ["count"], " nieprzypiętych wpisów pamięci."],
+        "other": ["Zarchiwizowano ", ["count"], " nieprzypiętego wpisu pamięci."]
+      }
+    ]
+  ],
+  "04984b0d2a46eb47": "Sprawdzono MEMORY.md pod kątem wpisów do zaimportowania.",
+  "2aa8bc04a390177f": "Odepnij pamięć",
+  "7b01aacba7a5e6cd": "Przypnij pamięć",
+  "ea49315a6c681cb1": "Edytuj pamięć",
+  "4828e3bbefa21cf6": "Usuń pamięć",
+  "c77a5d15f423fb66": "Widok pamięci",
+  "549fa34febecf603": "Kategoria pamięci",
+  "2d04e93f4770cfa1": "Szukaj w pamięci strukturalnej",
+  "3cfbdd01042f44b8": "Szukaj faktów, reguł, tagów...",
+  "fd6ae3b5e1c4f1bb": "Tylko przypięte",
+  "85df06d5e3c7a3a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaimportowano ", ["count"], " wpis z MEMORY.md."],
+        "few": ["Zaimportowano ", ["count"], " wpisy z MEMORY.md."],
+        "many": ["Zaimportowano ", ["count"], " wpisów z MEMORY.md."],
+        "other": ["Zaimportowano ", ["count"], " wpisu z MEMORY.md."]
+      }
+    ]
+  ],
+  "ef635b74e55a4c54": "Zamknij edytor pamięci",
+  "1e16f739d40b04be": "styl, api, repo",
+  "15cb30dde5b63b71": "Krótkie podsumowanie tego faktu lub reguły",
+  "5e0e38c95c4e81bf": "Wpisz dokładny fakt, preferencję lub notatkę operacyjną...",
+  "14e802436e1ba0b2": "Przypnij jako trwałą regułę",
+  "ed6e828f59427c3f": "Archiwizuj (można przywrócić)",
+  "ae51229185d4513f": "Usuń trwale",
+  "20f25c9cee503e5c": "Wszystkie kategorie",
+  "68f616beb44f7d1b": "Wszystkie źródła",
+  "ebc21f6efbfdaed9": "Dowolny wiek",
+  "e3034859eca1a0ad": "Starsze niż 7 dni",
+  "c258aaf47d0ce60a": "Starsze niż 30 dni",
+  "092109b3d3df7c33": "Starsze niż 90 dni",
+  "18bc5b1f94b37c1a": "Pamięć strukturalna niedostępna",
+  "9b7573733b2afe17": "To środowisko nie obsługuje jeszcze pamięci strukturalnej Bots v2.",
+  "b4dde8f94d6f54f2": "Przypięta reguła",
+  "6a4d881eab229f1b": "Pamięć strukturalna",
+  "a2c019f5eb6945b9": "Strukturalna",
+  "3f0fdc6d85651311": "Zaawansowane / Surowe pliki",
+  "f711403ef79fa6c9": "Importuj z MEMORY.md",
+  "58fde03c60f62c6a": "Masowe czyszczenie",
+  "b55405f11ac3955a": "Dodaj pamięć",
+  "d3dc6f7fe4fbba8a": "Tylko przypięte",
+  "75b086eb47dd73a8": "Edytuj pamięć",
+  "c7f6c3318f146197": "Nowa pamięć",
+  "b2b4037070e29e7a": "Tagi (rozdzielone przecinkami)",
+  "b057ae16f512220b": "Treść",
+  "d263bde65fc290a3": "Przypnij jako trwałą regułę (zawsze dołączana, nigdy nieusuwana masowo)",
+  "b445326cc00f0874": "Zapisz pamięć",
+  "e248f3f35ac3a9e2": "Wczytywanie pamięci strukturalnej...",
+  "298093db9a9f0b6b": "Brak wpisów pamięci pasujących do tego widoku",
+  "82b37dd991cf127c": "Dodaj trwałą regułę, wyczyść filtry wyszukiwania lub zaimportuj istniejące punkty z MEMORY.md.",
+  "53ab2ba58cd58b1f": "Masowe czyszczenie pamięci strukturalnej",
+  "3f8ab340e8a1d1c2": "Zarchiwizuj lub trwale usuń starsze nieprzypięte wpisy pamięci, aby ten bot pozostał skupiony.",
+  "5bbdab7ae622724b": "Przypięte reguły są zawsze chronione i nigdy nie zostaną zarchiwizowane ani usunięte podczas masowego czyszczenia.",
+  "ef72aa560b77e35a": "Akcja",
+  "b2dfa2f8f5865a75": "Filtr kategorii",
+  "f26eaad938b1876f": "Filtr źródła",
+  "55aaf92313e77e0d": "Filtr wieku",
+  "d751ba06509d81f1": "Trwa czyszczenie...",
+  "86658abfb17ac46a": "Usuń pasujące nieprzypięte",
+  "1485383255d470dc": "Archiwizuj pasujące nieprzypięte"
 }

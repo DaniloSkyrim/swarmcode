@@ -12472,6 +12472,266 @@
   "801f4cb6cb615722": "Não foi possível restaurar o conteúdo compartilhado com segurança.",
   "96b19f9f77cdd2a1": "Tentar importar novamente",
   "3e57ed46943fa383": "Tentar cancelar novamente",
+  "d70b4159cda5342e": "Give the bot a name.",
+  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
+  "d018feff7bdddc33": "Não foi possível eclodir o bot",
+  "39d9f5a0c41e84c7": "Ambiente de destino",
+  "b3bacc51db2622db": "Escolha um arquétipo",
+  "1d9bcf989f7a8c15": "Cada arquétipo prepara um prompt de função, memórias iniciais, guias, orçamento e política de autonomia em uma única etapa.",
+  "f9c9e792fcddf2ca": "Carregando arquétipos…",
+  "79838009165f0824": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " memória"],
+        "other": [["count"], " memórias"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " guia"],
+        "other": [["count"], " guias"]
+      }
+    ],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " gatilho"],
+        "other": [["count"], " gatilhos"]
+      }
+    ]
+  ],
+  "aa5aebf9d67bca1e": ["Limite diário padrão: $", ["usd"]],
+  "c5a97e1a126d1e0f": ["Limite diário padrão: ", ["tokens"], " tokens"],
+  "a198ba04af7dd84a": ["Personalizar ", ["name"]],
+  "0ee232d726ff626b": "Nome do bot do arquétipo",
+  "cd0f7275b0c275db": "Handle",
+  "d503d6d7c6128e93": "Identificador do bot do arquétipo",
+  "76f0d504c29e24bf": "Modelo principal",
+  "05fd4de0522e2a5a": "Escolher modelo principal",
+  "5959da4d876256b1": "Usar padrão do espaço de trabalho ou da colmeia",
+  "8b04111fd37b5dbc": "Fechar",
+  "692ff3e0ee955789": "Alterar",
+  "e059faf205935530": "Padrão do espaço de trabalho",
+  "72b81a0cdf4d5b40": "Ativar gatilhos iniciais",
+  "b3c354a47fb3fb76": "Projetos atribuídos",
+  "8698f8f9a498e3ac": "Instruções extras (opcional)",
+  "62bce2f363a2b79a": "Adicione convenções do repositório, regras da equipe ou preferências de escalonamento.",
+  "8e8fe6226380bb39": "Instruções extras de função",
+  "f4de879e36c2381e": "Ocultar reserva, orçamento e autonomia",
+  "1bbc6323c3ed560c": "Personalizar reserva, orçamento e autonomia",
+  "f0878fae5f58d1c5": "Você não tem permissão para eclodir bots neste ambiente.",
+  "46f93b34326f279f": ["Eclodir ", ["name"]],
+  "55b1cfc3103ebe54": "Cadeia de modelos de reserva",
+  "16e4ab99fdfe1674": [
+    "Troca de modelo automaticamente em limites de uso, limites de taxa ou erros transitórios (até ",
+    ["max"],
+    ")."
+  ],
+  "e408676d335030ea": "Alternância automática",
+  "01ef2d28303a6097": "Avança pela cadeia automaticamente quando um gatilho é disparado.",
+  "f124f933cb2e49e4": "Ativar alternância automática",
+  "9ccee394f3e6df94": "Tempo de espera da alternância (segundos)",
+  "a9c3a4945d2043dd": [
+    "Entre ",
+    ["min"],
+    " e ",
+    ["max"],
+    " segundos antes de tentar novamente o principal."
+  ],
+  "124669be9ada0a22": "Nenhum modelo de reserva configurado ainda.",
+  "5896943b7d57b223": "Subir",
+  "8c41eba3aa758251": "Descer",
+  "c87b03de05dca925": "Remover",
+  "57bd9aa06c76b5a1": "Fechar lista de modelos",
+  "25f9f734de1769a7": "Adicionar modelo de reserva",
+  "763fc305449e6390": ["Adicionar ", ["model"], " como reserva"],
+  "3f7bff1fd9d9aacc": "Adicionar",
+  "e9425b1e8580378a": "Orçamentos operacionais",
+  "cd0ce5ab94b7814d": "Limite o consumo por execução e por dia. Deixe um campo em branco para sem limite.",
+  "7bd3c190fd830e1a": "Máx. de tokens por execução",
+  "51b7a4502718bb66": "Ilimitado",
+  "e1bd34d8b7d847d4": "Máx. de turnos por execução",
+  "d046c89b36b8e42e": "Duração máx. por execução (segundos)",
+  "5f60022a4df9b917": "Máx. de tokens diários",
+  "69d051a54df5e4f2": "Gasto diário máx. (USD)",
+  "00502c95cad780f6": "Limite de alerta (%)",
+  "7a9ee201147983ca": [
+    "Alertar entre ",
+    ["min"],
+    "% e ",
+    ["max"],
+    "% de qualquer limite configurado."
+  ],
+  "a961a9ad47a6b827": "Quando o orçamento for excedido",
+  "2939e199c0f80a92": "Política de autonomia",
+  "69a7cf4d6c9e284f": "Nível de autonomia",
+  "33299adafe036cc4": "Exigir sua aprovação para",
+  "25f958054ccb7c9b": "Ferramentas MCP permitidas por aplicativo",
+  "1a48478a04c20bc8": "Nomes de ferramentas separados por vírgula por aplicativo. Deixe em branco para herdar o escopo de leitura/escrita do aplicativo.",
+  "ba8d784575b11c36": "Herdar escopo do aplicativo (ex.: list_prs, create_comment)",
+  "818bb56cc70f4a85": ["Ferramentas permitidas para ", ["app"]],
+  "7c7a95f8a7ac114a": "Adicionar ID de aplicativo (ex.: github)",
+  "e9935cf910fedddc": "ID do aplicativo para lista de ferramentas permitidas",
+  "d73bf3f4aba77c21": "Adicionar aplicativo",
+  "b75a70ea5c71c5ad": "Uso do orçamento ao vivo",
+  "3f3108ef7e5520d0": [
+    "Hoje: ",
+    ["tokens"],
+    " tokens · $",
+    ["spend"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução"],
+        "other": [["count"], " execuções"]
+      }
+    ]
+  ],
+  "2720bc97eb338bdd": "Não foi possível salvar a entrada de memória",
+  "6b92af8f959bfe89": "Entrada de memória adicionada.",
+  "ec68909a49002cef": "Entrada de memória atualizada.",
+  "14ce71ed1ecdbb1b": "Não foi possível atualizar o estado de fixação",
+  "bd11964ceb190178": ["Excluir \"", ["title"], "\" permanentemente?"],
+  "2e8abb07bdf07485": ["Arquivar \"", ["title"], "\"?"],
+  "c4d190da95d305f4": "Esta entrada de memória será removida permanentemente.",
+  "02ca4377bf1cf880": "Memórias arquivadas saem do prompt ativo e podem ser restauradas a qualquer momento.",
+  "ae51229185d4513f": "Excluir permanentemente",
+  "93849038293bb073": "Não foi possível remover a entrada de memória",
+  "b7ffe16ad48d6f0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrada selecionada"],
+        "other": [["count"], " entradas selecionadas"]
+      }
+    ]
+  ],
+  "7e922a4fa601f9d4": "todas as entradas correspondentes",
+  "7ed2a6531c851866": ["Excluir ", ["scope"], " permanentemente?"],
+  "ad32037c3fe06559": ["Restaurar ", ["scope"], "?"],
+  "d5386340a75b4f94": ["Arquivar ", ["scope"], "?"],
+  "58aa5cd778b4162a": "Regras fixadas são protegidas e não serão alteradas.",
+  "03924c1642b04cf8": "Regras fixadas estão incluídas nesta ação em lote.",
+  "38cff4f1fa314e4a": "Restaurar",
+  "9f5a5439de8d832d": "Não foi possível executar a limpeza em lote",
+  "2e21ad2e73ad590a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrada de memória atualizada."],
+        "other": [["count"], " entradas de memória atualizadas."]
+      }
+    ]
+  ],
+  "4439779cfab65602": "Estruturada",
+  "954f9e3d2df0fe9f": "Arquivos brutos",
+  "58eed700d05eb3d4": "Todas",
+  "1e0496ef538b2b46": "Pesquisar memória estruturada…",
+  "2d04e93f4770cfa1": "Pesquisar memória estruturada",
+  "fd6ae3b5e1c4f1bb": "Somente fixadas",
+  "b27e930ba50ceb72": "Mostrar arquivadas",
+  "f95e0de850103e6b": "Limpeza em lote",
+  "8610fc4ff4067d96": "Fechar editor",
+  "137af1bb5cd33a5a": "Adicionar memória",
+  "5fbcd145bb51422f": "Importar MEMORY.md",
+  "612a0cc9a3bf7f66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota importada de MEMORY.md sem modificar o arquivo."],
+        "other": [["count"], " notas importadas de MEMORY.md sem modificar o arquivo."]
+      }
+    ]
+  ],
+  "51f7c637b858185b": "Editar entrada de memória",
+  "ae7d55a488c1e06f": "Nova entrada de memória",
+  "f91114992aa297de": "Título curto (ex.: Nunca fazer force-push em main)",
+  "bafe7f409ac815ca": "Título da memória",
+  "5104805973e2f1f6": "O que o bot deve lembrar?",
+  "c905f496cc8b42f2": "Conteúdo da memória",
+  "6e6a39773f403450": "Tags separadas por vírgula (opcional)",
+  "5538b6b0c2689a67": "Tags da memória",
+  "8d86f8d3c7776407": "Fixar regra",
+  "33a80fd28b89bcc1": "Entradas fixadas são sempre injetadas primeiro e nunca removidas automaticamente.",
+  "ae55168310682035": "Fixar entrada de memória",
+  "5b60a5794e7d70d3": "Salvar memória",
+  "cf6875c0b5ebdcde": "Limpeza em lote seletiva",
+  "1a4c855da4b33c0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrada selecionada"],
+        "other": [["count"], " entradas selecionadas"]
+      }
+    ]
+  ],
+  "e62a96080bd4088c": [
+    "Toque nas entradas abaixo para escolher notas específicas ou execute em todas as entradas de ",
+    ["category"],
+    "."
+  ],
+  "9d91d31c7916bbc8": "Toque nas entradas abaixo para escolher notas específicas ou execute em todas as entradas ativas.",
+  "f0c6f27fe872fc85": "Proteger regras fixadas",
+  "4278b322b52606e6": "Mantém as entradas fixadas intactas durante a limpeza.",
+  "d0ebbedcdf474031": "Executar exclusão permanente",
+  "0734b7e1c179a007": "Restaurar entradas correspondentes",
+  "57fb69fbd086685a": "Arquivar entradas correspondentes",
+  "0031633220e30c99": "Carregando memória…",
+  "712dfd7a013db7a5": "Nenhuma memória estruturada corresponde a estes filtros.",
+  "b4cc61338d8bf39c": "Nenhuma memória estruturada ainda. Adicione uma regra ou importe de MEMORY.md.",
+  "5d951bbad16901a1": "Fixada",
+  "512c0fd8ae5f4b68": "Arquivada",
+  "31b2ff2fd55d999b": "Selecionar",
+  "b3b87fb870e58948": "Desafixar",
+  "107ff5d9c23c6c12": "Fixar",
+  "fc77d44a3f00c2b0": "Trabalhando",
+  "fcac61e06340f7a9": "Pensando",
+  "d812f61b65a0580e": "Rotina",
+  "5674342bf67c3bd5": "Precisa de você",
+  "c78cf6d7258055bb": "Bloqueado",
+  "799dd99f2ebcdefd": "Ocioso",
+  "6e2ba4b54f1aa83c": "Orçamento OK",
+  "4b1a43b2bd091e8c": "Alerta de orçamento",
+  "86030fd8581d8bac": "Orçamento excedido",
+  "c7fd14b083a6ca3b": "Limite de uso",
+  "acceaa55a9c228e6": "Limite de taxa",
+  "bf293a03a48305ec": "Erro transitório",
+  "d1b0eb7340be6fc2": "Apenas alertar",
+  "7827d6803030c4f5": "Pausar e perguntar",
+  "f930164101875cdd": "Parar execução",
+  "0cd04f75c0a939dc": "Supervisionado",
+  "11c78a231a051218": "Equilibrado",
+  "8c3900146f2c4fda": "Autônomo",
+  "56de4b3a3704e457": "Pergunta antes de ações arriscadas, escritas e alterações externas.",
+  "04011d06205f66eb": "Executa tarefas rotineiras livremente enquanto controla etapas externas ou destrutivas.",
+  "f8ed9f3f71cb427e": "Executa de ponta a ponta dentro dos orçamentos e barreiras de aprovação configurados.",
+  "85ed720b1115cb73": "Comandos de shell",
+  "506b206259902019": "Escritas externas",
+  "ce00b470b665fe2b": "Envios do navegador",
+  "f405723a0b2a99fc": "Push no Git",
+  "423f8f70f8ff81b3": "Criação de bot",
+  "98f54d17de390b12": "Fatos aprendidos",
+  "1327597d481eb5eb": "Preferências",
+  "1c720bff6c9378e0": "Contexto do projeto",
+  "5d2f250792041554": "Histórico",
+  "9346874672f89ecd": "Usuário",
+  "6848ab4e8807a6d0": "Execução do bot",
+  "72156ae269afaf74": "Enxame",
+  "3a3474987e5b15b1": "Arquétipo",
+  "4a6fb8fc47f92321": "MEMORY.md",
   "49388e728235a63c": "Archived",
   "83b88877826792f8": [
     [
@@ -12507,6 +12767,22 @@
     ]
   ],
   "329d4ca465fd257e": "Resting",
+  "673ab6c65b48abd3": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Precisa da sua aprovação",
+        "other": ["Precisa da sua atenção em ", ["count"], " itens"]
+      }
+    ]
+  ],
+  "0fdd9dc7a5766b73": "Bloqueado e precisa de atenção",
+  "f2440cbedc42ad92": ["Executando rotina · ", ["name"]],
+  "4cc15fc5d34d76a8": "Executando uma rotina",
+  "7bfb3b58e98c48ad": "Pensando nos próximos passos",
+  "467471fdbbd1eca6": "Em pausa",
+  "99aa2de42d08ad74": ["Reserva ativo · ", ["model"]],
   "2d46d8d3db4979b7": "Worker",
   "beb4436d51994e93": "Scout",
   "6163ebc86f7e0d1b": "Queen",
@@ -12537,16 +12813,33 @@
   "57b4f9bec85dd124": ["Workspace default · ", ["provider"]],
   "481106c4db196671": "Workspace default",
   "004a7de0ffe24495": "Default model",
+  "73dcec41cc2d8622": [["tokens"], " tokens · ", ["runs"], " execuções hoje"],
+  "883d1c82d050e78c": [["pct"], "% do gasto diário ($", ["used"], " / $", ["limit"], ")"],
+  "35edcba4016bef3d": [["pct"], "% dos tokens diários (", ["used"], " / ", ["limit"], ")"],
+  "ebcf62bee201df71": [["pct"], "% dos tokens da execução (", ["used"], " / ", ["limit"], ")"],
+  "34d8aab6943ac621": [["pct"], "% dos turnos da execução (", ["used"], " / ", ["limit"], ")"],
+  "fe51dd58e691f731": [["pct"], "% da duração da execução (", ["used"], "s / ", ["limit"], "s)"],
+  "60005faddf64d3de": [
+    "O tempo de espera da alternância deve estar entre ",
+    ["min"],
+    " e ",
+    ["max"],
+    " segundos."
+  ],
+  "a0702360ae828901": ["O limite de alerta deve estar entre ", ["min"], "% e ", ["max"], "%."],
+  "8677d413752b2a05": "Os limites de orçamento devem ser números positivos ou ficar em branco.",
   "33c1c64b13b7c2ba": "Edit bot",
   "96b2ca19b37dd0bd": "This bot is gone.",
   "e108c95dfa58affd": "Loading bot…",
   "fb6fa8ab08eee9bd": "Bot designer",
   "0f9badee252bfd31": "Designs bots and reviews the fleet for friction and waste.",
-  "d70b4159cda5342e": "Give the bot a name.",
-  "8e8e8aa29e463821": "A handle uses lowercase letters, digits, dashes or underscores, 32 at most.",
   "32104f6bd1782675": "Could not save the bot",
+  "cf909c7955d5e473": "Não foi possível salvar as configurações do perfil do bot",
   "f4f5cf723bb8c421": "Could not create the bot",
   "22bce906cfb793b2": "New bot",
+  "9d7d6d2fae9d1ccb": "Arquétipos",
+  "7da5d8bdb3f28c1f": "Personalizado",
+  "edd38945296ae774": "Esculpir",
   "b13cca978bfcd59d": ["Cell colour ", ["color"]],
   "dccedc8ceff1d6ca": "Initials",
   "99787fcc8906b220": "Emoji",
@@ -12561,7 +12854,6 @@
   "d75a9ade0ecc2faa": [["tint"], " wings"],
   "7864209bcfb85a4a": "Hatch keeps its own name, handle and role. Change them once it is created.",
   "34e97b5947fe9e74": "Release captain",
-  "cd0f7275b0c275db": "Handle",
   "e993657e91cb1c54": ["Mention it as @", ["handle"], " in any thread."],
   "b8280dcc9dac7ca8": "Title",
   "81f0d9c239993173": "Keeps releases on schedule",
@@ -12569,6 +12861,7 @@
   "307e3f1f3b3e8eba": "What the bot does, how it works, and what it must never do.",
   "215ee4bba3451a9e": "The bot reads this before every turn. It is saved as IDENTITY.md.",
   "7495b50cf6f7d2aa": "Where the bot works. It can still be asked about any project.",
+  "213e2e348f728b7d": "Carregando cadeia de reserva, orçamentos e autonomia…",
   "8866d9e772241d4d": "Create bot",
   "6fbb816eb0f0944c": "Save bot",
   "6dd80a96bc8463a6": "Name the note.",
@@ -12617,6 +12910,18 @@
   "bc55ac26b7b282bf": "Archive bot",
   "70241328b649e90f": "Bot actions",
   "66dc65bf679c4fc6": "Inspect model, runtime mode and connected apps",
+  "37e4abd280c37988": ["Reserva · ", ["model"]],
+  "5f41ced808ac5131": "Reserva ativo",
+  "c22b325cd8403ee9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " enxame"],
+        "other": [["count"], " enxames"]
+      }
+    ]
+  ],
   "31ce37d21dd2ea9e": "No apps",
   "44e00ea6bb6adace": [
     [
@@ -12672,6 +12977,32 @@
   "83a68f8910fd3f76": "Runtime mode",
   "98fea28c9037db16": "Uses the workspace default runtime mode.",
   "3b8922e976ada8e5": "Default",
+  "717fa6fcb77c798c": "Reserva, orçamento e autonomia",
+  "58253dee2c6ca3ba": "Nenhum modelo de reserva",
+  "509d8411ddea8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modelo de reserva"],
+        "other": [["count"], " modelos de reserva"]
+      }
+    ]
+  ],
+  "a06609d1aae0f37c": ["Alternância automática ativa · espera de ", ["seconds"], "s"],
+  "1193f6a8f148da8e": "Alternância automática desativada",
+  "b204964e801ef462": ["Autonomia · ", ["level"]],
+  "dff867b62c2adebf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " barreira de aprovação"],
+        "other": [["count"], " barreiras de aprovação"]
+      }
+    ]
+  ],
+  "e40a0dfeb19b1f25": "Editar reserva, orçamento e autonomia",
   "844c78b75a6d162c": "Connected apps",
   "ed51c9b46c45480c": "No connected apps are configured on this environment.",
   "6a527b9d97838ab3": ["Allow ", ["app"], " for ", ["bot"]],
@@ -12684,9 +13015,26 @@
   "6dc553296a08b221": "Your bots",
   "d8c5c98c92159fa3": "Hide archived bots",
   "3d956f6fbe93cd41": "Show archived bots",
+  "0f8bf9c96f5dc5c4": [["count"], " em atividade"],
+  "599b90e5444cf345": [["count"], " aguardando atenção"],
+  "9c0c5e1845949572": [["count"], " em pausa"],
+  "2b5a06d75af41a16": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot"],
+        "other": [["count"], " bots"]
+      }
+    ]
+  ],
+  "984fbdda74c92738": "Eclodir de arquétipo",
   "3888550b6f06a08c": "Create a bot",
   "b05b04251a052997": "Start with Hatch, the bot that designs bots",
+  "db89c921363f79cb": "Eclodir ou criar um bot",
+  "7c62ee765484b652": "Eclodir / Novo",
   "3997f35a6b5ab0bc": "No archived bots.",
+  "b130195122f7b983": ["Rotina: ", ["name"]],
   "7f68b90579e6b91a": "Could not start the task",
   "b72e8f72cbb9e9b3": "Start",
   "cb9d20383fa2653d": "Add a project to this environment first. A task runs inside a project.",

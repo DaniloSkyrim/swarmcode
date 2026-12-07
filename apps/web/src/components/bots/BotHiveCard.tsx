@@ -10,6 +10,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { ConnectedAgyBotLiveStatusStrip } from "~/agy/bots";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -118,6 +119,14 @@ export function BotHiveCard({
         </div>
 
         <p className="text-xs text-foreground/85">{statusLine}</p>
+
+        {!archived ? (
+          <ConnectedAgyBotLiveStatusStrip
+            environmentId={bot.environmentId}
+            botId={bot.id}
+            compact
+          />
+        ) : null}
 
         <div className="mt-auto flex flex-wrap items-center gap-1.5">
           <Badge size="sm" variant="outline">
