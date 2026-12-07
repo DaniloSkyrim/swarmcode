@@ -10,6 +10,8 @@ import {
   type AgyBotArchetypeHatchInput,
   type AgyBotArchetypeHatchResult,
   type AgyBotArchetypesListResult,
+  type AgyBotAuditListInput,
+  type AgyBotAuditListResult,
   type AgyBotMemoryBulkCleanupInput,
   type AgyBotMemoryBulkCleanupResult,
   type AgyBotMemoryDeleteInput,
@@ -24,6 +26,40 @@ import {
   type AgyBotProfileGetResult,
   type AgyBotProfileUpdateInput,
   type AgyBotProfileUpdateResult,
+  type AgyBotRunControlInput,
+  type AgyBotRunControlResult,
+  type AgyBotTriggerDeleteInput,
+  type AgyBotTriggerDeleteResult,
+  type AgyBotTriggerRunNowInput,
+  type AgyBotTriggerRunNowResult,
+  type AgyBotTriggerUpsertInput,
+  type AgyBotTriggerUpsertResult,
+  type AgyBotTriggersListInput,
+  type AgyBotTriggersListResult,
+  type AgyPlaybookRollbackInput,
+  type AgyPlaybookRollbackResult,
+  type AgyPlaybookSaveVersionInput,
+  type AgyPlaybookSaveVersionResult,
+  type AgyPlaybookVersionsListInput,
+  type AgyPlaybookVersionsListResult,
+  type AgySpaceDeleteArtifactInput,
+  type AgySpaceDeleteArtifactResult,
+  type AgySpaceDeleteInput,
+  type AgySpaceDeleteResult,
+  type AgySpaceGetInput,
+  type AgySpaceGetResult,
+  type AgySpaceReadArtifactInput,
+  type AgySpaceReadArtifactResult,
+  type AgySpaceUpsertInput,
+  type AgySpaceUpsertResult,
+  type AgySpaceWriteArtifactInput,
+  type AgySpaceWriteArtifactResult,
+  type AgySpacesListInput,
+  type AgySpacesListResult,
+  type AgyWorkflowReplayInput,
+  type AgyWorkflowReplayResult,
+  type AgyWorkflowUpdateStepsInput,
+  type AgyWorkflowUpdateStepsResult,
   type BotCreateInput,
   type BotEnsureMainThreadResult,
   type BotId,
@@ -271,4 +307,160 @@ export function useEnsureBotMainThreadOnEnvironment(): (args: {
   readonly input: { readonly botId: BotId };
 }) => Promise<AtomCommandResult<BotEnsureMainThreadResult, unknown>> {
   return useAtomCommand(ensureBotMainThreadOnEnvironmentCommand, { reportFailure: false });
+}
+
+export function useAgyPlaybookVersions(
+  environmentId: EnvironmentId | null,
+  input: AgyPlaybookVersionsListInput | null,
+): EnvironmentQueryView<AgyPlaybookVersionsListResult, unknown> {
+  const resolve = useMessages();
+  const available = useAgyBotsV2Available(environmentId);
+  return useEnvironmentQuery(
+    available && environmentId !== null && input !== null
+      ? agyBotsV2Environment.playbookVersions({ environmentId, input })
+      : null,
+    resolve,
+  );
+}
+
+export function useSaveAgyPlaybookVersion(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyPlaybookSaveVersionInput, AgyPlaybookSaveVersionResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.savePlaybookVersion, environmentId);
+}
+
+export function useRollbackAgyPlaybook(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyPlaybookRollbackInput, AgyPlaybookRollbackResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.rollbackPlaybook, environmentId);
+}
+
+export function useAgyBotTriggers(
+  environmentId: EnvironmentId | null,
+  input: AgyBotTriggersListInput | null,
+): EnvironmentQueryView<AgyBotTriggersListResult, unknown> {
+  const resolve = useMessages();
+  const available = useAgyBotsV2Available(environmentId);
+  return useEnvironmentQuery(
+    available && environmentId !== null && input !== null
+      ? agyBotsV2Environment.triggers({ environmentId, input })
+      : null,
+    resolve,
+  );
+}
+
+export function useUpsertAgyBotTrigger(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyBotTriggerUpsertInput, AgyBotTriggerUpsertResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.upsertTrigger, environmentId);
+}
+
+export function useDeleteAgyBotTrigger(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyBotTriggerDeleteInput, AgyBotTriggerDeleteResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.deleteTrigger, environmentId);
+}
+
+export function useRunAgyBotTriggerNow(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyBotTriggerRunNowInput, AgyBotTriggerRunNowResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.runTriggerNow, environmentId);
+}
+
+export function useAgyBotAuditTrail(
+  environmentId: EnvironmentId | null,
+  input: AgyBotAuditListInput | null,
+): EnvironmentQueryView<AgyBotAuditListResult, unknown> {
+  const resolve = useMessages();
+  const available = useAgyBotsV2Available(environmentId);
+  return useEnvironmentQuery(
+    available && environmentId !== null && input !== null
+      ? agyBotsV2Environment.auditTrail({ environmentId, input })
+      : null,
+    resolve,
+  );
+}
+
+export function useAgyBotRunControl(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyBotRunControlInput, AgyBotRunControlResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.runControl, environmentId);
+}
+
+export function useUpdateAgyWorkflowSteps(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyWorkflowUpdateStepsInput, AgyWorkflowUpdateStepsResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.updateWorkflowSteps, environmentId);
+}
+
+export function useReplayAgyWorkflow(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyWorkflowReplayInput, AgyWorkflowReplayResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.replayWorkflow, environmentId);
+}
+
+export function useAgySpaces(
+  environmentId: EnvironmentId | null,
+  input: AgySpacesListInput | null = {},
+): EnvironmentQueryView<AgySpacesListResult, unknown> {
+  const resolve = useMessages();
+  const available = useAgyBotsV2Available(environmentId);
+  return useEnvironmentQuery(
+    available && environmentId !== null && input !== null
+      ? agyBotsV2Environment.spaces({ environmentId, input })
+      : null,
+    resolve,
+  );
+}
+
+export function useAgySpaceDetail(
+  environmentId: EnvironmentId | null,
+  input: AgySpaceGetInput | null,
+): EnvironmentQueryView<AgySpaceGetResult, unknown> {
+  const resolve = useMessages();
+  const available = useAgyBotsV2Available(environmentId);
+  return useEnvironmentQuery(
+    available && environmentId !== null && input !== null
+      ? agyBotsV2Environment.spaceDetail({ environmentId, input })
+      : null,
+    resolve,
+  );
+}
+
+export function useReadAgySpaceArtifact(
+  environmentId: EnvironmentId | null,
+  input: AgySpaceReadArtifactInput | null,
+): EnvironmentQueryView<AgySpaceReadArtifactResult, unknown> {
+  const resolve = useMessages();
+  const available = useAgyBotsV2Available(environmentId);
+  return useEnvironmentQuery(
+    available && environmentId !== null && input !== null
+      ? agyBotsV2Environment.readSpaceArtifact({ environmentId, input })
+      : null,
+    resolve,
+  );
+}
+
+export function useUpsertAgySpace(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgySpaceUpsertInput, AgySpaceUpsertResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.upsertSpace, environmentId);
+}
+
+export function useDeleteAgySpace(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgySpaceDeleteInput, AgySpaceDeleteResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.deleteSpace, environmentId);
+}
+
+export function useWriteAgySpaceArtifact(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgySpaceWriteArtifactInput, AgySpaceWriteArtifactResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.writeSpaceArtifact, environmentId);
+}
+
+export function useDeleteAgySpaceArtifact(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgySpaceDeleteArtifactInput, AgySpaceDeleteArtifactResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.deleteSpaceArtifact, environmentId);
 }

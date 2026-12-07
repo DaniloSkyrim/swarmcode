@@ -39,7 +39,14 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
 
-export function setNotificationBadge(count: number) {
+export type NotificationBadgeSource = "threads" | "needsYou";
+
+const badgeKeysBySource: Record<NotificationBadgeSource, Set<string>> = {
+  threads: new Set<string>(),
+  needsYou: new Set<string>(),
+};
+
+function writeNotificationBadge(count: number) {
   const bridge = window.desktopBridge;
   let image: string | null = null;
   if (count > 0 && (!bridge || bridge.getClientPlatform() === "win32")) {
@@ -79,6 +86,40 @@ export function setNotificationBadge(count: number) {
     }
   }
   void bridge?.setNotificationBadge({ count, image }).catch(() => undefined);
+}
+
+function flushAggregatedNotificationBadge(): number {
+  const union = new Set<string>();
+  for (const key of badgeKeysBySource.threads) union.add(key);
+  for (const key of badgeKeysBySource.needsYou) union.add(key);
+  writeNotificationBadge(union.size);
+  return union.size;
+}
+
+/**
+ * Updates one notification badge source with its active deduplication keys and writes the
+ * deduplicated union count across all sources to the desktop dock/taskbar badge and web favicon.
+ */
+export function setNotificationBadgeSource(
+  source: NotificationBadgeSource,
+  keys: ReadonlySet<string> | ReadonlyArray<string>,
+): number {
+  const next = new Set<string>();
+  for (const rawKey of keys) {
+    const trimmed = rawKey.trim();
+    if (trimmed.length > 0) next.add(trimmed);
+  }
+  badgeKeysBySource[source] = next;
+  return flushAggregatedNotificationBadge();
+}
+
+export function setNotificationBadge(count: number) {
+  const normalized = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  const syntheticKeys: string[] = [];
+  for (let index = 0; index < normalized; index += 1) {
+    syntheticKeys.push(`legacy-thread:${index}`);
+  }
+  setNotificationBadgeSource("threads", syntheticKeys);
 }
 
 let audioContext: AudioContext | undefined;
