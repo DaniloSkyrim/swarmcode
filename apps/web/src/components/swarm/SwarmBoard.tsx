@@ -8,15 +8,18 @@ import type { AgySwarmPost, AgySwarmSnapshot, ScopedThreadRef } from "@t3tools/c
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
+  ArchiveIcon,
   ArrowDownIcon,
   ArrowDownToLineIcon,
   ArrowRightIcon,
   ChevronUpIcon,
   CopyIcon,
   CornerUpRightIcon,
+  FileTextIcon,
   HashIcon,
   InfoIcon,
   ListFilterIcon,
+  PlusIcon,
   QuoteIcon,
   ReplyIcon,
   SearchIcon,
@@ -49,7 +52,9 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Label } from "../ui/label";
 import {
   Menu,
   MenuGroupLabel,
@@ -60,6 +65,8 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { MiddleTruncate } from "../ui/middle-truncate";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle } from "../ui/toggle";
@@ -521,6 +528,7 @@ function PostRowView(props: {
               </div>
             ) : null}
             <SeqCitationStrip refs={refs} onJumpToSeq={props.onJumpToSeq} />
+            {post.spillPath ? <PostSpillPreview seq={post.seq} spillPath={post.spillPath} /> : null}
             {long ? (
               <Button
                 variant="ghost-muted"
@@ -559,6 +567,7 @@ const PostRow = memo(
   (previous, next) =>
     previous.post.seq === next.post.seq &&
     previous.post.text === next.post.text &&
+    previous.post.spillPath === next.post.spillPath &&
     previous.bee === next.bee &&
     previous.cue?.key === next.cue?.key &&
     previous.unreadDivider === next.unreadDivider &&
@@ -571,6 +580,282 @@ const PostRow = memo(
     previous.threadRef.environmentId === next.threadRef.environmentId &&
     previous.threadRef.threadId === next.threadRef.threadId,
 );
+
+function PostSpillPreview(props: { readonly seq: number; readonly spillPath: string }) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+
+  const handleCopyPath = () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(props.spillPath).then(
+      () => {
+        toastManager.add({ type: "success", title: gt`Copied spilled post path` });
+      },
+      () => {
+        toastManager.add({ type: "error", title: gt`Could not copy path` });
+      },
+    );
+  };
+
+  return (
+    <div className="flex items-center gap-1.5 pt-0.5">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="micro"
+              data-testid={`post-spill-trigger-${props.seq}`}
+            />
+          }
+        >
+          <FileTextIcon />
+          <T>Spilled output</T>
+        </PopoverTrigger>
+        <PopoverPopup align="start" sideOffset={6} className="w-[min(24rem,calc(100vw-2rem))]">
+          <div className="flex flex-col gap-2" data-testid={`post-spill-popover-${props.seq}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                <T>Full spilled post path</T>
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="micro"
+                data-testid={`post-spill-copy-${props.seq}`}
+                onClick={handleCopyPath}
+              >
+                <CopyIcon />
+                <T>Copy path</T>
+              </Button>
+            </div>
+            <div className="rounded-md border border-border/60 bg-muted/35 px-2.5 py-2 font-mono text-2xs break-all text-foreground">
+              {props.spillPath}
+            </div>
+            <p className="text-2xs text-muted-foreground">
+              <T>
+                Long board posts auto-spill to the shared swarm directory to keep live board frames
+                fast.
+              </T>
+            </p>
+          </div>
+        </PopoverPopup>
+      </Popover>
+      <span className="min-w-0 flex-1 font-mono text-2xs text-muted-foreground">
+        <MiddleTruncate value={props.spillPath} showTitle={false} />
+      </span>
+    </div>
+  );
+}
+
+const VALID_CHANNEL_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/u;
+
+function BoardChannelManagerPopover(props: {
+  readonly swarm: AgySwarmSnapshot;
+  readonly threadRef: ScopedThreadRef;
+  readonly onSelectChannel: (channel: string | null) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const idBase = useId();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [topic, setTopic] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const canManageChannels = useAtomValue(
+    agySwarmEnvironment.channel.permissionAtom(props.threadRef.environmentId),
+  );
+  const manageChannel = useOrchestrationCommand(agySwarmEnvironment.channel, {
+    label: "manage swarm channel",
+  });
+
+  if (!canManageChannels) return null;
+
+  const normalizedName = name.trim().toLowerCase().replace(/^#/u, "");
+  const nameInvalid = normalizedName.length > 0 && !VALID_CHANNEL_NAME.test(normalizedName);
+  const archivableChannels = props.swarm.channels.filter(
+    (entry) => !entry.archived && entry.name !== MAIN_CHANNEL,
+  );
+
+  const handleCreate = async () => {
+    if (pending || normalizedName.length === 0 || nameInvalid) return;
+    setPending(true);
+    setError(null);
+    const trimmedTopic = topic.trim();
+    const result = await manageChannel({
+      environmentId: props.threadRef.environmentId,
+      input: {
+        threadId: props.threadRef.threadId,
+        op: "create",
+        channel: normalizedName,
+        ...(trimmedTopic ? { topic: trimmedTopic } : {}),
+      },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      setError(
+        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ??
+          gt`Could not create channel.`,
+      );
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Created #${{ channel: normalizedName }}`,
+      description: result.value.message,
+    });
+    setName("");
+    setTopic("");
+    props.onSelectChannel(normalizedName);
+    setOpen(false);
+  };
+
+  const handleArchive = async (channelName: string) => {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    const result = await manageChannel({
+      environmentId: props.threadRef.environmentId,
+      input: {
+        threadId: props.threadRef.threadId,
+        op: "archive",
+        channel: channelName,
+      },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      setError(
+        thrownErrorMessage(squashAtomCommandFailure(result), resolve) ??
+          gt`Could not archive channel.`,
+      );
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: gt`Archived #${{ channel: channelName }}`,
+      description: result.value.message,
+    });
+    props.onSelectChannel(null);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="icon-xs"
+            aria-label={gt`Manage channels`}
+            data-testid="swarm-board-manage-channels-trigger"
+          />
+        }
+      >
+        <HashIcon />
+      </PopoverTrigger>
+      <PopoverPopup align="end" sideOffset={6} className="w-[min(22rem,calc(100vw-2rem))]">
+        <div className="flex flex-col gap-3" data-testid="swarm-board-manage-channels-popover">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-semibold text-foreground">
+              <T>Board channels</T>
+            </span>
+            <span className="text-2xs text-muted-foreground">
+              <T>Create topic channels or archive finished workstream channels.</T>
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-muted/20 p-2.5">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${idBase}-channel-name`}>
+                <T>New channel</T>
+              </Label>
+              <Input
+                id={`${idBase}-channel-name`}
+                size="sm"
+                value={name}
+                disabled={pending}
+                placeholder="api-review"
+                aria-invalid={nameInvalid || undefined}
+                onChange={(event) => setName(event.currentTarget.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${idBase}-channel-topic`}>
+                <T>Topic (optional)</T>
+              </Label>
+              <Input
+                id={`${idBase}-channel-topic`}
+                size="sm"
+                value={topic}
+                disabled={pending}
+                placeholder={gt`Contract reviews and wire schema changes`}
+                onChange={(event) => setTopic(event.currentTarget.value)}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="default"
+              size="xs"
+              disabled={pending || normalizedName.length === 0 || nameInvalid}
+              data-testid="swarm-board-create-channel-submit"
+              onClick={() => void handleCreate()}
+            >
+              <PlusIcon />
+              {pending ? <T>Creating…</T> : <T>Create channel</T>}
+            </Button>
+          </div>
+
+          {archivableChannels.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <T>Active channels</T>
+              </span>
+              <ul className="flex flex-col gap-1">
+                {archivableChannels.map((channel) => (
+                  <li
+                    key={channel.name}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/55 bg-background/60 px-2 py-1 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-foreground">#{channel.name}</div>
+                      {channel.topic ? (
+                        <div className="truncate text-2xs text-muted-foreground">
+                          {channel.topic}
+                        </div>
+                      ) : null}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost-muted"
+                      size="micro"
+                      disabled={pending}
+                      data-testid={`swarm-board-archive-channel-${channel.name}`}
+                      onClick={() => void handleArchive(channel.name)}
+                    >
+                      <ArchiveIcon />
+                      <T>Archive</T>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {error ? (
+            <p role="alert" className="text-xs text-destructive-foreground">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
 
 function BoardFilterMenu(props: {
   swarm: AgySwarmSnapshot;
@@ -1312,6 +1597,11 @@ function SwarmBoardView(props: {
             beeByName={beeByName}
             filter={effectiveFilter}
             onFilterChange={onFilterChange}
+          />
+          <BoardChannelManagerPopover
+            swarm={props.swarm}
+            threadRef={props.threadRef}
+            onSelectChannel={handleSelectChannel}
           />
           <Tooltip>
             <TooltipTrigger

@@ -7,9 +7,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { LegendList } from "@legendapp/list/react";
 import {
+  AGY_SWARM_LAND_STRATEGIES,
+  type AgySwarmLandStrategy,
   type AgySwarmMember,
   type AgySwarmSnapshot,
+  type AgySwarmWorktreePreviewItem,
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
   type ServerProvider,
@@ -17,8 +21,10 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
+  CompassIcon,
   CopyIcon,
   ExternalLinkIcon,
+  FileDiffIcon,
   FileTextIcon,
   FolderIcon,
   GitBranchIcon,
@@ -26,6 +32,7 @@ import {
   MessageSquareIcon,
   NetworkIcon,
   OctagonXIcon,
+  PauseIcon,
   PlayIcon,
   RotateCwIcon,
   SearchIcon,
@@ -34,8 +41,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { type ReactNode, memo, useEffect, useRef, useState } from "react";
+import { type ReactNode, memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { SwarmConsolidateWorktreesDrawer, SwarmWorktreeDiffDrawer } from "~/agy/swarm";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn, isMacPlatform } from "~/lib/utils";
@@ -44,6 +52,7 @@ import { useEnvironmentProviders } from "~/state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
@@ -59,11 +68,15 @@ import {
 } from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Empty, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MEMBER_STATE_TEXT, SwarmAvatar, SwarmStateDot, useMemberStateLabel } from "./SwarmAvatar";
@@ -100,6 +113,365 @@ const CONTEXT_TONE_BAR: Record<"normal" | "warning" | "danger", string> = {
   warning: "bg-warning",
   danger: "bg-destructive",
 };
+
+const LAND_STRATEGY_LABELS: Record<AgySwarmLandStrategy, string | Msg> = {
+  merge: msg("Merge"),
+  squash: msg("Squash"),
+  "cherry-pick": msg("Cherry-pick"),
+};
+
+const VIRTUALIZE_MEMBERS_THRESHOLD = 15;
+
+type VirtualMemberRow =
+  | {
+      readonly kind: "section";
+      readonly key: string;
+      readonly label: ReactNode;
+      readonly count: number;
+      readonly tone?: "warning" | "info" | undefined;
+    }
+  | {
+      readonly kind: "member";
+      readonly key: string;
+      readonly member: AgySwarmMember;
+    };
+
+function MemberRedirectPopover(props: {
+  readonly memberName: string;
+  readonly swarmThreadRef: ScopedThreadRef;
+  readonly disabled?: boolean | undefined;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const [open, setOpen] = useState(false);
+  const [instruction, setInstruction] = useState("");
+  const [pending, setPending] = useState(false);
+  const redirectMember = useOrchestrationCommand(agySwarmEnvironment.redirect, {
+    label: "redirect swarm worker",
+  });
+
+  const handleSubmit = async () => {
+    const trimmed = instruction.trim();
+    if (!trimmed || pending) return;
+    setPending(true);
+    const result = await redirectMember({
+      environmentId: props.swarmThreadRef.environmentId,
+      input: {
+        threadId: props.swarmThreadRef.threadId,
+        name: props.memberName,
+        instruction: trimmed,
+      },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not redirect @${{ member: props.memberName }}`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Redirected @${{ member: props.memberName }}`,
+      description: result.value.message,
+    });
+    setInstruction("");
+    setOpen(false);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="micro"
+            disabled={props.disabled}
+            data-testid={`member-redirect-trigger-${props.memberName}`}
+          />
+        }
+      >
+        <CompassIcon />
+        <T>Redirect</T>
+      </PopoverTrigger>
+      <PopoverPopup align="start" sideOffset={6} className="w-[min(20rem,calc(100vw-2rem))]">
+        <div
+          className="flex flex-col gap-2"
+          data-testid={`member-redirect-popover-${props.memberName}`}
+        >
+          <span className="text-xs font-semibold text-foreground">
+            <T>
+              Redirect @<Var>{props.memberName}</Var>
+            </T>
+          </span>
+          <Textarea
+            rows={3}
+            value={instruction}
+            disabled={pending}
+            placeholder={gt`New direction or priority override…`}
+            aria-label={gt`Redirect instruction for ${{ member: props.memberName }}`}
+            onChange={(event) => setInstruction(event.currentTarget.value)}
+          />
+          <div className="flex justify-end gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={pending}
+              onClick={() => setOpen(false)}
+            >
+              <T>Cancel</T>
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="xs"
+              disabled={pending || instruction.trim().length === 0}
+              data-testid={`member-redirect-submit-${props.memberName}`}
+              onClick={() => void handleSubmit()}
+            >
+              {pending ? <T>Sending…</T> : <T>Send redirect</T>}
+            </Button>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+function MemberDirectLandPopover(props: {
+  readonly member: AgySwarmMember;
+  readonly swarmThreadRef: ScopedThreadRef;
+  readonly canPreview: boolean;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const [open, setOpen] = useState(false);
+  const [strategy, setStrategy] = useState<AgySwarmLandStrategy>("merge");
+  const [killAfter, setKillAfter] = useState(true);
+  const [previewState, setPreviewState] = useState<{
+    readonly requestKey: string | null;
+    readonly item: AgySwarmWorktreePreviewItem | null;
+    readonly error: string | null;
+  }>({
+    requestKey: null,
+    item: null,
+    error: null,
+  });
+  const [landing, setLanding] = useState(false);
+
+  const previewWorktree = useAtomCommand(agySwarmEnvironment.worktreePreview, {
+    label: "preview worker branch landing",
+    reportFailure: false,
+  });
+  const landWorktree = useOrchestrationCommand(agySwarmEnvironment.land, {
+    label: "land worker branch",
+  });
+
+  const previewRequestKey =
+    open && props.canPreview
+      ? `${props.swarmThreadRef.environmentId}:${props.swarmThreadRef.threadId}:${props.member.name}:${strategy}`
+      : null;
+
+  const loadMemberPreview = useEffectEvent((activeKey: string, isCancelled: () => boolean) => {
+    void previewWorktree({
+      environmentId: props.swarmThreadRef.environmentId,
+      input: {
+        threadId: props.swarmThreadRef.threadId,
+        names: [props.member.name],
+        strategy,
+      },
+    }).then((result) => {
+      if (isCancelled()) return;
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        setPreviewState((current) => ({
+          requestKey: activeKey,
+          item: current.item,
+          error:
+            thrownErrorMessage(squashAtomCommandFailure(result), resolve) ??
+            gt`Preview unavailable`,
+        }));
+        return;
+      }
+      setPreviewState({
+        requestKey: activeKey,
+        item: result.value.items[0] ?? null,
+        error: null,
+      });
+    });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads live git merge preview when land popover opens or strategy changes
+  useEffect(() => {
+    if (previewRequestKey === null) return;
+    let cancelled = false;
+    loadMemberPreview(previewRequestKey, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [previewRequestKey]);
+
+  const previewLoading =
+    previewRequestKey !== null && previewState.requestKey !== previewRequestKey;
+  const previewItem = previewState.item;
+  const previewError = previewState.error;
+
+  const handleLand = async () => {
+    if (landing) return;
+    setLanding(true);
+    const result = await landWorktree({
+      environmentId: props.swarmThreadRef.environmentId,
+      input: {
+        threadId: props.swarmThreadRef.threadId,
+        name: props.member.name,
+        strategy,
+        killAfter,
+      },
+    });
+    setLanding(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not land @${{ member: props.member.name }}`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: result.value.landed ? "success" : "warning",
+      title: result.value.landed
+        ? gt`Landed @${{ member: props.member.name }}`
+        : gt`Landing conflict on @${{ member: props.member.name }}`,
+      description: result.value.message,
+    });
+    if (result.value.landed) {
+      setOpen(false);
+    }
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="micro"
+            data-testid={`member-land-trigger-${props.member.name}`}
+          />
+        }
+      >
+        <GitBranchIcon />
+        <T>Land worktree</T>
+      </PopoverTrigger>
+      <PopoverPopup align="start" sideOffset={6} className="w-[min(21rem,calc(100vw-2rem))]">
+        <div
+          className="flex flex-col gap-2.5"
+          data-testid={`member-land-popover-${props.member.name}`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-foreground">
+              <T>
+                Land @<Var>{props.member.name}</Var>
+              </T>
+            </span>
+            {previewLoading ? (
+              <Spinner size="xs" />
+            ) : previewItem ? (
+              <Badge variant={previewItem.clean ? "success" : "error"} size="sm">
+                {previewItem.clean ? <T>Clean</T> : <T>Conflict</T>}
+              </Badge>
+            ) : null}
+          </div>
+
+          {previewItem ? (
+            <div className="flex flex-col gap-1 rounded-md border border-border/60 bg-muted/25 px-2.5 py-1.5 font-mono text-2xs text-muted-foreground">
+              <div>
+                {gt`${{ count: previewItem.aheadCommits }} commits`} ·{" "}
+                {gt`${{ files: previewItem.diffStat.filesChanged }} files`} (+
+                {previewItem.diffStat.insertions}/-{previewItem.diffStat.deletions})
+              </div>
+              {previewItem.conflicts.length > 0 ? (
+                <div className="text-destructive-foreground">
+                  <T>Conflicts:</T> {previewItem.conflicts.join(", ")}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {previewError ? <p className="text-2xs text-warning-foreground">{previewError}</p> : null}
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              <T>Strategy</T>
+            </span>
+            <Select
+              value={strategy}
+              disabled={landing}
+              onValueChange={(value) => {
+                if (value === "merge" || value === "squash" || value === "cherry-pick") {
+                  setStrategy(value);
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Land strategy`}>
+                <SelectValue>{resolve(LAND_STRATEGY_LABELS[strategy])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {AGY_SWARM_LAND_STRATEGIES.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {resolve(LAND_STRATEGY_LABELS[option])}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-foreground">
+            <Checkbox
+              checked={killAfter}
+              disabled={landing}
+              onCheckedChange={(checked) => setKillAfter(checked === true)}
+            />
+            <span>
+              <T>Retire worker after landing</T>
+            </span>
+          </label>
+
+          <div className="flex justify-end gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={landing}
+              onClick={() => setOpen(false)}
+            >
+              <T>Cancel</T>
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="xs"
+              disabled={landing}
+              data-testid={`member-land-submit-${props.member.name}`}
+              onClick={() => void handleLand()}
+            >
+              <GitBranchIcon />
+              {landing ? <T>Landing…</T> : <T>Land now</T>}
+            </Button>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
 
 function copyText(value: string, successTitle: string, errorTitle: string) {
   if (typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -193,15 +565,23 @@ function MemberInspector(props: {
   member: AgySwarmMember;
   head: number;
   current: boolean;
+  swarmThreadRef: ScopedThreadRef;
   canRetry: boolean;
   canStop: boolean;
+  canPause: boolean;
+  canResume: boolean;
+  canRedirect: boolean;
+  canDiff: boolean;
+  canPreview: boolean;
   canLand: boolean;
   canKill: boolean;
   retrying: boolean;
   stopping: boolean;
+  pausing: boolean;
   onRetry: (member: AgySwarmMember) => void;
   onStopTurn: (member: AgySwarmMember) => void;
-  onAskLand: (member: AgySwarmMember) => void;
+  onTogglePause: (member: AgySwarmMember) => void;
+  onInspectDiff: (memberName: string) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
   onNavigateToBoardMember?: ((name: string) => void) | undefined;
@@ -211,15 +591,18 @@ function MemberInspector(props: {
   const [briefExpanded, setBriefExpanded] = useState(false);
   const { member } = props;
   const live = member.state !== "killed";
+  const isPaused = member.paused === true;
   const showStop = live && props.canStop && member.state === "working";
+  const showPauseResume = live && (isPaused ? props.canResume : props.canPause);
   const showRetry =
-    live && props.canRetry && (member.state === "stopped" || member.state === "waiting");
-  const showLand =
     live &&
-    props.canLand &&
-    member.role !== "coordinator" &&
-    member.workspace === "worktree" &&
-    Boolean(member.branch);
+    !isPaused &&
+    props.canRetry &&
+    (member.state === "stopped" || member.state === "waiting");
+  const hasWorktreeBranch = member.workspace === "worktree" && Boolean(member.branch);
+  const showDiff = live && props.canDiff && hasWorktreeBranch;
+  const showLand = live && props.canLand && member.role !== "coordinator" && hasWorktreeBranch;
+  const showRedirect = live && props.canRedirect;
   const showKill = live && props.canKill && member.role !== "coordinator";
   const unread = memberUnreadCount(member, props.head);
   const usage = memberContextUsage(member.metrics);
@@ -245,6 +628,18 @@ function MemberInspector(props: {
             <T>Open thread</T>
           </Button>
         ) : null}
+        {showDiff ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="micro"
+            data-testid={`member-inspect-diff-${member.name}`}
+            onClick={() => props.onInspectDiff(member.name)}
+          >
+            <FileDiffIcon />
+            <T>Inspect Diff</T>
+          </Button>
+        ) : null}
         {props.onNavigateToBoardMember ? (
           <Button
             variant="ghost-muted"
@@ -264,6 +659,22 @@ function MemberInspector(props: {
             <NetworkIcon />
             <T>Graph</T>
           </Button>
+        ) : null}
+        {showPauseResume ? (
+          <Button
+            type="button"
+            variant={isPaused ? "default" : "ghost-muted"}
+            size="micro"
+            disabled={props.pausing}
+            data-testid={`member-pause-resume-${member.name}`}
+            onClick={() => props.onTogglePause(member)}
+          >
+            {isPaused ? <PlayIcon /> : <PauseIcon />}
+            {isPaused ? <T>Resume</T> : <T>Pause</T>}
+          </Button>
+        ) : null}
+        {showRedirect ? (
+          <MemberRedirectPopover memberName={member.name} swarmThreadRef={props.swarmThreadRef} />
         ) : null}
         {showStop ? (
           <Button
@@ -288,10 +699,11 @@ function MemberInspector(props: {
           </Button>
         ) : null}
         {showLand ? (
-          <Button variant="ghost-muted" size="micro" onClick={() => props.onAskLand(member)}>
-            <GitBranchIcon />
-            <T>Ask to land</T>
-          </Button>
+          <MemberDirectLandPopover
+            member={member}
+            swarmThreadRef={props.swarmThreadRef}
+            canPreview={props.canPreview}
+          />
         ) : null}
         {showKill ? (
           <Button
@@ -524,14 +936,21 @@ function MemberCardView(props: {
   swarmThreadRef: ScopedThreadRef;
   canRetry: boolean;
   canStop: boolean;
+  canPause: boolean;
+  canResume: boolean;
+  canRedirect: boolean;
+  canDiff: boolean;
+  canPreview: boolean;
   canLand: boolean;
   canKill: boolean;
   retrying: boolean;
   stopping: boolean;
+  pausing: boolean;
   onToggleExpanded: (name: string) => void;
   onRetry: (member: AgySwarmMember) => void;
   onStopTurn: (member: AgySwarmMember) => void;
-  onAskLand: (member: AgySwarmMember) => void;
+  onTogglePause: (member: AgySwarmMember) => void;
+  onInspectDiff: (memberName: string) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
   onNavigateToBoardMember?: ((name: string) => void) | undefined;
@@ -627,6 +1046,16 @@ function MemberCardView(props: {
                   ) : null}
                 </Badge>
               ) : null}
+              {live && member.paused === true ? (
+                <Badge
+                  variant="warning"
+                  size="sm"
+                  data-testid={`member-paused-badge-${member.name}`}
+                >
+                  <PauseIcon />
+                  <T>Paused</T>
+                </Badge>
+              ) : null}
               {live && member.lastFailureClass === "usage_limit" ? (
                 <Tooltip>
                   <TooltipTrigger render={<Badge variant="warning" size="sm" />}>
@@ -655,6 +1084,28 @@ function MemberCardView(props: {
                 </span>
               ) : null}
               <div className="ms-auto flex shrink-0 items-center gap-1">
+                {live && (member.paused ? props.canResume : props.canPause) ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="ghost-muted"
+                          size="icon-micro"
+                          aria-label={
+                            member.paused
+                              ? gt`Resume ${{ member: member.name }}`
+                              : gt`Pause ${{ member: member.name }}`
+                          }
+                          disabled={props.pausing}
+                          onClick={() => props.onTogglePause(member)}
+                        />
+                      }
+                    >
+                      {member.paused ? <PlayIcon /> : <PauseIcon />}
+                    </TooltipTrigger>
+                    <TooltipPopup>{member.paused ? gt`Resume` : gt`Pause`}</TooltipPopup>
+                  </Tooltip>
+                ) : null}
                 {live && member.state === "working" && props.canStop ? (
                   <Tooltip>
                     <TooltipTrigger
@@ -759,6 +1210,9 @@ function MemberCardView(props: {
                     memberState={member.state}
                     lastFailureClass={member.lastFailureClass}
                     swarmThreadRef={props.swarmThreadRef}
+                    failoverCount={member.failoverCount}
+                    activeFailoverFrom={member.activeFailoverFrom}
+                    budgetStatus={member.budgetStatus}
                   />
                 ) : modelLabel ? (
                   <span className="inline-flex max-w-[9.5rem] items-center gap-1 font-mono text-2xs text-muted-foreground/80">
@@ -790,15 +1244,23 @@ function MemberCardView(props: {
             member={member}
             head={props.head}
             current={props.current}
+            swarmThreadRef={props.swarmThreadRef}
             canRetry={props.canRetry}
             canStop={props.canStop}
+            canPause={props.canPause}
+            canResume={props.canResume}
+            canRedirect={props.canRedirect}
+            canDiff={props.canDiff}
+            canPreview={props.canPreview}
             canLand={props.canLand}
             canKill={props.canKill}
             retrying={props.retrying}
             stopping={props.stopping}
+            pausing={props.pausing}
             onRetry={props.onRetry}
             onStopTurn={props.onStopTurn}
-            onAskLand={props.onAskLand}
+            onTogglePause={props.onTogglePause}
+            onInspectDiff={props.onInspectDiff}
             onRequestKill={props.onRequestKill}
             onOpen={props.onOpen}
             onNavigateToBoardMember={props.onNavigateToBoardMember}
@@ -830,14 +1292,21 @@ const MemberCard = memo(
     previous.swarmThreadRef.threadId === next.swarmThreadRef.threadId &&
     previous.canRetry === next.canRetry &&
     previous.canStop === next.canStop &&
+    previous.canPause === next.canPause &&
+    previous.canResume === next.canResume &&
+    previous.canRedirect === next.canRedirect &&
+    previous.canDiff === next.canDiff &&
+    previous.canPreview === next.canPreview &&
     previous.canLand === next.canLand &&
     previous.canKill === next.canKill &&
     previous.retrying === next.retrying &&
     previous.stopping === next.stopping &&
+    previous.pausing === next.pausing &&
     previous.onToggleExpanded === next.onToggleExpanded &&
     previous.onRetry === next.onRetry &&
     previous.onStopTurn === next.onStopTurn &&
-    previous.onAskLand === next.onAskLand &&
+    previous.onTogglePause === next.onTogglePause &&
+    previous.onInspectDiff === next.onInspectDiff &&
     previous.onRequestKill === next.onRequestKill &&
     previous.onOpen === next.onOpen &&
     previous.onNavigateToBoardMember === next.onNavigateToBoardMember &&
@@ -892,6 +1361,9 @@ export function SwarmMembers(props: {
   );
   const [retryingNames, setRetryingNames] = useState<ReadonlySet<string>>(() => new Set());
   const [stoppingNames, setStoppingNames] = useState<ReadonlySet<string>>(() => new Set());
+  const [pausingNames, setPausingNames] = useState<ReadonlySet<string>>(() => new Set());
+  const [diffMemberName, setDiffMemberName] = useState<string | null>(null);
+  const [consolidateOpen, setConsolidateOpen] = useState(false);
   const [killPrompt, setKillPrompt] = useState<{
     member: AgySwarmMember;
     dirtyReason: string | null;
@@ -906,8 +1378,23 @@ export function SwarmMembers(props: {
   const canKill = useAtomValue(
     agySwarmEnvironment.kill.permissionAtom(props.threadRef.environmentId),
   );
-  const canPost = useAtomValue(
-    agySwarmEnvironment.post.permissionAtom(props.threadRef.environmentId),
+  const canPause = useAtomValue(
+    agySwarmEnvironment.pause.permissionAtom(props.threadRef.environmentId),
+  );
+  const canResume = useAtomValue(
+    agySwarmEnvironment.resume.permissionAtom(props.threadRef.environmentId),
+  );
+  const canRedirect = useAtomValue(
+    agySwarmEnvironment.redirect.permissionAtom(props.threadRef.environmentId),
+  );
+  const canDiff = useAtomValue(
+    agySwarmEnvironment.worktreeDiff.permissionAtom(props.threadRef.environmentId),
+  );
+  const canPreview = useAtomValue(
+    agySwarmEnvironment.worktreePreview.permissionAtom(props.threadRef.environmentId),
+  );
+  const canLand = useAtomValue(
+    agySwarmEnvironment.land.permissionAtom(props.threadRef.environmentId),
   );
   const canStop = useEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationOperateScope);
   const retryMember = useOrchestrationCommand(agySwarmEnvironment.retry, {
@@ -916,8 +1403,11 @@ export function SwarmMembers(props: {
   const stopTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
     label: "stop swarm member turn",
   });
-  const postToBoard = useOrchestrationCommand(agySwarmEnvironment.post, {
-    label: "request coordinator to land branch",
+  const pauseMember = useOrchestrationCommand(agySwarmEnvironment.pause, {
+    label: "pause swarm member",
+  });
+  const resumeMember = useOrchestrationCommand(agySwarmEnvironment.resume, {
+    label: "resume swarm member",
   });
   const killMember = useOrchestrationCommand(agySwarmEnvironment.kill, {
     label: "retire swarm worker",
@@ -1057,23 +1547,32 @@ export function SwarmMembers(props: {
     void handleStopTurn(target);
   });
 
-  const handleAskLand = useStableCallback(async (member: AgySwarmMember) => {
-    const branch = member.branch;
-    if (!branch) return;
-    const result = await postToBoard({
-      environmentId: props.threadRef.environmentId,
-      input: {
-        threadId: props.threadRef.threadId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- board command for coordinator agent
-        text: `@coordinator Please land @${member.name}'s branch (${branch}) using t3_swarm{action:"land", name:"${member.name}"}.`,
-        channel: "main",
-      },
+  const handleTogglePause = useStableCallback(async (member: AgySwarmMember) => {
+    if (pausingNames.has(member.name)) return;
+    setPausingNames((current) => new Set(current).add(member.name));
+    const resuming = member.paused === true;
+    const result = resuming
+      ? await resumeMember({
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId, name: member.name },
+        })
+      : await pauseMember({
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId, name: member.name },
+        });
+    setPausingNames((current) => {
+      if (!current.has(member.name)) return current;
+      const next = new Set(current);
+      next.delete(member.name);
+      return next;
     });
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       toastManager.add({
         type: "error",
-        title: gt`Couldn't request landing @${{ member: member.name }}`,
+        title: resuming
+          ? gt`Couldn't resume @${{ member: member.name }}`
+          : gt`Couldn't pause @${{ member: member.name }}`,
         description:
           thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
       });
@@ -1081,13 +1580,19 @@ export function SwarmMembers(props: {
     }
     toastManager.add({
       type: "success",
-      title: gt`Asked @coordinator to land @${{ member: member.name }}`,
-      description: branch,
+      title: resuming
+        ? gt`Resumed @${{ member: member.name }}`
+        : gt`Paused @${{ member: member.name }}`,
+      description: result.value.message,
     });
   });
 
-  const onAskLandMember = useStableCallback((target: AgySwarmMember) => {
-    void handleAskLand(target);
+  const onTogglePauseMember = useStableCallback((target: AgySwarmMember) => {
+    void handleTogglePause(target);
+  });
+
+  const onInspectDiffMember = useStableCallback((memberName: string) => {
+    setDiffMemberName(memberName);
   });
 
   const onRequestKillMember = useStableCallback((target: AgySwarmMember) => {
@@ -1154,14 +1659,21 @@ export function SwarmMembers(props: {
         swarmThreadRef={props.threadRef}
         canRetry={canRetry}
         canStop={canStop}
-        canLand={canPost}
+        canPause={canPause}
+        canResume={canResume}
+        canRedirect={canRedirect}
+        canDiff={canDiff}
+        canPreview={canPreview}
+        canLand={canLand}
         canKill={canKill}
         retrying={retryingNames.has(member.name)}
         stopping={stoppingNames.has(member.name)}
+        pausing={pausingNames.has(member.name)}
         onToggleExpanded={toggleExpanded}
         onRetry={onRetryMember}
         onStopTurn={onStopTurnMember}
-        onAskLand={onAskLandMember}
+        onTogglePause={onTogglePauseMember}
+        onInspectDiff={onInspectDiffMember}
         onRequestKill={onRequestKillMember}
         onOpen={openMember}
         onNavigateToBoardMember={props.onNavigateToBoardMember}
@@ -1169,6 +1681,44 @@ export function SwarmMembers(props: {
       />
     );
   };
+
+  const unmergedWorktreeCount = props.swarm.members.filter(
+    (member) =>
+      member.state !== "killed" &&
+      member.role !== "coordinator" &&
+      member.workspace === "worktree" &&
+      Boolean(member.branch) &&
+      ((member.worktreeUnmergedCommits ?? 0) > 0 || member.worktreeDirty === true),
+  ).length;
+
+  const visibleLiveCount =
+    groups.coordinators.length +
+    groups.needsInput.length +
+    groups.working.length +
+    groups.standingBy.length;
+  const shouldVirtualize = visibleLiveCount > VIRTUALIZE_MEMBERS_THRESHOLD;
+  const virtualRows: VirtualMemberRow[] = [];
+  if (shouldVirtualize) {
+    const appendGroup = (
+      key: string,
+      label: ReactNode,
+      items: ReadonlyArray<AgySwarmMember>,
+      tone?: "warning" | "info",
+    ) => {
+      if (items.length === 0) return;
+      virtualRows.push({ kind: "section", key: `sec:${key}`, label, count: items.length, tone });
+      for (const item of items) {
+        virtualRows.push({ kind: "member", key: `mem:${item.name}`, member: item });
+      }
+    };
+    appendGroup("coordinators", <T>Coordinator</T>, groups.coordinators);
+    appendGroup("needs-input", <T>Needs input</T>, groups.needsInput, "warning");
+    appendGroup("working", <T>Working</T>, groups.working, "info");
+    appendGroup("standing-by", <T>Standing by</T>, groups.standingBy);
+    if (groups.retired.length > 0 && (retiredOpen || query.trim() !== "" || focusedIsRetired)) {
+      appendGroup("retired", <T>Retired</T>, groups.retired);
+    }
+  }
 
   const empty =
     groups.coordinators.length +
@@ -1230,8 +1780,28 @@ export function SwarmMembers(props: {
               </button>
             );
           })}
+          {unmergedWorktreeCount > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="micro"
+              className="ms-auto"
+              data-testid="swarm-members-consolidate-button"
+              onClick={() => setConsolidateOpen(true)}
+            >
+              <GitBranchIcon />
+              <T>
+                Consolidate (<Var>{unmergedWorktreeCount}</Var>)
+              </T>
+            </Button>
+          ) : null}
           {props.focusedMember ? (
-            <span className="ms-auto inline-flex h-6 items-center gap-1 rounded-md border border-info/35 bg-info/10 ps-2 pe-1 font-mono text-2xs text-info-foreground">
+            <span
+              className={cn(
+                "inline-flex h-6 items-center gap-1 rounded-md border border-info/35 bg-info/10 ps-2 pe-1 font-mono text-2xs text-info-foreground",
+                unmergedWorktreeCount === 0 && "ms-auto",
+              )}
+            >
               <span>@{props.focusedMember}</span>
               {props.onClearFocus ? (
                 <button
@@ -1256,6 +1826,37 @@ export function SwarmMembers(props: {
             </EmptyTitle>
           </EmptyHeader>
         </Empty>
+      ) : shouldVirtualize ? (
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="swarm-members-virtualized">
+          <LegendList<VirtualMemberRow>
+            data={virtualRows}
+            extraData={{ expandedNames, retryingNames, stoppingNames, pausingNames }}
+            keyExtractor={(row) => row.key}
+            estimatedItemSize={82}
+            drawDistance={480}
+            recycleItems={false}
+            className="min-h-0 flex-1 overscroll-contain pb-3"
+            renderItem={({ item }) =>
+              item.kind === "section" ? (
+                <div className="flex items-center gap-1.5 px-4 pt-3 pb-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground/80">
+                  <span
+                    className={cn(
+                      item.tone === "warning" && "text-warning-foreground",
+                      item.tone === "info" && "text-info-foreground",
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                  <span className="font-mono text-2xs font-normal tabular-nums text-muted-foreground/70">
+                    {item.count}
+                  </span>
+                </div>
+              ) : (
+                <ul className="list-none">{renderCard(item.member)}</ul>
+              )
+            }
+          />
+        </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
           {groups.coordinators.length > 0 ? (
@@ -1357,6 +1958,22 @@ export function SwarmMembers(props: {
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
+
+      <SwarmWorktreeDiffDrawer
+        open={diffMemberName !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setDiffMemberName(null);
+        }}
+        threadRef={props.threadRef}
+        memberName={diffMemberName}
+      />
+
+      <SwarmConsolidateWorktreesDrawer
+        open={consolidateOpen}
+        onOpenChange={setConsolidateOpen}
+        swarm={props.swarm}
+        threadRef={props.threadRef}
+      />
     </div>
   );
 }
