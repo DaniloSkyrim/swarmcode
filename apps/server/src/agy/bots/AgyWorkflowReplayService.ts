@@ -34,7 +34,7 @@ export class AgyWorkflowReplayError extends Schema.TaggedError<AgyWorkflowReplay
 
 const TEMPLATE_PARAM_PATTERN = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_-]{0,63})\s*\}\}/g;
 
-export function substituteWorkflowParameters(
+function substituteWorkflowParameters(
   raw: string,
   parameters: Readonly<Record<string, string>>,
 ): string {
@@ -43,7 +43,7 @@ export function substituteWorkflowParameters(
   );
 }
 
-export function resolveStepValue(
+function resolveStepValue(
   step: AgyWorkflowStep,
   parameters: Readonly<Record<string, string>>,
 ): string | undefined {

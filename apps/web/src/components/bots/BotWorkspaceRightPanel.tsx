@@ -26,7 +26,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AgyBotProfileV2Section,
+  AgyBotSpaceMembershipSection,
+  AgyPlaybookVersionsDrawer,
   AgyStructuredMemoryPanel,
+  AgyTriggersAndAuditPanel,
+  AgyWorkflowStepsEditor,
   ConnectedAgyBotLiveStatusStrip,
 } from "~/agy/bots";
 import type { ThreadStatusPill } from "~/components/Sidebar.logic";
@@ -431,47 +435,74 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                 />
               ) : null}
               {activeTab === "browser" ? (
-                <BotBrowserTab
-                  browserProfileId={props.bot.browserProfileId}
-                  onClearRecording={props.onClearRecording}
-                  onCreateDedicatedProfile={props.onCreateDedicatedBrowserProfile}
-                  onOpenBrowserTab={props.onOpenBrowserTab}
-                  onOpenEphemeralTab={props.onOpenEphemeralBrowserTab}
-                  onOpenPlaybooksTab={() => selectTab("playbooks")}
-                  onSavePlaybook={props.onSavePlaybook}
-                  onSelectProfile={props.onSelectBrowserProfile}
-                  onStartRecording={props.onStartShowMeRecording}
-                  onStopRecording={props.onStopShowMeRecording}
-                  playbookSlugs={props.playbooks.map((playbook) => playbook.slug)}
-                  profiles={props.browserProfiles}
-                  recording={props.recording}
-                />
+                <>
+                  <BotBrowserTab
+                    browserProfileId={props.bot.browserProfileId}
+                    onClearRecording={props.onClearRecording}
+                    onCreateDedicatedProfile={props.onCreateDedicatedBrowserProfile}
+                    onOpenBrowserTab={props.onOpenBrowserTab}
+                    onOpenEphemeralTab={props.onOpenEphemeralBrowserTab}
+                    onOpenPlaybooksTab={() => selectTab("playbooks")}
+                    onSavePlaybook={props.onSavePlaybook}
+                    onSelectProfile={props.onSelectBrowserProfile}
+                    onStartRecording={props.onStartShowMeRecording}
+                    onStopRecording={props.onStopShowMeRecording}
+                    playbookSlugs={props.playbooks.map((playbook) => playbook.slug)}
+                    profiles={props.browserProfiles}
+                    recording={props.recording}
+                  />
+                  {props.playbooks[0] ? (
+                    <AgyWorkflowStepsEditor
+                      botId={props.bot.id}
+                      environmentId={props.environmentId}
+                      initialSteps={[]}
+                      playbookSlug={props.playbooks[0].slug}
+                    />
+                  ) : null}
+                </>
               ) : null}
               {activeTab === "playbooks" ? (
-                <BotPlaybooksTab
-                  fileSha256ByPath={
-                    new Map(props.memoryFiles.map((file) => [file.relativePath, file.sha256]))
-                  }
-                  loading={loading.playbooks}
-                  onDeletePlaybook={props.onDeletePlaybook}
-                  onRunPlaybook={props.onRunPlaybook}
-                  onSavePlaybook={props.onSavePlaybook}
-                  onSchedulePlaybook={schedulePlaybook}
-                  playbooks={props.playbooks}
-                />
+                <>
+                  <BotPlaybooksTab
+                    fileSha256ByPath={
+                      new Map(props.memoryFiles.map((file) => [file.relativePath, file.sha256]))
+                    }
+                    loading={loading.playbooks}
+                    onDeletePlaybook={props.onDeletePlaybook}
+                    onRunPlaybook={props.onRunPlaybook}
+                    onSavePlaybook={props.onSavePlaybook}
+                    onSchedulePlaybook={schedulePlaybook}
+                    playbooks={props.playbooks}
+                  />
+                  {props.playbooks[0] ? (
+                    <AgyPlaybookVersionsDrawer
+                      botId={props.bot.id}
+                      environmentId={props.environmentId}
+                      onOpenChange={() => {}}
+                      open={false}
+                      playbookSlug={props.playbooks[0].slug}
+                    />
+                  ) : null}
+                </>
               ) : null}
               {activeTab === "schedules" ? (
-                <BotSchedulesTab
-                  environmentHttpBaseUrl={props.environmentHttpBaseUrl}
-                  loading={loading.schedules}
-                  onClearPrefill={() => setSchedulePrefill(null)}
-                  onCreateSchedule={props.onCreateSchedule}
-                  onDeleteSchedule={props.onDeleteSchedule}
-                  onRunSchedule={props.onRunSchedule}
-                  onToggleSchedule={props.onToggleSchedule}
-                  prefillPlaybook={schedulePrefill}
-                  schedules={props.schedules}
-                />
+                <>
+                  <BotSchedulesTab
+                    environmentHttpBaseUrl={props.environmentHttpBaseUrl}
+                    loading={loading.schedules}
+                    onClearPrefill={() => setSchedulePrefill(null)}
+                    onCreateSchedule={props.onCreateSchedule}
+                    onDeleteSchedule={props.onDeleteSchedule}
+                    onRunSchedule={props.onRunSchedule}
+                    onToggleSchedule={props.onToggleSchedule}
+                    prefillPlaybook={schedulePrefill}
+                    schedules={props.schedules}
+                  />
+                  <AgyTriggersAndAuditPanel
+                    botId={props.bot.id}
+                    environmentId={props.environmentId}
+                  />
+                </>
               ) : null}
               {activeTab === "ecosystem" ? (
                 <>
@@ -491,6 +522,10 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
                       name: app.name,
                     }))}
                     hideWhenUnavailable
+                  />
+                  <AgyBotSpaceMembershipSection
+                    botId={props.bot.id}
+                    environmentId={props.environmentId}
                   />
                 </>
               ) : null}

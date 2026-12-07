@@ -8,7 +8,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { useAgyBotsV2EnvironmentIds } from "~/state/agyBotsV2";
 import { toggleAgyNeedsYouDrawer, useAgyNeedsYouCounts } from "~/state/agyNeedsYou";
 
-export interface BuildAgyCommandPaletteItemsInput {
+interface BuildAgyCommandPaletteItemsInput {
   readonly enabled: boolean;
   readonly openNeedsYouCount: number;
   readonly criticalNeedsYouCount: number;
@@ -18,7 +18,7 @@ export interface BuildAgyCommandPaletteItemsInput {
   readonly onOpenBotsHive: () => Promise<void>;
 }
 
-export function buildAgyCommandPaletteItems(
+function buildAgyCommandPaletteItems(
   input: BuildAgyCommandPaletteItemsInput,
   resolve: MessageResolver = m,
 ): CommandPaletteActionItem[] {

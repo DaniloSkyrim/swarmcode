@@ -4,6 +4,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { useAgyCommandPaletteItems } from "~/agy/needs-you";
 
 import {
   scopedThreadKey,
@@ -1523,6 +1524,7 @@ function OpenCommandPaletteDialog(props: {
     if (defaultOption) startNewProject(defaultOption.environmentId, null);
   };
 
+  const agyCommandPaletteItems = useAgyCommandPaletteItems();
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
   if (projects.length > 0) {
@@ -1988,6 +1990,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...botActionItems);
+  actionItems.push(...agyCommandPaletteItems);
   actionItems.push(...swarmAppearanceItems);
 
   actionItems.push({

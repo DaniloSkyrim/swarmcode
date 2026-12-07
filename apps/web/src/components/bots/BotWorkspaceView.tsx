@@ -88,6 +88,7 @@ import {
   useUpsertBotScheduledTask,
   useWriteBotMemoryFile,
 } from "~/state/bots";
+import { useAgyBotsV2Available, useSaveAgyPlaybookVersion } from "~/state/agyBotsV2";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { type BotActivity, withEffectiveBotActivity } from "./botActivity";
@@ -335,6 +336,8 @@ function BotWorkspace({
   const writeMemoryFile = useWriteBotMemoryFile(environmentId);
   const deleteMemoryFile = useDeleteBotMemoryFile(environmentId);
   const savePlaybook = useSaveBotPlaybook(environmentId);
+  const agyV2Available = useAgyBotsV2Available(environmentId);
+  const saveAgyPlaybookVersion = useSaveAgyPlaybookVersion(environmentId);
   const deletePlaybook = useDeleteBotPlaybook(environmentId);
   const startWorkflow = useStartBotWorkflow(environmentId);
   const stopWorkflow = useStopBotWorkflow(environmentId);
@@ -754,9 +757,18 @@ function BotWorkspace({
   const onRestoreIdentity = useStableCallback(() =>
     updateBotFields({ rolePrompt: bot.rolePrompt }),
   );
-  const onSavePlaybook = useStableCallback((input: BotPlaybookDraftInput) =>
-    commandPromise(savePlaybook({ botId: bot.id, ...input })),
-  );
+  const onSavePlaybook = useStableCallback(async (input: BotPlaybookDraftInput) => {
+    await commandPromise(savePlaybook({ botId: bot.id, ...input }));
+    if (agyV2Available) {
+      void saveAgyPlaybookVersion.run({
+        botId: bot.id,
+        playbookSlug: input.slug,
+        title: input.title,
+        description: input.description ?? null,
+        content: input.content,
+      });
+    }
+  });
   const onDeletePlaybook = useStableCallback(
     (input: { readonly slug: string; readonly expectedSha256?: string | null | undefined }) =>
       commandPromise(deletePlaybook({ botId: bot.id, ...input })),
@@ -830,7 +842,9 @@ function BotWorkspace({
       bot={bot}
       effectiveModelSelection={effectiveModelSelection}
       effectiveRuntimeMode={effectiveRuntimeMode}
+      environmentId={environmentId}
       manageOpen={manageOpen}
+      threadId={bot.mainThreadId ?? null}
       onArchiveBot={onArchiveBot}
       onOpenAccessTab={onOpenAccessTab}
       onOpenEditor={onOpenEditor}

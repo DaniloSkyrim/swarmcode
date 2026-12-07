@@ -1,5 +1,7 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
+import { AgyNeedsYouDrawer } from "../agy/needs-you";
+import { AgyNotificationCoordinator } from "../agy/notifications";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
@@ -26,6 +28,8 @@ function ChatRouteLayout() {
       )}
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
+      <AgyNeedsYouDrawer />
+      <AgyNotificationCoordinator />
     </>
   );
 }

@@ -6,10 +6,8 @@ import {
 } from "@t3tools/client-runtime/agy/selectors";
 import {
   createAgyNeedsYouEnvironmentAtoms,
-  EMPTY_NEEDS_YOU_STATE,
   needsYouEnvironmentIdsKey,
   type AgyNeedsYouAcrossSnapshot,
-  type AgyNeedsYouClientState,
 } from "@t3tools/client-runtime/state/agy-needs-you";
 import type { AtomCommand, AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -18,7 +16,6 @@ import type {
   AgyNeedsYouResolveInput,
   AgyNeedsYouResolveResult,
   AgyNeedsYouSnoozeInput,
-  AgyNeedsYouSubscribeInput,
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -53,10 +50,6 @@ const agyNeedsYouEnvironment = createAgyNeedsYouEnvironmentAtoms(connectionAtomR
   connectionStateAtom: needsYouConnectionStateAtom,
 });
 
-const EMPTY_NEEDS_YOU_RESULT_ATOM = Atom.make(
-  AsyncResult.success<AgyNeedsYouClientState, unknown>(EMPTY_NEEDS_YOU_STATE),
-).pipe(Atom.withLabel("web-agy-needs-you:empty"));
-
 const agyNeedsYouDrawerOpenAtom = Atom.make(false).pipe(
   Atom.keepAlive,
   Atom.withLabel("web-agy-needs-you:drawer-open"),
@@ -72,12 +65,6 @@ export function toggleAgyNeedsYouDrawer(): void {
 
 export function useAgyNeedsYouDrawerOpen(): boolean {
   return useAtomValue(agyNeedsYouDrawerOpenAtom) === true;
-}
-
-function extractNeedsYouState(
-  result: AsyncResult.AsyncResult<AgyNeedsYouClientState, unknown>,
-): AgyNeedsYouClientState {
-  return AsyncResult.getOrElse(result, () => EMPTY_NEEDS_YOU_STATE);
 }
 
 function unavailableResult<A>(message: string): Promise<AtomCommandResult<A, unknown>> {
@@ -113,18 +100,6 @@ function useGuardedAgyNeedsYouAction<W, A, E>(
   };
 }
 
-export function useAgyNeedsYouEnvironment(
-  environmentId: EnvironmentId | null,
-  input: AgyNeedsYouSubscribeInput = { includeHistory: true },
-): AgyNeedsYouClientState {
-  const available = useAgyBotsV2Available(environmentId);
-  const targetAtom =
-    available && environmentId !== null
-      ? agyNeedsYouEnvironment.needsYou({ environmentId, input })
-      : EMPTY_NEEDS_YOU_RESULT_ATOM;
-  return useAtomValue(targetAtom, extractNeedsYouState);
-}
-
 export function useAgyNeedsYouAcross(
   environmentIds?: readonly EnvironmentId[],
 ): AgyNeedsYouAcrossSnapshot {
@@ -139,7 +114,7 @@ export function useAgyNeedsYouAcross(
 
 export function useAgyNeedsYouCounts(environmentIds?: readonly EnvironmentId[]): AgyNeedsYouCounts {
   const snapshot = useAgyNeedsYouAcross(environmentIds);
-  return summarizeNeedsYouCounts(snapshot.items);
+  return summarizeNeedsYouCounts(snapshot?.items ?? []);
 }
 
 export function useResolveAgyNeedsYou(

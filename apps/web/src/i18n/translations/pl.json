@@ -25654,5 +25654,411 @@
   "b27e930ba50ceb72": "Pokaż zarchiwizowane",
   "fcb33c360f425102": "Przywróć zarchiwizowane",
   "53d78ca767f50670": "Pokaż zarchiwizowane",
-  "d81ab4e5182e69c6": "Przywróć pasujące zarchiwizowane"
+  "d81ab4e5182e69c6": "Przywróć pasujące zarchiwizowane",
+  "0b16736bd2b16b99": "Żądanie sterowania uruchomieniem nie powiodło się.",
+  "7f0026e387d84f14": "Bot wstrzymany",
+  "d6dcf8196c4e1688": "Bot wznowiony",
+  "a816dcb388b5ba11": "Nie udało się przekierować bota.",
+  "314c41de04a846b6": "Wysłano przekierowanie",
+  "0325345a208bc875": "Aktywny",
+  "201d23b39a70d0df": "Wznów",
+  "434e56cd74e98446": "Wstrzymaj",
+  "258cdb5aa26edc4e": "Przekieruj",
+  "fbc537e0ab478b93": "Skieruj lub przekieruj tego bota",
+  "4a7afd272db7bb17": "Nowa instrukcja dla aktywnego uruchomienia...",
+  "ce8840a00edf237f": "Instrukcja przekierowania",
+  "69c08ace05f3163d": "Wyślij przekierowanie",
+  "6932db91c649f6f8": "Nie udało się zaktualizować członkostwa w przestrzeni.",
+  "d0e4e828919df6b1": "Przestrzenie współdzielone",
+  "86a99c2fdac34df7": "Zarządzaj",
+  "ca92b73e1777a995": "W tym środowisku nie ma jeszcze żadnych przestrzeni współdzielonych.",
+  "4618a27ff5782bed": "Opuść",
+  "7ed257a17b4f0f13": "Dołącz",
+  "d9cf420997843622": [
+    "Boty: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    "Pliki: ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "82345ce788fae428": "Użytkownik",
+  "058fd094fc59e227": "Bot",
+  "5e0dc0e67da5429e": "Destylacja z roju",
+  "6eee7fb42bb53dde": "Bieżąca wersja robocza",
+  "8a1f9bbe21d7c3c8": "Poprzednia",
+  "44008be00160ed62": "Nie udało się zapisać migawki scenariusza.",
+  "4cc7287276d64a32": "Zapisano nową migawkę wersji.",
+  "3c9c55972e5a8959": "Nie udało się przywrócić scenariusza.",
+  "cc38a5f3e1e4bc34": "Przywrócono scenariusz do wybranej wersji.",
+  "862b375d446b15d1": "Porównuj różnice obok siebie, zapisuj migawki wersji, bezpiecznie przywracaj poprzednie wersje i edytuj kroki przepływu pracy Show Me v2.",
+  "c129a1ddb892ae93": "Opcjonalna notatka o zmianach migawki...",
+  "e3c6a92cabc2c53b": "Notatka o zmianach migawki",
+  "3d078864d0b8e8d5": "Zapisz migawkę",
+  "98cd11d40c632bed": "Brak zapisanych wersji. Zapisz migawkę, aby rozpocząć śledzenie historii.",
+  "de1247950f216bc6": "Wybierz wersję, aby zobaczyć różnice lub kroki przepływu pracy.",
+  "71272165b07814ad": "Porównanie obok siebie",
+  "eb1293c6303ab243": [
+    "Wersje scenariusza: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "be451af7ea427996": [
+    "Kroki przepływu pracy (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "aeda3e99dae886fd": [
+    "Przywróć do v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "10cd554e7f74a354": "Harmonogram Cron",
+  "d32c8b6549a73f87": "Zmiana w repozytorium",
+  "1ebbfe2447c356b5": "Zdarzenie PR",
+  "2af45fb94701ac8a": "Przekazanie bota",
+  "17a3cf743c8bba91": "Rój zakończony",
+  "bcd0faab92fc3c08": "Niestandardowy 5-polowy cron (min godz dzień mies dzień_tyg)",
+  "21edb7ff285440e2": "Co minutę",
+  "1f8591046d3d1b9f": ["Co ", ["interval"], " min"],
+  "73b77c654f4123fb": ["Co ", ["interval"], " godz."],
+  "23a844fc7765ffcd": ["Cron: ", ["expression"]],
+  "7d0b6f6477dcf292": "Wybierz projekt i wymagane opcje zdarzenia dla tego typu wyzwalacza.",
+  "82a43397c139e652": "Nie udało się zapisać wyzwalacza.",
+  "49ba0013b2dcb987": "Zapisano wyzwalacz.",
+  "0b587b39fc5c4dc6": "Nie udało się zaktualizować stanu wyzwalacza.",
+  "5c78ad6b7760b226": "Nie udało się usunąć wyzwalacza.",
+  "3b18e3a4b14a77e6": "Usunięto wyzwalacz.",
+  "40726d7aec0dacd4": "Nie udało się wyzwolić uruchomienia.",
+  "f5c2a7fb8518dbcb": "Wyzwolono natychmiastowe uruchomienie bota.",
+  "0defe435fb7b2be6": "Zwiń wpis audytu",
+  "73b844ae10fc982c": "Rozwiń wpis audytu",
+  "bd027a279508538b": "Łańcuch przełączania awaryjnego",
+  "2f8c7afff475f9fa": "Wyzwalacze",
+  "dd6302a6476df8d2": "Dziennik audytu",
+  "af5ee94ced298951": "Nowy wyzwalacz",
+  "accba7fedcde9eef": "Edytuj wyzwalacz",
+  "ebd88b670f49d05d": "Utwórz wyzwalacz",
+  "916394bbf17fdedf": "Zamknij edytor wyzwalacza",
+  "b6c40b1f6e058c37": "Nazwa wyzwalacza",
+  "df84927f82bb8b63": "Codzienna selekcja PR",
+  "aca3fc6d009e6dd2": "Typ wyzwalacza",
+  "2a10aa6349319c8e": "Prompt / Instrukcje",
+  "1a0d387e6a835471": "Co powinien zrobić bot po uruchomieniu tego wyzwalacza?",
+  "be655962393fd44b": "Wyrażenie Cron",
+  "7b0060b15834c6aa": "Strefa czasowa",
+  "2301ea8c75dece67": "Polityka pominiętych uruchomień",
+  "ea81ee289c276233": "Pomiń zaległe uruchomienia",
+  "86c1dc80e2857972": "Uruchom raz w ramach nadrabiania",
+  "b215942aa0e7cc7f": "Wzorzec gałęzi",
+  "beb28b5aa2058c55": "Wzorce ścieżek (oddzielone przecinkami)",
+  "eb06efbac9576a51": "Opóźnienie (sekundy)",
+  "41e490188408c82e": "Boty źródłowe (pozostaw puste dla dowolnego bota)",
+  "cf2109e05cc1104e": "Filtr tagów (opcjonalny)",
+  "36171427ce553135": "Tylko gdy bot brał udział",
+  "47d2b8a933d56cda": "Tylko bot źródłowy",
+  "0a5aace0c191620f": "Zapisz wyzwalacz",
+  "e4d1033ed3a250fc": "Nie skonfigurowano jeszcze żadnych wyzwalaczy. Utwórz harmonogram cron lub wyzwalacz zdarzeń, aby zautomatyzować tego bota.",
+  "30368928e7ecef3a": "Przełącz wyzwalacz",
+  "8aa30d4fb7319f0d": "Uruchom teraz",
+  "48b51ccbd68ac426": "Edytuj wyzwalacz",
+  "4e35d9fae4ed9c3e": "Usuń wyzwalacz",
+  "4e6ef345f51c4477": "Filtruj status audytu",
+  "d6aea0c65ecc78f6": "Wszystkie statusy",
+  "7e6924747ba00be4": "Filtruj typ wyzwalacza",
+  "6a516ca7269c5414": "Wszystkie typy wyzwalaczy",
+  "b07f5bc5563e8b8a": "Brak wpisów audytu uruchomień pasujących do wybranych filtrów.",
+  "3ff9364631f8a354": [
+    "Przełączenia awaryjne: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokenów"
+  ],
+  "fef3939a76c85e43": [
+    "Uruchomienia: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b63037ddc85fb2bb": [
+    "Następne uruchomienie: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4182d0c67777074f": "Nie udało się zapisać kroków przepływu pracy.",
+  "9463f9335c2d1e92": "Kroki przepływu pracy zapisano jako nową wersję scenariusza.",
+  "2a6023d1d61167f0": "Odtwarzanie przepływu pracy nie powiodło się.",
+  "cbb2ff350ac6caff": "Kroki przepływu pracy Show Me v2",
+  "f0e0296a316a6eb2": "Odtwarzanie...",
+  "c5e763da39c0e055": "Testuj / Odtwórz",
+  "61ec9693d9ec11c2": "Zapisz kroki",
+  "31a7ef3453549189": "Parametry odtwarzania",
+  "4d393ac45cc39ca7": "Wpisz wartość uruchomienia...",
+  "1b6f1e79b94b4310": "Odtwarzanie wstrzymane w oczekiwaniu na uwierzytelnienie użytkownika",
+  "e8d595696d32fac3": "Ukończ interaktywne przekazanie przeglądarki w sekcji Wymaga uwagi, aby kontynuować odtwarzanie.",
+  "159fe742608552c6": "Otwórz Wymaga uwagi",
+  "d9861f8a027fa55e": "Odtwarzanie przepływu pracy nie powiodło się na jednym z kroków.",
+  "92f3239fa4705043": "Brak zarejestrowanych kroków przepływu pracy przeglądarki w tej wersji scenariusza.",
+  "6265543949756816": "Ukryto",
+  "387af9f3cba56477": "Włącz krok",
+  "263929daeb0f517f": "Przesuń krok w górę",
+  "4708a896a4a07502": "Przesuń krok w dół",
+  "68b61d4d8440206e": "Etykieta kroku",
+  "d0ebe4d5ea9c07a1": "Parametr ({{var}})",
+  "11c95ca2f11188ee": "Oczekiwanie po kroku (ms)",
+  "59487a6f6cfbb85a": "Notatka wersji (opcjonalna)",
+  "571d94ef842a28f1": "Opisz, co zmieniło się w tych krokach...",
+  "6b0e1b843a203439": [
+    "Odtwarzanie zakończone (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " kroków)."
+  ],
+  "a2e88d498b16641c": "Logowanie",
+  "9f146942a9ec1449": "2FA",
+  "8fb7833ce0de5803": "CAPTCHA",
+  "9fb8e4af03eaf57b": "OAuth",
+  "0af73450ca7ccf73": "Krok ręczny",
+  "1c3dbd9348bbcfe7": "Otwórz docelowy URL w zewnętrznej przeglądarce",
+  "b34e502be486fbf1": "Ukryj interaktywne przejęcie",
+  "003e4dd84bb8ca5b": "Otwórz interaktywne przejęcie",
+  "fe5a8b59f801c809": "Otwórz przejęcie w nowym oknie",
+  "b17696e9b9082635": "Oczekiwanie na aktywną sesję przeglądarki",
+  "3fb7f5e42c75e6fd": "Strumień karty podglądu nie jest jeszcze podłączony. Ukończ krok w przeglądarce lub spróbuj ponownie otworzyć przejęcie, a następnie wznów bota.",
+  "f9197c0cedc59534": "Opcjonalna notatka dla bota przy wznowieniu...",
+  "017d159d757e8207": "Opcjonalna notatka wznowienia",
+  "f2c7ca055f226951": "Gotowe, wznów",
+  "783ce2cb4a1c150b": "Anuluj przekazanie",
+  "4c904343836d0a38": "Ukończ krok uwierzytelniania, a następnie wznów bota.",
+  "aba3d64b89f45ba8": "Do tego przekazania nie jest podłączony strumień podglądu na żywo.",
+  "cfe33a1339881ed3": [
+    "Wygasa za ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a32a89cfaf120f20": "Otwórz skrzynkę Wymaga uwagi",
+  "9072cac60dd2329a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " element czeka na Ciebie"],
+        "other": [["count"], " elementów czeka na Ciebie"]
+      }
+    ]
+  ],
+  "8d8e5577a1d08264": "Przeglądaj zatwierdzenia, pytania i przekazania uwierzytelniania botów oraz rojów",
+  "01c0892016751b31": "Przełącz panel Wymaga uwagi",
+  "0dd128a7b0b59faa": "Otwórz lub zamknij wysuwany panel selekcji Wymaga uwagi",
+  "1b1c601a9af52f7e": "Otwórz przestrzenie współdzielone",
+  "cb48b6bfcccae337": "Współpracuj między botami dzięki współdzielonemu kontekstowi i artefaktom",
+  "5e1a0c3125ac491f": "Przejdź do pulpitu Ula botów",
+  "385273b4f0f6e0ff": "Wymaga uwagi",
+  "25beed753689ccc5": "Pełny widok",
+  "7c8163b165effcef": "Rozwiązuj zatwierdzenia, pytania, przekazania uwierzytelniania i alerty botów oraz rojów bezpośrednio tutaj.",
+  "4ee642b724e9c184": [
+    "Otwarte: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3b8f9874586d37c0": "Wszystkie",
+  "94b3f50788682a3b": "Zatwierdzenia",
+  "831aabc816a22b88": "Pytania",
+  "919579d012d22f17": "Przekazania auth",
+  "4a067b4a0fe5d004": "Błędy",
+  "ebb548fd1e6342af": "Produkty",
+  "dab4e6a1f2401735": "Boty",
+  "d3739d0ef7f0670b": "Roje",
+  "88f6a795c798f9be": "Odłożone",
+  "0ff3feda26fa881f": "Historia",
+  "82f8bc2d5bb55150": "Filtruj elementy Wymaga uwagi",
+  "53f06a1db60f1a5e": "Szukaj zatwierdzeń, pytań, przekazań, botów lub rojów...",
+  "bfdbffe9feae0196": "Szukaj w skrzynce Wymaga uwagi",
+  "fd9730548d865d70": "Brak odłożonych elementów",
+  "7d4f68ab6652ca33": "Brak historii rozwiązanych lub odrzuconych elementów",
+  "699225b94f8e4227": "Wszystko załatwione",
+  "0f57afb123279d87": "Odłożone elementy pojawią się tutaj, aby można było je w dowolnej chwili przywrócić.",
+  "b7a9fc943a300734": "Rozwiązane i odrzucone elementy pozostają tutaj, aby można było je przejrzeć lub ponownie otworzyć.",
+  "6b504eccef7a2585": "Tutaj trafiają zatwierdzenia, pytania, przekazania uwierzytelniania, alerty błędów i produkty od botów oraz rojów.",
+  "3ec5fb24a1d31358": "Wyczyść",
+  "919e04e69002e42b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Krytyczne: ", ["count"]],
+        "other": ["Krytyczne: ", ["count"]]
+      }
+    ]
+  ],
+  "f790311aa75629e6": "Zatwierdzenie",
+  "a573f7b8efdb6145": "Pytanie",
+  "121abf23e931a8b1": "Przekazanie auth",
+  "2d101de9da716ec8": "Błąd",
+  "59b5ae92858a72bb": "Produkt",
+  "b7aa7b3bbfa7ade3": "Bot",
+  "54cb68310a8adacf": "Rój",
+  "c63706c76d0ddc41": "Przestrzeń",
+  "4e0a255457f7af23": "Krytyczny",
+  "2e83422cb1766b85": "Wysoki",
+  "d458924922744fd3": "Normalny",
+  "7feb5babc27be134": "Akcja nie powiodła się. Spróbuj ponownie.",
+  "042ee6a00db7fdd3": "Nie udało się odłożyć elementu.",
+  "2592056eb0d3fd4a": "Nie udało się przywrócić odłożonego elementu.",
+  "3a39413bddf4760e": "Nie udało się odrzucić elementu.",
+  "496ca3af2099bf5f": "Nie udało się ponownie otworzyć elementu.",
+  "0308bab3285da649": "Odłożono",
+  "2263d9174fc07d1d": "Rozwiązano",
+  "58d2f89f470f1f63": "Odrzucono",
+  "a184438731564e23": "Opcjonalny komentarz do zatwierdzenia lub powód...",
+  "b502327429c3d723": "Komentarz do zatwierdzenia",
+  "e87f9054f1298ba1": "Zatwierdź sesję",
+  "e3e08246af04fd36": "Wpisz własną odpowiedź...",
+  "3c6f974e1c974ded": "Własna odpowiedź",
+  "d68446e79f39da8c": "Wyślij odpowiedź",
+  "6a2eade55543dad8": "Przełącz na model zapasowy",
+  "858c9e561576f4c1": "Zwiększ budżet i wznów",
+  "58d7c335e2ff1f3c": "Podaj nowy kierunek, aby wznowić po tym błędzie...",
+  "3f1594ccdd1aa73b": "Gałęzie:",
+  "33bb34f0c7261736": "15 minut",
+  "51bc0e376d49308f": "1 godzina",
+  "2d48e20fc158d905": "4 godziny",
+  "b83812dcaadadf38": "Przywróć z odłożonych",
+  "217613c7d4c7b3ab": [
+    "Odłożono do ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b2397576e6c1581c": "Wymagane przekazanie uwierzytelniania",
+  "e405aa92a63b9047": "Alert bota",
+  "1e87bda69b6f79d8": "Pytanie oczekuje na odpowiedź",
+  "44e7ad72a1d9913a": "Produkt gotowy",
+  "51d4b96f4b1610cf": "Nie udało się zapisać artefaktu.",
+  "83ee5cfcfaac08b5": "Zapisano artefakt.",
+  "e3edcc0a7951608d": "Nie udało się usunąć artefaktu.",
+  "ac221eb0361cdd6a": "Usunięto artefakt.",
+  "a67f600a972b1334": "Plik przekracza limit rozmiaru współdzielonego artefaktu (512 KB).",
+  "849869c405512845": "Nie można odczytać przesłanego pliku jako tekstu.",
+  "c7305ba43eca8baa": "Nie udało się przesłać artefaktu.",
+  "04c40a471ec872f5": "Przesłano artefakt.",
+  "b02ecdc0293859c1": "Współdzielone artefakty",
+  "e46470219a3001d9": "Prześlij plik",
+  "ccad64e18533b549": "Nowy artefakt",
+  "6018aab611ffa014": "Brak współdzielonych plików. Utwórz notatkę Markdown lub prześlij plik, aby boty członkowskie mogły z niego korzystać.",
+  "229b38dd8be94fd9": "Usuń artefakt",
+  "fbb1ef04f1bbfba0": "Utwórz artefakt",
+  "1e2df8da4b0092d6": "Anuluj nowy artefakt",
+  "2cc8bee1a4f63ca9": "Tytuł (opcjonalny)",
+  "970f76356f634640": "Plan architektury",
+  "532e7fdbaa98ed9b": "Zawartość",
+  "d078a345a29873b7": "Napisz treść Markdown, JSON lub notatki współdzielone między botami...",
+  "cdf5ef20501ada52": "Ładowanie artefaktu...",
+  "a9e6eb30cbadf291": "Zawartość artefaktu",
+  "42c36d2fd99555bc": "Zapisz artefakt",
+  "2f4c2e2c300140d4": "Wybierz artefakt, aby go przejrzeć lub edytować.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "391c0922ee0421cb": "Nie udało się zapisać przestrzeni.",
+  "eb76d225392b17f3": "Utworzono przestrzeń.",
+  "434e5e81e9cece38": "Zapisano przestrzeń.",
+  "a682a1c07d3d804d": "Nie udało się zaktualizować przestrzeni.",
+  "622317bdecc68f96": "Zarchiwizowano przestrzeń.",
+  "9c5a79351206bcfb": "Przywrócono przestrzeń.",
+  "b5d22e20e06e6006": "Usunięto przestrzeń.",
+  "ad4fdbb3ec94ff04": "Nowa przestrzeń",
+  "9048dcf3fdd5b182": "Przestrzenie współdzielone są niedostępne",
+  "d046a6332f3c9a2d": "Połącz się ze środowiskiem obsługującym Bots v2, aby tworzyć współdzielone przestrzenie dla wielu botów.",
+  "6a19276fe865c3b5": "Brak zarchiwizowanych przestrzeni.",
+  "ddc9a3c7084e5d7a": "Brak aktywnych przestrzeni. Utwórz pierwszą, aby współdzielić kontekst i pliki między wieloma botami.",
+  "512c0fd8ae5f4b68": "Zarchiwizowane",
+  "b98a5716f1392f2a": "Wybierz lub utwórz przestrzeń współdzieloną",
+  "cf09b5ea5ed9df70": "Przestrzenie zapewniają zespołowi botów współdzielony kontekst Markdown, powiązane repozytoria i wspólny skarbiec artefaktów.",
+  "c50708faf5298e64": "Szczegóły przestrzeni",
+  "38cff4f1fa314e4a": "Przywróć",
+  "dda0b75fc5854fda": "Usuń",
+  "b647f53a6b1b9128": "Ikona",
+  "77d7780a35165c55": "Inżynieria wydań",
+  "d935177fdf0f6a92": "Współdzielony kontekst i artefakty wydania",
+  "0768a9d76a65c009": "Boty członkowskie",
+  "a9b7de87a8e779e7": "W tym środowisku nie ma jeszcze żadnych botów.",
+  "8f52d212f9ae6650": "Powiązane projekty",
+  "1151eed26257dc24": "W tym środowisku nie ma jeszcze żadnych projektów.",
+  "f9ae9b283268351f": "Współdzielony kontekst (Markdown)",
+  "6238980930c5c2a8": "Zapisz współdzielone wytyczne, bieżące cele i konwencje przekazywane botom członkowskim...",
+  "8da2cb2319c96a81": "Odrzuć",
+  "0bf492984ae8fc1c": "Utwórz przestrzeń",
+  "e0788f3dcb522a26": "Zapisz przestrzeń",
+  "40c62d3af1568e40": "Usunąć przestrzeń współdzieloną?",
+  "c57b8c9a7b798b7a": "Spowoduje to trwałe usunięcie przestrzeni oraz wszystkich znajdujących się w niej współdzielonych artefaktów. Jeśli chcesz móc ją później przywrócić, zarchiwizuj ją zamiast usuwać.",
+  "c0b8e1bf16c6d75a": "Usuń trwale",
+  "859be68e17bebe5a": [
+    "Aktywne (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b55d5b2906e6dd6d": [
+    "Zarchiwizowane (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "246363f3883c2fd7": [
+    "Boty: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "744c88cc7dbc27c1": [
+    "Pliki: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "61f13f9fce328a03": "Wymaga uwagi: Przełącz skrzynkę akcji",
+  "019f0e083f7c963b": "Boty: Otwórz Ul"
 }

@@ -515,6 +515,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "diff.toggle": msg("Diff: Toggle"),
   "swarm.toggle": msg("Swarm: Toggle"),
   "swarm.jumpNeedsInput": msg("Swarm: Jump to Member Needing Input"),
+  "needsYou.toggle": msg("Needs You: Toggle Action Inbox"),
+  "bots.openHive": msg("Bots: Open Hive"),
   "preview.toggle": msg("Preview: Toggle"),
   "preview.refresh": msg("Preview: Refresh"),
   "preview.zoomIn": msg("Preview: Zoom In"),

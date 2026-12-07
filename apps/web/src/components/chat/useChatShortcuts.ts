@@ -1,5 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent } from "react";
+import { toggleAgyNeedsYouDrawer } from "../../state/agyNeedsYou";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
@@ -121,6 +123,7 @@ interface ChatShortcutsInput {
 export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
+  const navigate = useNavigate();
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
       return;
@@ -168,6 +171,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
                 ? SIDE_CHAT_PANE_COMMANDS.has(candidate)
                 : input.commands[candidate] !== undefined ||
                   COMPOSER_SHORTCUT_COMMANDS.has(candidate) ||
+                  candidate === "needsYou.toggle" ||
+                  candidate === "bots.openHive" ||
                   input.fallback(candidate) !== undefined,
           }
         : {}),
@@ -193,7 +198,16 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
-      input.fallback(command);
+      input.fallback(command) ??
+      (command === "needsYou.toggle"
+        ? () => {
+            toggleAgyNeedsYouDrawer();
+          }
+        : command === "bots.openHive"
+          ? () => {
+              void navigate({ to: "/bots" });
+            }
+          : undefined);
     if (!run) return;
     if (!inSideChatPane) popupOwner = null;
     const handled = run({ event, terminalFocusOwner });

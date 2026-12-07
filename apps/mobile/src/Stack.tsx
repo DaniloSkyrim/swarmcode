@@ -75,6 +75,8 @@ import { SwarmBotEditorRouteScreen } from "./features/swarm-bot/SwarmBotEditorRo
 import { SwarmBotFileRouteScreen } from "./features/swarm-bot/SwarmBotFileRouteScreen";
 import { SwarmBotRouteScreen } from "./features/swarm-bot/SwarmBotRouteScreen";
 import { SwarmBotTaskRouteScreen } from "./features/swarm-bot/SwarmBotSheets";
+import { AgyNeedsYouInboxScreen } from "./features/agy/needs-you/AgyNeedsYouInboxScreen";
+import { AgySpacesScreen } from "./features/agy/spaces/AgySpacesScreen";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
@@ -841,6 +843,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
     SwarmBotTask: createNativeStackScreen({
       screen: SwarmBotTaskRouteScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
+    NeedsYouInbox: createNativeStackScreen({
+      screen: AgyNeedsYouInboxScreen,
+      options: pageRoute({ header: "solid" }),
+    }),
+    AgySpaces: createNativeStackScreen({
+      screen: AgySpacesScreen,
+      options: pageRoute({ header: "solid" }),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,

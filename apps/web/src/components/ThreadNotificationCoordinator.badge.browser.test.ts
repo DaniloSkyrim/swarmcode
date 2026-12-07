@@ -83,6 +83,11 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   playNotificationSound: state.sound,
   unlockNotificationAudio: state.unlock,
   setNotificationBadge: state.badge,
+  setNotificationBadgeSource: (_source: unknown, keys: readonly string[] | ReadonlySet<string>) => {
+    const count = keys instanceof Set ? keys.size : keys.length;
+    state.badge(count);
+    return count;
+  },
 }));
 
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";

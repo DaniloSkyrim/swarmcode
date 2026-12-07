@@ -24106,5 +24106,411 @@
   "b27e930ba50ceb72": "Afficher les archives",
   "fcb33c360f425102": "Restaurer les archives",
   "53d78ca767f50670": "Afficher les archives",
-  "d81ab4e5182e69c6": "Restaurer les archives correspondantes"
+  "d81ab4e5182e69c6": "Restaurer les archives correspondantes",
+  "0b16736bd2b16b99": "Échec de la requête de contrôle d’exécution.",
+  "7f0026e387d84f14": "Bot mis en pause",
+  "d6dcf8196c4e1688": "Bot repris",
+  "a816dcb388b5ba11": "Impossible de rediriger le bot.",
+  "314c41de04a846b6": "Redirection envoyée",
+  "0325345a208bc875": "Actif",
+  "201d23b39a70d0df": "Reprendre",
+  "434e56cd74e98446": "Mettre en pause",
+  "258cdb5aa26edc4e": "Rediriger",
+  "fbc537e0ab478b93": "Réorienter ou rediriger ce bot",
+  "4a7afd272db7bb17": "Nouvelle instruction pour l’exécution en cours...",
+  "ce8840a00edf237f": "Instruction de redirection",
+  "69c08ace05f3163d": "Envoyer la redirection",
+  "6932db91c649f6f8": "Impossible de mettre à jour l’appartenance à l’espace.",
+  "d0e4e828919df6b1": "Espaces partagés",
+  "86a99c2fdac34df7": "Gérer",
+  "ca92b73e1777a995": "Aucun espace partagé n’existe encore dans cet environnement.",
+  "4618a27ff5782bed": "Quitter",
+  "7ed257a17b4f0f13": "Rejoindre",
+  "d9cf420997843622": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bots · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "fichiers"
+  ],
+  "82345ce788fae428": "Utilisateur",
+  "058fd094fc59e227": "Bot",
+  "5e0dc0e67da5429e": "Distillation d’essaim",
+  "6eee7fb42bb53dde": "Brouillon actuel",
+  "8a1f9bbe21d7c3c8": "Précédent",
+  "44008be00160ed62": "Impossible d’enregistrer l’instantané du playbook.",
+  "4cc7287276d64a32": "Nouvel instantané de version enregistré.",
+  "3c9c55972e5a8959": "Impossible de restaurer le playbook.",
+  "cc38a5f3e1e4bc34": "Playbook restauré à la version sélectionnée.",
+  "862b375d446b15d1": "Inspectez les diffs côte à côte, enregistrez des instantanés de version, restaurez en toute sécurité et modifiez les étapes du workflow Show Me v2.",
+  "c129a1ddb892ae93": "Note de modification facultative pour l’instantané...",
+  "e3c6a92cabc2c53b": "Note de modification de l’instantané",
+  "3d078864d0b8e8d5": "Enregistrer l’instantané",
+  "98cd11d40c632bed": "Aucune version enregistrée pour le moment. Enregistrez un instantané pour suivre l’historique.",
+  "de1247950f216bc6": "Sélectionnez une version pour afficher son diff ou ses étapes de workflow.",
+  "71272165b07814ad": "Diff côte à côte",
+  "eb1293c6303ab243": [
+    "Versions du playbook : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "be451af7ea427996": [
+    "Étapes du workflow (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "aeda3e99dae886fd": [
+    "Restaurer vers v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "10cd554e7f74a354": "Planification Cron",
+  "d32c8b6549a73f87": "Modification du dépôt",
+  "1ebbfe2447c356b5": "Événement PR",
+  "2af45fb94701ac8a": "Relais de bot",
+  "17a3cf743c8bba91": "Essaim terminé",
+  "bcd0faab92fc3c08": "Cron personnalisé à 5 champs (min h jour mois j-sem)",
+  "21edb7ff285440e2": "Chaque minute",
+  "1f8591046d3d1b9f": ["Toutes les ", ["interval"], " minutes"],
+  "73b77c654f4123fb": ["Toutes les ", ["interval"], " heures"],
+  "23a844fc7765ffcd": ["Cron : ", ["expression"]],
+  "7d0b6f6477dcf292": "Sélectionnez un projet et les options d’événement requises pour ce type de déclencheur.",
+  "82a43397c139e652": "Impossible d’enregistrer le déclencheur.",
+  "49ba0013b2dcb987": "Déclencheur enregistré.",
+  "0b587b39fc5c4dc6": "Impossible de mettre à jour l’état du déclencheur.",
+  "5c78ad6b7760b226": "Impossible de supprimer le déclencheur.",
+  "3b18e3a4b14a77e6": "Déclencheur supprimé.",
+  "40726d7aec0dacd4": "Impossible de déclencher l’exécution.",
+  "f5c2a7fb8518dbcb": "Exécution immédiate du bot déclenchée.",
+  "0defe435fb7b2be6": "Réduire l’entrée d’audit",
+  "73b844ae10fc982c": "Développer l’entrée d’audit",
+  "bd027a279508538b": "Chaîne de basculement",
+  "2f8c7afff475f9fa": "Déclencheurs",
+  "dd6302a6476df8d2": "Journal d’audit",
+  "af5ee94ced298951": "Nouveau déclencheur",
+  "accba7fedcde9eef": "Modifier le déclencheur",
+  "ebd88b670f49d05d": "Créer un déclencheur",
+  "916394bbf17fdedf": "Fermer l’éditeur de déclencheurs",
+  "b6c40b1f6e058c37": "Nom du déclencheur",
+  "df84927f82bb8b63": "Triage quotidien des PR",
+  "aca3fc6d009e6dd2": "Type de déclencheur",
+  "2a10aa6349319c8e": "Prompt / Instructions",
+  "1a0d387e6a835471": "Que doit faire le bot lorsque ce déclencheur s’active ?",
+  "be655962393fd44b": "Expression Cron",
+  "7b0060b15834c6aa": "Fuseau horaire",
+  "2301ea8c75dece67": "Politique en cas d’exécution manquée",
+  "ea81ee289c276233": "Ignorer les exécutions manquées",
+  "86c1dc80e2857972": "Exécuter une fois pour rattraper",
+  "b215942aa0e7cc7f": "Motif de branche",
+  "beb28b5aa2058c55": "Motifs de chemin (séparés par des virgules)",
+  "eb06efbac9576a51": "Délai anti-rebond (secondes)",
+  "41e490188408c82e": "Bots sources (laisser vide pour tout bot)",
+  "cf2109e05cc1104e": "Filtre d’étiquette (facultatif)",
+  "36171427ce553135": "Uniquement si le bot a participé",
+  "47d2b8a933d56cda": "Bot d’origine uniquement",
+  "0a5aace0c191620f": "Enregistrer le déclencheur",
+  "e4d1033ed3a250fc": "Aucun déclencheur configuré pour le moment. Créez une planification cron ou un déclencheur d’événement pour automatiser ce bot.",
+  "30368928e7ecef3a": "Activer/désactiver le déclencheur",
+  "8aa30d4fb7319f0d": "Exécuter maintenant",
+  "48b51ccbd68ac426": "Modifier le déclencheur",
+  "4e35d9fae4ed9c3e": "Supprimer le déclencheur",
+  "4e6ef345f51c4477": "Filtrer le statut d’audit",
+  "d6aea0c65ecc78f6": "Tous les statuts",
+  "7e6924747ba00be4": "Filtrer le type de déclencheur d’audit",
+  "6a516ca7269c5414": "Tous les types de déclencheur",
+  "b07f5bc5563e8b8a": "Aucune entrée d’audit d’exécution ne correspond aux filtres sélectionnés.",
+  "3ff9364631f8a354": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " basculement"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jetons"
+  ],
+  "fef3939a76c85e43": [
+    "Exécutions : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b63037ddc85fb2bb": [
+    "Prochaine exécution : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4182d0c67777074f": "Impossible d’enregistrer les étapes du workflow.",
+  "9463f9335c2d1e92": "Étapes du workflow enregistrées en tant que nouvelle version du playbook.",
+  "2a6023d1d61167f0": "Échec de la relecture du workflow.",
+  "cbb2ff350ac6caff": "Étapes du workflow Show Me v2",
+  "f0e0296a316a6eb2": "Relecture en cours...",
+  "c5e763da39c0e055": "Tester / Rejouer",
+  "61ec9693d9ec11c2": "Enregistrer les étapes",
+  "31a7ef3453549189": "Paramètres de relecture",
+  "4d393ac45cc39ca7": "Saisissez la valeur d’exécution...",
+  "1b6f1e79b94b4310": "Relecture en pause pour authentification humaine",
+  "e8d595696d32fac3": "Terminez le relais navigateur interactif dans Vous attendent pour poursuivre cette relecture.",
+  "159fe742608552c6": "Ouvrir Vous attendent",
+  "d9861f8a027fa55e": "La relecture du workflow a échoué sur une étape.",
+  "92f3239fa4705043": "Aucune étape de workflow navigateur enregistrée sur cette version du playbook.",
+  "6265543949756816": "Masqué",
+  "387af9f3cba56477": "Activer l’étape",
+  "263929daeb0f517f": "Monter l’étape",
+  "4708a896a4a07502": "Descendre l’étape",
+  "68b61d4d8440206e": "Libellé de l’étape",
+  "d0ebe4d5ea9c07a1": "Paramètre ({{var}})",
+  "11c95ca2f11188ee": "Attente après (ms)",
+  "59487a6f6cfbb85a": "Note de version (facultatif)",
+  "571d94ef842a28f1": "Décrivez ce qui a changé dans ces étapes...",
+  "6b0e1b843a203439": [
+    "Relecture terminée (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " étapes)."
+  ],
+  "a2e88d498b16641c": "Connexion",
+  "9f146942a9ec1449": "2FA",
+  "8fb7833ce0de5803": "CAPTCHA",
+  "9fb8e4af03eaf57b": "OAuth",
+  "0af73450ca7ccf73": "Étape manuelle",
+  "1c3dbd9348bbcfe7": "Ouvrir l’URL cible dans un navigateur externe",
+  "b34e502be486fbf1": "Masquer la prise de contrôle interactive",
+  "003e4dd84bb8ca5b": "Ouvrir la prise de contrôle interactive",
+  "fe5a8b59f801c809": "Détacher la prise de contrôle",
+  "b17696e9b9082635": "En attente de la session navigateur en direct",
+  "3fb7f5e42c75e6fd": "Aucun flux d’onglet d’aperçu n’est encore connecté. Terminez l’étape dans votre navigateur ou réessayez d’ouvrir la prise de contrôle, puis reprenez le bot.",
+  "f9197c0cedc59534": "Note facultative pour le bot à la reprise...",
+  "017d159d757e8207": "Note de reprise facultative",
+  "f2c7ca055f226951": "C’est fait, reprendre",
+  "783ce2cb4a1c150b": "Annuler le relais",
+  "4c904343836d0a38": "Terminez l’étape d’authentification, puis reprenez le bot.",
+  "aba3d64b89f45ba8": "Le flux d’aperçu en direct n’est pas connecté pour ce relais.",
+  "cfe33a1339881ed3": [
+    "Expire dans ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a32a89cfaf120f20": "Ouvrir la boîte Vous attendent",
+  "9072cac60dd2329a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément vous attend"],
+        "other": [["count"], " éléments vous attendent"]
+      }
+    ]
+  ],
+  "8d8e5577a1d08264": "Examiner les approbations, questions et relais d’authentification des bots et essaims",
+  "01c0892016751b31": "Afficher/masquer le tiroir Vous attendent",
+  "0dd128a7b0b59faa": "Ouvrir ou fermer le tiroir latéral de triage Vous attendent",
+  "1b1c601a9af52f7e": "Ouvrir les Espaces partagés",
+  "cb48b6bfcccae337": "Collaborer entre bots avec un contexte et des artefacts partagés",
+  "5e1a0c3125ac491f": "Aller au tableau de bord Ruche de bots",
+  "385273b4f0f6e0ff": "Vous attendent",
+  "25beed753689ccc5": "Vue complète",
+  "7c8163b165effcef": "Traitez directement ici les approbations, questions, relais d’authentification et alertes des bots et essaims.",
+  "4ee642b724e9c184": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ouverts"
+  ],
+  "3b8f9874586d37c0": "Tout",
+  "94b3f50788682a3b": "Approbations",
+  "831aabc816a22b88": "Questions",
+  "919579d012d22f17": "Relais Auth",
+  "4a067b4a0fe5d004": "Échecs",
+  "ebb548fd1e6342af": "Livrables",
+  "dab4e6a1f2401735": "Bots",
+  "d3739d0ef7f0670b": "Essaims",
+  "88f6a795c798f9be": "Reportés",
+  "0ff3feda26fa881f": "Historique",
+  "82f8bc2d5bb55150": "Filtrer les éléments Vous attendent",
+  "53f06a1db60f1a5e": "Rechercher approbations, questions, relais, bots ou essaims...",
+  "bfdbffe9feae0196": "Rechercher dans la boîte Vous attendent",
+  "fd9730548d865d70": "Aucun élément reporté",
+  "7d4f68ab6652ca33": "Aucun historique résolu ou ignoré pour le moment",
+  "699225b94f8e4227": "Vous êtes à jour",
+  "0f57afb123279d87": "Les éléments que vous reportez réapparaîtront ici pour que vous puissiez les réactiver à tout moment.",
+  "b7a9fc943a300734": "Les éléments résolus et ignorés restent ici afin que vous puissiez les consulter ou les rouvrir.",
+  "6b504eccef7a2585": "Les approbations, questions, relais d’authentification, alertes d’échec et livrables des bots et essaims arrivent ici.",
+  "3ec5fb24a1d31358": "Effacer",
+  "919e04e69002e42b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " critique"],
+        "other": [["count"], " critiques"]
+      }
+    ]
+  ],
+  "f790311aa75629e6": "Approbation",
+  "a573f7b8efdb6145": "Question",
+  "121abf23e931a8b1": "Relais Auth",
+  "2d101de9da716ec8": "Échec",
+  "59b5ae92858a72bb": "Livrable",
+  "b7aa7b3bbfa7ade3": "Bot",
+  "54cb68310a8adacf": "Essaim",
+  "c63706c76d0ddc41": "Espace",
+  "4e0a255457f7af23": "Critique",
+  "2e83422cb1766b85": "Élevée",
+  "d458924922744fd3": "Normale",
+  "7feb5babc27be134": "L’action a échoué. Veuillez réessayer.",
+  "042ee6a00db7fdd3": "Impossible de reporter l’élément.",
+  "2592056eb0d3fd4a": "Impossible de réactiver l’élément.",
+  "3a39413bddf4760e": "Impossible d’ignorer l’élément.",
+  "496ca3af2099bf5f": "Impossible de rouvrir l’élément.",
+  "0308bab3285da649": "Reporté",
+  "2263d9174fc07d1d": "Résolu",
+  "58d2f89f470f1f63": "Ignoré",
+  "a184438731564e23": "Commentaire ou motif d’approbation facultatif...",
+  "b502327429c3d723": "Commentaire d’approbation",
+  "e87f9054f1298ba1": "Approuver la session",
+  "e3e08246af04fd36": "Saisissez une réponse personnalisée...",
+  "3c6f974e1c974ded": "Réponse personnalisée",
+  "d68446e79f39da8c": "Envoyer la réponse",
+  "6a2eade55543dad8": "Basculer vers le modèle de secours",
+  "858c9e561576f4c1": "Étendre le budget et reprendre",
+  "58d7c335e2ff1f3c": "Donnez une nouvelle directive pour récupérer de cet échec...",
+  "3f1594ccdd1aa73b": "Branches :",
+  "33bb34f0c7261736": "15 minutes",
+  "51bc0e376d49308f": "1 heure",
+  "2d48e20fc158d905": "4 heures",
+  "b83812dcaadadf38": "Réactiver",
+  "217613c7d4c7b3ab": [
+    "Reporté jusqu’à ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b2397576e6c1581c": "Relais d’authentification requis",
+  "e405aa92a63b9047": "Alerte de bot",
+  "1e87bda69b6f79d8": "Question en attente",
+  "44e7ad72a1d9913a": "Livrable prêt",
+  "51d4b96f4b1610cf": "Impossible d’enregistrer l’artefact.",
+  "83ee5cfcfaac08b5": "Artefact enregistré.",
+  "e3edcc0a7951608d": "Impossible de supprimer l’artefact.",
+  "ac221eb0361cdd6a": "Artefact supprimé.",
+  "a67f600a972b1334": "Le fichier dépasse la limite de 512 Ko pour les artefacts partagés.",
+  "849869c405512845": "Impossible de lire le fichier importé comme texte.",
+  "c7305ba43eca8baa": "Impossible d’importer l’artefact.",
+  "04c40a471ec872f5": "Artefact importé.",
+  "b02ecdc0293859c1": "Artefacts partagés",
+  "e46470219a3001d9": "Importer un fichier",
+  "ccad64e18533b549": "Nouvel artefact",
+  "6018aab611ffa014": "Aucun fichier partagé pour le moment. Créez une note Markdown ou importez un fichier pour que les bots membres puissent le partager.",
+  "229b38dd8be94fd9": "Supprimer l’artefact",
+  "fbb1ef04f1bbfba0": "Créer un artefact",
+  "1e2df8da4b0092d6": "Annuler le nouvel artefact",
+  "2cc8bee1a4f63ca9": "Titre (facultatif)",
+  "970f76356f634640": "Plan d’architecture",
+  "532e7fdbaa98ed9b": "Contenu",
+  "d078a345a29873b7": "Rédigez du Markdown, du JSON ou des notes partagées entre bots...",
+  "cdf5ef20501ada52": "Chargement de l’artefact...",
+  "a9e6eb30cbadf291": "Contenu de l’artefact",
+  "42c36d2fd99555bc": "Enregistrer l’artefact",
+  "2f4c2e2c300140d4": "Sélectionnez un artefact pour l’inspecter ou le modifier.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "391c0922ee0421cb": "Impossible d’enregistrer l’espace.",
+  "eb76d225392b17f3": "Espace créé.",
+  "434e5e81e9cece38": "Espace enregistré.",
+  "a682a1c07d3d804d": "Impossible de mettre à jour l’espace.",
+  "622317bdecc68f96": "Espace archivé.",
+  "9c5a79351206bcfb": "Espace restauré.",
+  "b5d22e20e06e6006": "Espace supprimé.",
+  "ad4fdbb3ec94ff04": "Nouvel espace",
+  "9048dcf3fdd5b182": "Espaces partagés indisponibles",
+  "d046a6332f3c9a2d": "Connectez-vous à un environnement prenant en charge Bots v2 pour créer des espaces multi-bots partagés.",
+  "6a19276fe865c3b5": "Aucun espace archivé.",
+  "ddc9a3c7084e5d7a": "Aucun espace actif pour le moment. Créez-en un pour partager du contexte et des fichiers entre plusieurs bots.",
+  "512c0fd8ae5f4b68": "Archivé",
+  "b98a5716f1392f2a": "Sélectionner ou créer un espace partagé",
+  "cf09b5ea5ed9df70": "Les espaces offrent à une équipe de bots un contexte Markdown partagé, des dépôts liés et un coffre d’artefacts commun.",
+  "c50708faf5298e64": "Détails de l’espace",
+  "38cff4f1fa314e4a": "Restaurer",
+  "dda0b75fc5854fda": "Supprimer",
+  "b647f53a6b1b9128": "Icône",
+  "77d7780a35165c55": "Ingénierie des versions",
+  "d935177fdf0f6a92": "Contexte partagé et artefacts de version",
+  "0768a9d76a65c009": "Bots membres",
+  "a9b7de87a8e779e7": "Aucun bot dans cet environnement pour le moment.",
+  "8f52d212f9ae6650": "Projets liés",
+  "1151eed26257dc24": "Aucun projet dans cet environnement pour le moment.",
+  "f9ae9b283268351f": "Contexte partagé (Markdown)",
+  "6238980930c5c2a8": "Rédigez des directives partagées, des objectifs actifs et des conventions injectées dans les bots membres...",
+  "8da2cb2319c96a81": "Annuler les modifications",
+  "0bf492984ae8fc1c": "Créer l’espace",
+  "e0788f3dcb522a26": "Enregistrer l’espace",
+  "40c62d3af1568e40": "Supprimer l’espace partagé ?",
+  "c57b8c9a7b798b7a": "Cette action supprime définitivement l’espace et tous les artefacts partagés qu’il contient. Vous pouvez plutôt archiver l’espace si vous souhaitez pouvoir le restaurer plus tard.",
+  "c0b8e1bf16c6d75a": "Supprimer définitivement",
+  "859be68e17bebe5a": [
+    "Actifs (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b55d5b2906e6dd6d": [
+    "Archivés (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "246363f3883c2fd7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bots"
+  ],
+  "744c88cc7dbc27c1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fichiers"
+  ],
+  "61f13f9fce328a03": "Vous attendent : Afficher/masquer la boîte d’actions",
+  "019f0e083f7c963b": "Bots : Ouvrir la Ruche"
 }

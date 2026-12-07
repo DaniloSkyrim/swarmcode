@@ -24011,5 +24011,411 @@
   "b27e930ba50ceb72": "Mostrar arquivadas",
   "fcb33c360f425102": "Restaurar arquivadas",
   "53d78ca767f50670": "Mostrar arquivadas",
-  "d81ab4e5182e69c6": "Restaurar arquivadas correspondentes"
+  "d81ab4e5182e69c6": "Restaurar arquivadas correspondentes",
+  "0b16736bd2b16b99": "Falha na solicitação de controle da execução.",
+  "7f0026e387d84f14": "Bot pausado",
+  "d6dcf8196c4e1688": "Bot retomado",
+  "a816dcb388b5ba11": "Falha ao redirecionar o bot.",
+  "314c41de04a846b6": "Redirecionamento enviado",
+  "0325345a208bc875": "Ativo",
+  "201d23b39a70d0df": "Retomar",
+  "434e56cd74e98446": "Pausar",
+  "258cdb5aa26edc4e": "Redirecionar",
+  "fbc537e0ab478b93": "Direcionar ou redirecionar este bot",
+  "4a7afd272db7bb17": "Nova instrução para a execução ativa...",
+  "ce8840a00edf237f": "Instrução de redirecionamento",
+  "69c08ace05f3163d": "Enviar redirecionamento",
+  "6932db91c649f6f8": "Falha ao atualizar a participação no espaço.",
+  "d0e4e828919df6b1": "Espaços compartilhados",
+  "86a99c2fdac34df7": "Gerenciar",
+  "ca92b73e1777a995": "Ainda não existem espaços compartilhados neste ambiente.",
+  "4618a27ff5782bed": "Sair",
+  "7ed257a17b4f0f13": "Entrar",
+  "d9cf420997843622": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bots · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "arquivos"
+  ],
+  "82345ce788fae428": "Usuário",
+  "058fd094fc59e227": "Bot",
+  "5e0dc0e67da5429e": "Destilação de enxame",
+  "6eee7fb42bb53dde": "Rascunho atual",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "44008be00160ed62": "Falha ao salvar o instantâneo do playbook.",
+  "4cc7287276d64a32": "Novo instantâneo de versão salvo.",
+  "3c9c55972e5a8959": "Falha ao reverter o playbook.",
+  "cc38a5f3e1e4bc34": "Playbook revertido para a versão selecionada.",
+  "862b375d446b15d1": "Inspecione diffs lado a lado, salve instantâneos de versão, reverta com segurança e edite etapas do fluxo de trabalho Show Me v2.",
+  "c129a1ddb892ae93": "Nota de alteração opcional para o instantâneo...",
+  "e3c6a92cabc2c53b": "Nota de alteração do instantâneo",
+  "3d078864d0b8e8d5": "Salvar instantâneo",
+  "98cd11d40c632bed": "Nenhuma versão salva ainda. Salve um instantâneo para começar a acompanhar o histórico.",
+  "de1247950f216bc6": "Selecione uma versão para ver seu diff ou suas etapas do fluxo de trabalho.",
+  "71272165b07814ad": "Diff lado a lado",
+  "eb1293c6303ab243": [
+    "Versões do playbook: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "be451af7ea427996": [
+    "Etapas do fluxo de trabalho (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "aeda3e99dae886fd": [
+    "Reverter para v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "10cd554e7f74a354": "Agendamento Cron",
+  "d32c8b6549a73f87": "Alteração no repositório",
+  "1ebbfe2447c356b5": "Evento de PR",
+  "2af45fb94701ac8a": "Repasse de bot",
+  "17a3cf743c8bba91": "Enxame concluído",
+  "bcd0faab92fc3c08": "Cron personalizado de 5 campos (min hora dia mês dia-sem)",
+  "21edb7ff285440e2": "A cada minuto",
+  "1f8591046d3d1b9f": ["A cada ", ["interval"], " minutos"],
+  "73b77c654f4123fb": ["A cada ", ["interval"], " horas"],
+  "23a844fc7765ffcd": ["Cron: ", ["expression"]],
+  "7d0b6f6477dcf292": "Selecione um projeto e as opções de evento obrigatórias para este tipo de gatilho.",
+  "82a43397c139e652": "Falha ao salvar o gatilho.",
+  "49ba0013b2dcb987": "Gatilho salvo.",
+  "0b587b39fc5c4dc6": "Falha ao atualizar o estado do gatilho.",
+  "5c78ad6b7760b226": "Falha ao excluir o gatilho.",
+  "3b18e3a4b14a77e6": "Gatilho excluído.",
+  "40726d7aec0dacd4": "Falha ao disparar a execução.",
+  "f5c2a7fb8518dbcb": "Execução imediata do bot disparada.",
+  "0defe435fb7b2be6": "Recolher registro de auditoria",
+  "73b844ae10fc982c": "Expandir registro de auditoria",
+  "bd027a279508538b": "Cadeia de failover",
+  "2f8c7afff475f9fa": "Gatilhos",
+  "dd6302a6476df8d2": "Trilha de auditoria",
+  "af5ee94ced298951": "Novo gatilho",
+  "accba7fedcde9eef": "Editar gatilho",
+  "ebd88b670f49d05d": "Criar gatilho",
+  "916394bbf17fdedf": "Fechar editor de gatilhos",
+  "b6c40b1f6e058c37": "Nome do gatilho",
+  "df84927f82bb8b63": "Triagem diária de PR",
+  "aca3fc6d009e6dd2": "Tipo de gatilho",
+  "2a10aa6349319c8e": "Prompt / Instruções",
+  "1a0d387e6a835471": "O que o bot deve fazer quando este gatilho disparar?",
+  "be655962393fd44b": "Expressão Cron",
+  "7b0060b15834c6aa": "Fuso horário",
+  "2301ea8c75dece67": "Política de falha de disparo",
+  "ea81ee289c276233": "Ignorar execuções perdidas",
+  "86c1dc80e2857972": "Executar uma vez para compensar",
+  "b215942aa0e7cc7f": "Padrão de branch",
+  "beb28b5aa2058c55": "Globs de caminho (separados por vírgula)",
+  "eb06efbac9576a51": "Debounce (segundos)",
+  "41e490188408c82e": "Bots de origem (deixe vazio para qualquer bot)",
+  "cf2109e05cc1104e": "Filtro de tags (opcional)",
+  "36171427ce553135": "Somente quando o bot participou",
+  "47d2b8a933d56cda": "Somente bot de origem",
+  "0a5aace0c191620f": "Salvar gatilho",
+  "e4d1033ed3a250fc": "Nenhum gatilho configurado ainda. Crie um agendamento cron ou gatilho de evento para automatizar este bot.",
+  "30368928e7ecef3a": "Alternar gatilho",
+  "8aa30d4fb7319f0d": "Executar agora",
+  "48b51ccbd68ac426": "Editar gatilho",
+  "4e35d9fae4ed9c3e": "Excluir gatilho",
+  "4e6ef345f51c4477": "Filtrar status da auditoria",
+  "d6aea0c65ecc78f6": "Todos os status",
+  "7e6924747ba00be4": "Filtrar tipo de gatilho da auditoria",
+  "6a516ca7269c5414": "Todos os tipos de gatilho",
+  "b07f5bc5563e8b8a": "Nenhum registro de auditoria de execução corresponde aos filtros selecionados.",
+  "3ff9364631f8a354": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " failover"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
+  "fef3939a76c85e43": [
+    "Execuções: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b63037ddc85fb2bb": [
+    "Próxima execução: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4182d0c67777074f": "Falha ao salvar as etapas do fluxo de trabalho.",
+  "9463f9335c2d1e92": "Etapas do fluxo de trabalho salvas como uma nova versão do playbook.",
+  "2a6023d1d61167f0": "Falha na reprodução do fluxo de trabalho.",
+  "cbb2ff350ac6caff": "Etapas do fluxo de trabalho Show Me v2",
+  "f0e0296a316a6eb2": "Reproduzindo...",
+  "c5e763da39c0e055": "Testar / Reproduzir",
+  "61ec9693d9ec11c2": "Salvar etapas",
+  "31a7ef3453549189": "Parâmetros de reprodução",
+  "4d393ac45cc39ca7": "Insira o valor em tempo de execução...",
+  "1b6f1e79b94b4310": "Reprodução pausada para autenticação humana",
+  "e8d595696d32fac3": "Conclua o repasse interativo do navegador em Precisam de você para continuar esta reprodução.",
+  "159fe742608552c6": "Abrir Precisam de você",
+  "d9861f8a027fa55e": "A reprodução do fluxo de trabalho falhou em uma etapa.",
+  "92f3239fa4705043": "Nenhuma etapa de fluxo de trabalho de navegador gravada nesta versão do playbook.",
+  "6265543949756816": "Ocultado",
+  "387af9f3cba56477": "Habilitar etapa",
+  "263929daeb0f517f": "Mover etapa para cima",
+  "4708a896a4a07502": "Mover etapa para baixo",
+  "68b61d4d8440206e": "Rótulo da etapa",
+  "d0ebe4d5ea9c07a1": "Parâmetro ({{var}})",
+  "11c95ca2f11188ee": "Aguardar após (ms)",
+  "59487a6f6cfbb85a": "Nota da versão (opcional)",
+  "571d94ef842a28f1": "Descreva o que mudou nestas etapas...",
+  "6b0e1b843a203439": [
+    "Reprodução concluída (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " etapas)."
+  ],
+  "a2e88d498b16641c": "Login",
+  "9f146942a9ec1449": "2FA",
+  "8fb7833ce0de5803": "CAPTCHA",
+  "9fb8e4af03eaf57b": "OAuth",
+  "0af73450ca7ccf73": "Etapa manual",
+  "1c3dbd9348bbcfe7": "Abrir URL de destino no navegador externo",
+  "b34e502be486fbf1": "Ocultar controle interativo",
+  "003e4dd84bb8ca5b": "Abrir controle interativo",
+  "fe5a8b59f801c809": "Destacar controle",
+  "b17696e9b9082635": "Aguardando sessão ao vivo do navegador",
+  "3fb7f5e42c75e6fd": "Nenhum stream de aba de visualização está conectado ainda. Conclua a etapa no seu navegador ou tente abrir o controle novamente e depois retome o bot.",
+  "f9197c0cedc59534": "Nota opcional para o bot ao retomar...",
+  "017d159d757e8207": "Nota de retomada opcional",
+  "f2c7ca055f226951": "Pronto, retomar",
+  "783ce2cb4a1c150b": "Cancelar repasse",
+  "4c904343836d0a38": "Conclua a etapa de autenticação e depois retome o bot.",
+  "aba3d64b89f45ba8": "O stream de visualização ao vivo não está conectado para este repasse.",
+  "cfe33a1339881ed3": [
+    "Expira em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a32a89cfaf120f20": "Abrir caixa de entrada Precisam de você",
+  "9072cac60dd2329a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item aguardando você"],
+        "other": [["count"], " itens aguardando você"]
+      }
+    ]
+  ],
+  "8d8e5577a1d08264": "Revisar aprovações, perguntas e repasses de autenticação de bots e enxames",
+  "01c0892016751b31": "Alternar gaveta Precisam de você",
+  "0dd128a7b0b59faa": "Abrir ou fechar a gaveta lateral de triagem Precisam de você",
+  "1b1c601a9af52f7e": "Abrir Espaços compartilhados",
+  "cb48b6bfcccae337": "Colabore entre bots com contexto e artefatos compartilhados",
+  "5e1a0c3125ac491f": "Ir para o painel Colmeia de Bots",
+  "385273b4f0f6e0ff": "Precisam de você",
+  "25beed753689ccc5": "Visualização completa",
+  "7c8163b165effcef": "Resolva aprovações, perguntas, repasses de autenticação e alertas de bots e enxames diretamente aqui.",
+  "4ee642b724e9c184": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " em aberto"
+  ],
+  "3b8f9874586d37c0": "Tudo",
+  "94b3f50788682a3b": "Aprovações",
+  "831aabc816a22b88": "Perguntas",
+  "919579d012d22f17": "Repasses de Auth",
+  "4a067b4a0fe5d004": "Falhas",
+  "ebb548fd1e6342af": "Entregáveis",
+  "dab4e6a1f2401735": "Bots",
+  "d3739d0ef7f0670b": "Enxames",
+  "88f6a795c798f9be": "Adiados",
+  "0ff3feda26fa881f": "Histórico",
+  "82f8bc2d5bb55150": "Filtrar itens de Precisam de você",
+  "53f06a1db60f1a5e": "Pesquisar aprovações, perguntas, repasses, bots ou enxames...",
+  "bfdbffe9feae0196": "Pesquisar na caixa Precisam de você",
+  "fd9730548d865d70": "Nenhum item adiado",
+  "7d4f68ab6652ca33": "Nenhum histórico resolvido ou dispensado ainda",
+  "699225b94f8e4227": "Tudo em dia",
+  "0f57afb123279d87": "Os itens que você adiar reaparecerão aqui para que você possa reativá-los quando quiser.",
+  "b7a9fc943a300734": "Os itens resolvidos e dispensados ficam aqui para que você possa revisá-los ou reabri-los.",
+  "6b504eccef7a2585": "Aprovações, perguntas, repasses de autenticação, alertas de falha e entregáveis de bots e enxames chegam aqui.",
+  "3ec5fb24a1d31358": "Limpar",
+  "919e04e69002e42b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " crítico"],
+        "other": [["count"], " críticos"]
+      }
+    ]
+  ],
+  "f790311aa75629e6": "Aprovação",
+  "a573f7b8efdb6145": "Pergunta",
+  "121abf23e931a8b1": "Repasse de Auth",
+  "2d101de9da716ec8": "Falha",
+  "59b5ae92858a72bb": "Entregável",
+  "b7aa7b3bbfa7ade3": "Bot",
+  "54cb68310a8adacf": "Enxame",
+  "c63706c76d0ddc41": "Espaço",
+  "4e0a255457f7af23": "Crítica",
+  "2e83422cb1766b85": "Alta",
+  "d458924922744fd3": "Normal",
+  "7feb5babc27be134": "A ação falhou. Tente novamente.",
+  "042ee6a00db7fdd3": "Falha ao adiar o item.",
+  "2592056eb0d3fd4a": "Falha ao reativar o item.",
+  "3a39413bddf4760e": "Falha ao dispensar o item.",
+  "496ca3af2099bf5f": "Falha ao reabrir o item.",
+  "0308bab3285da649": "Adiado",
+  "2263d9174fc07d1d": "Resolvido",
+  "58d2f89f470f1f63": "Dispensado",
+  "a184438731564e23": "Feedback ou motivo opcional da aprovação...",
+  "b502327429c3d723": "Feedback da aprovação",
+  "e87f9054f1298ba1": "Aprovar sessão",
+  "e3e08246af04fd36": "Digite uma resposta personalizada...",
+  "3c6f974e1c974ded": "Resposta personalizada",
+  "d68446e79f39da8c": "Enviar resposta",
+  "6a2eade55543dad8": "Alternar para modelo de fallback",
+  "858c9e561576f4c1": "Ampliar orçamento e retomar",
+  "58d7c335e2ff1f3c": "Dê uma nova instrução para se recuperar desta falha...",
+  "3f1594ccdd1aa73b": "Branches:",
+  "33bb34f0c7261736": "15 minutos",
+  "51bc0e376d49308f": "1 hora",
+  "2d48e20fc158d905": "4 horas",
+  "b83812dcaadadf38": "Reativar",
+  "217613c7d4c7b3ab": [
+    "Adiado até ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b2397576e6c1581c": "Repasse de Auth necessário",
+  "e405aa92a63b9047": "Alerta de bot",
+  "1e87bda69b6f79d8": "Pergunta aguardando",
+  "44e7ad72a1d9913a": "Entregável pronto",
+  "51d4b96f4b1610cf": "Falha ao salvar o artefato.",
+  "83ee5cfcfaac08b5": "Artefato salvo.",
+  "e3edcc0a7951608d": "Falha ao excluir o artefato.",
+  "ac221eb0361cdd6a": "Artefato excluído.",
+  "a67f600a972b1334": "O arquivo excede o limite de 512 KB para artefatos compartilhados.",
+  "849869c405512845": "Não foi possível ler o arquivo enviado como texto.",
+  "c7305ba43eca8baa": "Falha ao enviar o artefato.",
+  "04c40a471ec872f5": "Artefato enviado.",
+  "b02ecdc0293859c1": "Artefatos compartilhados",
+  "e46470219a3001d9": "Enviar arquivo",
+  "ccad64e18533b549": "Novo artefato",
+  "6018aab611ffa014": "Nenhum arquivo compartilhado ainda. Crie uma nota em Markdown ou envie um arquivo para que os bots membros possam compartilhá-lo.",
+  "229b38dd8be94fd9": "Excluir artefato",
+  "fbb1ef04f1bbfba0": "Criar artefato",
+  "1e2df8da4b0092d6": "Cancelar novo artefato",
+  "2cc8bee1a4f63ca9": "Título (opcional)",
+  "970f76356f634640": "Plano de arquitetura",
+  "532e7fdbaa98ed9b": "Conteúdo",
+  "d078a345a29873b7": "Escreva Markdown, JSON ou notas compartilhadas entre bots...",
+  "cdf5ef20501ada52": "Carregando artefato...",
+  "a9e6eb30cbadf291": "Conteúdo do artefato",
+  "42c36d2fd99555bc": "Salvar artefato",
+  "2f4c2e2c300140d4": "Selecione um artefato para inspecioná-lo ou editá-lo.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "391c0922ee0421cb": "Falha ao salvar o espaço.",
+  "eb76d225392b17f3": "Espaço criado.",
+  "434e5e81e9cece38": "Espaço salvo.",
+  "a682a1c07d3d804d": "Falha ao atualizar o espaço.",
+  "622317bdecc68f96": "Espaço arquivado.",
+  "9c5a79351206bcfb": "Espaço restaurado.",
+  "b5d22e20e06e6006": "Espaço excluído.",
+  "ad4fdbb3ec94ff04": "Novo espaço",
+  "9048dcf3fdd5b182": "Espaços compartilhados indisponíveis",
+  "d046a6332f3c9a2d": "Conecte-se a um ambiente com suporte a Bots v2 para criar espaços compartilhados entre vários bots.",
+  "6a19276fe865c3b5": "Nenhum espaço arquivado.",
+  "ddc9a3c7084e5d7a": "Nenhum espaço ativo ainda. Crie um para compartilhar contexto e arquivos entre vários bots.",
+  "512c0fd8ae5f4b68": "Arquivado",
+  "b98a5716f1392f2a": "Selecione ou crie um Espaço compartilhado",
+  "cf09b5ea5ed9df70": "Os espaços oferecem a uma equipe de bots contexto compartilhado em Markdown, repositórios vinculados e um cofre comum de artefatos.",
+  "c50708faf5298e64": "Detalhes do espaço",
+  "38cff4f1fa314e4a": "Restaurar",
+  "dda0b75fc5854fda": "Excluir",
+  "b647f53a6b1b9128": "Ícone",
+  "77d7780a35165c55": "Engenharia de lançamentos",
+  "d935177fdf0f6a92": "Contexto compartilhado e artefatos de lançamento",
+  "0768a9d76a65c009": "Bots membros",
+  "a9b7de87a8e779e7": "Ainda não há bots neste ambiente.",
+  "8f52d212f9ae6650": "Projetos vinculados",
+  "1151eed26257dc24": "Ainda não há projetos neste ambiente.",
+  "f9ae9b283268351f": "Contexto compartilhado (Markdown)",
+  "6238980930c5c2a8": "Escreva diretrizes compartilhadas, metas ativas e convenções injetadas nos bots membros...",
+  "8da2cb2319c96a81": "Descartar",
+  "0bf492984ae8fc1c": "Criar espaço",
+  "e0788f3dcb522a26": "Salvar espaço",
+  "40c62d3af1568e40": "Excluir Espaço compartilhado?",
+  "c57b8c9a7b798b7a": "Isso exclui permanentemente o espaço e todos os artefatos compartilhados dentro dele. Você pode arquivar o espaço se quiser restaurá-lo mais tarde.",
+  "c0b8e1bf16c6d75a": "Excluir permanentemente",
+  "859be68e17bebe5a": [
+    "Ativos (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b55d5b2906e6dd6d": [
+    "Arquivados (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "246363f3883c2fd7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bots"
+  ],
+  "744c88cc7dbc27c1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " arquivos"
+  ],
+  "61f13f9fce328a03": "Precisam de você: Alternar caixa de ações",
+  "019f0e083f7c963b": "Bots: Abrir Colmeia"
 }

@@ -23844,5 +23844,411 @@
   "b27e930ba50ceb72": "Visa arkiverade",
   "fcb33c360f425102": "Återställ arkiverade",
   "53d78ca767f50670": "Visa arkiverade",
-  "d81ab4e5182e69c6": "Återställ matchande arkiverade"
+  "d81ab4e5182e69c6": "Återställ matchande arkiverade",
+  "0b16736bd2b16b99": "Begäran om körningskontroll misslyckades.",
+  "7f0026e387d84f14": "Bot pausad",
+  "d6dcf8196c4e1688": "Bot återupptagen",
+  "a816dcb388b5ba11": "Kunde inte omdirigera boten.",
+  "314c41de04a846b6": "Omdirigering skickad",
+  "0325345a208bc875": "Aktiv",
+  "201d23b39a70d0df": "Återuppta",
+  "434e56cd74e98446": "Pausa",
+  "258cdb5aa26edc4e": "Omdirigera",
+  "fbc537e0ab478b93": "Styr eller omdirigera den här boten",
+  "4a7afd272db7bb17": "Ny instruktion för den aktiva körningen...",
+  "ce8840a00edf237f": "Omdirigeringsinstruktion",
+  "69c08ace05f3163d": "Skicka omdirigering",
+  "6932db91c649f6f8": "Kunde inte uppdatera medlemskapet i utrymmet.",
+  "d0e4e828919df6b1": "Delade utrymmen",
+  "86a99c2fdac34df7": "Hantera",
+  "ca92b73e1777a995": "Det finns inga delade utrymmen i den här miljön ännu.",
+  "4618a27ff5782bed": "Lämna",
+  "7ed257a17b4f0f13": "Gå med",
+  "d9cf420997843622": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " botar · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "filer"
+  ],
+  "82345ce788fae428": "Användare",
+  "058fd094fc59e227": "Bot",
+  "5e0dc0e67da5429e": "Svärmdestillering",
+  "6eee7fb42bb53dde": "Aktuellt utkast",
+  "8a1f9bbe21d7c3c8": "Föregående",
+  "44008be00160ed62": "Kunde inte spara playbook-ögonblicksbild.",
+  "4cc7287276d64a32": "Ny versionsögonblicksbild sparad.",
+  "3c9c55972e5a8959": "Kunde inte återställa playbook.",
+  "cc38a5f3e1e4bc34": "Playbook återställd till vald version.",
+  "862b375d446b15d1": "Granska diffar sida vid sida, spara versionsögonblicksbilder, återställ säkert och redigera arbetsflödessteg för Show Me v2.",
+  "c129a1ddb892ae93": "Valfri ändringsanteckning för ögonblicksbilden...",
+  "e3c6a92cabc2c53b": "Ändringsanteckning för ögonblicksbild",
+  "3d078864d0b8e8d5": "Spara ögonblicksbild",
+  "98cd11d40c632bed": "Inga sparade versioner ännu. Spara en ögonblicksbild för att börja spåra historik.",
+  "de1247950f216bc6": "Välj en version för att visa dess diff eller arbetsflödessteg.",
+  "71272165b07814ad": "Diff sida vid sida",
+  "eb1293c6303ab243": [
+    "Playbook-versioner: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "be451af7ea427996": [
+    "Arbetsflödessteg (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "aeda3e99dae886fd": [
+    "Återställ till v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "10cd554e7f74a354": "Cron-schema",
+  "d32c8b6549a73f87": "Ändring i repo",
+  "1ebbfe2447c356b5": "PR-händelse",
+  "2af45fb94701ac8a": "Bot-överlämning",
+  "17a3cf743c8bba91": "Svärm slutförd",
+  "bcd0faab92fc3c08": "Anpassat 5-fälts cron (min tim dag mån veckodag)",
+  "21edb7ff285440e2": "Varje minut",
+  "1f8591046d3d1b9f": ["Var ", ["interval"], ":e minut"],
+  "73b77c654f4123fb": ["Var ", ["interval"], ":e timme"],
+  "23a844fc7765ffcd": ["Cron: ", ["expression"]],
+  "7d0b6f6477dcf292": "Välj ett projekt och nödvändiga händelsealternativ för den här utlösartypen.",
+  "82a43397c139e652": "Kunde inte spara utlösare.",
+  "49ba0013b2dcb987": "Utlösare sparad.",
+  "0b587b39fc5c4dc6": "Kunde inte uppdatera utlösarens status.",
+  "5c78ad6b7760b226": "Kunde inte ta bort utlösare.",
+  "3b18e3a4b14a77e6": "Utlösare borttagen.",
+  "40726d7aec0dacd4": "Kunde inte starta körningen.",
+  "f5c2a7fb8518dbcb": "Omedelbar botkörning utlöst.",
+  "0defe435fb7b2be6": "Fäll ihop granskningspost",
+  "73b844ae10fc982c": "Fäll ut granskningspost",
+  "bd027a279508538b": "Failover-kedja",
+  "2f8c7afff475f9fa": "Utlösare",
+  "dd6302a6476df8d2": "Granskningslogg",
+  "af5ee94ced298951": "Ny utlösare",
+  "accba7fedcde9eef": "Redigera utlösare",
+  "ebd88b670f49d05d": "Skapa utlösare",
+  "916394bbf17fdedf": "Stäng utlösarredigeraren",
+  "b6c40b1f6e058c37": "Utlösarnamn",
+  "df84927f82bb8b63": "Daglig PR-triage",
+  "aca3fc6d009e6dd2": "Utlösartyp",
+  "2a10aa6349319c8e": "Prompt / Instruktioner",
+  "1a0d387e6a835471": "Vad ska boten göra när den här utlösaren aktiveras?",
+  "be655962393fd44b": "Cron-uttryck",
+  "7b0060b15834c6aa": "Tidszon",
+  "2301ea8c75dece67": "Policy för missade körningar",
+  "ea81ee289c276233": "Hoppa över missade körningar",
+  "86c1dc80e2857972": "Kör en gång för att komma ikapp",
+  "b215942aa0e7cc7f": "Branch-mönster",
+  "beb28b5aa2058c55": "Sökvägsmönster (kommaseparerade)",
+  "eb06efbac9576a51": "Fördröjning (sekunder)",
+  "41e490188408c82e": "Källbotar (lämna tomt för valfri bot)",
+  "cf2109e05cc1104e": "Taggfilter (valfritt)",
+  "36171427ce553135": "Endast när boten deltog",
+  "47d2b8a933d56cda": "Endast ursprungsbot",
+  "0a5aace0c191620f": "Spara utlösare",
+  "e4d1033ed3a250fc": "Inga utlösare har konfigurerats ännu. Skapa ett cron-schema eller en händelseutlösare för att automatisera den här boten.",
+  "30368928e7ecef3a": "Växla utlösare",
+  "8aa30d4fb7319f0d": "Kör nu",
+  "48b51ccbd68ac426": "Redigera utlösare",
+  "4e35d9fae4ed9c3e": "Ta bort utlösare",
+  "4e6ef345f51c4477": "Filtrera granskningsstatus",
+  "d6aea0c65ecc78f6": "Alla statusar",
+  "7e6924747ba00be4": "Filtrera utlösartyp i granskning",
+  "6a516ca7269c5414": "Alla utlösartyper",
+  "b07f5bc5563e8b8a": "Inga granskningsposter för körningar matchar de valda filtren.",
+  "3ff9364631f8a354": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " failover"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
+  "fef3939a76c85e43": [
+    "Körningar: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b63037ddc85fb2bb": [
+    "Nästa körning: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4182d0c67777074f": "Kunde inte spara arbetsflödesstegen.",
+  "9463f9335c2d1e92": "Arbetsflödessteg sparade som en ny playbook-version.",
+  "2a6023d1d61167f0": "Uppspelning av arbetsflöde misslyckades.",
+  "cbb2ff350ac6caff": "Show Me v2-arbetsflödessteg",
+  "f0e0296a316a6eb2": "Spelar upp...",
+  "c5e763da39c0e055": "Testa / Spela upp",
+  "61ec9693d9ec11c2": "Spara steg",
+  "31a7ef3453549189": "Uppspelningsparametrar",
+  "4d393ac45cc39ca7": "Ange körningsvärde...",
+  "1b6f1e79b94b4310": "Uppspelningen pausades för mänsklig autentisering",
+  "e8d595696d32fac3": "Slutför den interaktiva webbläsaröverlämningen i Behöver dig för att fortsätta den här uppspelningen.",
+  "159fe742608552c6": "Öppna Behöver dig",
+  "d9861f8a027fa55e": "Uppspelning av arbetsflöde misslyckades på ett steg.",
+  "92f3239fa4705043": "Inga inspelade webbläsararbetsflödessteg i den här playbook-versionen.",
+  "6265543949756816": "Maskerad",
+  "387af9f3cba56477": "Aktivera steg",
+  "263929daeb0f517f": "Flytta steg uppåt",
+  "4708a896a4a07502": "Flytta steg nedåt",
+  "68b61d4d8440206e": "Stegetikett",
+  "d0ebe4d5ea9c07a1": "Parameter ({{var}})",
+  "11c95ca2f11188ee": "Vänta efteråt (ms)",
+  "59487a6f6cfbb85a": "Versionsanteckning (valfri)",
+  "571d94ef842a28f1": "Beskriv vad som ändrades i de här stegen...",
+  "6b0e1b843a203439": [
+    "Uppspelning slutförd (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " steg)."
+  ],
+  "a2e88d498b16641c": "Inloggning",
+  "9f146942a9ec1449": "2FA",
+  "8fb7833ce0de5803": "CAPTCHA",
+  "9fb8e4af03eaf57b": "OAuth",
+  "0af73450ca7ccf73": "Manuellt steg",
+  "1c3dbd9348bbcfe7": "Öppna mål-URL i extern webbläsare",
+  "b34e502be486fbf1": "Dölj interaktivt övertagande",
+  "003e4dd84bb8ca5b": "Öppna interaktivt övertagande",
+  "fe5a8b59f801c809": "Koppla loss övertagande",
+  "b17696e9b9082635": "Väntar på livewebbläsarsession",
+  "3fb7f5e42c75e6fd": "Ingen förhandsvisningsström är ansluten ännu. Slutför steget i din webbläsare eller försök öppna övertagandet igen, och återuppta sedan boten.",
+  "f9197c0cedc59534": "Valfri anteckning till boten vid återupptagning...",
+  "017d159d757e8207": "Valfri återupptagningsanteckning",
+  "f2c7ca055f226951": "Jag är klar, återuppta",
+  "783ce2cb4a1c150b": "Avbryt överlämning",
+  "4c904343836d0a38": "Slutför autentiseringssteget och återuppta sedan boten.",
+  "aba3d64b89f45ba8": "Liveförhandsvisningsströmmen är inte ansluten för den här överlämningen.",
+  "cfe33a1339881ed3": [
+    "Upphör om ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a32a89cfaf120f20": "Öppna inkorgen Behöver dig",
+  "9072cac60dd2329a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objekt väntar på dig"],
+        "other": [["count"], " objekt väntar på dig"]
+      }
+    ]
+  ],
+  "8d8e5577a1d08264": "Granska godkännanden, frågor och autentiseringsöverlämningar från botar och svärmar",
+  "01c0892016751b31": "Växla sidopanelen Behöver dig",
+  "0dd128a7b0b59faa": "Öppna eller stäng den utdragbara triagepanelen Behöver dig",
+  "1b1c601a9af52f7e": "Öppna Delade utrymmen",
+  "cb48b6bfcccae337": "Samarbeta mellan botar med delad kontext och delade artefakter",
+  "5e1a0c3125ac491f": "Hoppa till instrumentpanelen för Bots Hive",
+  "385273b4f0f6e0ff": "Behöver dig",
+  "25beed753689ccc5": "Full vy",
+  "7c8163b165effcef": "Hantera godkännanden, frågor, autentiseringsöverlämningar och varningar från botar och svärmar direkt här.",
+  "4ee642b724e9c184": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " öppna"
+  ],
+  "3b8f9874586d37c0": "Alla",
+  "94b3f50788682a3b": "Godkännanden",
+  "831aabc816a22b88": "Frågor",
+  "919579d012d22f17": "Auth-överlämningar",
+  "4a067b4a0fe5d004": "Fel",
+  "ebb548fd1e6342af": "Leverabler",
+  "dab4e6a1f2401735": "Botar",
+  "d3739d0ef7f0670b": "Svärmar",
+  "88f6a795c798f9be": "Vilande",
+  "0ff3feda26fa881f": "Historik",
+  "82f8bc2d5bb55150": "Filtrera objekt i Behöver dig",
+  "53f06a1db60f1a5e": "Sök godkännanden, frågor, överlämningar, botar eller svärmar...",
+  "bfdbffe9feae0196": "Sök i inkorgen Behöver dig",
+  "fd9730548d865d70": "Inga vilande objekt",
+  "7d4f68ab6652ca33": "Ingen löst eller avfärdad historik ännu",
+  "699225b94f8e4227": "Du är helt ikapp",
+  "0f57afb123279d87": "Objekt du sätter på vänt visas här så att du kan återaktivera dem när som helst.",
+  "b7a9fc943a300734": "Lösta och avfärdade objekt stannar här så att du kan granska eller öppna dem igen.",
+  "6b504eccef7a2585": "Godkännanden, frågor, autentiseringsöverlämningar, felvarningar och leverabler från botar och svärmar hamnar här.",
+  "3ec5fb24a1d31358": "Rensa",
+  "919e04e69002e42b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kritisk"],
+        "other": [["count"], " kritiska"]
+      }
+    ]
+  ],
+  "f790311aa75629e6": "Godkännande",
+  "a573f7b8efdb6145": "Fråga",
+  "121abf23e931a8b1": "Auth-överlämning",
+  "2d101de9da716ec8": "Fel",
+  "59b5ae92858a72bb": "Leverabel",
+  "b7aa7b3bbfa7ade3": "Bot",
+  "54cb68310a8adacf": "Svärm",
+  "c63706c76d0ddc41": "Utrymme",
+  "4e0a255457f7af23": "Kritisk",
+  "2e83422cb1766b85": "Hög",
+  "d458924922744fd3": "Normal",
+  "7feb5babc27be134": "Åtgärden misslyckades. Försök igen.",
+  "042ee6a00db7fdd3": "Kunde inte skjuta upp objektet.",
+  "2592056eb0d3fd4a": "Kunde inte återaktivera objektet.",
+  "3a39413bddf4760e": "Kunde inte avfärda objektet.",
+  "496ca3af2099bf5f": "Kunde inte öppna objektet igen.",
+  "0308bab3285da649": "Uppskjuten",
+  "2263d9174fc07d1d": "Löst",
+  "58d2f89f470f1f63": "Avfärdad",
+  "a184438731564e23": "Valfri feedback eller orsak för godkännande...",
+  "b502327429c3d723": "Feedback för godkännande",
+  "e87f9054f1298ba1": "Godkänn session",
+  "e3e08246af04fd36": "Skriv ett eget svar...",
+  "3c6f974e1c974ded": "Eget svar",
+  "d68446e79f39da8c": "Skicka svar",
+  "6a2eade55543dad8": "Byt till reservmodell",
+  "858c9e561576f4c1": "Utöka budget och återuppta",
+  "58d7c335e2ff1f3c": "Ge en ny instruktion för att återhämta från det här felet...",
+  "3f1594ccdd1aa73b": "Brancher:",
+  "33bb34f0c7261736": "15 minuter",
+  "51bc0e376d49308f": "1 timme",
+  "2d48e20fc158d905": "4 timmar",
+  "b83812dcaadadf38": "Återaktivera",
+  "217613c7d4c7b3ab": [
+    "Uppskjuten till ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b2397576e6c1581c": "Auth-överlämning krävs",
+  "e405aa92a63b9047": "Bot-varning",
+  "1e87bda69b6f79d8": "Väntande fråga",
+  "44e7ad72a1d9913a": "Leverabel redo",
+  "51d4b96f4b1610cf": "Kunde inte spara artefakten.",
+  "83ee5cfcfaac08b5": "Artefakt sparad.",
+  "e3edcc0a7951608d": "Kunde inte ta bort artefakten.",
+  "ac221eb0361cdd6a": "Artefakt borttagen.",
+  "a67f600a972b1334": "Filen överskrider storleksgränsen på 512 KB för delade artefakter.",
+  "849869c405512845": "Kunde inte läsa den uppladdade filen som text.",
+  "c7305ba43eca8baa": "Kunde inte ladda upp artefakten.",
+  "04c40a471ec872f5": "Artefakt uppladdad.",
+  "b02ecdc0293859c1": "Delade artefakter",
+  "e46470219a3001d9": "Ladda upp fil",
+  "ccad64e18533b549": "Ny artefakt",
+  "6018aab611ffa014": "Inga delade filer ännu. Skapa en Markdown-anteckning eller ladda upp en fil så att medlemsbotar kan dela den.",
+  "229b38dd8be94fd9": "Ta bort artefakt",
+  "fbb1ef04f1bbfba0": "Skapa artefakt",
+  "1e2df8da4b0092d6": "Avbryt ny artefakt",
+  "2cc8bee1a4f63ca9": "Titel (valfri)",
+  "970f76356f634640": "Arkitekturplan",
+  "532e7fdbaa98ed9b": "Innehåll",
+  "d078a345a29873b7": "Skriv Markdown, JSON eller anteckningar som delas mellan botar...",
+  "cdf5ef20501ada52": "Läser in artefakt...",
+  "a9e6eb30cbadf291": "Artefaktinnehåll",
+  "42c36d2fd99555bc": "Spara artefakt",
+  "2f4c2e2c300140d4": "Välj en artefakt för att granska eller redigera den.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "391c0922ee0421cb": "Kunde inte spara utrymmet.",
+  "eb76d225392b17f3": "Utrymme skapat.",
+  "434e5e81e9cece38": "Utrymme sparat.",
+  "a682a1c07d3d804d": "Kunde inte uppdatera utrymmet.",
+  "622317bdecc68f96": "Utrymme arkiverat.",
+  "9c5a79351206bcfb": "Utrymme återställt.",
+  "b5d22e20e06e6006": "Utrymme borttaget.",
+  "ad4fdbb3ec94ff04": "Nytt utrymme",
+  "9048dcf3fdd5b182": "Delade utrymmen är inte tillgängliga",
+  "d046a6332f3c9a2d": "Anslut till en miljö som stöder Bots v2 för att skapa delade utrymmen för flera botar.",
+  "6a19276fe865c3b5": "Inga arkiverade utrymmen.",
+  "ddc9a3c7084e5d7a": "Inga aktiva utrymmen ännu. Skapa ett för att dela kontext och filer mellan flera botar.",
+  "512c0fd8ae5f4b68": "Arkiverat",
+  "b98a5716f1392f2a": "Välj eller skapa ett delat utrymme",
+  "cf09b5ea5ed9df70": "Utrymmen ger ett team av botar delad Markdown-kontext, länkade repositorier och ett gemensamt artefaktvalv.",
+  "c50708faf5298e64": "Detaljer om utrymmet",
+  "38cff4f1fa314e4a": "Återställ",
+  "dda0b75fc5854fda": "Ta bort",
+  "b647f53a6b1b9128": "Ikon",
+  "77d7780a35165c55": "Releaseteknik",
+  "d935177fdf0f6a92": "Delad kontext och release-artefakter",
+  "0768a9d76a65c009": "Medlemsbotar",
+  "a9b7de87a8e779e7": "Inga botar i den här miljön ännu.",
+  "8f52d212f9ae6650": "Länkade projekt",
+  "1151eed26257dc24": "Inga projekt i den här miljön ännu.",
+  "f9ae9b283268351f": "Delad kontext (Markdown)",
+  "6238980930c5c2a8": "Skriv delade riktlinjer, aktiva mål och konventioner som injiceras i medlemsbotar...",
+  "8da2cb2319c96a81": "Kasta",
+  "0bf492984ae8fc1c": "Skapa utrymme",
+  "e0788f3dcb522a26": "Spara utrymme",
+  "40c62d3af1568e40": "Ta bort delat utrymme?",
+  "c57b8c9a7b798b7a": "Detta tar permanent bort utrymmet och alla delade artefakter i det. Du kan arkivera ett utrymme i stället om du vill kunna återställa det senare.",
+  "c0b8e1bf16c6d75a": "Ta bort permanent",
+  "859be68e17bebe5a": [
+    "Aktiva (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b55d5b2906e6dd6d": [
+    "Arkiverade (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "246363f3883c2fd7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " botar"
+  ],
+  "744c88cc7dbc27c1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " filer"
+  ],
+  "61f13f9fce328a03": "Behöver dig: Växla åtgärdsinkorg",
+  "019f0e083f7c963b": "Botar: Öppna Hive"
 }

@@ -2,9 +2,12 @@ import type {
   BotBeeArchetype,
   BotPlaybook,
   BotSummary,
+  EnvironmentId,
   ModelSelection,
   RuntimeMode,
+  ThreadId,
 } from "@t3tools/contracts";
+import { AgyBotRunControlBar } from "~/agy/bots";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
@@ -129,6 +132,8 @@ export function BotWorkspaceHeaderLeading({
 
 export interface BotWorkspaceHeaderActionsProps {
   readonly bot: BotSummary;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly threadId?: ThreadId | null | undefined;
   readonly effectiveModelSelection: ModelSelection | null | undefined;
   readonly effectiveRuntimeMode: RuntimeMode | null;
   readonly recording: BotShowMeRecordingState;
@@ -149,6 +154,9 @@ export interface BotWorkspaceHeaderActionsProps {
 }
 
 export function BotWorkspaceHeaderActions({
+  bot,
+  environmentId,
+  threadId,
   effectiveModelSelection,
   effectiveRuntimeMode,
   recording,
@@ -177,6 +185,11 @@ export function BotWorkspaceHeaderActions({
 
   return (
     <>
+      <AgyBotRunControlBar
+        botId={bot.id}
+        environmentId={environmentId ?? null}
+        threadId={threadId ?? null}
+      />
       {recording.status === "recording" ? (
         <Button onClick={onStopRecording} size="xs" variant="destructive">
           <CircleStop aria-hidden />

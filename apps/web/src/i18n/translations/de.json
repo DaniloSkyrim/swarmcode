@@ -24070,5 +24070,411 @@
   "b27e930ba50ceb72": "Archivierte anzeigen",
   "fcb33c360f425102": "Archivierte wiederherstellen",
   "53d78ca767f50670": "Archivierte anzeigen",
-  "d81ab4e5182e69c6": "Passende archivierte wiederherstellen"
+  "d81ab4e5182e69c6": "Passende archivierte wiederherstellen",
+  "0b16736bd2b16b99": "Anfrage zur Ausführungssteuerung fehlgeschlagen.",
+  "7f0026e387d84f14": "Bot pausiert",
+  "d6dcf8196c4e1688": "Bot fortgesetzt",
+  "a816dcb388b5ba11": "Bot konnte nicht umgeleitet werden.",
+  "314c41de04a846b6": "Umleitung gesendet",
+  "0325345a208bc875": "Aktiv",
+  "201d23b39a70d0df": "Fortsetzen",
+  "434e56cd74e98446": "Pausieren",
+  "258cdb5aa26edc4e": "Umleiten",
+  "fbc537e0ab478b93": "Diesen Bot steuern oder umleiten",
+  "4a7afd272db7bb17": "Neue Anweisung für die aktive Ausführung...",
+  "ce8840a00edf237f": "Umleitungsanweisung",
+  "69c08ace05f3163d": "Umleitung senden",
+  "6932db91c649f6f8": "Bereichsmitgliedschaft konnte nicht aktualisiert werden.",
+  "d0e4e828919df6b1": "Geteilte Bereiche",
+  "86a99c2fdac34df7": "Verwalten",
+  "ca92b73e1777a995": "In dieser Umgebung gibt es noch keine geteilten Bereiche.",
+  "4618a27ff5782bed": "Verlassen",
+  "7ed257a17b4f0f13": "Beitreten",
+  "d9cf420997843622": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Bots · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "Dateien"
+  ],
+  "82345ce788fae428": "Benutzer",
+  "058fd094fc59e227": "Bot",
+  "5e0dc0e67da5429e": "Schwarm-Destillat",
+  "6eee7fb42bb53dde": "Aktueller Entwurf",
+  "8a1f9bbe21d7c3c8": "Vorherige",
+  "44008be00160ed62": "Playbook-Snapshot konnte nicht gespeichert werden.",
+  "4cc7287276d64a32": "Neuer Versions-Snapshot gespeichert.",
+  "3c9c55972e5a8959": "Playbook konnte nicht zurückgesetzt werden.",
+  "cc38a5f3e1e4bc34": "Playbook auf ausgewählte Version zurückgesetzt.",
+  "862b375d446b15d1": "Vergleiche Diffs nebeneinander, speichere Versions-Snapshots, setze sicher zurück und bearbeite Show Me v2-Workflow-Schritte.",
+  "c129a1ddb892ae93": "Optionale Änderungsnotiz zum Snapshot...",
+  "e3c6a92cabc2c53b": "Snapshot-Änderungsnotiz",
+  "3d078864d0b8e8d5": "Snapshot speichern",
+  "98cd11d40c632bed": "Noch keine gespeicherten Versionen. Speichere einen Snapshot, um den Verlauf zu verfolgen.",
+  "de1247950f216bc6": "Wähle eine Version aus, um den Diff oder die Workflow-Schritte anzuzeigen.",
+  "71272165b07814ad": "Nebeneinander-Diff",
+  "eb1293c6303ab243": [
+    "Playbook-Versionen: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "be451af7ea427996": [
+    "Workflow-Schritte (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "aeda3e99dae886fd": [
+    "Zurücksetzen auf v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "10cd554e7f74a354": "Cron-Zeitplan",
+  "d32c8b6549a73f87": "Repo-Änderung",
+  "1ebbfe2447c356b5": "PR-Ereignis",
+  "2af45fb94701ac8a": "Bot-Übergabe",
+  "17a3cf743c8bba91": "Schwarm abgeschlossen",
+  "bcd0faab92fc3c08": "Benutzerdefiniertes 5-Felder-Cron (Min Std Tag Mon Wochentag)",
+  "21edb7ff285440e2": "Jede Minute",
+  "1f8591046d3d1b9f": ["Alle ", ["interval"], " Minuten"],
+  "73b77c654f4123fb": ["Alle ", ["interval"], " Stunden"],
+  "23a844fc7765ffcd": ["Cron: ", ["expression"]],
+  "7d0b6f6477dcf292": "Wähle ein Projekt und die erforderlichen Ereignisoptionen für diesen Auslösertyp.",
+  "82a43397c139e652": "Auslöser konnte nicht gespeichert werden.",
+  "49ba0013b2dcb987": "Auslöser gespeichert.",
+  "0b587b39fc5c4dc6": "Auslöserstatus konnte nicht aktualisiert werden.",
+  "5c78ad6b7760b226": "Auslöser konnte nicht gelöscht werden.",
+  "3b18e3a4b14a77e6": "Auslöser gelöscht.",
+  "40726d7aec0dacd4": "Ausführung konnte nicht gestartet werden.",
+  "f5c2a7fb8518dbcb": "Sofortige Bot-Ausführung ausgelöst.",
+  "0defe435fb7b2be6": "Audit-Eintrag einklappen",
+  "73b844ae10fc982c": "Audit-Eintrag ausklappen",
+  "bd027a279508538b": "Failover-Kette",
+  "2f8c7afff475f9fa": "Auslöser",
+  "dd6302a6476df8d2": "Audit-Protokoll",
+  "af5ee94ced298951": "Neuer Auslöser",
+  "accba7fedcde9eef": "Auslöser bearbeiten",
+  "ebd88b670f49d05d": "Auslöser erstellen",
+  "916394bbf17fdedf": "Auslöser-Editor schließen",
+  "b6c40b1f6e058c37": "Name des Auslösers",
+  "df84927f82bb8b63": "Tägliche PR-Triage",
+  "aca3fc6d009e6dd2": "Auslösertyp",
+  "2a10aa6349319c8e": "Prompt / Anweisungen",
+  "1a0d387e6a835471": "Was soll der Bot tun, wenn dieser Auslöser feuert?",
+  "be655962393fd44b": "Cron-Ausdruck",
+  "7b0060b15834c6aa": "Zeitzone",
+  "2301ea8c75dece67": "Verhalten bei verpassten Läufen",
+  "ea81ee289c276233": "Verpasste Läufe überspringen",
+  "86c1dc80e2857972": "Einmalig nachholen",
+  "b215942aa0e7cc7f": "Branch-Muster",
+  "beb28b5aa2058c55": "Pfad-Globs (kommagetrennt)",
+  "eb06efbac9576a51": "Entprellung (Sekunden)",
+  "41e490188408c82e": "Quell-Bots (leer lassen für beliebigen Bot)",
+  "cf2109e05cc1104e": "Tag-Filter (optional)",
+  "36171427ce553135": "Nur bei Bot-Beteiligung",
+  "47d2b8a933d56cda": "Nur Ursprungs-Bot",
+  "0a5aace0c191620f": "Auslöser speichern",
+  "e4d1033ed3a250fc": "Noch keine Auslöser konfiguriert. Erstelle einen Cron-Zeitplan oder Ereignis-Auslöser, um diesen Bot zu automatisieren.",
+  "30368928e7ecef3a": "Auslöser umschalten",
+  "8aa30d4fb7319f0d": "Jetzt ausführen",
+  "48b51ccbd68ac426": "Auslöser bearbeiten",
+  "4e35d9fae4ed9c3e": "Auslöser löschen",
+  "4e6ef345f51c4477": "Audit-Status filtern",
+  "d6aea0c65ecc78f6": "Alle Status",
+  "7e6924747ba00be4": "Audit-Auslösertyp filtern",
+  "6a516ca7269c5414": "Alle Auslösertypen",
+  "b07f5bc5563e8b8a": "Keine Ausführungs-Audit-Einträge entsprechen den ausgewählten Filtern.",
+  "3ff9364631f8a354": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Failover"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Tokens"
+  ],
+  "fef3939a76c85e43": [
+    "Läufe: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b63037ddc85fb2bb": [
+    "Nächster Lauf: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4182d0c67777074f": "Workflow-Schritte konnten nicht gespeichert werden.",
+  "9463f9335c2d1e92": "Workflow-Schritte als neue Playbook-Version gespeichert.",
+  "2a6023d1d61167f0": "Workflow-Wiedergabe fehlgeschlagen.",
+  "cbb2ff350ac6caff": "Show Me v2-Workflow-Schritte",
+  "f0e0296a316a6eb2": "Wird abgespielt...",
+  "c5e763da39c0e055": "Testen / Abspielen",
+  "61ec9693d9ec11c2": "Schritte speichern",
+  "31a7ef3453549189": "Wiedergabe-Parameter",
+  "4d393ac45cc39ca7": "Laufzeitwert eingeben...",
+  "1b6f1e79b94b4310": "Wiedergabe für menschliche Authentifizierung pausiert",
+  "e8d595696d32fac3": "Schließe die interaktive Browser-Übergabe unter „Braucht dich“ ab, um diese Wiedergabe fortzusetzen.",
+  "159fe742608552c6": "„Braucht dich“ öffnen",
+  "d9861f8a027fa55e": "Workflow-Wiedergabe ist bei einem Schritt fehlgeschlagen.",
+  "92f3239fa4705043": "Keine aufgezeichneten Browser-Workflow-Schritte in dieser Playbook-Version.",
+  "6265543949756816": "Geschwärzt",
+  "387af9f3cba56477": "Schritt aktivieren",
+  "263929daeb0f517f": "Schritt nach oben verschieben",
+  "4708a896a4a07502": "Schritt nach unten verschieben",
+  "68b61d4d8440206e": "Schrittbezeichnung",
+  "d0ebe4d5ea9c07a1": "Parameter ({{var}})",
+  "11c95ca2f11188ee": "Danach warten (ms)",
+  "59487a6f6cfbb85a": "Versionsnotiz (optional)",
+  "571d94ef842a28f1": "Beschreibe, was sich in diesen Schritten geändert hat...",
+  "6b0e1b843a203439": [
+    "Wiedergabe abgeschlossen (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " Schritte)."
+  ],
+  "a2e88d498b16641c": "Anmeldung",
+  "9f146942a9ec1449": "2FA",
+  "8fb7833ce0de5803": "CAPTCHA",
+  "9fb8e4af03eaf57b": "OAuth",
+  "0af73450ca7ccf73": "Manueller Schritt",
+  "1c3dbd9348bbcfe7": "Ziel-URL im externen Browser öffnen",
+  "b34e502be486fbf1": "Interaktive Übernahme ausblenden",
+  "003e4dd84bb8ca5b": "Interaktive Übernahme öffnen",
+  "fe5a8b59f801c809": "Übernahme auskoppeln",
+  "b17696e9b9082635": "Warte auf Live-Browsersitzung",
+  "3fb7f5e42c75e6fd": "Es ist noch kein Vorschau-Tab-Stream verbunden. Schließe den Schritt im Browser ab oder versuche erneut, die Übernahme zu öffnen, und setze dann den Bot fort.",
+  "f9197c0cedc59534": "Optionale Notiz für den Bot beim Fortsetzen...",
+  "017d159d757e8207": "Optionale Fortsetzungsnotiz",
+  "f2c7ca055f226951": "Fertig, fortsetzen",
+  "783ce2cb4a1c150b": "Übergabe abbrechen",
+  "4c904343836d0a38": "Schließe den Authentifizierungsschritt ab und setze dann den Bot fort.",
+  "aba3d64b89f45ba8": "Für diese Übergabe ist kein Live-Vorschaustream verbunden.",
+  "cfe33a1339881ed3": [
+    "Läuft ab in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a32a89cfaf120f20": "Posteingang „Braucht dich“ öffnen",
+  "9072cac60dd2329a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element wartet auf dich"],
+        "other": [["count"], " Elemente warten auf dich"]
+      }
+    ]
+  ],
+  "8d8e5577a1d08264": "Bot- & Schwarm-Freigaben, Fragen und Auth-Übergaben prüfen",
+  "01c0892016751b31": "Seitenleiste „Braucht dich“ umschalten",
+  "0dd128a7b0b59faa": "Ausziehbare Triage-Leiste „Braucht dich“ öffnen oder schließen",
+  "1b1c601a9af52f7e": "Geteilte Bereiche öffnen",
+  "cb48b6bfcccae337": "Bot-übergreifend mit geteiltem Kontext und Artefakten zusammenarbeiten",
+  "5e1a0c3125ac491f": "Zum Bots-Hive-Dashboard springen",
+  "385273b4f0f6e0ff": "Braucht dich",
+  "25beed753689ccc5": "Vollansicht",
+  "7c8163b165effcef": "Bearbeite Bot- & Schwarm-Freigaben, Fragen, Auth-Übergaben und Warnungen direkt inline.",
+  "4ee642b724e9c184": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " offen"
+  ],
+  "3b8f9874586d37c0": "Alle",
+  "94b3f50788682a3b": "Freigaben",
+  "831aabc816a22b88": "Fragen",
+  "919579d012d22f17": "Auth-Übergaben",
+  "4a067b4a0fe5d004": "Fehler",
+  "ebb548fd1e6342af": "Ergebnisse",
+  "dab4e6a1f2401735": "Bots",
+  "d3739d0ef7f0670b": "Schwärme",
+  "88f6a795c798f9be": "Zurückgestellt",
+  "0ff3feda26fa881f": "Verlauf",
+  "82f8bc2d5bb55150": "Einträge in „Braucht dich“ filtern",
+  "53f06a1db60f1a5e": "Freigaben, Fragen, Übergaben, Bots oder Schwärme durchsuchen...",
+  "bfdbffe9feae0196": "Posteingang „Braucht dich“ durchsuchen",
+  "fd9730548d865d70": "Keine zurückgestellten Einträge",
+  "7d4f68ab6652ca33": "Noch kein Verlauf erledigter oder verworfener Einträge",
+  "699225b94f8e4227": "Alles erledigt",
+  "0f57afb123279d87": "Zurückgestellte Einträge erscheinen hier, sodass du sie jederzeit wieder aktivieren kannst.",
+  "b7a9fc943a300734": "Erledigte und verworfene Einträge bleiben hier, damit du sie prüfen oder erneut öffnen kannst.",
+  "6b504eccef7a2585": "Freigaben, Fragen, Auth-Übergaben, Fehlerwarnungen und Ergebnisse von Bots und Schwärmen landen hier.",
+  "3ec5fb24a1d31358": "Leeren",
+  "919e04e69002e42b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kritisch"],
+        "other": [["count"], " kritisch"]
+      }
+    ]
+  ],
+  "f790311aa75629e6": "Freigabe",
+  "a573f7b8efdb6145": "Frage",
+  "121abf23e931a8b1": "Auth-Übergabe",
+  "2d101de9da716ec8": "Fehler",
+  "59b5ae92858a72bb": "Ergebnis",
+  "b7aa7b3bbfa7ade3": "Bot",
+  "54cb68310a8adacf": "Schwarm",
+  "c63706c76d0ddc41": "Bereich",
+  "4e0a255457f7af23": "Kritisch",
+  "2e83422cb1766b85": "Hoch",
+  "d458924922744fd3": "Normal",
+  "7feb5babc27be134": "Aktion fehlgeschlagen. Bitte versuche es erneut.",
+  "042ee6a00db7fdd3": "Eintrag konnte nicht zurückgestellt werden.",
+  "2592056eb0d3fd4a": "Zurückstellung konnte nicht aufgehoben werden.",
+  "3a39413bddf4760e": "Eintrag konnte nicht verworfen werden.",
+  "496ca3af2099bf5f": "Eintrag konnte nicht erneut geöffnet werden.",
+  "0308bab3285da649": "Zurückgestellt",
+  "2263d9174fc07d1d": "Erledigt",
+  "58d2f89f470f1f63": "Verworfen",
+  "a184438731564e23": "Optionales Feedback oder Begründung zur Freigabe...",
+  "b502327429c3d723": "Freigabe-Feedback",
+  "e87f9054f1298ba1": "Sitzung freigeben",
+  "e3e08246af04fd36": "Eigene Antwort eingeben...",
+  "3c6f974e1c974ded": "Eigene Antwort",
+  "d68446e79f39da8c": "Antwort absenden",
+  "6a2eade55543dad8": "Zum Fallback-Modell wechseln",
+  "858c9e561576f4c1": "Budget erweitern & fortsetzen",
+  "58d7c335e2ff1f3c": "Neue Anweisung zur Behebung dieses Fehlers geben...",
+  "3f1594ccdd1aa73b": "Branches:",
+  "33bb34f0c7261736": "15 Minuten",
+  "51bc0e376d49308f": "1 Stunde",
+  "2d48e20fc158d905": "4 Stunden",
+  "b83812dcaadadf38": "Wieder aktivieren",
+  "217613c7d4c7b3ab": [
+    "Zurückgestellt bis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b2397576e6c1581c": "Auth-Übergabe erforderlich",
+  "e405aa92a63b9047": "Bot-Warnung",
+  "1e87bda69b6f79d8": "Frage wartet",
+  "44e7ad72a1d9913a": "Ergebnis bereit",
+  "51d4b96f4b1610cf": "Artefakt konnte nicht gespeichert werden.",
+  "83ee5cfcfaac08b5": "Artefakt gespeichert.",
+  "e3edcc0a7951608d": "Artefakt konnte nicht gelöscht werden.",
+  "ac221eb0361cdd6a": "Artefakt gelöscht.",
+  "a67f600a972b1334": "Die Datei überschreitet das Limit von 512 KB für geteilte Artefakte.",
+  "849869c405512845": "Hochgeladene Datei konnte nicht als Text gelesen werden.",
+  "c7305ba43eca8baa": "Artefakt konnte nicht hochgeladen werden.",
+  "04c40a471ec872f5": "Artefakt hochgeladen.",
+  "b02ecdc0293859c1": "Geteilte Artefakte",
+  "e46470219a3001d9": "Datei hochladen",
+  "ccad64e18533b549": "Neues Artefakt",
+  "6018aab611ffa014": "Noch keine geteilten Dateien. Erstelle eine Markdown-Notiz oder lade eine Datei hoch, damit teilnehmende Bots sie nutzen können.",
+  "229b38dd8be94fd9": "Artefakt löschen",
+  "fbb1ef04f1bbfba0": "Artefakt erstellen",
+  "1e2df8da4b0092d6": "Neues Artefakt abbrechen",
+  "2cc8bee1a4f63ca9": "Titel (optional)",
+  "970f76356f634640": "Architekturplan",
+  "532e7fdbaa98ed9b": "Inhalt",
+  "d078a345a29873b7": "Schreibe Markdown, JSON oder Notizen, die von den Bots geteilt werden...",
+  "cdf5ef20501ada52": "Artefakt wird geladen...",
+  "a9e6eb30cbadf291": "Artefaktinhalt",
+  "42c36d2fd99555bc": "Artefakt speichern",
+  "2f4c2e2c300140d4": "Wähle ein Artefakt aus, um es anzusehen oder zu bearbeiten.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "391c0922ee0421cb": "Bereich konnte nicht gespeichert werden.",
+  "eb76d225392b17f3": "Bereich erstellt.",
+  "434e5e81e9cece38": "Bereich gespeichert.",
+  "a682a1c07d3d804d": "Bereich konnte nicht aktualisiert werden.",
+  "622317bdecc68f96": "Bereich archiviert.",
+  "9c5a79351206bcfb": "Bereich wiederhergestellt.",
+  "b5d22e20e06e6006": "Bereich gelöscht.",
+  "ad4fdbb3ec94ff04": "Neuer Bereich",
+  "9048dcf3fdd5b182": "Geteilte Bereiche nicht verfügbar",
+  "d046a6332f3c9a2d": "Verbinde dich mit einer Umgebung, die Bots v2 unterstützt, um geteilte Multi-Bot-Bereiche zu erstellen.",
+  "6a19276fe865c3b5": "Keine archivierten Bereiche.",
+  "ddc9a3c7084e5d7a": "Noch keine aktiven Bereiche. Erstelle einen, um Kontext und Dateien über mehrere Bots hinweg zu teilen.",
+  "512c0fd8ae5f4b68": "Archiviert",
+  "b98a5716f1392f2a": "Geteilten Bereich auswählen oder erstellen",
+  "cf09b5ea5ed9df70": "Bereiche bieten einem Team aus Bots einen gemeinsamen Markdown-Kontext, verknüpfte Repositories und einen gemeinsamen Artefakt-Speicher.",
+  "c50708faf5298e64": "Bereichsdetails",
+  "38cff4f1fa314e4a": "Wiederherstellen",
+  "dda0b75fc5854fda": "Löschen",
+  "b647f53a6b1b9128": "Symbol",
+  "77d7780a35165c55": "Release Engineering",
+  "d935177fdf0f6a92": "Geteilter Kontext und Release-Artefakte",
+  "0768a9d76a65c009": "Teilnehmende Bots",
+  "a9b7de87a8e779e7": "Noch keine Bots in dieser Umgebung.",
+  "8f52d212f9ae6650": "Verknüpfte Projekte",
+  "1151eed26257dc24": "Noch keine Projekte in dieser Umgebung.",
+  "f9ae9b283268351f": "Geteilter Kontext (Markdown)",
+  "6238980930c5c2a8": "Schreibe gemeinsame Richtlinien, aktive Ziele und Konventionen, die in die teilnehmenden Bots eingespeist werden...",
+  "8da2cb2319c96a81": "Verwerfen",
+  "0bf492984ae8fc1c": "Bereich erstellen",
+  "e0788f3dcb522a26": "Bereich speichern",
+  "40c62d3af1568e40": "Geteilten Bereich löschen?",
+  "c57b8c9a7b798b7a": "Dadurch werden der Bereich und alle darin enthaltenen geteilten Artefakte dauerhaft gelöscht. Du kannst einen Bereich stattdessen archivieren, falls du ihn später wiederherstellen möchtest.",
+  "c0b8e1bf16c6d75a": "Dauerhaft löschen",
+  "859be68e17bebe5a": [
+    "Aktiv (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b55d5b2906e6dd6d": [
+    "Archiviert (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "246363f3883c2fd7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Bots"
+  ],
+  "744c88cc7dbc27c1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Dateien"
+  ],
+  "61f13f9fce328a03": "Braucht dich: Aktions-Posteingang umschalten",
+  "019f0e083f7c963b": "Bots: Hive öffnen"
 }

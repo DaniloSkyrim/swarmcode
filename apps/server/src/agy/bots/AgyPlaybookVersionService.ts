@@ -97,7 +97,7 @@ function rowToVersion(row: PlaybookVersionRow): AgyPlaybookVersion {
 }
 
 /** Renders editable structured browser workflow steps to clean markdown for R3 playbooks. */
-export function renderWorkflowStepsMarkdown(
+function renderWorkflowStepsMarkdown(
   title: string,
   description: string | null,
   steps: ReadonlyArray<AgyWorkflowStep>,

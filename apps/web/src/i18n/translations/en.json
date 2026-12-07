@@ -23709,5 +23709,411 @@
   "b27e930ba50ceb72": "Show archived",
   "fcb33c360f425102": "Restore archived",
   "53d78ca767f50670": "Show archived",
-  "d81ab4e5182e69c6": "Restore matching archived"
+  "d81ab4e5182e69c6": "Restore matching archived",
+  "0b16736bd2b16b99": "Run control request failed.",
+  "7f0026e387d84f14": "Bot paused",
+  "d6dcf8196c4e1688": "Bot resumed",
+  "a816dcb388b5ba11": "Failed to redirect bot.",
+  "314c41de04a846b6": "Redirect sent",
+  "0325345a208bc875": "Active",
+  "201d23b39a70d0df": "Resume",
+  "434e56cd74e98446": "Pause",
+  "258cdb5aa26edc4e": "Redirect",
+  "fbc537e0ab478b93": "Steer or redirect this bot",
+  "4a7afd272db7bb17": "New instruction for the active run...",
+  "ce8840a00edf237f": "Redirect instruction",
+  "69c08ace05f3163d": "Send Redirect",
+  "6932db91c649f6f8": "Failed to update space membership.",
+  "d0e4e828919df6b1": "Shared Spaces",
+  "86a99c2fdac34df7": "Manage",
+  "ca92b73e1777a995": "No Shared Spaces exist on this environment yet.",
+  "4618a27ff5782bed": "Leave",
+  "7ed257a17b4f0f13": "Join",
+  "d9cf420997843622": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bots · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "files"
+  ],
+  "82345ce788fae428": "User",
+  "058fd094fc59e227": "Bot",
+  "5e0dc0e67da5429e": "Swarm distill",
+  "6eee7fb42bb53dde": "Current Draft",
+  "8a1f9bbe21d7c3c8": "Previous",
+  "44008be00160ed62": "Failed to save playbook snapshot.",
+  "4cc7287276d64a32": "Saved new version snapshot.",
+  "3c9c55972e5a8959": "Failed to rollback playbook.",
+  "cc38a5f3e1e4bc34": "Rolled back playbook to selected version.",
+  "862b375d446b15d1": "Inspect side-by-side diffs, save version snapshots, roll back safely, and edit Show Me v2 workflow steps.",
+  "c129a1ddb892ae93": "Optional snapshot change note...",
+  "e3c6a92cabc2c53b": "Snapshot change note",
+  "3d078864d0b8e8d5": "Save Snapshot",
+  "98cd11d40c632bed": "No saved versions yet. Save a snapshot to start tracking history.",
+  "de1247950f216bc6": "Select a version to view its diff or workflow steps.",
+  "71272165b07814ad": "Side-by-Side Diff",
+  "eb1293c6303ab243": [
+    "Playbook Versions: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "be451af7ea427996": [
+    "Workflow Steps (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "aeda3e99dae886fd": [
+    "Rollback to v",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "10cd554e7f74a354": "Cron Schedule",
+  "d32c8b6549a73f87": "Repo Change",
+  "1ebbfe2447c356b5": "PR Event",
+  "2af45fb94701ac8a": "Bot Handoff",
+  "17a3cf743c8bba91": "Swarm Completed",
+  "bcd0faab92fc3c08": "Custom 5-field cron (min hour dom mon dow)",
+  "21edb7ff285440e2": "Every minute",
+  "1f8591046d3d1b9f": ["Every ", ["interval"], " minutes"],
+  "73b77c654f4123fb": ["Every ", ["interval"], " hours"],
+  "23a844fc7765ffcd": ["Cron: ", ["expression"]],
+  "7d0b6f6477dcf292": "Select a project and required event options for this trigger kind.",
+  "82a43397c139e652": "Failed to save trigger.",
+  "49ba0013b2dcb987": "Trigger saved.",
+  "0b587b39fc5c4dc6": "Failed to update trigger state.",
+  "5c78ad6b7760b226": "Failed to delete trigger.",
+  "3b18e3a4b14a77e6": "Trigger deleted.",
+  "40726d7aec0dacd4": "Failed to trigger run.",
+  "f5c2a7fb8518dbcb": "Triggered immediate bot run.",
+  "0defe435fb7b2be6": "Collapse audit entry",
+  "73b844ae10fc982c": "Expand audit entry",
+  "bd027a279508538b": "Failover Chain",
+  "2f8c7afff475f9fa": "Triggers",
+  "dd6302a6476df8d2": "Audit Trail",
+  "af5ee94ced298951": "New Trigger",
+  "accba7fedcde9eef": "Edit Trigger",
+  "ebd88b670f49d05d": "Create Trigger",
+  "916394bbf17fdedf": "Close trigger editor",
+  "b6c40b1f6e058c37": "Trigger Name",
+  "df84927f82bb8b63": "Daily PR triage",
+  "aca3fc6d009e6dd2": "Trigger Kind",
+  "2a10aa6349319c8e": "Prompt / Instructions",
+  "1a0d387e6a835471": "What should the bot do when this trigger fires?",
+  "be655962393fd44b": "Cron Expression",
+  "7b0060b15834c6aa": "Timezone",
+  "2301ea8c75dece67": "Misfire Policy",
+  "ea81ee289c276233": "Skip missed runs",
+  "86c1dc80e2857972": "Run once on catch-up",
+  "b215942aa0e7cc7f": "Branch Pattern",
+  "beb28b5aa2058c55": "Path Globs (comma-separated)",
+  "eb06efbac9576a51": "Debounce (seconds)",
+  "41e490188408c82e": "Source Bots (leave empty for any bot)",
+  "cf2109e05cc1104e": "Tag Filter (optional)",
+  "36171427ce553135": "Only when bot participated",
+  "47d2b8a933d56cda": "Origin bot only",
+  "0a5aace0c191620f": "Save Trigger",
+  "e4d1033ed3a250fc": "No triggers configured yet. Create a cron schedule or event trigger to automate this bot.",
+  "30368928e7ecef3a": "Toggle trigger",
+  "8aa30d4fb7319f0d": "Run Now",
+  "48b51ccbd68ac426": "Edit trigger",
+  "4e35d9fae4ed9c3e": "Delete trigger",
+  "4e6ef345f51c4477": "Filter audit status",
+  "d6aea0c65ecc78f6": "All statuses",
+  "7e6924747ba00be4": "Filter audit trigger kind",
+  "6a516ca7269c5414": "All trigger kinds",
+  "b07f5bc5563e8b8a": "No execution audit entries match the selected filters.",
+  "3ff9364631f8a354": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " failover"
+  ],
+  "89e4f55f2e81f88a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
+  "fef3939a76c85e43": [
+    "Runs: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b63037ddc85fb2bb": [
+    "Next run: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4182d0c67777074f": "Failed to save workflow steps.",
+  "9463f9335c2d1e92": "Workflow steps saved as a new playbook version.",
+  "2a6023d1d61167f0": "Workflow replay failed.",
+  "cbb2ff350ac6caff": "Show Me v2 Workflow Steps",
+  "f0e0296a316a6eb2": "Replaying...",
+  "c5e763da39c0e055": "Test / Replay",
+  "61ec9693d9ec11c2": "Save Steps",
+  "31a7ef3453549189": "Replay Parameters",
+  "4d393ac45cc39ca7": "Enter runtime value...",
+  "1b6f1e79b94b4310": "Replay paused for human authentication",
+  "e8d595696d32fac3": "Complete the interactive browser handoff in Needs You to continue this replay.",
+  "159fe742608552c6": "Open Needs You",
+  "d9861f8a027fa55e": "Workflow replay failed on a step.",
+  "92f3239fa4705043": "No recorded browser workflow steps on this playbook version.",
+  "6265543949756816": "Redacted",
+  "387af9f3cba56477": "Enable step",
+  "263929daeb0f517f": "Move step up",
+  "4708a896a4a07502": "Move step down",
+  "68b61d4d8440206e": "Step label",
+  "d0ebe4d5ea9c07a1": "Parameter ({{var}})",
+  "11c95ca2f11188ee": "Wait after (ms)",
+  "59487a6f6cfbb85a": "Version note (optional)",
+  "571d94ef842a28f1": "Describe what changed in these steps...",
+  "6b0e1b843a203439": [
+    "Replay completed (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " steps)."
+  ],
+  "a2e88d498b16641c": "Login",
+  "9f146942a9ec1449": "2FA",
+  "8fb7833ce0de5803": "CAPTCHA",
+  "9fb8e4af03eaf57b": "OAuth",
+  "0af73450ca7ccf73": "Manual step",
+  "1c3dbd9348bbcfe7": "Open target URL in external browser",
+  "b34e502be486fbf1": "Hide Interactive Takeover",
+  "003e4dd84bb8ca5b": "Open Interactive Takeover",
+  "fe5a8b59f801c809": "Pop out Takeover",
+  "b17696e9b9082635": "Waiting for live browser session",
+  "3fb7f5e42c75e6fd": "No preview tab stream is attached yet. Complete the step in your browser or retry opening takeover, then resume the bot.",
+  "f9197c0cedc59534": "Optional note for the bot when resuming...",
+  "017d159d757e8207": "Optional resume note",
+  "f2c7ca055f226951": "I'm Done, Resume",
+  "783ce2cb4a1c150b": "Cancel Handoff",
+  "4c904343836d0a38": "Complete the authentication step, then resume the bot.",
+  "aba3d64b89f45ba8": "Live preview stream is not attached for this handoff.",
+  "cfe33a1339881ed3": [
+    "Expires in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a32a89cfaf120f20": "Open Needs You Inbox",
+  "9072cac60dd2329a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item waiting for you"],
+        "other": [["count"], " items waiting for you"]
+      }
+    ]
+  ],
+  "8d8e5577a1d08264": "Review bot & swarm approvals, questions, and auth handoffs",
+  "01c0892016751b31": "Toggle Needs You Drawer",
+  "0dd128a7b0b59faa": "Open or close the slide-over Needs You triage drawer",
+  "1b1c601a9af52f7e": "Open Shared Spaces",
+  "cb48b6bfcccae337": "Collaborate across bots with shared context and artifacts",
+  "5e1a0c3125ac491f": "Jump to the Bots Hive dashboard",
+  "385273b4f0f6e0ff": "Needs You",
+  "25beed753689ccc5": "Full View",
+  "7c8163b165effcef": "Resolve bot & swarm approvals, questions, auth handoffs, and alerts inline.",
+  "4ee642b724e9c184": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " open"
+  ],
+  "3b8f9874586d37c0": "All",
+  "94b3f50788682a3b": "Approvals",
+  "831aabc816a22b88": "Questions",
+  "919579d012d22f17": "Auth Handoffs",
+  "4a067b4a0fe5d004": "Failures",
+  "ebb548fd1e6342af": "Deliverables",
+  "dab4e6a1f2401735": "Bots",
+  "d3739d0ef7f0670b": "Swarms",
+  "88f6a795c798f9be": "Snoozed",
+  "0ff3feda26fa881f": "History",
+  "82f8bc2d5bb55150": "Filter Needs You items",
+  "53f06a1db60f1a5e": "Search approvals, questions, handoffs, bots, or swarms...",
+  "bfdbffe9feae0196": "Search Needs You inbox",
+  "fd9730548d865d70": "No snoozed items",
+  "7d4f68ab6652ca33": "No resolved or dismissed history yet",
+  "699225b94f8e4227": "You're all caught up",
+  "0f57afb123279d87": "Items you snooze will reappear here so you can unsnooze them anytime.",
+  "b7a9fc943a300734": "Resolved and dismissed items stay here so you can review or reopen them.",
+  "6b504eccef7a2585": "Approvals, questions, auth handoffs, failure alerts, and deliverables from bots and swarms land here.",
+  "3ec5fb24a1d31358": "Clear",
+  "919e04e69002e42b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " critical"],
+        "other": [["count"], " critical"]
+      }
+    ]
+  ],
+  "f790311aa75629e6": "Approval",
+  "a573f7b8efdb6145": "Question",
+  "121abf23e931a8b1": "Auth Handoff",
+  "2d101de9da716ec8": "Failure",
+  "59b5ae92858a72bb": "Deliverable",
+  "b7aa7b3bbfa7ade3": "Bot",
+  "54cb68310a8adacf": "Swarm",
+  "c63706c76d0ddc41": "Space",
+  "4e0a255457f7af23": "Critical",
+  "2e83422cb1766b85": "High",
+  "d458924922744fd3": "Normal",
+  "7feb5babc27be134": "Action failed. Please try again.",
+  "042ee6a00db7fdd3": "Failed to snooze item.",
+  "2592056eb0d3fd4a": "Failed to unsnooze item.",
+  "3a39413bddf4760e": "Failed to dismiss item.",
+  "496ca3af2099bf5f": "Failed to reopen item.",
+  "0308bab3285da649": "Snoozed",
+  "2263d9174fc07d1d": "Resolved",
+  "58d2f89f470f1f63": "Dismissed",
+  "a184438731564e23": "Optional approval feedback or reason...",
+  "b502327429c3d723": "Approval feedback",
+  "e87f9054f1298ba1": "Approve Session",
+  "e3e08246af04fd36": "Type a custom answer...",
+  "3c6f974e1c974ded": "Custom answer",
+  "d68446e79f39da8c": "Submit Answer",
+  "6a2eade55543dad8": "Switch Fallback Model",
+  "858c9e561576f4c1": "Extend Budget & Resume",
+  "58d7c335e2ff1f3c": "Give new direction to recover from this failure...",
+  "3f1594ccdd1aa73b": "Branches:",
+  "33bb34f0c7261736": "15 minutes",
+  "51bc0e376d49308f": "1 hour",
+  "2d48e20fc158d905": "4 hours",
+  "b83812dcaadadf38": "Unsnooze",
+  "217613c7d4c7b3ab": [
+    "Snoozed until ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b2397576e6c1581c": "Auth handoff needed",
+  "e405aa92a63b9047": "Bot alert",
+  "1e87bda69b6f79d8": "Question waiting",
+  "44e7ad72a1d9913a": "Deliverable ready",
+  "51d4b96f4b1610cf": "Failed to save artifact.",
+  "83ee5cfcfaac08b5": "Artifact saved.",
+  "e3edcc0a7951608d": "Failed to delete artifact.",
+  "ac221eb0361cdd6a": "Artifact deleted.",
+  "a67f600a972b1334": "File exceeds the 512 KB shared artifact size limit.",
+  "849869c405512845": "Could not read uploaded file as text.",
+  "c7305ba43eca8baa": "Failed to upload artifact.",
+  "04c40a471ec872f5": "Uploaded artifact.",
+  "b02ecdc0293859c1": "Shared Artifacts",
+  "e46470219a3001d9": "Upload File",
+  "ccad64e18533b549": "New Artifact",
+  "6018aab611ffa014": "No shared files yet. Create a markdown note or upload a file so member bots can share it.",
+  "229b38dd8be94fd9": "Delete artifact",
+  "fbb1ef04f1bbfba0": "Create Artifact",
+  "1e2df8da4b0092d6": "Cancel new artifact",
+  "2cc8bee1a4f63ca9": "Title (optional)",
+  "970f76356f634640": "Architecture Plan",
+  "532e7fdbaa98ed9b": "Content",
+  "d078a345a29873b7": "Write markdown, JSON, or notes shared across bots...",
+  "cdf5ef20501ada52": "Loading artifact...",
+  "a9e6eb30cbadf291": "Artifact content",
+  "42c36d2fd99555bc": "Save Artifact",
+  "2f4c2e2c300140d4": "Select an artifact to inspect or edit it.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "391c0922ee0421cb": "Failed to save space.",
+  "eb76d225392b17f3": "Space created.",
+  "434e5e81e9cece38": "Space saved.",
+  "a682a1c07d3d804d": "Failed to update space.",
+  "622317bdecc68f96": "Space archived.",
+  "9c5a79351206bcfb": "Space restored.",
+  "b5d22e20e06e6006": "Space deleted.",
+  "ad4fdbb3ec94ff04": "New Space",
+  "9048dcf3fdd5b182": "Shared Spaces unavailable",
+  "d046a6332f3c9a2d": "Connect to an environment supporting Bots v2 to create shared multi-bot spaces.",
+  "6a19276fe865c3b5": "No archived spaces.",
+  "ddc9a3c7084e5d7a": "No active spaces yet. Create one to share context and files across multiple bots.",
+  "512c0fd8ae5f4b68": "Archived",
+  "b98a5716f1392f2a": "Select or create a Shared Space",
+  "cf09b5ea5ed9df70": "Spaces give a team of bots shared markdown context, linked repositories, and a common artifact vault.",
+  "c50708faf5298e64": "Space Details",
+  "38cff4f1fa314e4a": "Restore",
+  "dda0b75fc5854fda": "Delete",
+  "b647f53a6b1b9128": "Icon",
+  "77d7780a35165c55": "Release Engineering",
+  "d935177fdf0f6a92": "Shared context and release artifacts",
+  "0768a9d76a65c009": "Member Bots",
+  "a9b7de87a8e779e7": "No bots on this environment yet.",
+  "8f52d212f9ae6650": "Linked Projects",
+  "1151eed26257dc24": "No projects on this environment yet.",
+  "f9ae9b283268351f": "Shared Context (Markdown)",
+  "6238980930c5c2a8": "Write shared guidelines, active goals, and conventions injected into member bots...",
+  "8da2cb2319c96a81": "Discard",
+  "0bf492984ae8fc1c": "Create Space",
+  "e0788f3dcb522a26": "Save Space",
+  "40c62d3af1568e40": "Delete Shared Space?",
+  "c57b8c9a7b798b7a": "This permanently deletes the space and all shared artifacts inside it. You can archive a space instead if you may restore it later.",
+  "c0b8e1bf16c6d75a": "Delete Permanently",
+  "859be68e17bebe5a": [
+    "Active (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "b55d5b2906e6dd6d": [
+    "Archived (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "246363f3883c2fd7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bots"
+  ],
+  "744c88cc7dbc27c1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " files"
+  ],
+  "61f13f9fce328a03": "Needs You: Toggle Action Inbox",
+  "019f0e083f7c963b": "Bots: Open Hive"
 }
