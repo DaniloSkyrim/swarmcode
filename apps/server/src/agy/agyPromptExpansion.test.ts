@@ -1,6 +1,10 @@
 import { assert, it } from "@effect/vitest";
 
-import { detectAgyBoardCommandKind, expandAgyCommandText } from "./agyPromptExpansion.ts";
+import {
+  detectAgyBoardCommandKind,
+  detectAgyBoardCommandStrategy,
+  expandAgyCommandText,
+} from "./agyPromptExpansion.ts";
 
 const claude = { driver: "claudeAgent", nativeGoals: true };
 const cursor = { driver: "cursor", nativeGoals: false };
@@ -116,4 +120,21 @@ it("includes tool_search + tool_call fallback instructions in /swarm, /boost, an
     assert.include(expanded, "tool_search");
     assert.include(expanded, "tool_call");
   }
+});
+
+it("parses --strategy=<mode> on board commands, injects strategy guidance, and strips flag from task", () => {
+  assert.strictEqual(
+    detectAgyBoardCommandStrategy("/swarm --strategy=staged_pipeline Refactor auth"),
+    "staged_pipeline",
+  );
+  assert.isNull(detectAgyBoardCommandStrategy("/swarm Refactor auth"));
+
+  const expanded =
+    expandAgyCommandText("/swarm --strategy=adversarial Harden payment webhook", {
+      driver: "antigravity",
+      nativeGoals: false,
+    }) ?? "";
+  assert.include(expanded, '<swarm_strategy mode="adversarial">');
+  assert.include(expanded, "<user_request>\nHarden payment webhook\n</user_request>");
+  assert.notInclude(expanded, "<user_request>\n--strategy=adversarial");
 });

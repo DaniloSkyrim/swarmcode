@@ -4,8 +4,12 @@ import {
   AGY_BOARD_COMMANDS,
   type AgyPromptCommand,
   type AgySwarmKind,
+  type AgySwarmStrategyMode,
   parseAgyPromptCommands,
+  parseAgySwarmStrategyDirective,
 } from "@t3tools/contracts";
+
+import { buildSwarmStrategyPromptGuidance } from "./swarm/swarmModes.ts";
 
 import {
   BOOST_PROMPT,
@@ -61,6 +65,11 @@ export function detectAgyBoardCommandKind(text: string): AgySwarmKind | null {
   return null;
 }
 
+/** Leading `--strategy=<mode>` directive on a board command message, if any. */
+export function detectAgyBoardCommandStrategy(text: string): AgySwarmStrategyMode | null {
+  return parseAgySwarmStrategyDirective(text).strategy;
+}
+
 export function expandAgyCommandText(text: string, session: AgyExpansionSession): string | null {
   const parsed = parseAgyPromptCommands(text);
   if (parsed === null) {
@@ -77,7 +86,16 @@ export function expandAgyCommandText(text: string, session: AgyExpansionSession)
     !nativeForDriver.includes(command);
   if (!parsed.commands.some(shouldExpand)) return null;
   const blocks = [...new Set(parsed.commands.flatMap((command) => INSTRUCTIONS[command]))];
-  const task = parsed.task === "" ? "(no task text)" : parsed.task;
+  const isBoardCommand = parsed.commands.some((command) => AGY_BOARD_COMMANDS.includes(command));
+  const strategyDirective = isBoardCommand ? parseAgySwarmStrategyDirective(text) : null;
+  if (strategyDirective !== null && strategyDirective.strategy !== null) {
+    blocks.push(buildSwarmStrategyPromptGuidance(strategyDirective.strategy));
+  }
+  const effectiveTask =
+    strategyDirective !== null && strategyDirective.strategy !== null
+      ? strategyDirective.task
+      : parsed.task;
+  const task = effectiveTask === "" ? "(no task text)" : effectiveTask;
   return `${blocks.join("\n\n")}\n\nThe user invoked ${parsed.commands.map((command) => `/${command}`).join(" ")}. Their request:\n<user_request>\n${task}\n</user_request>`;
 }
 

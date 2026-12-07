@@ -3,6 +3,8 @@
 import {
   AGY_WS_METHODS,
   type AgyActiveSwarmsSnapshot,
+  type AgySwarmMember,
+  type AgySwarmPost,
   type AgySwarmSnapshot,
   type EnvironmentId,
   type ThreadId,
@@ -13,7 +15,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { subscribeDynamicWithSession } from "../rpc/client.ts";
+import { requestInSession, subscribeDynamicWithSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   createEnvironmentRpcCommand,
@@ -62,39 +64,175 @@ function mapsEqual(left: ReadonlyMap<string, string>, right: ReadonlyMap<string,
   return true;
 }
 
-/** Rehydrates unchanged-head delta snapshots whose `posts` array was omitted on the wire. */
+export interface MergeDeltaSwarmSnapshotResult {
+  readonly snapshot: AgySwarmSnapshot | null;
+  readonly needsResync: boolean;
+}
+
+function rehydrateMembersByName(
+  previous: AgySwarmSnapshot | null,
+  next: AgySwarmSnapshot,
+): { readonly members: ReadonlyArray<AgySwarmMember>; readonly missingBrief: boolean } {
+  const sameSwarm = previous !== null && previous.id === next.id;
+  const previousBriefByName = new Map<string, string | null>();
+  if (sameSwarm) {
+    for (const member of previous.members) {
+      previousBriefByName.set(member.name, member.brief);
+    }
+  }
+  let missingBrief = false;
+  const members = next.members.map((member): AgySwarmMember => {
+    if (member.briefOmitted !== true) {
+      return member;
+    }
+    const { briefOmitted: _omitted, ...rest } = member;
+    if (sameSwarm && previousBriefByName.has(member.name)) {
+      return { ...rest, brief: previousBriefByName.get(member.name) ?? null };
+    }
+    missingBrief = true;
+    return { ...rest, brief: null };
+  });
+  return { members, missingBrief };
+}
+
+function appendPostsDedup(
+  existing: ReadonlyArray<AgySwarmPost>,
+  delta: ReadonlyArray<AgySwarmPost>,
+): ReadonlyArray<AgySwarmPost> {
+  if (delta.length === 0) return existing;
+  const bySeq = new Map<number, AgySwarmPost>();
+  for (const post of existing) bySeq.set(post.seq, post);
+  for (const post of delta) bySeq.set(post.seq, post);
+  const merged = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  return merged;
+}
+
+/**
+ * Losslessly rehydrates incremental `postsDelta` and name-keyed `briefOmitted` frames.
+ * On any `postsBaseHead !== previous.head` mismatch (or omitted posts without prior state),
+ * retains `previous?.posts ?? []` (never wipes board to `[]`) and signals `needsResync: true`.
+ */
+export function mergeDeltaSwarmSnapshotWithStatus(
+  previous: AgySwarmSnapshot | null,
+  next: AgySwarmSnapshot | null,
+): MergeDeltaSwarmSnapshotResult {
+  if (next === null) {
+    return { snapshot: null, needsResync: false };
+  }
+
+  const { members, missingBrief } = rehydrateMembersByName(previous, next);
+  const isDeltaOrOmitted = next.postsOmitted === true || next.postsDelta !== undefined;
+  const { postsOmitted: _omitted, postsDelta: _delta, postsBaseHead: _baseHead, ...rest } = next;
+
+  if (!isDeltaOrOmitted) {
+    return {
+      snapshot: { ...rest, members },
+      needsResync: missingBrief,
+    };
+  }
+
+  const sameSwarm = previous !== null && previous.id === next.id;
+  if (next.postsDelta !== undefined) {
+    if (sameSwarm && next.postsBaseHead === previous.head) {
+      return {
+        snapshot: {
+          ...rest,
+          members,
+          posts: appendPostsDedup(previous.posts, next.postsDelta),
+        },
+        needsResync: missingBrief,
+      };
+    }
+    // Base-head mismatch: retain prior posts (never wipe to []) and request full resync.
+    return {
+      snapshot: {
+        ...rest,
+        members,
+        posts: sameSwarm ? previous.posts : [],
+      },
+      needsResync: true,
+    };
+  }
+
+  // Unchanged-head frame (`postsOmitted: true` without `postsDelta`).
+  const baseMatches =
+    sameSwarm &&
+    previous.head === next.head &&
+    (next.postsBaseHead === undefined || next.postsBaseHead === previous.head);
+  if (baseMatches) {
+    return {
+      snapshot: {
+        ...rest,
+        members,
+        posts: previous.posts,
+      },
+      needsResync: missingBrief,
+    };
+  }
+
+  return {
+    snapshot: {
+      ...rest,
+      members,
+      posts: sameSwarm ? previous.posts : [],
+    },
+    needsResync: true,
+  };
+}
+
+/** Rehydrates unchanged-head or incremental delta snapshots into a complete `AgySwarmSnapshot`. */
 export function mergeDeltaSwarmSnapshot(
   previous: AgySwarmSnapshot | null,
   next: AgySwarmSnapshot | null,
 ): AgySwarmSnapshot | null {
-  if (next === null) return null;
-  if (
-    next.postsOmitted === true &&
-    previous !== null &&
-    previous.id === next.id &&
-    previous.head === next.head
-  ) {
-    const { postsOmitted: _omitted, ...rest } = next;
-    return { ...rest, posts: previous.posts };
-  }
-  return next;
+  return mergeDeltaSwarmSnapshotWithStatus(previous, next).snapshot;
 }
 
 // Reset delta rehydration whenever the underlying WebSocket session changes so
 // a reconnect after a server-side board reset never splices stale posts from a prior session.
-function hydrateSessionSwarmSnapshotStream<E, R>(
+// On base-head mismatch, retains previous posts and triggers a clean `agy.swarm.snapshot` full resync.
+export function hydrateSessionSwarmSnapshotStream<E, R, E2 = never, R2 = never>(
   stream: Stream.Stream<readonly [RpcSession, AgySwarmSnapshot | null], E, R>,
-): Stream.Stream<AgySwarmSnapshot | null, E, R> {
-  return stream.pipe(
-    Stream.mapAccum(
-      () => ({ session: null as RpcSession | null, snapshot: null as AgySwarmSnapshot | null }),
-      (state, [session, next]) => {
-        const previous = state.session === session ? state.snapshot : null;
-        const merged = mergeDeltaSwarmSnapshot(previous, next);
-        return [{ session, snapshot: merged }, [merged]] as const;
-      },
-    ),
-  );
+  fetchFullSnapshot?: (session: RpcSession) => Effect.Effect<AgySwarmSnapshot | null, E2, R2>,
+): Stream.Stream<AgySwarmSnapshot | null, E, R | R2> {
+  return Stream.suspend(() => {
+    let currentSession: RpcSession | null = null;
+    let currentSnapshot: AgySwarmSnapshot | null = null;
+    let lastResyncKey: string | null = null;
+
+    return stream.pipe(
+      Stream.mapEffect(([session, next]) =>
+        Effect.gen(function* () {
+          const previous = currentSession === session ? currentSnapshot : null;
+          if (currentSession !== session) {
+            currentSession = session;
+            lastResyncKey = null;
+          }
+          const { snapshot, needsResync } = mergeDeltaSwarmSnapshotWithStatus(previous, next);
+          currentSnapshot = snapshot;
+
+          if (!needsResync || fetchFullSnapshot === undefined || snapshot === null) {
+            return snapshot;
+          }
+
+          const resyncKey = `${snapshot.id}:${snapshot.head}`;
+          if (lastResyncKey === resyncKey) {
+            return snapshot;
+          }
+          lastResyncKey = resyncKey;
+
+          const resynced = yield* fetchFullSnapshot(session).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (resynced !== undefined) {
+            currentSnapshot = resynced;
+            return resynced;
+          }
+          return snapshot;
+        }),
+      ),
+    );
+  });
 }
 
 export function createAgySwarmEnvironmentAtoms<R, E>(
@@ -148,6 +286,7 @@ export function createAgySwarmEnvironmentAtoms<R, E>(
       subscribe: (input: { readonly threadId: ThreadId }) =>
         hydrateSessionSwarmSnapshotStream(
           subscribeDynamicWithSession(AGY_WS_METHODS.swarmSubscribe, () => Effect.succeed(input)),
+          (session) => requestInSession(session, AGY_WS_METHODS.swarmSnapshot, input),
         ),
     }),
     // Emits active coordinator threads across one environment on state transitions.
@@ -177,6 +316,54 @@ export function createAgySwarmEnvironmentAtoms<R, E>(
     loadPosts: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:agy:swarm:load-posts",
       tag: AGY_WS_METHODS.swarmLoadPosts,
+    }),
+    snapshot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:snapshot",
+      tag: AGY_WS_METHODS.swarmSnapshot,
+    }),
+    setModel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:set-model",
+      tag: AGY_WS_METHODS.swarmSetModel,
+    }),
+    pause: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:pause",
+      tag: AGY_WS_METHODS.swarmPause,
+    }),
+    resume: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:resume",
+      tag: AGY_WS_METHODS.swarmResume,
+    }),
+    redirect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:redirect",
+      tag: AGY_WS_METHODS.swarmRedirect,
+    }),
+    land: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:land",
+      tag: AGY_WS_METHODS.swarmLand,
+    }),
+    landBatch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:land-batch",
+      tag: AGY_WS_METHODS.swarmLandBatch,
+    }),
+    worktreePreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:worktree-preview",
+      tag: AGY_WS_METHODS.swarmWorktreePreview,
+    }),
+    worktreeDiff: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:worktree-diff",
+      tag: AGY_WS_METHODS.swarmWorktreeDiff,
+    }),
+    mutateDag: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:mutate-dag",
+      tag: AGY_WS_METHODS.swarmMutateDag,
+    }),
+    updateBudgets: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:update-budgets",
+      tag: AGY_WS_METHODS.swarmUpdateBudgets,
+    }),
+    channel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:channel",
+      tag: AGY_WS_METHODS.swarmChannel,
     }),
   };
 }

@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
+import * as AgyDatabase from "../agy/AgyDatabase.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -500,4 +501,69 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
       "reads_as_caller acts as its calling thread",
     );
   }),
+);
+
+it.effect(
+  "blocks read_only swarm worker threads in agy_swarm_bot_threads from mutating MCP tools while allowing readsAsCaller and actsAsCaller",
+  () =>
+    Effect.gen(function* () {
+      const dbLayer = AgyDatabase.layerMemory;
+      const roCaller = threadCaller(fullAccessThreadId);
+
+      const threadLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (threadId) =>
+          Effect.succeed(
+            liveThreadShell(threadId, {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }),
+          ),
+      });
+
+      const fullLayer = Layer.mergeAll(
+        dbLayer,
+        threadLayer,
+        Layer.succeed(McpInvocationContext.McpInvocationContext, roCaller),
+      );
+
+      yield* Effect.gen(function* () {
+        const db = yield* AgyDatabase.AgyDatabase;
+        yield* db.sql`
+          INSERT INTO agy_swarm_bot_threads (thread_id, bot_id, swarm_id, member_name, read_only, created_at)
+          VALUES (${fullAccessThreadId}, NULL, 'swarm-ro', 'auditor', 1, '2026-12-07T00:00:00.000Z')
+        `;
+
+        const built = yield* ProbeToolkit;
+
+        // Allowed for read-only swarm worker: reads_as_caller & acts_as_caller (board tools)
+        for (const tool of ["reads", "reads_as_caller", "acts_as_caller"] as const) {
+          const { result } = yield* built
+            .handle(tool, {})
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+          expect(result).toEqual({ ran: "ran" });
+        }
+
+        // Blocked for read-only swarm worker: all mutating write/start/environment tools
+        for (const [tool, params] of [
+          ["writes", {}],
+          ["writes_owner_work", {}],
+          ["writes_with_capability", {}],
+          ["writes_threads", { threadId: supervisedThreadId }],
+          ["starts_threads", {}],
+          ["writes_environment", {}],
+        ] as const) {
+          const { result } = yield* built
+            .handle(tool, params as never)
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+          expect(result).toMatchObject({
+            code: "capability_denied",
+            message: "Read-only swarm worker cannot execute mutating MCP tools.",
+          });
+        }
+      }).pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerProbeHandlers).pipe(Layer.provideMerge(fullLayer)),
+        ),
+      );
+    }),
 );

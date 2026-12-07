@@ -181,6 +181,7 @@ import * as AgyWorkflowReplayService from "./agy/bots/AgyWorkflowReplayService.t
 import * as AgyNeedsYouService from "./agy/needsYou/AgyNeedsYouService.ts";
 import * as AgySpaceService from "./agy/spaces/AgySpaceService.ts";
 import { makeAgyBotsV2Handlers } from "./agy/ws/agyBotsV2Handlers.ts";
+import { makeAgySwarmV2Handlers } from "./agy/ws/agySwarmV2Handlers.ts";
 import { makeAgyNeedsYouSpacesHandlers } from "./agy/ws/agyNeedsYouSpacesHandlers.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotMemoryService from "./bots/BotMemoryService.ts";
@@ -2874,10 +2875,13 @@ export const layerWsRpc = (
         spaces: agySpaces,
       });
 
+      const agySwarmV2Handlers = makeAgySwarmV2Handlers({ agySwarm });
+
       const handlers = ServerWsRpcGroup.of({
         ...botsRpcHandlers,
         ...agyBotsV2Handlers,
         ...agyNeedsYouSpacesHandlers,
+        ...agySwarmV2Handlers,
         ...(yield* makeR3MoveInRpcHandlers),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -3402,6 +3406,13 @@ export const layerWsRpc = (
                 ...(input.owns === undefined ? {} : { owns: input.owns }),
                 ...(input.readOnly === undefined ? {} : { readOnly: input.readOnly }),
                 ...(input.manager === undefined ? {} : { manager: input.manager }),
+                ...(input.botId === undefined ? {} : { botId: input.botId }),
+                ...(input.fork === undefined ? {} : { fork: input.fork }),
+                ...(input.fallbackModels === undefined
+                  ? {}
+                  : { fallbackModels: input.fallbackModels }),
+                ...(input.budget === undefined ? {} : { budget: input.budget }),
+                ...(input.taskNodeIds === undefined ? {} : { taskNodeIds: input.taskNodeIds }),
               })
               .pipe(Effect.map((message) => ({ message }))),
           ),

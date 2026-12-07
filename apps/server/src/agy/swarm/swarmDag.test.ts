@@ -1,0 +1,255 @@
+import { assert, it } from "@effect/vitest";
+import type { AgySwarmMemberName, AgySwarmTaskGraph } from "@t3tools/contracts";
+
+import {
+  applyDagMutation,
+  computeDagProgressPercent,
+  detectDagCycle,
+  detectOwnershipDrift,
+  globPatternsOverlap,
+  matchesOwnershipPattern,
+} from "./swarmDag.ts";
+
+const NOW = "2026-12-07T12:00:00.000Z";
+const name = (s: string) => s as AgySwarmMemberName;
+
+it("detects glob-aware ownership overlaps accurately across globs, prefixes, and exact files", () => {
+  assert.isTrue(globPatternsOverlap("apps/web/src/**", "apps/web/src/components/Board.tsx"));
+  assert.isTrue(globPatternsOverlap("apps/web/src", "apps/web/src/index.ts"));
+  assert.isTrue(globPatternsOverlap("*.ts", "apps/server/src/index.ts"));
+  assert.isTrue(globPatternsOverlap("apps/web/*.ts", "apps/web/foo.ts"));
+  assert.isTrue(globPatternsOverlap("apps/{web,mobile}/src/**", "apps/mobile/src/App.tsx"));
+  assert.isTrue(globPatternsOverlap("apps/**/swarm*.ts", "apps/server/src/agy/swarmDag.ts"));
+
+  assert.isFalse(globPatternsOverlap("*.ts", "*.tsx"));
+  assert.isFalse(globPatternsOverlap("apps/web/*.ts", "apps/web/sub/foo.ts"));
+  assert.isFalse(globPatternsOverlap("apps/web/src/a.ts", "apps/web/src/b.ts"));
+  assert.isFalse(globPatternsOverlap("apps/web/src", "apps/web/src-old/a.ts"));
+  assert.isFalse(globPatternsOverlap("apps/server/**", "apps/web/**"));
+});
+
+it("detects out-of-scope ownership drift from git diff file lists", () => {
+  assert.isTrue(
+    matchesOwnershipPattern("apps/server/src/agy/swarmDag.ts", "apps/server/src/agy/**"),
+  );
+  assert.isFalse(matchesOwnershipPattern("apps/web/src/App.tsx", "apps/server/src/agy/**"));
+
+  const drift = detectOwnershipDrift(
+    [
+      "apps/server/src/agy/swarmDag.ts",
+      "apps/web/src/App.tsx",
+      "packages/contracts/src/agy.ts",
+      "apps/web/src/App.tsx",
+    ],
+    ["apps/server/src/agy/**", "packages/contracts/src/agy.ts"],
+  );
+  assert.deepStrictEqual(drift, ["apps/web/src/App.tsx"]);
+});
+
+it("rejects DAG cycles, self-dependencies, and unknown dependencies", () => {
+  const cycle = detectDagCycle([
+    { id: "a", dependsOn: ["c"] },
+    { id: "b", dependsOn: ["a"] },
+    { id: "c", dependsOn: ["b"] },
+  ]);
+  assert.isNotNull(cycle);
+  assert.strictEqual(cycle![0], cycle![cycle!.length - 1]);
+
+  const ws = new Map<string, "inherit" | "worktree">();
+  const selfDep = applyDagMutation(
+    null,
+    { kind: "upsert_node", node: { id: "a", title: "Self", dependsOn: ["a"] } },
+    ws,
+    NOW,
+  );
+  assert.isFalse(selfDep.ok);
+
+  const unknownDep = applyDagMutation(
+    null,
+    { kind: "upsert_node", node: { id: "a", title: "Missing", dependsOn: ["ghost"] } },
+    ws,
+    NOW,
+  );
+  assert.isFalse(unknownDep.ok);
+
+  const init = applyDagMutation(
+    null,
+    {
+      kind: "replace_dag",
+      nodes: [
+        { id: "a", title: "A", dependsOn: [] },
+        { id: "b", title: "B", dependsOn: ["a"] },
+      ],
+    },
+    ws,
+    NOW,
+  );
+  assert.isTrue(init.ok);
+  const cycMut = applyDagMutation(
+    init.ok ? init.dag : null,
+    { kind: "upsert_node", node: { id: "a", title: "A", dependsOn: ["b"] } },
+    ws,
+    NOW,
+  );
+  assert.isFalse(cycMut.ok);
+  if (!cycMut.ok) assert.include(cycMut.error, "cycle");
+});
+
+it("auto-transitions pending->ready on upstream done and blocks/auto-unblocks on failure", () => {
+  const ws = new Map<string, "inherit" | "worktree">([
+    ["w1", "worktree"],
+    ["w2", "worktree"],
+  ]);
+  let dag: AgySwarmTaskGraph | null = null;
+
+  const r1 = applyDagMutation(
+    dag,
+    {
+      kind: "replace_dag",
+      nodes: [
+        { id: "n1", title: "Contracts", owner: name("w1"), owns: ["packages/contracts/**"] },
+        {
+          id: "n2",
+          title: "Server",
+          owner: name("w2"),
+          dependsOn: ["n1"],
+          owns: ["apps/server/**"],
+        },
+        { id: "n3", title: "UI", dependsOn: ["n2"], owns: ["apps/web/**"] },
+      ],
+    },
+    ws,
+    NOW,
+  );
+  assert.isTrue(r1.ok);
+  dag = r1.ok ? r1.dag : null;
+  assert.strictEqual(dag!.nodes.find((n) => n.id === "n1")?.status, "ready");
+  assert.strictEqual(dag!.nodes.find((n) => n.id === "n2")?.status, "pending");
+  assert.strictEqual(dag!.progressPercent, 0);
+
+  // Upstream fails -> downstream pending auto-blocks
+  const rFail = applyDagMutation(
+    dag,
+    { kind: "update_status", nodeId: "n1", status: "failed" },
+    ws,
+    NOW,
+  );
+  assert.isTrue(rFail.ok);
+  dag = rFail.ok ? rFail.dag : null;
+  assert.strictEqual(dag!.nodes.find((n) => n.id === "n2")?.status, "blocked");
+  assert.include(dag!.nodes.find((n) => n.id === "n2")?.blockedReason ?? "", "n1");
+
+  // Upstream fixed to done -> downstream auto-unblocks to ready
+  const rDone = applyDagMutation(
+    dag,
+    { kind: "update_status", nodeId: "n1", status: "done", verificationEvidence: "typecheck ok" },
+    ws,
+    NOW,
+  );
+  assert.isTrue(rDone.ok);
+  dag = rDone.ok ? rDone.dag : null;
+  assert.strictEqual(dag!.nodes.find((n) => n.id === "n2")?.status, "ready");
+  assert.isUndefined(dag!.nodes.find((n) => n.id === "n2")?.blockedReason);
+  assert.strictEqual(dag!.nodes.find((n) => n.id === "n1")?.verificationEvidence, "typecheck ok");
+  assert.strictEqual(dag!.progressPercent, 33);
+});
+
+it("marks ownership conflicts resolvedByWorktree according to workspace isolation and computes weighted progress", () => {
+  const sharedWs = new Map<string, "inherit" | "worktree">([
+    ["a", "inherit"],
+    ["b", "inherit"],
+  ]);
+  const resShared = applyDagMutation(
+    null,
+    {
+      kind: "replace_dag",
+      nodes: [
+        { id: "t1", title: "T1", owner: name("a"), owns: ["apps/server/src/**"] },
+        { id: "t2", title: "T2", owner: name("b"), owns: ["apps/server/src/ws.ts"] },
+      ],
+    },
+    sharedWs,
+    NOW,
+  );
+  assert.isTrue(resShared.ok);
+  assert.lengthOf(resShared.ok ? resShared.dag.ownershipConflicts : [], 1);
+  assert.isFalse(resShared.ok ? resShared.dag.ownershipConflicts[0]!.resolvedByWorktree : true);
+
+  const isolatedWs = new Map<string, "inherit" | "worktree">([
+    ["a", "worktree"],
+    ["b", "worktree"],
+  ]);
+  const resIso = applyDagMutation(
+    resShared.ok ? resShared.dag : null,
+    { kind: "reassign", nodeId: "t2", owner: name("b") },
+    isolatedWs,
+    NOW,
+  );
+  assert.isTrue(resIso.ok);
+  assert.isTrue(resIso.ok ? resIso.dag.ownershipConflicts[0]!.resolvedByWorktree : false);
+
+  // Weighted progress: done=1.0, review=0.8, in_progress=0.4, cancelled excluded
+  assert.strictEqual(
+    computeDagProgressPercent([
+      { status: "done" },
+      { status: "review" },
+      { status: "in_progress" },
+      { status: "pending" },
+      { status: "cancelled" },
+    ]),
+    Math.round(((1 + 0.8 + 0.4) / 4) * 100),
+  );
+  assert.strictEqual(computeDagProgressPercent([{ status: "done" }, { status: "cancelled" }]), 100);
+});
+
+it("supports unblock and remove_node mutations cleanly", () => {
+  const ws = new Map<string, "inherit" | "worktree">();
+  const base = applyDagMutation(
+    null,
+    {
+      kind: "replace_dag",
+      nodes: [
+        { id: "a", title: "A", status: "done" },
+        {
+          id: "b",
+          title: "B",
+          dependsOn: ["a"],
+          status: "blocked",
+          blockedReason: "waiting on spec",
+        },
+        { id: "c", title: "C", dependsOn: ["b"] },
+      ],
+    },
+    ws,
+    NOW,
+  );
+  assert.isTrue(base.ok);
+
+  const unblocked = applyDagMutation(
+    base.ok ? base.dag : null,
+    { kind: "unblock", nodeId: "b", note: "spec approved" },
+    ws,
+    NOW,
+  );
+  assert.isTrue(unblocked.ok);
+  assert.strictEqual(
+    unblocked.ok ? unblocked.dag.nodes.find((n) => n.id === "b")?.status : "",
+    "ready",
+  );
+
+  const removed = applyDagMutation(
+    unblocked.ok ? unblocked.dag : null,
+    { kind: "remove_node", nodeId: "b" },
+    ws,
+    NOW,
+  );
+  assert.isTrue(removed.ok);
+  assert.deepStrictEqual(
+    removed.ok ? removed.dag.nodes.find((n) => n.id === "c")?.dependsOn : ["x"],
+    [],
+  );
+  assert.strictEqual(
+    removed.ok ? removed.dag.nodes.find((n) => n.id === "c")?.status : "",
+    "ready",
+  );
+});

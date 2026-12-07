@@ -7,7 +7,7 @@ const SWARM_TOOLS = `Your swarm tools come from the T3 Code MCP server (always u
 
 | Tool | Use |
 |---|---|
-| \`t3_swarm\` | \`status\`, \`models\`, \`add\`, \`model\`, \`kill\`, \`land\`, \`title\`, \`plan\`, \`channel\` |
+| \`t3_swarm\` | \`status\`, \`models\`, \`add\`, \`model\`, \`kill\`, \`land\`, \`title\`, \`plan\`, \`dag\`, \`pause\`, \`resume\`, \`redirect\`, \`budget\`, \`consolidate\`, \`channel\` |
 | \`post_message\` | say something on the board; this is how work is assigned |
 | \`read_board\` | read what has been said |
 | \`swarm_wait\` | short in-turn wait (≤45s); prefer ending your turn to sleep for free |

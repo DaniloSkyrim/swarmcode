@@ -19,6 +19,7 @@ import type * as Scope from "effect/Scope";
 import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
+import * as AgyDatabase from "../agy/AgyDatabase.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -135,14 +136,35 @@ const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
-const writingCaller = refuseReadOnlyClient.pipe(
+const assertNotReadOnlySwarmMember = Effect.fn("McpToolAccess.assertNotReadOnlySwarmMember")(
+  function* (caller: Caller) {
+    const threadId = caller.scope.thread?.threadId;
+    if (threadId === undefined) return;
+    const agyDbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+    if (Option.isNone(agyDbOpt)) return;
+    const rows = yield* agyDbOpt.value.sql<{ readonly read_only: number }>`
+      SELECT read_only FROM agy_swarm_bot_threads WHERE thread_id = ${threadId} LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    if (rows[0]?.read_only === 1) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Read-only swarm worker cannot execute mutating MCP tools.",
+      });
+    }
+  },
+);
+
+const callerChecked = refuseReadOnlyClient.pipe(
   Effect.andThen(loadCaller()),
   Effect.tap(assertLiveCaller),
 );
 
+const writingCaller = callerChecked.pipe(Effect.tap(assertNotReadOnlySwarmMember));
+
 const orchestratingCaller = refuseReadOnlyClient.pipe(
   Effect.andThen(readCaller()),
   Effect.tap(assertLiveCaller),
+  Effect.tap(assertNotReadOnlySwarmMember),
 );
 
 const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
@@ -170,7 +192,7 @@ export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
   declare(
     (params: P) =>
       requireThreadCaller.pipe(
-        Effect.andThen(writingCaller),
+        Effect.andThen(callerChecked),
         Effect.flatMap(() => handle(params)),
       ),
     undefined,
@@ -188,11 +210,11 @@ export const actsAsCallerAcrossLinks = <P, A, E, R, R2>(
 ) =>
   declare(
     (params: P): Effect.Effect<A, E | OrchestratorMcpFailure, R | R2 | WritingServices> =>
-      writingCaller.pipe(Effect.flatMap(() => handle(params))),
+      callerChecked.pipe(Effect.flatMap(() => handle(params))),
     // Its tool depends on R2, and the handler that forwards runs with its tool's services.
     (() =>
       requireThreadCaller.pipe(
-        Effect.andThen(writingCaller),
+        Effect.andThen(callerChecked),
         Effect.andThen(checkHere()),
       )) as RemoteCheck<P>,
   );

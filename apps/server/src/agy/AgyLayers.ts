@@ -23,6 +23,7 @@ import * as AgyPlaybookVersionService from "./bots/AgyPlaybookVersionService.ts"
 import * as AgyWorkflowReplayService from "./bots/AgyWorkflowReplayService.ts";
 import * as AgyNeedsYouService from "./needsYou/AgyNeedsYouService.ts";
 import * as AgySpaceService from "./spaces/AgySpaceService.ts";
+import * as SwarmRecovery from "./swarm/swarmRecovery.ts";
 
 /**
  * Tier-1 core data layer wired into `orchestration-v2/runtimeLayer.ts`.
@@ -172,5 +173,6 @@ export const AgyRuntimeLayer = Layer.mergeAll(
   AgyBotArchetypeService.layer,
   AgyModelFailoverService.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),
   AgyBudgetWatchdog.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),
+  SwarmRecovery.layer.pipe(Layer.provide(layerNeedsYou)),
   layerBotLifecycleSync,
 );
