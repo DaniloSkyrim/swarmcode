@@ -6,6 +6,7 @@ import {
   ProviderDriverKind,
   type ProviderInstallState,
   ProviderSetupError,
+  resolveAntigravityContextSettings,
   RuntimeMode,
   type ServerProvider,
   settingsSecretLiteral,
@@ -1232,8 +1233,7 @@ export const AntigravityDriver: ProviderDriver<
       const configOptions = started.sessionSetupResult.configOptions ?? [];
       const current = configOptions.find((option) => option.id === "model")?.currentValue;
       const otherModels = antigravityModelOptions(configOptions).filter(
-        (model) =>
-          model.value !== current && !isAntigravityLegacyOrchestratorModel(model.value),
+        (model) => model.value !== current && !isAntigravityLegacyOrchestratorModel(model.value),
       );
       if (typeof current === "string" && otherModels.length > 0) {
         for (const model of otherModels) {
@@ -1461,6 +1461,7 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
+    const contextSettings = resolveAntigravityContextSettings(settings);
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -1474,6 +1475,8 @@ export const AntigravityDriver: ProviderDriver<
       ),
       profileDirectory,
       orchestratorDefaults: settings.orchestrator,
+      maxContextWindow: contextSettings.maxContextWindow,
+      autoCompactWindow: contextSettings.autoCompactWindow,
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

@@ -9,10 +9,15 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  AntigravitySettings,
   ClientSettingsSchema,
   ClaudeSettings,
+  DEFAULT_ANTIGRAVITY_AUTO_COMPACT_WINDOW,
+  DEFAULT_ANTIGRAVITY_MAX_CONTEXT_WINDOW,
   DEFAULT_SERVER_SETTINGS,
+  parseAntigravityTokenWindow,
   requiredScopesForProjectMutation,
+  resolveAntigravityContextSettings,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -36,6 +41,7 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+const decodeAntigravitySettings = Schema.decodeUnknownSync(AntigravitySettings);
 
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
@@ -341,3 +347,74 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("Antigravity context window and auto-compact settings", () => {
+  it("defaults maxContextWindow to 550000 and autoCompactWindow to 400000 and persists empty disable", () => {
+    const defaults = decodeAntigravitySettings({});
+    expect(defaults.maxContextWindow).toBe(DEFAULT_ANTIGRAVITY_MAX_CONTEXT_WINDOW);
+    expect(defaults.autoCompactWindow).toBe(DEFAULT_ANTIGRAVITY_AUTO_COMPACT_WINDOW);
+    expect(resolveAntigravityContextSettings(defaults)).toEqual({
+      maxContextWindow: 550_000,
+      autoCompactWindow: 400_000,
+    });
+
+    const disabled = decodeAntigravitySettings({
+      maxContextWindow: "",
+      autoCompactWindow: "",
+    });
+    expect(disabled.maxContextWindow).toBe("");
+    expect(disabled.autoCompactWindow).toBe("");
+    expect(resolveAntigravityContextSettings(disabled)).toEqual({
+      maxContextWindow: undefined,
+      autoCompactWindow: undefined,
+    });
+
+    const custom = decodeAntigravitySettings({
+      maxContextWindow: " 10000 ",
+      autoCompactWindow: "9999999",
+    });
+    expect(resolveAntigravityContextSettings(custom)).toEqual({
+      maxContextWindow: 10_000,
+      autoCompactWindow: 9_999_999,
+    });
+
+    for (const invalid of ["9999", "0", "055000", "10000000", "550k", "-550000"]) {
+      expect(() => decodeAntigravitySettings({ maxContextWindow: invalid })).toThrow();
+      expect(() => decodeAntigravitySettings({ autoCompactWindow: invalid })).toThrow();
+      expect(parseAntigravityTokenWindow(invalid)).toBeUndefined();
+    }
+  });
+
+  it("resolves context settings per Antigravity provider instance from ServerSettings", () => {
+    const defaultId = ProviderInstanceId.make("antigravity");
+    const customId = ProviderInstanceId.make("antigravity_custom");
+    const disabledId = ProviderInstanceId.make("antigravity_disabled");
+    const settings = decodeServerSettings({
+      providerInstances: {
+        [defaultId]: { driver: "antigravity", enabled: true },
+        [customId]: {
+          driver: "antigravity",
+          enabled: true,
+          config: { maxContextWindow: "600000", autoCompactWindow: "450000" },
+        },
+        [disabledId]: {
+          driver: "antigravity",
+          enabled: true,
+          config: { maxContextWindow: "", autoCompactWindow: "" },
+        },
+      },
+    });
+    expect(resolveAntigravityContextSettings(settings, defaultId)).toEqual({
+      maxContextWindow: 550_000,
+      autoCompactWindow: 400_000,
+    });
+    expect(resolveAntigravityContextSettings(settings, customId)).toEqual({
+      maxContextWindow: 600_000,
+      autoCompactWindow: 450_000,
+    });
+    expect(resolveAntigravityContextSettings(settings, disabledId)).toEqual({
+      maxContextWindow: undefined,
+      autoCompactWindow: undefined,
+    });
+  });
+});

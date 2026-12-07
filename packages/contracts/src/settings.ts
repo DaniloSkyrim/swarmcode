@@ -831,6 +831,9 @@ export const CodexSettings = makeProviderSettingsSchema(
 export type CodexSettings = typeof CodexSettings.Type;
 
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|[1-9]\d{5}|1000000)$/;
+export const ANTIGRAVITY_TOKEN_WINDOW_PATTERN = /^(?:|[1-9]\d{4,6})$/;
+export const DEFAULT_ANTIGRAVITY_MAX_CONTEXT_WINDOW = "550000";
+export const DEFAULT_ANTIGRAVITY_AUTO_COMPACT_WINDOW = "400000";
 
 export const IDLE_COMPACTION_MODES = [
   { value: "onReturn", label: "When you return" },
@@ -1004,6 +1007,30 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
       }),
     ),
+    maxContextWindow: TrimmedString.check(Schema.isPattern(ANTIGRAVITY_TOKEN_WINDOW_PATTERN)).pipe(
+      Schema.withDecodingDefault(Effect.succeed(DEFAULT_ANTIGRAVITY_MAX_CONTEXT_WINDOW)),
+      Schema.annotateKey({
+        title: "Max context window",
+        description:
+          "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
+        providerSettingsForm: {
+          placeholder: "550000",
+          clearWhenEmpty: "persist",
+        },
+      }),
+    ),
+    autoCompactWindow: TrimmedString.check(Schema.isPattern(ANTIGRAVITY_TOKEN_WINDOW_PATTERN)).pipe(
+      Schema.withDecodingDefault(Effect.succeed(DEFAULT_ANTIGRAVITY_AUTO_COMPACT_WINDOW)),
+      Schema.annotateKey({
+        title: "Auto-compact after",
+        description:
+          "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
+        providerSettingsForm: {
+          placeholder: "400000",
+          clearWhenEmpty: "persist",
+        },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -1013,9 +1040,98 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  {
+    order: [
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+      "maxContextWindow",
+      "autoCompactWindow",
+    ],
+  },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
+
+export interface ResolvedAntigravityContextSettings {
+  readonly maxContextWindow: number | undefined;
+  readonly autoCompactWindow: number | undefined;
+}
+
+export const parseAntigravityTokenWindow = (value: string | undefined): number | undefined => {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || !ANTIGRAVITY_TOKEN_WINDOW_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+};
+
+const decodeAntigravitySettingsOption = Schema.decodeUnknownOption(AntigravitySettings);
+
+const readRawAntigravityTokenField = (
+  rawConfig: unknown,
+  key: "maxContextWindow" | "autoCompactWindow",
+  fallback: string,
+): string => {
+  if (rawConfig !== null && typeof rawConfig === "object" && Object.hasOwn(rawConfig, key)) {
+    const value = (rawConfig as Record<string, unknown>)[key];
+    return typeof value === "string" ? value : fallback;
+  }
+  return fallback;
+};
+
+export function resolveAntigravityContextSettings(
+  settings: Pick<ServerSettings, "providerInstances">,
+  instanceId: ProviderInstanceId,
+): ResolvedAntigravityContextSettings;
+export function resolveAntigravityContextSettings(
+  settings: Pick<AntigravitySettings, "maxContextWindow" | "autoCompactWindow">,
+): ResolvedAntigravityContextSettings;
+export function resolveAntigravityContextSettings(
+  settingsOrConfig:
+    | Pick<ServerSettings, "providerInstances">
+    | Pick<AntigravitySettings, "maxContextWindow" | "autoCompactWindow">,
+  instanceId?: ProviderInstanceId,
+): ResolvedAntigravityContextSettings {
+  if (instanceId !== undefined && "providerInstances" in settingsOrConfig) {
+    const instance = Object.hasOwn(settingsOrConfig.providerInstances, instanceId)
+      ? settingsOrConfig.providerInstances[instanceId]
+      : undefined;
+    const rawConfig = instance?.config ?? {};
+    const decoded = Option.getOrUndefined(decodeAntigravitySettingsOption(rawConfig));
+    return {
+      maxContextWindow: parseAntigravityTokenWindow(
+        decoded !== undefined
+          ? decoded.maxContextWindow
+          : readRawAntigravityTokenField(
+              rawConfig,
+              "maxContextWindow",
+              DEFAULT_ANTIGRAVITY_MAX_CONTEXT_WINDOW,
+            ),
+      ),
+      autoCompactWindow: parseAntigravityTokenWindow(
+        decoded !== undefined
+          ? decoded.autoCompactWindow
+          : readRawAntigravityTokenField(
+              rawConfig,
+              "autoCompactWindow",
+              DEFAULT_ANTIGRAVITY_AUTO_COMPACT_WINDOW,
+            ),
+      ),
+    };
+  }
+  const config = settingsOrConfig as Pick<
+    AntigravitySettings,
+    "maxContextWindow" | "autoCompactWindow"
+  >;
+  return {
+    maxContextWindow: parseAntigravityTokenWindow(config.maxContextWindow),
+    autoCompactWindow: parseAntigravityTokenWindow(config.autoCompactWindow),
+  };
+}
 
 export const UsageLimitSourceConfig = Schema.Struct({
   kind: Schema.Literals(["cliproxy", "http"]),

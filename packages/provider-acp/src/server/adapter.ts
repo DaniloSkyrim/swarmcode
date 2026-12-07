@@ -525,6 +525,12 @@ export interface AcpAdapterV2Flavor {
   readonly extractContextUsage?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => ThreadTokenUsageSnapshot | undefined;
+  /** Normalize reported context usage snapshots (e.g. context window caps or auto-compact threshold). */
+  readonly normalizeContextUsage?: (
+    usage: ThreadTokenUsageSnapshot,
+    selection: ModelSelection | null,
+    session: AcpSessionRuntime.AcpSessionRuntimeStartResult | null,
+  ) => ThreadTokenUsageSnapshot;
   /**
    * Agent updates that belong to no turn (Kiro's own cloud-config fetch). They
    * are dropped before anything reads them, so they neither show in the turn
@@ -576,7 +582,7 @@ export interface AcpAdapterV2Flavor {
   readonly preferResumeSession?: boolean;
   readonly getModelContextWindow?: (
     selection: ModelSelection,
-    session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+    session: AcpSessionRuntime.AcpSessionRuntimeStartResult | null,
   ) => number | undefined;
   readonly applyModelSelection?: (input: {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
@@ -3597,13 +3603,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
-        const withModelContextWindow = Effect.fnUntraced(function* (
+        const normalizeContextUsage = Effect.fnUntraced(function* (
           sessionId: string,
           usage: ThreadTokenUsageSnapshot,
         ) {
-          if (sessionId !== (yield* Ref.get(activeSessionId))) return usage;
-          const selection = yield* Ref.get(activeSelection);
-          const setup = yield* Ref.get(activeSessionSetup);
+          const isActiveSession = sessionId === (yield* Ref.get(activeSessionId));
+          const selection = isActiveSession ? yield* Ref.get(activeSelection) : null;
+          const setup = isActiveSession ? yield* Ref.get(activeSessionSetup) : null;
+          if (flavor.normalizeContextUsage !== undefined) {
+            return flavor.normalizeContextUsage(usage, selection, setup);
+          }
           if (selection === null || setup === null) return usage;
           const maxTokens = flavor.getModelContextWindow?.(selection, setup);
           return maxTokens === undefined ? usage : { ...usage, maxTokens };
@@ -3617,16 +3626,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           if (knownProviderThread === undefined) return;
           const now = yield* DateTime.now;
+          const rawContextUsage =
+            (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ??
+            knownProviderThread.contextUsage ??
+            null;
+          const contextUsage =
+            rawContextUsage === null
+              ? null
+              : yield* normalizeContextUsage(sessionId, rawContextUsage);
           const providerThread: OrchestrationV2ProviderThread = {
             ...knownProviderThread,
             // The settled turn's snapshot is still cached as active; no turn runs now.
             ...(context === null && knownProviderThread.status === "active"
               ? { status: "idle" as const }
               : {}),
-            contextUsage:
-              (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ??
-              knownProviderThread.contextUsage ??
-              null,
+            contextUsage,
             nativeMetadata:
               (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
               knownProviderThread.nativeMetadata ??
@@ -3653,7 +3667,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const reportedUsage = flavor.extractContextUsage?.(notification);
           if (reportedUsage === undefined) return;
           const previous = (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId);
-          const usage = yield* withModelContextWindow(notification.sessionId, {
+          const usage = yield* normalizeContextUsage(notification.sessionId, {
             ...previous,
             ...reportedUsage,
           });
@@ -7814,11 +7828,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
+              const usage = yield* normalizeContextUsage(notification.sessionId, stateEvent.usage);
               yield* Ref.update(contextUsageBySessionId, (current) =>
-                new Map(current).set(notification.sessionId, stateEvent.usage),
+                new Map(current).set(notification.sessionId, usage),
               );
               if (context?.nativeThreadId === notification.sessionId) {
-                context.contextUsage = stateEvent.usage;
+                context.contextUsage = usage;
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
@@ -9039,7 +9054,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (sessionUpdateIsReplay(rawNotification)) {
                 const normalized =
                   flavor.normalizeSessionUpdate?.(rawNotification) ?? rawNotification;
-                yield* projectExtractedContextUsage(normalized, false);
+                if (normalized.update.sessionUpdate === "usage_update") {
+                  const usageEvent = parseSessionUpdateEvent(normalized).events.find(
+                    (event) => event._tag === "UsageUpdated",
+                  );
+                  if (usageEvent !== undefined) {
+                    const usage = yield* normalizeContextUsage(
+                      normalized.sessionId,
+                      usageEvent.usage,
+                    );
+                    yield* Ref.update(contextUsageBySessionId, (current) =>
+                      new Map(current).set(normalized.sessionId, usage),
+                    );
+                  }
+                } else {
+                  yield* projectExtractedContextUsage(normalized, false);
+                }
                 yield* recordLoadedHistory(normalized, false);
                 return;
               }
@@ -11867,6 +11897,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
               requestedSessionId,
             );
+            const rawInitialContextUsage =
+              rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null;
+            const initialContextUsage =
+              rawInitialContextUsage === null
+                ? null
+                : yield* normalizeContextUsage(requestedSessionId, rawInitialContextUsage);
+            if (initialContextUsage !== null) {
+              yield* Ref.update(contextUsageBySessionId, (current) =>
+                new Map(current).set(requestedSessionId, initialContextUsage),
+              );
+            }
             const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
               requestedSessionId,
             );
@@ -11910,7 +11951,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistantSegments: [],
-              contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
+              contextUsage: initialContextUsage,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
               claimedToolResults: new Map(),
@@ -12610,12 +12651,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(flavor.getModelContextWindow === undefined
             ? {}
             : {
-                getModelContextWindow: (selection) => {
-                  const session = Ref.getUnsafe(activeSessionSetup);
-                  return session === null
-                    ? undefined
-                    : flavor.getModelContextWindow?.(selection, session);
-                },
+                getModelContextWindow: (selection) =>
+                  flavor.getModelContextWindow?.(selection, Ref.getUnsafe(activeSessionSetup)),
               }),
           ...(canReportBackgroundWork
             ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
@@ -12684,7 +12721,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const contextUsage =
                     replayedUsage === undefined
                       ? null
-                      : yield* withModelContextWindow(sessionId, replayedUsage);
+                      : yield* normalizeContextUsage(sessionId, replayedUsage);
                   if (contextUsage !== null) {
                     yield* Ref.update(contextUsageBySessionId, (current) =>
                       new Map(current).set(sessionId, contextUsage),

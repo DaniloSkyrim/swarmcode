@@ -4,8 +4,10 @@ import {
   isListedThreadLineage,
   MessageId,
   ProviderInstanceId,
+  resolveAntigravityContextSettings,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
+  type ProviderThreadId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -17,7 +19,13 @@ import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import {
+  ANTIGRAVITY_AUTO_COMPACT_COOLDOWN_MS,
+  evaluateAntigravityAutoCompact,
+  idleCompactionWindow,
+  shouldSkipAntigravityAutoCompactForCooldown,
+  type AntigravityAutoCompactRecord,
+} from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -35,6 +43,27 @@ export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const lastAntigravityAutoCompact = new Map<ProviderThreadId, AntigravityAutoCompactRecord>();
+
+  const recordAntigravityAutoCompact = (
+    providerThreadId: ProviderThreadId,
+    record: AntigravityAutoCompactRecord,
+  ) => {
+    lastAntigravityAutoCompact.delete(providerThreadId);
+    lastAntigravityAutoCompact.set(providerThreadId, record);
+    if (lastAntigravityAutoCompact.size > 256) {
+      for (const [id, entry] of lastAntigravityAutoCompact) {
+        if (record.timestampMs - entry.timestampMs >= ANTIGRAVITY_AUTO_COMPACT_COOLDOWN_MS) {
+          lastAntigravityAutoCompact.delete(id);
+        }
+      }
+      while (lastAntigravityAutoCompact.size > 256) {
+        const oldest = lastAntigravityAutoCompact.keys().next().value;
+        if (oldest === undefined) break;
+        lastAntigravityAutoCompact.delete(oldest);
+      }
+    }
+  };
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
     function* (threadId: ThreadId, completedRunId: RunId) {
@@ -43,6 +72,112 @@ export const make = Effect.gen(function* () {
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
+        const antigravityInstance = Object.hasOwn(
+          current.providerInstances,
+          thread.providerInstanceId,
+        )
+          ? current.providerInstances[thread.providerInstanceId]?.driver === "antigravity"
+          : thread.providerInstanceId === "antigravity";
+        if (antigravityInstance) {
+          const initialContextSettings = resolveAntigravityContextSettings(
+            current,
+            thread.providerInstanceId,
+          );
+          if (
+            initialContextSettings.autoCompactWindow === undefined ||
+            !resolveProjectProviderInstanceEnabled(
+              current,
+              thread.projectId,
+              thread.providerInstanceId,
+            ) ||
+            thread.activeProviderThreadId === null
+          ) {
+            return;
+          }
+          const activeProviderThreadIds = [thread.activeProviderThreadId];
+          const records = yield* projections.getThreadRecords(
+            threadId,
+            [
+              "runs",
+              "messages",
+              "providerThreads",
+              "providerTurns",
+              "runtimeRequests",
+              "turnItems",
+              "contextTransfers",
+            ],
+            {
+              messageRunIds: [runId],
+              turnItemStatuses: ["pending", "running", "waiting"],
+              runStatuses: ["preparing", "queued", "starting", "running", "waiting", "rolled_back"],
+              includeLatestRun: true,
+              providerThreadIds: activeProviderThreadIds,
+              providerTurnThreadIds: activeProviderThreadIds,
+              latestProviderTurnUsageOnly: true,
+              runtimeRequestStatuses: ["pending"],
+              contextTransferStatuses: ["pending"],
+            },
+          );
+          const latestInstanceId = records.thread.providerInstanceId;
+          const stillAntigravity = Object.hasOwn(current.providerInstances, latestInstanceId)
+            ? current.providerInstances[latestInstanceId]?.driver === "antigravity"
+            : latestInstanceId === "antigravity";
+          if (!stillAntigravity) return;
+          const resolvedContextSettings = resolveAntigravityContextSettings(
+            current,
+            latestInstanceId,
+          );
+          if (
+            resolvedContextSettings.autoCompactWindow === undefined ||
+            !resolveProjectProviderInstanceEnabled(
+              current,
+              records.thread.projectId,
+              latestInstanceId,
+            )
+          ) {
+            return;
+          }
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const decision = evaluateAntigravityAutoCompact(records, {
+            nowMs,
+            completedRunId: runId,
+            autoCompactWindow: resolvedContextSettings.autoCompactWindow,
+            maxContextWindow: resolvedContextSettings.maxContextWindow,
+          });
+          if (decision.status === "below_threshold") {
+            lastAntigravityAutoCompact.delete(decision.providerThreadId);
+            return;
+          }
+          if (decision.status !== "compact") {
+            return;
+          }
+          if (
+            shouldSkipAntigravityAutoCompactForCooldown(
+              lastAntigravityAutoCompact.get(decision.providerThreadId),
+              { usedTokens: decision.usedTokens, nowMs },
+            )
+          ) {
+            return;
+          }
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(
+              `server:antigravity-auto-compact:${threadId}:${decision.runId}`,
+            ),
+            messageId: MessageId.make(`antigravity-auto-compact:${threadId}:${decision.runId}`),
+            threadId,
+            text: IDLE_COMPACTION_TEXT,
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "server",
+            dispatchMode: { type: "start_immediately" },
+          });
+          recordAntigravityAutoCompact(decision.providerThreadId, {
+            usedTokens: decision.usedTokens,
+            timestampMs: nowMs,
+          });
+          return;
+        }
         const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
           ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
           : thread.providerInstanceId === "claudeAgent";

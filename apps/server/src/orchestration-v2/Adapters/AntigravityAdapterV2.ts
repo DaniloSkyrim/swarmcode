@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
   type ThreadId,
+  type ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -144,6 +145,58 @@ export interface AntigravityAdapterV2Options {
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
   readonly orchestratorDefaults?: AntigravityOrchestratorSettings;
+  readonly maxContextWindow?: number | undefined;
+  readonly autoCompactWindow?: number | undefined;
+}
+
+export function normalizeAntigravityContextUsage(
+  usage: ThreadTokenUsageSnapshot,
+  limits: {
+    readonly maxContextWindow?: number | undefined;
+    readonly autoCompactWindow?: number | undefined;
+  },
+): ThreadTokenUsageSnapshot {
+  const maxContextWindow =
+    limits.maxContextWindow !== undefined && limits.maxContextWindow > 0
+      ? limits.maxContextWindow
+      : undefined;
+  const autoCompactWindow =
+    limits.autoCompactWindow !== undefined && limits.autoCompactWindow > 0
+      ? limits.autoCompactWindow
+      : undefined;
+
+  const effectiveMaxTokens =
+    maxContextWindow !== undefined
+      ? usage.maxTokens !== undefined && usage.maxTokens > 0
+        ? Math.min(usage.maxTokens, maxContextWindow)
+        : maxContextWindow
+      : usage.maxTokens;
+
+  const effectiveAutoCompactThreshold =
+    autoCompactWindow !== undefined &&
+    (effectiveMaxTokens === undefined || autoCompactWindow < effectiveMaxTokens)
+      ? autoCompactWindow
+      : undefined;
+
+  const {
+    maxTokens: _prevMaxTokens,
+    autoCompactThreshold: _prevAutoCompactThreshold,
+    compactsAutomatically: _prevCompactsAutomatically,
+    ...rest
+  } = usage;
+
+  return {
+    ...rest,
+    ...(effectiveMaxTokens !== undefined && effectiveMaxTokens > 0
+      ? { maxTokens: effectiveMaxTokens }
+      : {}),
+    ...(effectiveAutoCompactThreshold !== undefined
+      ? {
+          autoCompactThreshold: effectiveAutoCompactThreshold,
+          compactsAutomatically: true,
+        }
+      : {}),
+  };
 }
 
 /**
@@ -187,6 +240,14 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
   const { profileDirectory } = options;
+  const maxContextWindow =
+    options.maxContextWindow !== undefined && options.maxContextWindow > 0
+      ? options.maxContextWindow
+      : undefined;
+  const autoCompactWindow =
+    options.autoCompactWindow !== undefined && options.autoCompactWindow > 0
+      ? options.autoCompactWindow
+      : undefined;
   const orchestratorControllers = new WeakMap<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     AntigravityOrchestratorController
@@ -534,6 +595,16 @@ export function makeAntigravityAcpAdapterFlavor(
     promptToolInactivityTimeout: "30 minutes",
     reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
+    ...(maxContextWindow === undefined
+      ? {}
+      : {
+          getModelContextWindow: () => maxContextWindow,
+        }),
+    normalizeContextUsage: (usage) =>
+      normalizeAntigravityContextUsage(usage, {
+        maxContextWindow,
+        autoCompactWindow,
+      }),
     ...(profileDirectory === undefined
       ? {}
       : {

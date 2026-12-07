@@ -70,6 +70,7 @@ import {
   type AntigravityAdapterV2RuntimeInput,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapterV2,
+  normalizeAntigravityContextUsage,
 } from "./AntigravityAdapterV2.ts";
 
 const flavor = makeAntigravityAcpAdapterFlavor({
@@ -1950,6 +1951,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       readonly release: Deferred.Deferred<void>;
       readonly reconcileChecked: Deferred.Deferred<void>;
     };
+    readonly maxContextWindow?: number | undefined;
+    readonly autoCompactWindow?: number | undefined;
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1990,6 +1993,12 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const adapterOptions: AntigravityAdapterV2Options = {
     instanceId,
     selfInvocation,
+    ...(options?.maxContextWindow === undefined
+      ? {}
+      : { maxContextWindow: options.maxContextWindow }),
+    ...(options?.autoCompactWindow === undefined
+      ? {}
+      : { autoCompactWindow: options.autoCompactWindow }),
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
       terminate = input.onTermination;
@@ -4862,5 +4871,153 @@ describe("AntigravityAdapterV2 command exits", () => {
       const terminal = events.findLast((event) => event.type === "turn.terminal");
       assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 context window cap and auto-compact threshold", () => {
+  it("caps larger windows to maxContextWindow, keeps smaller windows honest, and sets autoCompactThreshold only below effective max", () => {
+    assert.deepEqual(
+      normalizeAntigravityContextUsage(
+        { usedTokens: 120_000, maxTokens: 1_048_576 },
+        { maxContextWindow: 550_000, autoCompactWindow: 400_000 },
+      ),
+      {
+        usedTokens: 120_000,
+        maxTokens: 550_000,
+        autoCompactThreshold: 400_000,
+        compactsAutomatically: true,
+      },
+    );
+
+    assert.deepEqual(
+      normalizeAntigravityContextUsage(
+        { usedTokens: 120_000, maxTokens: 562_000 },
+        { maxContextWindow: 550_000, autoCompactWindow: 400_000 },
+      ),
+      {
+        usedTokens: 120_000,
+        maxTokens: 550_000,
+        autoCompactThreshold: 400_000,
+        compactsAutomatically: true,
+      },
+    );
+
+    // Smaller native window stays honest and omits autoCompactThreshold >= effectiveMaxTokens.
+    assert.deepEqual(
+      normalizeAntigravityContextUsage(
+        { usedTokens: 80_000, maxTokens: 200_000 },
+        { maxContextWindow: 550_000, autoCompactWindow: 400_000 },
+      ),
+      {
+        usedTokens: 80_000,
+        maxTokens: 200_000,
+      },
+    );
+
+    // Missing native window falls back to maxContextWindow.
+    assert.deepEqual(
+      normalizeAntigravityContextUsage(
+        { usedTokens: 50_000 },
+        { maxContextWindow: 550_000, autoCompactWindow: 400_000 },
+      ),
+      {
+        usedTokens: 50_000,
+        maxTokens: 550_000,
+        autoCompactThreshold: 400_000,
+        compactsAutomatically: true,
+      },
+    );
+
+    // Disabled cap and disabled auto-compact leave native window uncapped and strip old thresholds.
+    assert.deepEqual(
+      normalizeAntigravityContextUsage(
+        {
+          usedTokens: 250_000,
+          maxTokens: 1_048_576,
+          autoCompactThreshold: 400_000,
+          compactsAutomatically: true,
+        },
+        { maxContextWindow: undefined, autoCompactWindow: undefined },
+      ),
+      {
+        usedTokens: 250_000,
+        maxTokens: 1_048_576,
+      },
+    );
+
+    // Disabled cap with enabled auto-compact keeps autoCompactThreshold when maxTokens is absent.
+    assert.deepEqual(
+      normalizeAntigravityContextUsage(
+        { usedTokens: 100_000 },
+        { maxContextWindow: undefined, autoCompactWindow: 400_000 },
+      ),
+      {
+        usedTokens: 100_000,
+        autoCompactThreshold: 400_000,
+        compactsAutomatically: true,
+      },
+    );
+  });
+
+  it("exposes getModelContextWindow on the flavor only when maxContextWindow is configured", () => {
+    const cappedFlavor = makeAntigravityAcpAdapterFlavor({
+      instanceId: ProviderInstanceId.make("antigravity-capped"),
+      random: undefined as never,
+      fileSystem: undefined as never,
+      path: undefined as never,
+      host: undefined as never,
+      selfInvocation: undefined as never,
+      makeRuntime: () => Effect.die("not spawned"),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+      maxContextWindow: 550_000,
+      autoCompactWindow: 400_000,
+    });
+    assert.equal(
+      cappedFlavor.getModelContextWindow?.(
+        { instanceId: ProviderInstanceId.make("antigravity-capped"), model: "gemini-4-neon" },
+        null,
+      ),
+      550_000,
+    );
+    assert.isUndefined(flavor.getModelContextWindow);
+  });
+
+  it.effect(
+    "normalizes live usage_update events and exposes getModelContextWindow through makeAntigravityAdapterV2",
+    () =>
+      Effect.gen(function* () {
+        const { session, usage, send, startTurn, until, throughPromptSettled } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            initialToolCalls: [],
+            maxContextWindow: 550_000,
+            autoCompactWindow: 400_000,
+          });
+        assert.equal(
+          session.getModelContextWindow?.({
+            instanceId: ProviderInstanceId.make("antigravity-wake-test"),
+            model: "gemini-4-neon",
+          }),
+          550_000,
+        );
+
+        yield* startTurn(1, false);
+        const events = [...(yield* throughPromptSettled)];
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        events.push(...(yield* until((event) => event.type === "turn.terminal")));
+
+        const usageThreadUpdates = events.flatMap((event) =>
+          event.type === "provider_thread.updated" && event.providerThread.contextUsage !== null
+            ? [event.providerThread.contextUsage]
+            : [],
+        );
+        assert.deepEqual(usageThreadUpdates.at(-1), {
+          usedTokens: 9000,
+          maxTokens: 550_000,
+          autoCompactThreshold: 400_000,
+          compactsAutomatically: true,
+        });
+      }).pipe(Effect.provide(layerSession)),
   );
 });

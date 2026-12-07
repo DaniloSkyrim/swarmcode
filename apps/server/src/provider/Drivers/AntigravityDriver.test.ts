@@ -1661,3 +1661,18 @@ it.live(
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
+
+const decodeAntigravityDriverConfig = Schema.decodeSync(AntigravityDriver.configSchema);
+
+it("defaults AntigravityDriver maxContextWindow to 550000 and autoCompactWindow to 400000 while preserving empty disable", () => {
+  const defaults = AntigravityDriver.defaultConfig();
+  expect(defaults.maxContextWindow).toBe("550000");
+  expect(defaults.autoCompactWindow).toBe("400000");
+
+  const disabled = decodeAntigravityDriverConfig({
+    maxContextWindow: "",
+    autoCompactWindow: "",
+  });
+  expect(disabled.maxContextWindow).toBe("");
+  expect(disabled.autoCompactWindow).toBe("");
+});
