@@ -8,7 +8,9 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { getRenderablePatch, useDiffThemeName, resolveFileDiffPath } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
+import type { MarkdownExtensions } from "../../markdown/wordsHast";
 import { reviewCommentRangeText, reviewCommentSectionText } from "~/lib/composerContextRecords";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   buildReviewCommentRenderablePatch,
@@ -57,6 +59,8 @@ export function UserMessageElementDetails({
   );
 }
 
+const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true };
+
 export function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {
   const m = useMessages();
   const renderedAppearance = useRenderedAppearance();
@@ -90,6 +94,7 @@ export function UserMessageReviewCommentCard({ comment }: { comment: ReviewComme
             skills={ctx.skills}
             parseRawHtml={false}
             lineBreaks
+            extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
           />
         </div>
       )}

@@ -111,15 +111,13 @@ export function createAgyOrchestratorSession(input: {
   readonly messages: ReturnType<typeof useMessages>;
   readonly displayedDriver: string | undefined;
   readonly activeSelection: ModelSelection | null;
-  readonly pendingModel: ModelOption | null;
-  readonly setPendingModel: (option: ModelOption) => void;
-  readonly setPendingPrompt: (prompt: string | null) => void;
+  readonly onSelectModel: (option: ModelOption) => void;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
 }) {
   const getProviderModels = (instanceId: ProviderInstanceId): ReadonlyArray<ServerProviderModel> =>
     input.providers?.find((provider) => provider.instanceId === instanceId)?.models ?? [];
 
-  const pendingFor = (
+  const optionFor = (
     option: ModelOption,
     pair: AntigravityOrchestratorSettings,
     selection: ModelSelection,
@@ -138,8 +136,7 @@ export function createAgyOrchestratorSession(input: {
       option.selection.model,
       selection.options ?? [],
     );
-    input.setPendingPrompt(null);
-    input.setPendingModel(pendingFor(option, pair, selection));
+    input.onSelectModel(optionFor(option, pair, selection));
   };
 
   /** Applies an Orchestrator option change; false when the change is not one. */
@@ -172,19 +169,7 @@ export function createAgyOrchestratorSession(input: {
     const defaults = readAntigravityOrchestratorDefaultsFromModels(liveModels);
     const updated = updateAntigravityOrchestratorSelection(selection, patch, defaults, liveModels);
     const nextOptions = updated.options ?? [];
-    const pending = input.pendingModel;
-    if (pending) {
-      rememberModelOptions(pending.selection.instanceId, pending.selection.model, nextOptions);
-      input.setPendingModel(
-        pendingFor(
-          pending,
-          resolveAntigravityOrchestratorPair(updated, defaults, liveModels),
-          updated,
-        ),
-      );
-    } else {
-      input.onUpdateOptionSelections(nextOptions);
-    }
+    input.onUpdateOptionSelections(nextOptions);
     return true;
   };
 
@@ -201,7 +186,7 @@ export type AgyOrchestratorSession = ReturnType<typeof createAgyOrchestratorSess
 
 interface SessionView {
   readonly displayedModelSelection: ModelSelection | null;
-  readonly isDisplayed: (option: ModelOption) => boolean;
+  readonly isApplied: (option: ModelOption) => boolean;
   readonly agyOrchestrator: AgyOrchestratorSession;
 }
 
@@ -244,7 +229,7 @@ export function AgyOrchestratorCatalogRow(props: {
   const { option, session } = props;
   const liveModels = session.agyOrchestrator.getProviderModels(option.selection.instanceId);
   const defaults = readAntigravityOrchestratorDefaultsFromModels(liveModels);
-  const isSelected = session.isDisplayed(option);
+  const isSelected = session.isApplied(option);
   const activePair = isSelected
     ? resolveAntigravityOrchestratorPair(session.displayedModelSelection, defaults, liveModels)
     : defaults;

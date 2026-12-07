@@ -168,6 +168,13 @@ import * as AcpRegistrySessions from "../src/provider/AcpRegistrySessions.ts";
 import * as AntigravityInstallation from "../src/provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
+import * as BotService from "../src/bots/BotService.ts";
+import * as BotMemoryService from "../src/bots/BotMemoryService.ts";
+import * as BotConnectedAppsService from "../src/bots/BotConnectedAppsService.ts";
+import * as BotStore from "../src/bots/BotStore.ts";
+import * as ThreadMove from "../src/r3/ThreadMove.ts";
+import * as PreviewAutomationBroker from "../src/mcp/PreviewAutomationBroker.ts";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelManifest from "../src/provider/ModelManifest.ts";
 import * as ProviderAuthService from "../src/provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "../src/provider/providerInstallation.ts";
@@ -1309,6 +1316,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerUnusedServices = Layer.mergeAll(
         Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
         Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(BotService.BotService)({}),
+        Layer.mock(BotMemoryService.BotMemoryService)({}),
+        Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({}),
+        Layer.mock(BotStore.BotStore)({}),
+        Layer.mock(ThreadMove.ThreadMove)({}),
+        Layer.mock(McpProviderSessions)({}),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),

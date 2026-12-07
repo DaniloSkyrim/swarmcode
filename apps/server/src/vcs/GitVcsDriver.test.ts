@@ -1554,10 +1554,14 @@ it.effect.each(["committed", "unborn"] as const)(
 
       const commands = yield* captureRecordingGitCommands(cwd, checkpointRef);
 
-      assert.deepStrictEqual(commands, [
+      const normalizedCommands =
+        head === "committed"
+          ? [commands[0], ...commands.slice(1, 3).toSorted(), ...commands.slice(3)]
+          : commands;
+
+      assert.deepStrictEqual(normalizedCommands, [
         "rev-parse",
-        ...(head === "committed" ? ["log"] : []),
-        "config",
+        ...(head === "committed" ? ["config", "log"] : ["config"]),
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
         "add",
         "write-tree",

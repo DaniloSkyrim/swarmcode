@@ -762,7 +762,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           if (settled.value.kind !== "matched") {
             if (settled.value.kind === "rejected") {
               yield* Ref.set(awaitingCompletion, false);
-              yield* cancelSyncWatchdog;
+              yield* cancelSyncWatchdog(subscription.attemptId);
               const ready = yield* SubscriptionRef.get(supervisor.session);
               if (Option.isSome(ready)) {
                 yield* Queue.offer(reloadRequests, undefined);

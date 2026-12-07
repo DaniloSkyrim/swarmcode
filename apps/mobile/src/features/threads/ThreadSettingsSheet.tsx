@@ -574,10 +574,8 @@ function ThreadSettingsSessionProvider(
     modelOptions: providerGroups.flatMap((group) => group.models),
     messages,
     displayedDriver: displayedModel?.providerDriver,
-    activeSelection: pendingModel?.selection ?? props.selectedModel,
-    pendingModel,
-    setPendingModel,
-    setPendingPrompt,
+    activeSelection: props.selectedModel,
+    onSelectModel: props.onSelectModel,
     onUpdateOptionSelections: props.onUpdateOptionSelections,
   });
 

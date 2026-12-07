@@ -171,7 +171,6 @@ const layerConnection = Layer.mergeAll(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
-      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
