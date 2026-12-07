@@ -52,6 +52,7 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  process.env.UV_THREADPOOL_SIZE ??= "16";
   // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and
@@ -79,6 +80,16 @@ if (
     // Single executables host the launcher here; other builds run it with `node -e`.
     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
     run();
+  } else if (process.argv[2] === "__remove-tree") {
+    try {
+      for (const target of process.argv.slice(3)) {
+        await NodeFS.promises.rm(target, { recursive: true, maxRetries: 2 });
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      process.stderr.write(`T3_RM_ERR:${detail}\n`);
+      process.exitCode = 2;
+    }
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

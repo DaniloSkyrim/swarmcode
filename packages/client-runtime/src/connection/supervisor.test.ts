@@ -2358,6 +2358,48 @@ describe("EnvironmentSupervisor routes", () => {
   );
 
   it.effect(
+    "re-probes when the same oldest pending unary request stays unanswered across windows",
+    () =>
+      Effect.gen(function* () {
+        let frames = 0;
+        let probes = 0;
+        const harness = yield* makeHarness({
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          inboundFrames: Effect.sync(() => ++frames),
+          awaitingReply: () => Effect.succeed(false),
+          oldestPendingRequest: (attempt) =>
+            Effect.succeed(attempt === 1 ? { id: "42", sentAtNanos: 0n } : undefined),
+          probe: (attempt) =>
+            Effect.suspend(() => {
+              if (attempt !== 1) return Effect.void;
+              probes += 1;
+              return probes === 1 ? Effect.void : Effect.never;
+            }),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        // First unanswered window (15s) probes once and succeeds; session stays alive.
+        yield* TestClock.adjust("16 seconds");
+        expect(probes).toBe(1);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+
+        // Next unanswered window on the same request id must re-probe instead of going blind.
+        yield* TestClock.adjust("16 seconds");
+        yield* TestClock.adjust("16 seconds");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(probes).toBeGreaterThanOrEqual(2);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
     "enters backoff on consecutive unanswered probe failures instead of looping at zero delay",
     () =>
       Effect.gen(function* () {

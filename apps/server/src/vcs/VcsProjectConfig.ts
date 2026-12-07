@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -64,10 +65,17 @@ const logVcsProjectConfigError = (error: VcsProjectConfigError) =>
     }),
   );
 
+const VCS_PROJECT_CONFIG_CACHE_TTL_MS = 15_000;
+const VCS_PROJECT_CONFIG_CACHE_MAX_ENTRIES = 256;
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const kindCache = new Map<
+    string,
+    { readonly kind: VcsDriverKindType | "auto"; readonly expiresAtMs: number }
+  >();
 
   const findConfigPath = Effect.fn("VcsProjectConfig.findConfigPath")(function* (cwd: string) {
     let current = cwd;
@@ -135,7 +143,13 @@ export const make = Effect.gen(function* () {
       return input.requestedKind;
     }
 
-    return yield* findConfigPath(input.cwd).pipe(
+    const now = yield* Clock.currentTimeMillis;
+    const cached = kindCache.get(input.cwd);
+    if (cached !== undefined && cached.expiresAtMs > now) {
+      return cached.kind;
+    }
+
+    const resolved = yield* findConfigPath(input.cwd).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeed("auto" as const),
@@ -147,6 +161,16 @@ export const make = Effect.gen(function* () {
           logVcsProjectConfigError(error).pipe(Effect.as("auto" as const)),
       }),
     );
+    kindCache.delete(input.cwd);
+    kindCache.set(input.cwd, {
+      kind: resolved,
+      expiresAtMs: now + VCS_PROJECT_CONFIG_CACHE_TTL_MS,
+    });
+    if (kindCache.size > VCS_PROJECT_CONFIG_CACHE_MAX_ENTRIES) {
+      const oldest = kindCache.keys().next().value;
+      if (oldest !== undefined) kindCache.delete(oldest);
+    }
+    return resolved;
   });
 
   return VcsProjectConfig.of({

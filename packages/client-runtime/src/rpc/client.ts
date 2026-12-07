@@ -155,6 +155,50 @@ export const isAuthorizationFailure = (cause: Cause.Cause<unknown>) =>
 
 const MAX_EXPECTED_FAILURE_RETRY_DELAY_MS = 30_000;
 const STREAM_FAILURE_RETRY_DELAY = Duration.seconds(1);
+const DEFAULT_UNARY_RPC_TIMEOUT = Duration.seconds(60);
+const LONG_RUNNING_UNARY_RPC_TIMEOUT = Duration.minutes(5);
+
+// Interactive sign-in/auth RPCs wait on human action outside the app and must not time out.
+const UNBOUNDED_UNARY_RPC_METHODS = new Set<string>([
+  WS_METHODS.sourceControlSignInWait,
+  WS_METHODS.providerAuthStart,
+  WS_METHODS.providerAuthComplete,
+  WS_METHODS.providerMcpSignInStart,
+  WS_METHODS.providerMcpSignInComplete,
+  WS_METHODS.mcpGatewaySignInStart,
+  WS_METHODS.mcpGatewaySignInComplete,
+]);
+
+// Maintenance, VCS network/worktree, and provider-install RPCs legitimately run beyond 60s.
+const LONG_RUNNING_UNARY_RPC_METHODS = new Set<string>([
+  WS_METHODS.serverUpdateProvider,
+  WS_METHODS.serverRefreshProviders,
+  WS_METHODS.serverUpdateServer,
+  WS_METHODS.serverRunStorageCleanup,
+  WS_METHODS.serverReclaimDatabaseSpace,
+  WS_METHODS.serverPrepareAcpRegistryAgent,
+  WS_METHODS.serverUninstallAcpRegistryManagedBinary,
+  WS_METHODS.vcsRefreshStatus,
+  WS_METHODS.vcsCreateWorktree,
+  WS_METHODS.vcsRemoveWorktree,
+  WS_METHODS.vcsPull,
+  WS_METHODS.vcsSwitchRef,
+  WS_METHODS.gitPreparePullRequestThread,
+  WS_METHODS.sourceControlCloneRepository,
+  WS_METHODS.agentSessionsImport,
+  WS_METHODS.threadsMoveWorkspace,
+  WS_METHODS.pullRequestsGenerateReviewGuide,
+  WS_METHODS.pullRequestsRunAction,
+  WS_METHODS.deviceOpen,
+  WS_METHODS.deviceShutdown,
+]);
+
+function unaryRpcTimeout(tag: EnvironmentUnaryRpcTag): Duration.Duration | undefined {
+  if (UNBOUNDED_UNARY_RPC_METHODS.has(tag)) return undefined;
+  return LONG_RUNNING_UNARY_RPC_METHODS.has(tag)
+    ? LONG_RUNNING_UNARY_RPC_TIMEOUT
+    : DEFAULT_UNARY_RPC_TIMEOUT;
+}
 
 export const subscriptionRetryDelay = (base: Duration.Input, retries: number) =>
   Duration.millis(
@@ -247,12 +291,34 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
   const method = session.client[tag] as (
     input: EnvironmentRpcInput<TTag>,
   ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
-  const completeObservation = yield* observer.observe({
-    environmentId: supervisor.target.environmentId,
-    environmentLabel: supervisor.target.label,
-    method: tag,
-  });
-  return yield* method(input).pipe(Effect.ensuring(completeObservation));
+  const timeout = unaryRpcTimeout(tag);
+  const runRequest =
+    timeout === undefined
+      ? method(input)
+      : method(input).pipe(
+          Effect.timeoutOrElse({
+            duration: timeout,
+            orElse: () =>
+              Effect.fail(
+                new RpcClientError.RpcClientError({
+                  reason: new RpcClientError.RpcClientDefect({
+                    message: `RPC request '${tag}' timed out after ${Math.round(Duration.toMillis(timeout) / 1000)}s.`,
+                    cause: undefined,
+                  }),
+                }) as EnvironmentRpcFailure<TTag>,
+              ),
+          }),
+        );
+  // Acquire/release guarantees the observation clears even if interrupted before method(input) starts.
+  return yield* Effect.acquireUseRelease(
+    observer.observe({
+      environmentId: supervisor.target.environmentId,
+      environmentLabel: supervisor.target.label,
+      method: tag,
+    }),
+    () => runRequest,
+    (completeObservation) => completeObservation,
+  );
 });
 
 // The session-bound request owns the existing EnvironmentRpc.request span.
@@ -382,11 +448,6 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                   return Stream.unwrap(
                     Effect.gen(function* () {
                       const input = yield* makeInput(session);
-                      const completeObservation = yield* observer.observe({
-                        environmentId: supervisor.target.environmentId,
-                        method: tag,
-                        input,
-                      });
                       const stream = mapStream(
                         session,
                         input,
@@ -411,7 +472,15 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                               stream,
                               Stream.fromEffect(options.onComplete(session)).pipe(Stream.drain),
                             );
-                      return completedStream.pipe(Stream.ensuring(completeObservation));
+                      yield* Effect.acquireRelease(
+                        observer.observe({
+                          environmentId: supervisor.target.environmentId,
+                          method: tag,
+                          input,
+                        }),
+                        (completeObservation) => completeObservation,
+                      ).pipe(Effect.asVoid);
+                      return completedStream;
                     }),
                   ).pipe(
                     Stream.tapCause((cause) =>

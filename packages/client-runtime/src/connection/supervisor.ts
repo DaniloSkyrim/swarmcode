@@ -1238,6 +1238,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const routeKind = yield* leaseRouteKind(lease);
     let probedRequestId: string | undefined;
+    let probedRequestAtNanos: bigint | undefined;
+    const unansweredUnaryRequestNanos = Duration.toNanosUnsafe(UNANSWERED_UNARY_REQUEST_AFTER);
     // Ends once a request sent before one check still has no frame after the
     // next, or once a unary request goes unanswered past its deadline even while
     // unrelated frames arrive, so an idle socket is never checked.
@@ -1254,13 +1256,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           const oldest = yield* lease.session.oldestPendingRequest;
           if (oldest === undefined) {
             probedRequestId = undefined;
-          } else if (
-            oldest.id !== probedRequestId &&
-            (yield* Clock.monotonicTimeNanos) - oldest.sentAtNanos >=
-              Duration.toNanosUnsafe(UNANSWERED_UNARY_REQUEST_AFTER)
-          ) {
-            probedRequestId = oldest.id;
-            return { _tag: "RequestUnanswered" } as const;
+            probedRequestAtNanos = undefined;
+          } else {
+            const now = yield* Clock.monotonicTimeNanos;
+            const pastDeadline = now - oldest.sentAtNanos >= unansweredUnaryRequestNanos;
+            const readyToReprobe =
+              oldest.id !== probedRequestId ||
+              probedRequestAtNanos === undefined ||
+              now - probedRequestAtNanos >= unansweredUnaryRequestNanos;
+            if (pastDeadline && readyToReprobe) {
+              probedRequestId = oldest.id;
+              probedRequestAtNanos = now;
+              return { _tag: "RequestUnanswered" } as const;
+            }
           }
         }
       }

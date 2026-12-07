@@ -1,15 +1,81 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Checks Node SEA mode to choose the off-thread tree-removal entrypoint.
+import * as NodeSea from "node:sea";
 import { GitCommandError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Stream from "effect/Stream";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+const REMOVE_TREE_BATCH_SIZE = 50;
+const REMOVE_TREE_ERR_MARKER = "T3_RM_ERR:";
+const REMOVE_TREE_SCRIPT =
+  "const fs=require('node:fs/promises');(async()=>{for(const p of process.argv.slice(1))await fs.rm(p,{recursive:true,maxRetries:2})})().catch(e=>{process.stderr.write('T3_RM_ERR:'+String(e&&(e.stack||e.message)||e)+'\\n');process.exit(2)})";
+
+type OffThreadRemoveOutcome =
+  | { readonly _tag: "Removed" }
+  | { readonly _tag: "Failed"; readonly detail: string }
+  | { readonly _tag: "Unavailable" };
+
+/**
+ * Deletes top-level worktree entries in a short-lived Node child process so large
+ * `node_modules` removals do not saturate the main server's libuv threadpool.
+ */
+const removeEntriesOffThread = Effect.fn("WorktreeRemoval.removeEntriesOffThread")(function* (
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  entryPaths: ReadonlyArray<string>,
+): Effect.fn.Return<OffThreadRemoveOutcome> {
+  if (entryPaths.length === 0) return { _tag: "Removed" } as const;
+  const execPath = process.execPath;
+  for (let i = 0; i < entryPaths.length; i += REMOVE_TREE_BATCH_SIZE) {
+    const batch = entryPaths.slice(i, i + REMOVE_TREE_BATCH_SIZE);
+    const args = NodeSea.isSea()
+      ? ["__remove-tree", ...batch]
+      : ["-e", REMOVE_TREE_SCRIPT, "--", ...batch];
+    const command = ChildProcess.make(execPath, args, {
+      extendEnv: true,
+      env: { ELECTRON_RUN_AS_NODE: "1", UV_THREADPOOL_SIZE: "4" },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const outcome = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* spawner.spawn(command);
+        const [stderrText, exitCode] = yield* Effect.all(
+          [Stream.mkString(Stream.decodeText(handle.stderr)), handle.exitCode],
+          { concurrency: "unbounded" },
+        );
+        if (exitCode === 0) return { _tag: "Removed" } as const;
+        if (exitCode === 2 && stderrText.includes(REMOVE_TREE_ERR_MARKER)) {
+          const detail = stderrText.slice(
+            stderrText.indexOf(REMOVE_TREE_ERR_MARKER) + REMOVE_TREE_ERR_MARKER.length,
+          );
+          return { _tag: "Failed", detail: detail.trim() } as const;
+        }
+        return { _tag: "Unavailable" } as const;
+      }),
+    ).pipe(
+      Effect.timeoutOption(WORKTREE_REMOVE_TIMEOUT_MS),
+      Effect.map((opt) =>
+        Option.getOrElse(opt, () => ({
+          _tag: "Failed" as const,
+          detail: `Timed out after ${WORKTREE_REMOVE_TIMEOUT_MS}ms while deleting worktree entries`,
+        })),
+      ),
+      Effect.orElseSucceed(() => ({ _tag: "Unavailable" }) as const),
+    );
+    if (outcome._tag !== "Removed") return outcome;
+  }
+  return { _tag: "Removed" } as const;
+});
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
@@ -245,13 +311,26 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     .readFileString(gitFile)
     .pipe(Effect.mapError(() => notAWorktree));
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  for (const name of yield* fileSystem
+  const entryPaths = (yield* fileSystem
     .readDirectory(worktreePath)
-    .pipe(Effect.mapError(failedToDelete))) {
-    if (name === ".git") continue;
-    yield* fileSystem
-      .remove(path.join(worktreePath, name), { recursive: true })
-      .pipe(Effect.mapError(failedToDelete));
+    .pipe(Effect.mapError(failedToDelete)))
+    .filter((name) => name !== ".git")
+    .map((name) => path.join(worktreePath, name));
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  let removedOffThread = false;
+  if (Option.isSome(spawner) && entryPaths.length > 0) {
+    const outcome = yield* removeEntriesOffThread(spawner.value, entryPaths);
+    if (outcome._tag === "Failed") {
+      return yield* failedToDelete(new Error(outcome.detail));
+    }
+    removedOffThread = outcome._tag === "Removed";
+  }
+  if (!removedOffThread) {
+    for (const entryPath of entryPaths) {
+      yield* fileSystem
+        .remove(entryPath, { recursive: true })
+        .pipe(Effect.mapError(failedToDelete));
+    }
   }
   yield* fileSystem.remove(gitFile).pipe(Effect.mapError(failedToDelete));
   yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(

@@ -29,7 +29,13 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { runStream, subscribe, refreshVcsBranch } from "./client.ts";
+import {
+  EnvironmentRpcRequestObserver,
+  refreshVcsBranch,
+  requestInSession,
+  runStream,
+  subscribe,
+} from "./client.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -512,3 +518,72 @@ it.effect.each([true, false])(
       expect(inputs).toEqual(supported ? [{ cwd: "/repo" }] : []);
     }),
 );
+
+describe("EnvironmentRpc unary request safety", () => {
+  it.effect("times out a hung unary RPC and completes its request observer", () =>
+    Effect.gen(function* () {
+      const started = yield* Ref.make(0);
+      const completed = yield* Ref.make(0);
+      const client = {
+        [WS_METHODS.filesystemGetMetadata]: () => Effect.never,
+      } as unknown as WsRpcProtocolClient;
+      const { supervisor } = yield* makeHarness();
+      const observer = EnvironmentRpcRequestObserver.of({
+        observe: () =>
+          Ref.update(started, (count) => count + 1).pipe(
+            Effect.as(Ref.update(completed, (count) => count + 1)),
+          ),
+      });
+
+      const fiber = yield* requestInSession(session(client), WS_METHODS.filesystemGetMetadata, {
+        paths: ["/repo/file.ts"],
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(EnvironmentRpcRequestObserver, observer),
+        Effect.flip,
+        Effect.forkChild,
+      );
+
+      yield* TestClock.adjust("59 seconds");
+      expect(yield* Ref.get(started)).toBe(1);
+      expect(yield* Ref.get(completed)).toBe(0);
+
+      yield* TestClock.adjust("2 seconds");
+      const error = yield* Fiber.join(fiber);
+
+      const isRpcError = Schema.is(RpcClientError.RpcClientError);
+      expect(isRpcError(error)).toBe(true);
+      expect(isRpcError(error) ? error.reason._tag : undefined).toBe("RpcClientDefect");
+      expect(yield* Ref.get(completed)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("completes the request observer when a hung unary RPC fiber is interrupted", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const completed = yield* Ref.make(0);
+      const client = {
+        [WS_METHODS.filesystemGetMetadata]: () =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      } as unknown as WsRpcProtocolClient;
+      const { supervisor } = yield* makeHarness();
+      const observer = EnvironmentRpcRequestObserver.of({
+        observe: () => Effect.succeed(Ref.update(completed, (count) => count + 1)),
+      });
+
+      const fiber = yield* requestInSession(session(client), WS_METHODS.filesystemGetMetadata, {
+        paths: ["/repo/file.ts"],
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(EnvironmentRpcRequestObserver, observer),
+        Effect.forkChild,
+      );
+
+      yield* Deferred.await(started);
+      expect(yield* Ref.get(completed)).toBe(0);
+
+      yield* Fiber.interrupt(fiber);
+      expect(yield* Ref.get(completed)).toBe(1);
+    }),
+  );
+});

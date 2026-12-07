@@ -533,6 +533,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
       readonly r3ReleaseFeed: boolean;
+      readonly uvThreadpoolSize?: string;
     },
   ): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
@@ -580,6 +581,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       env: {
         ...backendChildEnvPatch(),
         ELECTRON_RUN_AS_NODE: "1",
+        UV_THREADPOOL_SIZE: input.uvThreadpoolSize ?? "16",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_APP_FLAVOR: environment.appFlavor,
         T3CODE_R3_RELEASE_FEED: input.r3ReleaseFeed ? "1" : undefined,
@@ -891,12 +893,14 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
+    const hostEnv = yield* HostProcess.Environment;
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),
+      uvThreadpoolSize: hostEnv.UV_THREADPOOL_SIZE ?? "16",
       r3ReleaseFeed:
         environment.appFlavor === "r3" &&
         environment.isPackaged &&
