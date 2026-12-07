@@ -4,19 +4,13 @@ export {
   type AgyConnectedAppOption,
 } from "./AgyBotProfileV2Section";
 export { AgyHatchDialog, type AgyHatchDialogProps } from "./AgyHatchDialog";
+export type { AgyModelSelectionPickerProps } from "./AgyModelSelectionPicker";
 export {
-  AgyModelSelectionPicker,
-  type AgyModelSelectionPickerProps,
-} from "./AgyModelSelectionPicker";
-export {
-  AGY_BOT_PRESENCE_LABELS,
   AgyBotLiveStatusStrip,
   AgyBotPresenceBadge,
   AgyHivePresenceOverviewBar,
   ConnectedAgyBotLiveStatusStrip,
   ConnectedAgyHivePresenceOverviewBar,
-  agyBotPresenceBadgeVariant,
-  agyBudgetStatusBadgeVariant,
   type AgyBadgeVariant,
   type AgyBotLiveStatusStripProps,
   type AgyBotPresenceBadgeProps,

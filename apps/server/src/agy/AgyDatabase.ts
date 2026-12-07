@@ -595,8 +595,6 @@ export const layer = (options: AgyDatabaseOptions) =>
         }),
       );
 
-export const layerTest = (filename = ":memory:") => layer({ filename });
-
 export const layerConfig = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;

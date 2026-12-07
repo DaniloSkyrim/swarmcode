@@ -27,13 +27,12 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "./query";
 import { environmentServerConfigsAtom } from "./server";
 import { useAtomCommand } from "./use-atom-command";
 
-export const agyBotsV2Environment = createAgyBotsV2EnvironmentAtoms(connectionAtomRuntime);
+const agyBotsV2Environment = createAgyBotsV2EnvironmentAtoms(connectionAtomRuntime);
 
 const EMPTY_PRESENCE_MAP: ReadonlyMap<BotId, AgyBotPresenceEntry> = new Map();
 const EMPTY_PRESENCE_RESULT_ATOM = Atom.make(
@@ -41,7 +40,7 @@ const EMPTY_PRESENCE_RESULT_ATOM = Atom.make(
 ).pipe(Atom.withLabel("web-agy-bots-v2:empty-presence"));
 const FALSE_ATOM = Atom.make(false).pipe(Atom.withLabel("web-agy-bots-v2:false"));
 
-export const agyBotsV2EnvironmentIdsAtom = Atom.make((get): readonly EnvironmentId[] => {
+const agyBotsV2EnvironmentIdsAtom = Atom.make((get): readonly EnvironmentId[] => {
   const primary = get(primaryEnvironmentIdAtom);
   const ids: EnvironmentId[] = [];
   for (const [environmentId, config] of get(environmentServerConfigsAtom)) {
@@ -52,7 +51,7 @@ export const agyBotsV2EnvironmentIdsAtom = Atom.make((get): readonly Environment
   return ids.toSorted((left, right) => Number(right === primary) - Number(left === primary));
 }).pipe(Atom.withLabel("web-agy-bots-v2-environment-ids"));
 
-export const agyBotsV2AvailableAtom = Atom.family((environmentId: EnvironmentId) =>
+const agyBotsV2AvailableAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get): boolean =>
       get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
@@ -105,7 +104,7 @@ function useGuardedAgyBotsV2Action<W, A, E>(
   environmentId: EnvironmentId | null,
 ): AgyBotsV2Action<W, A, E> {
   const available = useAgyBotsV2Available(environmentId);
-  const permitted = useAtomValue(command.permissionAtom(environmentId));
+  const permitted = useAtomValue(command.permissionAtom(environmentId)) === true;
   const runCommand = useAtomCommand(command, { reportFailure: false });
   const allowed = available && permitted && environmentId !== null;
 
@@ -128,14 +127,18 @@ function useGuardedAgyBotsV2Action<W, A, E>(
 }
 
 export function useAgyBotsV2EnvironmentIds(): readonly EnvironmentId[] {
-  return useAtomValue(agyBotsV2EnvironmentIdsAtom);
+  const value = useAtomValue(agyBotsV2EnvironmentIdsAtom);
+  return Array.isArray(value) ? value : [];
 }
 
 export function useAgyBotsV2Available(environmentId: EnvironmentId | null): boolean {
-  return useAtomValue(environmentId === null ? FALSE_ATOM : agyBotsV2AvailableAtom(environmentId));
+  return (
+    useAtomValue(environmentId === null ? FALSE_ATOM : agyBotsV2AvailableAtom(environmentId)) ===
+    true
+  );
 }
 
-export function useAgyBotPresenceMap(
+function useAgyBotPresenceMap(
   environmentId: EnvironmentId | null,
 ): ReadonlyMap<BotId, AgyBotPresenceEntry> {
   const available = useAgyBotsV2Available(environmentId);
@@ -143,7 +146,8 @@ export function useAgyBotPresenceMap(
     available && environmentId !== null
       ? agyBotsV2Environment.presence({ environmentId, input: {} })
       : EMPTY_PRESENCE_RESULT_ATOM;
-  return useAtomValue(targetAtom, extractPresenceMap);
+  const map = useAtomValue(targetAtom, extractPresenceMap);
+  return map instanceof Map ? map : EMPTY_PRESENCE_MAP;
 }
 
 export function useAgyBotPresence(
@@ -151,13 +155,14 @@ export function useAgyBotPresence(
   botId: BotId | null,
 ): AgyBotPresenceEntry | null {
   const map = useAgyBotPresenceMap(environmentId);
-  return botId === null ? null : (map.get(botId) ?? null);
+  return botId === null || !(map instanceof Map) ? null : (map.get(botId) ?? null);
 }
 
 export function useAgyBotPresenceAcross(
   environmentIds: readonly EnvironmentId[],
 ): readonly AgyBotPresenceEntry[] {
-  return useAtomValue(presenceAcrossAtomFamily(presenceAcrossKey(environmentIds)));
+  const value = useAtomValue(presenceAcrossAtomFamily(presenceAcrossKey(environmentIds)));
+  return Array.isArray(value) ? value : [];
 }
 
 export function useAgyBotProfile(
@@ -235,12 +240,4 @@ export function useBulkCleanupAgyBotMemory(
   environmentId: EnvironmentId | null,
 ): AgyBotsV2Action<AgyBotMemoryBulkCleanupInput, AgyBotMemoryBulkCleanupResult, unknown> {
   return useGuardedAgyBotsV2Action(agyBotsV2Environment.bulkCleanupMemory, environmentId);
-}
-
-export function refreshAgyBotProfile(environmentId: EnvironmentId, botId: BotId): void {
-  appAtomRegistry.refresh(agyBotsV2Environment.profile({ environmentId, input: { botId } }));
-}
-
-export function refreshAgyBotArchetypes(environmentId: EnvironmentId): void {
-  appAtomRegistry.refresh(agyBotsV2Environment.archetypes({ environmentId, input: {} }));
 }

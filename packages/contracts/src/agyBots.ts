@@ -22,7 +22,7 @@ export const AGY_FAILOVER_COOLDOWN_MAX_SEC = 3600;
 export const AGY_FAILOVER_COOLDOWN_DEFAULT_SEC = 120;
 export const AGY_BUDGET_WARNING_MIN_PCT = 50;
 export const AGY_BUDGET_WARNING_MAX_PCT = 99;
-export const AGY_BUDGET_WARNING_DEFAULT_PCT = 80;
+const AGY_BUDGET_WARNING_DEFAULT_PCT = 80;
 export const AGY_BOT_MEMORY_TITLE_MAX_LENGTH = 160;
 export const AGY_BOT_MEMORY_CONTENT_MAX_LENGTH = 8_192;
 export const AGY_BOT_MEMORY_TAGS_MAX_COUNT = 12;
@@ -67,7 +67,7 @@ export const AGY_BOT_PRESENCE_STATES = [
 export const AgyBotPresenceState = Schema.Literals(AGY_BOT_PRESENCE_STATES);
 export type AgyBotPresenceState = typeof AgyBotPresenceState.Type;
 
-export const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
+const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
 export const AgyBotBudgetStatus = Schema.Literals(AGY_BOT_BUDGET_STATUSES);
 export type AgyBotBudgetStatus = typeof AgyBotBudgetStatus.Type;
 

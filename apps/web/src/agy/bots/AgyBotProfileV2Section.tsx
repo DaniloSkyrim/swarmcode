@@ -193,36 +193,13 @@ export interface AgyBotProfileV2SectionProps {
   readonly className?: string | undefined;
 }
 
-export function AgyBotProfileV2Section({
-  environmentId,
-  botId,
-  connectedApps = [],
-  hideWhenUnavailable = false,
-  className,
-}: AgyBotProfileV2SectionProps) {
-  const gt = useGT();
-  const m = useMessages();
-  const v2Available = useAgyBotsV2Available(environmentId);
-  const profileQuery = useAgyBotProfile(environmentId, botId);
-  const updateProfile = useUpdateAgyBotProfile(environmentId);
-  const providersByEnv = useEnvironmentProviders();
-  const settings = usePrimarySettings();
-
-  const entityKey = `${environmentId ?? ""}:${botId ?? ""}`;
-  const [draft, setDraft] = useState<ProfileDraftState | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [statusFeedback, setStatusFeedback] = useState<{
-    readonly tone: "success" | "error";
-    readonly message: string;
-  } | null>(null);
-  const [newAppIdInput, setNewAppIdInput] = useState("");
-  const [toolDraftByApp, setToolDraftByApp] = useState<Readonly<Record<string, string>>>({});
-  const [extraAppIds, setExtraAppIds] = useState<readonly string[]>([]);
+export function AgyBotProfileV2Section(props: AgyBotProfileV2SectionProps) {
+  const v2Available = useAgyBotsV2Available(props.environmentId);
 
   if (!v2Available) {
-    if (hideWhenUnavailable) return null;
+    if (props.hideWhenUnavailable) return null;
     return (
-      <Alert variant="warning" data-testid="agy-profile-v2-unavailable" className={className}>
+      <Alert variant="warning" data-testid="agy-profile-v2-unavailable" className={props.className}>
         <AlertTriangleIcon aria-hidden />
         <AlertTitle>
           <T>Profile v2 unavailable</T>
@@ -237,7 +214,34 @@ export function AgyBotProfileV2Section({
     );
   }
 
-  if (botId === null) return null;
+  if (props.botId === null) return null;
+
+  return <AgyBotProfileV2SectionContent {...props} botId={props.botId} />;
+}
+
+function AgyBotProfileV2SectionContent({
+  environmentId,
+  botId,
+  connectedApps = [],
+  className,
+}: AgyBotProfileV2SectionProps & { readonly botId: BotId }) {
+  const gt = useGT();
+  const m = useMessages();
+  const profileQuery = useAgyBotProfile(environmentId, botId);
+  const updateProfile = useUpdateAgyBotProfile(environmentId);
+  const providersByEnv = useEnvironmentProviders();
+  const settings = usePrimarySettings();
+
+  const entityKey = `${environmentId ?? ""}:${botId}`;
+  const [draft, setDraft] = useState<ProfileDraftState | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState<{
+    readonly tone: "success" | "error";
+    readonly message: string;
+  } | null>(null);
+  const [newAppIdInput, setNewAppIdInput] = useState("");
+  const [toolDraftByApp, setToolDraftByApp] = useState<Readonly<Record<string, string>>>({});
+  const [extraAppIds, setExtraAppIds] = useState<readonly string[]>([]);
 
   const fallbackProfile = defaultAgyBotProfileExtension(botId, "1970-01-01T00:00:00.000Z");
   const serverProfile = profileQuery.data?.profile ?? fallbackProfile;

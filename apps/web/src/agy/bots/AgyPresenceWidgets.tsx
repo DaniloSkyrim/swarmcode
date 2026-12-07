@@ -44,7 +44,7 @@ import { useEnvironments } from "~/state/environments";
 
 export type AgyBadgeVariant = "info" | "secondary" | "success" | "warning" | "error" | "outline";
 
-export const AGY_BOT_PRESENCE_LABELS: Readonly<Record<AgyBotPresenceState, string | Msg>> = {
+const AGY_BOT_PRESENCE_LABELS: Readonly<Record<AgyBotPresenceState, string | Msg>> = {
   working: msg({ context: "bot presence state" })`Working`,
   thinking: msg({ context: "bot presence state" })`Thinking`,
   running_routine: msg({ context: "bot presence state" })`Running routine`,
@@ -53,7 +53,7 @@ export const AGY_BOT_PRESENCE_LABELS: Readonly<Record<AgyBotPresenceState, strin
   idle: msg({ context: "bot presence state" })`Idle`,
 };
 
-export function agyBotPresenceBadgeVariant(state: AgyBotPresenceState): AgyBadgeVariant {
+function agyBotPresenceBadgeVariant(state: AgyBotPresenceState): AgyBadgeVariant {
   switch (state) {
     case "working":
       return "info";
