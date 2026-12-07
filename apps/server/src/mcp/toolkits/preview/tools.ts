@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ServerConfig from "../../../config.ts";
 import { R3_PREVIEW_TOOLS } from "./r3Tools.ts";
@@ -157,7 +158,9 @@ const PreviewActTool = browserTool(
     ]),
     failure: PreviewToolFailure,
     dependencies,
-  }).annotate(Tool.Title, "Act in preview page"),
+  })
+    .annotate(Tool.Title, "Act in preview page")
+    .annotate(McpClientInput.AsksPerson, true),
 );
 
 /** Wrap non-objects: MCP requires object structuredContent, and Claude Code rejects invalid results entirely. */
@@ -176,7 +179,9 @@ const PreviewEvaluateTool = browserTool(
     success: PreviewEvaluateResult,
     failure: PreviewToolFailure,
     dependencies,
-  }).annotate(Tool.Title, "Evaluate JavaScript in preview"),
+  })
+    .annotate(Tool.Title, "Evaluate JavaScript in preview")
+    .annotate(McpClientInput.AsksPerson, true),
 );
 
 const PreviewWaitForTool = readonlyBrowserTool(

@@ -150,6 +150,29 @@ describe("AgyPlaybookVersionService", () => {
           expect(r3AfterSteps?.title).toBe("Deploy Automation");
           expect(r3AfterSteps?.content).toContain("{{releaseTag}}");
           expect(r3AfterSteps?.content).toContain('data-testid="release-input"');
+
+          // Saving a markdown-only edit (steps omitted) must preserve existing structured steps.
+          const markdownOnly = yield* service.saveVersion({
+            botId: BOT_ID,
+            playbookSlug: "deploy-check",
+            title: "Deploy Automation",
+            content: "# Deploy Automation\nUpdated prose notes.",
+            changeNote: "Docs tweak",
+          });
+          expect(markdownOnly.version.version).toBe(5);
+          expect(markdownOnly.version.steps).toHaveLength(2);
+          expect(markdownOnly.version.steps?.[1]?.parameterName).toBe("releaseTag");
+
+          // Explicitly passing steps: null clears stored steps.
+          const clearedSteps = yield* service.saveVersion({
+            botId: BOT_ID,
+            playbookSlug: "deploy-check",
+            title: "Deploy Automation",
+            content: "# Deploy Automation\nManual only.",
+            steps: null,
+          });
+          expect(clearedSteps.version.version).toBe(6);
+          expect(clearedSteps.version.steps).toBeNull();
         }).pipe(Effect.provide(testLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

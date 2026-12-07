@@ -221,11 +221,31 @@ const SpaceWriteTool = Tool.make("space_write", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
 
+const BotHandoffTool = Tool.make("bot_handoff", {
+  ...shared,
+  description:
+    "Emit a structured bot-to-bot handoff event that fires matching bot_handoff triggers on target bots (filtered by fromBotId and optional tag).",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    toBotId: Schema.optional(BotId),
+    tag: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+    prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(8_192)),
+  }),
+  success: Schema.Struct({
+    firedTriggerIds: Schema.Array(TrimmedNonEmptyString),
+  }),
+})
+  .annotate(Tool.Title, "Emit bot handoff trigger")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+
 export const AgyBotsV2Toolkit = Toolkit.make(
   BotMemoryQueryTool,
   BotMemoryUpsertTool,
   BotMemoryPinTool,
   BotRequestHumanHandoffTool,
+  BotHandoffTool,
   SpaceListTool,
   SpaceReadTool,
   SpaceWriteTool,

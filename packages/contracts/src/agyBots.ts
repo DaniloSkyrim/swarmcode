@@ -42,17 +42,41 @@ export const AgyPlaybookSlug = TrimmedNonEmptyString.check(
   Schema.isPattern(/^[a-z0-9][a-z0-9-_]{0,63}$/),
 );
 const AgySha256Hex = TrimmedNonEmptyString.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const WINDOWS_RESERVED_SEGMENT_PATTERN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function isSafeSpaceArtifactPath(value: string): boolean {
+  if (
+    value.startsWith("/") ||
+    value.endsWith("/") ||
+    value.includes("\\") ||
+    value.includes(":") ||
+    CONTROL_CHAR_PATTERN.test(value)
+  ) {
+    return false;
+  }
+  const segments = value.split("/");
+  for (const segment of segments) {
+    if (
+      segment.length === 0 ||
+      segment === "." ||
+      segment === ".." ||
+      segment.endsWith(".") ||
+      segment.endsWith(" ") ||
+      WINDOWS_RESERVED_SEGMENT_PATTERN.test(segment)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const AgySpaceArtifactPath = TrimmedNonEmptyString.check(
   Schema.isMaxLength(256),
-  Schema.makeFilter(
-    (value) =>
-      !value.startsWith("/") &&
-      !value.startsWith("\\") &&
-      !value.includes("\\") &&
-      !value.includes("\0") &&
-      !value.split("/").some((segment) => segment === "" || segment === "." || segment === ".."),
-    { expected: "a safe relative POSIX artifact path without traversal segments" },
-  ),
+  Schema.makeFilter(isSafeSpaceArtifactPath, {
+    expected:
+      "a safe relative POSIX artifact path without drive letters, colons, backslashes, control characters, reserved names, or traversal segments",
+  }),
 );
 
 const NonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
@@ -725,6 +749,7 @@ export const AgyNeedsYouItem = Schema.Struct({
   summary: Schema.String.check(Schema.isMaxLength(2_000)),
   detail: Schema.NullOr(Schema.String.check(Schema.isMaxLength(32_768))),
   authHandoff: Schema.NullOr(AgyNeedsYouAuthHandoff),
+  questionId: Schema.optional(Schema.NullOr(Schema.String)),
   questionOptions: Schema.Array(AgyNeedsYouQuestionOption),
   deliverableRef: Schema.NullOr(AgyNeedsYouDeliverableRef),
   quickActions: Schema.Array(AgyNeedsYouQuickAction),

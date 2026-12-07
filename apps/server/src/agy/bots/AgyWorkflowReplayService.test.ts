@@ -11,6 +11,7 @@ import {
   type BotRecord,
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -49,6 +50,7 @@ describe("AgyWorkflowReplayService", () => {
         >([]);
         const gateEventsRef = yield* Ref.make<Array<string>>([]);
         const authClearedRef = yield* Ref.make(false);
+        const resumedStep4Done = yield* Deferred.make<void>();
         const eventPubSub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
 
         const bot: BotRecord = {
@@ -141,6 +143,9 @@ describe("AgyWorkflowReplayService", () => {
                 reason: "2fa" as const,
                 instructions: "Enter your 6-digit 2FA code in the browser panel.",
               };
+            }
+            if (input.step.stepId === "step-4") {
+              yield* Deferred.succeed(resumedStep4Done, undefined).pipe(Effect.ignore);
             }
             return {
               status: "passed" as const,
@@ -256,11 +261,14 @@ describe("AgyWorkflowReplayService", () => {
           expect(openItems[0]?.kind).toBe("auth_handoff");
           expect(openItems[0]?.authHandoff?.reason).toBe("2fa");
 
-          // 2. Resolving "resume_after_auth" clears gate, force-releases control, and resumes from step-3 -> step-4!
-          yield* needsYou.resolve({
+          // 2. Resolving "resume_after_auth" clears gate, force-releases control, returns promptly
+          // (forked continuation), and completes step-3 -> step-4 in background!
+          const resolveRes = yield* needsYou.resolve({
             itemId: openItems[0]!.id,
             actionType: "resume_after_auth",
           });
+          expect(resolveRes.resolved).toBe(true);
+          yield* Deferred.await(resumedStep4Done);
 
           const executedAfter = yield* Ref.get(executedRef);
           expect(executedAfter.map((e) => e.stepId)).toEqual([
@@ -277,6 +285,35 @@ describe("AgyWorkflowReplayService", () => {
             "clear:tab-portal-1",
             "release:tab-portal-1",
           ]);
+
+          // 3. Reject missing template parameter before executing browser steps.
+          const missingParam = yield* Effect.result(
+            replay.replay({
+              botId: BOT_ID,
+              playbookSlug: "portal-sync",
+              parameters: {},
+            }),
+          );
+          expect(missingParam._tag).toBe("Failure");
+          if (missingParam._tag === "Failure") {
+            expect(missingParam.failure.operation).toBe("validateParameters");
+          }
+
+          // 4. Reject paused bot before replaying.
+          const profiles = yield* AgyBotProfileService.AgyBotProfileService;
+          yield* profiles.setPaused(BOT_ID, true);
+          const pausedReplay = yield* Effect.result(
+            replay.replay({
+              botId: BOT_ID,
+              playbookSlug: "portal-sync",
+              parameters: { org: "acme", ticketId: "INC-42" },
+            }),
+          );
+          expect(pausedReplay._tag).toBe("Failure");
+          if (pausedReplay._tag === "Failure") {
+            expect(pausedReplay.failure.operation).toBe("checkBotState");
+          }
+          yield* profiles.setPaused(BOT_ID, false);
         }).pipe(Effect.provide(replayLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

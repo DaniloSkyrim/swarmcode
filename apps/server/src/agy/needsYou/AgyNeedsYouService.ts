@@ -36,6 +36,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -107,6 +108,8 @@ export interface AgyNeedsYouUpsertItemInput {
   readonly summary: string;
   readonly detail?: string | null | undefined;
   readonly authHandoff?: AgyNeedsYouAuthHandoff | null | undefined;
+  readonly questionId?: string | null | undefined;
+  readonly questionIds?: ReadonlyArray<string> | undefined;
   readonly questionOptions?: ReadonlyArray<AgyNeedsYouQuestionOption> | undefined;
   readonly deliverableRef?: AgyNeedsYouDeliverableRef | null | undefined;
   readonly quickActions?: ReadonlyArray<AgyNeedsYouQuickAction> | undefined;
@@ -168,6 +171,8 @@ interface StoredPayload {
   readonly summary: string;
   readonly detail: string | null;
   readonly authHandoff: AgyNeedsYouAuthHandoff | null;
+  readonly questionId?: string | null | undefined;
+  readonly questionIds?: ReadonlyArray<string> | undefined;
   readonly questionOptions: ReadonlyArray<AgyNeedsYouQuestionOption>;
   readonly deliverableRef: AgyNeedsYouDeliverableRef | null;
   readonly quickActions: ReadonlyArray<AgyNeedsYouQuickAction>;
@@ -177,6 +182,7 @@ interface StoredPayload {
 interface DecodedNeedsYouRow {
   readonly item: AgyNeedsYouItem;
   readonly workflowResume: AgyNeedsYouWorkflowResumeMetadata | null;
+  readonly questionIds: ReadonlyArray<string>;
 }
 
 function parseRow(row: NeedsYouRow): DecodedNeedsYouRow {
@@ -185,6 +191,8 @@ function parseRow(row: NeedsYouRow): DecodedNeedsYouRow {
     summary: "",
     detail: null,
     authHandoff: null,
+    questionId: null,
+    questionIds: [],
     questionOptions: [],
     deliverableRef: null,
     quickActions: [],
@@ -192,11 +200,27 @@ function parseRow(row: NeedsYouRow): DecodedNeedsYouRow {
   };
   try {
     const parsed = JSON.parse(row.payload_json) as Partial<StoredPayload>;
+    const parsedQuestionIds = Array.isArray(parsed.questionIds)
+      ? parsed.questionIds.filter(
+          (entry): entry is string => typeof entry === "string" && entry.length > 0,
+        )
+      : [];
+    const parsedQuestionId =
+      typeof parsed.questionId === "string" && parsed.questionId.length > 0
+        ? parsed.questionId
+        : (parsedQuestionIds[0] ?? null);
     payload = {
       title: typeof parsed.title === "string" ? parsed.title.slice(0, 240) : "Action required",
       summary: typeof parsed.summary === "string" ? parsed.summary.slice(0, 2000) : "",
       detail: typeof parsed.detail === "string" ? parsed.detail.slice(0, 32768) : null,
       authHandoff: parsed.authHandoff ?? null,
+      questionId: parsedQuestionId,
+      questionIds:
+        parsedQuestionIds.length > 0
+          ? parsedQuestionIds
+          : parsedQuestionId !== null
+            ? [parsedQuestionId]
+            : [],
       questionOptions: Array.isArray(parsed.questionOptions) ? parsed.questionOptions : [],
       deliverableRef: parsed.deliverableRef ?? null,
       quickActions: Array.isArray(parsed.quickActions) ? parsed.quickActions : [],
@@ -223,6 +247,7 @@ function parseRow(row: NeedsYouRow): DecodedNeedsYouRow {
       summary: payload.summary,
       detail: payload.detail,
       authHandoff: payload.authHandoff,
+      ...(payload.questionId ? { questionId: payload.questionId } : {}),
       questionOptions: payload.questionOptions,
       deliverableRef: payload.deliverableRef,
       quickActions: payload.quickActions,
@@ -232,6 +257,7 @@ function parseRow(row: NeedsYouRow): DecodedNeedsYouRow {
       expiresAt: row.expires_at,
     },
     workflowResume: payload.workflowResume ?? null,
+    questionIds: payload.questionIds ?? [],
   };
 }
 
@@ -290,9 +316,16 @@ function defaultQuickActionsForKind(kind: AgyNeedsYouKind): ReadonlyArray<AgyNee
   }
 }
 
+interface ProfilePermitWaiter {
+  readonly holderId: string;
+  readonly deferred: Deferred.Deferred<void>;
+  claimed: boolean;
+  cancelled: boolean;
+}
+
 interface ProfilePermitQueue {
   holderHandoffId: string | null;
-  readonly waiters: Array<Deferred.Deferred<void>>;
+  readonly waiters: Array<ProfilePermitWaiter>;
 }
 
 interface SubscriberState {
@@ -378,59 +411,108 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
   const profileKeyOf = (profileId: string | null | undefined): string =>
     profileId && profileId.trim().length > 0 ? profileId.trim() : "__default__";
 
+  const releaseProfilePermitSync = (holderId: string): Deferred.Deferred<void> | null => {
+    const key = handoffProfileKey.get(holderId);
+    handoffProfileKey.delete(holderId);
+    if (key === undefined) return null;
+    const state = profileQueues.get(key);
+    if (state === undefined || state.holderHandoffId !== holderId) return null;
+    while (state.waiters.length > 0) {
+      const next = state.waiters.shift()!;
+      if (next.cancelled) continue;
+      // Transfer ownership directly to the next live waiter so no sentinel state can wedge the lock.
+      next.claimed = true;
+      state.holderHandoffId = next.holderId;
+      handoffProfileKey.set(next.holderId, key);
+      return next.deferred;
+    }
+    state.holderHandoffId = null;
+    profileQueues.delete(key);
+    return null;
+  };
+
+  const tryAcquireProfilePermitSync = (
+    profileId: string | null | undefined,
+    holderId: string,
+  ):
+    | { readonly acquired: true }
+    | { readonly acquired: false; readonly currentHolderId: string } => {
+    const key = profileKeyOf(profileId);
+    let state = profileQueues.get(key);
+    if (state === undefined) {
+      state = { holderHandoffId: null, waiters: [] };
+      profileQueues.set(key, state);
+    }
+    if (state.holderHandoffId === null || state.holderHandoffId === holderId) {
+      state.holderHandoffId = holderId;
+      handoffProfileKey.set(holderId, key);
+      return { acquired: true };
+    }
+    return { acquired: false, currentHolderId: state.holderHandoffId };
+  };
+
   const acquireProfilePermit = Effect.fn("AgyNeedsYouService.acquireProfilePermit")(function* (
     profileId: string | null | undefined,
     holderId: string,
   ) {
     const key = profileKeyOf(profileId);
-    const wait = yield* Effect.sync(() => {
-      let state = profileQueues.get(key);
-      if (state === undefined) {
-        state = { holderHandoffId: null, waiters: [] };
-        profileQueues.set(key, state);
-      }
-      if (state.holderHandoffId === null || state.holderHandoffId === holderId) {
-        state.holderHandoffId = holderId;
-        handoffProfileKey.set(holderId, key);
-        return null;
-      }
-      const deferred = Deferred.makeUnsafe<void>();
-      state.waiters.push(deferred);
-      return deferred;
-    });
-    if (wait !== null) {
-      yield* Deferred.await(wait);
-      yield* Effect.sync(() => {
-        const state = profileQueues.get(key);
-        if (state !== undefined) {
-          state.holderHandoffId = holderId;
-          handoffProfileKey.set(holderId, key);
-        }
-      });
-    }
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const waiter = yield* Effect.sync((): ProfilePermitWaiter | null => {
+          let state = profileQueues.get(key);
+          if (state === undefined) {
+            state = { holderHandoffId: null, waiters: [] };
+            profileQueues.set(key, state);
+          }
+          if (state.holderHandoffId === null || state.holderHandoffId === holderId) {
+            state.holderHandoffId = holderId;
+            handoffProfileKey.set(holderId, key);
+            return null;
+          }
+          const entry: ProfilePermitWaiter = {
+            holderId,
+            deferred: Deferred.makeUnsafe<void>(),
+            claimed: false,
+            cancelled: false,
+          };
+          state.waiters.push(entry);
+          return entry;
+        });
+        if (waiter === null) return;
+        yield* restore(Deferred.await(waiter.deferred)).pipe(
+          Effect.onInterrupt(() =>
+            Effect.gen(function* () {
+              const nextToWake = yield* Effect.sync(() => {
+                waiter.cancelled = true;
+                const state = profileQueues.get(key);
+                if (!waiter.claimed) {
+                  if (state !== undefined) {
+                    const idx = state.waiters.indexOf(waiter);
+                    if (idx !== -1) state.waiters.splice(idx, 1);
+                    if (state.holderHandoffId === null && state.waiters.length === 0) {
+                      profileQueues.delete(key);
+                    }
+                  }
+                  return null;
+                }
+                return releaseProfilePermitSync(holderId);
+              });
+              if (nextToWake !== null) {
+                yield* Deferred.succeed(nextToWake, undefined).pipe(Effect.ignore);
+              }
+            }),
+          ),
+        );
+      }),
+    );
   });
 
   const releaseProfilePermit = Effect.fn("AgyNeedsYouService.releaseProfilePermit")(function* (
     holderId: string,
   ) {
-    const nextWaiter = yield* Effect.sync(() => {
-      const key = handoffProfileKey.get(holderId);
-      handoffProfileKey.delete(holderId);
-      if (key === undefined) return null;
-      const state = profileQueues.get(key);
-      if (state === undefined || state.holderHandoffId !== holderId) return null;
-      const waiter = state.waiters.shift() ?? null;
-      if (waiter === null) {
-        state.holderHandoffId = null;
-        profileQueues.delete(key);
-        return null;
-      }
-      // Keep holder slot reserved until the woken waiter sets its own holderId.
-      state.holderHandoffId = "__handing_off__";
-      return waiter;
-    });
-    if (nextWaiter !== null) {
-      yield* Deferred.succeed(nextWaiter, undefined).pipe(Effect.ignore);
+    const nextDeferred = yield* Effect.sync(() => releaseProfilePermitSync(holderId));
+    if (nextDeferred !== null) {
+      yield* Deferred.succeed(nextDeferred, undefined).pipe(Effect.ignore);
     }
   });
 
@@ -440,10 +522,11 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
   ): Effect.Effect<A, E, R> =>
     Effect.flatMap(nextUuid(), (uuid) => {
       const holderId = `lock:${uuid}`;
-      return Effect.acquireUseRelease(
-        acquireProfilePermit(profileId, holderId),
-        () => effect,
-        () => releaseProfilePermit(holderId),
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          yield* restore(acquireProfilePermit(profileId, holderId));
+          return yield* restore(effect).pipe(Effect.ensuring(releaseProfilePermit(holderId)));
+        }),
       );
     });
 
@@ -557,12 +640,21 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
   const persistRow = Effect.fn("AgyNeedsYouService.persistRow")(function* (
     item: AgyNeedsYouItem,
     workflowResume: AgyNeedsYouWorkflowResumeMetadata | null,
+    questionIds?: ReadonlyArray<string>,
   ) {
+    const effectiveQuestionIds =
+      questionIds && questionIds.length > 0
+        ? questionIds
+        : item.questionId
+          ? [item.questionId]
+          : undefined;
     const payload: StoredPayload = {
       title: item.title,
       summary: item.summary,
       detail: item.detail,
       authHandoff: item.authHandoff,
+      ...(item.questionId ? { questionId: item.questionId } : {}),
+      ...(effectiveQuestionIds ? { questionIds: effectiveQuestionIds } : {}),
       questionOptions: item.questionOptions,
       deliverableRef: item.deliverableRef,
       quickActions: item.quickActions,
@@ -655,6 +747,12 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           : (existing?.item.detail ?? null),
       authHandoff:
         input.authHandoff !== undefined ? input.authHandoff : (existing?.item.authHandoff ?? null),
+      ...((input.questionId !== undefined ? input.questionId : (existing?.item.questionId ?? null))
+        ? {
+            questionId:
+              input.questionId !== undefined ? input.questionId : existing?.item.questionId,
+          }
+        : {}),
       questionOptions: input.questionOptions ?? existing?.item.questionOptions ?? [],
       deliverableRef:
         input.deliverableRef !== undefined
@@ -675,7 +773,9 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       input.workflowResume !== undefined
         ? input.workflowResume
         : (existing?.workflowResume ?? null);
-    return yield* persistRow(item, workflowResume);
+    const questionIds =
+      input.questionIds !== undefined ? input.questionIds : (existing?.questionIds ?? []);
+    return yield* persistRow(item, workflowResume, questionIds);
   });
 
   const releaseAuthHandoffResources = Effect.fn("AgyNeedsYouService.releaseAuthHandoffResources")(
@@ -717,15 +817,18 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     let resolvedProfileId: BrowserProfileId | null = input.browserProfileId ?? null;
     let resolvedUrl: string | null = input.url ?? null;
 
-    if (browser?.findTab !== undefined && resolvedTabId === null) {
+    if (browser?.findTab !== undefined && (resolvedTabId === null || resolvedProfileId === null)) {
       const found = yield* browser
         .findTab({
+          tabId: resolvedTabId ?? undefined,
           threadId: input.threadId,
           profileId: resolvedProfileId ?? undefined,
         })
         .pipe(Effect.orElseSucceed(() => null));
       if (found !== null) {
-        resolvedTabId = PreviewTabId.make(found.tabId);
+        if (resolvedTabId === null) {
+          resolvedTabId = PreviewTabId.make(found.tabId);
+        }
         if (resolvedProfileId === null && found.profileId !== null) {
           resolvedProfileId = BrowserProfileId.make(found.profileId);
         }
@@ -735,82 +838,121 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       }
     }
 
-    // Acquire per-browserProfileId semaphore BEFORE activating the tab handoff gate.
-    yield* acquireProfilePermit(resolvedProfileId, handoffId);
-
-    if (browser?.beginHandoffGate !== undefined && resolvedTabId !== null) {
-      const gateResult = yield* browser
-        .beginHandoffGate({
-          tabId: resolvedTabId,
-          handoffId,
-          threadId: input.threadId,
-        })
-        .pipe(
-          Effect.onError(() => releaseProfilePermit(handoffId)),
-          Effect.orElseSucceed(() => null),
-        );
-      if (gateResult !== null) {
-        if (resolvedProfileId === null && gateResult.profileId !== null) {
-          resolvedProfileId = BrowserProfileId.make(gateResult.profileId);
-        }
-        if (resolvedUrl === null && gateResult.url !== null) {
-          resolvedUrl = gateResult.url;
-        }
+    let gateAppliedTabId: PreviewTabId | null = null;
+    const rollbackHandoff = Effect.gen(function* () {
+      if (gateAppliedTabId !== null && browser?.clearHandoffGate !== undefined) {
+        yield* browser
+          .clearHandoffGate({
+            tabId: gateAppliedTabId,
+            handoffId,
+            threadId: input.threadId,
+          })
+          .pipe(Effect.ignore);
       }
-    }
+      yield* releaseProfilePermit(handoffId);
+    });
 
-    const nowMs = yield* Clock.currentTimeMillis;
-    const ttlMinutes = Math.max(1, Math.min(240, input.ttlMinutes ?? DEFAULT_HANDOFF_TTL_MINUTES));
-    const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + ttlMinutes * 60_000));
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        // Acquire per-browserProfileId semaphore BEFORE activating the tab handoff gate.
+        yield* restore(acquireProfilePermit(resolvedProfileId, handoffId));
 
-    const authHandoff: AgyNeedsYouAuthHandoff = {
-      handoffId,
-      reason: input.reason,
-      url: resolvedUrl,
-      previewTabId: resolvedTabId,
-      browserProfileId: resolvedProfileId,
-      instructions: input.instructions,
-    };
+        return yield* restore(
+          Effect.gen(function* () {
+            if (browser?.beginHandoffGate !== undefined && resolvedTabId !== null) {
+              const gateResult = yield* browser
+                .beginHandoffGate({
+                  tabId: resolvedTabId,
+                  handoffId,
+                  threadId: input.threadId,
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AgyNeedsYouError({
+                        operation: "beginHandoffGate",
+                        itemId,
+                        message: "Failed to arm browser handoff gate.",
+                        cause,
+                      }),
+                  ),
+                );
+              if (gateResult.applied) {
+                gateAppliedTabId = resolvedTabId;
+              }
+              if (resolvedProfileId === null && gateResult.profileId !== null) {
+                const nextProfileId = BrowserProfileId.make(gateResult.profileId);
+                // Re-key from "__default__" to the tab's real profile when findTab was unavailable.
+                yield* releaseProfilePermit(handoffId);
+                yield* acquireProfilePermit(nextProfileId, handoffId);
+                resolvedProfileId = nextProfileId;
+              }
+              if (resolvedUrl === null && gateResult.url !== null) {
+                resolvedUrl = gateResult.url;
+              }
+            }
 
-    const title =
-      input.title ??
-      (input.reason === "2fa"
-        ? "Two-factor authentication required"
-        : input.reason === "captcha"
-          ? "CAPTCHA verification required"
-          : input.reason === "oauth"
-            ? "OAuth sign-in required"
-            : input.reason === "login"
-              ? "Browser login required"
-              : "Manual browser step required");
+            const nowMs = yield* Clock.currentTimeMillis;
+            const ttlMinutes = Math.max(
+              1,
+              Math.min(240, input.ttlMinutes ?? DEFAULT_HANDOFF_TTL_MINUTES),
+            );
+            const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + ttlMinutes * 60_000));
 
-    yield* upsertItem({
-      id: itemId,
-      kind: "auth_handoff",
-      source: input.swarmId ? "swarm" : "bot",
-      priority: "critical",
-      status: "open",
-      botId: input.botId ?? null,
-      swarmId: input.swarmId ?? null,
-      memberName: input.memberName ?? null,
-      threadId: input.threadId,
-      title,
-      summary: input.instructions,
-      detail: resolvedUrl ? `URL: ${resolvedUrl}\n\n${input.instructions}` : input.instructions,
-      authHandoff,
-      expiresAt,
-      quickActions: defaultQuickActionsForKind("auth_handoff"),
-      workflowResume: input.workflowResume ?? null,
-    }).pipe(Effect.onError(() => releaseProfilePermit(handoffId)));
+            const authHandoff: AgyNeedsYouAuthHandoff = {
+              handoffId,
+              reason: input.reason,
+              url: resolvedUrl,
+              previewTabId: resolvedTabId,
+              browserProfileId: resolvedProfileId,
+              instructions: input.instructions,
+            };
 
-    return {
-      status: "paused_waiting_human",
-      handoffId,
-      itemId,
-      previewTabId: resolvedTabId,
-      browserProfileId: resolvedProfileId,
-      expiresAt,
-    } satisfies AgyRequestHumanHandoffResult;
+            const title =
+              input.title ??
+              (input.reason === "2fa"
+                ? "Two-factor authentication required"
+                : input.reason === "captcha"
+                  ? "CAPTCHA verification required"
+                  : input.reason === "oauth"
+                    ? "OAuth sign-in required"
+                    : input.reason === "login"
+                      ? "Browser login required"
+                      : "Manual browser step required");
+
+            yield* upsertItem({
+              id: itemId,
+              kind: "auth_handoff",
+              source: input.swarmId ? "swarm" : "bot",
+              priority: "critical",
+              status: "open",
+              botId: input.botId ?? null,
+              swarmId: input.swarmId ?? null,
+              memberName: input.memberName ?? null,
+              threadId: input.threadId,
+              title,
+              summary: input.instructions,
+              detail: resolvedUrl
+                ? `URL: ${resolvedUrl}\n\n${input.instructions}`
+                : input.instructions,
+              authHandoff,
+              expiresAt,
+              quickActions: defaultQuickActionsForKind("auth_handoff"),
+              workflowResume: input.workflowResume ?? null,
+            });
+
+            return {
+              status: "paused_waiting_human",
+              handoffId,
+              itemId,
+              previewTabId: resolvedTabId,
+              browserProfileId: resolvedProfileId,
+              expiresAt,
+            } satisfies AgyRequestHumanHandoffResult;
+          }),
+        ).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? rollbackHandoff : Effect.void)));
+      }),
+    );
   });
 
   const requireDecodedItem = Effect.fn("AgyNeedsYouService.requireDecodedItem")(function* (
@@ -838,7 +980,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       snoozedUntil,
       updatedAt: nowIso,
     };
-    yield* persistRow(updated, decoded.workflowResume);
+    yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
     return { item: updated } satisfies AgyNeedsYouMutationResult;
   });
 
@@ -853,7 +995,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       snoozedUntil: null,
       updatedAt: nowIso,
     };
-    yield* persistRow(updated, decoded.workflowResume);
+    yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
     return { item: updated } satisfies AgyNeedsYouMutationResult;
   });
 
@@ -871,7 +1013,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       snoozedUntil: null,
       updatedAt: nowIso,
     };
-    yield* persistRow(updated, decoded.workflowResume);
+    yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
     return { item: updated } satisfies AgyNeedsYouMutationResult;
   });
 
@@ -879,14 +1021,91 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     input: AgyNeedsYouItemActionInput,
   ) {
     const decoded = yield* requireDecodedItem(input.itemId);
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const nowMs = yield* Clock.currentTimeMillis;
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+
+    if (decoded.item.kind === "auth_handoff") {
+      const handoff = decoded.item.authHandoff;
+      if (handoff === null) {
+        return yield* new AgyNeedsYouError({
+          operation: "reopen",
+          itemId: decoded.item.id,
+          message: "Cannot reopen an auth handoff item without handoff metadata.",
+        });
+      }
+      const wasActive = decoded.item.status === "open" || decoded.item.status === "snoozed";
+      const attempt = yield* Effect.sync(() =>
+        tryAcquireProfilePermitSync(handoff.browserProfileId, handoff.handoffId),
+      );
+      if (!attempt.acquired) {
+        return yield* new AgyNeedsYouError({
+          operation: "reopen",
+          itemId: decoded.item.id,
+          message:
+            "Cannot reopen auth handoff because another active handoff already holds this browser profile.",
+        });
+      }
+      const browser = Option.getOrUndefined(browserOpt);
+      let gateAppliedTabId: PreviewTabId | null = null;
+      const rollbackReopen = Effect.gen(function* () {
+        if (!wasActive) {
+          if (gateAppliedTabId !== null && browser?.clearHandoffGate !== undefined) {
+            yield* browser
+              .clearHandoffGate({
+                tabId: gateAppliedTabId,
+                handoffId: handoff.handoffId,
+                threadId: decoded.item.threadId ?? undefined,
+              })
+              .pipe(Effect.ignore);
+          }
+          yield* releaseProfilePermit(handoff.handoffId);
+        }
+      });
+      return yield* Effect.gen(function* () {
+        if (browser?.beginHandoffGate !== undefined && handoff.previewTabId !== null) {
+          const gateResult = yield* browser
+            .beginHandoffGate({
+              tabId: handoff.previewTabId,
+              handoffId: handoff.handoffId,
+              threadId: decoded.item.threadId ?? undefined,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgyNeedsYouError({
+                    operation: "reopen.beginHandoffGate",
+                    itemId: decoded.item.id,
+                    message: "Failed to re-arm browser handoff gate.",
+                    cause,
+                  }),
+              ),
+            );
+          if (gateResult.applied) {
+            gateAppliedTabId = handoff.previewTabId;
+          }
+        }
+        const expiresAt = DateTime.formatIso(
+          DateTime.makeUnsafe(nowMs + DEFAULT_HANDOFF_TTL_MINUTES * 60_000),
+        );
+        const updated: AgyNeedsYouItem = {
+          ...decoded.item,
+          status: "open",
+          snoozedUntil: null,
+          expiresAt,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
+        return { item: updated } satisfies AgyNeedsYouMutationResult;
+      }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? rollbackReopen : Effect.void)));
+    }
+
     const updated: AgyNeedsYouItem = {
       ...decoded.item,
       status: "open",
       snoozedUntil: null,
       updatedAt: nowIso,
     };
-    yield* persistRow(updated, decoded.workflowResume);
+    yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
     return { item: updated } satisfies AgyNeedsYouMutationResult;
   });
 
@@ -955,6 +1174,70 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
                 : input.actionType === "approve_session"
                   ? "acceptForSession"
                   : "decline"));
+
+        let resolvedAnswers = input.answers;
+        if (input.actionType === "answer") {
+          const rawAnswers = input.answers ?? {};
+          const records = yield* projections
+            .getThreadRecords(item.threadId, ["turnItems"], {
+              turnItemTypes: ["user_input_request"],
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          const liveTurnItem = records?.turnItems.find(
+            (turnItem) =>
+              turnItem.type === "user_input_request" && turnItem.requestId === item.requestId,
+          );
+          const expectedQuestions: ReadonlyArray<{
+            readonly id: string;
+            readonly required: boolean;
+          }> =
+            liveTurnItem !== undefined && liveTurnItem.type === "user_input_request"
+              ? liveTurnItem.questions.map((question) => ({
+                  id: question.id,
+                  required: question.required !== false,
+                }))
+              : decoded.questionIds.length > 0
+                ? decoded.questionIds.map((id) => ({ id, required: true }))
+                : item.questionId
+                  ? [{ id: item.questionId, required: true }]
+                  : [];
+
+          if (expectedQuestions.length > 0) {
+            const mapped: Record<string, unknown> = {};
+            for (const question of expectedQuestions) {
+              if (Object.hasOwn(rawAnswers, question.id)) {
+                mapped[question.id] = rawAnswers[question.id];
+              }
+            }
+            const missingRequired = expectedQuestions.filter(
+              (question) => question.required && !Object.hasOwn(mapped, question.id),
+            );
+            if (missingRequired.length > 0) {
+              const rawKeys = Object.keys(rawAnswers);
+              const fallbackValue = Object.hasOwn(rawAnswers, "answer")
+                ? rawAnswers.answer
+                : item.requestId !== null && Object.hasOwn(rawAnswers, item.requestId)
+                  ? rawAnswers[item.requestId]
+                  : rawKeys.length === 1
+                    ? rawAnswers[rawKeys[0]!]
+                    : undefined;
+              if (missingRequired.length === 1 && fallbackValue !== undefined) {
+                mapped[missingRequired[0]!.id] = fallbackValue;
+              } else {
+                return yield* new AgyNeedsYouError({
+                  operation: "answer",
+                  itemId: item.id,
+                  message:
+                    missingRequired.length > 1
+                      ? `Answer all required questions (${missingRequired.map((q) => q.id).join(", ")}) before sending.`
+                      : `Missing answer for required question "${missingRequired[0]!.id}".`,
+                });
+              }
+            }
+            resolvedAnswers = mapped;
+          }
+        }
+
         const commandId = CommandId.make(`agy-ny-respond:${yield* nextUuid()}`);
         yield* threadManagement
           .dispatch({
@@ -964,7 +1247,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
             requestId: RuntimeRequestId.make(item.requestId),
             ...(decision === undefined ? {} : { decision }),
             ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-            ...(input.answers === undefined ? {} : { answers: input.answers }),
+            ...(resolvedAnswers === undefined ? {} : { answers: resolvedAnswers }),
           })
           .pipe(
             Effect.mapError(
@@ -983,7 +1266,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           snoozedUntil: null,
           updatedAt: nowIso,
         };
-        yield* persistRow(updated, decoded.workflowResume);
+        yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
         return {
           item: updated,
           resolved: true,
@@ -1032,6 +1315,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
         let dispatchedCommandId: CommandId | null = null;
         const workflowHandler = yield* Ref.get(workflowResumeHandlerRef);
         if (decoded.workflowResume !== null && workflowHandler !== null) {
+          // Fork resumed workflow replay in serviceScope so resolve returns promptly without blocking WS RPC.
           yield* workflowHandler(decoded.workflowResume).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("AgyNeedsYouService.workflowResume.failed", {
@@ -1039,6 +1323,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
                 cause,
               }),
             ),
+            Effect.forkIn(serviceScope),
           );
         } else if (item.threadId !== null) {
           const note = input.handoffNote?.trim();
@@ -1466,6 +1751,8 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           ? "The agent is waiting for your input to continue."
           : `Permission required for ${request.kind}.`;
         let detail: string | null = null;
+        let questionId: string | null = null;
+        let questionIds: Array<string> = [];
         const questionOptions: Array<AgyNeedsYouQuestionOption> = [];
 
         if (records !== null) {
@@ -1481,8 +1768,10 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
               turnItem.type === "user_input_request" &&
               turnItem.requestId === request.id
             ) {
+              questionIds = turnItem.questions.map((question) => question.id);
               const firstQ = turnItem.questions[0];
               if (firstQ !== undefined) {
+                questionId = firstQ.id;
                 title = firstQ.header.trim() || title;
                 summary = firstQ.question.trim() || summary;
                 for (const opt of firstQ.options) {
@@ -1515,6 +1804,8 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           title,
           summary,
           detail,
+          ...(questionId !== null ? { questionId } : {}),
+          ...(questionIds.length > 0 ? { questionIds } : {}),
           questionOptions,
           quickActions: defaultQuickActionsForKind(kind),
         }).pipe(Effect.ignore);
@@ -1589,6 +1880,8 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
   });
 
   // Restore durable open auth_handoff items on server startup so resume/cancel survives restarts.
+  // Never block startup on duplicate active handoffs sharing a browserProfileId: keep the newest
+  // row active and gracefully supersede older duplicates.
   const restoreDurableHandoffsOnStartup = Effect.fn(
     "AgyNeedsYouService.restoreDurableHandoffsOnStartup",
   )(function* () {
@@ -1597,13 +1890,45 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       SELECT *
       FROM agy_needs_you_items
       WHERE kind = 'auth_handoff' AND status IN ('open', 'snoozed')
+      ORDER BY updated_at DESC, created_at DESC, id DESC
     `.pipe(Effect.orElseSucceed(() => []));
     const browser = Option.getOrUndefined(browserOpt);
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
     for (const row of activeHandoffs) {
       const decoded = parseRow(row);
       const handoff = decoded.item.authHandoff;
       if (handoff === null) continue;
-      yield* acquireProfilePermit(handoff.browserProfileId, handoff.handoffId).pipe(Effect.ignore);
+      const attempt = yield* Effect.sync(() =>
+        tryAcquireProfilePermitSync(handoff.browserProfileId, handoff.handoffId),
+      );
+      if (!attempt.acquired) {
+        if (browser?.clearHandoffGate !== undefined && handoff.previewTabId !== null) {
+          yield* browser
+            .clearHandoffGate({
+              tabId: handoff.previewTabId,
+              handoffId: handoff.handoffId,
+              threadId: decoded.item.threadId ?? undefined,
+            })
+            .pipe(Effect.ignore);
+        }
+        yield* persistRow(
+          {
+            ...decoded.item,
+            status: "dismissed",
+            snoozedUntil: null,
+            expiresAt: null,
+            summary:
+              `${decoded.item.summary} (Superseded by a newer active handoff on this browser profile.)`.slice(
+                0,
+                2000,
+              ),
+            updatedAt: nowIso,
+          },
+          decoded.workflowResume,
+          decoded.questionIds,
+        ).pipe(Effect.ignore);
+        continue;
+      }
       if (browser?.beginHandoffGate !== undefined && handoff.previewTabId !== null) {
         yield* browser
           .beginHandoffGate({

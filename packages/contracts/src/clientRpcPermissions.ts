@@ -141,7 +141,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [AGY_BOTS_V2_WS_METHODS.auditList]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.runControl]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.workflowUpdateSteps]: AuthOrchestrationOperateScope,
-  [AGY_BOTS_V2_WS_METHODS.workflowReplay]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.workflowReplay]: AuthPreviewOperateScope,
   [AGY_BOTS_V2_WS_METHODS.needsYouSubscribe]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.needsYouResolve]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.needsYouSnooze]: AuthOrchestrationOperateScope,
@@ -224,6 +224,9 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (method === AGY_BOTS_V2_WS_METHODS.workflowReplay) {
+    return [AuthOrchestrationOperateScope, AuthPreviewOperateScope];
   }
   if (method === AGY_BOTS_V2_WS_METHODS.needsYouResolve && input !== undefined) {
     const payload = decodeNeedsYouResolve(input);

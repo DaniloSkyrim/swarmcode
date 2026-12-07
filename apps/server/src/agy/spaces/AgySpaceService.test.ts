@@ -178,6 +178,60 @@ describe("AgySpaceService", () => {
             expect(symWrite.failure._tag).toBe("AgySpacePathError");
           }
         }
+
+        // spaceIdDirSegment must be strictly injective: "team:alpha" and "team_x3a_alpha" must NEVER collide!
+        expect(AgySpaceService.spaceIdDirSegment("team:alpha")).not.toBe(
+          AgySpaceService.spaceIdDirSegment("team_x3a_alpha"),
+        );
+        const spaceColon = (yield* spaces.upsert({
+          id: SpaceId.make("team:alpha"),
+          name: "Team Alpha Colon",
+          memberBotIds: [BOT_A],
+        })).space;
+        const spaceUnderscore = (yield* spaces.upsert({
+          id: SpaceId.make("team_x3a_alpha"),
+          name: "Team Alpha Underscore",
+          memberBotIds: [BOT_B],
+        })).space;
+        yield* spaces.writeArtifact({
+          spaceId: spaceColon.id,
+          relativePath: "secret.md",
+          content: "ORIGINAL_COLON_CONTENT",
+        });
+        yield* spaces.writeArtifact({
+          spaceId: spaceUnderscore.id,
+          relativePath: "secret.md",
+          content: "UNDERSCORE_CONTENT",
+        });
+        const colonReadBack = yield* spaces.readArtifact({
+          spaceId: spaceColon.id,
+          relativePath: "secret.md",
+        });
+        expect(colonReadBack.content).toBe("ORIGINAL_COLON_CONTENT");
+
+        // Archiving a space must reject subsequent writeArtifact and deleteArtifact mutations.
+        yield* spaces.delete({ spaceId: spaceColon.id, mode: "archive" });
+        const archivedWrite = yield* Effect.result(
+          spaces.writeArtifact({
+            spaceId: spaceColon.id,
+            relativePath: "after-archive.md",
+            content: "blocked",
+          }),
+        );
+        expect(archivedWrite._tag).toBe("Failure");
+        if (archivedWrite._tag === "Failure") {
+          expect(archivedWrite.failure._tag).toBe("AgySpacePathError");
+        }
+        const archivedDelete = yield* Effect.result(
+          spaces.deleteArtifact({
+            spaceId: spaceColon.id,
+            relativePath: "secret.md",
+          }),
+        );
+        expect(archivedDelete._tag).toBe("Failure");
+        if (archivedDelete._tag === "Failure") {
+          expect(archivedDelete.failure._tag).toBe("AgySpacePathError");
+        }
       }).pipe(Effect.provide(makeSpaceLayer(tmpDir)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

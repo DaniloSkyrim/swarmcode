@@ -984,14 +984,25 @@ describe("M3 Shared Multi-Bot Spaces schemas", () => {
     ).toBe("reports/release-checklist.md");
   });
 
-  it("rejects path traversal, leading slashes, backslashes, and bad sha256 in space artifacts", () => {
+  it("rejects path traversal, leading slashes, backslashes, Windows drives/ADS/reserved names, and bad sha256 in space artifacts", () => {
     for (const badPath of [
       "../escape.md",
       "reports/../../secret.txt",
       "/etc/passwd",
+      "reports/",
       "reports\\win.md",
       "./dot.md",
       "reports//double.md",
+      "C:/Windows/win.ini",
+      "C:evil.txt",
+      "note.md:hiddenstream",
+      "CON",
+      "sub/NUL.txt",
+      "sub/COM1.md",
+      "trailing-dot.",
+      "trailing-space /note.md",
+      "bad\0null.md",
+      "bad\nnewline.md",
     ]) {
       expect(() =>
         decodeSpaceWriteArtifact({

@@ -52,6 +52,7 @@ import {
   assertValidTimezone,
   computeNextCronRun,
   CronExpressionError,
+  DEFAULT_CRON_ON_TIME_GRACE_MS,
   evaluateCronMisfire,
   parseCronExpression,
 } from "./cronExpr.ts";
@@ -77,6 +78,7 @@ export interface RepoSnapshot {
   readonly branch: string;
   readonly headSha: string;
   readonly changedFiles: ReadonlyArray<string>;
+  readonly committedFiles?: ReadonlyArray<string> | undefined;
 }
 
 export interface AgyBotHandoffEvent {
@@ -759,6 +761,7 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
       const cronConfig = trigger.config;
       const scheduledUtc = DateTime.make(trigger.nextRunAt);
       if (Option.isNone(scheduledUtc)) continue;
+      const onTimeGraceMs = Math.max(DEFAULT_CRON_ON_TIME_GRACE_MS, cronPollMs * 2);
       const evaluationOpt = yield* Effect.try({
         try: () =>
           evaluateCronMisfire({
@@ -767,6 +770,7 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
             misfire: cronConfig.misfire,
             scheduledFor: DateTime.toDateUtc(scheduledUtc.value),
             now,
+            onTimeGraceMs,
           }),
         catch: (cause) =>
           new AgyBotTriggerError({
@@ -845,6 +849,26 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
       const newlyChanged = current.changedFiles.filter((file) => !prevFiles.has(file));
       if (!headChanged && newlyChanged.length === 0) continue;
 
+      let commitChangedFiles: ReadonlyArray<string> = [];
+      if (previous.headSha !== current.headSha) {
+        if (current.committedFiles !== undefined) {
+          commitChangedFiles = current.committedFiles;
+        } else if (customInspectRepo === undefined) {
+          const diffRaw = yield* execGitOutput(projectOpt.value.workspaceRoot, [
+            "diff",
+            "--name-only",
+            previous.headSha,
+            current.headSha,
+          ]);
+          if (diffRaw !== null) {
+            commitChangedFiles = diffRaw
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((entry) => entry.length > 0);
+          }
+        }
+      }
+
       for (const trigger of triggers) {
         if (trigger.config.kind !== "repo_change") continue;
         if (
@@ -853,8 +877,14 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
         ) {
           continue;
         }
-        const relevantFiles = newlyChanged.length > 0 ? newlyChanged : current.changedFiles;
-        if (trigger.config.pathGlobs.length > 0 && relevantFiles.length > 0) {
+        const relevantFiles =
+          newlyChanged.length > 0
+            ? newlyChanged
+            : commitChangedFiles.length > 0
+              ? commitChangedFiles
+              : current.changedFiles;
+        if (trigger.config.pathGlobs.length > 0) {
+          if (relevantFiles.length === 0) continue;
           const anyMatch = relevantFiles.some((file) =>
             trigger.config.kind === "repo_change"
               ? trigger.config.pathGlobs.some((glob) => matchesGlobPattern(file, glob))
@@ -1107,7 +1137,9 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
         yield* audit.recordToolInvocation(auditId, toolName, isError).pipe(Effect.ignore);
       } else if (!prev.errored && isError) {
         recordedToolItems.set(item.id, { name: prev.name, errored: true });
-        yield* audit.recordToolInvocation(auditId, prev.name, true).pipe(Effect.ignore);
+        yield* audit
+          .recordToolInvocation(auditId, prev.name, true, { errorOnly: true })
+          .pipe(Effect.ignore);
       }
       return;
     }

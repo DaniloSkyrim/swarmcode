@@ -23,17 +23,26 @@ import * as Stream from "effect/Stream";
 import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgyLayers from "../../../agy/AgyLayers.ts";
 import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
+import * as AgyBotTriggerEngine from "../../../agy/bots/AgyBotTriggerEngine.ts";
 import * as AgyNeedsYouService from "../../../agy/needsYou/AgyNeedsYouService.ts";
 import * as AgySpaceService from "../../../agy/spaces/AgySpaceService.ts";
+import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
 import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as BotApps from "../bots/apps.ts";
+import * as BotFactory from "../bots/factory.ts";
+import * as PreviewHandlers from "../preview/handlers.ts";
+import { PreviewStandardToolkit, PreviewToolkit } from "../preview/tools.ts";
 import * as AgyBotsHandlers from "./handlers.ts";
 import { AgyBotsV2Toolkit } from "./tools.ts";
 
@@ -191,6 +200,7 @@ const runTool = <A>(
     | "bot_memory_upsert"
     | "bot_memory_pin"
     | "bot_request_human_handoff"
+    | "bot_handoff"
     | "space_list"
     | "space_read"
     | "space_write",
@@ -587,6 +597,295 @@ describe("bots/apps.ts allowedToolScopes enforcement", () => {
           assert.equal(readOnlyWrite.isFailure, true);
           assert.equal(readOnlyWrite.result.code, "capability_denied");
         }).pipe(Effect.provide(handlerLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "blocks real AgySwarm readOnly workers without DB rows, blocks stateless swarm workers on spaces, and wires bot_handoff to AgyBotTriggerEngine",
+    () =>
+      Effect.gen(function* () {
+        const readOnlyWorkerThread = ThreadId.make("thread:swarm-ro-live");
+        const statelessWorkerThread = ThreadId.make("thread:swarm-stateless");
+        const handoffEvents: Array<AgyBotTriggerEngine.AgyBotHandoffEvent> = [];
+
+        // 1. Live AgySwarm memberForThread reports readOnly:true (without any manual SQLite row).
+        const roSwarmLayer = Layer.succeed(AgySwarm.AgySwarm, {
+          memberForThread: (tid: ThreadId) =>
+            Effect.succeed(
+              tid === readOnlyWorkerThread
+                ? {
+                    swarmId: "swarm-live-1",
+                    memberName: "auditor",
+                    role: "worker" as const,
+                    readOnly: true,
+                    coordinatorThreadId: adaThreadId,
+                  }
+                : null,
+            ),
+        } as unknown as AgySwarm.AgySwarm["Service"]);
+
+        const triggerLayer = Layer.succeed(AgyBotTriggerEngine.AgyBotTriggerEngine, {
+          emitBotHandoff: (event: AgyBotTriggerEngine.AgyBotHandoffEvent) =>
+            Effect.sync(() => {
+              handoffEvents.push(event);
+              return ["trig:handoff-1"];
+            }),
+        } as unknown as AgyBotTriggerEngine.AgyBotTriggerEngine["Service"]);
+
+        const { handlerLayer: roLayer } = makeContextLayer({
+          callerThread: makeShell(readOnlyWorkerThread, {
+            lineage: {
+              rootThreadId: readOnlyWorkerThread,
+              parentThreadId: adaThreadId,
+              relationshipToParent: "subagent",
+              swarmMember: true,
+            },
+          }),
+        });
+        yield* Effect.gen(function* () {
+          const spaces = yield* AgySpaceService.AgySpaceService;
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const room = yield* spaces.upsert({
+            id: SpaceId.make("space:live-ro"),
+            name: "Live RO Room",
+            memberBotIds: [botAdaId],
+          });
+
+          // Live readOnly worker can read its coordinator bot's space, but CANNOT write or emit bot_handoff!
+          yield* spaces.writeArtifact({
+            spaceId: room.space.id,
+            relativePath: "seed.md",
+            content: "seeded",
+          });
+          const readOk = yield* runTool<{ readonly content: string }>(toolkit, "space_read", {
+            spaceId: room.space.id,
+            relativePath: "seed.md",
+          });
+          assert.equal(readOk.isFailure, false);
+          assert.equal(readOk.result.content, "seeded");
+
+          const writeDenied = yield* runTool<{ readonly code: string }>(toolkit, "space_write", {
+            spaceId: room.space.id,
+            relativePath: "blocked.md",
+            content: "nope",
+          });
+          assert.equal(writeDenied.isFailure, true);
+          assert.equal(writeDenied.result.code, "capability_denied");
+
+          const handoffDenied = yield* runTool<{ readonly code: string }>(toolkit, "bot_handoff", {
+            prompt: "Should be denied for read-only worker",
+          });
+          assert.equal(handoffDenied.isFailure, true);
+          assert.equal(handoffDenied.result.code, "capability_denied");
+        }).pipe(Effect.provide(Layer.mergeAll(roLayer, roSwarmLayer, triggerLayer)), Effect.scoped);
+
+        // 2. Stateless swarm worker (swarmMember:true, no owning bot) is denied space_read/space_write & gets [] from space_list.
+        const { handlerLayer: statelessLayer } = makeContextLayer({
+          callerThread: makeShell(statelessWorkerThread, {
+            lineage: {
+              rootThreadId: statelessWorkerThread,
+              parentThreadId: null,
+              relationshipToParent: null,
+              swarmMember: true,
+            },
+          }),
+        });
+        yield* Effect.gen(function* () {
+          const spaces = yield* AgySpaceService.AgySpaceService;
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const room = yield* spaces.upsert({
+            id: SpaceId.make("space:stateless-check"),
+            name: "Private Room",
+            memberBotIds: [botAdaId],
+          });
+          yield* spaces.writeArtifact({
+            spaceId: room.space.id,
+            relativePath: "notes.md",
+            content: "secret",
+          });
+          const listed = yield* runTool<{ readonly spaces: ReadonlyArray<unknown> }>(
+            toolkit,
+            "space_list",
+            {},
+          );
+          assert.equal(listed.isFailure, false);
+          assert.deepEqual(listed.result.spaces, []);
+
+          const readDenied = yield* runTool<{ readonly code: string }>(toolkit, "space_read", {
+            spaceId: room.space.id,
+            relativePath: "notes.md",
+          });
+          assert.equal(readDenied.isFailure, true);
+          assert.equal(readDenied.result.code, "capability_denied");
+
+          const writeDenied = yield* runTool<{ readonly code: string }>(toolkit, "space_write", {
+            spaceId: room.space.id,
+            relativePath: "notes.md",
+            content: "poison",
+          });
+          assert.equal(writeDenied.isFailure, true);
+          assert.equal(writeDenied.result.code, "capability_denied");
+        }).pipe(Effect.provide(statelessLayer), Effect.scoped);
+
+        // 3. Normal bot thread calls bot_handoff -> invokes AgyBotTriggerEngine.emitBotHandoff.
+        const { handlerLayer: adaLayer } = makeContextLayer({
+          callerThread: makeShell(adaThreadId),
+        });
+        yield* Effect.gen(function* () {
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const handoffRes = yield* runTool<{ readonly firedTriggerIds: ReadonlyArray<string> }>(
+            toolkit,
+            "bot_handoff",
+            { toBotId: botOtherId, tag: "ready-for-qa", prompt: "Verify build" },
+          );
+          assert.equal(handoffRes.isFailure, false);
+          assert.deepEqual(handoffRes.result.firedTriggerIds, ["trig:handoff-1"]);
+          assert.equal(handoffEvents.length, 1);
+          assert.equal(handoffEvents[0]?.fromBotId, botAdaId);
+          assert.equal(handoffEvents[0]?.toBotId, botOtherId);
+          assert.equal(handoffEvents[0]?.tag, "ready-for-qa");
+        }).pipe(Effect.provide(Layer.mergeAll(adaLayer, triggerLayer)), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "enforces browser_submit approval on ref-clicks, coordinates, NumpadEnter/Space, and preview_evaluate, and fails closed on policy errors",
+    () =>
+      Effect.gen(function* () {
+        // Verify AsksPerson:true on preview_act and preview_evaluate.
+        assert.equal(
+          PreviewToolkit.tools.preview_act.annotations.mapUnsafe.get(McpClientInput.AsksPerson.key),
+          true,
+        );
+        assert.equal(
+          PreviewToolkit.tools.preview_evaluate.annotations.mapUnsafe.get(
+            McpClientInput.AsksPerson.key,
+          ),
+          true,
+        );
+
+        const adaBot = makeBot(botAdaId, "ada", adaThreadId);
+        const makePreviewLayer = (options: { readonly failPolicyRead?: boolean }) => {
+          const scopeLayer = Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: envId,
+            requestNamespace: "session:preview-test",
+            thread: {
+              threadId: adaThreadId,
+              providerInstanceId: modelSelection.instanceId,
+              providerSessionId: "ps:preview-1",
+            },
+            client: undefined,
+            issuedAt: 0,
+            capabilities: new Set(["orchestration" as const, "preview" as const]),
+          });
+          const botLayer = Layer.succeed(BotService.BotService, {
+            threadOwner: (tid: ThreadId) => Effect.succeed(tid === adaThreadId ? adaBot : null),
+            get: ({ id }: { readonly id: BotId }) =>
+              Effect.succeed(id === botAdaId ? adaBot : null),
+            update: () => Effect.succeed(adaBot),
+          } as unknown as BotService.BotService["Service"]);
+          const profileLayer = Layer.succeed(AgyBotProfileService.AgyBotProfileService, {
+            getRequireApprovalFor: () =>
+              options.failPolicyRead
+                ? Effect.fail(
+                    new AgyBotProfileService.AgyBotProfileError({
+                      operation: "getRequireApprovalFor",
+                      botId: botAdaId,
+                      cause: new Error("sqlite read error"),
+                    }),
+                  )
+                : Effect.succeed(["browser_submit", "bot_factory"] as const),
+          } as unknown as AgyBotProfileService.AgyBotProfileService["Service"]);
+          const brokerLayer = PreviewAutomationBroker.layer.pipe(Layer.provide(NodeCrypto.layer));
+          const projectionsLayer = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadShell: () => Effect.succeed(makeShell(adaThreadId)),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]);
+          const threadMgmtLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            getThreadShell: () => Effect.succeed(makeShell(adaThreadId)),
+          } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
+          const projectLayer = Layer.succeed(ProjectService.ProjectService, {
+            list: () => Effect.succeed([]),
+          } as unknown as ProjectService.ProjectService["Service"]);
+          const providerLayer = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+            getProviders: Effect.succeed([]),
+          } as unknown as ProviderRegistry.ProviderRegistry["Service"]);
+          const settingsLayer = Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({}),
+          } as unknown as ServerSettings.ServerSettingsService["Service"]);
+          const base = Layer.mergeAll(
+            scopeLayer,
+            botLayer,
+            profileLayer,
+            brokerLayer,
+            projectionsLayer,
+            threadMgmtLayer,
+            projectLayer,
+            providerLayer,
+            settingsLayer,
+            NodeCrypto.layer,
+            NodeServices.layer,
+          );
+          return Layer.mergeAll(
+            base,
+            McpToolAccess.HandlersLayer.layer(PreviewHandlers.layerStandard).pipe(
+              Layer.provide(base),
+            ),
+          );
+        };
+
+        // 1. Without user approval, aria-ref click, coordinate click, NumpadEnter, Space, and preview_evaluate MUST all be blocked by browser_submit!
+        yield* Effect.gen(function* () {
+          const toolkit = yield* PreviewStandardToolkit;
+          const runPreviewFailure = (
+            toolName: "preview_act" | "preview_evaluate",
+            payload: Record<string, unknown>,
+          ) =>
+            toolkit
+              .handle(toolName as never, payload as never)
+              .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+
+          for (const act of [
+            { action: "click", locator: "aria-ref=e12" },
+            { action: "click", x: 100, y: 200 },
+            { action: "press", key: "NumpadEnter" },
+            { action: "press", key: " " },
+          ]) {
+            const err = (yield* runPreviewFailure("preview_act", act)) as {
+              readonly code?: string;
+              readonly message?: string;
+            };
+            assert.equal(err.code, "capability_denied");
+            assert.include(err.message ?? "", "Browser submission requires user approval");
+          }
+
+          const evalErr = (yield* runPreviewFailure("preview_evaluate", {
+            expression: "document.querySelector('form').submit()",
+          })) as { readonly code?: string; readonly message?: string };
+          assert.equal(evalErr.code, "capability_denied");
+          assert.include(evalErr.message ?? "", "Browser submission requires user approval");
+        }).pipe(Effect.provide(makePreviewLayer({})), Effect.scoped);
+
+        // 2. Policy lookup errors MUST fail closed for BOTH preview_act/preview_evaluate AND BotFactory.update!
+        yield* Effect.gen(function* () {
+          const toolkit = yield* PreviewStandardToolkit;
+          const actErr = (yield* toolkit
+            .handle("preview_act" as never, { action: "click", locator: "aria-ref=e1" } as never)
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.flip)) as { readonly code?: string };
+          assert.equal(actErr.code, "orchestration_error");
+
+          const evalErr = (yield* toolkit
+            .handle("preview_evaluate" as never, { expression: "1 + 1" } as never)
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.flip)) as { readonly code?: string };
+          assert.equal(evalErr.code, "orchestration_error");
+
+          const updateExit = yield* Effect.exit(
+            BotFactory.update({ id: botAdaId, name: "Renamed" }),
+          );
+          assert.equal(Exit.isFailure(updateExit), true);
+          if (Exit.isFailure(updateExit)) {
+            assert.notInclude(String(updateExit.cause), "parent_not_active");
+          }
+        }).pipe(Effect.provide(makePreviewLayer({ failPolicyRead: true })), Effect.scoped);
       }),
   );
 });

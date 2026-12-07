@@ -18,6 +18,8 @@ import {
   ProviderSessionId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
+  WsRpcGroup,
   type BotRecord,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -31,9 +33,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as RpcTest from "effect/rpc/RpcTest";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
 import * as BotService from "../../bots/BotService.ts";
 import * as BotStore from "../../bots/BotStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -129,6 +133,13 @@ describe("AgyNeedsYouService", () => {
         actionType: "land_worktree",
       }),
     ).toEqual([AuthOrchestrationOperateScope, AuthSourceControlWriteScope]);
+
+    expect(
+      clientRpcRequiredScopes(AGY_BOTS_V2_WS_METHODS.workflowReplay, {
+        botId: BOT_ID,
+        playbookSlug: "portal",
+      }),
+    ).toEqual([AuthOrchestrationOperateScope, AuthPreviewOperateScope]);
   });
 
   it.effect(
@@ -346,6 +357,383 @@ describe("AgyNeedsYouService", () => {
             const gateLog = yield* Ref.get(gateLogRef);
             expect(gateLog.some((entry) => entry.startsWith("clear:tab:auth-2"))).toBe(true);
             expect(gateLog.some((entry) => entry.startsWith("release:tab:auth-2"))).toBe(true);
+          }).pipe(Effect.provide(makeServiceLayer()), Effect.scoped);
+        }).pipe(Effect.provide(dbLayer));
+      }),
+  );
+
+  it.effect(
+    "preserves user_input questionId, handles interrupted semaphore waiters, resolves previewTabId profileId, recovers duplicate open handoffs on restart, re-arms reopen, and enforces preview scope",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const dispatchedRef = yield* Ref.make<Array<OrchestrationV2ServerCommand>>([]);
+        const gateLogRef = yield* Ref.make<Array<string>>([]);
+        const eventPubSub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+
+        const singleQuestionReqId = RuntimeRequestId.make("req-user-input-1");
+        const multiQuestionReqId = RuntimeRequestId.make("req-user-input-2");
+
+        const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer));
+        const botStoreLayer = Layer.succeed(BotStore.BotStore, {
+          getBot: (id: BotId) => Effect.succeed(id === BOT_ID ? botRecord : null),
+        } as unknown as BotStore.BotStore["Service"]);
+        const botServiceLayer = Layer.succeed(BotService.BotService, {
+          threadOwner: (tid: ThreadId) => Effect.succeed(tid === THREAD_ID ? botRecord : null),
+        } as unknown as BotService.BotService["Service"]);
+        const eventSinkLayer = Layer.succeed(EventSink.EventSinkV2, {
+          stream: () => Stream.fromPubSub(eventPubSub),
+        } as unknown as EventSink.EventSinkV2["Service"]);
+        const projectionsLayer = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getThreadShell: (tid: ThreadId) => Effect.succeed(tid === THREAD_ID ? makeShell() : null),
+          getThreadRecords: () =>
+            Effect.succeed({
+              turnItems: [
+                {
+                  id: TurnItemId.make("ti-q1"),
+                  type: "user_input_request",
+                  requestId: singleQuestionReqId,
+                  questions: [
+                    {
+                      id: "q-deploy-env",
+                      header: "Target environment",
+                      question: "Which environment should I deploy to?",
+                      required: true,
+                      options: [
+                        { label: "Staging", description: "Staging cluster" },
+                        { label: "Production", description: "Live prod cluster" },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  id: TurnItemId.make("ti-q2"),
+                  type: "user_input_request",
+                  requestId: multiQuestionReqId,
+                  questions: [
+                    {
+                      id: "q-env",
+                      header: "Env",
+                      question: "Target env?",
+                      required: true,
+                      options: [],
+                    },
+                    {
+                      id: "q-region",
+                      header: "Region",
+                      question: "Target region?",
+                      required: true,
+                      options: [],
+                    },
+                  ],
+                },
+              ],
+            }),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]);
+        const threadMgmtLayer = Layer.succeed(ThreadManagementService.ThreadManagementService, {
+          dispatch: (cmd: OrchestrationV2ServerCommand) =>
+            Ref.update(dispatchedRef, (list) => [...list, cmd]).pipe(Effect.as({ sequence: 1 })),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
+        const browserLayer = Layer.succeed(ServerBrowser.ServerBrowser, {
+          findTab: (query: { readonly tabId?: string }) =>
+            Effect.succeed(
+              query.tabId === TAB_ID
+                ? {
+                    threadId: THREAD_ID,
+                    tabId: TAB_ID,
+                    profileId: PROFILE_ID,
+                    url: "https://app.example/login",
+                    activeHandoffGate: null,
+                  }
+                : null,
+            ),
+          beginHandoffGate: (input: { readonly tabId: string; readonly handoffId: string }) =>
+            Ref.update(gateLogRef, (l) => [...l, `begin:${input.tabId}:${input.handoffId}`]).pipe(
+              Effect.as({
+                applied: true,
+                threadId: THREAD_ID,
+                tabId: input.tabId,
+                profileId: PROFILE_ID,
+                url: "https://app.example/login",
+              }),
+            ),
+          clearHandoffGate: (input: { readonly tabId: string }) =>
+            Ref.update(gateLogRef, (l) => [...l, `clear:${input.tabId}`]).pipe(Effect.as(true)),
+          forceReleaseControl: (input: { readonly tabId: string }) =>
+            Ref.update(gateLogRef, (l) => [...l, `release:${input.tabId}`]).pipe(Effect.as(true)),
+        } as unknown as ServerBrowser.ServerBrowser["Service"]);
+
+        yield* Effect.gen(function* () {
+          const sharedDb = yield* AgyDatabase.AgyDatabase;
+          const dbProvided = Layer.succeed(AgyDatabase.AgyDatabase, sharedDb);
+          const sharedBase = Layer.mergeAll(
+            dbProvided,
+            AgyBotProfileService.layer.pipe(Layer.provide(dbProvided)),
+            AgyBotAuditService.layer.pipe(Layer.provide(Layer.merge(dbProvided, NodeCrypto.layer))),
+            botStoreLayer,
+            botServiceLayer,
+            eventSinkLayer,
+            projectionsLayer,
+            threadMgmtLayer,
+            browserLayer,
+            NodeCrypto.layer,
+          );
+          const rcLayer = AgyBotRunControlService.layer.pipe(Layer.provide(sharedBase));
+          const makeServiceLayer = () =>
+            AgyNeedsYouService.layerWithOptions({
+              pollIntervalMs: 0,
+              deltaCoalesceMs: 0,
+            }).pipe(Layer.provideMerge(Layer.mergeAll(sharedBase, rcLayer)));
+
+          yield* Effect.gen(function* () {
+            const ny = yield* AgyNeedsYouService.AgyNeedsYouService;
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            // 1. user_input questionId preservation + fallback answer mapping to real question.id.
+            const emitQuestion = (reqId: RuntimeRequestId) =>
+              PubSub.publish(eventPubSub, {
+                sequence: 1,
+                commandId: null,
+                event: {
+                  id: EventId.make(`ev-${reqId}`),
+                  type: "runtime-request.updated",
+                  threadId: THREAD_ID,
+                  providerInstanceId: modelSelection.instanceId,
+                  occurredAt: NOW_UTC,
+                  payload: {
+                    id: reqId,
+                    nodeId: NodeId.make("node-q"),
+                    providerTurnId: null,
+                    nativeRequestRef: null,
+                    kind: "user_input",
+                    status: "pending",
+                    responseCapability: {
+                      type: "live",
+                      providerSessionId: ProviderSessionId.make("psess-q"),
+                    },
+                    createdAt: NOW_UTC,
+                    resolvedAt: null,
+                  },
+                },
+              });
+
+            yield* emitQuestion(singleQuestionReqId);
+            yield* emitQuestion(multiQuestionReqId);
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+
+            const q1Item = yield* ny.getItem(`req:${singleQuestionReqId}`);
+            expect(q1Item?.questionId).toBe("q-deploy-env");
+
+            // Legacy client sending { answer: "Production" } gets mapped to { "q-deploy-env": "Production" }.
+            yield* ny.resolve({
+              itemId: `req:${singleQuestionReqId}`,
+              actionType: "answer",
+              answers: { answer: "Production" },
+            });
+            const lastCmd = (yield* Ref.get(dispatchedRef)).at(-1);
+            expect(lastCmd?.type).toBe("runtime-request.respond");
+            if (lastCmd?.type === "runtime-request.respond") {
+              expect(lastCmd.answers).toEqual({ "q-deploy-env": "Production" });
+            }
+
+            // Multi-question request rejects incomplete single-key answers cleanly.
+            const multiFail = yield* Effect.result(
+              ny.resolve({
+                itemId: `req:${multiQuestionReqId}`,
+                actionType: "answer",
+                answers: { answer: "Staging" },
+              }),
+            );
+            expect(multiFail._tag).toBe("Failure");
+
+            // 2. previewTabId-only handoff resolves real profileId via findTab BEFORE acquiring permit.
+            const tabOnlyHandoff = yield* ny.requestHumanHandoff({
+              botId: BOT_ID,
+              threadId: THREAD_ID,
+              previewTabId: TAB_ID,
+              reason: "login",
+              instructions: "Sign in",
+            });
+            expect(tabOnlyHandoff.browserProfileId).toBe(PROFILE_ID);
+
+            const concurrentAcquired = yield* Ref.make(false);
+            const interruptedWaiter = yield* ny
+              .requestHumanHandoff({
+                botId: BOT_ID,
+                threadId: THREAD_ID,
+                browserProfileId: PROFILE_ID,
+                reason: "2fa",
+                instructions: "Interrupted waiter",
+              })
+              .pipe(
+                Effect.tap(() => Ref.set(concurrentAcquired, true)),
+                Effect.forkChild,
+              );
+            const interruptedLockWaiter = yield* ny
+              .withBrowserProfileLock(PROFILE_ID, Effect.succeed("locked"))
+              .pipe(Effect.forkChild);
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+            expect(yield* Ref.get(concurrentAcquired)).toBe(false);
+
+            // 3. Interrupting BOTH waiting fibers must NEVER wedge the per-profile lock.
+            yield* Fiber.interrupt(interruptedWaiter);
+            yield* Fiber.interrupt(interruptedLockWaiter);
+
+            // Release tabOnlyHandoff -> next caller and withBrowserProfileLock acquire immediately!
+            yield* ny.resolve({ itemId: tabOnlyHandoff.itemId, actionType: "cancel_handoff" });
+            const lockResult = yield* ny.withBrowserProfileLock(
+              PROFILE_ID,
+              Effect.succeed("acquired-after-interrupt"),
+            );
+            expect(lockResult).toBe("acquired-after-interrupt");
+
+            // 4. reopen() on dismissed auth_handoff re-acquires permit, re-arms gate, refreshes TTL,
+            // and rejects a conflicting reopen while another handoff holds the same profile.
+            yield* TestClock.setTime(Date.parse("2026-12-07T12:30:00.000Z"));
+            const reopened = yield* ny.reopen({ itemId: tabOnlyHandoff.itemId });
+            expect(reopened.item.status).toBe("open");
+            expect(reopened.item.expiresAt).toBe("2026-12-07T12:45:00.000Z");
+
+            const conflictItem = yield* ny.upsertItem({
+              id: "custom-handoff-conflict",
+              kind: "auth_handoff",
+              source: "bot",
+              priority: "critical",
+              status: "dismissed",
+              botId: BOT_ID,
+              threadId: THREAD_ID,
+              title: "Conflicting handoff",
+              summary: "Another handoff",
+              authHandoff: {
+                handoffId: "handoff:conflict",
+                reason: "login",
+                url: "https://app.example/login",
+                previewTabId: TAB_ID,
+                browserProfileId: PROFILE_ID,
+                instructions: "Conflicting",
+              },
+            });
+            const conflictReopen = yield* Effect.result(ny.reopen({ itemId: conflictItem.id }));
+            expect(conflictReopen._tag).toBe("Failure");
+
+            // 5. RpcAuthorization rejects dismiss/reopen/resolve(dismiss) on auth_handoff and
+            // workflow.replay when caller lacks AuthPreviewOperateScope, while allowing normal dismiss.
+            const normalAlert = yield* ny.upsertItem({
+              kind: "failure_alert",
+              source: "bot",
+              priority: "high",
+              botId: BOT_ID,
+              threadId: THREAD_ID,
+              title: "Normal alert",
+              summary: "Dismissible without preview scope",
+            });
+            const testedTags = [
+              AGY_BOTS_V2_WS_METHODS.workflowReplay,
+              AGY_BOTS_V2_WS_METHODS.needsYouDismiss,
+              AGY_BOTS_V2_WS_METHODS.needsYouResolve,
+              AGY_BOTS_V2_WS_METHODS.needsYouReopen,
+            ] as const;
+            const rpcGroup = WsRpcGroup.omit(
+              ...[...WsRpcGroup.requests.keys()].filter(
+                (
+                  tag,
+                ): tag is Exclude<
+                  keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+                  (typeof testedTags)[number]
+                > => !(testedTags as ReadonlyArray<string>).includes(tag),
+              ),
+            );
+            const rpcHandlers = Layer.mergeAll(
+              rpcGroup.toLayerHandler(AGY_BOTS_V2_WS_METHODS.workflowReplay, () =>
+                Effect.succeed({
+                  runId: "r1",
+                  status: "completed" as const,
+                  completedSteps: 0,
+                  totalSteps: 0,
+                  stepResults: [],
+                }),
+              ),
+              rpcGroup.toLayerHandler(AGY_BOTS_V2_WS_METHODS.needsYouDismiss, (input) =>
+                ny.dismiss(input).pipe(Effect.orDie),
+              ),
+              rpcGroup.toLayerHandler(AGY_BOTS_V2_WS_METHODS.needsYouResolve, (input) =>
+                ny.resolve(input).pipe(Effect.orDie),
+              ),
+              rpcGroup.toLayerHandler(AGY_BOTS_V2_WS_METHODS.needsYouReopen, (input) =>
+                ny.reopen(input).pipe(Effect.orDie),
+              ),
+            );
+            const limitedClient = yield* RpcTest.makeClient(rpcGroup).pipe(
+              Effect.provide(
+                Layer.merge(rpcHandlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+              ),
+            );
+            expect(
+              yield* limitedClient[AGY_BOTS_V2_WS_METHODS.workflowReplay]({
+                botId: BOT_ID,
+                playbookSlug: "portal",
+              }).pipe(Effect.flip),
+            ).toMatchObject({
+              _tag: "EnvironmentAuthorizationError",
+              requiredPermission: AuthPreviewOperateScope,
+            });
+            expect(
+              yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouDismiss]({
+                itemId: reopened.item.id,
+              }).pipe(Effect.flip),
+            ).toMatchObject({
+              _tag: "EnvironmentAuthorizationError",
+              requiredPermission: AuthPreviewOperateScope,
+            });
+            expect(
+              yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouResolve]({
+                itemId: reopened.item.id,
+                actionType: "dismiss",
+              }).pipe(Effect.flip),
+            ).toMatchObject({
+              _tag: "EnvironmentAuthorizationError",
+              requiredPermission: AuthPreviewOperateScope,
+            });
+            expect(
+              yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouReopen]({
+                itemId: conflictItem.id,
+              }).pipe(Effect.flip),
+            ).toMatchObject({
+              _tag: "EnvironmentAuthorizationError",
+              requiredPermission: AuthPreviewOperateScope,
+            });
+            // Non-auth_handoff dismiss still succeeds with AuthOrchestrationOperateScope alone.
+            const dismissedNormal = yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouDismiss]({
+              itemId: normalAlert.id,
+            });
+            expect(dismissedNormal.item.status).toBe("dismissed");
+
+            // 6. Seed a second open auth_handoff row in SQLite for the SAME profile to test restart recovery.
+            yield* sharedDb.sql`
+              UPDATE agy_needs_you_items
+              SET status = 'open', updated_at = '2026-12-07T12:35:00.000Z', expires_at = '2026-12-07T12:55:00.000Z'
+              WHERE id = ${conflictItem.id}
+            `;
+          }).pipe(Effect.provide(makeServiceLayer()), Effect.scoped);
+
+          // Restarting AgyNeedsYouService with 2 open auth_handoff rows sharing PROFILE_ID must NOT deadlock!
+          yield* Effect.gen(function* () {
+            const nyRestarted = yield* AgyNeedsYouService.AgyNeedsYouService;
+            const active = yield* nyRestarted.listItems();
+            const openHandoffs = active.filter(
+              (item) => item.kind === "auth_handoff" && item.status === "open",
+            );
+            expect(openHandoffs).toHaveLength(1);
+            expect(openHandoffs[0]?.id).toBe("custom-handoff-conflict");
+            const superseded = yield* nyRestarted.getItem(
+              (yield* nyRestarted.listItems({ includeHistory: true })).find(
+                (i) => i.kind === "auth_handoff" && i.id !== "custom-handoff-conflict",
+              )!.id,
+            );
+            expect(superseded?.status).toBe("dismissed");
           }).pipe(Effect.provide(makeServiceLayer()), Effect.scoped);
         }).pipe(Effect.provide(dbLayer));
       }),

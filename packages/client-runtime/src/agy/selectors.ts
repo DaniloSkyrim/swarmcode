@@ -949,14 +949,23 @@ export function groupNeedsYouItems<T extends NeedsYouSelectorSubject>(
   };
 }
 
+/** Canonical badge deduplication key shared by thread notifications and Needs You items. */
+export function threadNotificationBadgeKey(
+  environmentId: string | null | undefined,
+  threadId: string,
+): string {
+  const trimmedEnv = environmentId?.trim() ?? "";
+  const envPrefix = trimmedEnv.length > 0 ? `${trimmedEnv}:` : "";
+  return `thread:${envPrefix}${threadId}`;
+}
+
 function normalizePendingThreadKey(entry: PendingThreadNotificationKey): string | null {
   if (typeof entry === "string") {
     const trimmed = entry.trim();
     if (trimmed.length === 0) return null;
     return trimmed.startsWith("thread:") ? trimmed : `thread:${trimmed}`;
   }
-  const envPrefix = entry.environmentId ? `${entry.environmentId}:` : "";
-  return `thread:${envPrefix}${entry.threadId}`;
+  return threadNotificationBadgeKey(entry.environmentId, entry.threadId);
 }
 
 /**
@@ -967,12 +976,10 @@ export function dedupeNeedsYouNotificationKeys<T extends NeedsYouSelectorSubject
   items: readonly T[],
   pendingThreadKeys: readonly PendingThreadNotificationKey[] = [],
 ): AgyNeedsYouNotificationDedupeResult<T> {
-  const pendingThreadSet = new Set<string>();
   const combinedKeySet = new Set<string>();
   for (const entry of pendingThreadKeys) {
     const normalized = normalizePendingThreadKey(entry);
     if (normalized === null) continue;
-    pendingThreadSet.add(normalized);
     combinedKeySet.add(normalized);
   }
 
@@ -985,14 +992,11 @@ export function dedupeNeedsYouNotificationKeys<T extends NeedsYouSelectorSubject
 
     const envId = needsYouEnvironmentIdOf(subject);
     const envPrefix = envId ? `${envId}:` : "";
-    const threadKey = item.threadId !== null ? `thread:${envPrefix}${item.threadId}` : null;
+    const threadKey =
+      item.threadId !== null ? threadNotificationBadgeKey(envId, item.threadId) : null;
 
     let canonicalKey: string;
-    if (
-      (item.kind === "approval" || item.kind === "question") &&
-      threadKey !== null &&
-      pendingThreadSet.has(threadKey)
-    ) {
+    if ((item.kind === "approval" || item.kind === "question") && threadKey !== null) {
       canonicalKey = threadKey;
     } else if (item.kind === "auth_handoff" && item.authHandoff !== null) {
       canonicalKey = `handoff:${envPrefix}${item.authHandoff.handoffId}`;

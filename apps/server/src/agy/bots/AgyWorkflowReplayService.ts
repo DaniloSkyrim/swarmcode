@@ -19,6 +19,7 @@ import * as BotStore from "../../bots/BotStore.ts";
 import * as ServerBrowser from "../../preview/ServerBrowser.ts";
 import * as AgyNeedsYouService from "../needsYou/AgyNeedsYouService.ts";
 import * as AgyBotAuditService from "./AgyBotAuditService.ts";
+import * as AgyBotProfileService from "./AgyBotProfileService.ts";
 import * as AgyPlaybookVersionService from "./AgyPlaybookVersionService.ts";
 
 export class AgyWorkflowReplayError extends Schema.TaggedError<AgyWorkflowReplayError>()(
@@ -33,6 +34,20 @@ export class AgyWorkflowReplayError extends Schema.TaggedError<AgyWorkflowReplay
 ) {}
 
 const TEMPLATE_PARAM_PATTERN = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_-]{0,63})\s*\}\}/g;
+
+function findMissingWorkflowParameters(
+  raw: string,
+  parameters: Readonly<Record<string, string>>,
+): ReadonlyArray<string> {
+  const missing: Array<string> = [];
+  for (const match of raw.matchAll(TEMPLATE_PARAM_PATTERN)) {
+    const key = match[1];
+    if (key !== undefined && !Object.hasOwn(parameters, key) && !missing.includes(key)) {
+      missing.push(key);
+    }
+  }
+  return missing;
+}
 
 function substituteWorkflowParameters(
   raw: string,
@@ -70,6 +85,7 @@ const make = Effect.gen(function* () {
   const needsYou = yield* AgyNeedsYouService.AgyNeedsYouService;
   const random = yield* SecureRandom.SecureRandom;
   const browserOpt = yield* Effect.serviceOption(ServerBrowser.ServerBrowser);
+  const profilesOpt = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
   const nextUuid = () => random.uuidV4().pipe(Effect.orDie);
 
   const replay: AgyWorkflowReplayService["Service"]["replay"] = Effect.fn(
@@ -94,6 +110,27 @@ const make = Effect.gen(function* () {
         playbookSlug: input.playbookSlug,
         message: "Bot not found.",
       });
+    }
+    if (bot.archivedAt !== null) {
+      return yield* new AgyWorkflowReplayError({
+        operation: "checkBotState",
+        botId: input.botId,
+        playbookSlug: input.playbookSlug,
+        message: "Cannot replay a workflow for an archived bot.",
+      });
+    }
+    if (Option.isSome(profilesOpt)) {
+      const paused = yield* profilesOpt.value
+        .isPaused(bot.id)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (paused) {
+        return yield* new AgyWorkflowReplayError({
+          operation: "checkBotState",
+          botId: input.botId,
+          playbookSlug: input.playbookSlug,
+          message: "Cannot replay a workflow while the bot is paused.",
+        });
+      }
     }
 
     const version = yield* playbookVersions
@@ -150,6 +187,27 @@ const make = Effect.gen(function* () {
       startIndex = foundIndex;
     }
 
+    for (let i = startIndex; i < steps.length; i += 1) {
+      const step = steps[i]!;
+      if (!step.enabled) continue;
+      const missingInUrl = findMissingWorkflowParameters(step.url, parameters);
+      const missingInValue =
+        step.parameterName !== undefined && Object.hasOwn(parameters, step.parameterName)
+          ? []
+          : step.value !== undefined
+            ? findMissingWorkflowParameters(step.value, parameters)
+            : [];
+      const missing = [...new Set([...missingInUrl, ...missingInValue])];
+      if (missing.length > 0) {
+        return yield* new AgyWorkflowReplayError({
+          operation: "validateParameters",
+          botId: input.botId,
+          playbookSlug: input.playbookSlug,
+          message: `Missing required workflow parameter(s) ${missing.map((k) => `"${k}"`).join(", ")} for step "${step.label}".`,
+        });
+      }
+    }
+
     const auditRow = yield* audit
       .recordStart({
         botId: bot.id,
@@ -175,6 +233,7 @@ const make = Effect.gen(function* () {
 
     let pendingAuthBarrier: {
       readonly step: AgyWorkflowStep;
+      readonly resumeFromStepId: string | null;
       readonly tabId: string;
       readonly url: string;
       readonly reason: "login" | "2fa" | "captcha" | "oauth" | "manual_step";
@@ -219,8 +278,15 @@ const make = Effect.gen(function* () {
               status: "waiting_human_auth",
               durationMs,
             });
+            // If an auth barrier appeared AFTER a non-navigate click/submit already fired, resume
+            // from the next step rather than re-clicking or double-submitting.
+            const resumeFromStepId =
+              outcome.phase === "post" && step.action !== "navigate"
+                ? (steps[i + 1]?.stepId ?? null)
+                : step.stepId;
             pendingAuthBarrier = {
               step,
+              resumeFromStepId,
               tabId: outcome.tabId,
               url: outcome.url,
               reason: outcome.reason,
@@ -258,6 +324,7 @@ const make = Effect.gen(function* () {
     if (pendingAuthBarrier !== null) {
       const barrier = pendingAuthBarrier as {
         readonly step: AgyWorkflowStep;
+        readonly resumeFromStepId: string | null;
         readonly tabId: string;
         readonly url: string;
         readonly reason: "login" | "2fa" | "captcha" | "oauth" | "manual_step";
@@ -273,14 +340,17 @@ const make = Effect.gen(function* () {
           url: barrier.url,
           instructions: barrier.instructions,
           title: `Auth required for ${version.title}`,
-          workflowResume: {
-            botId: bot.id,
-            playbookSlug: input.playbookSlug,
-            version: version.version,
-            resumeFromStepId: barrier.step.stepId,
-            parameters,
-            previewTabId: PreviewTabId.make(barrier.tabId),
-          },
+          workflowResume:
+            barrier.resumeFromStepId === null
+              ? null
+              : {
+                  botId: bot.id,
+                  playbookSlug: input.playbookSlug,
+                  version: version.version,
+                  resumeFromStepId: barrier.resumeFromStepId,
+                  parameters,
+                  previewTabId: PreviewTabId.make(barrier.tabId),
+                },
         })
         .pipe(
           Effect.mapError(

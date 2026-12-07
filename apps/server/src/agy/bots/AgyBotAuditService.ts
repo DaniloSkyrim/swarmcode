@@ -206,6 +206,7 @@ export class AgyBotAuditService extends Context.Service<
       id: string,
       toolName: string,
       isError?: boolean,
+      options?: { readonly errorOnly?: boolean },
     ) => Effect.Effect<AgyBotExecutionRecord | null, AgyBotAuditError>;
     readonly recordFinish: (
       id: string,
@@ -412,6 +413,7 @@ const make = Effect.gen(function* () {
     id: string,
     toolName: string,
     isError = false,
+    options?: { readonly errorOnly?: boolean },
   ) {
     const trimmed = toolName.trim();
     if (trimmed.length === 0) return yield* getById(id);
@@ -420,10 +422,16 @@ const make = Effect.gen(function* () {
     const nextTools = existing.toolsInvoked.map((entry) => ({ ...entry }));
     const found = nextTools.find((entry) => entry.name === trimmed);
     if (found !== undefined) {
-      found.count += 1;
-      if (isError) found.errorCount += 1;
+      if (options?.errorOnly !== true) {
+        found.count += 1;
+      }
+      if (isError || options?.errorOnly === true) found.errorCount += 1;
     } else {
-      nextTools.push({ name: trimmed, count: 1, errorCount: isError ? 1 : 0 });
+      nextTools.push({
+        name: trimmed,
+        count: 1,
+        errorCount: isError || options?.errorOnly === true ? 1 : 0,
+      });
     }
     const json = yield* encodeJsonUnknown(nextTools).pipe(
       Effect.mapError(

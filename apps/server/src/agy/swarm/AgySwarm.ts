@@ -53,6 +53,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as BotService from "../../bots/BotService.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflowService from "../../git/GitWorkflowService.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
@@ -61,6 +62,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { forkParked, withoutParentSpan } from "../../serverActivation.ts";
+import * as AgyDatabase from "../AgyDatabase.ts";
 import { SWARM_WORKER_PREAMBLE } from "../agyPrompts.ts";
 import * as Board from "./swarmBoard.ts";
 
@@ -263,6 +265,13 @@ export interface AgySwarmShape {
   readonly changes: (threadId: ThreadId) => Stream.Stream<AgySwarmSnapshot | null>;
   readonly activeSnapshot: Effect.Effect<AgyActiveSwarmsSnapshot>;
   readonly activeChanges: Stream.Stream<AgyActiveSwarmsSnapshot>;
+  readonly memberForThread?: (threadId: ThreadId) => Effect.Effect<{
+    readonly swarmId: string;
+    readonly memberName: string;
+    readonly role: "coordinator" | "worker";
+    readonly readOnly: boolean;
+    readonly coordinatorThreadId: ThreadId | null;
+  } | null>;
 }
 
 export class AgySwarm extends Context.Service<AgySwarm, AgySwarmShape>()("t3/agy/swarm/AgySwarm") {}
@@ -898,7 +907,51 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   const projects = yield* ProjectService.ProjectService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const agyDbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+  const botServiceOpt = yield* Effect.serviceOption(BotService.BotService);
   const serviceScope = yield* Effect.scope;
+
+  const recordSwarmBotThread = Effect.fn("AgySwarm.recordSwarmBotThread")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly coordinatorThreadId: ThreadId | null;
+    readonly swarmId: string;
+    readonly memberName: string;
+    readonly readOnly: boolean;
+    readonly createdAt: string;
+  }) {
+    if (Option.isNone(agyDbOpt)) return;
+    const db = agyDbOpt.value;
+    const ownerBot =
+      input.coordinatorThreadId !== null && Option.isSome(botServiceOpt)
+        ? yield* botServiceOpt.value
+            .threadOwner(input.coordinatorThreadId)
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+    yield* db.sql`
+      INSERT INTO agy_swarm_bot_threads (
+        thread_id, bot_id, swarm_id, member_name, read_only, created_at
+      ) VALUES (
+        ${input.threadId},
+        ${ownerBot?.id ?? null},
+        ${input.swarmId},
+        ${input.memberName},
+        ${input.readOnly ? 1 : 0},
+        ${input.createdAt}
+      )
+      ON CONFLICT(thread_id) DO UPDATE SET
+        bot_id = COALESCE(excluded.bot_id, agy_swarm_bot_threads.bot_id),
+        swarm_id = excluded.swarm_id,
+        member_name = excluded.member_name,
+        read_only = excluded.read_only
+    `.pipe(Effect.ignore);
+  });
+
+  const deleteSwarmBotThread = (threadId: ThreadId) =>
+    Option.match(agyDbOpt, {
+      onNone: () => Effect.void,
+      onSome: (db) =>
+        db.sql`DELETE FROM agy_swarm_bot_threads WHERE thread_id = ${threadId}`.pipe(Effect.ignore),
+    });
 
   const dir = path.join(config.stateDir, "agy", "swarms");
   const swarms = new Map<string, Board.StoredSwarm>();
@@ -3116,19 +3169,32 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           attachPendingSubscribers(spec.threadId, prepared.swarm.id);
           activeSwarmThreads.add(spec.threadId);
           spawningThreads.add(spec.threadId);
+          const coordinator = prepared.swarm.members.find(
+            (candidate) => candidate.role === "coordinator",
+          );
+          yield* recordSwarmBotThread({
+            threadId: spec.threadId,
+            coordinatorThreadId:
+              coordinator !== undefined ? ThreadId.make(coordinator.threadId) : null,
+            swarmId: prepared.swarm.id,
+            memberName: spec.name,
+            readOnly: spec.readOnly,
+            createdAt: now,
+          });
           return member;
         }),
       );
     const rollbackProvisional = (threadId: ThreadId) =>
       withSwarmLock(
         prepared.swarm.id,
-        Effect.sync(() => {
+        Effect.gen(function* () {
           spawningThreads.delete(threadId);
           byThread.delete(threadId);
           activeSwarmThreads.delete(threadId);
           liveActivityByThread.delete(threadId);
           const index = prepared.swarm.members.findIndex((member) => member.threadId === threadId);
           if (index !== -1) prepared.swarm.members.splice(index, 1);
+          yield* deleteSwarmBotThread(threadId);
         }),
       );
     const launchEntry = Effect.fn("AgySwarm.launchEntry")(function* (item: {
@@ -3320,6 +3386,18 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             member.scratchDir = scratchDir;
           }
           spawningThreads.delete(threadId);
+          const coordinatorMember = swarm.members.find(
+            (candidate) => candidate.role === "coordinator",
+          );
+          yield* recordSwarmBotThread({
+            threadId,
+            coordinatorThreadId:
+              coordinatorMember !== undefined ? ThreadId.make(coordinatorMember.threadId) : null,
+            swarmId: swarm.id,
+            memberName: spec.name,
+            readOnly: spec.readOnly,
+            createdAt: member.createdAt,
+          });
           const briefPost = yield* appendOrRefuse(swarm, {
             from: adder.name,
             text: `@${spec.name} ${spec.brief}`,
@@ -5407,6 +5485,25 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     ),
   );
 
+  const memberForThread = Effect.fn("AgySwarm.memberForThread")(function* (threadId: ThreadId) {
+    return yield* Effect.sync(() => {
+      const swarmId = byThread.get(threadId);
+      if (swarmId === undefined) return null;
+      const swarm = swarms.get(swarmId);
+      if (swarm === undefined) return null;
+      const member = Board.memberByThread(swarm, threadId);
+      if (member === undefined) return null;
+      const coordinator = swarm.members.find((candidate) => candidate.role === "coordinator");
+      return {
+        swarmId: swarm.id,
+        memberName: member.name,
+        role: member.role,
+        readOnly: member.readOnly === true,
+        coordinatorThreadId: coordinator !== undefined ? ThreadId.make(coordinator.threadId) : null,
+      };
+    });
+  });
+
   return {
     status,
     models,
@@ -5430,6 +5527,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     changes,
     activeSnapshot,
     activeChanges,
+    memberForThread,
   } satisfies AgySwarmShape;
 });
 

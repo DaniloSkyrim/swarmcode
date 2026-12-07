@@ -186,6 +186,14 @@ export class SessionControl {
   /** Read without control or queueing so agents can observe without delaying human input. */
   observe<A>(run: () => Promise<A>) {
     this.assertOpen();
+    if (this.handoffGate !== null) {
+      return Promise.reject(
+        new BrowserControlInterrupted({
+          message: "Waiting for human handoff to finish on this browser tab.",
+          reason: "humanControl",
+        }),
+      );
+    }
     return run();
   }
 

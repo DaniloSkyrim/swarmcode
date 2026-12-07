@@ -37,9 +37,11 @@ import {
   WsRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
+import * as AgyNeedsYouService from "../agy/needsYou/AgyNeedsYouService.ts";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
@@ -295,7 +297,7 @@ export const RPC_REQUIRED_SCOPES = {
   [AGY_BOTS_V2_WS_METHODS.auditList]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.runControl]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.workflowUpdateSteps]: AuthOrchestrationOperateScope,
-  [AGY_BOTS_V2_WS_METHODS.workflowReplay]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.workflowReplay]: AuthPreviewOperateScope,
   [AGY_BOTS_V2_WS_METHODS.needsYouSubscribe]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.needsYouResolve]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.needsYouSnooze]: AuthOrchestrationOperateScope,
@@ -420,6 +422,26 @@ const requiredScopesForRpcCall = (
     : scopes;
 };
 
+const needsYouAuthHandoffGuardItemId = (method: string, payload: unknown): string | null => {
+  if (typeof payload !== "object" || payload === null || !("itemId" in payload)) return null;
+  const itemId = (payload as { readonly itemId?: unknown }).itemId;
+  if (typeof itemId !== "string" || itemId.trim().length === 0) return null;
+  if (
+    method === AGY_BOTS_V2_WS_METHODS.needsYouDismiss ||
+    method === AGY_BOTS_V2_WS_METHODS.needsYouReopen
+  ) {
+    return itemId.trim();
+  }
+  if (
+    method === AGY_BOTS_V2_WS_METHODS.needsYouResolve &&
+    "actionType" in payload &&
+    (payload as { readonly actionType?: unknown }).actionType === "dismiss"
+  ) {
+    return itemId.trim();
+  }
+  return null;
+};
+
 /**
  * `onAuthorized` runs once after an authorized request succeeds; for a stream
  * RPC, that is when the stream completes. Every RPC passes through here, so it
@@ -433,9 +455,30 @@ export const layer = (
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
-    return onAuthorized === undefined
-      ? effect
-      : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
+    const guarded =
+      onAuthorized === undefined
+        ? effect
+        : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
+    const handoffCandidateItemId = !scopes.includes(AuthPreviewOperateScope)
+      ? needsYouAuthHandoffGuardItemId(rpc._tag, payload)
+      : null;
+    if (handoffCandidateItemId === null) {
+      return guarded;
+    }
+    return Effect.gen(function* () {
+      const needsYouOpt = yield* Effect.serviceOption(AgyNeedsYouService.AgyNeedsYouService);
+      if (Option.isSome(needsYouOpt)) {
+        const item = yield* needsYouOpt.value
+          .getItem(handoffCandidateItemId)
+          .pipe(Effect.mapError(() => rpcAuthorizationError(AuthPreviewOperateScope)));
+        if (item?.kind === "auth_handoff") {
+          return yield* rpcAuthorizationError(AuthPreviewOperateScope);
+        }
+      } else if (handoffCandidateItemId.startsWith("handoff:")) {
+        return yield* rpcAuthorizationError(AuthPreviewOperateScope);
+      }
+      return yield* guarded;
+    });
   });
 
 /** Retrying can install or restart tools even though ordinary listing is readable. */

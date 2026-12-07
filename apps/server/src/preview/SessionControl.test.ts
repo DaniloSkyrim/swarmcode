@@ -215,6 +215,20 @@ describe("SessionControl", () => {
     await second;
   });
 
+  it("blocks agent observe() while handoffGate is active and allows it after clearHandoffGate", async () => {
+    const control = new SessionControl("agent-1");
+    await expect(control.observe(async () => "before")).resolves.toBe("before");
+
+    control.beginHandoffGate("handoff-observe");
+    await expect(control.observe(async () => "snooped")).rejects.toMatchObject({
+      _tag: "BrowserControlInterrupted",
+      reason: "humanControl",
+    });
+
+    expect(control.clearHandoffGate("handoff-observe")).toBe(true);
+    await expect(control.observe(async () => "after")).resolves.toBe("after");
+  });
+
   it("clears handoffGate on close", async () => {
     const control = new SessionControl("agent-1");
     control.beginHandoffGate("handoff-close");

@@ -151,7 +151,13 @@ function parseField(
       }
       const rawStart = rangeSplit[0]!;
       const rawEnd = rangeSplit[1]!;
-      rangeStart = parseNumericToken(rawStart, min, max, options?.names, false);
+      rangeStart = parseNumericToken(
+        rawStart,
+        min,
+        options?.normalizeSevenToZero ? 7 : max,
+        options?.names,
+        false,
+      );
       rangeEnd = parseNumericToken(
         rawEnd,
         min,
@@ -159,7 +165,10 @@ function parseField(
         options?.names,
         false,
       );
-      if (options?.normalizeSevenToZero && rangeStart === 7) rangeStart = 0;
+      if (options?.normalizeSevenToZero && rangeStart === 7) {
+        rangeStart = 0;
+        if (rangeEnd === 7) rangeEnd = 0;
+      }
       if (rangeStart > rangeEnd) {
         throw new CronExpressionError({
           message: `Range start ${rangeStart} exceeds end ${rangeEnd} in cron field "${field}".`,
@@ -296,7 +305,20 @@ export function matchesCronAt(parsed: ParsedCronExpression, timezone: string, da
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
-const FOUR_YEARS_MS = 4 * 366 * 24 * HOUR_MS;
+const DAY_MS = 24 * HOUR_MS;
+const FOUR_YEARS_MS = 4 * 366 * DAY_MS;
+
+export const DEFAULT_CRON_ON_TIME_GRACE_MS = 60_000;
+
+function advanceToNextDay(candidateMs: number, parts: ZonedParts): number {
+  if (parts.hour < 23) {
+    // Jump near 23:00 local time (or 00:00 on a 23-hour spring-forward day) without ever overshooting midnight.
+    const next = candidateMs + (23 - parts.hour) * HOUR_MS - parts.minute * MINUTE_MS;
+    return next > candidateMs ? next : candidateMs + HOUR_MS;
+  }
+  const minutesToMidnight = Math.max(1, 60 - parts.minute);
+  return candidateMs + minutesToMidnight * MINUTE_MS;
+}
 
 /**
  * Computes the strictly-next instant after `after` matching the 5-field cron expression in `timezone`.
@@ -314,17 +336,21 @@ export function computeNextCronRun(expression: string, timezone: string, after: 
     const parts = zonedPartsOf(candidate, formatter);
 
     if (!parsed.months.has(parts.month)) {
-      // Jump 23 hours (safe across DST transitions) when month doesn't match.
-      cursorMs += 23 * HOUR_MS;
-      cursorMs = Math.floor(cursorMs / MINUTE_MS) * MINUTE_MS;
+      if (parts.day <= 26) {
+        // Every calendar month has at least 28 days, so jumping to day ~26 never crosses into the next month.
+        cursorMs += (26 - parts.day) * DAY_MS;
+        cursorMs = Math.floor(cursorMs / MINUTE_MS) * MINUTE_MS;
+        if (cursorMs <= candidate.getTime()) {
+          cursorMs = advanceToNextDay(candidate.getTime(), parts);
+        }
+      } else {
+        cursorMs = advanceToNextDay(candidate.getTime(), parts);
+      }
       continue;
     }
 
     if (!matchesDay(parsed, parts.day, parts.weekday)) {
-      // Jump near the next local midnight; step at least 1 hour to never overshoot DST.
-      const hoursRemaining = Math.max(1, 23 - parts.hour);
-      cursorMs += hoursRemaining * HOUR_MS - parts.minute * MINUTE_MS;
-      if (cursorMs <= candidate.getTime()) cursorMs = candidate.getTime() + HOUR_MS;
+      cursorMs = advanceToNextDay(candidate.getTime(), parts);
       continue;
     }
 
@@ -353,12 +379,18 @@ export function evaluateCronMisfire(input: {
   readonly misfire: AgyBotCronMisfirePolicy;
   readonly scheduledFor: Date;
   readonly now: Date;
+  readonly onTimeGraceMs?: number | undefined;
 }): { readonly shouldFireNow: boolean; readonly nextRunAt: Date } {
   const { expression, timezone, misfire, scheduledFor, now } = input;
-  if (scheduledFor.getTime() > now.getTime()) {
+  const latenessMs = now.getTime() - scheduledFor.getTime();
+  if (latenessMs < 0) {
     return { shouldFireNow: false, nextRunAt: scheduledFor };
   }
+  const graceMs = Math.max(0, input.onTimeGraceMs ?? DEFAULT_CRON_ON_TIME_GRACE_MS);
   const nextRunAt = computeNextCronRun(expression, timezone, now);
+  if (latenessMs <= graceMs) {
+    return { shouldFireNow: true, nextRunAt };
+  }
   return {
     shouldFireNow: misfire === "run_once",
     nextRunAt,

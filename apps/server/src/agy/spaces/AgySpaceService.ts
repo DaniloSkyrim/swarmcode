@@ -214,9 +214,9 @@ function rowToArtifact(row: ArtifactRow): AgySpaceArtifact {
   };
 }
 
-/** Injective, cross-platform safe directory name (escapes `:` and other Windows-forbidden chars). */
+/** Strictly injective, cross-platform safe directory name (escapes `_`, `:`, and all non-`[a-zA-Z0-9.-]` chars). */
 export function spaceIdDirSegment(spaceId: string): string {
-  return spaceId.replace(/[^a-zA-Z0-9._-]/g, (ch) => `_x${ch.codePointAt(0)!.toString(16)}_`);
+  return spaceId.replace(/[^a-zA-Z0-9.-]/g, (ch) => `_x${ch.codePointAt(0)!.toString(16)}_`);
 }
 
 function isWithinDirectory(root: string, candidate: string, sep: string): boolean {
@@ -706,6 +706,12 @@ const make = Effect.gen(function* () {
         if (spaceRow === null) {
           return yield* new AgySpaceNotFoundError({ spaceId: input.spaceId });
         }
+        if (spaceRow.archived_at !== null) {
+          return yield* new AgySpacePathError({
+            relativePath: input.relativePath,
+            reason: `Shared space "${input.spaceId}" is archived and read-only.`,
+          });
+        }
         const byteLength = textEncoder.encode(input.content).length;
         if (byteLength > AGY_SPACE_ARTIFACT_MAX_BYTES) {
           return yield* new AgySpaceSizeLimitError({
@@ -834,6 +840,12 @@ const make = Effect.gen(function* () {
         const spaceRow = yield* loadSpaceRow(input.spaceId);
         if (spaceRow === null) {
           return yield* new AgySpaceNotFoundError({ spaceId: input.spaceId });
+        }
+        if (spaceRow.archived_at !== null) {
+          return yield* new AgySpacePathError({
+            relativePath: input.relativePath,
+            reason: `Shared space "${input.spaceId}" is archived and read-only.`,
+          });
         }
         const { cleanRel, targetPath } = yield* assertNoSymlinkEscape(
           input.spaceId,

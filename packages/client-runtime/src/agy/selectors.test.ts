@@ -16,6 +16,7 @@ import {
   botThreadOwners,
   computeBudgetUtilization,
   dedupeNeedsYouNotificationKeys,
+  threadNotificationBadgeKey,
   filterNeedsYouItems,
   groupNeedsYouItems,
   resolveUnifiedBotPresence,
@@ -929,9 +930,17 @@ describe("dedupeNeedsYouNotificationKeys", () => {
       `thread:${ENV_LOCAL}:${thread1}`,
       `thread:${ENV_LOCAL}:${thread2}`,
       `handoff:${ENV_LOCAL}:ho-1`,
-      `request:${ENV_REMOTE}:req-1`,
+      `thread:${ENV_REMOTE}:${thread1}`,
     ]);
     expect(result.badgeCount).toBe(4);
     expect(result.distinctItems.map((entry) => entry.id)).toEqual(["ny-handoff", "ny-remote-1"]);
+
+    // Even without passing pendingThreadKeys, approval/question items emit canonical
+    // `thread:<env>:<threadId>` keys matching threadNotificationBadgeKey so independent
+    // badge sources deduplicate overlapping approvals to 1.
+    const standalone = dedupeNeedsYouNotificationKeys([items[0]!]);
+    expect(standalone.itemKeys).toEqual([threadNotificationBadgeKey(ENV_LOCAL, thread1)]);
+    const union = new Set([threadNotificationBadgeKey(ENV_LOCAL, thread1), ...standalone.itemKeys]);
+    expect(union.size).toBe(1);
   });
 });

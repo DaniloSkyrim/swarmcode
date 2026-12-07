@@ -1,5 +1,4 @@
 import {
-  type AgyAutonomyApprovalGate,
   BotFactoryCreateInput,
   type BotFactoryRoutine,
   type BotFactoryUpdateInput,
@@ -518,7 +517,7 @@ export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryU
     if (profileService !== undefined) {
       const gates = yield* profileService
         .getRequireApprovalFor(caller.botId)
-        .pipe(Effect.orElseSucceed((): ReadonlyArray<AgyAutonomyApprovalGate> => []));
+        .pipe(Effect.mapError(unavailable));
       if (gates.includes("bot_factory")) {
         const state = `${caller.botId}:${input.id}:${hashJson(input)}`;
         const reply = yield* McpClientInput.answered("bot-factory-update");

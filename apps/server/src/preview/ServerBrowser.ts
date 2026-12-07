@@ -497,6 +497,7 @@ export class ServerBrowser extends Context.Service<
           readonly url: string;
           readonly reason: AgyAuthHandoffReason;
           readonly instructions: string;
+          readonly phase?: "pre" | "post" | undefined;
         }
       | { readonly status: "failed"; readonly tabId: string | null; readonly error: string }
     >;
@@ -3395,6 +3396,7 @@ const make = Effect.gen(function* () {
 
     if (
       readOnlyRequest(request) &&
+      tab.control.activeHandoffGate === null &&
       tab.control.agentId !== agentSessionId &&
       !tab.control.agentCanActNow(agentSessionId)
     ) {
@@ -4701,6 +4703,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         profileId: input.profileId ?? undefined,
       });
+      let openedWithNavigateUrl = false;
       if (tab === undefined) {
         const opened = yield* openTab(
           {
@@ -4720,6 +4723,7 @@ const make = Effect.gen(function* () {
           return { status: "failed" as const, tabId: null, error: opened.failure };
         }
         tab = opened.success;
+        openedWithNavigateUrl = input.step.action === "navigate";
       }
 
       const activeTab = tab;
@@ -4729,7 +4733,9 @@ const make = Effect.gen(function* () {
           return await activeTab.control.agent(agentId, async () => {
             activeTab.usedAt = Date.now();
             if (input.step.action === "navigate") {
-              await navigate(activeTab, targetUrl, "load", timeoutMs);
+              if (!openedWithNavigateUrl) {
+                await navigate(activeTab, targetUrl, "load", timeoutMs);
+              }
             } else {
               const preBarrier = await detectWorkflowAuthBarrier(activeTab, targetUrl);
               if (preBarrier !== null) {
@@ -4739,6 +4745,7 @@ const make = Effect.gen(function* () {
                   url: ServerBrowserPage.withoutDataPayload(activeTab.page.url()),
                   reason: preBarrier.reason,
                   instructions: preBarrier.instructions,
+                  phase: "pre" as const,
                 };
               }
               const locator = resolveStepLocator(activeTab.page, input.step);
@@ -4801,6 +4808,7 @@ const make = Effect.gen(function* () {
                 url: ServerBrowserPage.withoutDataPayload(activeTab.page.url()),
                 reason: postBarrier.reason,
                 instructions: postBarrier.instructions,
+                phase: "post" as const,
               };
             }
             return {

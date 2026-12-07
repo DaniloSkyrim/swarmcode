@@ -5,7 +5,6 @@ import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
-  type AgyAutonomyApprovalGate,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
   PreviewAutomationRecordingTransferError,
@@ -231,23 +230,45 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 
 const BROWSER_SUBMIT_TEXT_PATTERN =
   /\b(submit|send|confirm|save|pay|checkout|publish|post|delete|order|purchase|apply|sign in|log in)\b/i;
+const BENIGN_CLICK_LOCATOR_PATTERN =
+  /^role=(textbox|searchbox|combobox|tab|tabpanel|heading|region|navigation|main|article|document)\b/i;
+const BROWSER_SUBMIT_KEYS = new Set(["enter", "numpadenter", "return", "space", "spacebar"]);
 const hashJson = (value: unknown) => Hash.string(JSON.stringify(value));
 
 const isBrowserSubmitAct = (action: string, decoded: Record<string, unknown>): boolean => {
+  if (action === "evaluate") return true;
   if (action === "type") return decoded.submit === true;
   if (action === "press") {
-    return typeof decoded.key === "string" && decoded.key.trim().toLowerCase() === "enter";
+    if (typeof decoded.key !== "string") return false;
+    if (decoded.key === " ") return true;
+    return BROWSER_SUBMIT_KEYS.has(decoded.key.trim().toLowerCase());
   }
   if (action === "click") {
-    const selector = typeof decoded.selector === "string" ? decoded.selector : "";
+    const selector = typeof decoded.selector === "string" ? decoded.selector.trim() : "";
+    const locator = typeof decoded.locator === "string" ? decoded.locator.trim() : "";
+    const ref = typeof decoded.ref === "string" ? decoded.ref.trim() : "";
     const text = typeof decoded.text === "string" ? decoded.text : "";
     const label = typeof decoded.label === "string" ? decoded.label : "";
     const role = typeof decoded.role === "string" ? decoded.role : "";
+    const hasCoords = typeof decoded.x === "number" && typeof decoded.y === "number";
+
     if (/type\s*=\s*["']?submit/i.test(selector) || /submit/i.test(selector)) return true;
-    if (BROWSER_SUBMIT_TEXT_PATTERN.test(text) || BROWSER_SUBMIT_TEXT_PATTERN.test(label)) {
+    if (/type\s*=\s*["']?submit/i.test(locator) || /submit/i.test(locator)) return true;
+    if (BROWSER_SUBMIT_TEXT_PATTERN.test(`${text} ${label} ${locator} ${selector}`)) {
       return true;
     }
-    if (role.toLowerCase() === "button" && BROWSER_SUBMIT_TEXT_PATTERN.test(`${text} ${label}`)) {
+    if (role.toLowerCase() === "button" || /^role=button\b/i.test(locator)) {
+      return true;
+    }
+    // Fail-closed for opaque ref clicks (`aria-ref=...`), coordinate clicks, and selectors
+    // that cannot be statically proven benign so snapshot refs cannot bypass `browser_submit`.
+    if (ref.length > 0 || /^aria-ref=/i.test(locator) || hasCoords) {
+      return true;
+    }
+    if (locator.length > 0 && !BENIGN_CLICK_LOCATOR_PATTERN.test(locator)) {
+      return true;
+    }
+    if (selector.length > 0) {
       return true;
     }
   }
@@ -265,11 +286,16 @@ const enforceBrowserSubmitApproval = Effect.fn("PreviewToolkit.enforceBrowserSub
       yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService),
     );
     if (botService === undefined || profileService === undefined) return;
-    const bot = yield* botService.threadOwner(threadId).pipe(Effect.orElseSucceed(() => null));
+    const policyFailure = () =>
+      new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "Could not verify bot browser submission approval policy.",
+      });
+    const bot = yield* botService.threadOwner(threadId).pipe(Effect.mapError(policyFailure));
     if (bot === null || bot.archivedAt !== null) return;
     const gates = yield* profileService
       .getRequireApprovalFor(bot.id)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<AgyAutonomyApprovalGate> => []));
+      .pipe(Effect.mapError(policyFailure));
     if (!gates.includes("browser_submit")) return;
 
     const state = `${bot.id}:${action}:${hashJson(decoded)}`;
@@ -387,11 +413,18 @@ const handlers = {
     ),
   ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-      Effect.map(({ result, toolIcon }) => ({
-        value: result ?? null,
-        ...(toolIcon ? { toolIcon } : {}),
-      })),
+    enforceBrowserSubmitApproval("evaluate", {
+      ...(tabId === undefined ? {} : { tabId }),
+      ...input,
+    }).pipe(
+      Effect.andThen(
+        invoke<unknown>("evaluate", input, undefined, tabId).pipe(
+          Effect.map(({ result, toolIcon }) => ({
+            value: result ?? null,
+            ...(toolIcon ? { toolIcon } : {}),
+          })),
+        ),
+      ),
     ),
   ),
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>

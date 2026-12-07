@@ -346,10 +346,15 @@ const make = Effect.gen(function* () {
     const bot = yield* requireBot(input.botId, "saveVersion", input.playbookSlug);
     yield* seedFromR3IfEmpty(input.botId, input.playbookSlug);
 
-    const maxRows = yield* db.sql<{ readonly max_version: number | null }>`
-      SELECT MAX(version) AS max_version
+    const latestRows = yield* db.sql<{
+      readonly version: number;
+      readonly steps_json: string | null;
+    }>`
+      SELECT version, steps_json
       FROM agy_playbook_versions
       WHERE bot_id = ${input.botId} AND playbook_slug = ${input.playbookSlug}
+      ORDER BY version DESC
+      LIMIT 1
     `.pipe(
       Effect.mapError(
         (cause) =>
@@ -361,9 +366,16 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    const nextVersion = Number(maxRows[0]?.max_version ?? 0) + 1;
+    const latest = latestRows[0];
+    const nextVersion = Number(latest?.version ?? 0) + 1;
     const description = input.description ?? null;
-    const steps = input.steps ?? null;
+    // Preserve structured workflow steps across markdown-only saves; explicit null/array overrides them.
+    const steps: ReadonlyArray<AgyWorkflowStep> | null =
+      input.steps !== undefined
+        ? input.steps
+        : latest !== undefined
+          ? parseStepsJson(latest.steps_json)
+          : null;
     const stepsJson =
       steps === null
         ? null

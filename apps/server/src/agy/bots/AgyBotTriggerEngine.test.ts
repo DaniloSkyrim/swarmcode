@@ -206,7 +206,30 @@ describe("AgyBotTriggerEngine", () => {
           yield* TestClock.setTime(Date.parse("2026-12-07T10:31:00.000Z"));
           expect(yield* engine.tickCronNow()).toEqual([cronTrig.trigger.id]);
 
-          // 2. Repo change trigger watches git snapshot + pathGlobs + debounceSec.
+          // 1b. Cron trigger with misfire:"skip" fires on time (0ms late) and skips genuinely overdue runs.
+          const skipCronTrig = yield* engine.upsert({
+            botId: BOT_A,
+            name: "Skip-policy hourly",
+            kind: "cron",
+            prompt: "Hourly digest",
+            config: {
+              kind: "cron",
+              expression: "0 * * * *",
+              timezone: "UTC",
+              misfire: "skip",
+            },
+          });
+          expect(skipCronTrig.trigger.nextRunAt).toBe("2026-12-07T11:00:00.000Z");
+          yield* TestClock.setTime(Date.parse("2026-12-07T11:00:00.000Z"));
+          const firedOnTime = yield* engine.tickCronNow();
+          expect(firedOnTime).toContain(skipCronTrig.trigger.id);
+
+          // Advance 2 hours past the 12:00 slot -> overdue misfire is skipped under misfire:"skip".
+          yield* TestClock.setTime(Date.parse("2026-12-07T12:05:00.000Z"));
+          const firedOverdue = yield* engine.tickCronNow();
+          expect(firedOverdue).not.toContain(skipCronTrig.trigger.id);
+
+          // 2. Repo change trigger watches git snapshot + pathGlobs + clean-commit diff + debounceSec.
           const repoTrig = yield* engine.upsert({
             botId: BOT_A,
             name: "Server watcher",
@@ -222,10 +245,20 @@ describe("AgyBotTriggerEngine", () => {
           });
           // First poll seeds snapshot.
           expect(yield* engine.pollRepoChangesNow()).toEqual([]);
+          // Clean commit changing unrelated docs/ file must NOT match pathGlobs:["apps/server/**"].
+          repoInspectValue = {
+            branch: "main",
+            headSha: "1a1a1a1a1a",
+            changedFiles: [],
+            committedFiles: ["docs/README.md"],
+          };
+          expect(yield* engine.pollRepoChangesNow()).toEqual([]);
+          // Clean commit changing apps/server/** DOES match pathGlobs.
           repoInspectValue = {
             branch: "main",
             headSha: "2222222222",
-            changedFiles: ["apps/server/src/ws.ts"],
+            changedFiles: [],
+            committedFiles: ["apps/server/src/ws.ts"],
           };
           expect(yield* engine.pollRepoChangesNow()).toEqual([repoTrig.trigger.id]);
           // Immediate second change within debounceSec is suppressed.
@@ -367,6 +400,35 @@ describe("AgyBotTriggerEngine", () => {
               status: "completed",
             } as never,
           });
+          // Tool transitioning running -> failed must record count=1, errorCount=1 (no double-count).
+          yield* publish({
+            id: EventId.make("ev-2b"),
+            type: "turn-item.updated",
+            threadId: THREAD_A,
+            runId,
+            providerInstanceId: selection.instanceId,
+            occurredAt: NOW_UTC,
+            payload: {
+              id: TurnItemId.make("item-tool-2"),
+              runId,
+              type: "command_execution",
+              status: "running",
+            } as never,
+          });
+          yield* publish({
+            id: EventId.make("ev-2c"),
+            type: "turn-item.updated",
+            threadId: THREAD_A,
+            runId,
+            providerInstanceId: selection.instanceId,
+            occurredAt: NOW_UTC,
+            payload: {
+              id: TurnItemId.make("item-tool-2"),
+              runId,
+              type: "command_execution",
+              status: "failed",
+            } as never,
+          });
           yield* publish({
             id: EventId.make("ev-3"),
             type: "provider-turn.updated",
@@ -416,6 +478,7 @@ describe("AgyBotTriggerEngine", () => {
           expect(recorded?.cachedTokens).toBe(100);
           expect(recorded?.toolsInvoked).toEqual([
             { name: "space_write", count: 1, errorCount: 0 },
+            { name: "command_execution", count: 1, errorCount: 1 },
           ]);
 
           // Silence unused ref lint.

@@ -21,9 +21,13 @@ describe("cronExpr", () => {
     expect(parsed.dayOfMonthWildcard).toBe(false);
     expect(parsed.dayOfWeekWildcard).toBe(false);
 
-    // Sunday accepts both 0 and 7.
+    // Sunday accepts 0, 7, 7-7 (Sunday only), and 5-7 (Fri-Sun).
     const sunday7 = parseCronExpression("0 8 * * 7");
     expect([...sunday7.daysOfWeek]).toEqual([0]);
+    const sundayRange = parseCronExpression("0 8 * * 7-7");
+    expect([...sundayRange.daysOfWeek]).toEqual([0]);
+    const weekendRange = parseCronExpression("0 8 * * 5-7");
+    expect([...weekendRange.daysOfWeek]).toEqual([5, 6, 0]);
 
     const daily = parseCronExpression("@daily");
     expect([...daily.minutes]).toEqual([0]);
@@ -62,6 +66,13 @@ describe("cronExpr", () => {
     // Leap day 2028-02-29
     const nextLeap = computeNextCronRun("0 0 29 2 *", "UTC", new Date("2026-03-01T00:00:00.000Z"));
     expect(nextLeap.toISOString()).toBe("2028-02-29T00:00:00.000Z");
+
+    // Month-jump boundary: must never overshoot 00:00 on the 1st of a target month (including @yearly).
+    const marchFirst = computeNextCronRun("0 0 1 3 *", "UTC", new Date("2026-02-28T02:00:00.000Z"));
+    expect(marchFirst.toISOString()).toBe("2026-03-01T00:00:00.000Z");
+
+    const yearly = computeNextCronRun("@yearly", "UTC", new Date("2026-01-01T00:01:00.000Z"));
+    expect(yearly.toISOString()).toBe("2027-01-01T00:00:00.000Z");
   });
 
   it("applies Vixie DOM/DOW OR semantics when both are restricted", () => {
@@ -75,10 +86,31 @@ describe("cronExpr", () => {
     expect(matchesCronAt(parsed, "UTC", new Date("2026-12-08T12:00:00.000Z"))).toBe(false);
   });
 
-  it("evaluates misfire policies (skip vs run_once)", () => {
+  it("evaluates misfire policies (on-time grace window vs overdue skip/run_once)", () => {
     const now = new Date("2026-12-07T12:00:00.000Z");
     const pastDue = new Date("2026-12-07T10:00:00.000Z");
 
+    // On-time runs (0ms or within grace window) MUST fire under BOTH skip and run_once.
+    const onTimeExactSkip = evaluateCronMisfire({
+      expression: "0 * * * *",
+      timezone: "UTC",
+      misfire: "skip",
+      scheduledFor: now,
+      now,
+    });
+    expect(onTimeExactSkip.shouldFireNow).toBe(true);
+    expect(onTimeExactSkip.nextRunAt.toISOString()).toBe("2026-12-07T13:00:00.000Z");
+
+    const onTimeGraceSkip = evaluateCronMisfire({
+      expression: "0 * * * *",
+      timezone: "UTC",
+      misfire: "skip",
+      scheduledFor: new Date("2026-12-07T11:59:30.000Z"),
+      now,
+    });
+    expect(onTimeGraceSkip.shouldFireNow).toBe(true);
+
+    // Genuinely overdue runs (> grace window) respect skip vs run_once.
     const skipped = evaluateCronMisfire({
       expression: "0 * * * *",
       timezone: "UTC",
