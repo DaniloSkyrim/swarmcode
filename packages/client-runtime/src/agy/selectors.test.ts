@@ -1,5 +1,6 @@
 import {
   AGY_BOT_PRESENCE_STATES,
+  AGY_SWARM_STRATEGY_MODES,
   BotId,
   EnvironmentId,
   ProviderInstanceId,
@@ -9,21 +10,30 @@ import {
   type AgyBotPresenceEntry,
   type AgyBotPresenceState,
   type AgyNeedsYouItem,
+  type AgySwarmMember,
+  type AgySwarmSnapshot,
+  type AgySwarmTaskGraph,
+  type AgySwarmTaskNode,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  SWARM_STRATEGY_PRESETS,
   botThreadOwners,
   computeBudgetUtilization,
+  computeDagLayout,
+  computeSwarmBudgetBurn,
+  computeSwarmProgress,
   dedupeNeedsYouNotificationKeys,
-  threadNotificationBadgeKey,
   filterNeedsYouItems,
+  getSwarmStrategyPreset,
   groupNeedsYouItems,
   resolveUnifiedBotPresence,
   sortHiveBots,
   sortNeedsYouItems,
   summarizeNeedsYouCounts,
   summarizePresenceCounts,
+  threadNotificationBadgeKey,
   threadsOwnedByBot,
   withUnifiedBotPresence,
   type ScopedNeedsYouItem,
@@ -942,5 +952,491 @@ describe("dedupeNeedsYouNotificationKeys", () => {
     expect(standalone.itemKeys).toEqual([threadNotificationBadgeKey(ENV_LOCAL, thread1)]);
     const union = new Set([threadNotificationBadgeKey(ENV_LOCAL, thread1), ...standalone.itemKeys]);
     expect(union.size).toBe(1);
+  });
+});
+
+function makeTaskNode(
+  overrides: Partial<AgySwarmTaskNode> & Pick<AgySwarmTaskNode, "id">,
+): AgySwarmTaskNode {
+  return {
+    title: `Task ${overrides.id}`,
+    status: "pending",
+    owner: null,
+    dependsOn: [],
+    owns: [],
+    ...overrides,
+  };
+}
+
+function makeSwarmMember(
+  overrides: Partial<AgySwarmMember> & Pick<AgySwarmMember, "name">,
+): AgySwarmMember {
+  return {
+    threadId: ThreadId.make(`thread-${overrides.name}`),
+    role: overrides.name === "coordinator" ? "coordinator" : "worker",
+    addedBy: "coordinator",
+    instanceId: null,
+    model: null,
+    workspace: "inherit",
+    channels: ["main"],
+    brief: null,
+    createdAt: "2026-12-07T12:00:00.000Z",
+    killedAt: null,
+    lastReadSeq: 0,
+    lastPostSeq: null,
+    state: "waiting",
+    activity: null,
+    ...overrides,
+  };
+}
+
+function makeSwarmSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapshot {
+  return {
+    id: "swarm-test",
+    kind: "swarm",
+    title: "Test Swarm",
+    coordinatorThreadId: ThreadId.make("thread-coord"),
+    createdAt: "2026-12-07T12:00:00.000Z",
+    doneAt: null,
+    plan: null,
+    channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
+    members: [makeSwarmMember({ name: "coordinator", role: "coordinator" })],
+    posts: [],
+    head: 0,
+    ...overrides,
+  };
+}
+
+describe("SWARM_STRATEGY_PRESETS and getSwarmStrategyPreset", () => {
+  it("covers all 4 Swarm v2 strategy modes with rich metadata", () => {
+    expect(SWARM_STRATEGY_PRESETS.map((preset) => preset.mode)).toEqual([
+      ...AGY_SWARM_STRATEGY_MODES,
+    ]);
+    for (const mode of AGY_SWARM_STRATEGY_MODES) {
+      const preset = getSwarmStrategyPreset(mode);
+      expect(preset.mode).toBe(mode);
+      expect(preset.label.length).toBeGreaterThan(0);
+      expect(preset.shortDescription.length).toBeGreaterThan(0);
+      expect(preset.defaultStages.length).toBeGreaterThanOrEqual(3);
+      expect(preset.roleTemplates.length).toBeGreaterThanOrEqual(3);
+      expect(preset.providerDiversityHint.length).toBeGreaterThan(0);
+    }
+    expect(getSwarmStrategyPreset("staged_pipeline").recommendedKind).toBe("teamwork");
+    expect(getSwarmStrategyPreset("adversarial").recommendedKind).toBe("boost");
+  });
+});
+
+describe("computeDagLayout", () => {
+  it("returns empty layout for an empty task graph", () => {
+    const layout = computeDagLayout({ nodes: [], ownershipConflicts: [], progressPercent: 0 });
+    expect(layout.nodes).toEqual([]);
+    expect(layout.edges).toEqual([]);
+    expect(layout.layers).toEqual([]);
+    expect(layout.width).toBe(0);
+    expect(layout.height).toBe(0);
+    expect(layout.hasCycle).toBe(false);
+    expect(layout.cycleNodeIds).toEqual([]);
+    expect(layout.criticalPathIds).toEqual([]);
+  });
+
+  it("computes deterministic topological ranks, coordinates, critical path, blocking edges, and conflicts", () => {
+    const dag: AgySwarmTaskGraph = {
+      nodes: [
+        makeTaskNode({ id: "d", status: "pending", dependsOn: ["b", "c", "missing-dep"] }),
+        makeTaskNode({ id: "c", status: "in_progress", dependsOn: ["a", "a"] }),
+        makeTaskNode({ id: "b", status: "done", dependsOn: ["a"] }),
+        makeTaskNode({ id: "e", status: "done", dependsOn: [] }),
+        makeTaskNode({ id: "a", status: "done", dependsOn: [] }),
+        makeTaskNode({ id: "f", status: "pending", dependsOn: ["d"] }),
+      ],
+      ownershipConflicts: [
+        {
+          pathA: "src/a.ts",
+          pathB: "src/*.ts",
+          taskIds: ["b", "c"],
+          owners: ["worker-1", "worker-2"],
+          resolvedByWorktree: false,
+        },
+        {
+          pathA: "src/x.ts",
+          pathB: "src/x.ts",
+          taskIds: ["d", "e"],
+          owners: ["worker-1", "worker-2"],
+          resolvedByWorktree: true,
+        },
+      ],
+      progressPercent: 50,
+    };
+
+    const layout = computeDagLayout(dag, {
+      nodeWidth: 200,
+      nodeHeight: 80,
+      columnGap: 50,
+      rowGap: 20,
+      paddingX: 10,
+      paddingY: 10,
+    });
+
+    expect(layout.hasCycle).toBe(false);
+    expect(layout.cycleNodeIds).toEqual([]);
+    expect(layout.layers.map((layer) => layer.map((item) => item.id))).toEqual([
+      ["a", "e"],
+      ["b", "c"],
+      ["d"],
+      ["f"],
+    ]);
+
+    const byId = new Map(layout.nodes.map((item) => [item.id, item]));
+    expect(byId.get("a")).toMatchObject({ rank: 0, row: 0, x: 10, y: 10, width: 200, height: 80 });
+    expect(byId.get("e")).toMatchObject({ rank: 0, row: 1, x: 10, y: 110 });
+    expect(byId.get("b")).toMatchObject({ rank: 1, row: 0, x: 260, y: 10, hasConflict: true });
+    expect(byId.get("c")).toMatchObject({ rank: 1, row: 1, x: 260, y: 110, hasConflict: true });
+    expect(byId.get("d")).toMatchObject({
+      rank: 2,
+      row: 0,
+      x: 510,
+      y: 10,
+      hasConflict: false,
+      hasWorktreeOverlap: true,
+    });
+    expect(layout.width).toBe(10 * 2 + 4 * 200 + 3 * 50);
+    expect(layout.height).toBe(10 * 2 + 2 * 80 + 1 * 20);
+
+    // Alphabetical tie-break chooses a -> b -> d -> f over a -> c -> d -> f.
+    expect(layout.criticalPathIds).toEqual(["a", "b", "d", "f"]);
+    expect(byId.get("b")?.isCriticalPath).toBe(true);
+    expect(byId.get("c")?.isCriticalPath).toBe(false);
+
+    const edgeById = new Map(layout.edges.map((edge) => [edge.id, edge]));
+    expect(edgeById.get("a->b")).toMatchObject({ isCriticalPath: true, isBlocking: false });
+    expect(edgeById.get("a->c")).toMatchObject({ isCriticalPath: false, isBlocking: false });
+    expect(edgeById.get("c->d")).toMatchObject({ isCriticalPath: false, isBlocking: true });
+    expect(edgeById.get("b->d")).toMatchObject({ isCriticalPath: true, isBlocking: false });
+    expect(edgeById.get("d->f")).toMatchObject({ isCriticalPath: true, isBlocking: true });
+    expect(layout.conflictNodeIds).toEqual(new Set(["b", "c"]));
+    expect(layout.worktreeOverlapNodeIds).toEqual(new Set(["d", "e"]));
+
+    // Input order shuffling produces an identical layout.
+    const reversedLayout = computeDagLayout({
+      ...dag,
+      nodes: [...dag.nodes].reverse(),
+    });
+    expect(reversedLayout.layers.map((layer) => layer.map((item) => item.id))).toEqual(
+      layout.layers.map((layer) => layer.map((item) => item.id)),
+    );
+    expect(reversedLayout.criticalPathIds).toEqual(layout.criticalPathIds);
+  });
+
+  it("detects cycles and self-loops without infinite loops and isolates exact cycle nodes", () => {
+    const cyclicDag: AgySwarmTaskGraph = {
+      nodes: [
+        makeTaskNode({ id: "root", status: "done", dependsOn: [] }),
+        makeTaskNode({ id: "cyc-a", status: "blocked", dependsOn: ["root", "cyc-b"] }),
+        makeTaskNode({ id: "cyc-b", status: "blocked", dependsOn: ["cyc-a"] }),
+        makeTaskNode({ id: "downstream", status: "pending", dependsOn: ["cyc-b"] }),
+        makeTaskNode({ id: "self", status: "failed", dependsOn: ["self"] }),
+      ],
+      ownershipConflicts: [],
+      progressPercent: 20,
+    };
+
+    const layout = computeDagLayout(cyclicDag);
+    expect(layout.hasCycle).toBe(true);
+    expect(layout.cycleNodeIds).toEqual(["cyc-a", "cyc-b", "self"]);
+    expect(layout.criticalPathIds).toEqual(["root"]);
+    expect(layout.nodes).toHaveLength(5);
+
+    const byId = new Map(layout.nodes.map((item) => [item.id, item]));
+    expect(byId.get("root")?.rank).toBe(0);
+    expect(byId.get("cyc-a")?.inCycle).toBe(true);
+    expect(byId.get("cyc-b")?.inCycle).toBe(true);
+    expect(byId.get("self")?.inCycle).toBe(true);
+    expect(byId.get("downstream")?.inCycle).toBe(false);
+    expect(byId.get("downstream")!.rank).toBeGreaterThan(byId.get("cyc-b")!.rank);
+  });
+});
+
+describe("computeSwarmProgress", () => {
+  it("computes weighted DAG progress, excludes cancelled nodes, and only hits 100% when all active nodes are done", () => {
+    expect(computeSwarmProgress(null)).toMatchObject({
+      percent: 0,
+      source: "members",
+      totalNodes: 0,
+    });
+
+    const partialDagSnap = makeSwarmSnapshot({
+      plan: {
+        goal: { title: "Goal", line: "Line" },
+        tasks: {},
+        threads: [],
+        dag: {
+          nodes: [
+            makeTaskNode({ id: "n1", status: "done" }),
+            makeTaskNode({ id: "n2", status: "review" }),
+            makeTaskNode({ id: "n3", status: "in_progress" }),
+            makeTaskNode({ id: "n4", status: "blocked" }),
+            makeTaskNode({ id: "n5", status: "failed" }),
+            makeTaskNode({ id: "n6", status: "ready" }),
+            makeTaskNode({ id: "n7", status: "pending" }),
+            makeTaskNode({ id: "n8", status: "cancelled" }),
+          ],
+          ownershipConflicts: [
+            {
+              pathA: "a.ts",
+              pathB: "a.ts",
+              taskIds: ["n2", "n3"],
+              owners: ["w1", "w2"],
+              resolvedByWorktree: false,
+            },
+            {
+              pathA: "b.ts",
+              pathB: "b.ts",
+              taskIds: ["n4", "n5"],
+              owners: ["w1", "w2"],
+              resolvedByWorktree: true,
+            },
+          ],
+          progressPercent: 0,
+        },
+      },
+    });
+
+    const summary = computeSwarmProgress(partialDagSnap);
+    // Active = 7; weighted = (1.0 + 0.8 + 0.4) / 7 = 2.2 / 7 = 31.428% -> 31
+    expect(summary).toEqual({
+      percent: 31,
+      source: "dag",
+      totalNodes: 8,
+      activeNodes: 7,
+      doneNodes: 1,
+      reviewNodes: 1,
+      inProgressNodes: 1,
+      blockedNodes: 1,
+      failedNodes: 1,
+      readyNodes: 1,
+      pendingNodes: 1,
+      cancelledNodes: 1,
+      conflictCount: 1,
+    });
+
+    // 99 done + 1 review clamps to 99% (never falsely reports 100% until all active are done).
+    const almostDoneNodes = [
+      ...Array.from({ length: 99 }, (_, index) =>
+        makeTaskNode({ id: `done-${index}`, status: "done" }),
+      ),
+      makeTaskNode({ id: "in-review", status: "review" }),
+    ];
+    expect(
+      computeSwarmProgress(
+        makeSwarmSnapshot({
+          plan: {
+            goal: { title: "G", line: "L" },
+            tasks: {},
+            threads: [],
+            dag: { nodes: almostDoneNodes, ownershipConflicts: [], progressPercent: 99 },
+          },
+        }),
+      ).percent,
+    ).toBe(99);
+
+    // All active nodes done + 1 cancelled = 100%.
+    expect(
+      computeSwarmProgress(
+        makeSwarmSnapshot({
+          plan: {
+            goal: { title: "G", line: "L" },
+            tasks: {},
+            threads: [],
+            dag: {
+              nodes: [
+                makeTaskNode({ id: "a", status: "done" }),
+                makeTaskNode({ id: "b", status: "cancelled" }),
+              ],
+              ownershipConflicts: [],
+              progressPercent: 100,
+            },
+          },
+        }),
+      ).percent,
+    ).toBe(100);
+  });
+
+  it("falls back gracefully across milestones, plan tasks, and members", () => {
+    const milestoneProgress = computeSwarmProgress(
+      makeSwarmSnapshot({
+        plan: {
+          goal: { title: "G", line: "L" },
+          tasks: {},
+          threads: [],
+          milestones: [
+            { id: "m1", title: "M1", status: "passed" },
+            { id: "m2", title: "M2", status: "verifying" },
+            { id: "m3", title: "M3", status: "in_progress" },
+            { id: "m4", title: "M4", status: "blocked" },
+          ],
+        },
+      }),
+    );
+    // (1.0 + 0.8 + 0.4 + 0) / 4 = 55%
+    expect(milestoneProgress).toMatchObject({
+      source: "milestones",
+      percent: 55,
+      doneNodes: 1,
+      reviewNodes: 1,
+      inProgressNodes: 1,
+      blockedNodes: 1,
+    });
+
+    const taskProgress = computeSwarmProgress(
+      makeSwarmSnapshot({
+        plan: {
+          goal: { title: "G", line: "L" },
+          tasks: {
+            "worker-done": "Task 1",
+            "worker-working": "Task 2",
+            "worker-pending": "Task 3",
+          },
+          threads: [],
+        },
+        members: [
+          makeSwarmMember({ name: "coordinator", role: "coordinator" }),
+          makeSwarmMember({ name: "worker-done", state: "killed" }),
+          makeSwarmMember({ name: "worker-working", state: "working" }),
+        ],
+      }),
+    );
+    // (1.0 + 0.4 + 0) / 3 = 46.67% -> 47
+    expect(taskProgress).toMatchObject({
+      source: "tasks",
+      percent: 47,
+      doneNodes: 1,
+      inProgressNodes: 1,
+      pendingNodes: 1,
+    });
+
+    const memberProgress = computeSwarmProgress(
+      makeSwarmSnapshot({
+        members: [
+          makeSwarmMember({ name: "coordinator", role: "coordinator", state: "working" }),
+          makeSwarmMember({ name: "worker-1", state: "waiting", lastPostSeq: 4 }),
+          makeSwarmMember({ name: "worker-2", state: "needs-input" }),
+        ],
+      }),
+    );
+    // Only workers counted when present: (0.8 + 0) / 2 = 40%
+    expect(memberProgress).toMatchObject({
+      source: "members",
+      percent: 40,
+      totalNodes: 2,
+      reviewNodes: 1,
+      blockedNodes: 1,
+    });
+  });
+});
+
+describe("computeSwarmBudgetBurn", () => {
+  it("computes swarm and per-member utilization, overrides, totals, and preserves server exceeded status", () => {
+    expect(computeSwarmBudgetBurn(null)).toMatchObject({
+      overallStatus: "ok",
+      totalTokens: 0,
+      totalTurns: 0,
+      totalEstimatedCostUsd: 0,
+    });
+
+    const swarmBudget = defaultAgyOperationalBudget({
+      maxTokensPerRun: 100_000,
+      maxDailySpendUsd: 10,
+      warningThresholdPct: 80,
+    });
+    const defaultWorkerBudget = defaultAgyOperationalBudget({
+      maxTokensPerRun: 20_000,
+      maxTurnsPerRun: 10,
+      warningThresholdPct: 80,
+    });
+    const tightWorkerBudget = defaultAgyOperationalBudget({
+      maxTokensPerRun: 10_000,
+      maxTurnsPerRun: 5,
+      warningThresholdPct: 80,
+    });
+
+    const snapshot = makeSwarmSnapshot({
+      createdAt: "2026-12-07T12:00:00.000Z",
+      plan: {
+        goal: { title: "G", line: "L" },
+        tasks: {},
+        threads: [],
+        budgets: {
+          swarm: swarmBudget,
+          defaultWorker: defaultWorkerBudget,
+        },
+      },
+      members: [
+        makeSwarmMember({
+          name: "coordinator",
+          role: "coordinator",
+          metrics: {
+            turns: 2,
+            inputTokens: 3_000,
+            outputTokens: 1_000,
+            cachedInputTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 4_000,
+          },
+          estimatedCostUsd: 0.1,
+        }),
+        makeSwarmMember({
+          name: "worker-warn",
+          metrics: {
+            turns: 8,
+            inputTokens: 12_000,
+            outputTokens: 4_000,
+            cachedInputTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 16_000,
+          },
+          estimatedCostUsd: 0.2,
+        }),
+        makeSwarmMember({
+          name: "worker-override",
+          budget: tightWorkerBudget,
+          metrics: {
+            turns: 6,
+            inputTokens: 9_000,
+            outputTokens: 2_000,
+            cachedInputTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 11_000,
+          },
+          estimatedCostUsd: 0.35,
+        }),
+        makeSwarmMember({
+          name: "worker-server-flag",
+          budgetStatus: "warning",
+          metrics: {
+            turns: 1,
+            inputTokens: 500,
+            outputTokens: 500,
+            cachedInputTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 1_000,
+          },
+          estimatedCostUsd: 0.05,
+        }),
+      ],
+    });
+
+    const burn = computeSwarmBudgetBurn(snapshot, Date.parse("2026-12-07T12:05:00.000Z"));
+    expect(burn.totalTokens).toBe(32_000);
+    expect(burn.totalTurns).toBe(17);
+    expect(burn.totalEstimatedCostUsd).toBe(0.7);
+    expect(burn.durationSec).toBe(300);
+    expect(burn.swarm?.status).toBe("ok");
+    expect(burn.swarm?.maxPercent).toBe(32);
+    expect(burn.membersByName["worker-warn"]?.status).toBe("warning");
+    expect(burn.membersByName["worker-warn"]?.utilization?.maxPercent).toBe(80);
+    expect(burn.membersByName["worker-override"]?.status).toBe("exceeded");
+    expect(burn.membersByName["worker-override"]?.utilization?.limitingDimension).toBe("runTurns");
+    expect(burn.membersByName["worker-server-flag"]?.status).toBe("warning");
+    expect(burn.overallStatus).toBe("exceeded");
   });
 });

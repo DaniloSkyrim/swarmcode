@@ -12,6 +12,12 @@ import {
   type AgyNeedsYouSource,
   type AgyNeedsYouStatus,
   type AgyOperationalBudget,
+  type AgySwarmKind,
+  type AgySwarmMember,
+  type AgySwarmSnapshot,
+  type AgySwarmStrategyMode,
+  type AgySwarmTaskGraph,
+  type AgySwarmTaskNode,
   type BotId,
   type BotSummary,
   type EnvironmentId,
@@ -19,6 +25,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { BotActivityStatus } from "@t3tools/shared/beePersonality";
+import { msg } from "gt-i18n";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
@@ -1018,5 +1025,1128 @@ export function dedupeNeedsYouNotificationKeys<T extends NeedsYouSelectorSubject
     combinedKeys: [...combinedKeySet],
     distinctItems,
     badgeCount: combinedKeySet.size,
+  };
+}
+
+export interface AgySwarmStrategyRoleTemplate {
+  readonly name: string;
+  readonly roleSummary: string;
+  readonly workspace: "inherit" | "worktree";
+  readonly readOnly?: boolean;
+  readonly stage?: string;
+}
+
+export interface AgySwarmStrategyPreset {
+  readonly mode: AgySwarmStrategyMode;
+  readonly label: string;
+  readonly shortDescription: string;
+  readonly recommendedKind: AgySwarmKind;
+  readonly defaultStages: ReadonlyArray<string>;
+  readonly roleTemplates: ReadonlyArray<AgySwarmStrategyRoleTemplate>;
+  readonly providerDiversityHint: string;
+}
+
+export const SWARM_STRATEGY_PRESETS: ReadonlyArray<AgySwarmStrategyPreset> = [
+  {
+    mode: "coordinator_specialists",
+    label: msg("Coordinator + Specialists"),
+    shortDescription: msg(
+      "Coordinator decomposes work across domain specialists with disjoint file ownership.",
+    ),
+    recommendedKind: "swarm",
+    defaultStages: ["scope", "implement", "verify", "land"],
+    roleTemplates: [
+      {
+        name: "architect",
+        roleSummary: msg("Maps interfaces, contracts, and file boundaries"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "scope",
+      },
+      {
+        name: "backend",
+        roleSummary: msg("Implements server services, persistence, and wire contracts"),
+        workspace: "worktree",
+        stage: "implement",
+      },
+      {
+        name: "frontend",
+        roleSummary: msg("Implements multi-surface UI flows and client state"),
+        workspace: "worktree",
+        stage: "implement",
+      },
+      {
+        name: "verifier",
+        roleSummary: msg("Runs targeted verification checks and audits for regressions"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "verify",
+      },
+    ],
+    providerDiversityHint: msg(
+      "Pair a high-reasoning coordinator with specialist workers on fast coding models and an independent verifier.",
+    ),
+  },
+  {
+    mode: "fanout_fanin",
+    label: msg("Fan-out / Fan-in"),
+    shortDescription: msg(
+      "Parallel workers execute independent slices concurrently, then a synthesizer consolidates results.",
+    ),
+    recommendedKind: "swarm",
+    defaultStages: ["shard", "parallel_execute", "synthesize"],
+    roleTemplates: [
+      {
+        name: "worker-1",
+        roleSummary: msg("Processes shard 1 in an isolated worktree"),
+        workspace: "worktree",
+        stage: "parallel_execute",
+      },
+      {
+        name: "worker-2",
+        roleSummary: msg("Processes shard 2 in an isolated worktree"),
+        workspace: "worktree",
+        stage: "parallel_execute",
+      },
+      {
+        name: "worker-3",
+        roleSummary: msg("Processes shard 3 in an isolated worktree"),
+        workspace: "worktree",
+        stage: "parallel_execute",
+      },
+      {
+        name: "synthesizer",
+        roleSummary: msg("Aggregates shard outputs, resolves overlaps, and lands cleanly"),
+        workspace: "inherit",
+        stage: "synthesize",
+      },
+    ],
+    providerDiversityHint: msg(
+      "Spread parallel shards across available provider accounts to maximize throughput and avoid quota bottlenecks.",
+    ),
+  },
+  {
+    mode: "staged_pipeline",
+    label: msg("Staged Pipeline"),
+    shortDescription: msg(
+      "Sequential dependency waves (explore -> design -> build -> verify) with explicit handoff gates.",
+    ),
+    recommendedKind: "teamwork",
+    defaultStages: ["explore", "design", "build", "verify"],
+    roleTemplates: [
+      {
+        name: "explorer",
+        roleSummary: msg("Audits existing architecture, invariants, and constraints"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "explore",
+      },
+      {
+        name: "designer",
+        roleSummary: msg("Defines schemas, interfaces, and acceptance criteria"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "design",
+      },
+      {
+        name: "builder",
+        roleSummary: msg("Implements each wave cleanly in an isolated worktree"),
+        workspace: "worktree",
+        stage: "build",
+      },
+      {
+        name: "qa",
+        roleSummary: msg("Validates tests, edge cases, and release readiness"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "verify",
+      },
+    ],
+    providerDiversityHint: msg(
+      "Use high-reasoning models for explore, design, and verify gates with fast coding models for build waves.",
+    ),
+  },
+  {
+    mode: "adversarial",
+    label: msg("Adversarial"),
+    shortDescription: msg(
+      "Solver builds and iterates against independent critic, challenger, and auditor review passes.",
+    ),
+    recommendedKind: "boost",
+    defaultStages: ["solve", "challenge", "harden", "audit"],
+    roleTemplates: [
+      {
+        name: "solver",
+        roleSummary: msg("Builds the primary solution and fixes verified findings"),
+        workspace: "worktree",
+        stage: "solve",
+      },
+      {
+        name: "critic",
+        roleSummary: msg("Reviews correctness, edge cases, and architectural flaws"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "challenge",
+      },
+      {
+        name: "challenger",
+        roleSummary: msg("Stress-tests adversarial inputs, failure modes, and regressions"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "challenge",
+      },
+      {
+        name: "auditor",
+        roleSummary: msg("Verifies evidence, fixes, and final release sign-off"),
+        workspace: "inherit",
+        readOnly: true,
+        stage: "audit",
+      },
+    ],
+    providerDiversityHint: msg(
+      "Use distinct model families or provider accounts for solver versus critic, challenger, and auditor to avoid shared blind spots.",
+    ),
+  },
+];
+
+const SWARM_STRATEGY_PRESET_BY_MODE: Readonly<
+  Record<AgySwarmStrategyMode, AgySwarmStrategyPreset>
+> = {
+  coordinator_specialists: SWARM_STRATEGY_PRESETS[0]!,
+  fanout_fanin: SWARM_STRATEGY_PRESETS[1]!,
+  staged_pipeline: SWARM_STRATEGY_PRESETS[2]!,
+  adversarial: SWARM_STRATEGY_PRESETS[3]!,
+};
+
+export function getSwarmStrategyPreset(mode: AgySwarmStrategyMode): AgySwarmStrategyPreset {
+  return SWARM_STRATEGY_PRESET_BY_MODE[mode];
+}
+
+export interface AgySwarmDagLayoutOptions {
+  readonly nodeWidth?: number;
+  readonly nodeHeight?: number;
+  readonly columnGap?: number;
+  readonly rowGap?: number;
+  readonly paddingX?: number;
+  readonly paddingY?: number;
+}
+
+export interface AgySwarmDagLayoutNode {
+  readonly node: AgySwarmTaskNode;
+  readonly id: string;
+  readonly rank: number;
+  readonly row: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly isCriticalPath: boolean;
+  readonly inCycle: boolean;
+  readonly hasConflict: boolean;
+  readonly hasWorktreeOverlap: boolean;
+}
+
+export interface AgySwarmDagLayoutEdge {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  readonly isCriticalPath: boolean;
+  readonly isBlocking: boolean;
+  readonly isCycleEdge: boolean;
+}
+
+export interface AgySwarmDagLayout {
+  readonly nodes: ReadonlyArray<AgySwarmDagLayoutNode>;
+  readonly edges: ReadonlyArray<AgySwarmDagLayoutEdge>;
+  readonly layers: ReadonlyArray<ReadonlyArray<AgySwarmDagLayoutNode>>;
+  readonly width: number;
+  readonly height: number;
+  readonly hasCycle: boolean;
+  readonly cycleNodeIds: ReadonlyArray<string>;
+  readonly criticalPathIds: ReadonlyArray<string>;
+  readonly conflictNodeIds: ReadonlySet<string>;
+  readonly worktreeOverlapNodeIds: ReadonlySet<string>;
+}
+
+const DEFAULT_DAG_NODE_WIDTH = 220;
+const DEFAULT_DAG_NODE_HEIGHT = 84;
+const DEFAULT_DAG_COLUMN_GAP = 64;
+const DEFAULT_DAG_ROW_GAP = 24;
+const DEFAULT_DAG_PADDING_X = 24;
+const DEFAULT_DAG_PADDING_Y = 24;
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function insertSortedUnique(list: string[], value: string): void {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const cmp = compareCodeUnits(list[mid]!, value);
+    if (cmp === 0) return;
+    if (cmp < 0) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  list.splice(low, 0, value);
+}
+
+function findCycleNodeIds(
+  nodeIds: readonly string[],
+  adjacency: ReadonlyMap<string, readonly string[]>,
+): Set<string> {
+  const nodeSet = new Set(nodeIds);
+  const indexById = new Map<string, number>();
+  const lowLinkById = new Map<string, number>();
+  const onStack = new Set<string>();
+  const tarjanStack: string[] = [];
+  const cycleNodes = new Set<string>();
+  let nextIndex = 0;
+
+  for (const id of nodeIds) {
+    const neighbors = adjacency.get(id) ?? [];
+    if (neighbors.includes(id)) {
+      cycleNodes.add(id);
+    }
+  }
+
+  // Iterative Tarjan SCC so arbitrarily deep malformed graphs never overflow the call stack.
+  for (const startId of nodeIds) {
+    if (indexById.has(startId)) continue;
+    const frames: Array<{ id: string; neighbors: readonly string[]; cursor: number }> = [
+      {
+        id: startId,
+        neighbors: (adjacency.get(startId) ?? []).filter((neighbor) => nodeSet.has(neighbor)),
+        cursor: 0,
+      },
+    ];
+    indexById.set(startId, nextIndex);
+    lowLinkById.set(startId, nextIndex);
+    nextIndex += 1;
+    tarjanStack.push(startId);
+    onStack.add(startId);
+
+    while (frames.length > 0) {
+      const top = frames[frames.length - 1]!;
+      if (top.cursor < top.neighbors.length) {
+        const neighbor = top.neighbors[top.cursor]!;
+        top.cursor += 1;
+        if (!indexById.has(neighbor)) {
+          indexById.set(neighbor, nextIndex);
+          lowLinkById.set(neighbor, nextIndex);
+          nextIndex += 1;
+          tarjanStack.push(neighbor);
+          onStack.add(neighbor);
+          frames.push({
+            id: neighbor,
+            neighbors: (adjacency.get(neighbor) ?? []).filter((next) => nodeSet.has(next)),
+            cursor: 0,
+          });
+        } else if (onStack.has(neighbor)) {
+          lowLinkById.set(top.id, Math.min(lowLinkById.get(top.id)!, indexById.get(neighbor)!));
+        }
+      } else {
+        frames.pop();
+        if (frames.length > 0) {
+          const parent = frames[frames.length - 1]!;
+          lowLinkById.set(
+            parent.id,
+            Math.min(lowLinkById.get(parent.id)!, lowLinkById.get(top.id)!),
+          );
+        }
+        if (lowLinkById.get(top.id) === indexById.get(top.id)) {
+          const component: string[] = [];
+          while (tarjanStack.length > 0) {
+            const member = tarjanStack.pop()!;
+            onStack.delete(member);
+            component.push(member);
+            if (member === top.id) break;
+          }
+          if (component.length > 1) {
+            for (const member of component) {
+              cycleNodes.add(member);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return cycleNodes;
+}
+
+/**
+ * Computes a deterministic left-to-right layered DAG layout (Kahn's topological rank, alphabetical
+ * tie-breaking, iterative SCC cycle detection, critical path, blocking-edge flags, and coordinates).
+ */
+export function computeDagLayout(
+  dag: AgySwarmTaskGraph,
+  options: AgySwarmDagLayoutOptions = {},
+): AgySwarmDagLayout {
+  const nodeWidth =
+    options.nodeWidth !== undefined && Number.isFinite(options.nodeWidth) && options.nodeWidth > 0
+      ? options.nodeWidth
+      : DEFAULT_DAG_NODE_WIDTH;
+  const nodeHeight =
+    options.nodeHeight !== undefined &&
+    Number.isFinite(options.nodeHeight) &&
+    options.nodeHeight > 0
+      ? options.nodeHeight
+      : DEFAULT_DAG_NODE_HEIGHT;
+  const columnGap =
+    options.columnGap !== undefined && Number.isFinite(options.columnGap) && options.columnGap >= 0
+      ? options.columnGap
+      : DEFAULT_DAG_COLUMN_GAP;
+  const rowGap =
+    options.rowGap !== undefined && Number.isFinite(options.rowGap) && options.rowGap >= 0
+      ? options.rowGap
+      : DEFAULT_DAG_ROW_GAP;
+  const paddingX =
+    options.paddingX !== undefined && Number.isFinite(options.paddingX) && options.paddingX >= 0
+      ? options.paddingX
+      : DEFAULT_DAG_PADDING_X;
+  const paddingY =
+    options.paddingY !== undefined && Number.isFinite(options.paddingY) && options.paddingY >= 0
+      ? options.paddingY
+      : DEFAULT_DAG_PADDING_Y;
+
+  const conflictNodeIds = new Set<string>();
+  const worktreeOverlapNodeIds = new Set<string>();
+  for (const conflict of dag.ownershipConflicts) {
+    const targetSet = conflict.resolvedByWorktree ? worktreeOverlapNodeIds : conflictNodeIds;
+    for (const taskId of conflict.taskIds) {
+      targetSet.add(taskId);
+    }
+  }
+
+  const nodeById = new Map<string, AgySwarmTaskNode>();
+  for (const node of dag.nodes) {
+    nodeById.set(node.id, node);
+  }
+  const allNodeIds = [...nodeById.keys()].sort(compareCodeUnits);
+
+  if (allNodeIds.length === 0) {
+    return {
+      nodes: [],
+      edges: [],
+      layers: [],
+      width: 0,
+      height: 0,
+      hasCycle: false,
+      cycleNodeIds: [],
+      criticalPathIds: [],
+      conflictNodeIds,
+      worktreeOverlapNodeIds,
+    };
+  }
+
+  const validDepsById = new Map<string, string[]>();
+  const dependentsById = new Map<string, string[]>();
+  const inDegree = new Map<string, number>();
+
+  for (const id of allNodeIds) {
+    validDepsById.set(id, []);
+    dependentsById.set(id, []);
+    inDegree.set(id, 0);
+  }
+
+  for (const id of allNodeIds) {
+    const node = nodeById.get(id)!;
+    const uniqueDeps = [...new Set(node.dependsOn.filter((depId) => nodeById.has(depId)))].sort(
+      compareCodeUnits,
+    );
+    validDepsById.set(id, uniqueDeps);
+    inDegree.set(id, uniqueDeps.length);
+    for (const depId of uniqueDeps) {
+      dependentsById.get(depId)!.push(id);
+    }
+  }
+
+  for (const id of allNodeIds) {
+    dependentsById.get(id)!.sort(compareCodeUnits);
+  }
+
+  const readyQueue: string[] = [];
+  const rankById = new Map<string, number>();
+  for (const id of allNodeIds) {
+    if (inDegree.get(id) === 0) {
+      readyQueue.push(id);
+      rankById.set(id, 0);
+    }
+  }
+
+  const topoOrder: string[] = [];
+  const visited = new Set<string>();
+  while (readyQueue.length > 0) {
+    const current = readyQueue.shift()!;
+    topoOrder.push(current);
+    visited.add(current);
+    const currentRank = rankById.get(current) ?? 0;
+    for (const dependent of dependentsById.get(current) ?? []) {
+      const candidateRank = currentRank + 1;
+      const existingRank = rankById.get(dependent);
+      if (existingRank === undefined || candidateRank > existingRank) {
+        rankById.set(dependent, candidateRank);
+      }
+      const remaining = (inDegree.get(dependent) ?? 0) - 1;
+      inDegree.set(dependent, remaining);
+      if (remaining === 0) {
+        insertSortedUnique(readyQueue, dependent);
+      }
+    }
+  }
+
+  const unvisitedIds = allNodeIds.filter((id) => !visited.has(id));
+  const hasCycle = unvisitedIds.length > 0;
+  const cycleNodeSet = hasCycle
+    ? findCycleNodeIds(unvisitedIds, dependentsById)
+    : new Set<string>();
+  const cycleNodeIds = [...cycleNodeSet].sort(compareCodeUnits);
+
+  if (hasCycle) {
+    let acyclicMaxRank = -1;
+    for (const id of topoOrder) {
+      acyclicMaxRank = Math.max(acyclicMaxRank, rankById.get(id) ?? 0);
+    }
+    const baseCycleRank = acyclicMaxRank + 1;
+
+    for (const id of cycleNodeIds) {
+      let rank = baseCycleRank;
+      for (const depId of validDepsById.get(id) ?? []) {
+        const depRank = rankById.get(depId);
+        if (depRank !== undefined) {
+          rank = Math.max(rank, depRank + 1);
+        }
+      }
+      rankById.set(id, rank);
+    }
+
+    const downstreamIds = unvisitedIds.filter((id) => !cycleNodeSet.has(id));
+    if (downstreamIds.length > 0) {
+      const downstreamSet = new Set(downstreamIds);
+      const downstreamInDegree = new Map<string, number>();
+      const downstreamQueue: string[] = [];
+      for (const id of downstreamIds) {
+        const depsInDownstream = (validDepsById.get(id) ?? []).filter((depId) =>
+          downstreamSet.has(depId),
+        );
+        downstreamInDegree.set(id, depsInDownstream.length);
+        if (depsInDownstream.length === 0) {
+          downstreamQueue.push(id);
+        }
+      }
+      while (downstreamQueue.length > 0) {
+        const current = downstreamQueue.shift()!;
+        let rank = baseCycleRank;
+        for (const depId of validDepsById.get(current) ?? []) {
+          const depRank = rankById.get(depId);
+          if (depRank !== undefined) {
+            rank = Math.max(rank, depRank + 1);
+          }
+        }
+        rankById.set(current, rank);
+        for (const dependent of dependentsById.get(current) ?? []) {
+          if (!downstreamSet.has(dependent)) continue;
+          const remaining = (downstreamInDegree.get(dependent) ?? 0) - 1;
+          downstreamInDegree.set(dependent, remaining);
+          if (remaining === 0) {
+            insertSortedUnique(downstreamQueue, dependent);
+          }
+        }
+      }
+      for (const id of downstreamIds) {
+        if (!rankById.has(id)) {
+          rankById.set(id, baseCycleRank);
+        }
+      }
+    }
+  }
+
+  // Critical path across the acyclic subgraph (longest dependency chain by node count).
+  const longestLenById = new Map<string, number>();
+  const prevOnLongestById = new Map<string, string | null>();
+  let bestEndId: string | null = null;
+  let bestLen = 0;
+
+  for (const id of topoOrder) {
+    let bestDep: string | null = null;
+    let bestDepLen = 0;
+    for (const depId of validDepsById.get(id) ?? []) {
+      const depLen = longestLenById.get(depId) ?? 0;
+      if (
+        depLen > bestDepLen ||
+        (depLen === bestDepLen &&
+          depLen > 0 &&
+          (bestDep === null || compareCodeUnits(depId, bestDep) < 0))
+      ) {
+        bestDepLen = depLen;
+        bestDep = depId;
+      }
+    }
+    const totalLen = bestDepLen + 1;
+    longestLenById.set(id, totalLen);
+    prevOnLongestById.set(id, bestDep);
+    if (
+      totalLen > bestLen ||
+      (totalLen === bestLen && bestEndId !== null && compareCodeUnits(id, bestEndId) < 0)
+    ) {
+      bestLen = totalLen;
+      bestEndId = id;
+    }
+  }
+
+  const criticalPathIds: string[] = [];
+  for (let cursor = bestEndId; cursor !== null; cursor = prevOnLongestById.get(cursor) ?? null) {
+    criticalPathIds.push(cursor);
+  }
+  criticalPathIds.reverse();
+
+  const criticalNodeSet = new Set(criticalPathIds);
+  const criticalEdgeKeys = new Set<string>();
+  for (let i = 0; i < criticalPathIds.length - 1; i += 1) {
+    criticalEdgeKeys.add(`${criticalPathIds[i]!}->${criticalPathIds[i + 1]!}`);
+  }
+
+  let maxRank = 0;
+  for (const id of allNodeIds) {
+    maxRank = Math.max(maxRank, rankById.get(id) ?? 0);
+  }
+
+  const idsByRank: string[][] = Array.from({ length: maxRank + 1 }, () => []);
+  for (const id of allNodeIds) {
+    const rank = rankById.get(id) ?? 0;
+    idsByRank[rank]!.push(id);
+  }
+
+  const layers: AgySwarmDagLayoutNode[][] = [];
+  const layoutNodes: AgySwarmDagLayoutNode[] = [];
+  let maxRows = 0;
+
+  for (let rank = 0; rank < idsByRank.length; rank += 1) {
+    const layerIds = idsByRank[rank]!.sort(compareCodeUnits);
+    maxRows = Math.max(maxRows, layerIds.length);
+    const layerNodes: AgySwarmDagLayoutNode[] = [];
+    for (let row = 0; row < layerIds.length; row += 1) {
+      const id = layerIds[row]!;
+      const node = nodeById.get(id)!;
+      const layoutNode: AgySwarmDagLayoutNode = {
+        node,
+        id,
+        rank,
+        row,
+        x: paddingX + rank * (nodeWidth + columnGap),
+        y: paddingY + row * (nodeHeight + rowGap),
+        width: nodeWidth,
+        height: nodeHeight,
+        isCriticalPath: criticalNodeSet.has(id),
+        inCycle: cycleNodeSet.has(id),
+        hasConflict: conflictNodeIds.has(id),
+        hasWorktreeOverlap: worktreeOverlapNodeIds.has(id),
+      };
+      layerNodes.push(layoutNode);
+      layoutNodes.push(layoutNode);
+    }
+    layers.push(layerNodes);
+  }
+
+  const edges: AgySwarmDagLayoutEdge[] = [];
+  for (const toId of allNodeIds) {
+    for (const fromId of validDepsById.get(toId) ?? []) {
+      const edgeId = `${fromId}->${toId}`;
+      const sourceNode = nodeById.get(fromId)!;
+      edges.push({
+        id: edgeId,
+        from: fromId,
+        to: toId,
+        isCriticalPath: criticalEdgeKeys.has(edgeId),
+        isBlocking: sourceNode.status !== "done",
+        isCycleEdge: fromId === toId || (cycleNodeSet.has(fromId) && cycleNodeSet.has(toId)),
+      });
+    }
+  }
+  edges.sort((left, right) => compareCodeUnits(left.id, right.id));
+
+  const columnCount = layers.length;
+  const width = paddingX * 2 + columnCount * nodeWidth + Math.max(0, columnCount - 1) * columnGap;
+  const height = paddingY * 2 + maxRows * nodeHeight + Math.max(0, maxRows - 1) * rowGap;
+
+  return {
+    nodes: layoutNodes,
+    edges,
+    layers,
+    width,
+    height,
+    hasCycle,
+    cycleNodeIds,
+    criticalPathIds,
+    conflictNodeIds,
+    worktreeOverlapNodeIds,
+  };
+}
+
+export type AgySwarmProgressSource = "dag" | "milestones" | "tasks" | "members";
+
+export interface AgySwarmProgressSummary {
+  readonly percent: number;
+  readonly source: AgySwarmProgressSource;
+  readonly totalNodes: number;
+  readonly activeNodes: number;
+  readonly doneNodes: number;
+  readonly reviewNodes: number;
+  readonly inProgressNodes: number;
+  readonly blockedNodes: number;
+  readonly failedNodes: number;
+  readonly readyNodes: number;
+  readonly pendingNodes: number;
+  readonly cancelledNodes: number;
+  readonly conflictCount: number;
+}
+
+const PROGRESS_WEIGHT_DONE = 1;
+const PROGRESS_WEIGHT_REVIEW = 0.8;
+const PROGRESS_WEIGHT_IN_PROGRESS = 0.4;
+
+function computeWeightedProgressPercent(
+  counts: {
+    readonly activeNodes: number;
+    readonly doneNodes: number;
+    readonly reviewNodes: number;
+    readonly inProgressNodes: number;
+  },
+  isSwarmDone: boolean,
+): number {
+  if (counts.activeNodes <= 0) {
+    return isSwarmDone ? 100 : 0;
+  }
+  if (counts.doneNodes === counts.activeNodes) {
+    return 100;
+  }
+  const weighted =
+    counts.doneNodes * PROGRESS_WEIGHT_DONE +
+    counts.reviewNodes * PROGRESS_WEIGHT_REVIEW +
+    counts.inProgressNodes * PROGRESS_WEIGHT_IN_PROGRESS;
+  const rounded = Math.round((weighted / counts.activeNodes) * 100);
+  return Math.min(99, Math.max(0, rounded));
+}
+
+function classifyMemberProgressBucket(
+  member: Pick<AgySwarmMember, "state" | "paused" | "lastFailureClass" | "lastPostSeq">,
+): "done" | "review" | "in_progress" | "blocked" | "failed" | "ready" {
+  if (member.state === "killed") {
+    return member.lastFailureClass != null ? "failed" : "done";
+  }
+  if (member.state === "working") {
+    return "in_progress";
+  }
+  if (member.state === "needs-input") {
+    return "blocked";
+  }
+  if (member.state === "stopped") {
+    return member.lastFailureClass != null ? "failed" : "blocked";
+  }
+  if (member.lastFailureClass != null) {
+    return "failed";
+  }
+  if (member.paused === true) {
+    return "blocked";
+  }
+  return member.lastPostSeq !== null ? "review" : "ready";
+}
+
+/**
+ * Computes real Swarm progress percentage (0..100) and status counts with deterministic fallbacks:
+ * Task DAG -> Milestones -> Plan tasks + worker states -> Members.
+ */
+export function computeSwarmProgress(
+  snapshot: Pick<AgySwarmSnapshot, "plan" | "members" | "doneAt"> | null | undefined,
+): AgySwarmProgressSummary {
+  if (snapshot == null) {
+    return {
+      percent: 0,
+      source: "members",
+      totalNodes: 0,
+      activeNodes: 0,
+      doneNodes: 0,
+      reviewNodes: 0,
+      inProgressNodes: 0,
+      blockedNodes: 0,
+      failedNodes: 0,
+      readyNodes: 0,
+      pendingNodes: 0,
+      cancelledNodes: 0,
+      conflictCount: 0,
+    };
+  }
+
+  const isSwarmDone = snapshot.doneAt !== null;
+  let doneNodes = 0;
+  let reviewNodes = 0;
+  let inProgressNodes = 0;
+  let blockedNodes = 0;
+  let failedNodes = 0;
+  let readyNodes = 0;
+  let pendingNodes = 0;
+  let cancelledNodes = 0;
+
+  const dag = snapshot.plan?.dag;
+  if (dag !== undefined && dag.nodes.length > 0) {
+    for (const node of dag.nodes) {
+      switch (node.status) {
+        case "done":
+          doneNodes += 1;
+          break;
+        case "review":
+          reviewNodes += 1;
+          break;
+        case "in_progress":
+          inProgressNodes += 1;
+          break;
+        case "blocked":
+          blockedNodes += 1;
+          break;
+        case "failed":
+          failedNodes += 1;
+          break;
+        case "ready":
+          readyNodes += 1;
+          break;
+        case "pending":
+          pendingNodes += 1;
+          break;
+        case "cancelled":
+          cancelledNodes += 1;
+          break;
+      }
+    }
+    const totalNodes = dag.nodes.length;
+    const activeNodes = totalNodes - cancelledNodes;
+    const conflictCount = dag.ownershipConflicts.filter(
+      (conflict) => !conflict.resolvedByWorktree,
+    ).length;
+    return {
+      percent: computeWeightedProgressPercent(
+        { activeNodes, doneNodes, reviewNodes, inProgressNodes },
+        isSwarmDone,
+      ),
+      source: "dag",
+      totalNodes,
+      activeNodes,
+      doneNodes,
+      reviewNodes,
+      inProgressNodes,
+      blockedNodes,
+      failedNodes,
+      readyNodes,
+      pendingNodes,
+      cancelledNodes,
+      conflictCount,
+    };
+  }
+
+  const milestones = snapshot.plan?.milestones;
+  if (milestones !== undefined && milestones.length > 0) {
+    for (const milestone of milestones) {
+      switch (milestone.status) {
+        case "passed":
+          doneNodes += 1;
+          break;
+        case "verifying":
+          reviewNodes += 1;
+          break;
+        case "in_progress":
+          inProgressNodes += 1;
+          break;
+        case "blocked":
+          blockedNodes += 1;
+          break;
+        case "pending":
+          pendingNodes += 1;
+          break;
+      }
+    }
+    const totalNodes = milestones.length;
+    return {
+      percent: computeWeightedProgressPercent(
+        { activeNodes: totalNodes, doneNodes, reviewNodes, inProgressNodes },
+        isSwarmDone,
+      ),
+      source: "milestones",
+      totalNodes,
+      activeNodes: totalNodes,
+      doneNodes,
+      reviewNodes,
+      inProgressNodes,
+      blockedNodes,
+      failedNodes,
+      readyNodes,
+      pendingNodes,
+      cancelledNodes,
+      conflictCount: 0,
+    };
+  }
+
+  const membersByName = new Map(snapshot.members.map((member) => [member.name, member]));
+  const taskKeys = snapshot.plan !== null ? Object.keys(snapshot.plan.tasks) : [];
+  if (taskKeys.length > 0) {
+    for (const workerName of taskKeys) {
+      if (isSwarmDone) {
+        doneNodes += 1;
+        continue;
+      }
+      const member = membersByName.get(workerName);
+      if (member === undefined) {
+        pendingNodes += 1;
+        continue;
+      }
+      switch (classifyMemberProgressBucket(member)) {
+        case "done":
+          doneNodes += 1;
+          break;
+        case "review":
+          reviewNodes += 1;
+          break;
+        case "in_progress":
+          inProgressNodes += 1;
+          break;
+        case "blocked":
+          blockedNodes += 1;
+          break;
+        case "failed":
+          failedNodes += 1;
+          break;
+        case "ready":
+          readyNodes += 1;
+          break;
+      }
+    }
+    const totalNodes = taskKeys.length;
+    return {
+      percent: computeWeightedProgressPercent(
+        { activeNodes: totalNodes, doneNodes, reviewNodes, inProgressNodes },
+        isSwarmDone,
+      ),
+      source: "tasks",
+      totalNodes,
+      activeNodes: totalNodes,
+      doneNodes,
+      reviewNodes,
+      inProgressNodes,
+      blockedNodes,
+      failedNodes,
+      readyNodes,
+      pendingNodes,
+      cancelledNodes,
+      conflictCount: 0,
+    };
+  }
+
+  const workerMembers = snapshot.members.filter((member) => member.role === "worker");
+  const targetMembers = workerMembers.length > 0 ? workerMembers : snapshot.members;
+  for (const member of targetMembers) {
+    if (isSwarmDone) {
+      doneNodes += 1;
+      continue;
+    }
+    switch (classifyMemberProgressBucket(member)) {
+      case "done":
+        doneNodes += 1;
+        break;
+      case "review":
+        reviewNodes += 1;
+        break;
+      case "in_progress":
+        inProgressNodes += 1;
+        break;
+      case "blocked":
+        blockedNodes += 1;
+        break;
+      case "failed":
+        failedNodes += 1;
+        break;
+      case "ready":
+        readyNodes += 1;
+        break;
+    }
+  }
+  const totalNodes = targetMembers.length;
+  return {
+    percent: computeWeightedProgressPercent(
+      { activeNodes: totalNodes, doneNodes, reviewNodes, inProgressNodes },
+      isSwarmDone,
+    ),
+    source: "members",
+    totalNodes,
+    activeNodes: totalNodes,
+    doneNodes,
+    reviewNodes,
+    inProgressNodes,
+    blockedNodes,
+    failedNodes,
+    readyNodes,
+    pendingNodes,
+    cancelledNodes,
+    conflictCount: 0,
+  };
+}
+
+export interface AgySwarmMemberBudgetBurn {
+  readonly name: string;
+  readonly tokens: number;
+  readonly turns: number;
+  readonly estimatedCostUsd: number;
+  readonly durationSec: number;
+  readonly budget: AgyOperationalBudget | null;
+  readonly utilization: AgyBudgetUtilizationSummary | null;
+  readonly status: AgyBotBudgetStatus;
+}
+
+export interface AgySwarmBudgetBurnSummary {
+  readonly overallStatus: AgyBotBudgetStatus;
+  readonly swarmBudget: AgyOperationalBudget | null;
+  readonly swarm: AgyBudgetUtilizationSummary | null;
+  readonly membersByName: Readonly<Record<string, AgySwarmMemberBudgetBurn>>;
+  readonly totalTokens: number;
+  readonly totalTurns: number;
+  readonly totalEstimatedCostUsd: number;
+  readonly durationSec: number;
+}
+
+function budgetStatusSeverity(status: AgyBotBudgetStatus | null | undefined): number {
+  if (status === "exceeded") return 2;
+  if (status === "warning") return 1;
+  return 0;
+}
+
+function maxBudgetStatus(
+  left: AgyBotBudgetStatus | null | undefined,
+  right: AgyBotBudgetStatus | null | undefined,
+): AgyBotBudgetStatus {
+  return budgetStatusSeverity(left) >= budgetStatusSeverity(right)
+    ? (left ?? "ok")
+    : (right ?? "ok");
+}
+
+function elapsedSecondsBetween(
+  startedAtIso: string,
+  endedAtIso: string | null | undefined,
+  nowMs: number | undefined,
+): number {
+  const startMs = Date.parse(startedAtIso);
+  if (!Number.isFinite(startMs)) return 0;
+  const parsedEndMs =
+    endedAtIso !== null && endedAtIso !== undefined ? Date.parse(endedAtIso) : Number.NaN;
+  const endMs = Number.isFinite(parsedEndMs) ? parsedEndMs : (nowMs ?? Number.NaN);
+  if (!Number.isFinite(endMs) || endMs <= startMs) return 0;
+  return Math.floor((endMs - startMs) / 1000);
+}
+
+/**
+ * Evaluates swarm-level and per-member operational budget utilization via `computeBudgetUtilization`.
+ * Reconciles computed status with server-reported `member.budgetStatus` so exceeded states never downgrade.
+ * Pass `nowMs` when evaluating active duration limits on an in-flight swarm.
+ */
+export function computeSwarmBudgetBurn(
+  snapshot:
+    | Pick<AgySwarmSnapshot, "createdAt" | "doneAt" | "metrics" | "members" | "plan">
+    | null
+    | undefined,
+  nowMs?: number,
+): AgySwarmBudgetBurnSummary {
+  if (snapshot == null) {
+    return {
+      overallStatus: "ok",
+      swarmBudget: null,
+      swarm: null,
+      membersByName: {},
+      totalTokens: 0,
+      totalTurns: 0,
+      totalEstimatedCostUsd: 0,
+      durationSec: 0,
+    };
+  }
+
+  const defaultWorkerBudget = snapshot.plan?.budgets?.defaultWorker ?? null;
+  const swarmBudget = snapshot.plan?.budgets?.swarm ?? null;
+  const membersByName: Record<string, AgySwarmMemberBudgetBurn> = {};
+
+  let sumMemberTokens = 0;
+  let sumMemberTurns = 0;
+  let sumMemberCostUsd = 0;
+  let overallStatus: AgyBotBudgetStatus = "ok";
+
+  for (const member of snapshot.members) {
+    const tokens = sanitizeNonNegative(member.metrics?.totalTokens ?? 0);
+    const turns = sanitizeNonNegative(member.metrics?.turns ?? 0);
+    const estimatedCostUsd = sanitizeNonNegative(member.estimatedCostUsd ?? 0);
+    const durationSec = elapsedSecondsBetween(
+      member.createdAt,
+      member.killedAt ?? snapshot.doneAt,
+      nowMs,
+    );
+
+    sumMemberTokens += tokens;
+    sumMemberTurns += turns;
+    sumMemberCostUsd += estimatedCostUsd;
+
+    const effectiveBudget = member.budget ?? defaultWorkerBudget;
+    const utilization =
+      effectiveBudget !== null
+        ? computeBudgetUtilization(effectiveBudget, {
+            dailyTokensUsed: tokens,
+            dailySpendUsd: estimatedCostUsd,
+            activeRunTokensUsed: tokens,
+            activeRunTurnsUsed: turns,
+            activeRunDurationSec: durationSec,
+          })
+        : null;
+
+    const status = maxBudgetStatus(utilization?.status, member.budgetStatus);
+    overallStatus = maxBudgetStatus(overallStatus, status);
+
+    membersByName[member.name] = {
+      name: member.name,
+      tokens,
+      turns,
+      estimatedCostUsd: Math.round(estimatedCostUsd * 1_000_000) / 1_000_000,
+      durationSec,
+      budget: effectiveBudget,
+      utilization,
+      status,
+    };
+  }
+
+  const snapshotTokens = sanitizeNonNegative(snapshot.metrics?.totalTokens ?? 0);
+  const snapshotTurns = sanitizeNonNegative(snapshot.metrics?.turns ?? 0);
+  const totalTokens = snapshotTokens > 0 ? snapshotTokens : sumMemberTokens;
+  const totalTurns = snapshotTurns > 0 ? snapshotTurns : sumMemberTurns;
+  const totalEstimatedCostUsd = Math.round(sumMemberCostUsd * 1_000_000) / 1_000_000;
+  const durationSec = elapsedSecondsBetween(snapshot.createdAt, snapshot.doneAt, nowMs);
+
+  const swarm =
+    swarmBudget !== null
+      ? computeBudgetUtilization(swarmBudget, {
+          dailyTokensUsed: totalTokens,
+          dailySpendUsd: totalEstimatedCostUsd,
+          activeRunTokensUsed: totalTokens,
+          activeRunTurnsUsed: totalTurns,
+          activeRunDurationSec: durationSec,
+        })
+      : null;
+
+  overallStatus = maxBudgetStatus(overallStatus, swarm?.status);
+
+  return {
+    overallStatus,
+    swarmBudget,
+    swarm,
+    membersByName,
+    totalTokens,
+    totalTurns,
+    totalEstimatedCostUsd,
+    durationSec,
   };
 }

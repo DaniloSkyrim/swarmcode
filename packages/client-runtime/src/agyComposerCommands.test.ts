@@ -8,6 +8,9 @@ import {
   agyMenuCommands,
   agyNativeCommandNames,
   agyUiCommandRunsOnSelect,
+  applySwarmStrategyToComposerText,
+  extractSwarmStrategyFromComposerText,
+  isSwarmBoardComposerText,
   parseAgyUiCommand,
 } from "./agyComposerCommands.ts";
 
@@ -122,5 +125,107 @@ describe("helpers", () => {
 
   it("lists slash names for /help", () => {
     expect(agyHelpCommandNames(noNative, new Set(["diff"]))).toContain("/diff");
+  });
+});
+
+describe("Swarm v2 composer strategy helpers", () => {
+  it("detects board composer commands without matching /swarm board", () => {
+    expect(isSwarmBoardComposerText("/swarm")).toBe(true);
+    expect(isSwarmBoardComposerText("/swarm build auth")).toBe(true);
+    expect(isSwarmBoardComposerText("/teamwork --strategy=staged_pipeline ship m4")).toBe(true);
+    expect(isSwarmBoardComposerText("/boost harden parser")).toBe(true);
+    expect(isSwarmBoardComposerText("/plan /swarm build auth")).toBe(true);
+
+    expect(isSwarmBoardComposerText("/swarm board")).toBe(false);
+    expect(isSwarmBoardComposerText("  /swarm   board  ")).toBe(false);
+    expect(isSwarmBoardComposerText("/plan build auth")).toBe(false);
+    expect(isSwarmBoardComposerText("build a /swarm feature")).toBe(false);
+    expect(isSwarmBoardComposerText("")).toBe(false);
+  });
+
+  it("extracts active strategy mode only from board command prompts", () => {
+    expect(
+      extractSwarmStrategyFromComposerText("/swarm --strategy=staged_pipeline build auth"),
+    ).toBe("staged_pipeline");
+    expect(extractSwarmStrategyFromComposerText("/teamwork --strategy=fanout_fanin")).toBe(
+      "fanout_fanin",
+    );
+    expect(extractSwarmStrategyFromComposerText("/plan /boost --strategy=adversarial audit")).toBe(
+      "adversarial",
+    );
+    expect(
+      extractSwarmStrategyFromComposerText("/swarm --strategy=coordinator_specialists go"),
+    ).toBe("coordinator_specialists");
+
+    expect(extractSwarmStrategyFromComposerText("/swarm build auth")).toBeNull();
+    expect(extractSwarmStrategyFromComposerText("/swarm --strategy=unknown build auth")).toBeNull();
+    expect(extractSwarmStrategyFromComposerText("/swarm board")).toBeNull();
+    expect(
+      extractSwarmStrategyFromComposerText("/plan --strategy=staged_pipeline build auth"),
+    ).toBeNull();
+    expect(
+      extractSwarmStrategyFromComposerText("--strategy=staged_pipeline build auth"),
+    ).toBeNull();
+  });
+
+  it("inserts, switches, and strips --strategy=<mode> cleanly while leaving /swarm board untouched", () => {
+    // Never interferes with `/swarm board`.
+    expect(applySwarmStrategyToComposerText("/swarm board", "staged_pipeline")).toBe(
+      "/swarm board",
+    );
+    expect(applySwarmStrategyToComposerText("  /swarm board  ", "adversarial")).toBe(
+      "  /swarm board  ",
+    );
+    expect(applySwarmStrategyToComposerText("/swarm board", null)).toBe("/swarm board");
+
+    // Empty and plain-text prompts prepend the default board command.
+    expect(applySwarmStrategyToComposerText("", "staged_pipeline")).toBe(
+      "/swarm --strategy=staged_pipeline ",
+    );
+    expect(applySwarmStrategyToComposerText("", null)).toBe("");
+    expect(applySwarmStrategyToComposerText("Build auth", "fanout_fanin")).toBe(
+      "/swarm --strategy=fanout_fanin Build auth",
+    );
+    expect(applySwarmStrategyToComposerText("Audit auth", "adversarial", "boost")).toBe(
+      "/boost --strategy=adversarial Audit auth",
+    );
+    expect(applySwarmStrategyToComposerText("/plan Build auth", "staged_pipeline")).toBe(
+      "/plan /swarm --strategy=staged_pipeline Build auth",
+    );
+    expect(applySwarmStrategyToComposerText("/plan Build auth", null)).toBe("/plan Build auth");
+
+    // Inserting, switching, and stripping on existing board commands.
+    expect(applySwarmStrategyToComposerText("/swarm", "staged_pipeline")).toBe(
+      "/swarm --strategy=staged_pipeline ",
+    );
+    expect(applySwarmStrategyToComposerText("/swarm Build auth", "staged_pipeline")).toBe(
+      "/swarm --strategy=staged_pipeline Build auth",
+    );
+    expect(
+      applySwarmStrategyToComposerText(
+        "/swarm --strategy=staged_pipeline Build auth",
+        "adversarial",
+      ),
+    ).toBe("/swarm --strategy=adversarial Build auth");
+    expect(
+      applySwarmStrategyToComposerText("/swarm --strategy=staged_pipeline Build auth", null),
+    ).toBe("/swarm Build auth");
+    expect(applySwarmStrategyToComposerText("/teamwork --strategy=fanout_fanin", null)).toBe(
+      "/teamwork ",
+    );
+
+    // Preserves multi-line task formatting on switch and strip.
+    expect(
+      applySwarmStrategyToComposerText(
+        "/plan /teamwork --strategy=fanout_fanin\nLine 1\nLine 2",
+        "staged_pipeline",
+      ),
+    ).toBe("/plan /teamwork --strategy=staged_pipeline\nLine 1\nLine 2");
+    expect(
+      applySwarmStrategyToComposerText(
+        "/plan /teamwork --strategy=fanout_fanin\nLine 1\nLine 2",
+        null,
+      ),
+    ).toBe("/plan /teamwork\nLine 1\nLine 2");
   });
 });

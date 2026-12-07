@@ -3,7 +3,19 @@
 // playbooks, triggers, audit trail, run control, shared spaces, and Show Me v2 workflows).
 import * as Schema from "effect/Schema";
 
-import { AgySwarmMemberName, BotBeePersonality } from "./agy.ts";
+import {
+  AGY_BUDGET_WARNING_MAX_PCT,
+  AGY_BUDGET_WARNING_MIN_PCT,
+  AGY_FAILOVER_TRIGGERS,
+  AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
+  AgyBotBudgetStatus,
+  AgyBudgetExceedAction,
+  AgyFailoverTrigger,
+  AgyFallbackModelEntry,
+  AgyOperationalBudget,
+  AgySwarmMemberName,
+  BotBeePersonality,
+} from "./agy.ts";
 import {
   BotId,
   IsoDateTime,
@@ -24,13 +36,22 @@ import {
   RuntimeMode,
 } from "./providerPolicy.ts";
 
-export const AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH = 5;
+export {
+  AGY_BUDGET_WARNING_MAX_PCT,
+  AGY_BUDGET_WARNING_MIN_PCT,
+  AGY_FAILOVER_TRIGGERS,
+  AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
+  AgyBotBudgetStatus,
+  AgyBudgetExceedAction,
+  AgyFailoverTrigger,
+  AgyFallbackModelEntry,
+  AgyOperationalBudget,
+};
+
+const AGY_BUDGET_WARNING_DEFAULT_PCT = 80;
 export const AGY_FAILOVER_COOLDOWN_MIN_SEC = 30;
 export const AGY_FAILOVER_COOLDOWN_MAX_SEC = 3600;
 export const AGY_FAILOVER_COOLDOWN_DEFAULT_SEC = 120;
-export const AGY_BUDGET_WARNING_MIN_PCT = 50;
-export const AGY_BUDGET_WARNING_MAX_PCT = 99;
-const AGY_BUDGET_WARNING_DEFAULT_PCT = 80;
 export const AGY_BOT_MEMORY_TITLE_MAX_LENGTH = 160;
 export const AGY_BOT_MEMORY_CONTENT_MAX_LENGTH = 8_192;
 export const AGY_BOT_MEMORY_TAGS_MAX_COUNT = 12;
@@ -141,10 +162,6 @@ export const AGY_BOT_PRESENCE_STATES = [
 export const AgyBotPresenceState = Schema.Literals(AGY_BOT_PRESENCE_STATES);
 export type AgyBotPresenceState = typeof AgyBotPresenceState.Type;
 
-const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
-export const AgyBotBudgetStatus = Schema.Literals(AGY_BOT_BUDGET_STATUSES);
-export type AgyBotBudgetStatus = typeof AgyBotBudgetStatus.Type;
-
 export const AgyBotPresenceEntry = Schema.Struct({
   botId: BotId,
   state: AgyBotPresenceState,
@@ -174,35 +191,6 @@ export type AgyBotPresenceDelta = typeof AgyBotPresenceDelta.Type;
 
 export const AgyBotPresenceSubscribeInput = Schema.Struct({});
 export type AgyBotPresenceSubscribeInput = typeof AgyBotPresenceSubscribeInput.Type;
-
-export const AGY_FAILOVER_TRIGGERS = ["usage_limit", "rate_limit", "transient_error"] as const;
-export const AgyFailoverTrigger = Schema.Literals(AGY_FAILOVER_TRIGGERS);
-export type AgyFailoverTrigger = typeof AgyFailoverTrigger.Type;
-
-export const AgyFallbackModelEntry = Schema.Struct({
-  selection: ModelSelection,
-  triggerOn: Schema.Array(AgyFailoverTrigger),
-});
-export type AgyFallbackModelEntry = typeof AgyFallbackModelEntry.Type;
-
-export const AgyBudgetExceedAction = Schema.Literals(["warn", "pause_and_ask", "stop"]);
-export type AgyBudgetExceedAction = typeof AgyBudgetExceedAction.Type;
-
-export const AgyOperationalBudget = Schema.Struct({
-  maxTokensPerRun: Schema.NullOr(PositiveInt),
-  maxTurnsPerRun: Schema.NullOr(PositiveInt),
-  maxDurationSec: Schema.NullOr(PositiveInt),
-  maxDailyTokens: Schema.NullOr(PositiveInt),
-  maxDailySpendUsd: Schema.NullOr(PositiveFinite),
-  warningThresholdPct: Schema.Int.check(
-    Schema.isBetween({
-      minimum: AGY_BUDGET_WARNING_MIN_PCT,
-      maximum: AGY_BUDGET_WARNING_MAX_PCT,
-    }),
-  ),
-  onExceed: AgyBudgetExceedAction,
-});
-export type AgyOperationalBudget = typeof AgyOperationalBudget.Type;
 
 export const AGY_AUTONOMY_APPROVAL_GATES = [
   "shell",

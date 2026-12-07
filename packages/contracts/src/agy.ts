@@ -4,7 +4,56 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
-import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  BotId,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+
+const NonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0));
+const PercentageInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+
+export const AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH = 5;
+export const AGY_BUDGET_WARNING_MIN_PCT = 50;
+export const AGY_BUDGET_WARNING_MAX_PCT = 99;
+
+export const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
+export const AgyBotBudgetStatus = Schema.Literals(AGY_BOT_BUDGET_STATUSES);
+export type AgyBotBudgetStatus = typeof AgyBotBudgetStatus.Type;
+
+export const AGY_FAILOVER_TRIGGERS = ["usage_limit", "rate_limit", "transient_error"] as const;
+export const AgyFailoverTrigger = Schema.Literals(AGY_FAILOVER_TRIGGERS);
+export type AgyFailoverTrigger = typeof AgyFailoverTrigger.Type;
+
+export const AgyFallbackModelEntry = Schema.Struct({
+  selection: ModelSelection,
+  triggerOn: Schema.Array(AgyFailoverTrigger),
+});
+export type AgyFallbackModelEntry = typeof AgyFallbackModelEntry.Type;
+
+export const AgyBudgetExceedAction = Schema.Literals(["warn", "pause_and_ask", "stop"]);
+export type AgyBudgetExceedAction = typeof AgyBudgetExceedAction.Type;
+
+export const AgyOperationalBudget = Schema.Struct({
+  maxTokensPerRun: Schema.NullOr(PositiveInt),
+  maxTurnsPerRun: Schema.NullOr(PositiveInt),
+  maxDurationSec: Schema.NullOr(PositiveInt),
+  maxDailyTokens: Schema.NullOr(PositiveInt),
+  maxDailySpendUsd: Schema.NullOr(PositiveFinite),
+  warningThresholdPct: Schema.Int.check(
+    Schema.isBetween({
+      minimum: AGY_BUDGET_WARNING_MIN_PCT,
+      maximum: AGY_BUDGET_WARNING_MAX_PCT,
+    }),
+  ),
+  onExceed: AgyBudgetExceedAction,
+});
+export type AgyOperationalBudget = typeof AgyOperationalBudget.Type;
 
 export const AgySwarmMemberName = TrimmedNonEmptyString.check(
   Schema.isMaxLength(40),
@@ -71,6 +120,22 @@ export const AgySwarmMember = Schema.Struct({
   lastFailureClass: Schema.optional(Schema.NullOr(AgySwarmMemberFailureClass)),
   lastFailureResetAt: Schema.optional(Schema.NullOr(Schema.String)),
   metrics: Schema.optional(AgySwarmMetrics),
+  reasoningEffort: Schema.optional(Schema.NullOr(Schema.String)),
+  botId: Schema.optional(Schema.NullOr(BotId)),
+  botName: Schema.optional(Schema.NullOr(Schema.String)),
+  botHandle: Schema.optional(Schema.NullOr(Schema.String)),
+  paused: Schema.optional(Schema.Boolean),
+  fallbackModels: Schema.optional(
+    Schema.Array(AgyFallbackModelEntry).check(
+      Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
+    ),
+  ),
+  failoverCount: Schema.optional(NonNegativeInt),
+  activeFailoverFrom: Schema.optional(Schema.NullOr(Schema.String)),
+  budget: Schema.optional(Schema.NullOr(AgyOperationalBudget)),
+  budgetStatus: Schema.optional(AgyBotBudgetStatus),
+  estimatedCostUsd: Schema.optional(NonNegativeFinite),
+  briefOmitted: Schema.optional(Schema.Boolean),
 });
 export type AgySwarmMember = typeof AgySwarmMember.Type;
 
@@ -85,6 +150,7 @@ export const AgySwarmPost = Schema.Struct({
   channel: Schema.String,
   kind: AgySwarmPostKind,
   createdAt: Schema.String,
+  spillPath: Schema.optional(Schema.String),
 });
 export type AgySwarmPost = typeof AgySwarmPost.Type;
 
@@ -150,6 +216,116 @@ export const AgySwarmFinalAudit = Schema.Struct({
 });
 export type AgySwarmFinalAudit = typeof AgySwarmFinalAudit.Type;
 
+export const AGY_SWARM_STRATEGY_MODES = [
+  "coordinator_specialists",
+  "fanout_fanin",
+  "staged_pipeline",
+  "adversarial",
+] as const;
+export const AgySwarmStrategyMode = Schema.Literals(AGY_SWARM_STRATEGY_MODES);
+export type AgySwarmStrategyMode = typeof AgySwarmStrategyMode.Type;
+
+export const AGY_SWARM_TASK_NODE_STATUSES = [
+  "pending",
+  "ready",
+  "in_progress",
+  "blocked",
+  "review",
+  "done",
+  "failed",
+  "cancelled",
+] as const;
+export const AgySwarmTaskNodeStatus = Schema.Literals(AGY_SWARM_TASK_NODE_STATUSES);
+export type AgySwarmTaskNodeStatus = typeof AgySwarmTaskNodeStatus.Type;
+
+export const AgySwarmTaskNode = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  description: Schema.optional(Schema.String),
+  status: AgySwarmTaskNodeStatus,
+  owner: Schema.NullOr(AgySwarmMemberName),
+  botId: Schema.optional(BotId),
+  dependsOn: Schema.Array(TrimmedNonEmptyString),
+  owns: Schema.Array(TrimmedNonEmptyString),
+  deliverable: Schema.optional(Schema.String),
+  worktreeBranch: Schema.optional(Schema.String),
+  blockedReason: Schema.optional(Schema.String),
+  verificationEvidence: Schema.optional(Schema.String),
+  stage: Schema.optional(Schema.String),
+  startedAt: Schema.optional(IsoDateTime),
+  completedAt: Schema.optional(IsoDateTime),
+});
+export type AgySwarmTaskNode = typeof AgySwarmTaskNode.Type;
+
+export const AgySwarmOwnershipConflict = Schema.Struct({
+  pathA: Schema.String,
+  pathB: Schema.String,
+  taskIds: Schema.Array(Schema.String),
+  owners: Schema.Array(AgySwarmMemberName),
+  resolvedByWorktree: Schema.Boolean,
+});
+export type AgySwarmOwnershipConflict = typeof AgySwarmOwnershipConflict.Type;
+
+export const AgySwarmTaskGraph = Schema.Struct({
+  nodes: Schema.Array(AgySwarmTaskNode),
+  ownershipConflicts: Schema.Array(AgySwarmOwnershipConflict),
+  progressPercent: PercentageInt,
+});
+export type AgySwarmTaskGraph = typeof AgySwarmTaskGraph.Type;
+
+export const AGY_SWARM_TIMELINE_EVENT_KINDS = [
+  "diff_landed",
+  "artifact",
+  "screenshot",
+  "decision",
+  "gate",
+  "failover",
+  "recovery",
+] as const;
+export const AgySwarmTimelineEventKind = Schema.Literals(AGY_SWARM_TIMELINE_EVENT_KINDS);
+export type AgySwarmTimelineEventKind = typeof AgySwarmTimelineEventKind.Type;
+
+export const AgySwarmTimelineEvent = Schema.Struct({
+  id: Schema.optional(TrimmedNonEmptyString),
+  kind: AgySwarmTimelineEventKind,
+  title: Schema.String,
+  summary: Schema.optional(Schema.String),
+  member: Schema.optional(Schema.String),
+  path: Schema.optional(Schema.String),
+  at: IsoDateTime,
+});
+export type AgySwarmTimelineEvent = typeof AgySwarmTimelineEvent.Type;
+
+export const AGY_SWARM_EXECUTIVE_SUMMARY_STATUSES = [
+  "in_progress",
+  "completed",
+  "partial",
+  "blocked",
+] as const;
+export const AgySwarmExecutiveSummaryStatus = Schema.Literals(AGY_SWARM_EXECUTIVE_SUMMARY_STATUSES);
+export type AgySwarmExecutiveSummaryStatus = typeof AgySwarmExecutiveSummaryStatus.Type;
+
+export const AgySwarmExecutiveSummary = Schema.Struct({
+  status: AgySwarmExecutiveSummaryStatus,
+  headline: Schema.String,
+  filesChanged: NonNegativeInt,
+  insertions: NonNegativeInt,
+  deletions: NonNegativeInt,
+  commitsLanded: NonNegativeInt,
+  verificationEvidence: Schema.Array(Schema.String),
+  keyDecisions: Schema.Array(Schema.String),
+  openIssues: Schema.Array(Schema.String),
+  artifacts: Schema.Array(AgySwarmArtifactRef),
+  generatedAt: IsoDateTime,
+});
+export type AgySwarmExecutiveSummary = typeof AgySwarmExecutiveSummary.Type;
+
+export const AgySwarmPlanBudgets = Schema.Struct({
+  swarm: Schema.optional(AgyOperationalBudget),
+  defaultWorker: Schema.optional(AgyOperationalBudget),
+});
+export type AgySwarmPlanBudgets = typeof AgySwarmPlanBudgets.Type;
+
 export const AgySwarmPlan = Schema.Struct({
   goal: Schema.Struct({ title: Schema.String, line: Schema.String }),
   tasks: Schema.Record(Schema.String, Schema.String),
@@ -168,6 +344,11 @@ export const AgySwarmPlan = Schema.Struct({
   milestones: Schema.optional(Schema.Array(AgySwarmMilestone)),
   rounds: Schema.optional(Schema.Array(AgySwarmBoostRound)),
   finalAudit: Schema.optional(AgySwarmFinalAudit),
+  strategy: Schema.optional(AgySwarmStrategyMode),
+  dag: Schema.optional(AgySwarmTaskGraph),
+  budgets: Schema.optional(AgySwarmPlanBudgets),
+  timeline: Schema.optional(Schema.Array(AgySwarmTimelineEvent)),
+  executiveSummary: Schema.optional(AgySwarmExecutiveSummary),
 });
 export type AgySwarmPlan = typeof AgySwarmPlan.Type;
 
@@ -188,12 +369,17 @@ export const AgySwarmSnapshot = Schema.Struct({
   channels: Schema.Array(AgySwarmChannel),
   members: Schema.Array(AgySwarmMember),
   posts: Schema.Array(AgySwarmPost),
-  /** True on unchanged-head activity updates when `posts` was omitted; client reuses prior posts. */
+  /** True on unchanged-head or incremental-delta updates when full `posts` was omitted. */
   postsOmitted: Schema.optional(Schema.Boolean),
   head: NonNegativeInt,
   totalPostCount: Schema.optional(NonNegativeInt),
   oldestIncludedSeq: Schema.optional(NonNegativeInt),
   metrics: Schema.optional(AgySwarmMetrics),
+  originBotId: Schema.optional(BotId),
+  originThreadId: Schema.optional(ThreadId),
+  postsDelta: Schema.optional(Schema.Array(AgySwarmPost)),
+  postsBaseHead: Schema.optional(NonNegativeInt),
+  pendingConsolidationId: Schema.optional(Schema.String),
 });
 export type AgySwarmSnapshot = typeof AgySwarmSnapshot.Type;
 
@@ -250,6 +436,15 @@ export const AgySwarmAddInput = Schema.Struct({
   owns: Schema.optional(Schema.Array(Schema.String)),
   readOnly: Schema.optional(Schema.Boolean),
   manager: Schema.optional(Schema.Boolean),
+  botId: Schema.optional(BotId),
+  fork: Schema.optional(TrimmedNonEmptyString),
+  fallbackModels: Schema.optional(
+    Schema.Array(AgyFallbackModelEntry).check(
+      Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
+    ),
+  ),
+  budget: Schema.optional(AgyOperationalBudget),
+  taskNodeIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type AgySwarmAddInput = typeof AgySwarmAddInput.Type;
 
@@ -296,6 +491,251 @@ export const AgyActiveSwarmsSnapshot = Schema.Struct({
 });
 export type AgyActiveSwarmsSnapshot = typeof AgyActiveSwarmsSnapshot.Type;
 
+export const AgySwarmSnapshotInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type AgySwarmSnapshotInput = typeof AgySwarmSnapshotInput.Type;
+
+export const AgySwarmSetModelInput = Schema.Struct({
+  threadId: ThreadId,
+  name: AgySwarmMemberName,
+  model: TrimmedNonEmptyString,
+  reasoningEffort: Schema.optional(Schema.String),
+  resume: Schema.optional(Schema.Boolean),
+  stopIfWorking: Schema.optional(Schema.Boolean),
+});
+export type AgySwarmSetModelInput = typeof AgySwarmSetModelInput.Type;
+
+export const AgySwarmPauseInput = Schema.Struct({
+  threadId: ThreadId,
+  name: Schema.optional(AgySwarmMemberName),
+  reason: Schema.optional(Schema.String),
+});
+export type AgySwarmPauseInput = typeof AgySwarmPauseInput.Type;
+
+export const AgySwarmResumeInput = Schema.Struct({
+  threadId: ThreadId,
+  name: Schema.optional(AgySwarmMemberName),
+  message: Schema.optional(Schema.String),
+});
+export type AgySwarmResumeInput = typeof AgySwarmResumeInput.Type;
+
+export const AgySwarmRedirectInput = Schema.Struct({
+  threadId: ThreadId,
+  name: AgySwarmMemberName,
+  instruction: TrimmedNonEmptyString,
+  channel: Schema.optional(Schema.String),
+});
+export type AgySwarmRedirectInput = typeof AgySwarmRedirectInput.Type;
+
+export const AGY_SWARM_LAND_STRATEGIES = ["merge", "squash", "cherry-pick"] as const;
+export const AgySwarmLandStrategy = Schema.Literals(AGY_SWARM_LAND_STRATEGIES);
+export type AgySwarmLandStrategy = typeof AgySwarmLandStrategy.Type;
+
+export const AgySwarmLandInput = Schema.Struct({
+  threadId: ThreadId,
+  name: AgySwarmMemberName,
+  strategy: Schema.optional(AgySwarmLandStrategy),
+  killAfter: Schema.optional(Schema.Boolean),
+});
+export type AgySwarmLandInput = typeof AgySwarmLandInput.Type;
+
+export const AgySwarmLandResult = Schema.Struct({
+  landed: Schema.Boolean,
+  commitHash: Schema.optional(Schema.String),
+  strategy: AgySwarmLandStrategy,
+  conflicts: Schema.optional(Schema.Array(Schema.String)),
+  message: Schema.String,
+});
+export type AgySwarmLandResult = typeof AgySwarmLandResult.Type;
+
+export const AgySwarmLandBatchInput = Schema.Struct({
+  threadId: ThreadId,
+  names: Schema.Array(AgySwarmMemberName).check(Schema.isMinLength(1)),
+  strategy: Schema.optional(AgySwarmLandStrategy),
+  killAfter: Schema.optional(Schema.Boolean),
+  stopOnConflict: Schema.optional(Schema.Boolean),
+});
+export type AgySwarmLandBatchInput = typeof AgySwarmLandBatchInput.Type;
+
+export const AgySwarmLandBatchItemResult = Schema.Struct({
+  name: AgySwarmMemberName,
+  landed: Schema.Boolean,
+  skipped: Schema.optional(Schema.Boolean),
+  commitHash: Schema.optional(Schema.String),
+  strategy: AgySwarmLandStrategy,
+  conflicts: Schema.optional(Schema.Array(Schema.String)),
+  message: Schema.String,
+});
+export type AgySwarmLandBatchItemResult = typeof AgySwarmLandBatchItemResult.Type;
+
+export const AgySwarmLandBatchResult = Schema.Struct({
+  landedNames: Schema.Array(AgySwarmMemberName),
+  failedName: Schema.optional(Schema.NullOr(AgySwarmMemberName)),
+  skippedNames: Schema.Array(AgySwarmMemberName),
+  results: Schema.Array(AgySwarmLandBatchItemResult),
+  message: Schema.String,
+});
+export type AgySwarmLandBatchResult = typeof AgySwarmLandBatchResult.Type;
+
+export const AgySwarmWorktreePreviewInput = Schema.Struct({
+  threadId: ThreadId,
+  names: Schema.optional(Schema.Array(AgySwarmMemberName)),
+  strategy: Schema.optional(AgySwarmLandStrategy),
+});
+export type AgySwarmWorktreePreviewInput = typeof AgySwarmWorktreePreviewInput.Type;
+
+export const AgySwarmWorktreeDiffStat = Schema.Struct({
+  filesChanged: NonNegativeInt,
+  insertions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+export type AgySwarmWorktreeDiffStat = typeof AgySwarmWorktreeDiffStat.Type;
+
+export const AGY_SWARM_WORKTREE_PREVIEW_METHODS = [
+  "merge-tree",
+  "temp-worktree",
+  "skipped",
+] as const;
+export const AgySwarmWorktreePreviewMethod = Schema.Literals(AGY_SWARM_WORKTREE_PREVIEW_METHODS);
+export type AgySwarmWorktreePreviewMethod = typeof AgySwarmWorktreePreviewMethod.Type;
+
+export const AgySwarmWorktreePreviewItem = Schema.Struct({
+  name: AgySwarmMemberName,
+  branch: Schema.String,
+  worktreePath: Schema.String,
+  baseBranch: Schema.String,
+  aheadCommits: NonNegativeInt,
+  dirty: Schema.Boolean,
+  dirtyFiles: Schema.Array(Schema.String),
+  coordinatorDirty: Schema.Boolean,
+  coordinatorDirtyFiles: Schema.Array(Schema.String),
+  clean: Schema.Boolean,
+  conflicts: Schema.Array(Schema.String),
+  diffStat: AgySwarmWorktreeDiffStat,
+  previewMethod: AgySwarmWorktreePreviewMethod,
+  error: Schema.optional(Schema.String),
+});
+export type AgySwarmWorktreePreviewItem = typeof AgySwarmWorktreePreviewItem.Type;
+
+export const AgySwarmWorktreePreviewResult = Schema.Struct({
+  coordinatorDirty: Schema.Boolean,
+  coordinatorDirtyFiles: Schema.Array(Schema.String),
+  items: Schema.Array(AgySwarmWorktreePreviewItem),
+});
+export type AgySwarmWorktreePreviewResult = typeof AgySwarmWorktreePreviewResult.Type;
+
+export const AgySwarmWorktreeDiffInput = Schema.Struct({
+  threadId: ThreadId,
+  name: AgySwarmMemberName,
+  maxBytes: Schema.optional(PositiveInt),
+});
+export type AgySwarmWorktreeDiffInput = typeof AgySwarmWorktreeDiffInput.Type;
+
+export const AgySwarmWorktreeDiffFile = Schema.Struct({
+  path: Schema.String,
+  status: Schema.String,
+  additions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+export type AgySwarmWorktreeDiffFile = typeof AgySwarmWorktreeDiffFile.Type;
+
+export const AgySwarmWorktreeDiffResult = Schema.Struct({
+  name: AgySwarmMemberName,
+  branch: Schema.String,
+  baseRef: Schema.String,
+  files: Schema.Array(AgySwarmWorktreeDiffFile),
+  diff: Schema.String,
+  truncated: Schema.Boolean,
+  dirty: Schema.Boolean,
+  dirtyFiles: Schema.Array(Schema.String),
+});
+export type AgySwarmWorktreeDiffResult = typeof AgySwarmWorktreeDiffResult.Type;
+
+export const AgySwarmDagNodeInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  description: Schema.optional(Schema.String),
+  status: Schema.optional(AgySwarmTaskNodeStatus),
+  owner: Schema.optional(Schema.NullOr(AgySwarmMemberName)),
+  botId: Schema.optional(Schema.NullOr(BotId)),
+  dependsOn: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  owns: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  deliverable: Schema.optional(Schema.String),
+  worktreeBranch: Schema.optional(Schema.String),
+  blockedReason: Schema.optional(Schema.String),
+  verificationEvidence: Schema.optional(Schema.String),
+  stage: Schema.optional(Schema.String),
+});
+export type AgySwarmDagNodeInput = typeof AgySwarmDagNodeInput.Type;
+
+export const AgySwarmDagMutation = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("upsert_node"),
+    node: AgySwarmDagNodeInput,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("update_status"),
+    nodeId: TrimmedNonEmptyString,
+    status: AgySwarmTaskNodeStatus,
+    blockedReason: Schema.optional(Schema.NullOr(Schema.String)),
+    verificationEvidence: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("reassign"),
+    nodeId: TrimmedNonEmptyString,
+    owner: Schema.NullOr(AgySwarmMemberName),
+    botId: Schema.optional(Schema.NullOr(BotId)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("unblock"),
+    nodeId: TrimmedNonEmptyString,
+    note: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("remove_node"),
+    nodeId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("replace_dag"),
+    nodes: Schema.Array(AgySwarmDagNodeInput),
+  }),
+]);
+export type AgySwarmDagMutation = typeof AgySwarmDagMutation.Type;
+
+export const AgySwarmMutateDagInput = Schema.Struct({
+  threadId: ThreadId,
+  mutation: AgySwarmDagMutation,
+});
+export type AgySwarmMutateDagInput = typeof AgySwarmMutateDagInput.Type;
+
+export const AgySwarmMutateDagResult = Schema.Struct({
+  dag: AgySwarmTaskGraph,
+  message: Schema.String,
+});
+export type AgySwarmMutateDagResult = typeof AgySwarmMutateDagResult.Type;
+
+export const AgySwarmUpdateBudgetsInput = Schema.Struct({
+  threadId: ThreadId,
+  swarm: Schema.optional(Schema.NullOr(AgyOperationalBudget)),
+  defaultWorker: Schema.optional(Schema.NullOr(AgyOperationalBudget)),
+  memberBudgets: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(AgyOperationalBudget))),
+  resetExceeded: Schema.optional(Schema.Boolean),
+});
+export type AgySwarmUpdateBudgetsInput = typeof AgySwarmUpdateBudgetsInput.Type;
+
+export const AGY_SWARM_CHANNEL_OPS = ["create", "archive"] as const;
+export const AgySwarmChannelOp = Schema.Literals(AGY_SWARM_CHANNEL_OPS);
+export type AgySwarmChannelOp = typeof AgySwarmChannelOp.Type;
+
+export const AgySwarmChannelInput = Schema.Struct({
+  threadId: ThreadId,
+  op: AgySwarmChannelOp,
+  channel: TrimmedNonEmptyString,
+  topic: Schema.optional(Schema.String),
+});
+export type AgySwarmChannelInput = typeof AgySwarmChannelInput.Type;
+
 export const AGY_WS_METHODS = {
   swarmSubscribe: "agy.swarm.subscribe",
   swarmActiveSubscribe: "agy.swarm.activeSubscribe",
@@ -305,6 +745,18 @@ export const AGY_WS_METHODS = {
   swarmAdd: "agy.swarm.add",
   swarmRename: "agy.swarm.rename",
   swarmLoadPosts: "agy.swarm.loadPosts",
+  swarmSnapshot: "agy.swarm.snapshot",
+  swarmSetModel: "agy.swarm.setModel",
+  swarmPause: "agy.swarm.pause",
+  swarmResume: "agy.swarm.resume",
+  swarmRedirect: "agy.swarm.redirect",
+  swarmLand: "agy.swarm.land",
+  swarmLandBatch: "agy.swarm.landBatch",
+  swarmWorktreePreview: "agy.swarm.worktreePreview",
+  swarmWorktreeDiff: "agy.swarm.worktreeDiff",
+  swarmMutateDag: "agy.swarm.mutateDag",
+  swarmUpdateBudgets: "agy.swarm.updateBudgets",
+  swarmChannel: "agy.swarm.channel",
 } as const;
 
 const AgySwarmRpcError = Schema.Union([AgySwarmRequestError, EnvironmentAuthorizationError]);
@@ -358,6 +810,78 @@ export const AgyWsSwarmRenameRpc = Rpc.make(AGY_WS_METHODS.swarmRename, {
 export const AgyWsSwarmLoadPostsRpc = Rpc.make(AGY_WS_METHODS.swarmLoadPosts, {
   payload: AgySwarmLoadPostsInput,
   success: AgySwarmLoadPostsResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmSnapshotRpc = Rpc.make(AGY_WS_METHODS.swarmSnapshot, {
+  payload: AgySwarmSnapshotInput,
+  success: AgySwarmGetResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmSetModelRpc = Rpc.make(AGY_WS_METHODS.swarmSetModel, {
+  payload: AgySwarmSetModelInput,
+  success: AgySwarmActionResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmPauseRpc = Rpc.make(AGY_WS_METHODS.swarmPause, {
+  payload: AgySwarmPauseInput,
+  success: AgySwarmActionResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmResumeRpc = Rpc.make(AGY_WS_METHODS.swarmResume, {
+  payload: AgySwarmResumeInput,
+  success: AgySwarmActionResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmRedirectRpc = Rpc.make(AGY_WS_METHODS.swarmRedirect, {
+  payload: AgySwarmRedirectInput,
+  success: AgySwarmActionResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmLandRpc = Rpc.make(AGY_WS_METHODS.swarmLand, {
+  payload: AgySwarmLandInput,
+  success: AgySwarmLandResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmLandBatchRpc = Rpc.make(AGY_WS_METHODS.swarmLandBatch, {
+  payload: AgySwarmLandBatchInput,
+  success: AgySwarmLandBatchResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmWorktreePreviewRpc = Rpc.make(AGY_WS_METHODS.swarmWorktreePreview, {
+  payload: AgySwarmWorktreePreviewInput,
+  success: AgySwarmWorktreePreviewResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmWorktreeDiffRpc = Rpc.make(AGY_WS_METHODS.swarmWorktreeDiff, {
+  payload: AgySwarmWorktreeDiffInput,
+  success: AgySwarmWorktreeDiffResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmMutateDagRpc = Rpc.make(AGY_WS_METHODS.swarmMutateDag, {
+  payload: AgySwarmMutateDagInput,
+  success: AgySwarmMutateDagResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmUpdateBudgetsRpc = Rpc.make(AGY_WS_METHODS.swarmUpdateBudgets, {
+  payload: AgySwarmUpdateBudgetsInput,
+  success: AgySwarmActionResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmChannelRpc = Rpc.make(AGY_WS_METHODS.swarmChannel, {
+  payload: AgySwarmChannelInput,
+  success: AgySwarmActionResult,
   error: AgySwarmRpcError,
 });
 
@@ -528,6 +1052,55 @@ export function parseAgyPromptCommands(
     rest = rest.slice(name.length + 1).trimStart();
   }
   return commands.length === 0 ? null : { commands, task: rest.trim() };
+}
+
+export interface ParsedAgySwarmStrategyDirective {
+  readonly strategy: AgySwarmStrategyMode | null;
+  readonly task: string;
+  readonly rawDirective: string | null;
+}
+
+const SWARM_STRATEGY_DIRECTIVE_PATTERN = /^--strategy=([a-z_]+)(?=\s|$)/u;
+
+/** Formats a Swarm v2 composer/prompt strategy flag, e.g. `--strategy=staged_pipeline`. */
+export function formatAgySwarmStrategyDirective(strategy: AgySwarmStrategyMode): string {
+  return `--strategy=${strategy}`;
+}
+
+/**
+ * Parses a leading `--strategy=<mode>` directive either directly on a task body (e.g.
+ * `parseAgyPromptCommands(text).task`) or right after leading board slash commands (`/swarm`,
+ * `/teamwork`, `/boost`, optionally stacked with other prompt commands). Leaves `/swarm board`,
+ * non-board commands, unknown strategies, and mid-sentence flags untouched.
+ */
+export function parseAgySwarmStrategyDirective(text: string): ParsedAgySwarmStrategyDirective {
+  const trimmedStart = text.trimStart();
+  let candidateTask: string;
+  if (trimmedStart.startsWith("/")) {
+    const parsed = parseAgyPromptCommands(trimmedStart);
+    if (
+      parsed === null ||
+      !parsed.commands.some((command) => AGY_BOARD_COMMANDS.includes(command))
+    ) {
+      return { strategy: null, task: trimmedStart.trim(), rawDirective: null };
+    }
+    candidateTask = parsed.task;
+  } else {
+    candidateTask = trimmedStart.trim();
+  }
+
+  const match = SWARM_STRATEGY_DIRECTIVE_PATTERN.exec(candidateTask);
+  const rawMode = match?.[1];
+  if (match === null || rawMode === undefined) {
+    return { strategy: null, task: candidateTask, rawDirective: null };
+  }
+  const strategy = AGY_SWARM_STRATEGY_MODES.find((candidate) => candidate === rawMode);
+  if (strategy === undefined) {
+    return { strategy: null, task: candidateTask, rawDirective: null };
+  }
+  const rawDirective = match[0];
+  const remainder = candidateTask.slice(rawDirective.length).trim();
+  return { strategy, task: remainder, rawDirective };
 }
 
 export const BOT_BEE_ARCHETYPES = [

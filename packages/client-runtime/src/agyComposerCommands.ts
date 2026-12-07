@@ -3,12 +3,18 @@
 // so the fork's entry is hidden and its text reaches the provider untouched. The board commands
 // are the exception: the fork's run on every provider and the provider's are hidden.
 import {
+  AGY_BOARD_COMMANDS,
   AGY_COMMANDS,
   AGY_PROMPT_COMMANDS,
   AGY_UI_COMMANDS,
+  formatAgySwarmStrategyDirective,
   isAgyBoardCommandName,
   parseAgyPromptCommands,
+  parseAgySwarmStrategyDirective,
   type AgyCommandInfo,
+  type AgyPromptCommand,
+  type AgySwarmKind,
+  type AgySwarmStrategyMode,
   type ProviderInteractionMode,
 } from "@t3tools/contracts";
 import { mFallback, msg, type M } from "gt-i18n";
@@ -149,4 +155,138 @@ export function agyHelpCommandNames(
   return agyMenuCommands({ textBeforeTrigger: "", nativeNames, uiAvailable }).map(
     (command) => `/${command.name}`,
   );
+}
+
+const SWARM_BOARD_UI_EXACT_PATTERN = /^\s*\/swarm\s+board\s*$/u;
+
+/**
+ * True when the composer text invokes a board slash command (`/swarm`, `/teamwork`, or `/boost`,
+ * alone or stacked after other fork prompt commands) and is NOT the `/swarm board` UI command.
+ */
+export function isSwarmBoardComposerText(text: string): boolean {
+  if (SWARM_BOARD_UI_EXACT_PATTERN.test(text)) return false;
+  const parsed = parseAgyPromptCommands(text);
+  if (parsed === null) return false;
+  return parsed.commands.some((command) => AGY_BOARD_COMMANDS.includes(command));
+}
+
+/**
+ * Extracts the active Swarm v2 strategy mode from composer text (e.g. `/swarm --strategy=staged_pipeline ...`).
+ * Returns null for `/swarm board`, non-board prompts, plain prose, or unrecognized strategy names.
+ */
+export function extractSwarmStrategyFromComposerText(text: string): AgySwarmStrategyMode | null {
+  if (!isSwarmBoardComposerText(text)) return null;
+  return parseAgySwarmStrategyDirective(text).strategy;
+}
+
+interface LeadingCommandSplit {
+  readonly commands: ReadonlyArray<AgyPromptCommand>;
+  readonly prefix: string;
+  readonly tail: string;
+}
+
+function splitLeadingPromptCommands(text: string): LeadingCommandSplit | null {
+  let cursor = 0;
+  while (cursor < text.length && /\s/u.test(text[cursor]!)) {
+    cursor += 1;
+  }
+  const commands: AgyPromptCommand[] = [];
+  let lastCommandEnd = cursor;
+
+  while (cursor < text.length && text[cursor] === "/") {
+    const slice = text.slice(cursor);
+    const match = /^\/([a-z][a-z-]*)(?=\s|$)/u.exec(slice);
+    const name = match?.[1];
+    if (match === null || name === undefined) break;
+    const command = AGY_PROMPT_COMMANDS.find((candidate) => candidate === name);
+    if (command === undefined) break;
+    if (command === "swarm" && /^\/swarm\s+board\s*$/u.test(slice)) break;
+    if (!commands.includes(command)) commands.push(command);
+    lastCommandEnd = cursor + match[0].length;
+    cursor = lastCommandEnd;
+    while (cursor < text.length && /\s/u.test(text[cursor]!)) {
+      cursor += 1;
+    }
+  }
+
+  if (commands.length === 0) return null;
+  return {
+    commands,
+    prefix: text.slice(0, lastCommandEnd).trim(),
+    tail: text.slice(lastCommandEnd),
+  };
+}
+
+/**
+ * Inserts, replaces, or strips `--strategy=<mode>` on composer text for `/swarm`, `/teamwork`, and
+ * `/boost` prompts while never modifying `/swarm board` or preserving multi-line task formatting.
+ */
+export function applySwarmStrategyToComposerText(
+  text: string,
+  strategy: AgySwarmStrategyMode | null,
+  defaultCommand: AgySwarmKind = "swarm",
+): string {
+  if (SWARM_BOARD_UI_EXACT_PATTERN.test(text)) {
+    return text;
+  }
+
+  const split = splitLeadingPromptCommands(text);
+  const hasBoardCommand =
+    split !== null && split.commands.some((command) => AGY_BOARD_COMMANDS.includes(command));
+
+  if (!hasBoardCommand) {
+    if (strategy === null) return text;
+    const directive = formatAgySwarmStrategyDirective(strategy);
+    if (split !== null) {
+      const trimmedTail = split.tail.trimStart();
+      if (trimmedTail.length === 0) {
+        return `${split.prefix} /${defaultCommand} ${directive} `;
+      }
+      const separator = split.tail.startsWith("\n") ? "\n" : " ";
+      return `${split.prefix} /${defaultCommand} ${directive}${separator}${trimmedTail}`;
+    }
+    const trimmed = text.trimStart();
+    return trimmed.length === 0
+      ? `/${defaultCommand} ${directive} `
+      : `/${defaultCommand} ${directive} ${trimmed}`;
+  }
+
+  const leadingWsMatch = /^(\s*)/u.exec(split.tail);
+  const leadingWs = leadingWsMatch?.[1] ?? "";
+  const afterWs = split.tail.slice(leadingWs.length);
+  const parsedDirective = parseAgySwarmStrategyDirective(afterWs);
+
+  if (parsedDirective.rawDirective !== null) {
+    const remainder = afterWs.slice(parsedDirective.rawDirective.length);
+    if (strategy === null) {
+      if (remainder.trim().length === 0) {
+        return `${split.prefix} `;
+      }
+      const remainderHasNewline = /^\r?\n/u.test(remainder);
+      return remainderHasNewline
+        ? `${split.prefix}${remainder}`
+        : `${split.prefix} ${remainder.trimStart()}`;
+    }
+    const nextDirective = formatAgySwarmStrategyDirective(strategy);
+    if (remainder.trim().length === 0) {
+      return `${split.prefix} ${nextDirective} `;
+    }
+    const remainderHasNewline = /^\r?\n/u.test(remainder);
+    return remainderHasNewline
+      ? `${split.prefix} ${nextDirective}${remainder}`
+      : `${split.prefix} ${nextDirective} ${remainder.trimStart()}`;
+  }
+
+  if (strategy === null) {
+    return text;
+  }
+
+  const nextDirective = formatAgySwarmStrategyDirective(strategy);
+  if (afterWs.length === 0) {
+    return `${split.prefix} ${nextDirective} `;
+  }
+  const tailHasNewline = leadingWs.includes("\n");
+  return tailHasNewline
+    ? `${split.prefix} ${nextDirective}\n${afterWs}`
+    : `${split.prefix} ${nextDirective} ${afterWs}`;
 }
