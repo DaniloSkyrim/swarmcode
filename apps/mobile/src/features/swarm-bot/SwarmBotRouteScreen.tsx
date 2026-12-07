@@ -4,6 +4,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   MessageId,
+  type AgyPlaybookVersion,
   type BotConnectedAppScopeContract,
   type BotId,
   type BotPlaybook,
@@ -51,6 +52,10 @@ import {
 } from "../threads/thread-settings-options";
 import { resolveThreadListV2Status } from "../threads/threadListV2";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
+import { AgyBotRunControlBar } from "../agy/bots/AgyBotRunControlBar";
+import { AgyPlaybookVersionsSheet } from "../agy/bots/AgyPlaybookVersionsSheet";
+import { AgyTriggersAuditSection } from "../agy/bots/AgyTriggersAuditSection";
+import { AgyWorkflowReplaySheet } from "../agy/bots/AgyWorkflowReplaySheet";
 import { BotCell } from "./BotCell";
 import { BudgetUtilizationCard } from "./BotProfileV2Section";
 import { BotStructuredMemorySection } from "./BotStructuredMemorySection";
@@ -84,13 +89,17 @@ export type SwarmBotTarget = {
   readonly botId: BotId;
 };
 
-type Section = "activity" | "threads" | "memory" | "playbooks" | "access";
+type Section = "activity" | "threads" | "memory" | "playbooks" | "autonomy" | "access";
 
 const SECTIONS = [
   { value: "activity", label: msg({ context: "tab, a bot's requests and handoffs" })`Activity` },
   { value: "threads", label: msg({ context: "tab, a bot's chat threads" })`Threads` },
   { value: "memory", label: msg({ context: "tab, a bot's memory files" })`Memory` },
   { value: "playbooks", label: msg({ context: "tab, a bot's saved routines" })`Playbooks` },
+  {
+    value: "autonomy",
+    label: msg({ context: "tab, a bot's triggers and execution audit" })`Triggers & Audit`,
+  },
   {
     value: "access",
     label: msg({ context: "tab, a bot's model, mode and connected apps" })`Access`,
@@ -461,10 +470,19 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                   onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
                 />
               ) : null}
+              {hasV2 ? (
+                <AgyBotRunControlBar
+                  environmentId={environmentId}
+                  botId={botId}
+                  botName={bot.name}
+                  isPaused={isPaused}
+                  activeThreadId={serverPresence?.activeThreadId ?? bot.mainThreadId}
+                />
+              ) : null}
             </View>
           )}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {SECTIONS.map((option) => (
+            {SECTIONS.filter((option) => option.value !== "autonomy" || hasV2).map((option) => (
               <SwarmBotChip
                 key={option.value}
                 role="tab"
@@ -481,7 +499,14 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
           ) : section === "memory" ? (
             <BotMemory bot={bot} environmentId={environmentId} />
           ) : section === "playbooks" ? (
-            <BotPlaybooks bot={bot} environmentId={environmentId} mainThread={mainThread} />
+            <BotPlaybooks
+              bot={bot}
+              environmentId={environmentId}
+              hasV2={hasV2}
+              mainThread={mainThread}
+            />
+          ) : section === "autonomy" && hasV2 ? (
+            <AgyTriggersAuditSection environmentId={environmentId} botId={botId} />
           ) : (
             <BotAccess
               bot={bot}
@@ -809,7 +834,10 @@ function BotMemory(props: SectionProps) {
 }
 
 function BotPlaybooks(
-  props: SectionProps & { readonly mainThread: () => Promise<ThreadId | null> },
+  props: SectionProps & {
+    readonly hasV2: boolean;
+    readonly mainThread: () => Promise<ThreadId | null>;
+  },
 ) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -847,6 +875,9 @@ function BotPlaybooks(
     () => new Set(),
   );
   const runningPlaybooksRef = useRef<Set<string>>(new Set());
+  const [versionsPlaybook, setVersionsPlaybook] = useState<BotPlaybook | null>(null);
+  const [replayPlaybook, setReplayPlaybook] = useState<BotPlaybook | null>(null);
+  const [replayVersion, setReplayVersion] = useState<AgyPlaybookVersion | null>(null);
   const routines = (tasks.data?.tasks ?? []).filter(
     (task) => props.bot.mainThreadId !== null && task.threadId === props.bot.mainThreadId,
   );
@@ -914,26 +945,71 @@ function BotPlaybooks(
             })
           }
           trailing={
-            props.bot.archivedAt === null && canRunPlaybook ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Run ${{ title: playbook.title }}`}
-                disabled={runningPlaybookIds.has(String(playbook.id))}
-                hitSlop={8}
-                onPress={() => void run(playbook)}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 999,
-                  backgroundColor: palette.honey,
-                  opacity: runningPlaybookIds.has(String(playbook.id)) ? 0.5 : pressed ? 0.75 : 1,
-                })}
-              >
-                <Text className="font-t3-bold text-xs" style={{ color: palette.onHoney }}>
-                  {gt({ context: "verb, runs a playbook now" })`Run`}
-                </Text>
-              </Pressable>
-            ) : null
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {props.hasV2 ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Versions for ${{ title: playbook.title }}`}
+                    hitSlop={6}
+                    onPress={() => setVersionsPlaybook(playbook)}
+                    style={({ pressed }) => ({
+                      paddingHorizontal: 8,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: palette.wax,
+                      backgroundColor: pressed ? palette.cellPressed : palette.ground,
+                    })}
+                  >
+                    <Text className="font-t3-medium text-xs" style={{ color: palette.inkMuted }}>
+                      {gt`Versions`}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Workflow steps for ${{ title: playbook.title }}`}
+                    hitSlop={6}
+                    onPress={() => {
+                      setReplayVersion(null);
+                      setReplayPlaybook(playbook);
+                    }}
+                    style={({ pressed }) => ({
+                      paddingHorizontal: 8,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: palette.wax,
+                      backgroundColor: pressed ? palette.cellPressed : palette.ground,
+                    })}
+                  >
+                    <Text className="font-t3-medium text-xs" style={{ color: palette.wing }}>
+                      {gt`Steps`}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
+              {props.bot.archivedAt === null && canRunPlaybook ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Run ${{ title: playbook.title }}`}
+                  disabled={runningPlaybookIds.has(String(playbook.id))}
+                  hitSlop={8}
+                  onPress={() => void run(playbook)}
+                  style={({ pressed }) => ({
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    backgroundColor: palette.honey,
+                    opacity: runningPlaybookIds.has(String(playbook.id)) ? 0.5 : pressed ? 0.75 : 1,
+                  })}
+                >
+                  <Text className="font-t3-bold text-xs" style={{ color: palette.onHoney }}>
+                    {gt({ context: "verb, runs a playbook now" })`Run`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           }
         />
       ))}
@@ -992,6 +1068,35 @@ function BotPlaybooks(
           ) : null}
         </>
       )}
+      {props.hasV2 ? (
+        <>
+          <AgyPlaybookVersionsSheet
+            visible={versionsPlaybook !== null}
+            environmentId={props.environmentId}
+            botId={props.bot.id}
+            playbook={versionsPlaybook}
+            onClose={() => setVersionsPlaybook(null)}
+            onOpenReplay={(version) => {
+              const target = versionsPlaybook;
+              setVersionsPlaybook(null);
+              setReplayVersion(version);
+              setReplayPlaybook(target);
+            }}
+          />
+          <AgyWorkflowReplaySheet
+            visible={replayPlaybook !== null}
+            environmentId={props.environmentId}
+            botId={props.bot.id}
+            botMainThreadId={props.bot.mainThreadId}
+            playbook={replayPlaybook}
+            initialVersion={replayVersion}
+            onClose={() => {
+              setReplayPlaybook(null);
+              setReplayVersion(null);
+            }}
+          />
+        </>
+      ) : null}
     </View>
   );
 }
