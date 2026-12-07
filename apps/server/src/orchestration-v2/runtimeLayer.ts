@@ -208,6 +208,7 @@ const layerBotMemoryUpkeepProvided = BotMemoryUpkeepService.layer.pipe(
 const layerBotServiceProvided = BotService.layer.pipe(
   Layer.provideMerge(layerBotStoreProvided),
   Layer.provideMerge(layerBotMemoryProvided),
+  Layer.provide(AgyLayers.AgyCoreDataLayer),
 );
 export const layerBotsCore = Layer.mergeAll(
   layerBotServiceProvided,

@@ -19,6 +19,7 @@ import type * as Scope from "effect/Scope";
 import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
+import * as AgyBotThreadRegistry from "../agy/AgyBotThreadRegistry.ts";
 import * as AgyDatabase from "../agy/AgyDatabase.ts";
 import {
   DispatchModeLimit,
@@ -140,12 +141,27 @@ const assertNotReadOnlySwarmMember = Effect.fn("McpToolAccess.assertNotReadOnlyS
   function* (caller: Caller) {
     const threadId = caller.scope.thread?.threadId;
     if (threadId === undefined) return;
-    const agyDbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
-    if (Option.isNone(agyDbOpt)) return;
-    const rows = yield* agyDbOpt.value.sql<{ readonly read_only: number }>`
-      SELECT read_only FROM agy_swarm_bot_threads WHERE thread_id = ${threadId} LIMIT 1
-    `.pipe(Effect.orElseSucceed(() => []));
-    if (rows[0]?.read_only === 1) {
+    const registryOpt = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
+    let isReadOnly = false;
+    if (Option.isSome(registryOpt)) {
+      isReadOnly = yield* registryOpt.value.isReadOnly(threadId).pipe(
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Could not verify swarm worker read-only policy.",
+            }),
+        ),
+      );
+    } else {
+      const agyDbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+      if (Option.isNone(agyDbOpt)) return;
+      const rows = yield* agyDbOpt.value.sql<{ readonly read_only: number }>`
+        SELECT read_only FROM agy_swarm_bot_threads WHERE thread_id = ${threadId} LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+      isReadOnly = rows[0]?.read_only === 1;
+    }
+    if (isReadOnly) {
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
         message: "Read-only swarm worker cannot execute mutating MCP tools.",
@@ -274,15 +290,26 @@ export const writesOwnerWork = <P, A, E, R>(
 };
 
 /** Requires handler capability checks, not thread control; linked work is refused the same way. */
-export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare(
+export const writesWithCapability = <P, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+  options?: {
+    /**
+     * Explicit opt-in for tools that enforce finer-grained per-action read-only swarm checks
+     * internally (e.g. `bot_app_call`, which allows read-only remote tools and denies write tools).
+     */
+    readonly allowReadOnlySwarmMember?: true;
+  },
+) => {
+  const check = options?.allowReadOnlySwarmMember === true ? callerChecked : writingCaller;
+  return declare(
     (params: P) =>
-      writingCaller.pipe(
+      check.pipe(
         Effect.tap((caller) => assertNotLinked(caller, "start work here that is not its link's")),
         Effect.flatMap(() => handle(params)),
       ),
-    () => writingCaller,
+    () => check,
   );
+};
 
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,

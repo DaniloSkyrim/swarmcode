@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 
 import * as BotService from "../bots/BotService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as AgyBotThreadRegistry from "./AgyBotThreadRegistry.ts";
 import * as AgyDatabase from "./AgyDatabase.ts";
 import * as AgyBotArchetypeService from "./bots/AgyBotArchetypeService.ts";
 import * as AgyBotAuditService from "./bots/AgyBotAuditService.ts";
@@ -24,6 +25,7 @@ import * as AgyWorkflowReplayService from "./bots/AgyWorkflowReplayService.ts";
 import * as AgyNeedsYouService from "./needsYou/AgyNeedsYouService.ts";
 import * as AgySpaceService from "./spaces/AgySpaceService.ts";
 import * as SwarmRecovery from "./swarm/swarmRecovery.ts";
+import * as AgySwarmUnificationService from "./swarm/swarmUnification.ts";
 
 /**
  * Tier-1 core data layer wired into `orchestration-v2/runtimeLayer.ts`.
@@ -40,6 +42,7 @@ export const makeAgyCoreDataLayer = <E, R>(
   );
   const layerSpaces = AgySpaceService.layer.pipe(Layer.provide(databaseLayer));
   const layerAudit = AgyBotAuditService.layer.pipe(Layer.provide(databaseLayer));
+  const layerThreadRegistry = AgyBotThreadRegistry.layer.pipe(Layer.provide(databaseLayer));
   return Layer.mergeAll(
     databaseLayer,
     layerProfiles,
@@ -47,6 +50,7 @@ export const makeAgyCoreDataLayer = <E, R>(
     layerBudgets,
     layerSpaces,
     layerAudit,
+    layerThreadRegistry,
   );
 };
 
@@ -151,13 +155,16 @@ const layerPresence = AgyBotPresenceService.layer;
 const layerPlaybookVersions = AgyPlaybookVersionService.layer;
 const layerRunControl = AgyBotRunControlService.layer.pipe(Layer.provide(layerPresence));
 const layerNeedsYou = AgyNeedsYouService.layer.pipe(
-  Layer.provide(Layer.merge(layerPresence, layerRunControl)),
+  Layer.provide(Layer.mergeAll(layerPresence, layerRunControl, layerPlaybookVersions)),
 );
 const layerWorkflowReplay = AgyWorkflowReplayService.layer.pipe(
   Layer.provide(Layer.merge(layerPlaybookVersions, layerNeedsYou)),
 );
 const layerTriggerEngine = AgyBotTriggerEngine.layer.pipe(
   Layer.provide(Layer.mergeAll(layerPresence, layerNeedsYou, layerPlaybookVersions)),
+);
+const layerSwarmUnification = AgySwarmUnificationService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerNeedsYou, layerPlaybookVersions)),
 );
 
 /**
@@ -170,6 +177,7 @@ export const AgyRuntimeLayer = Layer.mergeAll(
   layerNeedsYou,
   layerWorkflowReplay,
   layerTriggerEngine,
+  layerSwarmUnification,
   AgyBotArchetypeService.layer,
   AgyModelFailoverService.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),
   AgyBudgetWatchdog.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),

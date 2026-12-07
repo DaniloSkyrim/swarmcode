@@ -29,8 +29,10 @@ import {
   type AgySwarmWakePolicy,
   type AgySwarmWorktreeDiffResult,
   type AgySwarmWorktreePreviewResult,
+  type BotBeePersonality,
   type BotId,
   CommandId,
+  linkOriginIsFenced,
   MessageId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -67,9 +69,11 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { createdOverLink } from "../../bots/BotLinkAccess.ts";
 import * as BotService from "../../bots/BotService.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflowService from "../../git/GitWorkflowService.ts";
@@ -79,10 +83,13 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { forkParked, withoutParentSpan } from "../../serverActivation.ts";
+import * as AgyBotThreadRegistry from "../AgyBotThreadRegistry.ts";
 import * as AgyDatabase from "../AgyDatabase.ts";
 import { SWARM_WORKER_PREAMBLE } from "../agyPrompts.ts";
+import * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
 import { classifyFailoverError } from "../bots/failoverClassifier.ts";
 import * as Board from "./swarmBoard.ts";
+import type { SwarmConsolidationSourceData } from "./swarmConsolidationCore.ts";
 import { applyDagMutation, detectOwnershipDrift } from "./swarmDag.ts";
 import {
   AGY_SWARM_BUDGET_PRESETS,
@@ -477,8 +484,50 @@ export interface AgySwarmShape {
     readonly memberName: string;
     readonly role: "coordinator" | "worker";
     readonly readOnly: boolean;
+    readonly botId?: BotId | null | undefined;
     readonly coordinatorThreadId: ThreadId | null;
   } | null>;
+  readonly initializeEscalatedSwarm?: (input: {
+    readonly coordinatorThreadId: ThreadId;
+    readonly title: string;
+    readonly kind: AgySwarmKind;
+    readonly strategy: AgySwarmStrategyMode;
+    readonly originBotId: BotId;
+    readonly originThreadId: ThreadId;
+    readonly goal: string;
+    readonly budgets?: AgySwarmPlan["budgets"] | undefined;
+  }) => Effect.Effect<{ readonly swarmId: string; readonly title: string }, AgySwarmError>;
+  readonly setConsolidationState?: (
+    threadId: ThreadId,
+    input: {
+      readonly pendingConsolidationId?: string | null | undefined;
+      readonly latestConsolidationId?: string | null | undefined;
+    },
+  ) => Effect.Effect<void, AgySwarmError>;
+  readonly setConsolidationStateBySwarmId?: (
+    swarmId: string,
+    input: {
+      readonly pendingConsolidationId?: string | null | undefined;
+      readonly latestConsolidationId?: string | null | undefined;
+    },
+  ) => Effect.Effect<void>;
+  readonly getStoredSwarmForConsolidation?: (
+    threadIdOrSwarmId: string,
+  ) => Effect.Effect<SwarmConsolidationSourceData | null>;
+  readonly subscribeSwarmCompleted?: Effect.Effect<
+    PubSub.Subscription<SwarmCompletedEvent>,
+    never,
+    Scope.Scope
+  >;
+}
+
+export interface SwarmCompletedEvent {
+  readonly swarmId: string;
+  readonly swarmTitle: string;
+  readonly coordinatorThreadId: ThreadId;
+  readonly originBotId: BotId | null;
+  readonly participantBotIds: ReadonlyArray<BotId>;
+  readonly summary?: string | undefined;
 }
 
 export class AgySwarm extends Context.Service<AgySwarm, AgySwarmShape>()("t3/agy/swarm/AgySwarm") {}
@@ -739,6 +788,7 @@ const fingerprint = (snapshot: AgySwarmSnapshot | null) =>
         snapshot.originBotId ?? "",
         snapshot.originThreadId ?? "",
         snapshot.pendingConsolidationId ?? "",
+        snapshot.latestConsolidationId ?? "",
         snapshot.channels
           .map((channel) => `${channel.name}:${channel.archived}:${channel.topic}`)
           .join(","),
@@ -754,6 +804,9 @@ const fingerprint = (snapshot: AgySwarmSnapshot | null) =>
               member.reasoningEffort ?? "",
               member.paused ? "1" : "0",
               member.botId ?? "",
+              member.botName ?? "",
+              member.botHandle ?? "",
+              member.botBeePersonality ? JSON.stringify(member.botBeePersonality) : "",
               member.failoverCount ?? 0,
               member.activeFailoverFrom ?? "",
               member.budgetStatus ?? "",
@@ -1191,8 +1244,41 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const agyDbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+  const botThreadRegistryOpt = yield* Effect.serviceOption(
+    AgyBotThreadRegistry.AgyBotThreadRegistry,
+  );
   const botServiceOpt = yield* Effect.serviceOption(BotService.BotService);
+  const botProfileOpt = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
   const serviceScope = yield* Effect.scope;
+  const swarmCompletedPubSub = yield* PubSub.unbounded<SwarmCompletedEvent>();
+
+  const emitSwarmCompleted = Effect.fn("AgySwarm.emitSwarmCompleted")(function* (
+    swarm: Board.StoredSwarm,
+  ) {
+    const coordinator = swarm.members.find((m) => m.role === "coordinator");
+    const coordinatorThreadId = ThreadId.make(coordinator?.threadId ?? swarm.coordinatorThreadId);
+    const participantBotIds = new Set<BotId>();
+    if (swarm.originBotId !== undefined) participantBotIds.add(swarm.originBotId);
+    for (const member of swarm.members) {
+      if (member.botId != null) participantBotIds.add(member.botId);
+    }
+    let originBotId: BotId | null = swarm.originBotId ?? null;
+    if (originBotId === null && Option.isSome(botServiceOpt)) {
+      const owner = yield* botServiceOpt.value
+        .threadOwner(coordinatorThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      originBotId = owner?.id ?? null;
+      if (originBotId !== null) participantBotIds.add(originBotId);
+    }
+    yield* PubSub.publish(swarmCompletedPubSub, {
+      swarmId: swarm.id,
+      swarmTitle: swarm.title,
+      coordinatorThreadId,
+      originBotId,
+      participantBotIds: [...participantBotIds],
+      summary: swarm.plan?.executiveSummary?.headline ?? swarm.title,
+    }).pipe(Effect.ignore);
+  });
 
   const recordSwarmBotThread = Effect.fn("AgySwarm.recordSwarmBotThread")(function* (input: {
     readonly threadId: ThreadId;
@@ -1203,16 +1289,33 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     readonly createdAt: string;
     readonly botId?: BotId | null | undefined;
   }) {
-    if (Option.isNone(agyDbOpt)) return;
-    const db = agyDbOpt.value;
-    const resolvedBotId =
+    // SECURITY: Stateless workers (memberName !== "coordinator" && input.botId == null) MUST
+    // strictly record `botId: null` and NEVER inherit the coordinator bot's identity.
+    const resolvedBotId: BotId | null =
       input.botId !== undefined && input.botId !== null
         ? input.botId
-        : input.coordinatorThreadId !== null && Option.isSome(botServiceOpt)
+        : input.memberName === Board.COORDINATOR &&
+            input.coordinatorThreadId !== null &&
+            Option.isSome(botServiceOpt)
           ? ((yield* botServiceOpt.value
               .threadOwner(input.coordinatorThreadId)
               .pipe(Effect.orElseSucceed(() => null)))?.id ?? null)
           : null;
+    if (Option.isSome(botThreadRegistryOpt)) {
+      yield* botThreadRegistryOpt.value
+        .register({
+          threadId: input.threadId,
+          botId: resolvedBotId,
+          swarmId: input.swarmId,
+          memberName: input.memberName,
+          readOnly: input.readOnly,
+          createdAt: input.createdAt,
+        })
+        .pipe(Effect.ignore);
+      return;
+    }
+    if (Option.isNone(agyDbOpt)) return;
+    const db = agyDbOpt.value;
     yield* db.sql`
       INSERT INTO agy_swarm_bot_threads (
         thread_id, bot_id, swarm_id, member_name, read_only, created_at
@@ -1225,7 +1328,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         ${input.createdAt}
       )
       ON CONFLICT(thread_id) DO UPDATE SET
-        bot_id = COALESCE(excluded.bot_id, agy_swarm_bot_threads.bot_id),
+        bot_id = excluded.bot_id,
         swarm_id = excluded.swarm_id,
         member_name = excluded.member_name,
         read_only = excluded.read_only
@@ -1233,11 +1336,15 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
   });
 
   const deleteSwarmBotThread = (threadId: ThreadId) =>
-    Option.match(agyDbOpt, {
-      onNone: () => Effect.void,
-      onSome: (db) =>
-        db.sql`DELETE FROM agy_swarm_bot_threads WHERE thread_id = ${threadId}`.pipe(Effect.ignore),
-    });
+    Option.isSome(botThreadRegistryOpt)
+      ? botThreadRegistryOpt.value.unregister(threadId).pipe(Effect.asVoid, Effect.ignore)
+      : Option.match(agyDbOpt, {
+          onNone: () => Effect.void,
+          onSome: (db) =>
+            db.sql`DELETE FROM agy_swarm_bot_threads WHERE thread_id = ${threadId}`.pipe(
+              Effect.ignore,
+            ),
+        });
 
   const dir = path.join(config.stateDir, "agy", "swarms");
   const swarms = new Map<string, Board.StoredSwarm>();
@@ -2017,6 +2124,15 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     byThread.set(threadId, swarm.id);
     attachPendingSubscribers(threadId, swarm.id);
     activeSwarmThreads.add(threadId);
+    yield* recordSwarmBotThread({
+      threadId,
+      coordinatorThreadId: threadId,
+      swarmId: swarm.id,
+      memberName: Board.COORDINATOR,
+      readOnly: false,
+      createdAt: swarm.createdAt,
+      botId: swarm.originBotId ?? null,
+    });
     return { swarm, member: swarm.members[0]! };
   });
 
@@ -2400,6 +2516,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         ...(member.botId !== undefined ? { botId: member.botId } : {}),
         ...(member.botName !== undefined ? { botName: member.botName } : {}),
         ...(member.botHandle !== undefined ? { botHandle: member.botHandle } : {}),
+        ...(member.botBeePersonality !== undefined
+          ? { botBeePersonality: member.botBeePersonality }
+          : {}),
         ...(member.paused === true ? { paused: true } : {}),
         ...(member.fallbackModels !== undefined
           ? { fallbackModels: [...member.fallbackModels] }
@@ -2438,6 +2557,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       ...(swarm.originThreadId !== undefined ? { originThreadId: swarm.originThreadId } : {}),
       ...(swarm.pendingConsolidationId !== undefined
         ? { pendingConsolidationId: swarm.pendingConsolidationId }
+        : {}),
+      ...(swarm.latestConsolidationId !== undefined
+        ? { latestConsolidationId: swarm.latestConsolidationId }
         : {}),
     } satisfies AgySwarmSnapshot;
   });
@@ -3082,6 +3204,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       readonly forkFrom: Board.StoredMember | undefined;
       readonly readOnly: boolean;
       readonly canManage: boolean;
+      readonly supervisedBot?: boolean | undefined;
       readonly sharedDir?: string | null | undefined;
       readonly onThreadId?: ((threadId: ThreadId) => void) | undefined;
     },
@@ -3319,7 +3442,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     const launchRuntimeMode =
       spec.readOnly && !supportsPlanReadOnly
         ? ("approval-required" as const)
-        : adderShell.runtimeMode;
+        : spec.supervisedBot === true
+          ? ("approval-required" as const)
+          : adderShell.runtimeMode;
     const launchInteractionMode =
       spec.readOnly && supportsPlanReadOnly ? ("plan" as const) : ("default" as const);
     const launched = yield* launches
@@ -3550,6 +3675,10 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           readonly canManage: boolean;
           readonly reasoningEffort?: string | undefined;
           readonly botId?: BotId | undefined;
+          readonly botName?: string | null | undefined;
+          readonly botHandle?: string | null | undefined;
+          readonly botBeePersonality?: BotBeePersonality | null | undefined;
+          readonly supervisedBot?: boolean | undefined;
           readonly fallbackModels?: ReadonlyArray<AgyFallbackModelEntry> | undefined;
           readonly budget?: AgyOperationalBudget | undefined;
           readonly taskNodeIds?: ReadonlyArray<string> | undefined;
@@ -3592,15 +3721,79 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           if (raw.fork !== undefined && (forkFrom === undefined || forkFrom.killedAt !== null)) {
             return yield* refuse(`fork names no live member "${raw.fork}".`);
           }
+          let recruitedBot:
+            | {
+                readonly id: BotId;
+                readonly name: string;
+                readonly handle: string;
+                readonly bee: BotBeePersonality | null;
+                readonly preferredModelSelection: ModelSelection | null;
+                readonly fallbackModels?: ReadonlyArray<AgyFallbackModelEntry> | undefined;
+                readonly budget?: AgyOperationalBudget | undefined;
+                readonly supervised: boolean;
+              }
+            | undefined;
+          if (raw.botId !== undefined) {
+            if (Option.isNone(botServiceOpt)) {
+              return yield* refuse("Bot service is unavailable; cannot recruit a persistent bot.");
+            }
+            const botRecord = yield* botServiceOpt.value.get({ id: raw.botId }).pipe(
+              Effect.mapError(
+                (error) =>
+                  new AgySwarmError({
+                    reason: `Failed to load bot "${raw.botId}": ${error.message}`,
+                  }),
+              ),
+            );
+            if (botRecord === null) {
+              return yield* refuse(`Persistent bot "${raw.botId}" was not found.`);
+            }
+            if (botRecord.archivedAt !== null) {
+              return yield* refuse(
+                `Persistent bot "@${botRecord.handle}" is archived and cannot be recruited.`,
+              );
+            }
+            if (
+              adderShell.linkOrigin != null &&
+              linkOriginIsFenced(adderShell.linkOrigin) &&
+              !createdOverLink(botRecord, adderShell.linkOrigin)
+            ) {
+              return yield* refuse(
+                `Linked thread cannot recruit "@${botRecord.handle}", a bot that link did not create.`,
+              );
+            }
+            const botProfile = Option.isSome(botProfileOpt)
+              ? yield* botProfileOpt.value
+                  .getProfile(botRecord.id)
+                  .pipe(Effect.orElseSucceed(() => null))
+              : null;
+            recruitedBot = {
+              id: botRecord.id,
+              name: botRecord.name,
+              handle: botRecord.handle,
+              bee: botRecord.bee ?? null,
+              preferredModelSelection: botRecord.preferredModelSelection,
+              ...(botProfile !== null && botProfile.fallbackModelChain.length > 0
+                ? { fallbackModels: botProfile.fallbackModelChain }
+                : {}),
+              ...(botProfile !== null ? { budget: botProfile.budget } : {}),
+              supervised: botProfile?.autonomyPolicy.level === "supervised",
+            };
+          }
+
+          const baseModelSelection =
+            recruitedBot?.preferredModelSelection ?? adderShell.modelSelection;
           const model =
             raw.model === undefined && raw.reasoningEffort === undefined
-              ? adderShell.modelSelection
+              ? baseModelSelection
               : yield* resolveModel(
-                  raw.model ?? adderShell.modelSelection.model,
-                  adderShell.modelSelection,
+                  raw.model ?? baseModelSelection.model,
+                  baseModelSelection,
                   raw.reasoningEffort,
                   yield* getCachedProviders(),
                 );
+          const effectiveFallbackModels = raw.fallbackModels ?? recruitedBot?.fallbackModels;
+          const effectiveBudget = raw.budget ?? recruitedBot?.budget;
           const owns = (raw.owns ?? [])
             .map((entry) => entry.trim())
             .filter((entry) => entry.length > 0);
@@ -3619,9 +3812,19 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             readOnly: effectiveReadOnly,
             canManage: raw.manager === true,
             ...(raw.reasoningEffort !== undefined ? { reasoningEffort: raw.reasoningEffort } : {}),
-            ...(raw.botId !== undefined ? { botId: raw.botId } : {}),
-            ...(raw.fallbackModels !== undefined ? { fallbackModels: raw.fallbackModels } : {}),
-            ...(raw.budget !== undefined ? { budget: raw.budget } : {}),
+            ...(recruitedBot !== undefined
+              ? {
+                  botId: recruitedBot.id,
+                  botName: recruitedBot.name,
+                  botHandle: recruitedBot.handle,
+                  botBeePersonality: recruitedBot.bee,
+                  supervisedBot: recruitedBot.supervised,
+                }
+              : {}),
+            ...(effectiveFallbackModels !== undefined
+              ? { fallbackModels: effectiveFallbackModels }
+              : {}),
+            ...(effectiveBudget !== undefined ? { budget: effectiveBudget } : {}),
             ...(raw.taskNodeIds !== undefined ? { taskNodeIds: raw.taskNodeIds } : {}),
           });
         }
@@ -3756,6 +3959,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               ? { reasoningEffort: spec.reasoningEffort }
               : {}),
             ...(spec.botId !== undefined ? { botId: spec.botId } : {}),
+            ...(spec.botName !== undefined ? { botName: spec.botName } : {}),
+            ...(spec.botHandle !== undefined ? { botHandle: spec.botHandle } : {}),
+            ...(spec.botBeePersonality !== undefined
+              ? { botBeePersonality: spec.botBeePersonality }
+              : {}),
             ...(spec.fallbackModels !== undefined
               ? { fallbackModels: [...spec.fallbackModels] }
               : {}),
@@ -3978,6 +4186,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                 ? { reasoningEffort: spec.reasoningEffort }
                 : {}),
               ...(spec.botId !== undefined ? { botId: spec.botId } : {}),
+              ...(spec.botName !== undefined ? { botName: spec.botName } : {}),
+              ...(spec.botHandle !== undefined ? { botHandle: spec.botHandle } : {}),
+              ...(spec.botBeePersonality !== undefined
+                ? { botBeePersonality: spec.botBeePersonality }
+                : {}),
               ...(spec.fallbackModels !== undefined
                 ? { fallbackModels: [...spec.fallbackModels] }
                 : {}),
@@ -5130,6 +5343,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         }
         const spillPath = yield* maybeSpillPost(swarm, created);
         yield* saveAndDeliver(swarm, created);
+        if (!wasDone && swarm.doneAt !== null) {
+          yield* emitSwarmCompleted(swarm);
+        }
         const hidden = Board.hiddenMentionedMembers(swarm, created);
         const notes = [
           ...(hidden.length === 0
@@ -7139,10 +7355,137 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         memberName: member.name,
         role: member.role,
         readOnly: member.readOnly === true,
+        botId: member.botId ?? null,
         coordinatorThreadId: coordinator !== undefined ? ThreadId.make(coordinator.threadId) : null,
       };
     });
   });
+
+  const initializeEscalatedSwarm: NonNullable<AgySwarmShape["initializeEscalatedSwarm"]> =
+    Effect.fn("AgySwarm.initializeEscalatedSwarm")(function* (input) {
+      return yield* withEnsuredSwarmLock(input.coordinatorThreadId, ({ swarm, member }) =>
+        Effect.gen(function* () {
+          const nextTitle = input.title.trim().slice(0, AGY_SWARM_TITLE_MAX_LENGTH) || swarm.title;
+          swarm.title = nextTitle;
+          swarm.kind = input.kind;
+          swarm.originBotId = input.originBotId;
+          swarm.originThreadId = input.originThreadId;
+          const originBot = Option.isSome(botServiceOpt)
+            ? yield* botServiceOpt.value
+                .get({ id: input.originBotId })
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+          member.botId = input.originBotId;
+          if (originBot !== null) {
+            member.botName = originBot.name;
+            member.botHandle = originBot.handle;
+            member.botBeePersonality = originBot.bee ?? null;
+          }
+          swarm.plan = {
+            goal: { title: nextTitle, line: input.goal },
+            tasks: {},
+            threads: [],
+            strategy: input.strategy,
+            dag: createInitialStrategyDagSkeleton(input.strategy, input.goal),
+            ...(input.budgets !== undefined ? { budgets: input.budgets } : {}),
+          };
+          yield* recordSwarmBotThread({
+            threadId: input.coordinatorThreadId,
+            coordinatorThreadId: input.coordinatorThreadId,
+            swarmId: swarm.id,
+            memberName: Board.COORDINATOR,
+            readOnly: false,
+            createdAt: swarm.createdAt,
+            botId: input.originBotId,
+          });
+          yield* save(swarm);
+          return { swarmId: swarm.id, title: swarm.title };
+        }),
+      );
+    });
+
+  const applyConsolidationState = (
+    swarm: Board.StoredSwarm,
+    input: {
+      readonly pendingConsolidationId?: string | null | undefined;
+      readonly latestConsolidationId?: string | null | undefined;
+    },
+  ) => {
+    if (input.pendingConsolidationId !== undefined) {
+      if (input.pendingConsolidationId === null) {
+        delete swarm.pendingConsolidationId;
+      } else {
+        swarm.pendingConsolidationId = input.pendingConsolidationId;
+      }
+    }
+    if (input.latestConsolidationId !== undefined) {
+      swarm.latestConsolidationId = input.latestConsolidationId;
+    }
+  };
+
+  const setConsolidationState: NonNullable<AgySwarmShape["setConsolidationState"]> = Effect.fn(
+    "AgySwarm.setConsolidationState",
+  )(function* (threadId, input) {
+    yield* withExistingSwarmLock(threadId, ({ swarm }) =>
+      Effect.gen(function* () {
+        applyConsolidationState(swarm, input);
+        yield* save(swarm);
+      }),
+    );
+  });
+
+  const setConsolidationStateBySwarmId: NonNullable<
+    AgySwarmShape["setConsolidationStateBySwarmId"]
+  > = Effect.fn("AgySwarm.setConsolidationStateBySwarmId")(function* (swarmId, input) {
+    if (!swarms.has(swarmId)) return;
+    yield* withSwarmLock(
+      swarmId,
+      Effect.gen(function* () {
+        const swarm = swarms.get(swarmId);
+        if (swarm === undefined) return;
+        applyConsolidationState(swarm, input);
+        yield* save(swarm);
+      }),
+    ).pipe(Effect.ignore);
+  });
+
+  const getStoredSwarmForConsolidation: NonNullable<
+    AgySwarmShape["getStoredSwarmForConsolidation"]
+  > = Effect.fn("AgySwarm.getStoredSwarmForConsolidation")(function* (threadIdOrSwarmId) {
+    const swarmId =
+      byThread.get(threadIdOrSwarmId) ??
+      (swarms.has(threadIdOrSwarmId) ? threadIdOrSwarmId : undefined);
+    if (swarmId === undefined) return null;
+    return yield* withSwarmLock(
+      swarmId,
+      Effect.sync((): SwarmConsolidationSourceData | null => {
+        const swarm = swarms.get(swarmId);
+        if (swarm === undefined) return null;
+        return {
+          id: swarm.id,
+          title: swarm.title,
+          coordinatorThreadId: ThreadId.make(swarm.coordinatorThreadId),
+          doneAt: swarm.doneAt,
+          originBotId: swarm.originBotId ?? null,
+          originThreadId: swarm.originThreadId ?? null,
+          pendingConsolidationId: swarm.pendingConsolidationId ?? null,
+          latestConsolidationId: swarm.latestConsolidationId ?? null,
+          members: swarm.members.map((member) => ({
+            name: member.name,
+            threadId: ThreadId.make(member.threadId),
+            role: member.role,
+            botId: member.botId ?? null,
+            botName: member.botName ?? null,
+            botHandle: member.botHandle ?? null,
+          })),
+          posts: swarm.posts.map((post) => ({ ...post, mentions: [...post.mentions] })),
+          plan: swarm.plan,
+        };
+      }),
+    );
+  });
+
+  const subscribeSwarmCompleted = PubSub.subscribe(swarmCompletedPubSub);
 
   return {
     status,
@@ -7192,6 +7535,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     recordRecoveryEvent,
     updateMemberBudgetState,
     memberForThread,
+    initializeEscalatedSwarm,
+    setConsolidationState,
+    setConsolidationStateBySwarmId,
+    getStoredSwarmForConsolidation,
+    subscribeSwarmCompleted,
   } satisfies AgySwarmShape;
 });
 

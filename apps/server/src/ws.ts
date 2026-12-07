@@ -168,6 +168,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as AgySwarm from "./agy/swarm/AgySwarm.ts";
+import * as AgySwarmUnificationService from "./agy/swarm/swarmUnification.ts";
 import * as AgyBotArchetypeService from "./agy/bots/AgyBotArchetypeService.ts";
 import * as AgyBotAuditService from "./agy/bots/AgyBotAuditService.ts";
 import * as AgyBotPresenceService from "./agy/bots/AgyBotPresenceService.ts";
@@ -183,6 +184,7 @@ import * as AgySpaceService from "./agy/spaces/AgySpaceService.ts";
 import { makeAgyBotsV2Handlers } from "./agy/ws/agyBotsV2Handlers.ts";
 import { makeAgySwarmV2Handlers } from "./agy/ws/agySwarmV2Handlers.ts";
 import { makeAgyNeedsYouSpacesHandlers } from "./agy/ws/agyNeedsYouSpacesHandlers.ts";
+import { makeAgyUnificationHandlers } from "./agy/ws/agyUnificationHandlers.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotMemoryService from "./bots/BotMemoryService.ts";
 import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
@@ -1253,16 +1255,20 @@ const SPLIT_WS_RPC_PREFIXES = [
   "bots",
 ] as const;
 
+type AgyWsRpc = Extract<ServerWsRpc, { readonly _tag: `agy.${string}` }>;
 type SplitWsRpc = Extract<
-  ServerWsRpc,
+  Exclude<ServerWsRpc, AgyWsRpc>,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | AgyWsRpc>;
+const isAgyWsRpc = (rpc: ServerWsRpc): rpc is AgyWsRpc => rpc._tag.startsWith("agy.");
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
-  SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+  !isAgyWsRpc(rpc) && SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
+  !isAgyWsRpc(rpc) && !isSplitWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const AgyWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isAgyWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -2226,6 +2232,9 @@ export const layerWsRpc = (
       );
       const agyNeedsYou = yield* Effect.serviceOption(AgyNeedsYouService.AgyNeedsYouService);
       const agySpaces = yield* Effect.serviceOption(AgySpaceService.AgySpaceService);
+      const agyUnification = yield* Effect.serviceOption(
+        AgySwarmUnificationService.AgySwarmUnificationService,
+      );
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -2876,12 +2885,14 @@ export const layerWsRpc = (
       });
 
       const agySwarmV2Handlers = makeAgySwarmV2Handlers({ agySwarm });
+      const agyUnificationHandlers = makeAgyUnificationHandlers({ unification: agyUnification });
 
       const handlers = ServerWsRpcGroup.of({
         ...botsRpcHandlers,
         ...agyBotsV2Handlers,
         ...agyNeedsYouSpacesHandlers,
         ...agySwarmV2Handlers,
+        ...agyUnificationHandlers,
         ...(yield* makeR3MoveInRpcHandlers),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -4986,10 +4997,13 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const agyHandlers: Pick<typeof handlers, AgyWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* AgyWsRpcGroup.toHandlers(agyHandlers),
+        ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
@@ -5059,6 +5073,9 @@ export const layer = Layer.unwrap(
     );
     const agyNeedsYou = yield* Effect.serviceOption(AgyNeedsYouService.AgyNeedsYouService);
     const agySpaces = yield* Effect.serviceOption(AgySpaceService.AgySpaceService);
+    const agyUnification = yield* Effect.serviceOption(
+      AgySwarmUnificationService.AgySwarmUnificationService,
+    );
     const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const threadMove = yield* ThreadMove.ThreadMove;
@@ -5239,6 +5256,12 @@ export const layer = Layer.unwrap(
                     : Layer.empty,
                   agySpaces._tag === "Some"
                     ? Layer.succeed(AgySpaceService.AgySpaceService, agySpaces.value)
+                    : Layer.empty,
+                  agyUnification._tag === "Some"
+                    ? Layer.succeed(
+                        AgySwarmUnificationService.AgySwarmUnificationService,
+                        agyUnification.value,
+                      )
                     : Layer.empty,
                   Layer.succeed(PreviewAutomationBroker.PreviewAutomationBroker, previewAutomation),
                   Layer.succeed(

@@ -371,4 +371,53 @@ describe("createAgyBotsV2EnvironmentAtoms", () => {
         expect(runControl).toHaveBeenCalledTimes(1);
       }),
   );
+
+  it.effect("supports M5 escalateToSwarm command with operate scope enforcement", () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("bot:m5-escalate");
+      const sourceThreadId = ThreadId.make("thread:m5-source");
+      const coordinatorThreadId = ThreadId.make("thread:m5-coord");
+      const escalateToSwarm = vi.fn(() =>
+        Effect.succeed({
+          swarmId: "swarm-m5-1",
+          coordinatorThreadId,
+          title: "Coordinate multi-repo audit",
+          strategy: "coordinator_specialists" as const,
+          kind: "swarm" as const,
+          recruitedMembers: [],
+          inheritedMessageCount: 4,
+          inheritedMemoryCount: 2,
+        }),
+      );
+
+      const rpcSession = {
+        client: {
+          [AGY_BOTS_V2_WS_METHODS.escalateToSwarm]: escalateToSwarm,
+        },
+      } as unknown as RpcSession;
+
+      const { botsV2, registry } = yield* makeHarness(rpcSession);
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+      registry.set(sessions(environment.environmentId), AsyncResult.success(readGrant));
+      const permAtom = botsV2.escalateToSwarm.permissionAtom(environment.environmentId);
+      expect(registry.get(permAtom)).toBe(false);
+
+      registry.set(sessions(environment.environmentId), AsyncResult.success(operateGrant));
+      expect(registry.get(permAtom)).toBe(true);
+
+      const result = yield* botsV2.escalateToSwarm.run(registry, {
+        environmentId: environment.environmentId,
+        input: {
+          botId,
+          sourceThreadId,
+          goal: "Coordinate multi-repo audit",
+        },
+      });
+      expect(result.swarmId).toBe("swarm-m5-1");
+      expect(result.strategy).toBe("coordinator_specialists");
+      expect(result.coordinatorThreadId).toBe(coordinatorThreadId);
+      expect(escalateToSwarm).toHaveBeenCalledTimes(1);
+    }),
+  );
 });

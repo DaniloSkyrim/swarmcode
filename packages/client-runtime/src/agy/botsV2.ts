@@ -419,5 +419,13 @@ export function createAgyBotsV2EnvironmentAtoms<R, E>(
       onSuccess: ({ environmentId, input }, registry) =>
         Effect.sync(() => bumpSpaceRevisions(environmentId, input.spaceId, registry)),
     }),
+
+    escalateToSwarm: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:bots-v2:escalate-to-swarm",
+      tag: AGY_BOTS_V2_WS_METHODS.escalateToSwarm,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: bumpAuditRevision,
+    }),
   };
 }

@@ -21,12 +21,14 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
+import * as AgyBotThreadRegistry from "../../../agy/AgyBotThreadRegistry.ts";
 import * as AgyLayers from "../../../agy/AgyLayers.ts";
 import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
 import * as AgyBotTriggerEngine from "../../../agy/bots/AgyBotTriggerEngine.ts";
 import * as AgyNeedsYouService from "../../../agy/needsYou/AgyNeedsYouService.ts";
 import * as AgySpaceService from "../../../agy/spaces/AgySpaceService.ts";
 import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
+import * as AgySwarmUnificationService from "../../../agy/swarm/swarmUnification.ts";
 import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
@@ -113,6 +115,7 @@ const makeContextLayer = (input: {
   readonly bots?: ReadonlyArray<BotRecord>;
   readonly remoteTools?: ReadonlyArray<ConnectedAppMcpClient.RemoteTool>;
   readonly calledTools?: Array<string>;
+  readonly unification?: Partial<AgySwarmUnificationService.AgySwarmUnificationService["Service"]>;
 }) => {
   const bots = input.bots ?? [
     makeBot(botAdaId, "ada", adaThreadId),
@@ -184,6 +187,14 @@ const makeContextLayer = (input: {
           expiresAt: "2026-12-07T00:45:00.000Z",
         }),
     } as unknown as AgyNeedsYouService.AgyNeedsYouService["Service"]),
+    ...(input.unification === undefined
+      ? []
+      : [
+          Layer.succeed(
+            AgySwarmUnificationService.AgySwarmUnificationService,
+            input.unification as unknown as AgySwarmUnificationService.AgySwarmUnificationService["Service"],
+          ),
+        ]),
   );
   return {
     serviceLayer,
@@ -203,7 +214,9 @@ const runTool = <A>(
     | "bot_handoff"
     | "space_list"
     | "space_read"
-    | "space_write",
+    | "space_write"
+    | "bot_escalate_to_swarm"
+    | "swarm_consolidate_to_bots",
   input: Record<string, unknown>,
 ) =>
   toolkit.handle(name as never, input as never).pipe(
@@ -618,6 +631,7 @@ describe("bots/apps.ts allowedToolScopes enforcement", () => {
                     memberName: "auditor",
                     role: "worker" as const,
                     readOnly: true,
+                    botId: botAdaId,
                     coordinatorThreadId: adaThreadId,
                   }
                 : null,
@@ -886,6 +900,222 @@ describe("bots/apps.ts allowedToolScopes enforcement", () => {
             assert.notInclude(String(updateExit.cause), "parent_not_active");
           }
         }).pipe(Effect.provide(makePreviewLayer({ failPolicyRead: true })), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "blocks stateless swarmMember threads from reading structured memory and rejects readOnly recruited workers on mutations",
+    () =>
+      Effect.gen(function* () {
+        // 1. Stateless swarm worker cannot even READ another bot's structured memory.
+        const statelessShell = makeShell(swarmWorkerThreadId, {
+          lineage: {
+            rootThreadId: adaThreadId,
+            parentThreadId: adaThreadId,
+            relationshipToParent: null,
+            swarmMember: true,
+          },
+        });
+        const statelessCtx = makeContextLayer({ callerThread: statelessShell });
+        yield* Effect.gen(function* () {
+          const registry = yield* AgyBotThreadRegistry.AgyBotThreadRegistry;
+          yield* registry.register({
+            threadId: swarmWorkerThreadId,
+            swarmId: "swarm-stateless",
+            botId: null,
+            memberName: "worker-1",
+            readOnly: false,
+          });
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const queryRes = yield* runTool<{ code?: string }>(toolkit, "bot_memory_query", {
+            botId: botAdaId,
+          });
+          assert.equal(queryRes.isFailure, true);
+          assert.equal(queryRes.result.code, "capability_denied");
+        }).pipe(Effect.provide(statelessCtx.handlerLayer), Effect.scoped);
+
+        // 2. Recruited persistent bot with readOnly: true can read memory, but is blocked from all M5/M2 mutations.
+        const roCtx = makeContextLayer({
+          callerThread: makeShell(adaThreadId, {
+            lineage: {
+              rootThreadId: adaThreadId,
+              parentThreadId: adaThreadId,
+              relationshipToParent: null,
+              swarmMember: true,
+            },
+          }),
+          unification: {
+            escalateBotToSwarm: () =>
+              Effect.succeed({
+                swarmId: "swarm-nope",
+                coordinatorThreadId: adaThreadId,
+                title: "Blocked",
+                strategy: "coordinator_specialists" as const,
+                kind: "swarm" as const,
+                recruitedMembers: [],
+                inheritedMessageCount: 0,
+                inheritedMemoryCount: 0,
+              }),
+            distillLearnings: () =>
+              Effect.succeed({
+                proposal: {
+                  id: "cons-nope",
+                  swarmId: "swarm-ro",
+                  swarmTitle: "Blocked",
+                  status: "pending" as const,
+                  generatedAt: NOW,
+                  targets: [],
+                },
+                needsYouItemId: null,
+                reused: false,
+              }),
+          },
+        });
+        yield* Effect.gen(function* () {
+          const registry = yield* AgyBotThreadRegistry.AgyBotThreadRegistry;
+          yield* registry.register({
+            threadId: adaThreadId,
+            swarmId: "swarm-ro",
+            botId: botAdaId,
+            memberName: "reviewer",
+            readOnly: true,
+          });
+          const spaces = yield* AgySpaceService.AgySpaceService;
+          const createdSpace = yield* spaces.upsert({
+            name: "Audit Space",
+            memberBotIds: [botAdaId],
+          });
+          const toolkit = yield* AgyBotsV2Toolkit;
+
+          const readOk = yield* runTool<{ entries: ReadonlyArray<unknown> }>(
+            toolkit,
+            "bot_memory_query",
+            { botId: botAdaId },
+          );
+          assert.equal(readOk.isFailure, false);
+
+          const upsertDenied = yield* runTool<{ code?: string }>(toolkit, "bot_memory_upsert", {
+            botId: botAdaId,
+            category: "learned_fact",
+            title: "Blocked",
+            content: "Should fail",
+          });
+          assert.equal(upsertDenied.isFailure, true);
+          assert.equal(upsertDenied.result.code, "capability_denied");
+
+          const spaceWriteDenied = yield* runTool<{ code?: string }>(toolkit, "space_write", {
+            spaceId: createdSpace.space.id,
+            relativePath: "notes.md",
+            content: "blocked",
+          });
+          assert.equal(spaceWriteDenied.isFailure, true);
+          assert.equal(spaceWriteDenied.result.code, "capability_denied");
+
+          const escalateDenied = yield* runTool<{ code?: string }>(
+            toolkit,
+            "bot_escalate_to_swarm",
+            { goal: "Escalation blocked in readOnly" },
+          );
+          assert.equal(escalateDenied.isFailure, true);
+          assert.equal(escalateDenied.result.code, "capability_denied");
+
+          const consolidateDenied = yield* runTool<{ code?: string }>(
+            toolkit,
+            "swarm_consolidate_to_bots",
+            { threadId: adaThreadId },
+          );
+          assert.equal(consolidateDenied.isFailure, true);
+          assert.equal(consolidateDenied.result.code, "capability_denied");
+        }).pipe(Effect.provide(roCtx.handlerLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "handles bot_escalate_to_swarm and swarm_consolidate_to_bots with linkOrigin fencing",
+    () =>
+      Effect.gen(function* () {
+        let escalatedGoal: string | null = null;
+        let consolidatedThreadId: ThreadId | null = null;
+        const unificationStub: Partial<
+          AgySwarmUnificationService.AgySwarmUnificationService["Service"]
+        > = {
+          escalateBotToSwarm: (req) =>
+            Effect.sync(() => {
+              escalatedGoal = req.goal ?? null;
+              return {
+                swarmId: "swarm-esc-1",
+                coordinatorThreadId: ThreadId.make("thread:esc-coord"),
+                title: req.title ?? "Ship M5",
+                strategy: req.strategy ?? "coordinator_specialists",
+                kind: req.kind ?? "swarm",
+                recruitedMembers: [],
+                inheritedMessageCount: 3,
+                inheritedMemoryCount: 2,
+              };
+            }),
+          distillLearnings: (req) =>
+            Effect.sync(() => {
+              consolidatedThreadId = req.threadId;
+              return {
+                proposal: {
+                  id: "cons-1",
+                  swarmId: "swarm-esc-1",
+                  swarmTitle: "Ship M5",
+                  status: "pending" as const,
+                  generatedAt: NOW,
+                  targets: [],
+                },
+                needsYouItemId: "ny-cons-1",
+                reused: false,
+              };
+            }),
+        };
+
+        // 1. Authorized bot caller succeeds on both tools.
+        const okCtx = makeContextLayer({
+          callerThread: makeShell(adaThreadId),
+          unification: unificationStub,
+        });
+        yield* Effect.gen(function* () {
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const esc = yield* runTool<{ swarmId: string }>(toolkit, "bot_escalate_to_swarm", {
+            goal: "Ship M5",
+          });
+          assert.equal(esc.isFailure, false);
+          assert.equal(esc.result.swarmId, "swarm-esc-1");
+          assert.equal(escalatedGoal, "Ship M5");
+
+          const cons = yield* runTool<{ proposal: { id: string } }>(
+            toolkit,
+            "swarm_consolidate_to_bots",
+            { threadId: adaThreadId },
+          );
+          assert.equal(cons.isFailure, false);
+          assert.equal(cons.result.proposal.id, "cons-1");
+          assert.equal(consolidatedThreadId, adaThreadId);
+        }).pipe(Effect.provide(okCtx.handlerLayer), Effect.scoped);
+
+        // 2. Linked caller cannot escalate a local bot not created over that link.
+        const linkedShell = makeShell(linkedUserThreadId, {
+          linkOrigin: {
+            environmentId: remoteEnvId,
+            access: "auto",
+            threadId: ThreadId.make("thread:remote-1"),
+          } as never,
+        });
+        const linkedCtx = makeContextLayer({
+          callerThread: linkedShell,
+          unification: unificationStub,
+        });
+        yield* Effect.gen(function* () {
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const denied = yield* runTool<{ code?: string }>(toolkit, "bot_escalate_to_swarm", {
+            botId: botAdaId,
+            goal: "Cross-link escape",
+          });
+          assert.equal(denied.isFailure, true);
+          assert.equal(denied.result.code, "capability_denied");
+        }).pipe(Effect.provide(linkedCtx.handlerLayer), Effect.scoped);
       }),
   );
 });

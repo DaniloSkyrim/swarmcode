@@ -114,7 +114,7 @@ describe("ExecutionEnvironmentCapabilities.agyBotsSwarmV2", () => {
 });
 
 describe("AGY_BOTS_V2_WS_METHODS", () => {
-  it("exposes all 10 M2 and 24 M3 RPC method names verbatim", () => {
+  it("exposes all 10 M2, 24 M3, and 1 M5 RPC method names verbatim", () => {
     expect(Object.values(AGY_BOTS_V2_WS_METHODS)).toEqual([
       "agy.bots.presenceSubscribe",
       "agy.bots.profile.get",
@@ -150,6 +150,7 @@ describe("AGY_BOTS_V2_WS_METHODS", () => {
       "agy.spaces.delete",
       "agy.spaces.writeArtifact",
       "agy.spaces.deleteArtifact",
+      "agy.bots.escalateToSwarm",
     ]);
   });
 });

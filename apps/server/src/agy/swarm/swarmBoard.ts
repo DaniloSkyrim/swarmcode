@@ -9,6 +9,7 @@ import type {
   AgySwarmPlan,
   AgySwarmPostKind,
   AgySwarmStrategyMode,
+  BotBeePersonality,
   BotId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -117,6 +118,7 @@ export interface StoredMember {
   botId?: BotId | null;
   botName?: string | null;
   botHandle?: string | null;
+  botBeePersonality?: BotBeePersonality | null;
   paused?: boolean;
   fallbackModels?: ReadonlyArray<AgyFallbackModelEntry>;
   failoverCount?: number;
@@ -170,6 +172,7 @@ export interface StoredSwarm {
   originBotId?: BotId;
   originThreadId?: ThreadId;
   pendingConsolidationId?: string;
+  latestConsolidationId?: string | null;
   pendingStrategy?: AgySwarmStrategyMode;
   landedStats?: {
     filesChanged: number;

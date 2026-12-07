@@ -142,6 +142,7 @@ export const AGY_BOTS_V2_WS_METHODS = {
   spacesDelete: "agy.spaces.delete",
   spacesWriteArtifact: "agy.spaces.writeArtifact",
   spacesDeleteArtifact: "agy.spaces.deleteArtifact",
+  escalateToSwarm: "agy.bots.escalateToSwarm",
 } as const;
 export type AgyBotsV2WsMethod =
   (typeof AGY_BOTS_V2_WS_METHODS)[keyof typeof AGY_BOTS_V2_WS_METHODS];

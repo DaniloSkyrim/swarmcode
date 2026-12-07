@@ -17,6 +17,8 @@ import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as AgyBotThreadRegistry from "../../../agy/AgyBotThreadRegistry.ts";
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
 import { hatchRoutineId, hatchRoutines } from "../../../bots/BotHatch.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "../../../bots/BotFactoryPolicy.ts";
@@ -78,12 +80,47 @@ const isAllowedCaller = (
     ? isAllowedRegularThread(thread)
     : bot !== null && bot.archivedAt === null && bot.canCreateBots === true;
 
+const lookupSwarmBinding = Effect.fn("mcp.bots.factorySwarmBinding")(function* (
+  thread: Pick<OrchestrationV2ThreadShell, "id">,
+) {
+  const registryOpt = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
+  if (Option.isSome(registryOpt)) {
+    return yield* registryOpt.value
+      .getBinding(thread.id)
+      .pipe(Effect.mapError(() => unavailable()));
+  }
+  const dbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+  if (Option.isNone(dbOpt)) return null;
+  const rows = yield* dbOpt.value.sql<{
+    readonly bot_id: string | null;
+    readonly read_only: number;
+  }>`
+    SELECT bot_id, read_only
+    FROM agy_swarm_bot_threads
+    WHERE thread_id = ${thread.id}
+    LIMIT 1
+  `.pipe(Effect.mapError(() => unavailable()));
+  const row = rows[0];
+  if (row === undefined) return null;
+  return {
+    botId: row.bot_id as BotId | null,
+    readOnly: Number(row.read_only) !== 0,
+  };
+});
+
 const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateId?: BotId) {
   const context = yield* loadCaller();
   yield* assertNotLinked(context, "manage this environment's bots");
   const thread = context.caller;
   if (thread === undefined || thread.activeRunId === null) {
     return yield* denied("Bot factory tools need an active R3 thread run.");
+  }
+  const swarmBinding = yield* lookupSwarmBinding(thread);
+  if (swarmBinding?.readOnly === true) {
+    return yield* denied("Read-only swarm workers cannot create or update bots.");
+  }
+  if (swarmBinding !== null && swarmBinding.botId === null) {
+    return yield* denied("Stateless swarm workers cannot create or update bots.");
   }
   const { botId, bot } = yield* botForThread(thread);
   const selfUpdate = selfUpdateId !== undefined && selfUpdateId === botId;
@@ -134,6 +171,13 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateI
       { scope: context.scope, caller: sender },
       "manage this environment's bots",
     );
+    const senderBinding = yield* lookupSwarmBinding(sender);
+    if (senderBinding?.readOnly === true) {
+      return yield* denied("A read-only swarm worker cannot trigger the bot factory.");
+    }
+    if (senderBinding !== null && senderBinding.botId === null) {
+      return yield* denied("A stateless swarm worker cannot trigger the bot factory.");
+    }
     const source = yield* botForThread(sender);
     if (!isAllowedCaller(sender, source.botId, source.bot)) {
       return yield* denied("The sending thread cannot use the bot factory.");

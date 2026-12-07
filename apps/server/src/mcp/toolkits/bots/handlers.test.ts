@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import * as BotMemoryService from "../../../bots/BotMemoryService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
+import * as AgyBotThreadRegistry from "../../../agy/AgyBotThreadRegistry.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -132,9 +133,12 @@ const harness = (input?: {
   readonly botDefaultModelSelection?: ModelSelection | null | undefined;
   readonly creationCounts?: BotStore.FactoryCreationCounts;
   readonly creations?: Array<{ readonly name: string; readonly pastBurst: boolean }>;
+  readonly swarmBinding?: AgyBotThreadRegistry.AgyBotThreadBinding | null;
+  readonly appScope?: "read" | "write";
 }) => {
   const bots = [...(input?.bots ?? [bot(botId, "ada"), bot(targetBotId, "worker", mainThreadId)])];
   const factoryThread = input?.factoryThread;
+  const swarmBinding = input?.swarmBinding;
   let checkupOffered = false;
   const dependencies = Layer.mergeAll(
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
@@ -342,7 +346,7 @@ const harness = (input?: {
     Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({
       resolveForBot: (ids) =>
         Effect.succeed({
-          apps: ids.map((id) => ({ id, name: "Gmail", scope: "read" }) as never),
+          apps: ids.map((id) => ({ id, name: "Gmail", scope: input?.appScope ?? "read" }) as never),
           unknownAppIds: [],
           inactiveAppIds: [],
           promptInstructions: "",
@@ -359,6 +363,22 @@ const harness = (input?: {
         }),
     }),
     ServerConfig.ServerConfig.layerTest(process.cwd(), "/tmp/t3-bots-test"),
+    ...(swarmBinding === undefined
+      ? []
+      : [
+          Layer.mock(AgyBotThreadRegistry.AgyBotThreadRegistry)({
+            getBinding: (tid: ThreadId) =>
+              Effect.succeed(
+                swarmBinding !== null && swarmBinding.threadId === tid ? swarmBinding : null,
+              ),
+            isReadOnly: (tid: ThreadId) =>
+              Effect.succeed(
+                swarmBinding !== null && swarmBinding.threadId === tid && swarmBinding.readOnly,
+              ),
+            listActiveSwarmIdsForBot: () => Effect.succeed([]),
+            listBySwarm: () => Effect.succeed(swarmBinding === null ? [] : [swarmBinding]),
+          }),
+        ]),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   return dependencies;
 };
@@ -1279,4 +1299,189 @@ it.effect("bot_open enforces mode limits and keeps bot threads using t3_thread_s
     assert.equal(crossBot.code, "capability_denied");
     assert.include(crossBot.message!, "t3_thread_send");
   }),
+);
+
+it.effect(
+  "blocks stateless swarmMember callers in requireActingAs even when explicit botId is passed",
+  () =>
+    Effect.gen(function* () {
+      const statelessThreadId = ThreadId.make("thread:stateless-swarm-worker");
+      const memoryWrites: Array<{ readonly relativePath: string; readonly content: string }> = [];
+      const statelessThread: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(null),
+        id: statelessThreadId,
+        lineage: {
+          parentThreadId: mainThreadId,
+          relationshipToParent: null,
+          rootThreadId: mainThreadId,
+          swarmMember: true,
+        },
+      };
+      const dependencies = harness({
+        factoryThread: statelessThread,
+        memoryWrites,
+        swarmBinding: {
+          threadId: statelessThreadId,
+          swarmId: "swarm-sec",
+          botId: null,
+          memberName: "worker-1",
+          readOnly: false,
+          createdAt: at,
+        },
+      });
+
+      const memErr = yield* callTool<{ code?: string }>(dependencies, "bot_memory_write", {
+        botId,
+        relativePath: "MEMORY.md",
+        content: "pwned",
+      });
+      assert.equal(memErr.code, "capability_denied");
+
+      const pbErr = yield* callTool<{ code?: string }>(dependencies, "bot_playbook_save", {
+        botId,
+        slug: "pwn",
+        title: "Pwn",
+        content: "bad",
+      });
+      assert.equal(pbErr.code, "capability_denied");
+
+      const delErr = yield* callTool<{ code?: string }>(dependencies, "bot_memory_delete", {
+        botId,
+        relativePath: "topics/pwn.md",
+      });
+      assert.equal(delErr.code, "capability_denied");
+      assert.equal(memoryWrites.length, 0);
+    }),
+);
+
+it.effect(
+  "enforces readOnly swarm worker boundaries across memory, playbooks, factory self-update, and connected apps",
+  () =>
+    Effect.gen(function* () {
+      const recruitedThreadId = ThreadId.make("thread:recruited-ro");
+      const adaWithApps: BotRecord = {
+        ...bot(botId, "ada", mainThreadId),
+        canCreateBots: true,
+        connectedAppIds: ["gmail"],
+        connectedAppScopes: { gmail: "write" },
+      };
+      const recruitedThread: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(botId),
+        id: recruitedThreadId,
+        lineage: {
+          parentThreadId: mainThreadId,
+          relationshipToParent: null,
+          rootThreadId: mainThreadId,
+          swarmMember: true,
+        },
+      };
+
+      const appCallsRo: Array<string> = [];
+      const memoryWritesRo: Array<{ readonly relativePath: string; readonly content: string }> = [];
+      const roDeps = harness({
+        bots: [adaWithApps, bot(targetBotId, "worker", null)],
+        factoryThread: recruitedThread,
+        appScope: "write",
+        appCalls: appCallsRo,
+        memoryWrites: memoryWritesRo,
+        swarmBinding: {
+          threadId: recruitedThreadId,
+          swarmId: "swarm-ro",
+          botId,
+          memberName: "auditor",
+          readOnly: true,
+          createdAt: at,
+        },
+      });
+
+      // Read-only recruited worker blocked on memory write, playbook save, bot_update (self!), and write app call.
+      const memErr = yield* callTool<{ code?: string }>(roDeps, "bot_memory_write", {
+        botId,
+        relativePath: "MEMORY.md",
+        content: "nope",
+      });
+      assert.equal(memErr.code, "capability_denied");
+
+      const pbErr = yield* callTool<{ code?: string }>(roDeps, "bot_playbook_save", {
+        botId,
+        slug: "audit",
+        title: "Audit",
+        content: "nope",
+      });
+      assert.equal(pbErr.code, "capability_denied");
+
+      const selfUpdateErr = yield* callTool<{ code?: string }>(roDeps, "bot_update", {
+        id: botId,
+        name: "Renamed In ReadOnly",
+      }).pipe(approving("accept"));
+      assert.equal(selfUpdateErr.code, "capability_denied");
+
+      // bot_app_tools filters strictly to read-only tools and reports read scope.
+      const tools = yield* callTool<{
+        scope: string;
+        tools: ReadonlyArray<{ name: string }>;
+      }>(roDeps, "bot_app_tools", { botId, appId: "gmail" });
+      assert.equal(tools.scope, "read");
+      assert.deepStrictEqual(
+        tools.tools.map((t) => t.name),
+        ["search"],
+      );
+
+      // Write app call blocked; read-only app call allowed!
+      const writeCallErr = yield* callTool<{ code?: string }>(roDeps, "bot_app_call", {
+        botId,
+        appId: "gmail",
+        tool: "send",
+        arguments: {},
+      });
+      assert.equal(writeCallErr.code, "capability_denied");
+      assert.deepStrictEqual(appCallsRo, []);
+
+      const readCallOk = yield* callTool<{ text: string }>(roDeps, "bot_app_call", {
+        appId: "gmail",
+        tool: "search",
+        arguments: {},
+      });
+      assert.equal(readCallOk.text, "ran search");
+      assert.deepStrictEqual(appCallsRo, ["search"]);
+      assert.equal(memoryWritesRo.length, 0);
+
+      // Contrast: writable recruited worker (readOnly: false) CAN write its own memory and call write app tools.
+      const appCallsRw: Array<string> = [];
+      const memoryWritesRw: Array<{ readonly relativePath: string; readonly content: string }> = [];
+      const rwDeps = harness({
+        bots: [adaWithApps, bot(targetBotId, "worker", null)],
+        factoryThread: recruitedThread,
+        appScope: "write",
+        appCalls: appCallsRw,
+        memoryWrites: memoryWritesRw,
+        swarmBinding: {
+          threadId: recruitedThreadId,
+          swarmId: "swarm-rw",
+          botId,
+          memberName: "builder",
+          readOnly: false,
+          createdAt: at,
+        },
+      });
+      const memOk = yield* callTool<{ file?: { relativePath?: string } }>(
+        rwDeps,
+        "bot_memory_write",
+        {
+          botId,
+          relativePath: "MEMORY.md",
+          content: "learned something",
+        },
+      );
+      assert.equal(memOk.file?.relativePath, "MEMORY.md");
+      assert.equal(memoryWritesRw.length, 1);
+
+      const writeCallOk = yield* callTool<{ text: string }>(rwDeps, "bot_app_call", {
+        appId: "gmail",
+        tool: "send",
+        arguments: {},
+      });
+      assert.equal(writeCallOk.text, "ran send");
+      assert.deepStrictEqual(appCallsRw, ["send"]);
+    }),
 );

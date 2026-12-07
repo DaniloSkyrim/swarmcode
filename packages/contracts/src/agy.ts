@@ -780,6 +780,8 @@ export const AGY_WS_METHODS = {
   swarmMutateDag: "agy.swarm.mutateDag",
   swarmUpdateBudgets: "agy.swarm.updateBudgets",
   swarmChannel: "agy.swarm.channel",
+  swarmDistillLearnings: "agy.swarm.distillLearnings",
+  swarmApplyLearnings: "agy.swarm.applyLearnings",
 } as const;
 
 const AgySwarmRpcError = Schema.Union([AgySwarmRequestError, EnvironmentAuthorizationError]);

@@ -3,7 +3,9 @@ import {
   AGY_BOT_MEMORY_TAGS_MAX_COUNT,
   AGY_BOT_MEMORY_TITLE_MAX_LENGTH,
   AGY_SPACE_ARTIFACT_MAX_BYTES,
+  AGY_SWARM_TITLE_MAX_LENGTH,
   AgyAuthHandoffReason,
+  AgyBotEscalateToSwarmResult,
   AgyBotMemoryCategory,
   AgyBotMemoryEntry,
   AgyBotMemorySource,
@@ -11,6 +13,9 @@ import {
   AgySpace,
   AgySpaceArtifact,
   AgySpaceArtifactPath,
+  AgySwarmDistillLearningsResult,
+  AgySwarmKind,
+  AgySwarmStrategyMode,
   BotId,
   BrowserProfileId,
   IsoDateTime,
@@ -18,7 +23,9 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PreviewTabId,
+  ProjectId,
   SpaceId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -240,6 +247,54 @@ const BotHandoffTool = Tool.make("bot_handoff", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
 
+const BotEscalateToSwarmTool = Tool.make("bot_escalate_to_swarm", {
+  ...shared,
+  description:
+    "Escalate a persistent bot's conversation into a live multi-agent Swarm, inheriting recent conversation context, structured memory, budget/autonomy constraints, and optional recruited persistent bots.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    botId: Schema.optional(BotId),
+    sourceThreadId: Schema.optional(ThreadId),
+    goal: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8_192))),
+    title: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_SWARM_TITLE_MAX_LENGTH)),
+    ),
+    strategy: Schema.optional(AgySwarmStrategyMode),
+    kind: Schema.optional(AgySwarmKind),
+    inheritMemory: Schema.optional(Schema.Boolean),
+    inheritRecentMessages: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })),
+    ),
+    recruitBotIds: Schema.optional(Schema.Array(BotId).check(Schema.isMaxLength(20))),
+    workspace: Schema.optional(Schema.Literals(["inherit", "worktree"])),
+    projectId: Schema.optional(ProjectId),
+  }),
+  success: AgyBotEscalateToSwarmResult,
+})
+  .annotate(Tool.Title, "Escalate bot to swarm")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+
+const SwarmConsolidateToBotsTool = Tool.make("swarm_consolidate_to_bots", {
+  ...shared,
+  description:
+    "Distill a swarm's decisions, deliverables, and procedures into a reviewable consolidation proposal (and optional Needs You review card) targeting participating persistent bots.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    proposalId: Schema.optional(TrimmedNonEmptyString),
+    forceRegenerate: Schema.optional(Schema.Boolean),
+    targetBotIds: Schema.optional(Schema.Array(BotId).check(Schema.isMaxLength(20))),
+    createNeedsYouCard: Schema.optional(Schema.Boolean),
+  }),
+  success: AgySwarmDistillLearningsResult,
+})
+  .annotate(Tool.Title, "Consolidate swarm learnings to bots")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+
 export const AgyBotsV2Toolkit = Toolkit.make(
   BotMemoryQueryTool,
   BotMemoryUpsertTool,
@@ -249,4 +304,6 @@ export const AgyBotsV2Toolkit = Toolkit.make(
   SpaceListTool,
   SpaceReadTool,
   SpaceWriteTool,
+  BotEscalateToSwarmTool,
+  SwarmConsolidateToBotsTool,
 );

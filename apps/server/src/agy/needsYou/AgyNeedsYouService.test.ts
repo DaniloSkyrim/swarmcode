@@ -20,6 +20,7 @@ import {
   ThreadId,
   TurnItemId,
   WsRpcGroup,
+  type AgySwarmConsolidationProposal,
   type BotRecord,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -38,6 +39,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
+import * as BotMemoryService from "../../bots/BotMemoryService.ts";
 import * as BotService from "../../bots/BotService.ts";
 import * as BotStore from "../../bots/BotStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -48,7 +50,13 @@ import * as AgyDatabase from "../AgyDatabase.ts";
 import * as AgyBotAuditService from "../bots/AgyBotAuditService.ts";
 import * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
 import * as AgyBotRunControlService from "../bots/AgyBotRunControlService.ts";
+import * as AgyBotStructuredMemoryService from "../bots/AgyBotStructuredMemoryService.ts";
+import * as AgyPlaybookVersionService from "../bots/AgyPlaybookVersionService.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
+import {
+  loadConsolidationProposalById,
+  saveConsolidationProposal,
+} from "../swarm/swarmConsolidationCore.ts";
 import * as AgyNeedsYouService from "./AgyNeedsYouService.ts";
 
 const NOW = "2026-12-07T12:00:00.000Z";
@@ -1122,6 +1130,218 @@ describe("AgyNeedsYouService", () => {
           expect(callsAfterFirstDismiss).toBe(1);
           yield* ny.dismiss({ itemId: handoff.itemId });
           expect(clearGateCalls).toBe(callsAfterFirstDismiss);
+        }).pipe(Effect.provide(nyLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "resolves apply_learnings by writing selected memories and playbooks through real services",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const savedPlaybooks: Array<{
+          readonly botId: BotId;
+          readonly slug: string;
+          readonly title: string;
+        }> = [];
+        const consolidationUpdates: Array<{
+          readonly swarmId: string;
+          readonly pendingConsolidationId: string | null | undefined;
+          readonly latestConsolidationId: string | null | undefined;
+        }> = [];
+
+        const dbLayer = AgyDatabase.layerMemory;
+        const botStoreLayer = Layer.succeed(BotStore.BotStore, {
+          getBot: (id: BotId) => Effect.succeed(id === BOT_ID ? botRecord : null),
+        } as unknown as BotStore.BotStore["Service"]);
+        const dbDeps = Layer.mergeAll(dbLayer, NodeCrypto.layer, botStoreLayer);
+        const botMemoryLayer = Layer.succeed(BotMemoryService.BotMemoryService, {
+          listPlaybooks: () => Effect.succeed([]),
+          savePlaybook: (
+            bot: BotRecord,
+            input: {
+              readonly slug: string;
+              readonly title: string;
+              readonly description: string | null;
+              readonly content: string;
+            },
+          ) =>
+            Effect.sync(() => {
+              savedPlaybooks.push({
+                botId: bot.id,
+                slug: input.slug,
+                title: input.title,
+              });
+              return {
+                slug: input.slug,
+                title: input.title,
+                description: input.description,
+                content: input.content,
+                path: `playbooks/${input.slug}.md`,
+                updatedAt: NOW,
+              };
+            }),
+        } as unknown as BotMemoryService.BotMemoryService["Service"]);
+
+        const structuredMemoryLayer = AgyBotStructuredMemoryService.layer.pipe(
+          Layer.provide(dbDeps),
+        );
+        const playbookVersionLayer = AgyPlaybookVersionService.layer.pipe(
+          Layer.provide(Layer.mergeAll(dbDeps, botMemoryLayer)),
+        );
+        const profileLayer = AgyBotProfileService.layer.pipe(Layer.provide(dbLayer));
+        const auditLayer = AgyBotAuditService.layer.pipe(Layer.provide(dbDeps));
+        const baseDeps = Layer.mergeAll(
+          dbLayer,
+          NodeCrypto.layer,
+          NodeServices.layer,
+          botStoreLayer,
+          profileLayer,
+          auditLayer,
+          structuredMemoryLayer,
+          playbookVersionLayer,
+          Layer.succeed(BotService.BotService, {
+            get: ({ id }: { readonly id: BotId }) =>
+              Effect.succeed(id === BOT_ID ? botRecord : null),
+            threadOwner: () => Effect.succeed(null),
+          } as unknown as BotService.BotService["Service"]),
+          Layer.succeed(AgySwarm.AgySwarm, {
+            setConsolidationStateBySwarmId: (
+              swarmId: string,
+              update: {
+                readonly pendingConsolidationId?: string | null;
+                readonly latestConsolidationId?: string | null;
+              },
+            ) =>
+              Effect.sync(() => {
+                consolidationUpdates.push({
+                  swarmId,
+                  pendingConsolidationId: update.pendingConsolidationId,
+                  latestConsolidationId: update.latestConsolidationId,
+                });
+              }),
+          } as unknown as AgySwarm.AgySwarm["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadShell: () => Effect.succeed(null),
+            getThreadRecords: () => Effect.succeed({ turnItems: [] }),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            dispatch: () => Effect.succeed({ sequence: 1 }),
+          } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+          Layer.succeed(EventSink.EventSinkV2, {
+            stream: () => Stream.empty,
+          } as unknown as EventSink.EventSinkV2["Service"]),
+          Layer.succeed(ServerBrowser.ServerBrowser, {
+            beginHandoffGate: () => Effect.succeed(null),
+            clearHandoffGate: () => Effect.succeed(true),
+            forceReleaseControl: () => Effect.succeed(true),
+          } as unknown as ServerBrowser.ServerBrowser["Service"]),
+        );
+        const rcLayer = AgyBotRunControlService.layer.pipe(Layer.provide(baseDeps));
+        const nyLayer = AgyNeedsYouService.layerWithOptions({
+          pollIntervalMs: 60_000,
+          deltaCoalesceMs: 10,
+        }).pipe(Layer.provideMerge(Layer.mergeAll(baseDeps, rcLayer)));
+
+        yield* Effect.gen(function* () {
+          const db = yield* AgyDatabase.AgyDatabase;
+          const ny = yield* AgyNeedsYouService.AgyNeedsYouService;
+          const structuredMemory =
+            yield* AgyBotStructuredMemoryService.AgyBotStructuredMemoryService;
+          const playbookVersions = yield* AgyPlaybookVersionService.AgyPlaybookVersionService;
+
+          const proposal: AgySwarmConsolidationProposal = {
+            id: "consol-ny-real-1",
+            swarmId: "swarm-ny-real-1",
+            swarmTitle: "Incident response",
+            status: "pending",
+            generatedAt: NOW,
+            appliedAt: null,
+            targets: [
+              {
+                botId: BOT_ID,
+                botName: botRecord.name,
+                proposedMemories: [
+                  {
+                    tempId: "mem-selected",
+                    category: "learned_fact",
+                    title: "Retry pool saturation fix",
+                    content: "Keep connection pool capped at 24 under burst load.",
+                    pinned: true,
+                    tags: ["swarm", "ops"],
+                    selected: true,
+                  },
+                  {
+                    tempId: "mem-skipped",
+                    category: "learned_fact",
+                    title: "Unselected noisy note",
+                    content: "Should not be persisted.",
+                    pinned: false,
+                    tags: [],
+                    selected: false,
+                  },
+                ],
+                proposedPlaybooks: [
+                  {
+                    tempId: "pb-selected",
+                    slug: "pool-drain-check",
+                    title: "Pool Drain Check",
+                    description: "Verify pool metrics before restart",
+                    content: "1. Check active sockets\n2. Drain gracefully",
+                    selected: true,
+                  },
+                ],
+                artifactPaths: [],
+              },
+            ],
+          };
+          yield* saveConsolidationProposal(db, proposal);
+
+          const reviewCard = yield* ny.upsertItem({
+            id: "swarm-consolidation:consol-ny-real-1",
+            kind: "deliverable_review",
+            source: "swarm",
+            priority: "normal",
+            botId: BOT_ID,
+            swarmId: "swarm-ny-real-1",
+            title: "Apply learnings from Incident response",
+            summary: "1 memory and 1 playbook proposed",
+            deliverableRef: {
+              consolidationId: "consol-ny-real-1",
+            },
+          });
+
+          const resolved = yield* ny.resolve({
+            itemId: reviewCard.id,
+            actionType: "apply_learnings",
+          });
+          expect(resolved.resolved).toBe(true);
+          expect(resolved.item.status).toBe("resolved");
+
+          const storedMemories = yield* structuredMemory.query({ botId: BOT_ID });
+          expect(storedMemories.entries.map((m) => m.title)).toEqual(["Retry pool saturation fix"]);
+          expect(storedMemories.entries[0]?.source).toBe("swarm_distill");
+          expect(storedMemories.entries[0]?.pinned).toBe(true);
+
+          const storedPlaybooks = yield* playbookVersions.versions({
+            botId: BOT_ID,
+            playbookSlug: "pool-drain-check",
+          });
+          expect(storedPlaybooks.versions).toHaveLength(1);
+          expect(storedPlaybooks.versions[0]?.createdBy).toBe("swarm_distill");
+          expect(savedPlaybooks).toEqual([
+            { botId: BOT_ID, slug: "pool-drain-check", title: "Pool Drain Check" },
+          ]);
+
+          const persistedProposal = yield* loadConsolidationProposalById(db, "consol-ny-real-1");
+          expect(persistedProposal?.proposal.status).toBe("applied");
+          expect(consolidationUpdates).toEqual([
+            {
+              swarmId: "swarm-ny-real-1",
+              pendingConsolidationId: null,
+              latestConsolidationId: "consol-ny-real-1",
+            },
+          ]);
         }).pipe(Effect.provide(nyLayer), Effect.scoped);
       }),
   );

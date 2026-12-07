@@ -1,18 +1,46 @@
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
+  AGY_WS_METHODS,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type AgySwarmMember,
   type AgySwarmPost,
   type AgySwarmSnapshot,
+  type AuthSessionState,
+  BotId,
+  EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
+  createAgySwarmEnvironmentAtoms,
   hydrateSessionSwarmSnapshotStream,
   mergeDeltaSwarmSnapshotWithStatus,
 } from "./agySwarm.ts";
+
+vi.mock("./session.ts", () => ({
+  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: testSessions }),
+}));
+
+const testSessions = Atom.family((_id: EnvironmentId) =>
+  Atom.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(AsyncResult.initial()),
+);
 
 const NOW = "2026-12-07T12:00:00.000Z";
 
@@ -345,4 +373,176 @@ it.effect(
       assert.strictEqual(gammaRecovered?.brief, "Gamma recovered brief");
       assert.isUndefined(gammaRecovered?.briefOmitted);
     }),
+);
+
+it("preserves M5 bot identity, bee personality, origin provenance, and consolidation ids across deltas", () => {
+  const originBotId = BotId.make("bot:origin");
+  const recruitedBotId = BotId.make("bot:specialist");
+  const originThreadId = ThreadId.make("thread:origin-chat");
+
+  const initial = makeSnapshot({
+    originBotId,
+    originThreadId,
+    members: [
+      makeMember("coordinator", null, {
+        botId: originBotId,
+        botName: "Origin Bot",
+        botHandle: "origin",
+        botBeePersonality: { archetype: "queen" },
+      }),
+      makeMember("specialist", "Audit auth layers", {
+        botId: recruitedBotId,
+        botName: "Security Specialist",
+        botHandle: "security-specialist",
+        botBeePersonality: { archetype: "scout" },
+      }),
+    ],
+  });
+
+  const delta = makeSnapshot({
+    originBotId,
+    originThreadId,
+    pendingConsolidationId: "cons-42",
+    latestConsolidationId: "cons-42",
+    posts: [],
+    postsOmitted: true,
+    postsDelta: [makePost(3, "specialist", "Audit complete")],
+    postsBaseHead: 2,
+    head: 3,
+    members: [
+      makeMember("coordinator", null, {
+        botId: originBotId,
+        botName: "Origin Bot",
+        botHandle: "origin",
+        botBeePersonality: { archetype: "queen" },
+      }),
+      makeMember("specialist", null, {
+        briefOmitted: true,
+        botId: recruitedBotId,
+        botName: "Security Specialist",
+        botHandle: "security-specialist",
+        botBeePersonality: { archetype: "scout" },
+      }),
+    ],
+  });
+
+  const merged = mergeDeltaSwarmSnapshotWithStatus(initial, delta);
+  assert.isFalse(merged.needsResync);
+  assert.strictEqual(merged.snapshot?.originBotId, originBotId);
+  assert.strictEqual(merged.snapshot?.originThreadId, originThreadId);
+  assert.strictEqual(merged.snapshot?.pendingConsolidationId, "cons-42");
+  assert.strictEqual(merged.snapshot?.latestConsolidationId, "cons-42");
+  const specialist = merged.snapshot?.members.find((m) => m.name === "specialist");
+  assert.strictEqual(specialist?.brief, "Audit auth layers");
+  assert.strictEqual(specialist?.botId, recruitedBotId);
+  assert.strictEqual(specialist?.botName, "Security Specialist");
+  assert.strictEqual(specialist?.botHandle, "security-specialist");
+  assert.deepStrictEqual(specialist?.botBeePersonality, { archetype: "scout" });
+});
+
+it.effect("exposes M5 distillLearnings and applyLearnings RPC commands", () =>
+  Effect.gen(function* () {
+    const envId = EnvironmentId.make("env:swarm-m5");
+    const threadId = ThreadId.make("thread:swarm-m5-coord");
+    const target = new PrimaryConnectionTarget({
+      environmentId: envId,
+      label: "Swarm M5 Test",
+      httpBaseUrl: "https://swarm.example.test",
+      wsBaseUrl: "wss://swarm.example.test",
+    });
+    let distillCalls = 0;
+    let applyCalls = 0;
+    const baseProposal = {
+      id: "cons-1",
+      swarmId: "swarm-1",
+      swarmTitle: "Swarm v2",
+      status: "pending" as const,
+      generatedAt: NOW,
+      targets: [],
+    };
+    const rpcSession = {
+      client: {
+        [AGY_WS_METHODS.swarmDistillLearnings]: () =>
+          Effect.sync(() => {
+            distillCalls += 1;
+            return {
+              proposal: baseProposal,
+              needsYouItemId: null,
+              reused: false,
+            };
+          }),
+        [AGY_WS_METHODS.swarmApplyLearnings]: () =>
+          Effect.sync(() => {
+            applyCalls += 1;
+            return {
+              proposal: { ...baseProposal, status: "applied" as const, appliedAt: NOW },
+              appliedMemoriesCount: 1,
+              appliedPlaybooksCount: 0,
+              updatedBotIds: [BotId.make("bot:ada")],
+            };
+          }),
+      },
+    } as unknown as RpcSession;
+
+    const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      desired: true,
+      network: "online",
+      phase: "connected",
+      attempt: 1,
+      generation: 1,
+    });
+    const supervisorSession = yield* SubscriptionRef.make(Option.some(rpcSession));
+    const supervisor = EnvironmentSupervisor.of({
+      target,
+      state: supervisorState,
+      session: supervisorSession,
+      prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+      connect: Effect.void,
+      disconnect: Effect.void,
+      retryNow: Effect.void,
+    } satisfies EnvironmentSupervisor["Service"]);
+    const run: EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
+      Effect.provideService(effect, EnvironmentSupervisor, supervisor);
+    const followStream: EnvironmentRegistry["Service"]["followStream"] = (_id, stream) =>
+      Stream.provideService(stream, EnvironmentSupervisor, supervisor);
+    const registryService = EnvironmentRegistry.of({
+      run,
+      followStream,
+      stateChanges: () => SubscriptionRef.changes(supervisorState),
+    } as unknown as EnvironmentRegistry["Service"]);
+    const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry, registryService));
+    const atoms = createAgySwarmEnvironmentAtoms(runtime);
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    registry.set(
+      testSessions(envId),
+      AsyncResult.success({
+        authenticated: true,
+        auth: {
+          policy: "remote-reachable",
+          bootstrapMethods: [],
+          sessionMethods: [],
+          sessionCookieName: "test",
+        },
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        permissions: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      }),
+    );
+
+    const distilled = yield* atoms.distillLearnings.run(registry, {
+      environmentId: envId,
+      input: { threadId },
+    });
+    assert.strictEqual(distilled.proposal.id, "cons-1");
+    assert.strictEqual(distillCalls, 1);
+
+    const applied = yield* atoms.applyLearnings.run(registry, {
+      environmentId: envId,
+      input: { proposalId: "cons-1" },
+    });
+    assert.strictEqual(applied.proposal.status, "applied");
+    assert.strictEqual(applied.appliedMemoriesCount, 1);
+    assert.strictEqual(applyCalls, 1);
+  }),
 );

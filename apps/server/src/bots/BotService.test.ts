@@ -72,6 +72,8 @@ import * as BotMemoryUpkeepService from "./BotMemoryUpkeepService.ts";
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 import { hatchRetiredPromptHashes, hatchTemplate } from "./BotHatch.ts";
+import * as AgyDatabase from "../agy/AgyDatabase.ts";
+import * as AgyBotThreadRegistry from "../agy/AgyBotThreadRegistry.ts";
 
 const at = "2026-01-01T00:00:00.000Z";
 const threadId = (value: string) => ThreadId.make(`thread:${value}`);
@@ -1657,4 +1659,63 @@ it.effect(
         assert.strictEqual(findThreadCalls, 1);
       }).pipe(Effect.provide(routerLayer));
     }),
+);
+
+it.effect(
+  "threadOwner resolves recruited swarm workers via AgyBotThreadRegistry and returns null for stateless workers",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-thread-reg-" });
+      const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer));
+      const configLayer = ServerConfig.ServerConfig.layerTest(
+        process.cwd(),
+        path.join(directory, "home"),
+      ).pipe(Layer.provideMerge(platformLayer));
+      const storeLayer = BotStore.layer.pipe(
+        Layer.provide(BotDatabase.layerConfig),
+        Layer.provide(configLayer),
+      );
+      const registryLayer = AgyBotThreadRegistry.layer.pipe(
+        Layer.provide(AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+      );
+      const serviceLayer = BotService.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(storeLayer, memoryLayer, configLayer, registryLayer)),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const registry = yield* AgyBotThreadRegistry.AgyBotThreadRegistry;
+        const created = yield* service.create({
+          name: "Scout Bot",
+          rolePrompt: "Inspect repositories.",
+        });
+
+        const recruitedThreadId = threadId("swarm-recruited");
+        const statelessThreadId = threadId("swarm-stateless");
+
+        yield* registry.register({
+          threadId: recruitedThreadId,
+          swarmId: "swarm-1",
+          botId: created.id,
+          memberName: "scout",
+          readOnly: false,
+        });
+        yield* registry.register({
+          threadId: statelessThreadId,
+          swarmId: "swarm-1",
+          botId: null,
+          memberName: "worker-1",
+          readOnly: false,
+        });
+
+        const resolvedRecruited = yield* service.threadOwner(recruitedThreadId);
+        assert.strictEqual(resolvedRecruited?.id, created.id);
+
+        const resolvedStateless = yield* service.threadOwner(statelessThreadId);
+        assert.isNull(resolvedStateless);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );

@@ -18,8 +18,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
+import * as AgySwarmUnificationService from "../../../agy/swarm/swarmUnification.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { SwarmToolkit } from "./tools.ts";
@@ -174,8 +176,7 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
             input.action === "status" ||
             input.action === "models" ||
             (input.action === "channel" && input.op === "list") ||
-            (input.action === "consolidate" &&
-              (input.op === "preview" || input.op === "diff" || input.op === undefined));
+            (input.action === "consolidate" && (input.op === "preview" || input.op === "diff"));
           if (!isReadOnlyAction) {
             yield* assertWritableSwarmCaller(swarm, threadId);
           }
@@ -488,7 +489,7 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
               };
             }
             case "consolidate": {
-              const op = input.op ?? "preview";
+              const op = input.op;
               const landStrategy = asLandStrategy(input.strategy);
               if (op === "diff") {
                 const targetName = yield* required(input.name, "name");
@@ -519,6 +520,60 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                   stopOnConflict: input.stopOnConflict,
                 });
                 return { result: res.message };
+              }
+              const wantsLearnings =
+                op === "learnings" ||
+                op === "distill" ||
+                (op === undefined &&
+                  input.names === undefined &&
+                  input.name === undefined &&
+                  input.strategy === undefined);
+              if (wantsLearnings) {
+                const unificationOpt = yield* Effect.serviceOption(
+                  AgySwarmUnificationService.AgySwarmUnificationService,
+                );
+                if (Option.isSome(unificationOpt)) {
+                  const shouldRunLearnings =
+                    op === "learnings" ||
+                    op === "distill" ||
+                    (input.targetBotIds !== undefined && input.targetBotIds.length > 0) ||
+                    (swarm.getStoredSwarmForConsolidation !== undefined &&
+                      (yield* swarm
+                        .getStoredSwarmForConsolidation(threadId)
+                        .pipe(
+                          Effect.map(
+                            (stored) =>
+                              stored !== null &&
+                              (stored.originBotId !== null ||
+                                stored.members.some((m) => m.botId !== null)),
+                          ),
+                        )));
+                  if (shouldRunLearnings) {
+                    const distilled = yield* unificationOpt.value
+                      .distillLearnings({
+                        threadId,
+                        ...(input.force === undefined ? {} : { forceRegenerate: input.force }),
+                        ...(input.targetBotIds === undefined
+                          ? {}
+                          : { targetBotIds: input.targetBotIds.map((id) => BotId.make(id)) }),
+                      })
+                      .pipe(Effect.mapError((error) => invalid(error.message)));
+                    const targetCount = distilled.proposal.targets.length;
+                    const memCount = distilled.proposal.targets.reduce(
+                      (sum, target) => sum + target.proposedMemories.length,
+                      0,
+                    );
+                    const pbCount = distilled.proposal.targets.reduce(
+                      (sum, target) => sum + target.proposedPlaybooks.length,
+                      0,
+                    );
+                    return {
+                      result: `Consolidation proposal ${distilled.proposal.id} (${distilled.reused ? "reused pending" : "generated"}): ${memCount} memories and ${pbCount} playbooks for ${targetCount} bot(s)${distilled.needsYouItemId !== null ? ` [Needs You: ${distilled.needsYouItemId}]` : ""}.`,
+                    };
+                  }
+                } else if (op === "learnings" || op === "distill") {
+                  return yield* invalid("Swarm unification service is unavailable.");
+                }
               }
               const preview = yield* swarm.worktreePreview(threadId, {
                 names: input.names as AgySwarmMemberName[] | undefined,

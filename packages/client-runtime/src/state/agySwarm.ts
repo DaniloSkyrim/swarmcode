@@ -380,5 +380,13 @@ export function createAgySwarmEnvironmentAtoms<R, E>(
       label: "environment-command:agy:swarm:channel",
       tag: AGY_WS_METHODS.swarmChannel,
     }),
+    distillLearnings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:distill-learnings",
+      tag: AGY_WS_METHODS.swarmDistillLearnings,
+    }),
+    applyLearnings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:apply-learnings",
+      tag: AGY_WS_METHODS.swarmApplyLearnings,
+    }),
   };
 }

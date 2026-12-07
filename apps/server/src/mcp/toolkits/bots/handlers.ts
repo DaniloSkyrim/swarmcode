@@ -9,6 +9,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import * as AgyBotThreadRegistry from "../../../agy/AgyBotThreadRegistry.ts";
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import { botDesignGuide } from "../../../bots/BotDesignGuide.ts";
 import { botMainThreadTitle } from "../../../bots/BotIdentity.ts";
 import { createdOverLink } from "../../../bots/BotLinkAccess.ts";
@@ -149,15 +151,67 @@ const requireLinkMayActFor = Effect.fn("mcp.bots.requireLinkMayActFor")(function
   return bot;
 });
 
+const lookupSwarmThreadBinding = Effect.fn("mcp.bots.lookupSwarmThreadBinding")(function* (
+  threadId: ThreadId,
+) {
+  const registryOpt = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
+  if (Option.isSome(registryOpt)) {
+    return yield* registryOpt.value.getBinding(threadId).pipe(Effect.mapError(() => unavailable()));
+  }
+  const dbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+  if (Option.isNone(dbOpt)) return null;
+  const rows = yield* dbOpt.value.sql<{
+    readonly bot_id: string | null;
+    readonly swarm_id: string;
+    readonly member_name: string;
+    readonly read_only: number;
+    readonly created_at: string;
+  }>`
+    SELECT bot_id, swarm_id, member_name, read_only, created_at
+    FROM agy_swarm_bot_threads
+    WHERE thread_id = ${threadId}
+    LIMIT 1
+  `.pipe(Effect.mapError(() => unavailable()));
+  const row = rows[0];
+  if (row === undefined) return null;
+  return {
+    threadId,
+    botId: row.bot_id as BotRecord["id"] | null,
+    swarmId: row.swarm_id,
+    memberName: row.member_name,
+    readOnly: Number(row.read_only) !== 0,
+    createdAt: row.created_at,
+  } satisfies AgyBotThreadRegistry.AgyBotThreadBinding;
+});
+
 /**
  * A bot's thread acts only as that bot: it can't write another bot's memory or playbooks, start
  * its threads, or hand off in its name. A user's thread or outside client acts for the user.
+ * Stateless swarm workers and read-only swarm members are explicitly rejected.
  */
 const requireActingAs = Effect.fn("mcp.bots.requireActingAs")(function* (
   botId: BotRecord["id"],
   action: string,
 ) {
+  const context = yield* loadCaller();
   const caller = yield* BotFactory.callingBot();
+  const binding =
+    context.caller === undefined ? null : yield* lookupSwarmThreadBinding(context.caller.id);
+  if (
+    (context.caller?.lineage?.swarmMember === true && caller === undefined) ||
+    (binding !== null && binding.botId === null)
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `Stateless swarm workers cannot ${action} for a persistent bot.`,
+    });
+  }
+  if (binding?.readOnly === true) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `Read-only swarm workers cannot ${action}.`,
+    });
+  }
   if (caller !== undefined && caller.botId !== botId) {
     const handle = caller.bot === null ? "this bot" : `@${caller.bot.handle}`;
     return yield* new OrchestratorMcpFailure({
@@ -186,7 +240,9 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   ),
   bot_hatch_setup: McpToolAccess.writesWithCapability(BotFactory.setupHatch),
   bot_app_tools: McpToolAccess.reads(BotApps.listAppTools),
-  bot_app_call: McpToolAccess.writesWithCapability(BotApps.callAppTool),
+  bot_app_call: McpToolAccess.writesWithCapability(BotApps.callAppTool, {
+    allowReadOnlySwarmMember: true,
+  }),
 
   bot_list: McpToolAccess.reads((_input) =>
     Effect.gen(function* () {

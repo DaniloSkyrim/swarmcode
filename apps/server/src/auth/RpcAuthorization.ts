@@ -289,6 +289,8 @@ export const RPC_REQUIRED_SCOPES = {
   [AGY_WS_METHODS.swarmMutateDag]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmUpdateBudgets]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmChannel]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmDistillLearnings]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmApplyLearnings]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.profileGet]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.profileUpdate]: AuthOrchestrationOperateScope,
@@ -323,6 +325,7 @@ export const RPC_REQUIRED_SCOPES = {
   [AGY_BOTS_V2_WS_METHODS.spacesDelete]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.spacesWriteArtifact]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.spacesDeleteArtifact]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.escalateToSwarm]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

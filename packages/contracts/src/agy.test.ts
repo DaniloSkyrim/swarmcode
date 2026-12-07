@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  AgyWsBotsEscalateToSwarmRpc,
+  AgyWsSwarmApplyLearningsRpc,
+  AgyWsSwarmDistillLearningsRpc,
+} from "./rpc.ts";
+import { AGY_BOTS_V2_WS_METHODS } from "./agyBots.ts";
 
 import {
   AGY_SWARM_CHANNEL_OPS,
@@ -415,6 +421,17 @@ describe("Swarm v2 RPC method keys, schemas, and Rpc.make definitions", () => {
       [AGY_WS_METHODS.swarmMutateDag, "agy.swarm.mutateDag", AgyWsSwarmMutateDagRpc],
       [AGY_WS_METHODS.swarmUpdateBudgets, "agy.swarm.updateBudgets", AgyWsSwarmUpdateBudgetsRpc],
       [AGY_WS_METHODS.swarmChannel, "agy.swarm.channel", AgyWsSwarmChannelRpc],
+      [
+        AGY_WS_METHODS.swarmDistillLearnings,
+        "agy.swarm.distillLearnings",
+        AgyWsSwarmDistillLearningsRpc,
+      ],
+      [AGY_WS_METHODS.swarmApplyLearnings, "agy.swarm.applyLearnings", AgyWsSwarmApplyLearningsRpc],
+      [
+        AGY_BOTS_V2_WS_METHODS.escalateToSwarm,
+        "agy.bots.escalateToSwarm",
+        AgyWsBotsEscalateToSwarmRpc,
+      ],
     ] as const;
 
     for (const [methodKey, expectedName, rpcDef] of expectedPairs) {

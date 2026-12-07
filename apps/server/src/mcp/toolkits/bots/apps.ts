@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 
+import * as AgyBotThreadRegistry from "../../../agy/AgyBotThreadRegistry.ts";
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
 import {
   BotConnectedAppsService,
@@ -10,6 +12,7 @@ import {
 } from "../../../bots/BotConnectedAppsService.ts";
 import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
+import { loadCaller } from "../../threadAccess.ts";
 import * as BotFactory from "./factory.ts";
 
 const denied = (message: string) =>
@@ -93,10 +96,34 @@ const allowedToolsForApp = Effect.fn("mcp.bots.allowedToolsForApp")(function* (
   return matched ? matchedTools : null;
 });
 
+/** Whether the calling thread is marked read-only in `AgyBotThreadRegistry`. Fails closed on DB error. */
+const isCallerReadOnlySwarmMember = Effect.fn("mcp.bots.isCallerReadOnlySwarmMember")(function* () {
+  const context = yield* loadCaller();
+  const threadId = context.caller?.id ?? context.scope.thread?.threadId;
+  if (threadId === undefined) return false;
+  const registryOpt = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
+  if (Option.isSome(registryOpt)) {
+    return yield* registryOpt.value
+      .isReadOnly(threadId)
+      .pipe(Effect.mapError(profilePolicyFailure));
+  }
+  const dbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+  if (Option.isNone(dbOpt)) return false;
+  const rows = yield* dbOpt.value.sql<{ readonly read_only: number }>`
+      SELECT read_only
+      FROM agy_swarm_bot_threads
+      WHERE thread_id = ${threadId}
+      LIMIT 1
+    `.pipe(Effect.mapError(profilePolicyFailure));
+  return Number(rows[0]?.read_only ?? 0) !== 0;
+});
+
 export const listAppTools = Effect.fn("mcp.bots.listAppTools")(function* (input: {
   readonly appId: string;
 }) {
   const { bot, grant, endpoint } = yield* appAccess(input.appId);
+  const readOnlySwarm = yield* isCallerReadOnlySwarmMember();
+  const effectiveScope = readOnlySwarm ? ("read" as const) : grant.scope;
   const allowedTools = yield* allowedToolsForApp(
     bot.id,
     canonicalConnectedAppId(grant.id),
@@ -105,11 +132,11 @@ export const listAppTools = Effect.fn("mcp.bots.listAppTools")(function* (input:
   const client = yield* ConnectedAppMcpClient.ConnectedAppMcpClient;
   const tools = yield* client.listTools(endpoint).pipe(Effect.mapError(appFailure));
   return {
-    scope: grant.scope,
+    scope: effectiveScope,
     tools: tools
       .filter(
         (tool) =>
-          (grant.scope === "write" || isReadOnly(tool)) &&
+          (effectiveScope === "write" || isReadOnly(tool)) &&
           (allowedTools === null || allowedTools.has(tool.name)),
       )
       .map((tool) => ({
@@ -127,6 +154,7 @@ export const callAppTool = Effect.fn("mcp.bots.callAppTool")(function* (input: {
   readonly arguments: Readonly<Record<string, unknown>>;
 }) {
   const { bot, grant, endpoint } = yield* appAccess(input.appId);
+  const readOnlySwarm = yield* isCallerReadOnlySwarmMember();
   const allowedTools = yield* allowedToolsForApp(
     bot.id,
     canonicalConnectedAppId(grant.id),
@@ -142,6 +170,11 @@ export const callAppTool = Effect.fn("mcp.bots.callAppTool")(function* (input: {
     (candidate) => candidate.name === input.tool,
   );
   const toolIsReadOnly = remoteTool !== undefined && isReadOnly(remoteTool);
+  if (readOnlySwarm && !toolIsReadOnly) {
+    return yield* denied(
+      `Read-only swarm worker cannot call write tool "${input.tool}" on ${grant.name}.`,
+    );
+  }
   if (grant.scope !== "write" && !toolIsReadOnly) {
     return yield* denied(
       `${grant.name} is granted read-only, and ${input.tool} is not a read-only tool there.`,

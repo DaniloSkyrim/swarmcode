@@ -45,6 +45,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as AgyBotThreadRegistry from "../agy/AgyBotThreadRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -215,6 +216,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
   const stateSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const threadRegistry = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -349,19 +351,31 @@ const make = Effect.gen(function* () {
 
   const threadOwner: BotService["Service"]["threadOwner"] = Effect.fn("BotService.threadOwner")(
     function* (threadId) {
-      if (Option.isNone(threads)) return null;
-      const thread = yield* threads.value
-        .getThreadShell(threadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (thread === null) return null;
-      return yield* threadOwningBotByLookup(
-        thread,
-        (candidateThreadId) =>
-          store
-            .getBotByMainThreadId(candidateThreadId, { includeArchived: true })
-            .pipe(Effect.mapError(serviceError("bots.getByMainThreadId"))),
-        threads.value.getThreadShell,
+      if (Option.isSome(threads)) {
+        const thread = yield* threads.value
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (thread === null) return null;
+        const owned = yield* threadOwningBotByLookup(
+          thread,
+          (candidateThreadId) =>
+            store
+              .getBotByMainThreadId(candidateThreadId, { includeArchived: true })
+              .pipe(Effect.mapError(serviceError("bots.getByMainThreadId"))),
+          threads.value.getThreadShell,
+        );
+        if (owned !== null) return owned;
+      }
+      const registry = Option.orElse(
+        yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry),
+        () => threadRegistry,
       );
+      const binding = Option.isSome(registry)
+        ? yield* registry.value.getBinding(threadId).pipe(Effect.orElseSucceed(() => null))
+        : null;
+      return binding?.botId != null
+        ? yield* store.getBot(binding.botId).pipe(Effect.mapError(serviceError("bots.get")))
+        : null;
     },
   );
 

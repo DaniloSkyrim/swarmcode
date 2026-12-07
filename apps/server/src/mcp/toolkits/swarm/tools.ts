@@ -66,8 +66,7 @@ const SwarmPlanTaskEntry = Schema.Struct({
 
 const SwarmTool = Tool.make("t3_swarm", {
   description:
-    "Manage a T3 Code swarm on a shared board. Actions: status, models, add, kill, land, model, " +
-    "title, plan, channel, dag, pause, resume, redirect, budget, consolidate.",
+    "Swarm control: status, models, add, kill, land, model, title, plan, channel, dag, pause, resume, redirect, budget, consolidate.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "status",
@@ -138,6 +137,7 @@ const SwarmTool = Tool.make("t3_swarm", {
     nodeId: Schema.optional(Schema.String),
     nodeStatus: Schema.optional(Schema.String),
     dagNodes: Schema.optional(Schema.Array(SwarmDagNodeSpec)),
+    targetBotIds: Schema.optional(Schema.Array(Schema.String)),
   }),
   success: Schema.Struct({ result: Schema.String }),
   failure: OrchestratorMcpFailure,

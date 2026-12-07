@@ -64,6 +64,8 @@ import {
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
+  AGY_WS_METHODS,
+  AgySwarmRequestError,
   AgyWsSwarmActiveSubscribeRpc,
   AgyWsSwarmAddRpc,
   AgyWsSwarmChannelRpc,
@@ -93,6 +95,8 @@ import {
   AgyBotArchetypesListResult,
   AgyBotAuditListInput,
   AgyBotAuditListResult,
+  AgyBotEscalateToSwarmInput,
+  AgyBotEscalateToSwarmResult,
   AgyBotMemoryBulkCleanupInput,
   AgyBotMemoryBulkCleanupResult,
   AgyBotMemoryDeleteInput,
@@ -147,6 +151,10 @@ import {
   AgySpaceWriteArtifactResult,
   AgySpacesListInput,
   AgySpacesListResult,
+  AgySwarmApplyLearningsInput,
+  AgySwarmApplyLearningsResult,
+  AgySwarmDistillLearningsInput,
+  AgySwarmDistillLearningsResult,
   AgyWorkflowReplayInput,
   AgyWorkflowReplayResult,
   AgyWorkflowUpdateStepsInput,
@@ -2982,6 +2990,26 @@ const AgyWsSpacesDeleteArtifactRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesDelet
   error: AgyBotV2RpcError,
 });
 
+const AgySwarmUnifyRpcError = Schema.Union([AgySwarmRequestError, EnvironmentAuthorizationError]);
+
+export const AgyWsBotsEscalateToSwarmRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.escalateToSwarm, {
+  payload: AgyBotEscalateToSwarmInput,
+  success: AgyBotEscalateToSwarmResult,
+  error: AgyBotV2RpcError,
+});
+
+export const AgyWsSwarmDistillLearningsRpc = Rpc.make(AGY_WS_METHODS.swarmDistillLearnings, {
+  payload: AgySwarmDistillLearningsInput,
+  success: AgySwarmDistillLearningsResult,
+  error: AgySwarmUnifyRpcError,
+});
+
+export const AgyWsSwarmApplyLearningsRpc = Rpc.make(AGY_WS_METHODS.swarmApplyLearnings, {
+  payload: AgySwarmApplyLearningsInput,
+  success: AgySwarmApplyLearningsResult,
+  error: AgySwarmUnifyRpcError,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3283,6 +3311,8 @@ export const WsRpcGroup = RpcGroup.make(
   AgyWsSwarmMutateDagRpc,
   AgyWsSwarmUpdateBudgetsRpc,
   AgyWsSwarmChannelRpc,
+  AgyWsSwarmDistillLearningsRpc,
+  AgyWsSwarmApplyLearningsRpc,
   AgyWsBotsPresenceSubscribeRpc,
   AgyWsBotsProfileGetRpc,
   AgyWsBotsProfileUpdateRpc,
@@ -3317,4 +3347,5 @@ export const WsRpcGroup = RpcGroup.make(
   AgyWsSpacesDeleteRpc,
   AgyWsSpacesWriteArtifactRpc,
   AgyWsSpacesDeleteArtifactRpc,
+  AgyWsBotsEscalateToSwarmRpc,
 ).middleware(RpcScopeAuthorization);

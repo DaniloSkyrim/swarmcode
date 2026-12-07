@@ -1231,12 +1231,20 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
                   SELECT DISTINCT bot_id FROM agy_swarm_bot_threads
                   WHERE swarm_id = ${swarmId} AND bot_id IS NOT NULL
                 `.pipe(Effect.orElseSucceed(() => []));
+                const participantSet = new Set<BotId>(
+                  participantRows.map((row) => row.bot_id as BotId),
+                );
+                for (const member of snap?.members ?? []) {
+                  if (member.botId != null) participantSet.add(member.botId);
+                }
+                const resolvedOriginBotId = snap?.originBotId ?? originBot?.id ?? null;
+                if (resolvedOriginBotId !== null) participantSet.add(resolvedOriginBotId);
                 yield* notifySwarmCompleted({
                   swarmId,
                   coordinatorThreadId,
-                  participantBotIds: participantRows.map((row) => row.bot_id as BotId),
-                  originBotId: originBot?.id ?? null,
-                  summary: snap?.title,
+                  participantBotIds: [...participantSet],
+                  originBotId: resolvedOriginBotId,
+                  summary: snap?.plan?.executiveSummary?.headline ?? snap?.title,
                 }).pipe(Effect.ignore);
               }
             }
@@ -1248,6 +1256,27 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
         Effect.ignoreCause,
       ),
     );
+    if (swarmService.subscribeSwarmCompleted !== undefined) {
+      const completedSub = yield* swarmService.subscribeSwarmCompleted;
+      yield* forkParked(
+        Stream.fromSubscription(completedSub).pipe(
+          Stream.runForEach((completed) =>
+            Effect.gen(function* () {
+              if (completedSwarmsNotified.has(completed.swarmId)) return;
+              completedSwarmsNotified.add(completed.swarmId);
+              yield* notifySwarmCompleted({
+                swarmId: completed.swarmId,
+                coordinatorThreadId: completed.coordinatorThreadId,
+                participantBotIds: completed.participantBotIds,
+                originBotId: completed.originBotId,
+                summary: completed.summary ?? completed.swarmTitle,
+              }).pipe(Effect.ignore);
+            }),
+          ),
+          Effect.ignoreCause,
+        ),
+      );
+    }
   }
 
   // Background polling loops (disabled when interval <= 0 for deterministic unit tests).

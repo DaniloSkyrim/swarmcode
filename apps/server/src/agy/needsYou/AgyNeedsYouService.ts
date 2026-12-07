@@ -57,8 +57,11 @@ import * as AgyDatabase from "../AgyDatabase.ts";
 import * as AgyBotPresenceService from "../bots/AgyBotPresenceService.ts";
 import * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
 import * as AgyBotRunControlService from "../bots/AgyBotRunControlService.ts";
+import * as AgyBotStructuredMemoryService from "../bots/AgyBotStructuredMemoryService.ts";
 import * as AgyBudgetStore from "../bots/AgyBudgetStore.ts";
+import * as AgyPlaybookVersionService from "../bots/AgyPlaybookVersionService.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
+import { applyConsolidationProposal } from "../swarm/swarmConsolidationCore.ts";
 import { memberCurrentModelKey, modelSelectionKey } from "../swarm/swarmRecoveryCore.ts";
 
 const DEFAULT_HANDOFF_TTL_MINUTES = 15;
@@ -377,6 +380,7 @@ export class AgyNeedsYouService extends Context.Service<
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
     readonly registerWorkflowResumeHandler: (handler: WorkflowResumeHandler) => Effect.Effect<void>;
+    readonly markItemResolved?: (itemId: string) => Effect.Effect<boolean, AgyNeedsYouError>;
   }
 >()("t3/agy/needsYou/AgyNeedsYouService") {}
 
@@ -398,6 +402,12 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     AgyBotRunControlService.AgyBotRunControlService,
   );
   const swarmOpt = yield* Effect.serviceOption(AgySwarm.AgySwarm);
+  const structuredMemoryOpt = yield* Effect.serviceOption(
+    AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
+  );
+  const playbookVersionsOpt = yield* Effect.serviceOption(
+    AgyPlaybookVersionService.AgyPlaybookVersionService,
+  );
   const random = yield* SecureRandom.SecureRandom;
   const serviceScope = yield* Effect.scope;
   const nextUuid = () => random.uuidV4().pipe(Effect.orDie);
@@ -1950,41 +1960,44 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
             message: "No swarm consolidation proposal is linked to this item.",
           });
         }
-        const rows = yield* db.sql<{ readonly id: string; readonly status: string }>`
-          SELECT id, status FROM agy_swarm_consolidations WHERE id = ${consolidationId} LIMIT 1
-        `.pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgyNeedsYouError({
-                operation: "apply_learnings",
-                itemId: item.id,
-                message: "Failed to check swarm consolidation proposal.",
-                cause,
-              }),
-          ),
-        );
-        if (rows[0] === undefined) {
+        if (Option.isNone(structuredMemoryOpt) || Option.isNone(playbookVersionsOpt)) {
           return yield* new AgyNeedsYouError({
             operation: "apply_learnings",
             itemId: item.id,
-            message: `Swarm consolidation "${consolidationId}" was not found.`,
+            message:
+              "Bot structured memory or playbook version service is unavailable to apply swarm learnings.",
           });
         }
-        yield* db.sql`
-          UPDATE agy_swarm_consolidations
-          SET status = 'applied', applied_at = ${nowIso}
-          WHERE id = ${consolidationId}
-        `.pipe(
+        const applied = yield* applyConsolidationProposal(
+          {
+            db,
+            bots,
+            structuredMemory: structuredMemoryOpt.value,
+            playbookVersions: playbookVersionsOpt.value,
+          },
+          { proposalId: consolidationId },
+        ).pipe(
           Effect.mapError(
             (cause) =>
               new AgyNeedsYouError({
                 operation: "apply_learnings",
                 itemId: item.id,
-                message: "Failed to apply swarm consolidation proposal.",
+                message: cause.message,
                 cause,
               }),
           ),
         );
+        if (
+          Option.isSome(swarmOpt) &&
+          swarmOpt.value.setConsolidationStateBySwarmId !== undefined
+        ) {
+          yield* swarmOpt.value
+            .setConsolidationStateBySwarmId(applied.proposal.swarmId, {
+              pendingConsolidationId: null,
+              latestConsolidationId: applied.proposal.id,
+            })
+            .pipe(Effect.ignore);
+        }
         const updated: AgyNeedsYouItem = {
           ...item,
           status: "resolved",
@@ -1995,7 +2008,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
         return {
           item: updated,
           resolved: true,
-          message: "Swarm learnings applied.",
+          message: `Applied ${applied.appliedMemoriesCount} memory entr${applied.appliedMemoriesCount === 1 ? "y" : "ies"} and ${applied.appliedPlaybooksCount} playbook${applied.appliedPlaybooksCount === 1 ? "" : "s"} to ${applied.updatedBotIds.length} bot${applied.updatedBotIds.length === 1 ? "" : "s"}.`,
         } satisfies AgyNeedsYouResolveResult;
       }
 
@@ -2344,6 +2357,23 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     "AgyNeedsYouService.registerWorkflowResumeHandler",
   )((handler: WorkflowResumeHandler) => Ref.set(workflowResumeHandlerRef, handler));
 
+  const markItemResolved = Effect.fn("AgyNeedsYouService.markItemResolved")(function* (
+    itemId: string,
+  ) {
+    const decoded = yield* loadDecodedRow(itemId);
+    if (decoded === null) return false;
+    if (decoded.item.status === "resolved") return true;
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const updated: AgyNeedsYouItem = {
+      ...decoded.item,
+      status: "resolved",
+      snoozedUntil: null,
+      updatedAt: nowIso,
+    };
+    yield* persistRow(updated, decoded.workflowResume);
+    return true;
+  });
+
   return AgyNeedsYouService.of({
     listItems,
     getItem,
@@ -2358,6 +2388,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     processTimersNow,
     withBrowserProfileLock,
     registerWorkflowResumeHandler,
+    markItemResolved,
   });
 });
 
