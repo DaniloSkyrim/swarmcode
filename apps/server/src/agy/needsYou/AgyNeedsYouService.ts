@@ -21,6 +21,7 @@ import {
   type AgyNeedsYouSource,
   type AgyNeedsYouStatus,
   type AgyNeedsYouSubscribeInput,
+  type AgyOperationalBudget,
   type AgySwarmMemberName,
   type BotId,
   type ModelSelection,
@@ -1124,7 +1125,9 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     input: AgyNeedsYouItemActionInput,
   ) {
     const decoded = yield* requireDecodedItem(input.itemId);
-    if (decoded.item.kind === "auth_handoff") {
+    const alreadyTerminal =
+      decoded.item.status === "resolved" || decoded.item.status === "dismissed";
+    if (decoded.item.kind === "auth_handoff" && !alreadyTerminal) {
       yield* releaseAuthHandoffResources(decoded.item);
     }
     const nowIso = DateTime.formatIso(yield* DateTime.now);
@@ -1483,6 +1486,9 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
             message: "Cannot switch model without an associated thread.",
           });
         }
+        const swarm = Option.getOrUndefined(swarmOpt);
+        const isSwarmMemberItem =
+          item.swarmId !== null && item.memberName !== null && swarm !== undefined;
         const shell = yield* projections
           .getThreadShell(item.threadId)
           .pipe(Effect.orElseSucceed(() => null));
@@ -1497,6 +1503,18 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
             (entry) => AgyBotProfileService.modelSelectionKey(entry.selection) !== currentKey,
           )?.selection;
         }
+        if (nextSelection === undefined && isSwarmMemberItem) {
+          const snap = yield* swarm.snapshot(item.threadId).pipe(Effect.orElseSucceed(() => null));
+          const member = snap?.members.find((m) => m.name === item.memberName);
+          const currentKey =
+            member !== undefined
+              ? `${member.instanceId ?? ""}/${member.model ?? ""}`.toLowerCase()
+              : null;
+          nextSelection = member?.fallbackModels?.find(
+            (entry) =>
+              `${entry.selection.instanceId}/${entry.selection.model}`.toLowerCase() !== currentKey,
+          )?.selection;
+        }
         if (nextSelection === undefined) {
           return yield* new AgyNeedsYouError({
             operation: "switch_fallback_model",
@@ -1505,43 +1523,76 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           });
         }
 
-        const switchCmdId = CommandId.make(`agy-ny-switch:${yield* nextUuid()}`);
-        const switchType =
-          shell !== null
-            ? modelSelectionCommandType(shell.providerInstanceId, nextSelection)
-            : "thread.model-selection.set";
-        yield* threadManagement
-          .dispatch(
-            switchType === "provider.switch"
-              ? {
-                  type: "provider.switch",
-                  commandId: switchCmdId,
-                  threadId: item.threadId,
-                  modelSelection: nextSelection,
-                }
-              : {
-                  type: "thread.model-selection.set",
-                  commandId: switchCmdId,
-                  threadId: item.threadId,
-                  modelSelection: nextSelection,
-                },
-          )
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new AgyNeedsYouError({
-                  operation: "switch_fallback_model",
-                  itemId: item.id,
-                  message: "Failed to switch thread model.",
-                  cause,
-                }),
-            ),
+        let dispatchedCommandId: CommandId | null = null;
+        if (isSwarmMemberItem) {
+          const rawEffort =
+            nextSelection.options !== undefined &&
+            typeof nextSelection.options === "object" &&
+            nextSelection.options !== null
+              ? (nextSelection.options as { readonly reasoningEffort?: unknown }).reasoningEffort
+              : undefined;
+          const reasoningEffort =
+            typeof rawEffort === "string" && rawEffort.trim().length > 0
+              ? rawEffort.trim()
+              : undefined;
+          yield* swarm
+            .userSetModel(item.threadId, {
+              name: item.memberName,
+              model: `${nextSelection.instanceId}/${nextSelection.model}`,
+              ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+              stopIfWorking: true,
+              resume: true,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgyNeedsYouError({
+                    operation: "switch_fallback_model",
+                    itemId: item.id,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            );
+        } else {
+          const switchCmdId = CommandId.make(`agy-ny-switch:${yield* nextUuid()}`);
+          const switchType =
+            shell !== null
+              ? modelSelectionCommandType(shell.providerInstanceId, nextSelection)
+              : "thread.model-selection.set";
+          yield* threadManagement
+            .dispatch(
+              switchType === "provider.switch"
+                ? {
+                    type: "provider.switch",
+                    commandId: switchCmdId,
+                    threadId: item.threadId,
+                    modelSelection: nextSelection,
+                  }
+                : {
+                    type: "thread.model-selection.set",
+                    commandId: switchCmdId,
+                    threadId: item.threadId,
+                    modelSelection: nextSelection,
+                  },
+            )
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgyNeedsYouError({
+                    operation: "switch_fallback_model",
+                    itemId: item.id,
+                    message: "Failed to switch thread model.",
+                    cause,
+                  }),
+              ),
+            );
+          dispatchedCommandId = yield* dispatchMessageToThread(
+            item.threadId,
+            input.instruction ?? "Model switched to fallback. Continue from the previous failure.",
+            "agy-ny-switch-retry",
           );
-        const dispatchedCommandId = yield* dispatchMessageToThread(
-          item.threadId,
-          input.instruction ?? "Model switched to fallback. Continue from the previous failure.",
-          "agy-ny-switch-retry",
-        );
+        }
         const updated: AgyNeedsYouItem = {
           ...item,
           status: "resolved",
@@ -1561,31 +1612,12 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       }
 
       case "extend_budget_resume": {
-        if (item.botId === null) {
-          return yield* new AgyNeedsYouError({
-            operation: "extend_budget_resume",
-            itemId: item.id,
-            message: "Cannot extend budget without an owning bot.",
-          });
-        }
-        const profile = yield* profiles.getProfile(item.botId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgyNeedsYouError({
-                operation: "extend_budget_resume",
-                itemId: item.id,
-                message: "Failed to load bot profile for budget extension.",
-                cause,
-              }),
-          ),
-        );
         const ext = input.budgetExtension;
-        const b = profile.budget;
         const bump = (current: number | null, delta: number | undefined, fallbackDelta: number) =>
           current === null
-            ? null
+            ? (delta ?? null)
             : current + (delta ?? Math.max(fallbackDelta, Math.ceil(current * 0.5)));
-        const nextBudget = {
+        const buildExtendedBudget = (b: AgyOperationalBudget): AgyOperationalBudget => ({
           ...b,
           maxTokensPerRun:
             ext?.addTokensPerRun !== undefined || (ext === undefined && b.maxTokensPerRun !== null)
@@ -1607,7 +1639,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
             ext?.addDailySpendUsd !== undefined ||
             (ext === undefined && b.maxDailySpendUsd !== null)
               ? b.maxDailySpendUsd === null
-                ? null
+                ? (ext?.addDailySpendUsd ?? null)
                 : Number(
                     (
                       b.maxDailySpendUsd +
@@ -1615,7 +1647,122 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
                     ).toFixed(2),
                   )
               : b.maxDailySpendUsd,
-        };
+        });
+
+        if (item.botId === null && item.swarmId !== null && item.threadId !== null) {
+          const swarm = Option.getOrUndefined(swarmOpt);
+          if (swarm === undefined) {
+            return yield* new AgyNeedsYouError({
+              operation: "extend_budget_resume",
+              itemId: item.id,
+              message: "Swarm service unavailable for budget extension.",
+            });
+          }
+          const snap = yield* swarm.snapshot(item.threadId).pipe(Effect.orElseSucceed(() => null));
+          if (snap === null) {
+            return yield* new AgyNeedsYouError({
+              operation: "extend_budget_resume",
+              itemId: item.id,
+              message: "Swarm snapshot not found for budget extension.",
+            });
+          }
+          const member =
+            item.memberName !== null
+              ? snap.members.find((m) => m.name === item.memberName)
+              : snap.members.find((m) => m.threadId === item.threadId);
+          const isSwarmWide = item.id.endsWith(":swarm") || member === undefined;
+          const nextSwarmBudget =
+            snap.plan?.budgets?.swarm !== undefined
+              ? buildExtendedBudget(snap.plan.budgets.swarm)
+              : undefined;
+          const memberBaseBudget = member?.budget ?? snap.plan?.budgets?.defaultWorker;
+          const nextMemberBudgets =
+            member !== undefined && memberBaseBudget !== undefined
+              ? { [member.name]: buildExtendedBudget(memberBaseBudget) }
+              : undefined;
+          const fallbackSwarmBudget: AgyOperationalBudget | undefined =
+            nextSwarmBudget === undefined && nextMemberBudgets === undefined
+              ? {
+                  maxTokensPerRun: ext?.addTokensPerRun ?? 500_000,
+                  maxTurnsPerRun: ext?.addTurnsPerRun ?? 60,
+                  maxDurationSec: ext?.addDurationSec ?? 2_700,
+                  maxDailyTokens: ext?.addDailyTokens ?? null,
+                  maxDailySpendUsd: ext?.addDailySpendUsd ?? null,
+                  warningThresholdPct: 80,
+                  onExceed: "pause_and_ask",
+                }
+              : nextSwarmBudget;
+
+          yield* swarm
+            .userUpdateBudgets(item.threadId, {
+              ...(fallbackSwarmBudget === undefined ? {} : { swarm: fallbackSwarmBudget }),
+              ...(nextMemberBudgets === undefined ? {} : { memberBudgets: nextMemberBudgets }),
+              resetExceeded: true,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgyNeedsYouError({
+                    operation: "extend_budget_resume",
+                    itemId: item.id,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            );
+          yield* swarm
+            .userResume(item.threadId, {
+              ...(!isSwarmWide && member !== undefined ? { name: member.name } : {}),
+              ...(input.instruction === undefined ? {} : { message: input.instruction }),
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                isSwarmWide && cause.message.includes("No paused live workers")
+                  ? Effect.succeed("Already resumed by budget reset.")
+                  : Effect.fail(
+                      new AgyNeedsYouError({
+                        operation: "extend_budget_resume",
+                        itemId: item.id,
+                        message: cause.message,
+                        cause,
+                      }),
+                    ),
+              ),
+            );
+          const updated: AgyNeedsYouItem = {
+            ...item,
+            status: "resolved",
+            snoozedUntil: null,
+            updatedAt: nowIso,
+          };
+          yield* persistRow(updated, decoded.workflowResume);
+          return {
+            item: updated,
+            resolved: true,
+            dispatchedCommandId: null,
+            message: "Swarm budget extended and resumed.",
+          } satisfies AgyNeedsYouResolveResult;
+        }
+
+        if (item.botId === null) {
+          return yield* new AgyNeedsYouError({
+            operation: "extend_budget_resume",
+            itemId: item.id,
+            message: "Cannot extend budget without an owning bot.",
+          });
+        }
+        const profile = yield* profiles.getProfile(item.botId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgyNeedsYouError({
+                operation: "extend_budget_resume",
+                itemId: item.id,
+                message: "Failed to load bot profile for budget extension.",
+                cause,
+              }),
+          ),
+        );
+        const nextBudget = buildExtendedBudget(profile.budget);
         yield* profiles
           .updateProfile({
             botId: item.botId,
@@ -1663,6 +1810,58 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       }
 
       case "redirect": {
+        if (
+          item.botId === null &&
+          item.swarmId !== null &&
+          item.threadId !== null &&
+          item.memberName !== null
+        ) {
+          const instruction = input.instruction?.trim() ?? "";
+          if (instruction.length === 0) {
+            return yield* new AgyNeedsYouError({
+              operation: "redirect",
+              itemId: item.id,
+              message: "Redirect requires a non-empty instruction.",
+            });
+          }
+          const swarm = Option.getOrUndefined(swarmOpt);
+          if (swarm === undefined) {
+            return yield* new AgyNeedsYouError({
+              operation: "redirect",
+              itemId: item.id,
+              message: "Swarm service unavailable for redirect.",
+            });
+          }
+          const message = yield* swarm
+            .userRedirect(item.threadId, {
+              name: item.memberName,
+              instruction,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgyNeedsYouError({
+                    operation: "redirect",
+                    itemId: item.id,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            );
+          const updated: AgyNeedsYouItem = {
+            ...item,
+            status: "resolved",
+            snoozedUntil: null,
+            updatedAt: nowIso,
+          };
+          yield* persistRow(updated, decoded.workflowResume);
+          return {
+            item: updated,
+            resolved: true,
+            dispatchedCommandId: null,
+            message,
+          } satisfies AgyNeedsYouResolveResult;
+        }
         if (item.botId === null || input.instruction === undefined) {
           return yield* new AgyNeedsYouError({
             operation: "redirect",

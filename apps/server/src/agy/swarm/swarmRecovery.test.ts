@@ -3,11 +3,20 @@ import {
   type AgyOperationalBudget,
   type AgySwarmMemberName,
   type AgySwarmSnapshot,
+  EventId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 
 import * as AgyDatabase from "../AgyDatabase.ts";
 import * as AgyNeedsYouService from "../needsYou/AgyNeedsYouService.ts";
@@ -197,6 +206,24 @@ it("selects fallback models respecting triggerOn, cooldowns, and exhaustion", ()
 
   assert.isTrue(hasEligibleFallbackCandidate(member, "usage_limit"));
   assert.isFalse(hasEligibleFallbackCandidate(member, "transient_error"));
+
+  // After failover #1 to codex/gpt-5.4 (failoverCount=1), antigravity/gemini-3-pro is STILL eligible!
+  const afterFirstFailover = {
+    ...member,
+    instanceId: "codex",
+    model: "gpt-5.4",
+    failoverCount: 1,
+  };
+  assert.isTrue(hasEligibleFallbackCandidate(afterFirstFailover, "usage_limit"));
+
+  // After failover #2 to antigravity/gemini-3-pro (failoverCount=2), chain is exhausted.
+  const afterSecondFailover = {
+    ...member,
+    instanceId: "antigravity",
+    model: "gemini-3-pro",
+    failoverCount: 2,
+  };
+  assert.isFalse(hasEligibleFallbackCandidate(afterSecondFailover, "usage_limit"));
 
   const first = selectNextMemberFallback({ member, trigger: "usage_limit", nowMs: 1_000 });
   assert.strictEqual(first?.selection.model, "gpt-5.4");
@@ -428,5 +455,301 @@ it.effect(
         assert.strictEqual(pausedCalls[0]?.name, "builder" as AgySwarmMemberName);
         assert.isAtLeast(upsertedAlerts.length, 3);
       }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "iterates through remaining fallback candidates when fallback #1 errors before declaring exhaustion",
+  () =>
+    Effect.gen(function* () {
+      const attemptedSpecs: string[] = [];
+      const recoveryEvents: Array<{ readonly title: string; readonly boardAlertText?: string }> =
+        [];
+      const upsertedAlerts: Array<{
+        readonly title: string;
+        readonly quickActions: ReadonlyArray<{
+          readonly style: string;
+          readonly actionType: string;
+        }>;
+      }> = [];
+
+      const workerThread = ThreadId.make("worker-multi-fb");
+      const snap: AgySwarmSnapshot = {
+        id: "swarm-multi-fb",
+        kind: "swarm",
+        title: "Multi Fallback Swarm",
+        coordinatorThreadId: ThreadId.make("coord-multi-fb"),
+        createdAt: NOW,
+        doneAt: null,
+        plan: null,
+        channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
+        members: [
+          {
+            name: "builder",
+            threadId: workerThread,
+            role: "worker",
+            addedBy: "coordinator",
+            instanceId: "claudeAgent",
+            model: "claude-sonnet-4-6",
+            workspace: "worktree",
+            channels: ["main"],
+            brief: "build",
+            createdAt: NOW,
+            killedAt: null,
+            lastReadSeq: 0,
+            lastPostSeq: null,
+            state: "waiting",
+            activity: null,
+            fallbackModels: [
+              {
+                selection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "gpt-5.4",
+                },
+                triggerOn: ["usage_limit"],
+              },
+              {
+                selection: {
+                  instanceId: ProviderInstanceId.make("antigravity"),
+                  model: "gemini-3-pro",
+                },
+                triggerOn: ["usage_limit"],
+              },
+            ],
+          },
+        ],
+        posts: [],
+        head: 0,
+      };
+
+      let rejectAll = false;
+      const fakeSwarm = {
+        snapshot: () => Effect.succeed(snap),
+        applyMemberFailover: (
+          _tid: ThreadId,
+          input: { readonly name: string; readonly model: string },
+        ) => {
+          attemptedSpecs.push(input.model);
+          if (rejectAll || input.model === "codex/gpt-5.4") {
+            return Effect.fail(new AgySwarm.AgySwarmError({ reason: "provider offline" }));
+          }
+          return Effect.succeed("switched");
+        },
+        recordRecoveryEvent: (
+          _tid: ThreadId,
+          input: { readonly title: string; readonly boardAlertText?: string },
+        ) => {
+          recoveryEvents.push(input);
+          return Effect.void;
+        },
+      } as unknown as AgySwarm.AgySwarmShape;
+
+      const fakeNeedsYou = {
+        upsertItem: (input: {
+          readonly title: string;
+          readonly quickActions: ReadonlyArray<{
+            readonly style: string;
+            readonly actionType: string;
+          }>;
+        }) => {
+          upsertedAlerts.push(input);
+          return Effect.succeed({} as never);
+        },
+      } as unknown as AgyNeedsYouService.AgyNeedsYouService["Service"];
+
+      const layer = makeSwarmRecoveryLayer({ failoverCooldownMs: 60_000 }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(AgySwarm.AgySwarm, fakeSwarm),
+            Layer.succeed(AgyNeedsYouService.AgyNeedsYouService, fakeNeedsYou),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const recovery = yield* AgySwarmRecoveryService;
+
+        // Fallback #1 (codex/gpt-5.4) errors -> immediately falls through to fallback #2 (antigravity/gemini-3-pro)
+        const first = yield* recovery.evaluateMemberFailure({
+          threadId: workerThread,
+          errorClass: "usage_limit",
+          errorMessage: "quota reached",
+        });
+        assert.strictEqual(first.action, "failover");
+        assert.strictEqual(first.model, "antigravity/gemini-3-pro");
+        assert.deepStrictEqual(attemptedSpecs, ["codex/gpt-5.4", "antigravity/gemini-3-pro"]);
+        assert.lengthOf(recoveryEvents, 0);
+
+        // Next failure: all candidates exhausted -> posts single exhaustion event and actionable primary retry card
+        rejectAll = true;
+        const second = yield* recovery.evaluateMemberFailure({
+          threadId: workerThread,
+          errorClass: "usage_limit",
+          errorMessage: "quota reached again",
+        });
+        assert.strictEqual(second.action, "alerted");
+        assert.lengthOf(recoveryEvents, 1);
+        assert.include(recoveryEvents[0]?.boardAlertText ?? "", "[quota]");
+        assert.strictEqual(upsertedAlerts[0]?.quickActions[0]?.actionType, "retry");
+        assert.strictEqual(upsertedAlerts[0]?.quickActions[0]?.style, "primary");
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "live EventSinkV2 turn-item.updated listener detects dynamic_tool loops and avoids false-positive loops on distinct command_execution failures",
+  () =>
+    Effect.gen(function* () {
+      const pubsub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+      const workerThread = ThreadId.make("worker-live-events");
+      const nowUtc = DateTime.makeUnsafe(NOW);
+      const alerts: Array<{ readonly title: string; readonly summary: string }> = [];
+
+      const fakeSwarm = {
+        snapshot: () => Effect.succeed(null),
+        memberForThread: (tid: ThreadId) =>
+          tid === workerThread
+            ? Effect.succeed({
+                swarmId: "swarm-live-events",
+                memberName: "builder",
+                role: "worker" as const,
+                readOnly: false,
+                coordinatorThreadId: ThreadId.make("coord-live-events"),
+              })
+            : Effect.succeed(null),
+        recordRecoveryEvent: () => Effect.void,
+      } as unknown as AgySwarm.AgySwarmShape;
+
+      const fakeNeedsYou = {
+        upsertItem: (input: { readonly title: string; readonly summary: string }) => {
+          alerts.push({ title: input.title, summary: input.summary });
+          return Effect.succeed({} as never);
+        },
+      } as unknown as AgyNeedsYouService.AgyNeedsYouService["Service"];
+
+      const fakeEventSink = {
+        stream: () => Stream.fromPubSub(pubsub),
+      } as unknown as EventSink.EventSinkV2["Service"];
+
+      const layer = makeSwarmRecoveryLayer().pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(AgySwarm.AgySwarm, fakeSwarm),
+            Layer.succeed(AgyNeedsYouService.AgyNeedsYouService, fakeNeedsYou),
+            Layer.succeed(EventSink.EventSinkV2, fakeEventSink),
+          ),
+        ),
+      );
+
+      let seq = 0;
+      const emitTurnItem = (
+        payload: Extract<
+          OrchestrationV2DomainEvent,
+          { readonly type: "turn-item.updated" }
+        >["payload"],
+      ) => {
+        seq += 1;
+        const stored: OrchestrationV2StoredEvent = {
+          sequence: seq,
+          commandId: null,
+          event: {
+            id: EventId.make(`evt-${seq}`),
+            threadId: workerThread,
+            type: "turn-item.updated",
+            occurredAt: nowUtc,
+            payload,
+          },
+        };
+        return PubSub.publish(pubsub, stored);
+      };
+
+      const baseItem = (id: string) => ({
+        id: TurnItemId.make(id),
+        threadId: workerThread,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: seq,
+        title: null,
+        startedAt: nowUtc,
+        completedAt: nowUtc,
+        updatedAt: nowUtc,
+      });
+
+      yield* Effect.gen(function* () {
+        yield* AgySwarmRecoveryService;
+        yield* Effect.yieldNow;
+
+        // 1. Three distinct command_execution failures (including status:"completed" + exitCode:1) must NOT trigger a loop
+        yield* emitTurnItem({
+          ...baseItem("cmd-1"),
+          type: "command_execution",
+          status: "failed",
+          input: "vp test run foo.test.ts",
+          output: "AssertionError: expected 1 to equal 2",
+          exitCode: 1,
+        });
+        yield* emitTurnItem({
+          ...baseItem("cmd-2"),
+          type: "command_execution",
+          status: "completed",
+          input: "git status --invalid-flag",
+          output: "error: unknown option",
+          exitCode: 129,
+          outputIndicatesFailure: true,
+        });
+        yield* emitTurnItem({
+          ...baseItem("cmd-3"),
+          type: "command_execution",
+          status: "failed",
+          input: "node missing-script.mjs",
+          output: "Cannot find module missing-script.mjs",
+          exitCode: 1,
+        });
+        for (let i = 0; i < 6; i++) yield* Effect.yieldNow;
+        assert.lengthOf(alerts, 0, "distinct command failures must not false-positive");
+
+        // 2. Three identical command_execution failures with status:"completed" + non-zero exitCode DO trigger a loop (streak NOT reset!)
+        for (const id of ["cmd-dup-1", "cmd-dup-2", "cmd-dup-3"]) {
+          yield* emitTurnItem({
+            ...baseItem(id),
+            type: "command_execution",
+            status: "completed",
+            input: "vp lint src/broken.ts",
+            output: "Unexpected token at line 42",
+            exitCode: 1,
+          });
+        }
+        for (let i = 0; i < 8; i++) yield* Effect.yieldNow;
+        assert.lengthOf(alerts, 1);
+        assert.include(alerts[0]!.summary, "command_execution");
+
+        // 3. Successful command resets streak, then 3 identical dynamic_tool failures trigger a dynamic_tool loop
+        yield* emitTurnItem({
+          ...baseItem("cmd-ok"),
+          type: "command_execution",
+          status: "completed",
+          input: "vp lint src/fixed.ts",
+          output: "ok",
+          exitCode: 0,
+        });
+        for (const id of ["dt-1", "dt-2", "dt-3"]) {
+          yield* emitTurnItem({
+            ...baseItem(id),
+            type: "dynamic_tool",
+            status: "failed",
+            toolName: "mcp_edit_file",
+            input: { path: "src/app.ts" },
+            output: { error: "Target snippet not found in file" },
+          });
+        }
+        for (let i = 0; i < 8; i++) yield* Effect.yieldNow;
+        assert.lengthOf(alerts, 2);
+        assert.include(alerts[1]!.summary, "mcp_edit_file");
+        assert.include(alerts[1]!.summary, "Target snippet not found");
+      }).pipe(Effect.provide(layer), Effect.scoped);
     }),
 );

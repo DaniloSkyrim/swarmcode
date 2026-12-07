@@ -48,6 +48,7 @@ import * as AgyDatabase from "../AgyDatabase.ts";
 import * as AgyBotAuditService from "../bots/AgyBotAuditService.ts";
 import * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
 import * as AgyBotRunControlService from "../bots/AgyBotRunControlService.ts";
+import * as AgySwarm from "../swarm/AgySwarm.ts";
 import * as AgyNeedsYouService from "./AgyNeedsYouService.ts";
 
 const NOW = "2026-12-07T12:00:00.000Z";
@@ -869,6 +870,252 @@ describe("AgyNeedsYouService", () => {
             expect((yield* nyRestarted.getItem(superseded!.id))?.status).toBe("dismissed");
           }).pipe(Effect.provide(makeServiceLayer()), Effect.scoped);
         }).pipe(Effect.provide(dbLayer));
+      }),
+  );
+
+  it.effect(
+    "resolves stateless Swarm Needs You actions (extend_budget_resume, redirect, switch_fallback_model) via AgySwarm and skips auth resource release when dismissing terminal items",
+    () =>
+      Effect.gen(function* () {
+        const budgetUpdates: Array<AgySwarm.UpdateBudgetsInput> = [];
+        const resumed: Array<AgySwarm.ResumeInput> = [];
+        const redirected: Array<AgySwarm.RedirectInput> = [];
+        const modelSwitched: Array<AgySwarm.SetModelInput> = [];
+        let clearGateCalls = 0;
+
+        const workerThreadId = ThreadId.make("thread:swarm-worker-ny");
+        const coordThreadId = ThreadId.make("thread:swarm-coord-ny");
+        const memberName = "builder" as import("@t3tools/contracts").AgySwarmMemberName;
+
+        const fakeSwarm = {
+          snapshot: () =>
+            Effect.succeed({
+              id: "swarm-ny-1",
+              kind: "swarm",
+              title: "Swarm NY",
+              coordinatorThreadId: coordThreadId,
+              createdAt: NOW,
+              doneAt: null,
+              plan: {
+                goal: { title: "Ship", line: "M4" },
+                tasks: {},
+                threads: [],
+                budgets: {
+                  swarm: {
+                    maxTokensPerRun: 100_000,
+                    maxTurnsPerRun: 20,
+                    maxDurationSec: 600,
+                    maxDailyTokens: null,
+                    maxDailySpendUsd: null,
+                    warningThresholdPct: 80,
+                    onExceed: "pause_and_ask" as const,
+                  },
+                  defaultWorker: {
+                    maxTokensPerRun: 40_000,
+                    maxTurnsPerRun: 10,
+                    maxDurationSec: 300,
+                    maxDailyTokens: null,
+                    maxDailySpendUsd: null,
+                    warningThresholdPct: 80,
+                    onExceed: "pause_and_ask" as const,
+                  },
+                },
+              },
+              channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
+              members: [
+                {
+                  name: "builder",
+                  threadId: workerThreadId,
+                  role: "worker" as const,
+                  addedBy: "coordinator",
+                  instanceId: "claudeAgent",
+                  model: "claude-sonnet-4-6",
+                  workspace: "worktree" as const,
+                  channels: ["main"],
+                  brief: "build",
+                  createdAt: NOW,
+                  killedAt: null,
+                  lastReadSeq: 0,
+                  lastPostSeq: null,
+                  state: "waiting" as const,
+                  activity: null,
+                  fallbackModels: [
+                    {
+                      selection: {
+                        instanceId: ProviderInstanceId.make("codex"),
+                        model: "gpt-5.4",
+                      },
+                      triggerOn: ["usage_limit" as const],
+                    },
+                  ],
+                },
+              ],
+              posts: [],
+              head: 0,
+            }),
+          userUpdateBudgets: (_tid: ThreadId, input: AgySwarm.UpdateBudgetsInput) => {
+            budgetUpdates.push(input);
+            return Effect.succeed("updated");
+          },
+          userResume: (_tid: ThreadId, input: AgySwarm.ResumeInput) => {
+            resumed.push(input);
+            return Effect.succeed("resumed");
+          },
+          userRedirect: (_tid: ThreadId, input: AgySwarm.RedirectInput) => {
+            redirected.push(input);
+            return Effect.succeed("redirected");
+          },
+          userSetModel: (_tid: ThreadId, input: AgySwarm.SetModelInput) => {
+            modelSwitched.push(input);
+            return Effect.succeed("switched");
+          },
+        } as unknown as AgySwarm.AgySwarmShape;
+
+        const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer));
+        const profilesLayer = AgyBotProfileService.layer.pipe(Layer.provide(dbLayer));
+        const auditLayer = AgyBotAuditService.layer.pipe(
+          Layer.provide(Layer.merge(dbLayer, NodeCrypto.layer)),
+        );
+        const baseDeps = Layer.mergeAll(
+          dbLayer,
+          profilesLayer,
+          auditLayer,
+          NodeCrypto.layer,
+          NodeServices.layer,
+          Layer.succeed(AgySwarm.AgySwarm, fakeSwarm),
+          Layer.succeed(BotService.BotService, {
+            threadOwner: () => Effect.succeed(null),
+          } as unknown as BotService.BotService["Service"]),
+          Layer.succeed(BotStore.BotStore, {
+            getBot: () => Effect.succeed(null),
+          } as unknown as BotStore.BotStore["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadShell: () => Effect.succeed(null),
+            getThreadRecords: () => Effect.succeed({ turnItems: [] }),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            dispatch: () => Effect.succeed({ sequence: 1 }),
+          } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+          Layer.succeed(EventSink.EventSinkV2, {
+            stream: () => Stream.empty,
+          } as unknown as EventSink.EventSinkV2["Service"]),
+          Layer.succeed(ServerBrowser.ServerBrowser, {
+            beginHandoffGate: (input: {
+              readonly tabId: PreviewTabId;
+              readonly threadId?: ThreadId | null;
+            }) =>
+              Effect.succeed({
+                applied: true,
+                threadId: input.threadId ?? null,
+                tabId: input.tabId,
+                profileId: PROFILE_ID,
+                url: "https://example.com",
+              }),
+            clearHandoffGate: () =>
+              Effect.sync(() => {
+                clearGateCalls += 1;
+                return true;
+              }),
+            forceReleaseControl: () => Effect.succeed(true),
+          } as unknown as ServerBrowser.ServerBrowser["Service"]),
+        );
+
+        const nyLayer = AgyNeedsYouService.layerWithOptions({
+          pollIntervalMs: 60_000,
+          deltaCoalesceMs: 10,
+        }).pipe(Layer.provideMerge(baseDeps));
+
+        yield* Effect.gen(function* () {
+          const ny = yield* AgyNeedsYouService.AgyNeedsYouService;
+
+          // 1. extend_budget_resume on stateless swarm item (botId: null)
+          const budgetItem = yield* ny.upsertItem({
+            id: "swarm-budget:swarm-ny-1:builder",
+            kind: "failure_alert",
+            source: "swarm",
+            priority: "critical",
+            swarmId: "swarm-ny-1",
+            memberName,
+            threadId: workerThreadId,
+            title: "Swarm budget exceeded (builder)",
+            summary: "Exceeded 40,000 tokens",
+          });
+          const extended = yield* ny.resolve({
+            itemId: budgetItem.id,
+            actionType: "extend_budget_resume",
+          });
+          expect(extended.resolved).toBe(true);
+          expect(budgetUpdates).toHaveLength(1);
+          expect(budgetUpdates[0]?.resetExceeded).toBe(true);
+          expect(budgetUpdates[0]?.memberBudgets?.builder?.maxTokensPerRun).toBe(90_000);
+          expect(resumed).toHaveLength(1);
+          expect(resumed[0]?.name).toBe("builder");
+
+          // 2. redirect on stateless swarm item (botId: null)
+          const loopItem = yield* ny.upsertItem({
+            id: "swarm-loop:swarm-ny-1:builder:tool",
+            kind: "failure_alert",
+            source: "swarm",
+            priority: "high",
+            swarmId: "swarm-ny-1",
+            memberName,
+            threadId: workerThreadId,
+            title: "Swarm worker stuck",
+            summary: "3 identical failures",
+          });
+          const redir = yield* ny.resolve({
+            itemId: loopItem.id,
+            actionType: "redirect",
+            instruction: "Switch approach and read the schema first",
+          });
+          expect(redir.resolved).toBe(true);
+          expect(redirected).toEqual([
+            { name: "builder", instruction: "Switch approach and read the schema first" },
+          ]);
+
+          // 3. switch_fallback_model on stateless swarm item routes through AgySwarm.userSetModel
+          const failoverItem = yield* ny.upsertItem({
+            id: "swarm-failover:swarm-ny-1:builder:usage_limit",
+            kind: "failure_alert",
+            source: "swarm",
+            priority: "high",
+            swarmId: "swarm-ny-1",
+            memberName,
+            threadId: workerThreadId,
+            title: "Swarm @builder hit usage limit",
+            summary: "Quota exceeded",
+          });
+          const switched = yield* ny.resolve({
+            itemId: failoverItem.id,
+            actionType: "switch_fallback_model",
+          });
+          expect(switched.resolved).toBe(true);
+          expect(modelSwitched).toEqual([
+            {
+              name: "builder",
+              model: "codex/gpt-5.4",
+              stopIfWorking: true,
+              resume: true,
+            },
+          ]);
+
+          // 4. [R5-NB1] Dismissing an already-terminal auth_handoff skips releaseAuthHandoffResources
+          const handoff = yield* ny.requestHumanHandoff({
+            botId: null,
+            swarmId: "swarm-ny-1",
+            threadId: workerThreadId,
+            previewTabId: TAB_ID,
+            browserProfileId: PROFILE_ID,
+            reason: "captcha",
+            url: "https://example.com",
+            instructions: "Solve captcha",
+          });
+          yield* ny.dismiss({ itemId: handoff.itemId });
+          const callsAfterFirstDismiss = clearGateCalls;
+          expect(callsAfterFirstDismiss).toBe(1);
+          yield* ny.dismiss({ itemId: handoff.itemId });
+          expect(clearGateCalls).toBe(callsAfterFirstDismiss);
+        }).pipe(Effect.provide(nyLayer), Effect.scoped);
       }),
   );
 });

@@ -19,6 +19,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export interface ConsolidatorGitResult {
   readonly stdout: string;
@@ -39,6 +40,70 @@ export interface WorktreePreviewTarget {
 
 const DEFAULT_WORKTREE_DIFF_MAX_BYTES = 128 * 1024;
 const GIT_OID_HEX_PATTERN = /^[0-9a-f]{40,64}$/iu;
+const UNSAFE_GIT_REF_CONTROL_OR_SPACE_RE = /[\u0000-\u001f\u007f\s]/u;
+const UNSAFE_GIT_REF_META_RE = /[~^:?*[\\]/u;
+
+export class InvalidGitRefError extends Schema.TaggedError<InvalidGitRefError>()(
+  "InvalidGitRefError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+/**
+ * Validates that a git ref, branch name, or object OID is safe to pass to `git`
+ * without option injection (`-` prefix), range smuggling (`..`), or malformed ref syntax.
+ */
+export function assertSafeGitRef(ref: string, label = "git ref"): string {
+  if (typeof ref !== "string" || ref.length === 0) {
+    throw new InvalidGitRefError({ reason: `Invalid ${label}: ref must not be empty.` });
+  }
+  if (ref.startsWith("-")) {
+    throw new InvalidGitRefError({
+      reason: `Invalid ${label} "${ref}": ref must not start with "-".`,
+    });
+  }
+  if (UNSAFE_GIT_REF_CONTROL_OR_SPACE_RE.test(ref)) {
+    throw new InvalidGitRefError({
+      reason: `Invalid ${label}: ref must not contain whitespace or control characters.`,
+    });
+  }
+  if (ref === "@" || ref.includes("..") || ref.includes("@{")) {
+    throw new InvalidGitRefError({
+      reason: `Invalid ${label} "${ref}": disallowed git ref sequence.`,
+    });
+  }
+  if (UNSAFE_GIT_REF_META_RE.test(ref)) {
+    throw new InvalidGitRefError({
+      reason: `Invalid ${label} "${ref}": disallowed git ref character.`,
+    });
+  }
+  if (ref.startsWith("/") || ref.endsWith("/") || ref.includes("//") || ref.endsWith(".")) {
+    throw new InvalidGitRefError({ reason: `Invalid ${label} "${ref}": malformed git ref path.` });
+  }
+  for (const segment of ref.split("/")) {
+    if (segment.length === 0 || segment.startsWith(".") || segment.endsWith(".lock")) {
+      throw new InvalidGitRefError({
+        reason: `Invalid ${label} "${ref}": disallowed git ref component.`,
+      });
+    }
+  }
+  return ref;
+}
+
+const isInvalidGitRefError = Schema.is(InvalidGitRefError);
+
+const validateSafeGitRef = (
+  ref: string,
+  label: string,
+): Effect.Effect<string, InvalidGitRefError> =>
+  Effect.try({
+    try: () => assertSafeGitRef(ref, label),
+    catch: (error) =>
+      isInvalidGitRefError(error) ? error : new InvalidGitRefError({ reason: String(error) }),
+  });
 
 export function parseGitVersion(versionStdout: string): readonly [number, number] | null {
   const match = /\bgit\s+version\s+(\d+)\.(\d+)/iu.exec(versionStdout);
@@ -86,21 +151,46 @@ export function parseNumstat(stdout: string): {
   let deletions = 0;
   const byFile = new Map<string, { readonly additions: number; readonly deletions: number }>();
 
-  for (const rawLine of stdout.split(/\r?\n/u)) {
-    const line = rawLine.trim();
-    if (line.length === 0) continue;
-    const parts = line.split("\t");
-    if (parts.length < 3) continue;
-    const addRaw = parts[0]!;
-    const delRaw = parts[1]!;
-    const filePath = parts.slice(2).join("\t").trim();
-    if (filePath.length === 0) continue;
+  const record = (addRaw: string, delRaw: string, filePath: string): void => {
+    const trimmedPath = filePath.trim();
+    if (trimmedPath.length === 0) return;
     const additions = addRaw === "-" ? 0 : Math.max(0, Number.parseInt(addRaw, 10) || 0);
     const del = delRaw === "-" ? 0 : Math.max(0, Number.parseInt(delRaw, 10) || 0);
     filesChanged += 1;
     insertions += additions;
     deletions += del;
-    byFile.set(filePath, { additions, deletions: del });
+    byFile.set(trimmedPath, { additions, deletions: del });
+  };
+
+  if (stdout.includes("\0")) {
+    const tokens = stdout.split("\0");
+    let i = 0;
+    while (i < tokens.length) {
+      const token = tokens[i]!;
+      i += 1;
+      if (token.length === 0) continue;
+      const parts = token.split("\t");
+      if (parts.length < 3) continue;
+      const addRaw = parts[0]!;
+      const delRaw = parts[1]!;
+      let filePath = parts.slice(2).join("\t");
+      if (filePath.length === 0) {
+        // Under `-z`, git emits `<add>\t<del>\t\0<oldPath>\0<newPath>\0` for renames/copies.
+        const oldPath = tokens[i] ?? "";
+        const newPath = tokens[i + 1] ?? "";
+        i += 2;
+        filePath = newPath.length > 0 ? newPath : oldPath;
+      }
+      record(addRaw, delRaw, filePath);
+    }
+  } else {
+    for (const rawLine of stdout.split(/\r?\n/u)) {
+      const line = rawLine.trim();
+      if (line.length === 0) continue;
+      const parts = line.split("\t");
+      if (parts.length < 3) continue;
+      record(parts[0]!, parts[1]!, parts.slice(2).join("\t"));
+    }
   }
 
   return {
@@ -113,6 +203,32 @@ function parseNameStatus(
   stdout: string,
 ): ReadonlyArray<{ readonly status: string; readonly path: string }> {
   const out: Array<{ readonly status: string; readonly path: string }> = [];
+  if (stdout.includes("\0")) {
+    const tokens = stdout.split("\0");
+    let i = 0;
+    while (i < tokens.length) {
+      const status = (tokens[i] ?? "").trim();
+      i += 1;
+      if (status.length === 0) continue;
+      if (status.startsWith("R") || status.startsWith("C")) {
+        const oldPath = tokens[i] ?? "";
+        const newPath = tokens[i + 1] ?? "";
+        i += 2;
+        const filePath = (newPath.length > 0 ? newPath : oldPath).trim();
+        if (filePath.length > 0) {
+          out.push({ status, path: filePath });
+        }
+      } else {
+        const filePath = (tokens[i] ?? "").trim();
+        i += 1;
+        if (filePath.length > 0) {
+          out.push({ status, path: filePath });
+        }
+      }
+    }
+    return out;
+  }
+
   for (const rawLine of stdout.split(/\r?\n/u)) {
     const line = rawLine.trim();
     if (line.length === 0) continue;
@@ -186,6 +302,8 @@ const runTempWorktreeConflictDryRun = Effect.fn("SwarmWorktreeConsolidator.tempW
     readonly gitRunner: ConsolidatorGitRunner;
     readonly tempRootDir?: string | undefined;
   }) {
+    const baseRef = yield* validateSafeGitRef(input.baseRef, "baseRef");
+    const branch = yield* validateSafeGitRef(input.branch, "branch");
     const nonce = yield* randomUuidV4;
     const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
     const tempDir = joinTempDir(
@@ -206,8 +324,9 @@ const runTempWorktreeConflictDryRun = Effect.fn("SwarmWorktreeConsolidator.tempW
         "worktree",
         "add",
         "--detach",
+        "--end-of-options",
         tempDir,
-        input.baseRef,
+        baseRef,
       ]);
       if (addRes.exitCode !== 0) {
         return {
@@ -220,7 +339,8 @@ const runTempWorktreeConflictDryRun = Effect.fn("SwarmWorktreeConsolidator.tempW
         "merge",
         "--no-commit",
         "--no-ff",
-        input.branch,
+        "--end-of-options",
+        branch,
       ]);
       if (mergeRes.exitCode === 0) {
         return { clean: true, conflicts: [] as string[], error: undefined };
@@ -261,10 +381,20 @@ export const worktreePreview = Effect.fn("SwarmWorktreeConsolidator.worktreePrev
     readonly gitRunner: ConsolidatorGitRunner;
     readonly tempRootDir?: string | undefined;
   }) {
+    const baseBranch = yield* validateSafeGitRef(input.baseBranch, "baseBranch");
+    for (const wt of input.worktrees) {
+      yield* validateSafeGitRef(wt.branch, `worktree branch (${wt.name})`);
+    }
+
     const [coordStatusRes, versionRes, baseOidRes] = yield* Effect.all([
       input.gitRunner(input.coordinatorDir, ["status", "--porcelain"]),
       input.gitRunner(input.coordinatorDir, ["--version"]),
-      input.gitRunner(input.coordinatorDir, ["rev-parse", input.baseBranch]),
+      input.gitRunner(input.coordinatorDir, [
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        baseBranch,
+      ]),
     ]);
 
     const coordinatorDirtyFiles =
@@ -272,10 +402,11 @@ export const worktreePreview = Effect.fn("SwarmWorktreeConsolidator.worktreePrev
     const coordinatorDirty = coordinatorDirtyFiles.length > 0;
     const canUseMergeTree =
       versionRes.exitCode === 0 && isGitMergeTreeWriteTreeSupported(versionRes.stdout);
-    const baseCommitOid =
+    const rawBaseCommitOid =
       baseOidRes.exitCode === 0 && baseOidRes.stdout.trim().length > 0
         ? baseOidRes.stdout.trim()
-        : input.baseBranch;
+        : baseBranch;
+    const baseCommitOid = yield* validateSafeGitRef(rawBaseCommitOid, "baseCommitOid");
 
     let chainedTreeOid: string | null = null;
     const items: AgySwarmWorktreePreviewItem[] = [];
@@ -286,12 +417,17 @@ export const worktreePreview = Effect.fn("SwarmWorktreeConsolidator.worktreePrev
         input.gitRunner(input.coordinatorDir, [
           "rev-list",
           "--count",
-          `${input.baseBranch}..${wt.branch}`,
+          "--end-of-options",
+          `${baseBranch}..${wt.branch}`,
+          "--",
         ]),
         input.gitRunner(input.coordinatorDir, [
           "diff",
           "--numstat",
-          `${input.baseBranch}...${wt.branch}`,
+          "-z",
+          "--end-of-options",
+          `${baseBranch}...${wt.branch}`,
+          "--",
         ]),
       ]);
 
@@ -325,15 +461,18 @@ export const worktreePreview = Effect.fn("SwarmWorktreeConsolidator.worktreePrev
       }
 
       if (canUseMergeTree) {
+        const safeChainedTreeOid =
+          chainedTreeOid !== null ? yield* validateSafeGitRef(chainedTreeOid, "treeOid") : null;
         let mergeTreeRes =
-          chainedTreeOid !== null
+          safeChainedTreeOid !== null
             ? yield* input.gitRunner(input.coordinatorDir, [
                 "merge-tree",
                 "--write-tree",
                 "-z",
                 "--name-only",
                 `--merge-base=${baseCommitOid}`,
-                chainedTreeOid,
+                "--end-of-options",
+                safeChainedTreeOid,
                 wt.branch,
               ])
             : yield* input.gitRunner(input.coordinatorDir, [
@@ -341,16 +480,18 @@ export const worktreePreview = Effect.fn("SwarmWorktreeConsolidator.worktreePrev
                 "--write-tree",
                 "-z",
                 "--name-only",
+                "--end-of-options",
                 baseCommitOid,
                 wt.branch,
               ]);
 
-        if (chainedTreeOid !== null && mergeTreeRes.exitCode > 1) {
+        if (safeChainedTreeOid !== null && mergeTreeRes.exitCode > 1) {
           mergeTreeRes = yield* input.gitRunner(input.coordinatorDir, [
             "merge-tree",
             "--write-tree",
             "-z",
             "--name-only",
+            "--end-of-options",
             baseCommitOid,
             wt.branch,
           ]);
@@ -359,7 +500,7 @@ export const worktreePreview = Effect.fn("SwarmWorktreeConsolidator.worktreePrev
         if (mergeTreeRes.exitCode === 0) {
           const parsed = parseMergeTreeZOutput(mergeTreeRes.stdout);
           if (parsed.treeOid !== null) {
-            chainedTreeOid = parsed.treeOid;
+            chainedTreeOid = yield* validateSafeGitRef(parsed.treeOid, "treeOid");
           }
           items.push({
             name: wt.name,
@@ -462,14 +603,30 @@ export const worktreeDiff = Effect.fn("SwarmWorktreeConsolidator.worktreeDiff")(
   readonly maxBytes?: number | undefined;
   readonly gitRunner: ConsolidatorGitRunner;
 }) {
+  const baseRef = yield* validateSafeGitRef(input.baseRef, "baseRef");
+  const branch = yield* validateSafeGitRef(input.branch, "branch");
   const maxBytes = input.maxBytes ?? DEFAULT_WORKTREE_DIFF_MAX_BYTES;
-  const range = `${input.baseRef}...${input.branch}`;
+  const range = `${baseRef}...${branch}`;
 
   const [statusRes, nameStatusRes, numstatRes, diffRes] = yield* Effect.all([
     input.gitRunner(input.worktreePath, ["status", "--porcelain"]),
-    input.gitRunner(input.worktreePath, ["diff", "--name-status", range]),
-    input.gitRunner(input.worktreePath, ["diff", "--numstat", range]),
-    input.gitRunner(input.worktreePath, ["diff", range]),
+    input.gitRunner(input.worktreePath, [
+      "diff",
+      "--name-status",
+      "-z",
+      "--end-of-options",
+      range,
+      "--",
+    ]),
+    input.gitRunner(input.worktreePath, [
+      "diff",
+      "--numstat",
+      "-z",
+      "--end-of-options",
+      range,
+      "--",
+    ]),
+    input.gitRunner(input.worktreePath, ["diff", "--end-of-options", range, "--"]),
   ]);
 
   const dirtyFiles = statusRes.exitCode === 0 ? parsePorcelainDirtyFiles(statusRes.stdout) : [];

@@ -21,12 +21,39 @@ export type DagMutationOutcome =
   | { readonly ok: false; readonly error: string };
 
 function normalizeOwnershipPattern(raw: string): string {
-  return raw
-    .trim()
-    .replaceAll("\\", "/")
-    .replace(/^\.\/+/u, "")
-    .replace(/\/+/gu, "/")
-    .replace(/\/+$/u, "");
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return "";
+  const unix = trimmed.replaceAll("\\", "/");
+  const resolved: string[] = [];
+  for (const seg of unix.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (
+        resolved.length > 0 &&
+        resolved[resolved.length - 1] !== ".." &&
+        resolved[resolved.length - 1] !== "**"
+      ) {
+        resolved.pop();
+      } else {
+        resolved.push("..");
+      }
+    } else {
+      resolved.push(seg);
+    }
+  }
+  if (resolved.length === 0) {
+    // Non-empty inputs like "." or "./" or "a/.." collapse to repository root.
+    return ".";
+  }
+  return resolved.join("/");
+}
+
+function normalizePhysicalPath(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const normalized = trimmed.replaceAll("\\", "/").replace(/\/+$/u, "");
+  return /^[a-zA-Z]:\//u.test(normalized) ? normalized.toLowerCase() : normalized;
 }
 
 function hasGlobMeta(pattern: string): boolean {
@@ -145,14 +172,20 @@ function segmentSequencesOverlap(
 
 function toPatternVariants(rawPattern: string): ReadonlyArray<ReadonlyArray<string>> {
   const normalized = normalizeOwnershipPattern(rawPattern);
-  if (normalized === "" || normalized === "." || normalized === "**" || normalized === "*") {
+  if (normalized === "") {
+    return [];
+  }
+  if (normalized === "." || normalized === "**" || normalized === "*") {
     return [["**"]];
   }
   const expanded = expandBraces(normalized);
   const variants: Array<ReadonlyArray<string>> = [];
   for (const candidate of expanded) {
     const clean = normalizeOwnershipPattern(candidate);
-    if (clean === "" || clean === "." || clean === "**" || clean === "*") {
+    if (clean === "") {
+      continue;
+    }
+    if (clean === "." || clean === "**" || clean === "*") {
       variants.push(["**"]);
       continue;
     }
@@ -367,6 +400,7 @@ function reconcileDagStates(
 function detectOwnershipConflicts(
   nodes: ReadonlyArray<AgySwarmTaskNode>,
   memberWorkspaces: ReadonlyMap<string, "inherit" | "worktree">,
+  memberWorktreePaths?: ReadonlyMap<string, string | null>,
 ): ReadonlyArray<AgySwarmOwnershipConflict> {
   const active = nodes.filter(
     (node) =>
@@ -385,7 +419,14 @@ function detectOwnershipConflicts(
       if (a.owner === null || b.owner === null || a.owner === b.owner) continue;
       const wsA = memberWorkspaces.get(a.owner) ?? "inherit";
       const wsB = memberWorkspaces.get(b.owner) ?? "inherit";
-      const resolvedByWorktree = wsA === "worktree" || wsB === "worktree";
+      const hasBothPaths =
+        memberWorktreePaths !== undefined &&
+        memberWorktreePaths.has(a.owner) &&
+        memberWorktreePaths.has(b.owner);
+      const resolvedByWorktree = hasBothPaths
+        ? normalizePhysicalPath(memberWorktreePaths.get(a.owner)) !==
+          normalizePhysicalPath(memberWorktreePaths.get(b.owner))
+        : wsA === "worktree" && wsB === "worktree";
 
       for (const pathA of a.owns) {
         for (const pathB of b.owns) {
@@ -511,9 +552,14 @@ export function buildTaskGraph(
   nodes: ReadonlyArray<AgySwarmTaskNode>,
   memberWorkspaces: ReadonlyMap<string, "inherit" | "worktree">,
   isSwarmDone = false,
+  memberWorktreePaths?: ReadonlyMap<string, string | null>,
 ): AgySwarmTaskGraph {
   const reconciled = reconcileDagStates(nodes);
-  const ownershipConflicts = detectOwnershipConflicts(reconciled, memberWorkspaces);
+  const ownershipConflicts = detectOwnershipConflicts(
+    reconciled,
+    memberWorkspaces,
+    memberWorktreePaths,
+  );
   const progressPercent = computeDagProgressPercent(reconciled, isSwarmDone);
   return {
     nodes: [...reconciled],
@@ -532,7 +578,10 @@ export function applyDagMutation(
   mutation: AgySwarmDagMutation,
   memberWorkspaces: ReadonlyMap<string, "inherit" | "worktree">,
   nowIso: string,
-  options?: { readonly isSwarmDone?: boolean },
+  options?: {
+    readonly isSwarmDone?: boolean;
+    readonly memberWorktreePaths?: ReadonlyMap<string, string | null>;
+  },
 ): DagMutationOutcome {
   const currentNodes: AgySwarmTaskNode[] = [...(currentDag?.nodes ?? [])];
   let nextNodes: AgySwarmTaskNode[];
@@ -697,6 +746,11 @@ export function applyDagMutation(
     return validation;
   }
 
-  const dag = buildTaskGraph(nextNodes, memberWorkspaces, options?.isSwarmDone === true);
+  const dag = buildTaskGraph(
+    nextNodes,
+    memberWorkspaces,
+    options?.isSwarmDone === true,
+    options?.memberWorktreePaths,
+  );
   return { ok: true, dag, message };
 }

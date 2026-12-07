@@ -26,6 +26,18 @@ it("detects glob-aware ownership overlaps accurately across globs, prefixes, and
   assert.isFalse(globPatternsOverlap("apps/web/src/a.ts", "apps/web/src/b.ts"));
   assert.isFalse(globPatternsOverlap("apps/web/src", "apps/web/src-old/a.ts"));
   assert.isFalse(globPatternsOverlap("apps/server/**", "apps/web/**"));
+
+  // POSIX segment normalization (interior "." and "..") and non-matching empty pattern
+  assert.isTrue(globPatternsOverlap("apps/server/foo/../src/a.ts", "apps/server/src/a.ts"));
+  assert.isTrue(globPatternsOverlap("apps/server/./src/a.ts", "apps/server/src/a.ts"));
+  assert.isTrue(globPatternsOverlap("././apps/server/src/a.ts", "apps/server/src/a.ts"));
+  assert.isFalse(globPatternsOverlap("", "apps/server/src/a.ts"));
+  assert.isFalse(globPatternsOverlap("   ", "apps/server/src/a.ts"));
+  assert.isFalse(matchesOwnershipPattern("apps/server/src/a.ts", ""));
+  assert.deepStrictEqual(
+    detectOwnershipDrift(["apps/server/src/a.ts"], ["apps/server/foo/../src/**"]),
+    [],
+  );
 });
 
 it("detects out-of-scope ownership drift from git diff file lists", () => {
@@ -187,6 +199,42 @@ it("marks ownership conflicts resolvedByWorktree according to workspace isolatio
   );
   assert.isTrue(resIso.ok);
   assert.isTrue(resIso.ok ? resIso.dag.ownershipConflicts[0]!.resolvedByWorktree : false);
+
+  // Worktree worker + inherit helper sharing the exact same physical worktreePath is NOT isolated
+  const helperWs = new Map<string, "inherit" | "worktree">([
+    ["a", "worktree"],
+    ["b", "inherit"],
+  ]);
+  const samePhysicalPath = new Map<string, string | null>([
+    ["a", "/repo/.t3/worktrees/wt-a"],
+    ["b", "/repo/.t3/worktrees/wt-a"],
+  ]);
+  const resSharedHelper = applyDagMutation(
+    resShared.ok ? resShared.dag : null,
+    { kind: "reassign", nodeId: "t2", owner: name("b") },
+    helperWs,
+    NOW,
+    { memberWorktreePaths: samePhysicalPath },
+  );
+  assert.isTrue(resSharedHelper.ok);
+  assert.isFalse(
+    resSharedHelper.ok ? resSharedHelper.dag.ownershipConflicts[0]!.resolvedByWorktree : true,
+  );
+
+  // Distinct physical paths (worktree vs root inherit) ARE isolated
+  const distinctPhysicalPaths = new Map<string, string | null>([
+    ["a", "/repo/.t3/worktrees/wt-a"],
+    ["b", null],
+  ]);
+  const resDistinct = applyDagMutation(
+    resShared.ok ? resShared.dag : null,
+    { kind: "reassign", nodeId: "t2", owner: name("b") },
+    helperWs,
+    NOW,
+    { memberWorktreePaths: distinctPhysicalPaths },
+  );
+  assert.isTrue(resDistinct.ok);
+  assert.isTrue(resDistinct.ok ? resDistinct.dag.ownershipConflicts[0]!.resolvedByWorktree : false);
 
   // Weighted progress: done=1.0, review=0.8, in_progress=0.4, cancelled excluded
   assert.strictEqual(
