@@ -253,6 +253,19 @@ export const AgySwarmAddInput = Schema.Struct({
 });
 export type AgySwarmAddInput = typeof AgySwarmAddInput.Type;
 
+export const AGY_SWARM_TITLE_MAX_LENGTH = 120;
+
+export const AgySwarmRenameInput = Schema.Struct({
+  threadId: ThreadId,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_SWARM_TITLE_MAX_LENGTH)),
+});
+export type AgySwarmRenameInput = typeof AgySwarmRenameInput.Type;
+
+export const AgySwarmRenameResult = Schema.Struct({
+  title: Schema.String,
+});
+export type AgySwarmRenameResult = typeof AgySwarmRenameResult.Type;
+
 export const AgySwarmActionResult = Schema.Struct({
   message: Schema.String,
 });
@@ -290,6 +303,7 @@ export const AGY_WS_METHODS = {
   swarmKill: "agy.swarm.kill",
   swarmRetry: "agy.swarm.retry",
   swarmAdd: "agy.swarm.add",
+  swarmRename: "agy.swarm.rename",
   swarmLoadPosts: "agy.swarm.loadPosts",
 } as const;
 
@@ -332,6 +346,12 @@ export const AgyWsSwarmRetryRpc = Rpc.make(AGY_WS_METHODS.swarmRetry, {
 export const AgyWsSwarmAddRpc = Rpc.make(AGY_WS_METHODS.swarmAdd, {
   payload: AgySwarmAddInput,
   success: AgySwarmActionResult,
+  error: AgySwarmRpcError,
+});
+
+export const AgyWsSwarmRenameRpc = Rpc.make(AGY_WS_METHODS.swarmRename, {
+  payload: AgySwarmRenameInput,
+  success: AgySwarmRenameResult,
   error: AgySwarmRpcError,
 });
 

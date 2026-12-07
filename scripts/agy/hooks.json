@@ -155,6 +155,7 @@
         "  AgyWsSwarmKillRpc,",
         "  AgyWsSwarmRetryRpc,",
         "  AgyWsSwarmAddRpc,",
+        "  AgyWsSwarmRenameRpc,",
         "  AgyWsSwarmLoadPostsRpc,"
       ]
     },
@@ -164,7 +165,8 @@
         "[AGY_WS_METHODS.swarmPost]: AuthOrchestrationOperateScope,",
         "[AGY_WS_METHODS.swarmKill]: AuthOrchestrationOperateScope,",
         "[AGY_WS_METHODS.swarmRetry]: AuthOrchestrationOperateScope,",
-        "[AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,"
+        "[AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,",
+        "[AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,"
       ]
     },
     {
@@ -187,6 +189,7 @@
         "[AGY_WS_METHODS.swarmKill]",
         "[AGY_WS_METHODS.swarmRetry]",
         "[AGY_WS_METHODS.swarmAdd]",
+        "[AGY_WS_METHODS.swarmRename]",
         "[AGY_WS_METHODS.swarmLoadPosts]",
         "Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)"
       ]
@@ -200,6 +203,7 @@
         "[AGY_WS_METHODS.swarmKill]",
         "[AGY_WS_METHODS.swarmRetry]",
         "[AGY_WS_METHODS.swarmAdd]",
+        "[AGY_WS_METHODS.swarmRename]",
         "[AGY_WS_METHODS.swarmLoadPosts]"
       ]
     },
@@ -212,6 +216,7 @@
         "[AGY_WS_METHODS.swarmKill]",
         "[AGY_WS_METHODS.swarmRetry]",
         "[AGY_WS_METHODS.swarmAdd]",
+        "[AGY_WS_METHODS.swarmRename]",
         "[AGY_WS_METHODS.swarmLoadPosts]"
       ]
     },

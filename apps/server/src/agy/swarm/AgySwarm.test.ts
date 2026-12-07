@@ -168,6 +168,7 @@ const withSwarmHarness = <A, E>(
       threadId: ThreadId,
       status: OrchestrationV2RunStatus,
       runId?: string,
+      userMessageId?: string,
     ) => Effect.Effect<void>;
     readonly emitTurnUsage: (
       threadId: ThreadId,
@@ -469,14 +470,19 @@ const withSwarmHarness = <A, E>(
           deletedThreads.add(threadId);
           shells.delete(threadId);
         },
-        emitRunStatus: (threadId, status, runId) =>
+        emitRunStatus: (threadId, status, runId, userMessageId) =>
           PubSub.publish(
             events,
-            runId === undefined
+            runId === undefined && userMessageId === undefined
               ? makeRunUpdatedEvent(threadId, status)
               : ({
                   ...makeRunUpdatedEvent(threadId, status),
-                  payload: { id: runId, status },
+                  payload: {
+                    id: runId ?? RunId.make(`run:${threadId}`),
+                    threadId,
+                    status,
+                    ...(userMessageId === undefined ? {} : { userMessageId }),
+                  },
                 } as unknown as OrchestrationV2DomainEvent),
           ).pipe(Effect.asVoid),
         emitTurnUsage: (threadId, turnId, usage) =>
@@ -5044,4 +5050,102 @@ it.effect(
         },
       );
     }),
+);
+
+it.effect(
+  "renameFromUi trims, bounds length, persists to disk, broadcasts snapshots, and rejects empty titles",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId, stateDir }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const snapshots = yield* Queue.unbounded<AgySwarmSnapshot | null>();
+        const watcher = yield* Effect.forkChild(
+          Stream.runForEach(swarm.changes(coordinatorId), (snap) =>
+            Queue.offer(snapshots, snap).pipe(Effect.asVoid),
+          ),
+        );
+        const initial = yield* Queue.take(snapshots);
+        assert.isNotNull(initial);
+
+        // Rename from worker thread with padded whitespace.
+        const renamed = yield* swarm.renameFromUi(workerId, { title: "   Release Readiness   " });
+        assert.deepStrictEqual(renamed, { title: "Release Readiness" });
+        yield* TestClock.adjust("300 millis");
+        const afterRename = yield* Queue.take(snapshots);
+        assert.strictEqual(afterRename?.title, "Release Readiness");
+
+        // Verify persistence on disk.
+        const persisted = yield* fs.readFileString(`${stateDir}/agy/swarms/${initial!.id}.json`);
+        assert.strictEqual(
+          (JSON.parse(persisted) as { readonly title: string }).title,
+          "Release Readiness",
+        );
+
+        // Verify 120-character cap.
+        const longTitle = "A".repeat(150);
+        const capped = yield* swarm.renameFromUi(coordinatorId, { title: longTitle });
+        assert.strictEqual(capped.title.length, 120);
+        yield* TestClock.adjust("300 millis");
+        const afterCap = yield* Queue.take(snapshots);
+        assert.strictEqual(afterCap?.title.length, 120);
+
+        // Reject whitespace-only title without mutating.
+        const emptyResult = yield* Effect.result(
+          swarm.renameFromUi(coordinatorId, { title: "   " }),
+        );
+        assert.isTrue(emptyResult._tag === "Failure");
+        assert.strictEqual((yield* swarm.snapshot(coordinatorId))?.title.length, 120);
+
+        // Reject thread outside any swarm.
+        const outsiderResult = yield* Effect.result(
+          swarm.renameFromUi(ThreadId.make("thread:outsider"), { title: "Nope" }),
+        );
+        assert.isTrue(outsiderResult._tag === "Failure");
+
+        yield* Fiber.interrupt(watcher);
+      }),
+    ),
+);
+
+it.effect(
+  "ignores server-dispatched /compact failures on run.updated without error wakes or failure markers",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId, emitRunStatus, awaitDomainSubscription }) =>
+      Effect.gen(function* () {
+        yield* awaitDomainSubscription();
+        const before = yield* swarm.snapshot(coordinatorId);
+        assert.isNotNull(before);
+        const headBefore = before!.head;
+        const turnsBefore =
+          before!.members.find((m) => m.threadId === workerId)?.metrics?.turns ?? 0;
+
+        yield* emitRunStatus(
+          workerId,
+          "preparing",
+          "run:auto-compact-1",
+          `antigravity-auto-compact:${workerId}:run-prev`,
+        );
+        yield* emitRunStatus(
+          workerId,
+          "failed",
+          "run:auto-compact-1",
+          `antigravity-auto-compact:${workerId}:run-prev`,
+        );
+        yield* emitRunStatus(
+          workerId,
+          "failed",
+          "run:idle-compact-1",
+          `idle-compact:${workerId}:run-prev`,
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        const after = yield* swarm.snapshot(coordinatorId);
+        assert.isNotNull(after);
+        assert.strictEqual(after!.head, headBefore);
+        const worker = after!.members.find((m) => m.threadId === workerId);
+        assert.isUndefined(worker?.lastFailureClass);
+        assert.strictEqual(worker?.metrics?.turns ?? 0, turnsBefore);
+      }),
+    ),
 );

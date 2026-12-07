@@ -15,6 +15,7 @@ import { render } from "../../../test/render";
 import { SwarmBoard } from "./SwarmBoard";
 import { SwarmGraph } from "./SwarmGraph";
 import { SwarmMembers } from "./SwarmMembers";
+import { SwarmTitleRenameInput } from "./SwarmPanel";
 import { NO_POST_FILTER, type PostFilter } from "./swarmBoard.logic";
 
 const threadRef: ScopedThreadRef = {
@@ -251,5 +252,48 @@ describe("SwarmTabs", () => {
 
     await userEvent.click(caption.getByRole("button", { name: "#2" }));
     expect(onNavigateToBoardSeq).toHaveBeenCalledWith(2, "ui");
+  });
+
+  it("commits on Enter without double-committing on blur and cancels on Escape in SwarmTitleRenameInput", async () => {
+    const onTitleChange = vi.fn();
+    const onCommit = vi.fn();
+    const onCancel = vi.fn();
+
+    await using screen = await render(
+      <div className="w-[320px] bg-background p-2 text-foreground">
+        <SwarmTitleRenameInput
+          title="Renamed Swarm"
+          pending={false}
+          onTitleChange={onTitleChange}
+          onCommit={onCommit}
+          onCancel={onCancel}
+        />
+      </div>,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Swarm title" });
+    await expect.element(input).toHaveValue("Renamed Swarm");
+    await userEvent.keyboard("{Enter}");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // Separate mount for Escape cancel check.
+    onCommit.mockClear();
+    onCancel.mockClear();
+    await using cancelScreen = await render(
+      <div className="w-[320px] bg-background p-2 text-foreground">
+        <SwarmTitleRenameInput
+          title="Draft Title"
+          pending={false}
+          onTitleChange={onTitleChange}
+          onCommit={onCommit}
+          onCancel={onCancel}
+        />
+      </div>,
+    );
+    await expect.element(cancelScreen.getByRole("textbox", { name: "Swarm title" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
   });
 });

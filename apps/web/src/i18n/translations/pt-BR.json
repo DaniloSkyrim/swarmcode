@@ -23640,5 +23640,12 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "ba65798f8e1d83e8": "Swarm title",
+  "b75bd525a36728bc": "Save swarm title",
+  "6e981fbe3388f56a": "Cancel rename",
+  "2e144f271ca97710": "Swarm title cannot be empty",
+  "a8ebb1791c0ea8c2": "Could not rename swarm",
+  "7bf3e0e907d59e8a": "Swarm renamed",
+  "cd75c97b2b5377ec": "Rename swarm"
 }

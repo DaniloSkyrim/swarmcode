@@ -3345,6 +3345,10 @@ export const layerWsRpc = (
               })
               .pipe(Effect.map((message) => ({ message }))),
           ),
+        [AGY_WS_METHODS.swarmRename]: (input) =>
+          requireAgySwarm((service) =>
+            service.renameFromUi(input.threadId, { title: input.title }),
+          ),
         [AGY_WS_METHODS.swarmLoadPosts]: (input) =>
           requireAgySwarm((service) =>
             service.loadPosts(input.threadId, {

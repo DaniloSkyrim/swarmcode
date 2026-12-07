@@ -170,6 +170,10 @@ export function createAgySwarmEnvironmentAtoms<R, E>(
       label: "environment-command:agy:swarm:add",
       tag: AGY_WS_METHODS.swarmAdd,
     }),
+    renameSwarm: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:agy:swarm:rename",
+      tag: AGY_WS_METHODS.swarmRename,
+    }),
     loadPosts: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:agy:swarm:load-posts",
       tag: AGY_WS_METHODS.swarmLoadPosts,

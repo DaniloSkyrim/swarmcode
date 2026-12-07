@@ -272,6 +272,7 @@ export const RPC_REQUIRED_SCOPES = {
   [AGY_WS_METHODS.swarmKill]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmRetry]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmLoadPosts]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 

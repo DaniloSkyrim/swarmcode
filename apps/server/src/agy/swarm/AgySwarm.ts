@@ -2,6 +2,7 @@
 // wakeups live here and persist as JSON next to the state database, so upstream migrations
 // never see them.
 import {
+  AGY_SWARM_TITLE_MAX_LENGTH,
   type AgyActiveSwarm,
   type AgyActiveSwarmsSnapshot,
   type AgySwarmKind,
@@ -247,6 +248,10 @@ export interface AgySwarmShape {
     threadId: ThreadId,
     input: AddWorkerSpec,
   ) => Effect.Effect<string, AgySwarmError>;
+  readonly renameFromUi: (
+    threadId: ThreadId,
+    input: { readonly title: string },
+  ) => Effect.Effect<{ readonly title: string }, AgySwarmError>;
   readonly loadPosts: (
     threadId: ThreadId,
     input: { readonly beforeSeq: number; readonly limit?: number | undefined },
@@ -332,6 +337,11 @@ const consumePendingSwarmKind = (stateDir: string, threadId: ThreadId): AgySwarm
   if (kind !== undefined) byThread?.delete(threadId);
   return kind ?? "swarm";
 };
+
+const isServerCompactionRun = (run: { readonly userMessageId?: string | undefined }): boolean =>
+  typeof run.userMessageId === "string" &&
+  (run.userMessageId.startsWith("idle-compact:") ||
+    run.userMessageId.startsWith("antigravity-auto-compact:"));
 
 const MAX_WAIT_SECONDS = 45;
 const MONITOR_INTERVAL = Duration.seconds(60);
@@ -4399,6 +4409,28 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       Effect.flatMap((swarm) => add(ThreadId.make(swarm.coordinatorThreadId), input)),
     );
 
+  const renameFromUi: AgySwarmShape["renameFromUi"] = Effect.fn("AgySwarm.renameFromUi")(
+    function* (threadId, input) {
+      const swarmId = byThread.get(threadId);
+      if (swarmId === undefined) return yield* refuse("This thread is in no swarm.");
+      return yield* withSwarmLock(
+        swarmId,
+        Effect.gen(function* () {
+          const swarm = yield* requireSwarmForThread(threadId);
+          const nextTitle = input.title.trim().slice(0, AGY_SWARM_TITLE_MAX_LENGTH);
+          if (nextTitle.length === 0) {
+            return yield* refuse("Swarm title cannot be empty.");
+          }
+          if (swarm.title !== nextTitle) {
+            swarm.title = nextTitle;
+            yield* save(swarm);
+          }
+          return { title: swarm.title };
+        }),
+      );
+    },
+  );
+
   const userRetry: AgySwarmShape["userRetry"] = (threadId, input) =>
     Effect.suspend(() => {
       const swarmId = byThread.get(threadId);
@@ -5149,8 +5181,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           }
 
           if (event.type !== "run.updated") return;
+          const isCompactionRun = isServerCompactionRun(event.payload);
           if (event.payload.status === "preparing") {
-            if (!preparingSinceByThread.has(event.threadId)) {
+            if (isCompactionRun) {
+              preparingSinceByThread.delete(event.threadId);
+            } else if (!preparingSinceByThread.has(event.threadId)) {
               preparingSinceByThread.set(event.threadId, nowMs);
             }
             lastActivityAtByThread.set(event.threadId, nowMs);
@@ -5184,7 +5219,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               const found = callerOf(ThreadId.make(event.threadId));
               if (found === undefined) return;
               let metricsDirty = false;
-              if (!recordedRuns.has(event.payload.id)) {
+              if (!isCompactionRun && !recordedRuns.has(event.payload.id)) {
                 recordedRuns.add(event.payload.id);
                 if (recordedRuns.size > MAX_RECORDED_METRIC_KEYS) {
                   const oldest = recordedRuns.values().next().value;
@@ -5197,62 +5232,69 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               let stateDirty = false;
               let batchCompleted = false;
               const isStopped = STOPPED_STATUSES.includes(event.payload.status);
-              if (isStopped) {
-                const rollback = found.member.pendingWakeRollback;
-                if (rollback !== undefined && rollback !== null) {
-                  found.member.lastReadSeq = rollback.lastReadSeq;
-                  if (rollback.lastDeliveredWakeSeq === undefined) {
-                    delete found.member.lastDeliveredWakeSeq;
-                  } else {
-                    found.member.lastDeliveredWakeSeq = rollback.lastDeliveredWakeSeq;
-                  }
-                  if (rollback.lastReadSeqByChannel === undefined) {
-                    delete found.member.lastReadSeqByChannel;
-                  } else {
-                    found.member.lastReadSeqByChannel = { ...rollback.lastReadSeqByChannel };
-                  }
-                  const restoredRungSeq =
-                    rollback.rungSeq ?? rollback.lastDeliveredWakeSeq ?? rollback.lastReadSeq;
-                  if (restoredRungSeq <= 0) {
-                    rungSeq.delete(found.member.threadId);
-                  } else {
-                    rungSeq.set(found.member.threadId, restoredRungSeq);
-                  }
-                  found.member.wakeAttempt = (found.member.wakeAttempt ?? 0) + 1;
-                  delete found.member.pendingWakeRollback;
-                  stateDirty = true;
-                }
-                if (found.member.role !== "coordinator") {
-                  const { completedAny } = pruneWakeBatches(
-                    found.swarm,
-                    new Set([found.member.name]),
-                    nowMs,
-                  );
-                  if (completedAny) {
-                    batchCompleted = true;
+              if (!isCompactionRun) {
+                if (isStopped) {
+                  const rollback = found.member.pendingWakeRollback;
+                  if (rollback !== undefined && rollback !== null) {
+                    found.member.lastReadSeq = rollback.lastReadSeq;
+                    if (rollback.lastDeliveredWakeSeq === undefined) {
+                      delete found.member.lastDeliveredWakeSeq;
+                    } else {
+                      found.member.lastDeliveredWakeSeq = rollback.lastDeliveredWakeSeq;
+                    }
+                    if (rollback.lastReadSeqByChannel === undefined) {
+                      delete found.member.lastReadSeqByChannel;
+                    } else {
+                      found.member.lastReadSeqByChannel = { ...rollback.lastReadSeqByChannel };
+                    }
+                    const restoredRungSeq =
+                      rollback.rungSeq ?? rollback.lastDeliveredWakeSeq ?? rollback.lastReadSeq;
+                    if (restoredRungSeq <= 0) {
+                      rungSeq.delete(found.member.threadId);
+                    } else {
+                      rungSeq.set(found.member.threadId, restoredRungSeq);
+                    }
+                    found.member.wakeAttempt = (found.member.wakeAttempt ?? 0) + 1;
+                    delete found.member.pendingWakeRollback;
                     stateDirty = true;
                   }
-                }
-              } else {
-                if (found.member.pendingWakeRollback !== undefined) {
-                  delete found.member.pendingWakeRollback;
-                  stateDirty = true;
-                }
-                if (
-                  found.member.lastFailureClass !== undefined ||
-                  found.member.lastFailureResetAt !== undefined
-                ) {
-                  delete found.member.lastFailureClass;
-                  delete found.member.lastFailureResetAt;
-                  stateDirty = true;
-                }
-                if (found.member.role !== "coordinator") {
-                  const { completedAny, changed } = pruneWakeBatches(found.swarm, undefined, nowMs);
-                  if (completedAny) batchCompleted = true;
-                  if (changed) stateDirty = true;
+                  if (found.member.role !== "coordinator") {
+                    const { completedAny } = pruneWakeBatches(
+                      found.swarm,
+                      new Set([found.member.name]),
+                      nowMs,
+                    );
+                    if (completedAny) {
+                      batchCompleted = true;
+                      stateDirty = true;
+                    }
+                  }
+                } else {
+                  if (found.member.pendingWakeRollback !== undefined) {
+                    delete found.member.pendingWakeRollback;
+                    stateDirty = true;
+                  }
+                  if (
+                    found.member.lastFailureClass !== undefined ||
+                    found.member.lastFailureResetAt !== undefined
+                  ) {
+                    delete found.member.lastFailureClass;
+                    delete found.member.lastFailureResetAt;
+                    stateDirty = true;
+                  }
+                  if (found.member.role !== "coordinator") {
+                    const { completedAny, changed } = pruneWakeBatches(
+                      found.swarm,
+                      undefined,
+                      nowMs,
+                    );
+                    if (completedAny) batchCompleted = true;
+                    if (changed) stateDirty = true;
+                  }
                 }
               }
               if (
+                !isCompactionRun &&
                 event.payload.status === "failed" &&
                 Board.isLive(found.member) &&
                 found.swarm.doneAt === null &&
@@ -5329,7 +5371,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                 yield* save(found.swarm);
               }
               if (
-                !isStopped &&
+                (!isStopped || isCompactionRun) &&
                 !(
                   found.member.role === "coordinator" && pendingCoordinatorWakes.has(found.swarm.id)
                 )
@@ -5382,6 +5424,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     userKill,
     userRetry,
     userAdd,
+    renameFromUi,
     loadPosts,
     snapshot,
     changes,

@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AGY_SWARM_TITLE_MAX_LENGTH,
   type AgySwarmKind,
   type AgySwarmMember,
   type AgySwarmMetrics,
@@ -11,9 +16,16 @@ import {
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
-import { CheckIcon, OctagonXIcon, TriangleAlertIcon, UserPlusIcon } from "lucide-react";
+import {
+  CheckIcon,
+  OctagonXIcon,
+  PencilIcon,
+  TriangleAlertIcon,
+  UserPlusIcon,
+  XIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { type KeyboardEvent, memo, useId, useState } from "react";
+import { type KeyboardEvent, memo, useId, useRef, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -30,6 +42,7 @@ import { formatShortTimestamp } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SwarmAddWorkerDialog } from "./SwarmAddWorkerDialog";
@@ -219,6 +232,79 @@ const SwarmMetricsSummary = memo(
     previous.elapsed === next.elapsed && areSwarmMetricsEqual(previous.metrics, next.metrics),
 );
 
+// Mounted only while renaming so Enter, Escape, and action buttons never double-commit on blur.
+export function SwarmTitleRenameInput(props: {
+  readonly title: string;
+  readonly pending: boolean;
+  readonly onTitleChange: (title: string) => void;
+  readonly onCommit: () => void;
+  readonly onCancel: () => void;
+}) {
+  const settledRef = useRef(false);
+  const gt = useGT();
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCommit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCancel();
+    }
+  };
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1" data-testid="swarm-rename-editor">
+      <div className="min-w-0 flex-1">
+        <Input
+          autoFocus
+          size="compact"
+          value={props.title}
+          maxLength={AGY_SWARM_TITLE_MAX_LENGTH}
+          disabled={props.pending}
+          aria-label={gt`Swarm title`}
+          onChange={(event) => props.onTitleChange(event.target.value)}
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={handleKeyDown}
+          onBlur={() => {
+            if (!settledRef.current && !props.pending) props.onCommit();
+          }}
+        />
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={gt`Save swarm title`}
+        disabled={props.pending}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          settledRef.current = true;
+          props.onCommit();
+        }}
+      >
+        <CheckIcon />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={gt`Cancel rename`}
+        disabled={props.pending}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          settledRef.current = true;
+          props.onCancel();
+        }}
+      >
+        <XIcon />
+      </Button>
+    </div>
+  );
+}
+
 export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: EnvironmentId }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -244,11 +330,19 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
   const [boardSeenState, setBoardSeenState] = useState<{ key: string; head: number } | null>(null);
   const [focusState, setFocusState] = useState<PanelFocusState | null>(null);
   const [stoppingAll, setStoppingAll] = useState(false);
+  const [renameState, setRenameState] = useState<{ swarmId: string; draft: string } | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const canAddWorker = useAtomValue(agySwarmEnvironment.add.permissionAtom(props.environmentId));
+  const canRenameSwarm = useAtomValue(
+    agySwarmEnvironment.renameSwarm.permissionAtom(props.environmentId),
+  );
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
     label: "stop active swarm turns",
+  });
+  const renameSwarm = useOrchestrationCommand(agySwarmEnvironment.renameSwarm, {
+    label: "rename swarm",
   });
   const { swarm, loaded, error } = useAgySwarm(props.environmentId, props.threadRef.threadId);
 
@@ -430,6 +524,54 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
     });
   };
 
+  const isRenaming = canRenameSwarm && renameState?.swarmId === swarm.id;
+  const handleStartRename = () => {
+    if (!canRenameSwarm || renaming) return;
+    setRenameState({ swarmId: swarm.id, draft: swarm.title });
+  };
+  const handleCancelRename = () => {
+    if (renaming) return;
+    setRenameState(null);
+  };
+  const handleCommitRename = async () => {
+    if (!canRenameSwarm || renaming || renameState?.swarmId !== swarm.id) return;
+    const nextTitle = renameState.draft.trim().slice(0, AGY_SWARM_TITLE_MAX_LENGTH);
+    if (nextTitle.length === 0) {
+      toastManager.add({
+        type: "error",
+        title: gt`Swarm title cannot be empty`,
+      });
+      setRenameState(null);
+      return;
+    }
+    if (nextTitle === swarm.title) {
+      setRenameState(null);
+      return;
+    }
+    setRenaming(true);
+    const result = await renameSwarm({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadRef.threadId, title: nextTitle },
+    });
+    setRenaming(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not rename swarm`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+      });
+      return;
+    }
+    setRenameState(null);
+    toastManager.add({
+      type: "success",
+      title: gt`Swarm renamed`,
+      description: result.value.title,
+    });
+  };
+
   const views: ReadonlyArray<{ key: SwarmView; count: string | number | null }> = [
     { key: "overview", count: overviewCount },
     { key: "board", count: swarm.head },
@@ -461,9 +603,41 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
         <div className="flex min-h-6 items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <SwarmcodeBeeIcon aria-hidden className="size-4 shrink-0" />
-            <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
-              {swarm.title}
-            </h2>
+            {isRenaming ? (
+              <SwarmTitleRenameInput
+                title={renameState.draft}
+                pending={renaming}
+                onTitleChange={(draft) => setRenameState({ swarmId: swarm.id, draft })}
+                onCommit={() => void handleCommitRename()}
+                onCancel={handleCancelRename}
+              />
+            ) : (
+              <>
+                <h2
+                  className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground"
+                  onDoubleClick={canRenameSwarm ? handleStartRename : undefined}
+                >
+                  {swarm.title}
+                </h2>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={gt`Rename swarm`}
+                        disabled={!canRenameSwarm}
+                        onClick={handleStartRename}
+                      />
+                    }
+                  >
+                    <PencilIcon />
+                  </TooltipTrigger>
+                  <TooltipPopup>{gt`Rename swarm`}</TooltipPopup>
+                </Tooltip>
+              </>
+            )}
             {kindLabel ? (
               <Badge variant="secondary" size="sm">
                 {resolve(kindLabel)}

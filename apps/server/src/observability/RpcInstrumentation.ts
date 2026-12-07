@@ -297,6 +297,7 @@ const RPC_AGGREGATES = {
   [AGY_WS_METHODS.swarmKill]: "agy",
   [AGY_WS_METHODS.swarmRetry]: "agy",
   [AGY_WS_METHODS.swarmAdd]: "agy",
+  [AGY_WS_METHODS.swarmRename]: "agy",
   [AGY_WS_METHODS.swarmLoadPosts]: "agy",
   [WS_METHODS.botsSubscribe]: "bots",
   [WS_METHODS.botsList]: "bots",

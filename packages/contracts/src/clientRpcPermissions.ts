@@ -119,6 +119,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [AGY_WS_METHODS.swarmKill]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmRetry]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsGet]: AuthOrchestrationReadScope,

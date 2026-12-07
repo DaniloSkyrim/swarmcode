@@ -69,6 +69,7 @@ import {
   AgyWsSwarmKillRpc,
   AgyWsSwarmLoadPostsRpc,
   AgyWsSwarmPostRpc,
+  AgyWsSwarmRenameRpc,
   AgyWsSwarmRetryRpc,
   AgyWsSwarmSubscribeRpc,
 } from "./agy.ts";
@@ -2981,5 +2982,6 @@ export const WsRpcGroup = RpcGroup.make(
   AgyWsSwarmKillRpc,
   AgyWsSwarmRetryRpc,
   AgyWsSwarmAddRpc,
+  AgyWsSwarmRenameRpc,
   AgyWsSwarmLoadPostsRpc,
 ).middleware(RpcScopeAuthorization);

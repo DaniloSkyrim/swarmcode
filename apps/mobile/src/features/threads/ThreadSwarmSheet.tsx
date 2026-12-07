@@ -5,19 +5,20 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AgySwarmBoostRoundStatus,
-  AgySwarmGateStatus,
-  AgySwarmIntegrityMode,
-  AgySwarmKind,
-  AgySwarmMember,
-  AgySwarmMemberState,
-  AgySwarmMetrics,
-  AgySwarmMilestoneStatus,
-  AgySwarmPost,
-  AgySwarmSnapshot,
-  EnvironmentId,
-  ThreadId,
+import {
+  AGY_SWARM_TITLE_MAX_LENGTH,
+  type AgySwarmBoostRoundStatus,
+  type AgySwarmGateStatus,
+  type AgySwarmIntegrityMode,
+  type AgySwarmKind,
+  type AgySwarmMember,
+  type AgySwarmMemberState,
+  type AgySwarmMetrics,
+  type AgySwarmMilestoneStatus,
+  type AgySwarmPost,
+  type AgySwarmSnapshot,
+  type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { LegendList } from "@legendapp/list/react-native";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -273,6 +274,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
   const gt = useGT();
+  const resolve = useMessages();
   const { swarm, loaded, error } = useAgySwarm(target.environmentId, target.threadId);
   const [selectedTab, setSelectedTab] = useState<SwarmTab>("overview");
   const [addingWorker, setAddingWorker] = useState(false);
@@ -281,6 +283,13 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const canRetry = useAtomValue(agySwarmEnvironment.retry.permissionAtom(target.environmentId));
   const canKill = useAtomValue(agySwarmEnvironment.kill.permissionAtom(target.environmentId));
   const canAdd = useAtomValue(agySwarmEnvironment.add.permissionAtom(target.environmentId));
+  const canRename = useAtomValue(
+    agySwarmEnvironment.renameSwarm.permissionAtom(target.environmentId),
+  );
+  const renameSwarm = useAtomCommand(agySwarmEnvironment.renameSwarm, {
+    label: "rename swarm",
+    reportFailure: false,
+  });
 
   const openMemberThread = useStableCallback((member: AgySwarmMember) => {
     void Haptics.selectionAsync();
@@ -362,22 +371,67 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
     ? selectedTab
     : "overview";
 
+  const handleRenameSwarm = () => {
+    if (swarm === null || !canRename) return;
+    Dialog.prompt({
+      title: gt`Rename swarm`,
+      initialValue: swarm.title,
+      confirmText: gt({ context: "verb, confirms renaming a swarm" })`Rename`,
+      onConfirm: (rawTitle) => {
+        const nextTitle = rawTitle.trim().slice(0, AGY_SWARM_TITLE_MAX_LENGTH);
+        if (nextTitle.length === 0) {
+          Dialog.alert(gt`Couldn't rename swarm`, gt`Swarm title cannot be empty.`);
+          return;
+        }
+        if (nextTitle === swarm.title) return;
+        void renameSwarm({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, title: nextTitle },
+        }).then((result) => {
+          if (result._tag === "Success") {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            return;
+          }
+          if (isAtomCommandInterrupted(result)) return;
+          Dialog.alert(
+            gt`Couldn't rename swarm`,
+            thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+          );
+        });
+      },
+    });
+  };
+
+  const appBarActions =
+    swarm !== null
+      ? [
+          ...(canRename
+            ? [
+                {
+                  icon: "pencil" as const,
+                  accessibilityLabel: gt`Rename swarm`,
+                  onPress: handleRenameSwarm,
+                },
+              ]
+            : []),
+          ...(canAdd
+            ? [
+                {
+                  icon: "person.badge.plus" as const,
+                  accessibilityLabel: gt`Add worker`,
+                  onPress: () => setAddingWorker(true),
+                },
+              ]
+            : []),
+        ]
+      : [];
+
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
         title={gt`Swarm`}
         onBack={() => navigation.goBack()}
-        actions={
-          swarm !== null && canAdd
-            ? [
-                {
-                  icon: "person.badge.plus",
-                  accessibilityLabel: gt`Add worker`,
-                  onPress: () => setAddingWorker(true),
-                },
-              ]
-            : undefined
-        }
+        actions={appBarActions.length > 0 ? appBarActions : undefined}
       />
       <ScreenContent>
         {swarm === null ? (
