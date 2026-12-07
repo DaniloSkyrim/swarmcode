@@ -1,5 +1,9 @@
-// Fork: interactive mobile swarm screen (Board, Members, Overview, and Add Worker).
+// Fork: interactive mobile swarm screen (Overview, DAG, Board, Members, and Add Worker).
 import { useAtomValue } from "@effect/atom-react";
+import {
+  computeSwarmBudgetBurn,
+  computeSwarmProgress,
+} from "@t3tools/client-runtime/agy/selectors";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -7,6 +11,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AGY_SWARM_TITLE_MAX_LENGTH,
+  type AgyBotBudgetStatus,
+  type AgyOperationalBudget,
   type AgySwarmBoostRoundStatus,
   type AgySwarmGateStatus,
   type AgySwarmIntegrityMode,
@@ -17,6 +23,7 @@ import {
   type AgySwarmMilestoneStatus,
   type AgySwarmPost,
   type AgySwarmSnapshot,
+  type AgySwarmStrategyMode,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -45,9 +52,22 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { beeFromMap, buildMemberBeeMap, SwarmBeeAvatar, type BeeColors } from "./SwarmBeeAvatar";
 import { SwarmcodeBeeIcon } from "./SwarmcodeBeeIcon";
+import { MobileSwarmDagTab } from "../agy/swarm/MobileSwarmDagTab";
+import {
+  MobileSwarmBudgetCard,
+  MobileSwarmExecutiveSummaryCard,
+  MobileSwarmProgressCard,
+  MobileSwarmStrategyBadge,
+  MobileSwarmTimelineSection,
+} from "../agy/swarm/MobileSwarmSummaryWidgets";
+import {
+  MobileSwarmConsolidationSheet,
+  MobileSwarmHeaderControls,
+  MobileSwarmWorkerSurgicalBar,
+} from "../agy/swarm/MobileSwarmSurgicalControls";
 
 type SwarmTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-type SwarmTab = "overview" | "board" | "members";
+type SwarmTab = "overview" | "dag" | "board" | "members";
 const MOBILE_VISIBLE_WORKERS = 5;
 
 const VALID_MEMBER_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/u;
@@ -189,7 +209,8 @@ function mobilePostWindowsEqual(
   return (
     leftFirst.seq === rightFirst.seq &&
     leftLast.seq === rightLast.seq &&
-    leftLast.text === rightLast.text
+    leftLast.text === rightLast.text &&
+    leftLast.spillPath === rightLast.spillPath
   );
 }
 
@@ -202,6 +223,12 @@ function mobileBoardSnapshotsEqual(left: AgySwarmSnapshot, right: AgySwarmSnapsh
     left.totalPostCount !== right.totalPostCount
   ) {
     return false;
+  }
+  if (left.channels.length !== right.channels.length) return false;
+  for (let i = 0; i < left.channels.length; i += 1) {
+    const a = left.channels[i]!;
+    const b = right.channels[i]!;
+    if (a.name !== b.name || a.archived !== b.archived || a.topic !== b.topic) return false;
   }
   if (!mobilePostWindowsEqual(left.posts, right.posts)) return false;
   if (left.members.length !== right.members.length) return false;
@@ -220,12 +247,21 @@ function mobileMemberEqualForRow(left: AgySwarmMember, right: AgySwarmMember): b
     left.threadId === right.threadId &&
     left.role === right.role &&
     left.state === right.state &&
+    left.instanceId === right.instanceId &&
     left.model === right.model &&
+    left.reasoningEffort === right.reasoningEffort &&
     left.activity === right.activity &&
     left.branch === right.branch &&
     left.workspace === right.workspace &&
+    left.worktreeDirty === right.worktreeDirty &&
+    left.worktreeUnmergedCommits === right.worktreeUnmergedCommits &&
     left.canManage === right.canManage &&
     left.readOnly === right.readOnly &&
+    left.paused === right.paused &&
+    left.failoverCount === right.failoverCount &&
+    left.activeFailoverFrom === right.activeFailoverFrom &&
+    left.budgetStatus === right.budgetStatus &&
+    left.estimatedCostUsd === right.estimatedCostUsd &&
     mobileStringArraysEqual(left.owns, right.owns) &&
     mobileMetricsEqual(left.metrics, right.metrics)
   );
@@ -278,6 +314,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const { swarm, loaded, error } = useAgySwarm(target.environmentId, target.threadId);
   const [selectedTab, setSelectedTab] = useState<SwarmTab>("overview");
   const [addingWorker, setAddingWorker] = useState(false);
+  const [consolidationOpen, setConsolidationOpen] = useState(false);
 
   const canPost = useAtomValue(agySwarmEnvironment.post.permissionAtom(target.environmentId));
   const canRetry = useAtomValue(agySwarmEnvironment.retry.permissionAtom(target.environmentId));
@@ -314,6 +351,14 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
     setSelectedTab("board");
   });
 
+  const openDagTab = useStableCallback(() => {
+    setSelectedTab("dag");
+  });
+
+  const openConsolidation = useStableCallback(() => {
+    setConsolidationOpen(true);
+  });
+
   const title = swarm?.title.trim() ? swarm.title : gt`Swarm`;
 
   if (addingWorker && swarm !== null) {
@@ -335,28 +380,37 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
 
   let liveMemberCount = 0;
   let needsInputCount = 0;
+  let pausedCount = 0;
   if (swarm !== null) {
     for (const member of swarm.members) {
-      if (member.state !== "killed") liveMemberCount += 1;
+      if (member.state !== "killed") {
+        liveMemberCount += 1;
+        if (member.paused === true) pausedCount += 1;
+      }
       if (member.state === "needs-input") needsInputCount += 1;
     }
   }
 
-  const overviewProgress = (() => {
-    const milestones = swarm?.plan?.milestones ?? [];
-    if (milestones.length > 0) {
-      const passed = milestones.filter((milestone) => milestone.status === "passed").length;
-      return ` (${passed}/${milestones.length})`;
-    }
-    const rounds = swarm?.plan?.rounds ?? [];
-    if (rounds.length > 0) return ` (${rounds.length})`;
-    return "";
-  })();
+  const progress = computeSwarmProgress(swarm);
+  const budgetBurn = computeSwarmBudgetBurn(swarm);
+  const dagNodeCount = swarm?.plan?.dag?.nodes.length ?? 0;
+  const dagConflictCount = swarm?.plan?.dag?.ownershipConflicts.length ?? 0;
+
+  const dagTabLabel =
+    dagNodeCount > 0
+      ? dagConflictCount > 0
+        ? `${gt`DAG`} (${dagNodeCount}!)`
+        : `${gt`DAG`} (${dagNodeCount})`
+      : gt`DAG`;
 
   const tabOptions: Array<{ readonly value: SwarmTab; readonly label: string }> = [
     {
       value: "overview",
-      label: `${gt`Overview`}${overviewProgress}`,
+      label: swarm ? `${gt`Overview`} ${progress.percent}%` : gt`Overview`,
+    },
+    {
+      value: "dag",
+      label: dagTabLabel,
     },
     {
       value: "board",
@@ -449,9 +503,13 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
             <SwarmHeader
               title={title}
               kind={swarm.kind}
+              strategy={swarm.plan?.strategy}
               done={swarm.doneAt !== null}
               metrics={swarm.metrics}
               needsInput={needsInputCount}
+              pausedCount={pausedCount}
+              budgetStatus={budgetBurn.overallStatus}
+              progressPercent={progress.percent}
             />
             <View className="px-5 pb-2">
               <SegmentedControl
@@ -462,7 +520,9 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
                 size="compact"
               />
             </View>
-            {activeTab === "board" ? (
+            {activeTab === "dag" ? (
+              <MobileSwarmDagTab key={swarm.id} target={target} swarm={swarm} />
+            ) : activeTab === "board" ? (
               <MobileSwarmBoard key={swarm.id} target={target} swarm={swarm} canPost={canPost} />
             ) : activeTab === "members" ? (
               <MobileSwarmMembers
@@ -472,15 +532,25 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
                 canRetry={canRetry}
                 canKill={canKill}
                 onOpenMember={openMemberThread}
+                onOpenConsolidate={openConsolidation}
               />
             ) : (
               <MobileSwarmOverview
+                target={target}
                 swarm={swarm}
                 currentThreadId={target.threadId}
                 onOpenMember={openMemberThread}
                 onOpenBoard={openBoardTab}
+                onOpenDag={openDagTab}
+                onOpenConsolidate={openConsolidation}
               />
             )}
+            <MobileSwarmConsolidationSheet
+              visible={consolidationOpen}
+              target={target}
+              swarm={swarm}
+              onClose={() => setConsolidationOpen(false)}
+            />
           </View>
         )}
       </ScreenContent>
@@ -493,12 +563,16 @@ const SwarmHeader = memo(
   function SwarmHeader(props: {
     readonly title: string;
     readonly kind: AgySwarmKind;
+    readonly strategy?: AgySwarmStrategyMode | undefined;
     readonly done: boolean;
     readonly metrics: AgySwarmMetrics | undefined;
     readonly needsInput: number;
+    readonly pausedCount: number;
+    readonly budgetStatus: AgyBotBudgetStatus;
+    readonly progressPercent: number;
   }) {
     const gt = useGT();
-    const { metrics, needsInput } = props;
+    const { metrics, needsInput, pausedCount, budgetStatus } = props;
     const kindLabel =
       props.kind === "boost" ? gt`Boost` : props.kind === "teamwork" ? gt`Teamwork` : null;
     return (
@@ -507,7 +581,7 @@ const SwarmHeader = memo(
           <SwarmcodeBeeIcon size={22} />
         </View>
         <View className="min-w-0 flex-1 gap-0.5">
-          <View className="flex-row items-center gap-1.5">
+          <View className="flex-row flex-wrap items-center gap-1.5">
             <Text numberOfLines={1} className="shrink text-base font-t3-bold text-foreground">
               {props.title}
             </Text>
@@ -518,6 +592,7 @@ const SwarmHeader = memo(
                 </Text>
               </View>
             ) : null}
+            {props.strategy ? <MobileSwarmStrategyBadge strategy={props.strategy} /> : null}
           </View>
           <View className="flex-row flex-wrap items-center gap-x-2.5 gap-y-0.5">
             {props.done ? (
@@ -539,12 +614,43 @@ const SwarmHeader = memo(
                 </Text>
               </View>
             )}
+            <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+              {props.progressPercent}%
+            </Text>
             {metrics && (metrics.turns > 0 || metrics.totalTokens > 0) ? (
               <Text className="font-mono text-xs tabular-nums text-foreground-muted">
                 {metrics.totalTokens > 0
                   ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
                   : `${metrics.turns}t`}
               </Text>
+            ) : null}
+            {pausedCount > 0 ? (
+              <View className="rounded-md bg-warning px-1.5 py-0.5">
+                <Text className="text-[11px] font-t3-medium text-warning-foreground">
+                  <T>
+                    <Var>{pausedCount}</Var> paused
+                  </T>
+                </Text>
+              </View>
+            ) : null}
+            {budgetStatus !== "ok" ? (
+              <View
+                className={cn(
+                  "rounded-md px-1.5 py-0.5",
+                  budgetStatus === "exceeded" ? "bg-danger" : "bg-warning",
+                )}
+              >
+                <Text
+                  className={cn(
+                    "text-[11px] font-t3-medium",
+                    budgetStatus === "exceeded"
+                      ? "text-danger-foreground"
+                      : "text-warning-foreground",
+                  )}
+                >
+                  {budgetStatus === "exceeded" ? <T>Budget exceeded</T> : <T>Near budget</T>}
+                </Text>
+              </View>
             ) : null}
             {needsInput > 0 ? (
               <View className="flex-row items-center gap-1 rounded-md bg-warning px-1.5 py-0.5">
@@ -562,8 +668,12 @@ const SwarmHeader = memo(
   (previous, next) =>
     previous.title === next.title &&
     previous.kind === next.kind &&
+    previous.strategy === next.strategy &&
     previous.done === next.done &&
     previous.needsInput === next.needsInput &&
+    previous.pausedCount === next.pausedCount &&
+    previous.budgetStatus === next.budgetStatus &&
+    previous.progressPercent === next.progressPercent &&
     mobileMetricsEqual(previous.metrics, next.metrics),
 );
 
@@ -637,6 +747,26 @@ const MobilePostRow = memo(
               {body}
             </Text>
           ) : null}
+          {post.spillPath ? (
+            <Pressable
+              testID={`post-spill-path-${post.seq}`}
+              accessibilityRole="button"
+              accessibilityLabel={gt`View full spilled output path`}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                Dialog.alert(
+                  gt`Full output saved`,
+                  gt`Post #${{ seq: post.seq }} spilled long output to:\n${{ path: post.spillPath }}`,
+                );
+              }}
+              className="mt-1 flex-row items-center gap-1.5 self-start rounded-lg border border-border bg-screen px-2 py-1 active:opacity-70"
+            >
+              <SymbolView name="doc.text" size={12} tintColorClassName="accent-primary" />
+              <Text numberOfLines={1} className="max-w-[220px] font-mono text-[11px] text-primary">
+                {post.spillPath}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     );
@@ -647,6 +777,7 @@ const MobilePostRow = memo(
     previous.post.kind === next.post.kind &&
     previous.post.channel === next.post.channel &&
     previous.post.from === next.post.from &&
+    previous.post.spillPath === next.post.spillPath &&
     previous.bee === next.bee &&
     previous.sender?.name === next.sender?.name &&
     previous.sender?.role === next.sender?.role &&
@@ -740,6 +871,8 @@ function MobileSwarmBoardView(props: {
   const resolve = useMessages();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [selectedChannel, setSelectedChannel] = useState<string>("*");
+  const [channelBusy, setChannelBusy] = useState(false);
   const [history, setHistory] = useState<{
     swarmId: string;
     posts: ReadonlyArray<AgySwarmPost>;
@@ -747,6 +880,9 @@ function MobileSwarmBoardView(props: {
     loading: boolean;
   }>({ swarmId: props.swarm.id, posts: [], hasMore: true, loading: false });
 
+  const canManageChannels = useAtomValue(
+    agySwarmEnvironment.channel.permissionAtom(props.target.environmentId),
+  );
   const postToBoard = useAtomCommand(agySwarmEnvironment.post, {
     label: "post to swarm board",
     reportFailure: false,
@@ -755,15 +891,96 @@ function MobileSwarmBoardView(props: {
     label: "load earlier swarm posts",
     reportFailure: false,
   });
+  const manageChannel = useAtomCommand(agySwarmEnvironment.channel, {
+    label: "manage swarm channel",
+    reportFailure: false,
+  });
 
   const olderPosts = history.swarmId === props.swarm.id ? history.posts : [];
   const historyHasMore = history.swarmId === props.swarm.id ? history.hasMore : true;
   const loadingOlder = history.swarmId === props.swarm.id && history.loading;
   const allPosts = mergePosts(olderPosts, props.swarm.posts);
+  const activeChannels = props.swarm.channels.filter((channel) => !channel.archived);
+  const activeChannelName =
+    selectedChannel === "*" || activeChannels.some((ch) => ch.name === selectedChannel)
+      ? selectedChannel
+      : "*";
+  const visiblePosts =
+    activeChannelName === "*"
+      ? allPosts
+      : allPosts.filter((post) => post.channel === activeChannelName);
   const earliestSeq = allPosts[0]?.seq ?? props.swarm.oldestIncludedSeq ?? 0;
   const totalPostCount = props.swarm.totalPostCount ?? props.swarm.posts.length;
   const remainingCount = Math.max(0, totalPostCount - allPosts.length);
   const canLoadEarlier = historyHasMore && earliestSeq > 1 && remainingCount > 0;
+
+  const handleCreateChannel = () => {
+    if (!canManageChannels || channelBusy) return;
+    Dialog.prompt({
+      title: gt`Create channel`,
+      initialValue: "",
+      placeholder: gt`e.g. mobile-ui, qa`,
+      confirmText: gt`Create`,
+      onConfirm: (rawName) => {
+        const name = rawName.trim().toLowerCase().replace(/^#+/u, "");
+        if (!name) return;
+        setChannelBusy(true);
+        void manageChannel({
+          environmentId: props.target.environmentId,
+          input: {
+            threadId: props.target.threadId,
+            op: "create",
+            channel: name,
+          },
+        }).then((result) => {
+          setChannelBusy(false);
+          if (result._tag === "Failure") {
+            if (isAtomCommandInterrupted(result)) return;
+            Dialog.alert(
+              gt`Couldn't create channel`,
+              thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+            );
+            return;
+          }
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          setSelectedChannel(name);
+        });
+      },
+    });
+  };
+
+  const handleArchiveChannel = (channelName: string) => {
+    if (!canManageChannels || channelBusy || channelName === "main") return;
+    Dialog.confirm({
+      title: gt`Archive #${{ channel: channelName }}?`,
+      message: gt`Archived channels stay in history but are hidden from active coordination.`,
+      confirmText: gt`Archive`,
+      destructive: true,
+      onConfirm: () => {
+        setChannelBusy(true);
+        void manageChannel({
+          environmentId: props.target.environmentId,
+          input: {
+            threadId: props.target.threadId,
+            op: "archive",
+            channel: channelName,
+          },
+        }).then((result) => {
+          setChannelBusy(false);
+          if (result._tag === "Failure") {
+            if (isAtomCommandInterrupted(result)) return;
+            Dialog.alert(
+              gt`Couldn't archive #${{ channel: channelName }}`,
+              thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+            );
+            return;
+          }
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          setSelectedChannel("*");
+        });
+      },
+    });
+  };
 
   const insertMention = (token: string) => {
     const prefix = `@${token} `;
@@ -826,6 +1043,7 @@ function MobileSwarmBoardView(props: {
       input: {
         threadId: props.target.threadId,
         text: trimmed,
+        ...(activeChannelName !== "*" ? { channel: activeChannelName } : {}),
       },
     });
     setSending(false);
@@ -877,8 +1095,49 @@ function MobileSwarmBoardView(props: {
 
   return (
     <KeyboardSheetBody toolbar={toolbar}>
+      <View testID="mobile-swarm-board-channels" className="pb-2">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerClassName="flex-row items-center gap-1.5"
+        >
+          <Chip
+            size="small"
+            label={gt`All`}
+            selected={activeChannelName === "*"}
+            onPress={() => setSelectedChannel("*")}
+          />
+          {activeChannels.map((channel) => (
+            <Chip
+              key={channel.name}
+              size="small"
+              label={`#${channel.name}`}
+              selected={activeChannelName === channel.name}
+              onPress={() => setSelectedChannel(channel.name)}
+            />
+          ))}
+          {canManageChannels ? (
+            <Chip
+              size="small"
+              icon="plus"
+              label={gt`New channel`}
+              disabled={channelBusy}
+              onPress={handleCreateChannel}
+            />
+          ) : null}
+          {canManageChannels && activeChannelName !== "*" && activeChannelName !== "main" ? (
+            <Chip
+              size="small"
+              icon="archivebox"
+              label={gt`Archive`}
+              disabled={channelBusy}
+              onPress={() => handleArchiveChannel(activeChannelName)}
+            />
+          ) : null}
+        </ScrollView>
+      </View>
       <MobileSwarmBoardList
-        posts={allPosts}
+        posts={visiblePosts}
         members={props.swarm.members}
         canLoadEarlier={canLoadEarlier}
         loadingOlder={loadingOlder}
@@ -900,6 +1159,7 @@ const MobileSwarmBoard = memo(
 
 const MobileMemberRow = memo(
   function MobileMemberRow(props: {
+    readonly target: SwarmTarget;
     readonly members: ReadonlyArray<AgySwarmMember>;
     readonly member: AgySwarmMember;
     readonly bee: BeeColors;
@@ -922,124 +1182,188 @@ const MobileMemberRow = memo(
     const owns = member.owns ?? [];
     const metrics = member.metrics;
     const hasMetrics = metrics !== undefined && (metrics.turns > 0 || metrics.totalTokens > 0);
+    const failoverCount = member.failoverCount ?? 0;
 
     return (
-      <View
-        className={cn(
-          "flex-row items-center gap-2 border-b border-border py-3",
-          !isLive && "opacity-65",
-        )}
-      >
-        <Pressable
-          disabled={isCurrent}
-          accessibilityRole={isCurrent ? undefined : "link"}
-          onPress={() => props.onOpenMember(member)}
-          className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-70"
-        >
-          <SwarmBeeAvatar members={props.members} member={member} bee={props.bee} size={40} />
-          <View className="min-w-0 flex-1 gap-1">
-            <View className="flex-row flex-wrap items-center gap-1.5">
-              <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
-                @{member.name}
-              </Text>
-              {member.canManage && member.role !== "coordinator" ? (
-                <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                  <Text className="text-[11px] font-t3-medium text-foreground">
-                    <T>Manager</T>
-                  </Text>
-                </View>
-              ) : null}
-              {member.readOnly ? (
-                <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                  <Text className="text-[11px] font-t3-medium text-foreground-muted">
-                    <T>Read-only</T>
-                  </Text>
-                </View>
-              ) : null}
-              <Text
-                className={cn(
-                  "shrink-0 text-xs",
-                  member.state === "needs-input"
-                    ? "font-t3-medium text-warning-foreground"
-                    : "text-foreground-muted",
-                )}
-              >
-                {resolve(MEMBER_STATE_LABELS[member.state])}
-              </Text>
-              {isCurrent ? (
-                <Text className="shrink-0 text-xs text-foreground-muted">
-                  · <T>This thread</T>
+      <View className={cn("border-b border-border py-3", !isLive && "opacity-65")}>
+        <View className="flex-row items-center gap-2">
+          <Pressable
+            disabled={isCurrent}
+            accessibilityRole={isCurrent ? undefined : "link"}
+            onPress={() => props.onOpenMember(member)}
+            className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-70"
+          >
+            <SwarmBeeAvatar members={props.members} member={member} bee={props.bee} size={40} />
+            <View className="min-w-0 flex-1 gap-1">
+              <View className="flex-row flex-wrap items-center gap-1.5">
+                <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
+                  @{member.name}
                 </Text>
-              ) : null}
-            </View>
-            {member.model || member.activity ? (
-              <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                {[member.model, member.activity].filter(Boolean).join(" · ")}
-              </Text>
-            ) : null}
-            {branchLabel || owns.length > 0 || hasMetrics ? (
-              <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-                {branchLabel ? (
-                  <View className="flex-row items-center gap-1">
-                    <SymbolView
-                      name="arrow.branch"
-                      size={11}
-                      tintColorClassName="accent-foreground-muted"
-                    />
-                    <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
-                      {branchLabel}
+                {member.paused ? (
+                  <View className="rounded-md bg-warning px-1.5 py-0.5">
+                    <Text className="text-[11px] font-t3-medium text-warning-foreground">
+                      <T>Paused</T>
                     </Text>
                   </View>
                 ) : null}
-                {owns.length > 0 ? (
-                  <View className="flex-row items-center gap-1">
-                    <SymbolView
-                      name="folder"
-                      size={11}
-                      tintColorClassName="accent-foreground-muted"
-                    />
-                    <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
-                      {owns.length === 1
-                        ? owns[0]
-                        : gt`${{ first: owns[0]! }} +${{ rest: owns.length - 1 }}`}
+                {failoverCount > 0 || member.activeFailoverFrom ? (
+                  <View className="rounded-md bg-warning/70 px-1.5 py-0.5">
+                    <Text className="text-[11px] font-t3-medium text-warning-foreground">
+                      {failoverCount > 0 ? (
+                        <T>
+                          Failover (<Var>{failoverCount}</Var>)
+                        </T>
+                      ) : (
+                        <T>Failover</T>
+                      )}
                     </Text>
                   </View>
                 ) : null}
-                {hasMetrics ? (
-                  <Text className="font-mono text-xs tabular-nums text-foreground-muted">
-                    {metrics.totalTokens > 0
-                      ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
-                      : `${metrics.turns}t`}
+                {member.budgetStatus === "warning" || member.budgetStatus === "exceeded" ? (
+                  <View
+                    className={cn(
+                      "rounded-md px-1.5 py-0.5",
+                      member.budgetStatus === "exceeded" ? "bg-danger" : "bg-warning",
+                    )}
+                  >
+                    <Text
+                      className={cn(
+                        "text-[11px] font-t3-medium",
+                        member.budgetStatus === "exceeded"
+                          ? "text-danger-foreground"
+                          : "text-warning-foreground",
+                      )}
+                    >
+                      {member.budgetStatus === "exceeded" ? (
+                        <T>Budget exceeded</T>
+                      ) : (
+                        <T>Budget warning</T>
+                      )}
+                    </Text>
+                  </View>
+                ) : null}
+                {member.canManage && member.role !== "coordinator" ? (
+                  <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                    <Text className="text-[11px] font-t3-medium text-foreground">
+                      <T>Manager</T>
+                    </Text>
+                  </View>
+                ) : null}
+                {member.readOnly ? (
+                  <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                    <Text className="text-[11px] font-t3-medium text-foreground-muted">
+                      <T>Read-only</T>
+                    </Text>
+                  </View>
+                ) : null}
+                <Text
+                  className={cn(
+                    "shrink-0 text-xs",
+                    member.state === "needs-input"
+                      ? "font-t3-medium text-warning-foreground"
+                      : "text-foreground-muted",
+                  )}
+                >
+                  {resolve(MEMBER_STATE_LABELS[member.state])}
+                </Text>
+                {isCurrent ? (
+                  <Text className="shrink-0 text-xs text-foreground-muted">
+                    · <T>This thread</T>
                   </Text>
                 ) : null}
               </View>
-            ) : null}
-          </View>
-        </Pressable>
-        {showRetry ? (
-          <IconButton
-            icon="arrow.clockwise"
-            accessibilityLabel={gt`Wake @${{ member: member.name }}`}
+              {member.model || member.reasoningEffort || member.activity ? (
+                <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                  {[
+                    member.model,
+                    member.reasoningEffort ? `effort:${member.reasoningEffort}` : null,
+                    member.activity,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              ) : null}
+              {branchLabel || owns.length > 0 || hasMetrics ? (
+                <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+                  {branchLabel ? (
+                    <View className="flex-row items-center gap-1">
+                      <SymbolView
+                        name="arrow.branch"
+                        size={11}
+                        tintColorClassName="accent-foreground-muted"
+                      />
+                      <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
+                        {branchLabel}
+                        {member.worktreeUnmergedCommits
+                          ? ` (+${member.worktreeUnmergedCommits}c)`
+                          : ""}
+                        {member.worktreeDirty ? ` · ${gt`dirty`}` : ""}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {owns.length > 0 ? (
+                    <View className="flex-row items-center gap-1">
+                      <SymbolView
+                        name="folder"
+                        size={11}
+                        tintColorClassName="accent-foreground-muted"
+                      />
+                      <Text numberOfLines={1} className="font-mono text-xs text-foreground-muted">
+                        {owns.length === 1
+                          ? owns[0]
+                          : gt`${{ first: owns[0]! }} +${{ rest: owns.length - 1 }}`}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {hasMetrics ? (
+                    <Text className="font-mono text-xs tabular-nums text-foreground-muted">
+                      {metrics.totalTokens > 0
+                        ? `${metrics.turns}t · ${formatTokens(metrics.totalTokens)}`
+                        : `${metrics.turns}t`}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          </Pressable>
+          {showRetry ? (
+            <IconButton
+              icon="arrow.clockwise"
+              accessibilityLabel={gt`Wake @${{ member: member.name }}`}
+              disabled={props.busy}
+              onPress={() => props.onRetry(member)}
+            />
+          ) : null}
+          {showKill ? (
+            <IconButton
+              icon="trash"
+              accessibilityLabel={gt`Retire @${{ member: member.name }}`}
+              disabled={props.busy}
+              onPress={() => props.onConfirmKill(member)}
+            />
+          ) : null}
+          {!isCurrent ? (
+            <SymbolView
+              name="chevron.right"
+              size={12}
+              tintColorClassName="accent-foreground-muted"
+            />
+          ) : null}
+        </View>
+        {isLive ? (
+          <MobileSwarmWorkerSurgicalBar
+            target={props.target}
+            member={member}
             disabled={props.busy}
-            onPress={() => props.onRetry(member)}
           />
-        ) : null}
-        {showKill ? (
-          <IconButton
-            icon="trash"
-            accessibilityLabel={gt`Retire @${{ member: member.name }}`}
-            disabled={props.busy}
-            onPress={() => props.onConfirmKill(member)}
-          />
-        ) : null}
-        {!isCurrent ? (
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-muted" />
         ) : null}
       </View>
     );
   },
   (previous, next) =>
     mobileMemberEqualForRow(previous.member, next.member) &&
+    previous.target.environmentId === next.target.environmentId &&
+    previous.target.threadId === next.target.threadId &&
     previous.bee === next.bee &&
     previous.isCurrent === next.isCurrent &&
     previous.canRetry === next.canRetry &&
@@ -1056,6 +1380,7 @@ function MobileSwarmMembers(props: {
   readonly canRetry: boolean;
   readonly canKill: boolean;
   readonly onOpenMember: (member: AgySwarmMember) => void;
+  readonly onOpenConsolidate: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -1158,6 +1483,7 @@ function MobileSwarmMembers(props: {
   const renderMember = (member: AgySwarmMember) => (
     <MobileMemberRow
       key={member.name}
+      target={props.target}
       members={props.swarm.members}
       member={member}
       bee={beeFromMap(beeByName, member.name)}
@@ -1179,6 +1505,11 @@ function MobileSwarmMembers(props: {
       contentContainerClassName="px-5 pt-2"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
+      <MobileSwarmHeaderControls
+        target={props.target}
+        swarm={props.swarm}
+        onOpenConsolidate={props.onOpenConsolidate}
+      />
       {live.map(renderMember)}
       {retired.length > 0 ? (
         <View className="pt-4">
@@ -1206,10 +1537,13 @@ function MobileSwarmMembers(props: {
 }
 
 function MobileSwarmOverview(props: {
+  readonly target: SwarmTarget;
   readonly swarm: AgySwarmSnapshot;
   readonly currentThreadId: ThreadId;
   readonly onOpenMember: (member: AgySwarmMember) => void;
   readonly onOpenBoard: () => void;
+  readonly onOpenDag: () => void;
+  readonly onOpenConsolidate: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -1383,6 +1717,7 @@ function MobileSwarmOverview(props: {
         <View className="gap-1.5 rounded-2xl border border-border bg-subtle px-4 py-3">
           <View className="flex-row flex-wrap items-center gap-1.5">
             <Text className="text-sm font-t3-bold text-foreground">{plan.goal.title}</Text>
+            {plan.strategy ? <MobileSwarmStrategyBadge strategy={plan.strategy} /> : null}
             {plan.mode ? (
               <View className="rounded-md bg-screen px-1.5 py-0.5">
                 <Text className="text-[11px] font-t3-medium text-foreground-muted">
@@ -1421,6 +1756,34 @@ function MobileSwarmOverview(props: {
           ) : null}
         </View>
       )}
+
+      <MobileSwarmProgressCard swarm={props.swarm} onOpenDag={props.onOpenDag} />
+
+      <MobileSwarmBudgetCard target={props.target} swarm={props.swarm} />
+
+      {props.swarm.pendingConsolidationId ? (
+        <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-primary/40 bg-primary/10 px-4 py-3">
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="text-xs font-t3-bold text-foreground">
+              <T>Worktrees ready to consolidate</T>
+            </Text>
+            <Text className="text-xs text-foreground-muted">
+              <T>Review conflict dry-run and land worker branches together.</T>
+            </Text>
+          </View>
+          <Button
+            tone="primary"
+            size="compact"
+            icon="point.topleft.down.curvedto.point.bottomright.up"
+            label={gt`Consolidate`}
+            onPress={props.onOpenConsolidate}
+          />
+        </View>
+      ) : null}
+
+      {plan?.executiveSummary ? (
+        <MobileSwarmExecutiveSummaryCard summary={plan.executiveSummary} />
+      ) : null}
 
       <View className="gap-2.5">
         <View className="flex-row items-center justify-between px-1">
@@ -1797,6 +2160,10 @@ function MobileSwarmOverview(props: {
             );
           })}
 
+          {plan.timeline && plan.timeline.length > 0 ? (
+            <MobileSwarmTimelineSection timeline={plan.timeline} />
+          ) : null}
+
           {visibleUnthreaded.length > 0 ? (
             <View className="gap-1.5 rounded-2xl bg-subtle/60 px-4 py-3">
               <Text className="text-xs font-t3-medium text-foreground-muted">
@@ -1830,12 +2197,17 @@ function AddWorkerForm(props: {
   const [manager, setManager] = useState(false);
   const [model, setModel] = useState("");
   const [ownsRaw, setOwnsRaw] = useState("");
+  const [forkFrom, setForkFrom] = useState<string | null>(null);
+  const [budgetTokensRaw, setBudgetTokensRaw] = useState("");
+  const [budgetTurnsRaw, setBudgetTurnsRaw] = useState("");
   const [pending, setPending] = useState(false);
 
   const addWorker = useAtomCommand(agySwarmEnvironment.add, {
     label: "add swarm worker",
     reportFailure: false,
   });
+
+  const forkableMembers = props.swarm.members.filter((member) => member.state !== "killed");
 
   const normalizedName = name.trim().toLowerCase();
   const nameInvalid = normalizedName.length > 0 && !VALID_MEMBER_NAME.test(normalizedName);
@@ -1850,6 +2222,22 @@ function AddWorkerForm(props: {
     setPending(true);
     const owns = parseOwnedPaths(ownsRaw);
     const trimmedModel = model.trim();
+    const parsedMaxTokens = Number.parseInt(budgetTokensRaw.trim(), 10);
+    const parsedMaxTurns = Number.parseInt(budgetTurnsRaw.trim(), 10);
+    const hasTokensCap = Number.isFinite(parsedMaxTokens) && parsedMaxTokens > 0;
+    const hasTurnsCap = Number.isFinite(parsedMaxTurns) && parsedMaxTurns > 0;
+    const budget: AgyOperationalBudget | undefined =
+      hasTokensCap || hasTurnsCap
+        ? {
+            maxTokensPerRun: hasTokensCap ? parsedMaxTokens : null,
+            maxTurnsPerRun: hasTurnsCap ? parsedMaxTurns : null,
+            maxDurationSec: null,
+            maxDailyTokens: null,
+            maxDailySpendUsd: null,
+            warningThresholdPct: 80,
+            onExceed: "pause_and_ask",
+          }
+        : undefined;
     const result = await addWorker({
       environmentId: props.target.environmentId,
       input: {
@@ -1861,6 +2249,8 @@ function AddWorkerForm(props: {
         ...(manager ? { manager: true } : {}),
         ...(trimmedModel ? { model: trimmedModel } : {}),
         ...(owns.length > 0 ? { owns } : {}),
+        ...(forkFrom ? { fork: forkFrom } : {}),
+        ...(budget ? { budget } : {}),
       },
     });
     setPending(false);
@@ -1987,6 +2377,57 @@ function AddWorkerForm(props: {
             placeholder={gt`src/api/, tests/`}
             onChangeText={setOwnsRaw}
           />
+        </View>
+        <View className="gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">
+            <T>Fork context from (optional)</T>
+          </Text>
+          <View className="flex-row flex-wrap gap-1.5">
+            <Chip
+              size="small"
+              label={gt`Fresh`}
+              selected={forkFrom === null}
+              disabled={pending}
+              onPress={() => setForkFrom(null)}
+            />
+            {forkableMembers.map((member) => (
+              <Chip
+                key={member.name}
+                size="small"
+                label={`@${member.name}`}
+                selected={forkFrom === member.name}
+                disabled={pending}
+                onPress={() => setForkFrom(member.name)}
+              />
+            ))}
+          </View>
+        </View>
+        <View className="gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">
+            <T>Worker budget caps (optional)</T>
+          </Text>
+          <View className="flex-row gap-2">
+            <View className="flex-1">
+              <TextInput
+                keyboardType="number-pad"
+                value={budgetTokensRaw}
+                editable={!pending}
+                placeholder={gt`Max tokens`}
+                accessibilityLabel={gt`Worker max tokens`}
+                onChangeText={setBudgetTokensRaw}
+              />
+            </View>
+            <View className="flex-1">
+              <TextInput
+                keyboardType="number-pad"
+                value={budgetTurnsRaw}
+                editable={!pending}
+                placeholder={gt`Max turns`}
+                accessibilityLabel={gt`Worker max turns`}
+                onChangeText={setBudgetTurnsRaw}
+              />
+            </View>
+          </View>
         </View>
         <View className="flex-row items-center justify-end gap-2 pt-2">
           <Button

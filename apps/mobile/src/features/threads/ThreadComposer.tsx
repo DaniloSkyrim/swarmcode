@@ -132,6 +132,7 @@ import {
   useThreadSettingsSheetPresentation,
   type NavigationWithFinishTransitioning,
 } from "./use-thread-settings-sheet-presentation";
+import { MobileSwarmStrategyPicker } from "../agy/swarm/MobileSwarmStrategyPicker";
 
 export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
@@ -823,6 +824,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             onPress={openSettings}
           />
         ) : null}
+
+        <MobileSwarmStrategyPicker
+          draftText={draftMessage}
+          disabled={isSubmissionLocked}
+          onChangeDraftText={props.onChangeDraftMessage}
+        />
 
         <ComposerSurface
           animateLayout={false}

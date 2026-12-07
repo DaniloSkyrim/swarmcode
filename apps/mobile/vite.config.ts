@@ -63,6 +63,7 @@ const reactTests = [
   "src/features/agy/needs-you/AgyNeedsYouInboxScreen.test.tsx",
   "src/features/agy/spaces/AgySpacesScreen.test.tsx",
   "src/features/agy/bots/AgyBotAutonomy.test.tsx",
+  "src/features/agy/swarm/MobileSwarmV2.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
