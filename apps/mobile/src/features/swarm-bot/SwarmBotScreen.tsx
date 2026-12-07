@@ -79,11 +79,12 @@ function SwarmBotHive() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
-  const { isReady, connected, withBots } = useSwarmBotEnvironments();
+  const { isReady, connected, withBots, withBotsV2 } = useSwarmBotEnvironments();
   const across = useBotsAcross(withBots);
   const presenceByEnv = useMobileBotPresenceMap(withBots);
   const shells = useThreadShells();
-  const waiting = useWaitingAcross(withBots);
+  const legacyOnlyEnvs = withBots.filter((environment) => !hasAgyBotsV2Capability(environment));
+  const waiting = useWaitingAcross(legacyOnlyEnvs);
   const [showArchived, setShowArchived] = useState(false);
 
   if (isReady && connected.length === 0) {
@@ -167,7 +168,15 @@ function SwarmBotHive() {
       }}
     >
       <WaitingForYou
+        environments={withBots}
+        hasV2Environments={withBotsV2.length > 0}
         requests={waiting}
+        onOpenNeedsYouThread={(environmentId, threadId) =>
+          openThread({
+            environmentId: String(environmentId),
+            threadId: String(threadId),
+          })
+        }
         onOpen={(request) =>
           openThread({
             environmentId: String(request.threadEnvironmentId),

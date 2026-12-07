@@ -59,6 +59,10 @@ const reactTests = [
   "src/features/swarm-bot/BotArchetypeHatchPicker.test.tsx",
   "src/features/swarm-bot/BotProfileV2Section.test.tsx",
   "src/features/swarm-bot/BotStructuredMemorySection.test.tsx",
+  "src/features/swarm-bot/SwarmBotScreen.test.tsx",
+  "src/features/agy/needs-you/AgyNeedsYouInboxScreen.test.tsx",
+  "src/features/agy/spaces/AgySpacesScreen.test.tsx",
+  "src/features/agy/bots/AgyBotAutonomy.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

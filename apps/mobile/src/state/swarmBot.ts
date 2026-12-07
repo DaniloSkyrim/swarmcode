@@ -5,21 +5,52 @@ import { botThreadOwners, threadOwnerKey } from "@t3tools/client-runtime/agy/sel
 import { createAgyBotsV2EnvironmentAtoms } from "@t3tools/client-runtime/state/agy-bots-v2";
 import { createBotEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
 import type {
+  AgyBotAuditListInput,
   AgyBotMemoryQueryInput,
   AgyBotPresenceEntry,
+  AgyBotRunControlInput,
+  AgyBotRunControlResult,
+  AgyBotTriggerDeleteInput,
+  AgyBotTriggerDeleteResult,
+  AgyBotTriggerRunNowInput,
+  AgyBotTriggerRunNowResult,
+  AgyBotTriggerUpsertInput,
+  AgyBotTriggerUpsertResult,
+  AgyBotTriggersListInput,
+  AgyPlaybookRollbackInput,
+  AgyPlaybookRollbackResult,
+  AgyPlaybookSaveVersionInput,
+  AgyPlaybookSaveVersionResult,
+  AgySpaceDeleteArtifactInput,
+  AgySpaceDeleteArtifactResult,
+  AgySpaceDeleteInput,
+  AgySpaceDeleteResult,
+  AgySpaceUpsertInput,
+  AgySpaceUpsertResult,
+  AgySpaceWriteArtifactInput,
+  AgySpaceWriteArtifactResult,
+  AgySpacesListInput,
+  AgyWorkflowReplayInput,
+  AgyWorkflowReplayResult,
+  AgyWorkflowUpdateStepsInput,
+  AgyWorkflowUpdateStepsResult,
   BotId,
   BotListResult,
   BotSummary,
   EnvironmentId,
+  SpaceId,
   ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useGT } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { settleSwarmBotCommand } from "../features/swarm-bot/swarm-bot-commands";
 import { resolveThreadListV2Status } from "../features/threads/threadListV2";
 import { useEnvironmentServerConfig, useThreadShells } from "./entities";
 import { useEnvironments, type EnvironmentPresentation } from "./environments";
 import { useEnvironmentQuery } from "./query";
+import { useAtomCommand } from "./use-atom-command";
 
 export const swarmBotEnvironment = createBotEnvironmentAtoms(connectionAtomRuntime);
 export const agyBotsV2Environment = createAgyBotsV2EnvironmentAtoms(connectionAtomRuntime);
@@ -281,4 +312,296 @@ export function useMobileBotMemoryPermissions(environmentId: EnvironmentId) {
     canDelete,
     canBulkCleanup,
   } as const;
+}
+
+/** Playbook version history, gated on `capabilities.agyBotsSwarmV2`. */
+export function useMobilePlaybookVersions(
+  environmentId: EnvironmentId,
+  botId: BotId,
+  playbookSlug: string | null,
+  enabled = true,
+  limit = 25,
+) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  return useEnvironmentQuery(
+    enabled && hasV2 && playbookSlug !== null
+      ? agyBotsV2Environment.playbookVersions({
+          environmentId,
+          input: { botId, playbookSlug, limit },
+        })
+      : null,
+  );
+}
+
+export function useMobilePlaybookVersionPermissions(environmentId: EnvironmentId) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  const canSaveVersion = useAtomValue(
+    hasV2
+      ? agyBotsV2Environment.savePlaybookVersion.permissionAtom(environmentId)
+      : EMPTY_FALSE_ATOM,
+  );
+  const canRollback = useAtomValue(
+    hasV2 ? agyBotsV2Environment.rollbackPlaybook.permissionAtom(environmentId) : EMPTY_FALSE_ATOM,
+  );
+  const canUpdateSteps = useAtomValue(
+    hasV2
+      ? agyBotsV2Environment.updateWorkflowSteps.permissionAtom(environmentId)
+      : EMPTY_FALSE_ATOM,
+  );
+  const canReplay = useAtomValue(
+    hasV2 ? agyBotsV2Environment.replayWorkflow.permissionAtom(environmentId) : EMPTY_FALSE_ATOM,
+  );
+  return {
+    canSaveVersion,
+    canRollback,
+    canUpdateSteps,
+    canReplay,
+  } as const;
+}
+
+export function useMobileSavePlaybookVersion() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.savePlaybookVersion, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgyPlaybookSaveVersionInput,
+  ): Promise<AgyPlaybookSaveVersionResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not save the playbook version`);
+}
+
+export function useMobileRollbackPlaybook() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.rollbackPlaybook, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgyPlaybookRollbackInput,
+  ): Promise<AgyPlaybookRollbackResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not roll back the playbook`);
+}
+
+export function useMobileUpdateWorkflowSteps() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.updateWorkflowSteps, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgyWorkflowUpdateStepsInput,
+  ): Promise<AgyWorkflowUpdateStepsResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not save workflow steps`);
+}
+
+export function useMobileReplayWorkflow() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.replayWorkflow, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgyWorkflowReplayInput,
+  ): Promise<AgyWorkflowReplayResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not replay the workflow`);
+}
+
+/** Cron and event triggers for a bot, gated on `capabilities.agyBotsSwarmV2`. */
+export function useMobileBotTriggers(
+  environmentId: EnvironmentId,
+  input: AgyBotTriggersListInput,
+  enabled = true,
+) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  return useEnvironmentQuery(
+    enabled && hasV2 ? agyBotsV2Environment.triggers({ environmentId, input }) : null,
+  );
+}
+
+export function useMobileBotTriggerPermissions(environmentId: EnvironmentId) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  const canUpsert = useAtomValue(
+    hasV2 ? agyBotsV2Environment.upsertTrigger.permissionAtom(environmentId) : EMPTY_FALSE_ATOM,
+  );
+  const canDelete = useAtomValue(
+    hasV2 ? agyBotsV2Environment.deleteTrigger.permissionAtom(environmentId) : EMPTY_FALSE_ATOM,
+  );
+  const canRunNow = useAtomValue(
+    hasV2 ? agyBotsV2Environment.runTriggerNow.permissionAtom(environmentId) : EMPTY_FALSE_ATOM,
+  );
+  return {
+    canUpsert,
+    canDelete,
+    canRunNow,
+  } as const;
+}
+
+export function useMobileUpsertBotTrigger() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.upsertTrigger, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgyBotTriggerUpsertInput,
+  ): Promise<AgyBotTriggerUpsertResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not save the trigger`);
+}
+
+export function useMobileDeleteBotTrigger() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.deleteTrigger, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgyBotTriggerDeleteInput,
+  ): Promise<AgyBotTriggerDeleteResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not delete the trigger`);
+}
+
+export function useMobileRunBotTriggerNow() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.runTriggerNow, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgyBotTriggerRunNowInput,
+  ): Promise<AgyBotTriggerRunNowResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not run the trigger now`);
+}
+
+/** Execution audit trail for a bot, gated on `capabilities.agyBotsSwarmV2`. */
+export function useMobileBotAuditTrail(
+  environmentId: EnvironmentId,
+  input: AgyBotAuditListInput,
+  enabled = true,
+) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  return useEnvironmentQuery(
+    enabled && hasV2 ? agyBotsV2Environment.auditTrail({ environmentId, input }) : null,
+  );
+}
+
+/** Pause / resume / redirect run controls for a bot, gated on `capabilities.agyBotsSwarmV2`. */
+export function useMobileBotRunControl(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  const canRunControl = useAtomValue(
+    hasV2 ? agyBotsV2Environment.runControl.permissionAtom(environmentId) : EMPTY_FALSE_ATOM,
+  );
+  const run = useAtomCommand(agyBotsV2Environment.runControl, { reportFailure: false });
+  const runControl = (
+    input: AgyBotRunControlInput,
+    fallbackMessage?: string,
+  ): Promise<AgyBotRunControlResult | null> =>
+    settleSwarmBotCommand(
+      run({ environmentId, input }),
+      fallbackMessage ?? gt`Could not update the bot run`,
+    );
+  return { runControl, canRunControl } as const;
+}
+
+/** Shared Multi-Bot Spaces list, gated on `capabilities.agyBotsSwarmV2`. */
+export function useMobileSpaces(
+  environmentId: EnvironmentId | null,
+  input: AgySpacesListInput = {},
+  enabled = true,
+) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  return useEnvironmentQuery(
+    environmentId !== null && enabled && hasV2
+      ? agyBotsV2Environment.spaces({ environmentId, input })
+      : null,
+  );
+}
+
+/** Shared Space detail and artifact catalog, gated on `capabilities.agyBotsSwarmV2`. */
+export function useMobileSpaceDetail(
+  environmentId: EnvironmentId | null,
+  spaceId: SpaceId | null,
+  enabled = true,
+) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  return useEnvironmentQuery(
+    environmentId !== null && spaceId !== null && enabled && hasV2
+      ? agyBotsV2Environment.spaceDetail({ environmentId, input: { spaceId } })
+      : null,
+  );
+}
+
+/** Read a single Shared Space artifact, gated on `capabilities.agyBotsSwarmV2`. */
+export function useMobileSpaceArtifact(
+  environmentId: EnvironmentId | null,
+  spaceId: SpaceId | null,
+  relativePath: string | null,
+  enabled = true,
+) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  return useEnvironmentQuery(
+    environmentId !== null && spaceId !== null && relativePath !== null && enabled && hasV2
+      ? agyBotsV2Environment.readSpaceArtifact({
+          environmentId,
+          input: { spaceId, relativePath },
+        })
+      : null,
+  );
+}
+
+export function useMobileSpacePermissions(environmentId: EnvironmentId | null) {
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  const canUpsert = useAtomValue(
+    environmentId !== null && hasV2
+      ? agyBotsV2Environment.upsertSpace.permissionAtom(environmentId)
+      : EMPTY_FALSE_ATOM,
+  );
+  const canDelete = useAtomValue(
+    environmentId !== null && hasV2
+      ? agyBotsV2Environment.deleteSpace.permissionAtom(environmentId)
+      : EMPTY_FALSE_ATOM,
+  );
+  const canWriteArtifact = useAtomValue(
+    environmentId !== null && hasV2
+      ? agyBotsV2Environment.writeSpaceArtifact.permissionAtom(environmentId)
+      : EMPTY_FALSE_ATOM,
+  );
+  const canDeleteArtifact = useAtomValue(
+    environmentId !== null && hasV2
+      ? agyBotsV2Environment.deleteSpaceArtifact.permissionAtom(environmentId)
+      : EMPTY_FALSE_ATOM,
+  );
+  return {
+    canUpsert,
+    canDelete,
+    canWriteArtifact,
+    canDeleteArtifact,
+  } as const;
+}
+
+export function useMobileUpsertSpace() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.upsertSpace, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgySpaceUpsertInput,
+  ): Promise<AgySpaceUpsertResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not save the space`);
+}
+
+export function useMobileDeleteSpace() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.deleteSpace, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgySpaceDeleteInput,
+  ): Promise<AgySpaceDeleteResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not update the space`);
+}
+
+export function useMobileWriteSpaceArtifact() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.writeSpaceArtifact, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgySpaceWriteArtifactInput,
+  ): Promise<AgySpaceWriteArtifactResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not save the artifact`);
+}
+
+export function useMobileDeleteSpaceArtifact() {
+  const gt = useGT();
+  const run = useAtomCommand(agyBotsV2Environment.deleteSpaceArtifact, { reportFailure: false });
+  return (
+    environmentId: EnvironmentId,
+    input: AgySpaceDeleteArtifactInput,
+  ): Promise<AgySpaceDeleteArtifactResult | null> =>
+    settleSwarmBotCommand(run({ environmentId, input }), gt`Could not delete the artifact`);
 }
