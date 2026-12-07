@@ -26,6 +26,7 @@ import {
 import {
   AlertCircleIcon,
   ArrowUpRightIcon,
+  BrainIcon,
   CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
@@ -55,6 +56,7 @@ import {
   SwarmExecutiveSummaryCard,
   SwarmTimelineSection,
 } from "~/agy/swarm";
+import { AgyConsolidationModal } from "~/agy/unification";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { agySwarmEnvironment } from "~/state/agySwarm";
@@ -1308,6 +1310,7 @@ export function SwarmOverview(props: {
   });
   const [pausePending, setPausePending] = useState(false);
   const [consolidateOpen, setConsolidateOpen] = useState(false);
+  const [learningsConsolidationOpen, setLearningsConsolidationOpen] = useState(false);
 
   const canPauseSwarm = useAtomValue(
     agySwarmEnvironment.pause.permissionAtom(props.threadRef.environmentId),
@@ -1390,6 +1393,12 @@ export function SwarmOverview(props: {
       ((worker.worktreeUnmergedCommits ?? 0) > 0 || worker.worktreeDirty === true),
   );
   const timelineEvents = plan?.timeline ?? [];
+  const hasParticipatingBots =
+    Boolean(swarm.originBotId) || swarm.members.some((member) => Boolean(member.botId));
+  const consolidationProposalId =
+    swarm.pendingConsolidationId ?? swarm.latestConsolidationId ?? undefined;
+  const showConsolidateLearningsBanner =
+    swarm.doneAt !== null || Boolean(consolidationProposalId) || hasParticipatingBots;
 
   const handleToggleSwarmPause = async () => {
     if (pausePending) return;
@@ -1449,6 +1458,43 @@ export function SwarmOverview(props: {
 
         {plan?.executiveSummary ? (
           <SwarmExecutiveSummaryCard summary={plan.executiveSummary} />
+        ) : null}
+
+        {showConsolidateLearningsBanner ? (
+          <section
+            data-testid="swarm-consolidate-learnings-banner"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/75 bg-card/60 px-3.5 py-2.5"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <BrainIcon aria-hidden className="size-4 shrink-0 text-primary" />
+              <div className="flex min-w-0 flex-col">
+                <span className="text-xs font-semibold text-foreground">
+                  <T>Consolidate swarm learnings</T>
+                </span>
+                <span className="text-2xs text-muted-foreground">
+                  {swarm.pendingConsolidationId ? (
+                    <T>A distilled learning proposal is ready for your review.</T>
+                  ) : hasParticipatingBots ? (
+                    <T>
+                      Distill memories and playbooks from this swarm back into participating bots.
+                    </T>
+                  ) : (
+                    <T>Review and distill reusable outcomes from this completed swarm.</T>
+                  )}
+                </span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant={swarm.pendingConsolidationId ? "default" : "outline"}
+              data-testid="swarm-consolidate-learnings-button"
+              onClick={() => setLearningsConsolidationOpen(true)}
+            >
+              <BrainIcon aria-hidden />
+              <T>Consolidate Learnings</T>
+            </Button>
+          </section>
         ) : null}
 
         {visibleRunning.length > 0 ? (
@@ -2047,6 +2093,16 @@ export function SwarmOverview(props: {
         swarm={swarm}
         threadRef={props.threadRef}
       />
+      {learningsConsolidationOpen ? (
+        <AgyConsolidationModal
+          environmentId={props.threadRef.environmentId}
+          threadId={props.threadRef.threadId}
+          swarmTitle={swarm.title}
+          proposalId={consolidationProposalId}
+          open={learningsConsolidationOpen}
+          onOpenChange={setLearningsConsolidationOpen}
+        />
+      ) : null}
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
   type AgySwarmSnapshot,
   type AgySwarmWorktreePreviewItem,
   AuthOrchestrationOperateScope,
+  type BotId,
   type ScopedThreadRef,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -29,6 +30,7 @@ import {
   FolderIcon,
   GitBranchIcon,
   HashIcon,
+  HexagonIcon,
   MessageSquareIcon,
   NetworkIcon,
   OctagonXIcon,
@@ -44,6 +46,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-reac
 import { type ReactNode, memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { SwarmConsolidateWorktreesDrawer, SwarmWorktreeDiffDrawer } from "~/agy/swarm";
+import { BotBeeAvatar } from "~/components/bots/bee/BotBeeAvatar";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn, isMacPlatform } from "~/lib/utils";
@@ -584,6 +587,7 @@ function MemberInspector(props: {
   onInspectDiff: (memberName: string) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
+  onOpenBotWorkspace: (botId: BotId) => void;
   onNavigateToBoardMember?: ((name: string) => void) | undefined;
   onNavigateToGraphMember?: ((name: string) => void) | undefined;
 }) {
@@ -626,6 +630,20 @@ function MemberInspector(props: {
           >
             <ExternalLinkIcon />
             <T>Open thread</T>
+          </Button>
+        ) : null}
+        {member.botId ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="micro"
+            data-testid={`member-inspector-open-bot-${member.name}`}
+            onClick={() => {
+              if (member.botId) props.onOpenBotWorkspace(member.botId);
+            }}
+          >
+            <HexagonIcon />
+            <T>Open bot workspace</T>
           </Button>
         ) : null}
         {showDiff ? (
@@ -953,6 +971,7 @@ function MemberCardView(props: {
   onInspectDiff: (memberName: string) => void;
   onRequestKill: (member: AgySwarmMember) => void;
   onOpen: (member: AgySwarmMember, intent: "primary" | "alternate") => void;
+  onOpenBotWorkspace: (botId: BotId) => void;
   onNavigateToBoardMember?: ((name: string) => void) | undefined;
   onNavigateToGraphMember?: ((name: string) => void) | undefined;
 }) {
@@ -990,15 +1009,32 @@ function MemberCardView(props: {
         )}
       >
         <div className="flex items-start gap-2.5 px-2.5 py-2">
-          <SwarmAvatar
-            bee={props.bee}
-            cue={props.cue}
-            working={member.state === "working"}
-            sleeping={member.state === "waiting" || member.state === "stopped"}
-            className="mt-0.5"
-          />
+          {member.botId ? (
+            <span
+              className="mt-0.5 inline-flex shrink-0"
+              data-testid={`member-bot-bee-${member.name}`}
+            >
+              <BotBeeAvatar
+                bot={{
+                  name: member.botName ?? member.name,
+                  handle: member.botHandle ?? member.name,
+                  bee: member.botBeePersonality ?? undefined,
+                }}
+                tier="micro"
+                size={28}
+              />
+            </span>
+          ) : (
+            <SwarmAvatar
+              bee={props.bee}
+              cue={props.cue}
+              working={member.state === "working"}
+              sleeping={member.state === "waiting" || member.state === "stopped"}
+              className="mt-0.5"
+            />
+          )}
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               {props.current ? (
                 <span className="min-w-0 truncate text-sm font-semibold text-foreground">
                   {member.name}
@@ -1020,6 +1056,14 @@ function MemberCardView(props: {
                   {member.name}
                 </button>
               )}
+              {member.botId ? (
+                <Badge variant="info" size="sm" data-testid={`member-bot-badge-${member.name}`}>
+                  <HexagonIcon aria-hidden />
+                  <span>
+                    {member.botHandle ? `@${member.botHandle}` : (member.botName ?? gt`Bot`)}
+                  </span>
+                </Badge>
+              ) : null}
               {member.canManage && member.role !== "coordinator" ? (
                 <Badge variant="info" size="sm">
                   <T>Manager</T>
@@ -1084,6 +1128,26 @@ function MemberCardView(props: {
                 </span>
               ) : null}
               <div className="ms-auto flex shrink-0 items-center gap-1">
+                {member.botId ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="ghost-muted"
+                          size="icon-micro"
+                          aria-label={gt`Open bot workspace for ${{ member: member.botName ?? member.name }}`}
+                          data-testid={`member-open-bot-${member.name}`}
+                          onClick={() => {
+                            if (member.botId) props.onOpenBotWorkspace(member.botId);
+                          }}
+                        />
+                      }
+                    >
+                      <HexagonIcon />
+                    </TooltipTrigger>
+                    <TooltipPopup>{gt`Open bot workspace`}</TooltipPopup>
+                  </Tooltip>
+                ) : null}
                 {live && (member.paused ? props.canResume : props.canPause) ? (
                   <Tooltip>
                     <TooltipTrigger
@@ -1263,6 +1327,7 @@ function MemberCardView(props: {
             onInspectDiff={props.onInspectDiff}
             onRequestKill={props.onRequestKill}
             onOpen={props.onOpen}
+            onOpenBotWorkspace={props.onOpenBotWorkspace}
             onNavigateToBoardMember={props.onNavigateToBoardMember}
             onNavigateToGraphMember={props.onNavigateToGraphMember}
           />
@@ -1276,6 +1341,11 @@ const MemberCard = memo(
   MemberCardView,
   (previous, next) =>
     areSwarmMembersEqualForCard(previous.member, next.member) &&
+    previous.member.botId === next.member.botId &&
+    previous.member.botName === next.member.botName &&
+    previous.member.botHandle === next.member.botHandle &&
+    previous.member.botBeePersonality?.archetype === next.member.botBeePersonality?.archetype &&
+    previous.member.botBeePersonality?.wingTint === next.member.botBeePersonality?.wingTint &&
     memberUnreadCount(previous.member, previous.head) ===
       memberUnreadCount(next.member, next.head) &&
     previous.providers === next.providers &&
@@ -1309,6 +1379,7 @@ const MemberCard = memo(
     previous.onInspectDiff === next.onInspectDiff &&
     previous.onRequestKill === next.onRequestKill &&
     previous.onOpen === next.onOpen &&
+    previous.onOpenBotWorkspace === next.onOpenBotWorkspace &&
     previous.onNavigateToBoardMember === next.onNavigateToBoardMember &&
     previous.onNavigateToGraphMember === next.onNavigateToGraphMember,
 );
@@ -1641,6 +1712,10 @@ export function SwarmMembers(props: {
     });
   };
 
+  const openBotWorkspace = useStableCallback((botId: BotId) => {
+    void navigate({ to: "/bots/$botId", params: { botId } });
+  });
+
   const renderCard = (member: AgySwarmMember) => {
     const focused = props.focusedMember === member.name;
     return (
@@ -1676,6 +1751,7 @@ export function SwarmMembers(props: {
         onInspectDiff={onInspectDiffMember}
         onRequestKill={onRequestKillMember}
         onOpen={openMember}
+        onOpenBotWorkspace={openBotWorkspace}
         onNavigateToBoardMember={props.onNavigateToBoardMember}
         onNavigateToGraphMember={props.onNavigateToGraphMember}
       />

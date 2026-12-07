@@ -11,6 +11,7 @@ import { msg, part, plural, T, useGT, useMessages, Var, type Msg } from "gt-reac
 import { CheckCircle2Icon, InboxIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 
+import { AgyConsolidationModal } from "~/agy/unification";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -93,12 +94,16 @@ export interface AgyNeedsYouInboxViewProps {
   readonly mode?: "page" | "drawer" | undefined;
   readonly environmentIds?: readonly EnvironmentId[] | undefined;
   readonly onItemNavigated?: (() => void) | undefined;
+  readonly onReviewConsolidation?:
+    | ((item: ScopedNeedsYouItem, consolidationId: string) => void)
+    | undefined;
 }
 
 export function AgyNeedsYouInboxView({
   mode = "page",
   environmentIds,
   onItemNavigated,
+  onReviewConsolidation,
 }: AgyNeedsYouInboxViewProps) {
   const gt = useGT();
   const m = useMessages();
@@ -108,6 +113,12 @@ export function AgyNeedsYouInboxView({
 
   const [activeTab, setActiveTab] = useState<NeedsYouFilterTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [localConsolidation, setLocalConsolidation] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly swarmTitle: string;
+    readonly proposalId: string;
+  } | null>(null);
 
   const environmentLabelById = new Map<EnvironmentId, string>();
   for (const env of environments) {
@@ -159,6 +170,20 @@ export function AgyNeedsYouInboxView({
     });
   };
 
+  const handleReviewConsolidation = (item: ScopedNeedsYouItem, consolidationId: string) => {
+    if (onReviewConsolidation) {
+      onReviewConsolidation(item, consolidationId);
+      return;
+    }
+    if (item.threadId === null) return;
+    setLocalConsolidation({
+      environmentId: item.environmentId,
+      threadId: item.threadId,
+      swarmTitle: item.title,
+      proposalId: consolidationId,
+    });
+  };
+
   const renderCard = (item: ScopedNeedsYouItem) => (
     <AgyNeedsYouItemCard
       key={`${item.environmentId}:${item.id}`}
@@ -168,6 +193,7 @@ export function AgyNeedsYouInboxView({
         showEnvironmentBadges ? (environmentLabelById.get(item.environmentId) ?? null) : null
       }
       onOpenThread={handleOpenThread}
+      onReviewConsolidation={handleReviewConsolidation}
     />
   );
 
@@ -257,8 +283,27 @@ export function AgyNeedsYouInboxView({
     </div>
   );
 
+  const localConsolidationModal =
+    localConsolidation !== null ? (
+      <AgyConsolidationModal
+        open
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setLocalConsolidation(null);
+        }}
+        environmentId={localConsolidation.environmentId}
+        threadId={localConsolidation.threadId}
+        swarmTitle={localConsolidation.swarmTitle}
+        proposalId={localConsolidation.proposalId}
+      />
+    ) : null;
+
   if (mode === "drawer") {
-    return <div className="flex min-h-0 flex-1 flex-col">{content}</div>;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {content}
+        {localConsolidationModal}
+      </div>
+    );
   }
 
   return (
@@ -289,6 +334,7 @@ export function AgyNeedsYouInboxView({
       <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col px-4 py-4 sm:px-6">
         {content}
       </div>
+      {localConsolidationModal}
     </SidebarInset>
   );
 }

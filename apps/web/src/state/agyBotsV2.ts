@@ -12,6 +12,8 @@ import {
   type AgyBotArchetypesListResult,
   type AgyBotAuditListInput,
   type AgyBotAuditListResult,
+  type AgyBotEscalateToSwarmInput,
+  type AgyBotEscalateToSwarmResult,
   type AgyBotMemoryBulkCleanupInput,
   type AgyBotMemoryBulkCleanupResult,
   type AgyBotMemoryDeleteInput,
@@ -463,4 +465,10 @@ export function useDeleteAgySpaceArtifact(
   environmentId: EnvironmentId | null,
 ): AgyBotsV2Action<AgySpaceDeleteArtifactInput, AgySpaceDeleteArtifactResult, unknown> {
   return useGuardedAgyBotsV2Action(agyBotsV2Environment.deleteSpaceArtifact, environmentId);
+}
+
+export function useEscalateAgyBotToSwarm(
+  environmentId: EnvironmentId | null,
+): AgyBotsV2Action<AgyBotEscalateToSwarmInput, AgyBotEscalateToSwarmResult, unknown> {
+  return useGuardedAgyBotsV2Action(agyBotsV2Environment.escalateToSwarm, environmentId);
 }

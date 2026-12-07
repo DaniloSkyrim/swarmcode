@@ -17,6 +17,7 @@ import {
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowUpRightIcon,
+  BrainIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -34,6 +35,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { openSwarmConsolidationModal } from "~/agy/unification";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -120,6 +122,7 @@ export interface AgyNeedsYouItemCardProps {
   readonly environmentLabel?: string | null | undefined;
   readonly compact?: boolean | undefined;
   readonly onOpenThread?: (environmentId: EnvironmentId, threadId: ThreadId) => void;
+  readonly onReviewConsolidation?: (item: ScopedNeedsYouItem, consolidationId: string) => void;
 }
 
 export function AgyNeedsYouItemCard({
@@ -127,6 +130,7 @@ export function AgyNeedsYouItemCard({
   environmentLabel,
   compact = false,
   onOpenThread,
+  onReviewConsolidation,
 }: AgyNeedsYouItemCardProps) {
   const gt = useGT();
   const m = useMessages();
@@ -227,9 +231,15 @@ export function AgyNeedsYouItemCard({
   const isOpen = item.status === "open";
   const isSnoozed = item.status === "snoozed";
   const isHistory = item.status === "resolved" || item.status === "dismissed";
+  const consolidationId =
+    item.kind === "deliverable_review" && item.deliverableRef?.consolidationId
+      ? item.deliverableRef.consolidationId
+      : null;
   const handledDefaults = defaultHandledActionsForKind(item.kind);
   const extraQuickActions = item.quickActions.filter(
-    (action) => !handledDefaults.has(action.actionType),
+    (action) =>
+      !handledDefaults.has(action.actionType) &&
+      !(consolidationId !== null && action.actionType === "apply_learnings"),
   );
 
   return (
@@ -554,6 +564,48 @@ export function AgyNeedsYouItemCard({
                   {artifactPath}
                 </span>
               ))}
+            </div>
+          ) : null}
+          {isOpen && consolidationId !== null ? (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {item.threadId !== null ? (
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={busy}
+                  data-testid={`needs-you-review-consolidation-${item.id}`}
+                  onClick={() => {
+                    if (onReviewConsolidation) {
+                      onReviewConsolidation(item, consolidationId);
+                    } else if (item.threadId !== null) {
+                      openSwarmConsolidationModal({
+                        environmentId: item.environmentId,
+                        threadId: item.threadId,
+                        swarmTitle: item.title,
+                        proposalId: consolidationId,
+                      });
+                    }
+                  }}
+                >
+                  <BrainIcon aria-hidden />
+                  {gt`Review & Apply`}
+                </Button>
+              ) : null}
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy || !resolveAction.allowed}
+                data-testid={`needs-you-apply-all-consolidation-${item.id}`}
+                onClick={() => {
+                  void runResolve({
+                    itemId: item.id,
+                    actionType: "apply_learnings",
+                  });
+                }}
+              >
+                <CheckIcon aria-hidden />
+                {gt`Apply All`}
+              </Button>
             </div>
           ) : null}
         </div>
