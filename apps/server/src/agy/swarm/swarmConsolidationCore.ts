@@ -708,15 +708,44 @@ export const applyConsolidationProposal = Effect.fn(
       });
     }
 
-    let wroteAny = false;
-    const rollbackPreWrite = () =>
-      wroteAny
-        ? Effect.void
-        : deps.db.sql`
-            UPDATE agy_swarm_consolidations
-            SET status = 'pending'
-            WHERE id = ${proposal.id} AND status = 'applying'
-          `.pipe(Effect.ignore);
+    const appliedMemoryKeys = new Set<string>();
+    const appliedPlaybookKeys = new Set<string>();
+    let pendingTargetsForRollback: Array<AgySwarmConsolidationTarget> | null = null;
+    const rollbackClaim = () => {
+      if (
+        pendingTargetsForRollback !== null &&
+        (appliedMemoryKeys.size > 0 || appliedPlaybookKeys.size > 0)
+      ) {
+        const recoveredProposal: AgySwarmConsolidationProposal = {
+          ...proposal,
+          status: "pending",
+          targets: pendingTargetsForRollback.map((target) => ({
+            ...target,
+            proposedMemories: target.proposedMemories.map((mem) =>
+              appliedMemoryKeys.has(`${target.botId}:${mem.tempId}`)
+                ? { ...mem, selected: false }
+                : mem,
+            ),
+            proposedPlaybooks: target.proposedPlaybooks.map((pb) =>
+              appliedPlaybookKeys.has(`${target.botId}:${pb.tempId}`)
+                ? { ...pb, selected: false }
+                : pb,
+            ),
+          })),
+        };
+        return deps.db.sql`
+          UPDATE agy_swarm_consolidations
+          SET status = 'pending',
+              proposal_json = ${JSON.stringify(recoveredProposal)}
+          WHERE id = ${proposal.id} AND status = 'applying'
+        `.pipe(Effect.ignore);
+      }
+      return deps.db.sql`
+        UPDATE agy_swarm_consolidations
+        SET status = 'pending'
+        WHERE id = ${proposal.id} AND status = 'applying'
+      `.pipe(Effect.ignore);
+    };
 
     return yield* Effect.gen(function* () {
       const originalTargetsByBotId = new Map(
@@ -793,6 +822,8 @@ export const applyConsolidationProposal = Effect.fn(
         }
       }
 
+      pendingTargetsForRollback = effectiveTargets;
+
       let appliedMemoriesCount = 0;
       let appliedPlaybooksCount = 0;
       const updatedBotIds = new Set<BotId>();
@@ -825,7 +856,7 @@ export const applyConsolidationProposal = Effect.fn(
                   }),
               ),
             );
-          wroteAny = true;
+          appliedMemoryKeys.add(`${target.botId}:${mem.tempId}`);
           appliedMemoriesCount += 1;
           updatedBotIds.add(target.botId);
         }
@@ -856,7 +887,7 @@ export const applyConsolidationProposal = Effect.fn(
                   }),
               ),
             );
-          wroteAny = true;
+          appliedPlaybookKeys.add(`${target.botId}:${pb.tempId}`);
           appliedPlaybooksCount += 1;
           updatedBotIds.add(target.botId);
         }
@@ -877,7 +908,7 @@ export const applyConsolidationProposal = Effect.fn(
         appliedPlaybooksCount,
         updatedBotIds: [...updatedBotIds],
       } satisfies AgySwarmApplyLearningsResult;
-    }).pipe(Effect.onError(() => rollbackPreWrite()));
+    }).pipe(Effect.onError(() => rollbackClaim()));
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {

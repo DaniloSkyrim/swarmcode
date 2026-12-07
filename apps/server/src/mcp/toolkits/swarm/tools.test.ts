@@ -534,6 +534,24 @@ it.effect(
                       } as never)
                     : null,
               ),
+            threadOwner: (tid) =>
+              Effect.succeed(
+                tid === fencedCoordTid
+                  ? ({
+                      id: linkedBotId,
+                      name: "Linked Scout",
+                      handle: "scout",
+                      archivedAt: null,
+                    } as never)
+                  : tid === coordThreadId
+                    ? ({
+                        id: ownerBotId,
+                        name: "Owner Ada",
+                        handle: "ada",
+                        archivedAt: null,
+                      } as never)
+                    : null,
+              ),
           }),
           Layer.mock(AgyBotThreadRegistry.AgyBotThreadRegistry)({
             getBinding: (tid) => Effect.succeed(input.registryBindings?.get(tid) ?? null),
@@ -685,5 +703,63 @@ it.effect(
       assert.isFalse(fencedAllowed.at(-1)?.isFailure);
       assert.strictEqual(distillCalled, 1);
       assert.deepStrictEqual(capturedFencingOrigin, fencedOrigin);
+
+      // 4. Bot coordinator and recruited bot worker CANNOT target an unrelated non-participating bot.
+      const unrelatedBotId = BotId.make("bot:vault-unrelated");
+      const botCoordDeps = makeConsolidateEnv({
+        callerThreadId: coordThreadId,
+        callerShell: baseShell(coordThreadId),
+        member: { role: "coordinator", botId: ownerBotId, readOnly: false },
+      });
+      const botCoordToolkit = yield* SwarmToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(botCoordDeps)),
+        ),
+      );
+      const botCoordDenied = yield* botCoordToolkit
+        .handle("t3_swarm", {
+          action: "consolidate",
+          op: "learnings",
+          targetBotIds: [unrelatedBotId],
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(botCoordDeps));
+      assert.isTrue(botCoordDenied.at(-1)?.isFailure);
+      assert.strictEqual(
+        (botCoordDenied.at(-1)?.result as { code?: string })?.code,
+        "capability_denied",
+      );
+      assert.strictEqual(distillCalled, 1);
+
+      const recruitedWorkerTid = ThreadId.make("thread:recruited-scout-worker");
+      const recruitedDeps = makeConsolidateEnv({
+        callerThreadId: recruitedWorkerTid,
+        callerShell: baseShell(recruitedWorkerTid, {
+          lineage: {
+            rootThreadId: coordThreadId,
+            parentThreadId: coordThreadId,
+            relationshipToParent: null,
+            swarmMember: true,
+          },
+        }),
+        member: { role: "worker", botId: linkedBotId, readOnly: false },
+      });
+      const recruitedToolkit = yield* SwarmToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(recruitedDeps)),
+        ),
+      );
+      const recruitedDenied = yield* recruitedToolkit
+        .handle("t3_swarm", {
+          action: "consolidate",
+          op: "learnings",
+          targetBotIds: [unrelatedBotId],
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(recruitedDeps));
+      assert.isTrue(recruitedDenied.at(-1)?.isFailure);
+      assert.strictEqual(
+        (recruitedDenied.at(-1)?.result as { code?: string })?.code,
+        "capability_denied",
+      );
+      assert.strictEqual(distillCalled, 1);
     }),
 );

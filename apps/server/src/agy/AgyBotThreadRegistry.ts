@@ -16,7 +16,7 @@ export interface AgyBotThreadBinding {
   readonly createdAt: string;
 }
 
-export const SWARM_LINEAGE_MAX_DEPTH = 32;
+const SWARM_LINEAGE_MAX_DEPTH = 32;
 
 export interface SwarmThreadLineageNode {
   readonly id: ThreadId;

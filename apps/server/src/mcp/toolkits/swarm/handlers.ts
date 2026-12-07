@@ -635,6 +635,7 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                       }
                     }
                     const origin = fencingLinkOrigin(context);
+                    const botsOpt = yield* Effect.serviceOption(BotService.BotService);
                     if (origin !== undefined) {
                       if (storedSwarm !== null) {
                         const coordShell = yield* context.threads
@@ -649,20 +650,56 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                           );
                         }
                       }
-                      if (input.targetBotIds !== undefined) {
-                        const botsOpt = yield* Effect.serviceOption(BotService.BotService);
-                        if (Option.isSome(botsOpt)) {
-                          for (const rawId of input.targetBotIds) {
-                            const targetBot = yield* botsOpt.value
-                              .get({ id: BotId.make(rawId) })
-                              .pipe(Effect.mapError(() => unavailable()));
-                            if (targetBot !== null && !createdOverLink(targetBot, origin)) {
-                              yield* assertNotLinked(
-                                context,
-                                `consolidate learnings to @${targetBot.handle}, a bot that link did not create`,
-                              );
-                            }
+                      if (input.targetBotIds !== undefined && Option.isSome(botsOpt)) {
+                        for (const rawId of input.targetBotIds) {
+                          const targetBot = yield* botsOpt.value
+                            .get({ id: BotId.make(rawId) })
+                            .pipe(Effect.mapError(() => unavailable()));
+                          if (targetBot !== null && !createdOverLink(targetBot, origin)) {
+                            yield* assertNotLinked(
+                              context,
+                              `consolidate learnings to @${targetBot.handle}, a bot that link did not create`,
+                            );
                           }
+                        }
+                      }
+                    }
+                    const callerBot = Option.isSome(botsOpt)
+                      ? yield* botsOpt.value
+                          .threadOwner(threadId)
+                          .pipe(Effect.mapError(() => unavailable()))
+                      : null;
+                    const actingBotId = callerBot?.id ?? info?.botId ?? null;
+                    if (
+                      actingBotId !== null &&
+                      storedSwarm !== null &&
+                      input.targetBotIds !== undefined
+                    ) {
+                      const coordinatorOwner = Option.isSome(botsOpt)
+                        ? yield* botsOpt.value
+                            .threadOwner(storedSwarm.coordinatorThreadId)
+                            .pipe(Effect.mapError(() => unavailable()))
+                        : null;
+                      const allowedBotIds = new Set<BotId>([actingBotId]);
+                      if (storedSwarm.originBotId !== null) {
+                        allowedBotIds.add(storedSwarm.originBotId);
+                      }
+                      if (coordinatorOwner !== null) {
+                        allowedBotIds.add(coordinatorOwner.id);
+                      }
+                      for (const member of storedSwarm.members) {
+                        if (member.botId !== null) {
+                          allowedBotIds.add(member.botId);
+                        }
+                      }
+                      const actorLabel =
+                        callerBot !== null ? `@${callerBot.handle}` : `bot "${actingBotId}"`;
+                      for (const rawId of input.targetBotIds) {
+                        const targetBotId = BotId.make(rawId);
+                        if (!allowedBotIds.has(targetBotId)) {
+                          return yield* denied(
+                            `Bot ${actorLabel} cannot consolidate learnings into bot "${targetBotId}", which did not participate in this swarm.`,
+                          );
                         }
                       }
                     }
