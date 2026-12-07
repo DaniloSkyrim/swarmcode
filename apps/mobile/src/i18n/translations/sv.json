@@ -7172,6 +7172,34 @@
   "96e261ec462ae465": "Klar",
   "8ba17ef39c0af4ea": "Avslutad i förtid",
   "714fc58594f960e9": [["seconds"], " s"],
+  "6a63f42fbb9ef912": "Koordinator + specialister",
+  "8f9035f87a4d9399": "Koordinatorn delar upp arbetet mellan domänspecialister med åtskilt filägarskap.",
+  "3898b26845032f39": "Kartlägger gränssnitt, kontrakt och filgränser",
+  "e5e9fed365e52d90": "Implementerar servertjänster, persistens och trådkontrakt",
+  "f77a767d7ebf8538": "Implementerar UI-flöden över flera ytor och klienttillstånd",
+  "6d4c10541685fc52": "Kör riktade verifieringskontroller och granskar regressioner",
+  "374468bd7657a398": "Kombinera en resonerande koordinator med specialist-workers på snabba kodmodeller och en oberoende granskare.",
+  "2fed4158f0d9b0c3": "Fan-out / Fan-in",
+  "dddf317d6c19298e": "Parallella workers kör oberoende delar samtidigt, och en sammanställare slår ihop resultaten.",
+  "727f1754010ae751": "Bearbetar shard 1 i en isolerad worktree",
+  "e1b2f7563a890699": "Bearbetar shard 2 i en isolerad worktree",
+  "0ec68e9dbb706e1d": "Bearbetar shard 3 i en isolerad worktree",
+  "ce15b709237a1e6b": "Sammanställer shard-resultat, löser överlappningar och landar rent",
+  "f336240f4aa04eff": "Fördela parallella shards över tillgängliga leverantörskonton för att maximera genomströmningen och undvika kvotflaskhalsar.",
+  "f39eb823c9c5d331": "Stegvis pipeline",
+  "f4711aa02ffcb78e": "Sekventiella beroendevågor (utforska -> designa -> bygg -> verifiera) med tydliga överlämningsgrindar.",
+  "bb6eac50a0bd3fc1": "Granskar befintlig arkitektur, invarianter och begränsningar",
+  "f2a858b8750fef5d": "Definierar scheman, gränssnitt och acceptanskriterier",
+  "63c77a6e5962bcdf": "Implementerar varje våg rent i en isolerad worktree",
+  "9237ffef3784e47d": "Validerar tester, kantfall och lanseringsberedskap",
+  "7df594299fd358db": "Använd starka resonemangsmodeller för utforskning, design och verifieringsgrindar, och snabba kodmodeller för byggvågor.",
+  "8aef38a211c5e4d7": "Adversariell",
+  "6e2f13956cd361ac": "En lösare bygger och itererar mot oberoende granskningsrundor från kritiker, utmanare och revisor.",
+  "496ea0f9e5b45436": "Bygger huvudlösningen och åtgärdar verifierade anmärkningar",
+  "40bd84cb670ab608": "Granskar korrekthet, kantfall och arkitektoniska brister",
+  "911e8caf2522ce57": "Stresstestar adversariella indata, fellägen och regressioner",
+  "47cc883c5c67983e": "Verifierar bevis, åtgärder och slutligt godkännande för release",
+  "e5a5e9b601a3c655": "Använd olika modellfamiljer eller leverantörskonton för lösaren jämfört med kritiker, utmanare och revisor för att undvika gemensamma blinda fläckar.",
   "b153ba11b13829e6": [
     "Godkänn den här enheten på ",
     ["host"],
@@ -13777,6 +13805,9 @@
       }
     ]
   ],
+  "6e1cf7870eb5af9c": "Pausad",
+  "4034787cbf527265": "Budgettak",
+  "1afc8aaa7cc4022c": "Budget",
   "fb4516dffeebe159": "Done",
   "96e533d1e8319bf6": [
     {
@@ -13808,21 +13839,35 @@
   "d9e58c571e6b7c41": "Blocked",
   "879e4616c9c496c7": "Swarm",
   "92a918ce2fd1fbeb": "Add worker",
+  "53fac46cf69f6a61": "DAG",
   "8bd7c4a230951341": "Board",
   "7cbb077c92b90863": "Members",
   "cd75c97b2b5377ec": "Rename swarm",
   "c8f20ccd9008bd74": "Rename",
   "8491865fc07f1938": "Couldn't rename swarm",
   "0dfd3f0bcc25f9ae": "Swarm title cannot be empty.",
+  "36faa09cd34bcec5": "Visa fullständig sökväg till utspillda utdata",
+  "7bc020b6ca1c47db": "Fullständiga utdata sparade",
+  "d855c0ddd9254b0d": ["Inlägg #", ["seq"], " spillde långa utdata till:\n", ["path"]],
   "c326288f84e13373": "Loading earlier posts…",
   "4d57ed0652571d98": ["Load earlier posts (", ["count"], ")"],
+  "d705b9a8517b6d97": "Skapa kanal",
+  "7cb3c4df94bb7e0b": "t.ex. mobile-ui, qa",
+  "50438f6f8c6a1bfd": "Skapa",
+  "1397ba76bc57e8be": "Kunde inte skapa kanal",
+  "874bb89427d0cd42": ["Arkivera #", ["channel"], "?"],
+  "c67727df85b09ca6": "Arkiverade kanaler finns kvar i historiken men döljs från aktiv samordning.",
+  "fdd84d6b0e53dd32": ["Kunde inte arkivera #", ["channel"]],
   "500ce1946edc412c": "Couldn't load earlier posts",
   "0e91480dc01a5bb2": "Couldn't post to board",
   "09427ee9e4a7024c": ["Posted #", ["seq"]],
   "dc293949e1485834": "Message the board…",
   "0b0b8787baa5be34": "Message the board",
   "d330f91f631adf3f": "Send board message",
+  "cc61c0e08d01bcfe": "Alla",
+  "8dc600b820d672ed": "Ny kanal",
   "d1bd69a5bfa7946a": "worktree",
+  "25fab53441131274": "ändrad",
   "ebbbb15319c01e1c": [["first"], " +", ["rest"]],
   "96808f46f6f5e110": ["Wake @", ["member"]],
   "8d3f3dafdf1f6ef6": ["Retire @", ["member"]],
@@ -13837,6 +13882,7 @@
   "a634db5d393fe427": "Retire",
   "a26df1a04f039dc6": "Planning and delegating tasks",
   "f61449873f523642": "Waiting for worker updates",
+  "ee2e08be223cca77": "Konsolidera",
   "070994cea0149dca": [
     [
       "count",
@@ -13858,10 +13904,34 @@
   "eaf7a588591cc09f": "Delegated manager",
   "b418a4577b07ed61": "Inherit coordinator",
   "ce74213daa002e85": "src/api/, tests/",
+  "5a07d16b5c095d66": "Ny",
+  "f46ab819e56724bd": "Max tokens",
+  "3b811b7f98115b1e": "Max tokens per worker",
+  "7239e7715c7e98e5": "Max rundor",
+  "4decb768ffb2b19f": "Max rundor per worker",
   "49874d567c7af469": "Loading swarm…",
   "42945d1e625b102c": "No swarm in this conversation.",
   "9a06fd459ce858b9": "Live",
+  "3e438a66ff7ac1eb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pausade"
+  ],
+  "61fd8a69256ec45d": "Budget överskriden",
+  "8a93fc4e2487969b": "Nära budgetgräns",
   "bea5ffac3c7480a7": "No posts yet. Posts appear here as members coordinate.",
+  "303c50eb0db27d7d": [
+    "Failover (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "83904b126c7b122f": "Failover",
+  "1d57b765bf65bdf2": "Budgetvarning",
   "769deddaeb10fe0d": "Manager",
   "21a392236b8f4581": "This thread",
   "77e09216c941b8da": [
@@ -13881,6 +13951,8 @@
   "68d7d4454c426288": "One board",
   "377f58ffbae844c2": "Updates land here. You step in only when asked.",
   "7ff8d8b551adc335": "Waiting for the first update",
+  "2393be3cd6acebbf": "Worktrees redo att konsolideras",
+  "2b32b3562e85eebe": "Granska testkörning för konflikter och landa worker-grenar tillsammans.",
   "40a21b333769def6": "The team",
   "6e72b92e66f4b7a5": "Coordinator",
   "a65ad03dda72be9a": "All",
@@ -13919,6 +13991,8 @@
   "669c426fe145f72f": "Role options",
   "caf92721748cf4ab": "Model (optional)",
   "dc9f8eeaaeb6103a": "Owned paths (optional)",
+  "84b970dcc6dd5a7a": "Förgrena kontext från (valfritt)",
+  "80f1e71757a77cd2": "Budgettak för worker (valfritt)",
   "7f2677966de2725a": ["Arbetsflödet ", ["label"], ", ", ["status"]],
   "f59949f88261d67a": "Fäller ihop arbetsflödet",
   "b176915355b94aa1": "Öppnar den aktuella fasen",
@@ -14342,7 +14416,6 @@
   "cdafd999744abc6e": ["Kör utlösare ", ["name"], " nu"],
   "7dd2f7a0e55560bf": ["Redigera utlösare ", ["name"]],
   "5563880daeca14e3": ["Ta bort utlösare ", ["name"]],
-  "cc61c0e08d01bcfe": "Alla",
   "6e8317ac1d505eaf": "Inga granskningsposter för körningar ännu.",
   "9cd33d920806403f": [["tokens"], " tok"],
   "d49fbd2d573ce22d": ["Failover: ", ["from"], " → ", ["to"], " (", ["reason"], ")"],
@@ -14525,6 +14598,377 @@
   "df03e26adefc14f2": ["Återställ ", ["name"]],
   "e38c6bdb126048de": ["Arkivera ", ["name"]],
   "d810ec7c6078968a": ["Ta bort ", ["name"]],
+  "7730bcf0b462b3be": "Väntande",
+  "b8598e4a95910c72": "Redo",
+  "6f6a52f1915c3b52": "Pågår",
+  "18fc285069743f63": "Blockerad",
+  "16633f37a53e79ef": "Granskning",
+  "f3328e626b8b07e8": "Klar",
+  "166302f0bf6923ad": "Misslyckades",
+  "52d2955d7ce8afb0": "Avbruten",
+  "a9883f69a66c521b": "Kunde inte uppdatera uppgifts-DAG",
+  "85aec18adf33c156": ["Ta bort uppgift \"", ["title"], "\"?"],
+  "21ed8cb47eeaf80f": [
+    "Tar bort uppgift #",
+    ["id"],
+    " från svärmens DAG och rensar referenser till den."
+  ],
+  "a7fa3bb3284419c4": "Otilldelad",
+  "5f293e810f55ad10": "Avblockera",
+  "a3ce84deb90d5c03": "Tilldela om",
+  "4b913c7d6bac5048": "Lägg till uppgift",
+  "2f1ac9a3f7c7da11": "isolerad i worktrees",
+  "e374d5586b23ac75": "Lägg till DAG-uppgift",
+  "b99f7ec54433f855": "t.ex. Implementera förnyelse av OAuth-token",
+  "8b050c111e864441": "Uppgiftstitel",
+  "5ec46f5970f5c687": "Skapas automatiskt från titel",
+  "d41dbe0946e62cf0": "Uppgifts-ID",
+  "36c8d897461192d4": "Omfattning och acceptanskriterier",
+  "4ee743824757ffbf": "Uppgiftsbeskrivning",
+  "fe00b203b8ec9744": "t.ex. implement, verify",
+  "ef11ed6754da8621": "Uppgiftssteg",
+  "ebde6302e6314e91": "apps/mobile/src/features/agy/",
+  "b4d2c478442d561f": "Ägda sökvägar",
+  "9c6fa5fb38b734ec": "Uppdatera uppgiftsstatus",
+  "d705c8f5d3a63737": "Vad blockerar den här uppgiften?",
+  "9ef236428db413ed": "Körda tester, commit-hash eller bevis",
+  "7a062115f3668e2f": "Anteckning om uppgiftsstatus",
+  "694ba75d335c7d8e": "Spara status",
+  "c85eaf789b4cb1c2": "Tilldela om uppgift",
+  "c40fcea50ed398d7": "Kritisk väg",
+  "bdf91f69f4767d1f": "Ägarskapskonflikt",
+  "027cdb106fe5b3e3": "Worktree-överlappning",
+  "0350465fb45de242": "Cykel",
+  "510deebd07f77b7c": "Beror på:",
+  "a3a1714e36f9f06a": [
+    "Verifierad: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8b90a4ef6daf3636": "Uppgifts-DAG",
+  "2df89c61334b10f0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " klara · ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " uppgifter i ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    " vågor"
+  ],
+  "3bae7d2f2015dbe1": [
+    "Beroendecykel upptäckt som omfattar:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "070f40c66f210854": [
+    "Överlappande ägarskap (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8f865ac85033f400": "Ingen uppgifts-DAG definierad ännu",
+  "bbb00ecabd77058d": "Uppgifter med beroenden, filägarskap och verkliga framsteg visas här när de har planerats.",
+  "0652de03be0123ee": [
+    "Våg ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9e42e48fac4270d1": "Uppgiftstitel",
+  "14ba6c73b5a7f3f7": "Uppgifts-ID (valfritt)",
+  "1938f83479ad1616": "Beskrivning (valfritt)",
+  "5d6946017bc6b930": "Steg (valfritt)",
+  "5e0c0354a6c8b204": "Ägare",
+  "5c5be8f4aae9b1cb": "Beror på",
+  "b539abd67fc47a24": "Anledning till blockering (valfritt)",
+  "ca790b0406c5ae25": "Verifieringsbevis (valfritt)",
+  "d27f13e1e62caffb": "Otilldelad",
+  "aee628e597b73d52": "Swarm",
+  "b7cad20e373fd185": "Teamwork",
+  "26074b8d80694179": "Boost",
+  "a1ba4efc00a585d5": ["Svärmstrategi: ", ["label"]],
+  "1a7467604eb6c000": "Välj svärmstrategi",
+  "0ea2e291d8ded438": ["Strategi: ", ["label"]],
+  "9da726822647f286": "Strategi: Auto",
+  "588bf61b2ca4a5d5": "Rensa svärmstrategi",
+  "c34a7c574ad3f07b": "Svärmstrategi",
+  "5a29d3bc39d466e5": "Välj hur workers ska samordna",
+  "f4f1f64b2fb84960": "Auto (standard)",
+  "96fbecbcbc05f782": "Låt koordinatorn välja orkestreringstopologi automatiskt.",
+  "9415d52cf45f35e6": "DAG",
+  "d1a768c17f78f268": "Milstolpar",
+  "823029c500740d23": "Uppgifter",
+  "35d9d2aeef0a6a20": "Medlemmar",
+  "19d282c0a049471a": "Frisk",
+  "64219ba456ae90ea": "Nära gränsen",
+  "8e9e7c8ccd49ca1e": "Gräns överskriden",
+  "5415c1ad1467fa19": "Körningens tokens",
+  "3cf634184fdcc515": "Körningens rundor",
+  "18dc5f82e4459c98": "Varaktighet",
+  "9430ecb5c65abe6e": "Dagliga tokens",
+  "d7d499a8f9660d62": "Daglig kostnad",
+  "b823515e7fcd64bb": "Varna",
+  "07493a4a5488fa36": "Pausa",
+  "6bd2c298375f6d38": "Stoppa",
+  "c17695baa9207fb2": "Landad",
+  "e992e9bc23be967b": "Artefakt",
+  "fccc04118ecc49fb": "Skärmbild",
+  "f0635227ec2003bc": "Beslut",
+  "bce5fd47fd6c07fa": "Grind",
+  "9357ab66f83fd967": "Failover",
+  "a9beb2a2b844923f": "Återhämtning",
+  "ecb4d21762f9d56d": "Pågår",
+  "c72a6406e55821db": "Slutförd",
+  "2f10cc62a557b8b7": "Delvis",
+  "f5f5ea462488d44b": "Blockerad",
+  "1cc2ce4327aacb6a": "Granska uppgifts-DAG",
+  "179ccbb0f44f54ce": "Kunde inte uppdatera budgetar",
+  "e73987c1c7307242": "Redigera budgetar",
+  "5b5178b40039d0a9": "Redigera svärmbudgetar",
+  "cde3cf9fbc7e3716": "t.ex. 500000",
+  "b93574fb84b32e00": "Svärm max tokens",
+  "888241ff8bdc063a": "t.ex. 80",
+  "d2db85967fbd6b86": "Svärm max rundor",
+  "f9fd9d69e28a79a5": "t.ex. 3600",
+  "5d1c736f452443c7": "Svärm max varaktighet",
+  "6c6cdb23cfd78aca": "t.ex. 15.00",
+  "cda91d392ab7002f": "Svärm max daglig kostnad",
+  "d1639a69b0050864": "t.ex. 150000",
+  "fb71d02c472a581b": "t.ex. 25",
+  "bbf83e413a0737e0": "Varningströskel i procent",
+  "6de121d4bb275fb3": "Återställ överskriden spärr",
+  "5d413b60e006df49": "Spara budgetar",
+  "59f7e2c223e4535e": "Framsteg",
+  "728612bca3d14c67": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " klara"
+  ],
+  "0d7c368663b8725b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aktiva"
+  ],
+  "eb0a9194a8b53c2e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " granskning"
+  ],
+  "175237b282e0b3e3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " blockerade"
+  ],
+  "89dbdb4e59a009c0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " misslyckade"
+  ],
+  "4965737a3d992f88": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " konflikter"
+  ],
+  "40f0ecbbf5314a94": "Budget & förbrukning",
+  "181bf703b570a581": "Inga hårda budgettak konfigurerade ännu.",
+  "fe17e0f0f4fc8c03": "Gränser för hela svärmen",
+  "779bc145406a29b9": "Max tokens per körning",
+  "0d8eca0b16c8889a": "Max rundor per körning",
+  "58d1b5ea5a869eda": "Max varaktighet (sekunder)",
+  "009e01963d5fafa8": "Max daglig kostnad (USD)",
+  "a7a80cffac03f0fc": "Standardgränser för worker",
+  "752e7fd4323916c7": "Max tokens för worker",
+  "369579b4763f9156": "Max rundor för worker",
+  "f109b6773f899e72": "Varningströskel (%)",
+  "ea34948b5d71cce6": "När gränsen överskrids",
+  "82f70a50364b9d1d": "Tidslinje",
+  "fb4448d444a34f69": "Sammanfattning",
+  "744c88cc7dbc27c1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " filer"
+  ],
+  "fa6a8d517b3e3e18": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " commits"
+  ],
+  "67893820e0d44133": "Verifiering",
+  "f1c99a5188508a63": "Viktiga beslut",
+  "91fa55f8b012f08f": "Öppna problem",
+  "04bb4071b00942bc": "Leverabler",
+  "c24f7ee2e78800a2": "Merge",
+  "125b6b4282c6b204": "Squash",
+  "bf2fc63b901c92fa": "Cherry-pick",
+  "5d7271e41da5bc07": "Kunde inte pausa svärmen",
+  "c6dd157f683bf6cf": "Kunde inte återuppta svärmen",
+  "aeb51aa3b9fc980f": "Pausar…",
+  "26ba30007ee1bc28": "Pausa alla",
+  "108445da994290ce": "Återupptar…",
+  "3a1689835035219c": "Återuppta alla",
+  "60ca89086e8f5f0e": ["Konsolidera (", ["count"], ")"],
+  "a3248b22661a3f7c": "Konsolidera worktrees",
+  "81c0e94f6b7e908c": ["Kunde inte återuppta @", ["member"]],
+  "d78cb25dbaaee900": ["Kunde inte pausa @", ["member"]],
+  "9e5d63a740ad1034": ["Kunde inte omdirigera @", ["member"]],
+  "5a00fabe79a9690b": ["Stoppa @", ["member"], " för att byta leverantör?"],
+  "8321a8aae9a5ad48": "För att byta till en annan leverantör medan den här workern körs måste dess aktuella runda stoppas först.",
+  "2a7b01605202d928": "Stoppa & byt",
+  "01c6a56e4dd0013b": ["Kunde inte byta modell för @", ["member"]],
+  "fc75b6258e607c49": [
+    "@",
+    ["member"],
+    " arbetar för närvarande med ",
+    ["from"],
+    ". Att byta till ",
+    ["to"],
+    " stoppar först dess aktiva runda."
+  ],
+  "4ad74715e8a1b389": "Kunde inte läsa in diff.",
+  "93f8f3fc90d0acc2": "Kunde inte köra testkörning för förhandsgranskning.",
+  "4d9dfd87868a1874": ["Kunde inte landa @", ["member"]],
+  "d1e993e818f8fefb": ["Landning blockerad för @", ["member"]],
+  "d258f7333fcd61f0": ["Landade @", ["member"]],
+  "40fbe6a49d8e0c2b": "Diff",
+  "b8821b0bb352861d": "Landa",
+  "c9e29eb6e2bb78c5": ["Omdirigera @", ["member"]],
+  "4aaf636f4a2d7cbc": "Fokusera på att fixa den misslyckade typechecken i MobileSwarmDagTab.tsx…",
+  "a61ea12955b48d14": "provider/model-slug eller model-slug",
+  "c9715db9f2b009eb": "Målmodell",
+  "bfe26ebd9eb97d4f": "Standard",
+  "dd59b94c301ca490": "Återuppta efter byte",
+  "45ae6366c6ef3361": "Tillämpa modell",
+  "4cd7622589b5edc3": "Worktree-diff",
+  "3858a2a5c20c7612": "Uppdatera diff",
+  "f54dc45542ac2909": "Inga diff-hunkar.",
+  "7a89ee9c3cd8a6f0": ["Landa @", ["member"]],
+  "4074bb9c3a3de1c4": "Avsluta worker efter landning",
+  "ca7f8c21ba144e34": "Kontrollera igen",
+  "961e17b021e6fccb": "Landar…",
+  "795d2ed43763a763": "Kunde inte förhandsgranska worktrees.",
+  "cff871a9e51390c9": "Kunde inte konsolidera worktrees",
+  "03df7bc75331b7c2": "Avsluta efter landning",
+  "f4b3a329cf4e6ea9": "Stoppa vid konflikt",
+  "4d17809339db57d5": "Kör testkörning",
+  "12f0d717bbb1b1da": "Konsoliderar…",
+  "f2bd653327f800b8": ["Landa markerade (", ["count"], ")"],
+  "2c9ef555040036c0": "Avbryt eller styr om den här workern med en ny instruktion.",
+  "dd2c53627c3b52d6": "Modellidentifierare",
+  "b01dbd9e45a0e18e": "Tillgängliga leverantörsmodeller",
+  "f634877bc6530bf9": "Resonemangsnivå",
+  "88aee7b86f1ce02e": "Läser in worktree-diff…",
+  "02dd9858d433ccb6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ändrade filer"
+  ],
+  "03b224bca89ed289": [
+    "Ej committade filer: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "50d704ae6ce1d040": "Diff-utdata har kortats ned för mobil förhandsgranskning.",
+  "4be6f6cb0068c967": "Integrationsstrategi",
+  "b8fea4e2fa2f536c": "Konflikttestkörning",
+  "7f19dec876fd87f1": "Kontrollerar om grenen kan slås samman…",
+  "8c6560a1d7371f83": "Ren sammanslagning",
+  "edfc274857982527": "Konflikter upptäckta",
+  "fa9d43477489d63a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " commits · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "f (+",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " -",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    ")"
+  ],
+  "75173ece42ef9458": [
+    "Workerns worktree har ej committade filer:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8277f7bc84b9357": "Koordinatorns arbetsträd har ej committade ändringar.",
+  "9762cb95fb6cc1d1": [
+    "Filer i konflikt: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "486bf26bf500724b": "Testkörning för förhandsgranskning är inte tillgänglig.",
+  "03906c85e1c1833d": [
+    "Koordinatorns arbetsträd är inte rent:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "75c44ec121765616": "Inga aktiva worktree-workers att konsolidera.",
+  "10f761b6bf75c2c5": "Ren",
+  "6d7ada707cae4c31": "Konflikter",
   "90ad2e9842897efe": "Trådar",
   "f86e230035fbc5eb": "Filtrera ärenden",
   "34bb3200495d37ad": "Filtrera pull requests",

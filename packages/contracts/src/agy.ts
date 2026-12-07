@@ -22,7 +22,7 @@ export const AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH = 5;
 export const AGY_BUDGET_WARNING_MIN_PCT = 50;
 export const AGY_BUDGET_WARNING_MAX_PCT = 99;
 
-export const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
+const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
 export const AgyBotBudgetStatus = Schema.Literals(AGY_BOT_BUDGET_STATUSES);
 export type AgyBotBudgetStatus = typeof AgyBotBudgetStatus.Type;
 

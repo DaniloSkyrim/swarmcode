@@ -63,7 +63,7 @@ export interface RestartWakeTarget {
 const DEFAULT_LOOP_THRESHOLD = 3;
 const MESSAGE_REPEAT_SIMILARITY_THRESHOLD = 0.85;
 
-export function normalizeSignatureText(text: string): string {
+function normalizeSignatureText(text: string): string {
   return text
     .toLowerCase()
     .replace(/#\d+/gu, "#n")
@@ -76,7 +76,7 @@ export function normalizeSignatureText(text: string): string {
 }
 
 /** Token-level Jaccard similarity in [0, 1] used for near-duplicate board post detection. */
-export function textSimilarity(leftRaw: string, rightRaw: string): number {
+function textSimilarity(leftRaw: string, rightRaw: string): number {
   const left = normalizeSignatureText(leftRaw);
   const right = normalizeSignatureText(rightRaw);
   if (left.length === 0 && right.length === 0) return 1;

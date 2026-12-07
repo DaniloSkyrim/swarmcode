@@ -13,66 +13,65 @@ export interface SwarmStrategyDefinition {
   readonly defaultWorkspace: "inherit" | "worktree";
 }
 
-export const SWARM_STRATEGY_DEFINITIONS: Readonly<
-  Record<AgySwarmStrategyMode, SwarmStrategyDefinition>
-> = {
-  coordinator_specialists: {
-    mode: "coordinator_specialists",
-    label: "Coordinator + Specialists",
-    summary:
-      "Decompose the objective into disjoint specialist slices with explicit file ownership, track progress via the Task DAG, and verify before landing.",
-    coordinatorGuidance: [
-      'Split work by subsystem/module so every writer has disjoint `owns[]` patterns (use `workspace:"worktree"` whenever two writers must touch overlapping paths).',
-      'Record tasks in the Task DAG (`t3_swarm{action:"dag"}`) with explicit `dependsOn` edges and assign specialist workers (`backend`, `frontend`, `verifier`).',
-      "Keep coordinator turns concise: monitor progress, unblock dependencies, and run a final verification pass before posting `[done]`.",
-    ],
-    crossProviderHint:
-      "Run implementation specialists on your primary coding model and assign the `verifier` or review slice to a distinct provider/model when available.",
-    defaultWorkspace: "worktree",
-  },
-  fanout_fanin: {
-    mode: "fanout_fanin",
-    label: "Fan-Out / Fan-In",
-    summary:
-      "Shard independent homogeneous work across parallel workers (`n` / `workerTasks`), then converge findings or diffs in a dedicated synthesis phase.",
-    coordinatorGuidance: [
-      'Partition the work into independent, evenly sized shards and launch them in one parallel `t3_swarm{action:"add", wakePolicy:"batch_done", ...}` call.',
-      "Require every shard worker to write detailed output to the shared swarm directory and post a short summary with the artifact path.",
-      "Once all shards complete, run a dedicated fan-in synthesizer (or consolidate directly) that reconciles findings, removes duplicates, and produces one unified deliverable.",
-    ],
-    crossProviderHint:
-      "Use fast, cost-effective models for parallel read-only exploration shards and a high-reasoning model for the fan-in synthesis node.",
-    defaultWorkspace: "inherit",
-  },
-  staged_pipeline: {
-    mode: "staged_pipeline",
-    label: "Staged Pipeline",
-    summary:
-      "Execute sequential dependency stages (Plan -> Implement -> Verify -> Land) enforced through chained Task DAG edges.",
-    coordinatorGuidance: [
-      "Model each phase as a chained Task DAG node (`dependsOn` pointing to the previous stage) so downstream stages start `pending` and automatically transition to `ready` only when upstream stages reach `done`.",
-      "Gate each stage transition with concrete verification evidence (`verificationEvidence`) before launching the next stage's worker.",
-      "Do not launch downstream writers while an upstream design/contract stage is still open.",
-    ],
-    crossProviderHint:
-      "Use a high-reasoning model for design/planning and final verification gates, and specialized fast coding models for the middle implementation stage.",
-    defaultWorkspace: "worktree",
-  },
-  adversarial: {
-    mode: "adversarial",
-    label: "Adversarial Review",
-    summary:
-      "Pair builders against independent red-team critics and a `readOnly:true` auditor across distinct providers to eliminate blind spots.",
-    coordinatorGuidance: [
-      "Assign a builder to produce the solution in an isolated worktree, then dispatch an adversarial `critic`/`challenger` (and optional `readOnly:true` `auditor`) to actively try to break assumptions, edge cases, and security boundaries.",
-      "Require concrete repros or file/line citations for every objection; iterate fix -> re-challenge rounds until the auditor signs off cleanly.",
-      "Track each adversarial gate in the Task DAG so unresolved critiques visibly block final sign-off.",
-    ],
-    crossProviderHint:
-      "Strongly prefer cross-provider diversity: run the builder on one provider (e.g. Claude/Antigravity) and the adversarial critic/auditor on a different provider family (e.g. Codex/Gemini) to minimize correlated blind spots.",
-    defaultWorkspace: "worktree",
-  },
-};
+const SWARM_STRATEGY_DEFINITIONS: Readonly<Record<AgySwarmStrategyMode, SwarmStrategyDefinition>> =
+  {
+    coordinator_specialists: {
+      mode: "coordinator_specialists",
+      label: "Coordinator + Specialists",
+      summary:
+        "Decompose the objective into disjoint specialist slices with explicit file ownership, track progress via the Task DAG, and verify before landing.",
+      coordinatorGuidance: [
+        'Split work by subsystem/module so every writer has disjoint `owns[]` patterns (use `workspace:"worktree"` whenever two writers must touch overlapping paths).',
+        'Record tasks in the Task DAG (`t3_swarm{action:"dag"}`) with explicit `dependsOn` edges and assign specialist workers (`backend`, `frontend`, `verifier`).',
+        "Keep coordinator turns concise: monitor progress, unblock dependencies, and run a final verification pass before posting `[done]`.",
+      ],
+      crossProviderHint:
+        "Run implementation specialists on your primary coding model and assign the `verifier` or review slice to a distinct provider/model when available.",
+      defaultWorkspace: "worktree",
+    },
+    fanout_fanin: {
+      mode: "fanout_fanin",
+      label: "Fan-Out / Fan-In",
+      summary:
+        "Shard independent homogeneous work across parallel workers (`n` / `workerTasks`), then converge findings or diffs in a dedicated synthesis phase.",
+      coordinatorGuidance: [
+        'Partition the work into independent, evenly sized shards and launch them in one parallel `t3_swarm{action:"add", wakePolicy:"batch_done", ...}` call.',
+        "Require every shard worker to write detailed output to the shared swarm directory and post a short summary with the artifact path.",
+        "Once all shards complete, run a dedicated fan-in synthesizer (or consolidate directly) that reconciles findings, removes duplicates, and produces one unified deliverable.",
+      ],
+      crossProviderHint:
+        "Use fast, cost-effective models for parallel read-only exploration shards and a high-reasoning model for the fan-in synthesis node.",
+      defaultWorkspace: "inherit",
+    },
+    staged_pipeline: {
+      mode: "staged_pipeline",
+      label: "Staged Pipeline",
+      summary:
+        "Execute sequential dependency stages (Plan -> Implement -> Verify -> Land) enforced through chained Task DAG edges.",
+      coordinatorGuidance: [
+        "Model each phase as a chained Task DAG node (`dependsOn` pointing to the previous stage) so downstream stages start `pending` and automatically transition to `ready` only when upstream stages reach `done`.",
+        "Gate each stage transition with concrete verification evidence (`verificationEvidence`) before launching the next stage's worker.",
+        "Do not launch downstream writers while an upstream design/contract stage is still open.",
+      ],
+      crossProviderHint:
+        "Use a high-reasoning model for design/planning and final verification gates, and specialized fast coding models for the middle implementation stage.",
+      defaultWorkspace: "worktree",
+    },
+    adversarial: {
+      mode: "adversarial",
+      label: "Adversarial Review",
+      summary:
+        "Pair builders against independent red-team critics and a `readOnly:true` auditor across distinct providers to eliminate blind spots.",
+      coordinatorGuidance: [
+        "Assign a builder to produce the solution in an isolated worktree, then dispatch an adversarial `critic`/`challenger` (and optional `readOnly:true` `auditor`) to actively try to break assumptions, edge cases, and security boundaries.",
+        "Require concrete repros or file/line citations for every objection; iterate fix -> re-challenge rounds until the auditor signs off cleanly.",
+        "Track each adversarial gate in the Task DAG so unresolved critiques visibly block final sign-off.",
+      ],
+      crossProviderHint:
+        "Strongly prefer cross-provider diversity: run the builder on one provider (e.g. Claude/Antigravity) and the adversarial critic/auditor on a different provider family (e.g. Codex/Gemini) to minimize correlated blind spots.",
+      defaultWorkspace: "worktree",
+    },
+  };
 
 export function getSwarmStrategyDefinition(
   strategy: AgySwarmStrategyMode,

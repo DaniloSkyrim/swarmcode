@@ -37,7 +37,7 @@ export interface WorktreePreviewTarget {
   readonly worktreePath: string;
 }
 
-export const DEFAULT_WORKTREE_DIFF_MAX_BYTES = 128 * 1024;
+const DEFAULT_WORKTREE_DIFF_MAX_BYTES = 128 * 1024;
 const GIT_OID_HEX_PATTERN = /^[0-9a-f]{40,64}$/iu;
 
 export function parseGitVersion(versionStdout: string): readonly [number, number] | null {
@@ -109,7 +109,7 @@ export function parseNumstat(stdout: string): {
   };
 }
 
-export function parseNameStatus(
+function parseNameStatus(
   stdout: string,
 ): ReadonlyArray<{ readonly status: string; readonly path: string }> {
   const out: Array<{ readonly status: string; readonly path: string }> = [];

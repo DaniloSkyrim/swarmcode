@@ -134,6 +134,7 @@ import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { AGY_MENU_ITEM_ID_PREFIX } from "../../agy/agyMenuItems";
+import { SwarmStrategyPicker } from "../../agy/swarm";
 import { useAgyUiCommands } from "../../agy/useAgyUiCommands";
 import {
   agyNativeCommandNames,
@@ -4689,6 +4690,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   >
                     {composerControls}
+                    <SwarmStrategyPicker
+                      composerText={prompt}
+                      onComposerTextChange={setPrompt}
+                      disabled={isSendBusy}
+                    />
                   </div>
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.

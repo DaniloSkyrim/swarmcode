@@ -20,7 +20,7 @@ export type DagMutationOutcome =
   | { readonly ok: true; readonly dag: AgySwarmTaskGraph; readonly message: string }
   | { readonly ok: false; readonly error: string };
 
-export function normalizeOwnershipPattern(raw: string): string {
+function normalizeOwnershipPattern(raw: string): string {
   return raw
     .trim()
     .replaceAll("\\", "/")
@@ -274,7 +274,7 @@ export function detectDagCycle(
   return null;
 }
 
-export function validateDagStructure(
+function validateDagStructure(
   nodes: ReadonlyArray<Pick<AgySwarmTaskNode, "id" | "dependsOn">>,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
   const ids = new Set<string>();
@@ -305,7 +305,7 @@ export function validateDagStructure(
 }
 
 /** Reconciles dependency-driven node statuses (pending<->ready and auto-block/unblock on dep failure). */
-export function reconcileDagStates(
+function reconcileDagStates(
   nodes: ReadonlyArray<AgySwarmTaskNode>,
 ): ReadonlyArray<AgySwarmTaskNode> {
   const working: AgySwarmTaskNode[] = nodes.map((node) => ({ ...node }));
@@ -364,7 +364,7 @@ export function reconcileDagStates(
 }
 
 /** Computes ownership conflicts across active DAG nodes owned by distinct members. */
-export function detectOwnershipConflicts(
+function detectOwnershipConflicts(
   nodes: ReadonlyArray<AgySwarmTaskNode>,
   memberWorkspaces: ReadonlyMap<string, "inherit" | "worktree">,
 ): ReadonlyArray<AgySwarmOwnershipConflict> {
