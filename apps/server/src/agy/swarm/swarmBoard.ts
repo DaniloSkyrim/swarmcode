@@ -1,12 +1,20 @@
 // Pure swarm board model: membership, posts, mentions, who wakes, and stall detection.
 // Persistence, threads and wakes live in AgySwarm.ts.
 import type {
+  AgyBotBudgetStatus,
+  AgyFallbackModelEntry,
+  AgyOperationalBudget,
   AgySwarmKind,
   AgySwarmMemberFailureClass,
   AgySwarmPlan,
   AgySwarmPostKind,
+  AgySwarmStrategyMode,
+  BotId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+import { globPatternsOverlap } from "./swarmDag.ts";
 
 export const COORDINATOR = "coordinator";
 export const MAIN_CHANNEL = "main";
@@ -105,6 +113,17 @@ export interface StoredMember {
   /** `swarm_wait{mentions_only:false}` parks the member on any post in its channels. */
   wakeOnAny: boolean;
   metrics?: StoredMemberMetrics;
+  reasoningEffort?: string | null;
+  botId?: BotId | null;
+  botName?: string | null;
+  botHandle?: string | null;
+  paused?: boolean;
+  fallbackModels?: ReadonlyArray<AgyFallbackModelEntry>;
+  failoverCount?: number;
+  activeFailoverFrom?: string | null;
+  budget?: AgyOperationalBudget | null;
+  budgetStatus?: AgyBotBudgetStatus;
+  estimatedCostUsd?: number;
 }
 
 export interface StoredPost {
@@ -148,6 +167,16 @@ export interface StoredSwarm {
   stall: StallAlert | null;
   /** Active `batch_done` wake barriers persisted across server restarts. */
   activeWakeBatches?: StoredWakeBatch[];
+  originBotId?: BotId;
+  originThreadId?: ThreadId;
+  pendingConsolidationId?: string;
+  pendingStrategy?: AgySwarmStrategyMode;
+  landedStats?: {
+    filesChanged: number;
+    insertions: number;
+    deletions: number;
+    commitsLanded: number;
+  };
 }
 
 export function newSwarm(input: {
@@ -236,22 +265,8 @@ export interface OwnershipOverlap {
   readonly otherPath: string;
 }
 
-function normalizeOwnershipPath(raw: string): string {
-  return raw
-    .trim()
-    .replaceAll("\\", "/")
-    .replace(/^\.\/+/u, "")
-    .replace(/\/+\*\*$/u, "")
-    .replace(/\/+\*$/u, "")
-    .replace(/\/+$/u, "");
-}
-
 function ownershipPathsOverlap(leftRaw: string, rightRaw: string): boolean {
-  const left = normalizeOwnershipPath(leftRaw);
-  const right = normalizeOwnershipPath(rightRaw);
-  if (left === "" || left === "." || left === "*" || left === "**") return true;
-  if (right === "" || right === "." || right === "*" || right === "**") return true;
-  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+  return globPatternsOverlap(leftRaw, rightRaw);
 }
 
 /**

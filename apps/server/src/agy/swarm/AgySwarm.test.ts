@@ -2327,7 +2327,7 @@ it.effect(
         assert.strictEqual(launchedPrompts[before]!.interactionMode, "default");
         assert.strictEqual(launchedPrompts[before]!.runtimeMode, "full-access");
         assert.deepStrictEqual(launchedPrompts[before]!.linkOrigin, origin);
-        assert.strictEqual(launchedPrompts[before + 1]!.interactionMode, "default");
+        assert.strictEqual(launchedPrompts[before + 1]!.interactionMode, "plan");
         assert.strictEqual(launchedPrompts[before + 1]!.runtimeMode, "full-access");
         assert.deepStrictEqual(launchedPrompts[before + 1]!.linkOrigin, origin);
       }),
@@ -3336,7 +3336,10 @@ it.effect(
           yield* swarm.post(workerId, { text: "important board update" });
           yield* TestClock.adjust("260 millis");
           const boardSnap = yield* Queue.take(snapshots);
-          assert.isTrue(boardSnap?.posts.some((p) => p.text === "important board update"));
+          assert.isTrue(
+            boardSnap?.postsOmitted === true &&
+              boardSnap?.postsDelta?.some((p) => p.text === "important board update") === true,
+          );
 
           // Stop board watcher before isolating activeChanges and stale activeSnapshot scanning.
           yield* Fiber.interrupt(watcher);
@@ -4838,7 +4841,7 @@ it.effect(
         assert.isAbove(rtIdx, forkIdx);
         assert.isAbove(imIdx, rtIdx);
         assert.strictEqual(auditorCmds[rtIdx]!.runtimeMode, "full-access");
-        assert.strictEqual(auditorCmds[imIdx]!.interactionMode, "default");
+        assert.strictEqual(auditorCmds[imIdx]!.interactionMode, "plan");
         assert.isAbove(sent.length, sentBefore);
         assert.strictEqual(sent.at(-1)!.threadId, auditorId);
 

@@ -317,3 +317,109 @@ it.effect("forwards one-shot add metadata (title/plan/wakePolicy) and batch kill
     assert.deepStrictEqual(landCalls, [{ name: "api", strategy: "squash", killAfter: true }]);
   });
 });
+
+it("exposes minimal..xhigh reasoningEffort description and decodes M4 swarm actions", () => {
+  const swarmProps = advertisedJsonSchema(SwarmToolkit.tools.t3_swarm).properties as Record<
+    string,
+    { description?: string; enum?: string[] }
+  >;
+  assert.include(swarmProps.reasoningEffort?.description ?? "", "minimal");
+  assert.include(swarmProps.reasoningEffort?.description ?? "", "xhigh");
+  for (const action of ["dag", "pause", "resume", "redirect", "budget", "consolidate"]) {
+    assert.include(swarmProps.action?.enum ?? [], action);
+  }
+
+  const decode = Schema.decodeUnknownSync(SwarmToolkit.tools.t3_swarm.parametersSchema);
+  const addWithM4 = decode({
+    action: "add",
+    name: "specialist",
+    brief: "implement dag",
+    strategy: "staged_pipeline",
+    botId: "bot-1",
+    fallbackModels: ["codex/gpt-5.4"],
+    budget: { maxTokensPerRun: 50_000, onExceed: "pause_and_ask" },
+    taskNodeIds: ["stage-1-plan"],
+  });
+  assert.strictEqual(addWithM4.botId, "bot-1");
+  assert.deepStrictEqual(addWithM4.taskNodeIds, ["stage-1-plan"]);
+
+  const dagMut = decode({
+    action: "dag",
+    op: "upsert_node",
+    dagNodes: [{ id: "n1", title: "Contracts", owns: ["packages/contracts/**"] }],
+  });
+  assert.strictEqual(dagMut.op, "upsert_node");
+});
+
+it.effect(
+  "blocks readOnly swarm workers from mutating t3_swarm actions while allowing status/models",
+  () => {
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("env:test"),
+        requestNamespace: "thread:ro-worker",
+        thread: {
+          threadId: ThreadId.make("thread:ro-worker"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerSessionId: "session:ro",
+        },
+        client: undefined,
+        issuedAt: 0,
+        capabilities: new Set(["orchestration" as const]),
+      }),
+      Layer.mock(AgySwarm.AgySwarm)({
+        status: () => Effect.succeed("ok status"),
+        models: () => Effect.succeed("ok models"),
+        land: () => Effect.succeed("should not run"),
+        kill: () => Effect.succeed("should not run"),
+        pause: () => Effect.succeed("should not run"),
+        memberForThread: () =>
+          Effect.succeed({
+            swarmId: "swarm-1",
+            memberName: "auditor",
+            role: "worker" as const,
+            readOnly: true,
+            coordinatorThreadId: ThreadId.make("thread:coord"),
+          }),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (threadId) =>
+          Effect.succeed({
+            id: threadId,
+            archivedAt: null,
+            deletedAt: null,
+            activeRunId: RunId.make("run:ro"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            runtimeMode: "full-access",
+            interactionMode: "plan",
+            linkOrigin: null,
+          } as never),
+      }),
+    );
+    return Effect.gen(function* () {
+      const toolkit = yield* SwarmToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(dependencies)),
+        ),
+      );
+      const statusRes = yield* toolkit
+        .handle("t3_swarm", { action: "status" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      assert.isFalse(statusRes.at(-1)?.isFailure);
+
+      for (const payload of [
+        { action: "land" as const, name: "builder" },
+        { action: "kill" as const, name: "builder" },
+        { action: "pause" as const, name: "builder" },
+        { action: "dag" as const, op: "remove_node" as const, nodeId: "n1" },
+      ]) {
+        const res = yield* toolkit
+          .handle("t3_swarm", payload)
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+        const last = res.at(-1);
+        assert.isTrue(last?.isFailure);
+        assert.strictEqual((last?.result as { code?: string })?.code, "capability_denied");
+      }
+    });
+  },
+);

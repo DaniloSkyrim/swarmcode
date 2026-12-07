@@ -81,7 +81,11 @@ import {
   isSlashCommandMessage,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
-import { detectAgyBoardCommandKind, expandAgyMessage } from "../agy/agyPromptExpansion.ts";
+import {
+  detectAgyBoardCommandKind,
+  detectAgyBoardCommandStrategy,
+  expandAgyMessage,
+} from "../agy/agyPromptExpansion.ts";
 import {
   activeSwarmKind,
   isActiveSwarmCoordinator,
@@ -1350,7 +1354,12 @@ export const layer: Layer.Layer<
       // Turn 1 MCP tools/list exposes swarm tools eagerly and open deferred sessions get list_changed.
       const pendingBoardKind = detectAgyBoardCommandKind(providerMessage.text);
       if (pendingBoardKind !== null) {
-        rememberPendingSwarmKind(serverConfig.stateDir, projection.thread.id, pendingBoardKind);
+        rememberPendingSwarmKind(
+          serverConfig.stateDir,
+          projection.thread.id,
+          pendingBoardKind,
+          detectAgyBoardCommandStrategy(providerMessage.text),
+        );
       }
       const sessionResult = yield* Effect.result(
         providerSessions.open({

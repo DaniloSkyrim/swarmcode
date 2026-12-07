@@ -121,6 +121,18 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [AGY_WS_METHODS.swarmRetry]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmSnapshot]: AuthOrchestrationReadScope,
+  [AGY_WS_METHODS.swarmSetModel]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmPause]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmResume]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmRedirect]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmLand]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmLandBatch]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmWorktreePreview]: AuthOrchestrationReadScope,
+  [AGY_WS_METHODS.swarmWorktreeDiff]: AuthOrchestrationReadScope,
+  [AGY_WS_METHODS.swarmMutateDag]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmUpdateBudgets]: AuthOrchestrationOperateScope,
+  [AGY_WS_METHODS.swarmChannel]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.profileGet]: AuthOrchestrationReadScope,
   [AGY_BOTS_V2_WS_METHODS.profileUpdate]: AuthOrchestrationOperateScope,
@@ -224,6 +236,9 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (method === AGY_WS_METHODS.swarmLand || method === AGY_WS_METHODS.swarmLandBatch) {
+    return [AuthOrchestrationOperateScope, AuthSourceControlWriteScope];
   }
   if (method === AGY_BOTS_V2_WS_METHODS.workflowReplay) {
     return [AuthOrchestrationOperateScope, AuthPreviewOperateScope];

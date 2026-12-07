@@ -1,10 +1,12 @@
 import {
+  AGY_WS_METHODS,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
+  clientRpcRequiredScopes,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
@@ -86,6 +88,38 @@ describe("RPC authorization scopes", () => {
 
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
+  });
+
+  it("declares read/operate/source-control scopes for all 12 M4 Swarm v2 RPC methods", () => {
+    for (const readMethod of [
+      AGY_WS_METHODS.swarmSnapshot,
+      AGY_WS_METHODS.swarmWorktreePreview,
+      AGY_WS_METHODS.swarmWorktreeDiff,
+    ]) {
+      expect(requiredScopeForRpcMethod(readMethod)).toBe(AuthOrchestrationReadScope);
+      expect(clientRpcRequiredScopes(readMethod, {})).toEqual([AuthOrchestrationReadScope]);
+    }
+
+    for (const operateMethod of [
+      AGY_WS_METHODS.swarmSetModel,
+      AGY_WS_METHODS.swarmPause,
+      AGY_WS_METHODS.swarmResume,
+      AGY_WS_METHODS.swarmRedirect,
+      AGY_WS_METHODS.swarmMutateDag,
+      AGY_WS_METHODS.swarmUpdateBudgets,
+      AGY_WS_METHODS.swarmChannel,
+    ]) {
+      expect(requiredScopeForRpcMethod(operateMethod)).toBe(AuthOrchestrationOperateScope);
+      expect(clientRpcRequiredScopes(operateMethod, {})).toEqual([AuthOrchestrationOperateScope]);
+    }
+
+    for (const landMethod of [AGY_WS_METHODS.swarmLand, AGY_WS_METHODS.swarmLandBatch]) {
+      expect(requiredScopeForRpcMethod(landMethod)).toBe(AuthOrchestrationOperateScope);
+      expect(clientRpcRequiredScopes(landMethod, {})).toEqual([
+        AuthOrchestrationOperateScope,
+        AuthSourceControlWriteScope,
+      ]);
+    }
   });
 });
 

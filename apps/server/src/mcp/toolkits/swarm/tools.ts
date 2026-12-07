@@ -19,6 +19,29 @@ const dependencies = [
   AgySwarm.AgySwarm,
 ];
 
+// Flat Antigravity-compatible schemas (no NullOr/Union/Record -> zero anyOf/oneOf).
+const SwarmBudgetSpec = Schema.Struct({
+  maxTokensPerRun: Schema.optional(Schema.Finite),
+  maxTurnsPerRun: Schema.optional(Schema.Finite),
+  maxDurationSec: Schema.optional(Schema.Finite),
+  maxDailyTokens: Schema.optional(Schema.Finite),
+  maxDailySpendUsd: Schema.optional(Schema.Finite),
+  warningThresholdPct: Schema.optional(Schema.Finite),
+  onExceed: Schema.optional(Schema.String),
+});
+
+const SwarmDagNodeSpec = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  status: Schema.optional(Schema.String),
+  owner: Schema.optional(Schema.String),
+  dependsOn: Schema.optional(Schema.Array(Schema.String)),
+  owns: Schema.optional(Schema.Array(Schema.String)),
+  stage: Schema.optional(Schema.String),
+  blockedReason: Schema.optional(Schema.String),
+  verificationEvidence: Schema.optional(Schema.String),
+});
+
 const SwarmWorkerSpec = Schema.Struct({
   name: Schema.String,
   brief: Schema.String,
@@ -30,6 +53,10 @@ const SwarmWorkerSpec = Schema.Struct({
   owns: Schema.optional(Schema.Array(Schema.String)),
   readOnly: Schema.optional(Schema.Boolean),
   manager: Schema.optional(Schema.Boolean),
+  botId: Schema.optional(Schema.String),
+  fallbackModels: Schema.optional(Schema.Array(Schema.String)),
+  budget: Schema.optional(SwarmBudgetSpec),
+  taskNodeIds: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const SwarmPlanTaskEntry = Schema.Struct({
@@ -39,9 +66,8 @@ const SwarmPlanTaskEntry = Schema.Struct({
 
 const SwarmTool = Tool.make("t3_swarm", {
   description:
-    "Manage a T3 Code swarm on a shared board (never use native swarm). Keep coordinator turns short. " +
-    "Actions: status, models, add (single, pool n/workerTasks, or batch workers + optional title/goal/planTasks/wakePolicy), " +
-    "kill (name/names[]; force:true), land (merge/squash/cherry-pick worktree branch; killAfter:true), model (omit name for self; resume:true), title, plan, channel.",
+    "Manage a T3 Code swarm on a shared board. Actions: status, models, add, kill, land, model, " +
+    "title, plan, channel, dag, pause, resume, redirect, budget, consolidate.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "status",
@@ -53,55 +79,46 @@ const SwarmTool = Tool.make("t3_swarm", {
       "title",
       "plan",
       "channel",
+      "dag",
+      "pause",
+      "resume",
+      "redirect",
+      "budget",
+      "consolidate",
     ]),
-    name: Schema.optional(Schema.String).annotate({
-      description: "Worker name (add/kill/land/model; omit on model for self) or channel member.",
-    }),
-    names: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "kill: multiple worker names.",
-    }),
-    brief: Schema.optional(Schema.String).annotate({
-      description: "add: worker prompt.",
-    }),
-    model: Schema.optional(Schema.String).annotate({
-      description: 'add/model: "<instance>/<model>" or "<model>".',
-    }),
+    name: Schema.optional(Schema.String),
+    names: Schema.optional(Schema.Array(Schema.String)),
+    brief: Schema.optional(Schema.String),
+    model: Schema.optional(Schema.String),
     reasoningEffort: Schema.optional(Schema.String).annotate({
-      description: 'add/model: effort ("low"|"medium"|"high").',
+      description: '"minimal"|"low"|"medium"|"high"|"xhigh"',
     }),
-    n: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))).annotate({
-      description: "add: pool size (name-1..n).",
-    }),
-    workerTasks: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "add: per-worker slices.",
-    }),
-    workers: Schema.optional(Schema.Array(SwarmWorkerSpec)).annotate({
-      description: "add: parallel distinct workers.",
-    }),
-    fork: Schema.optional(Schema.String).annotate({
-      description: "add: fork source member.",
-    }),
+    n: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))),
+    workerTasks: Schema.optional(Schema.Array(Schema.String)),
+    workers: Schema.optional(Schema.Array(SwarmWorkerSpec)),
+    fork: Schema.optional(Schema.String),
     workspace: Schema.optional(Schema.Literals(["inherit", "worktree"])),
     channels: Schema.optional(Schema.Array(Schema.String)),
     owns: Schema.optional(Schema.Array(Schema.String)),
     readOnly: Schema.optional(Schema.Boolean),
     manager: Schema.optional(Schema.Boolean),
-    wakePolicy: Schema.optional(AgySwarmWakePolicy).annotate({
-      description: 'add: default "batch_done" for >1 workers.',
-    }),
+    botId: Schema.optional(Schema.String),
+    fallbackModels: Schema.optional(Schema.Array(Schema.String)),
+    budget: Schema.optional(SwarmBudgetSpec),
+    taskNodeIds: Schema.optional(Schema.Array(Schema.String)),
+    wakePolicy: Schema.optional(AgySwarmWakePolicy),
     batchWakeTimeoutSec: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 900 })),
     ),
-    force: Schema.optional(Schema.Boolean).annotate({
-      description: "kill: discard dirty/unmerged worktree.",
-    }),
-    strategy: Schema.optional(Schema.Literals(["merge", "squash", "cherry-pick"])).annotate({
-      description: "land: integration strategy (default merge).",
-    }),
-    killAfter: Schema.optional(Schema.Boolean).annotate({
-      description: "land: retire worker after landing.",
-    }),
+    force: Schema.optional(Schema.Boolean),
+    strategy: Schema.optional(Schema.String),
+    killAfter: Schema.optional(Schema.Boolean),
+    stopOnConflict: Schema.optional(Schema.Boolean),
+    stopIfWorking: Schema.optional(Schema.Boolean),
     resume: Schema.optional(Schema.Boolean),
+    resetExceeded: Schema.optional(Schema.Boolean),
+    message: Schema.optional(Schema.String),
+    instruction: Schema.optional(Schema.String),
     all: Schema.optional(Schema.Boolean),
     title: Schema.optional(Schema.String),
     kind: Schema.optional(AgySwarmKind),
@@ -115,9 +132,12 @@ const SwarmTool = Tool.make("t3_swarm", {
     milestones: Schema.optional(AgySwarmPlan.fields.milestones),
     rounds: Schema.optional(AgySwarmPlan.fields.rounds),
     finalAudit: Schema.optional(AgySwarmPlan.fields.finalAudit),
-    op: Schema.optional(Schema.Literals(["create", "join", "leave", "archive", "list"])),
+    op: Schema.optional(Schema.String),
     channel: Schema.optional(Schema.String),
     topic: Schema.optional(Schema.String),
+    nodeId: Schema.optional(Schema.String),
+    nodeStatus: Schema.optional(Schema.String),
+    dagNodes: Schema.optional(Schema.Array(SwarmDagNodeSpec)),
   }),
   success: Schema.Struct({ result: Schema.String }),
   failure: OrchestratorMcpFailure,
