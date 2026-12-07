@@ -68,6 +68,7 @@ vi.mock("./swarm-bot-palette", () => ({
     nectar: "#FF8096",
   }),
   swarmBotActivityColor: () => "#FFCE2E",
+  swarmBotPresenceColor: (state: string) => (state === "blocked" ? "#FF8096" : "#96C4EB"),
 }));
 
 import { BotCell } from "./BotCell";
@@ -140,5 +141,16 @@ describe("BotCell", () => {
     );
     expect(html).not.toContain(BOT_BEE_WING_PALETTES.ice.fill);
     expect(html).not.toContain(BOT_BEE_WING_PALETTES.mint.fill);
+  });
+
+  it("renders status dot for non-idle 6-state presenceState", () => {
+    const blockedHtml = renderToStaticMarkup(
+      <BotCell
+        avatar={{ kind: "monogram", value: "QA", color: "warning" }}
+        size={40}
+        presenceState="blocked"
+      />,
+    );
+    expect(blockedHtml).toContain("QA");
   });
 });

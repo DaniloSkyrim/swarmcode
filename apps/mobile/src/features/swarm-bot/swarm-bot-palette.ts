@@ -1,5 +1,5 @@
 // Fork: Swarm Bot's own colours, taken from the Swarmcode bee: a hive at night, wing glass by day.
-import type { BotAvatar } from "@t3tools/contracts";
+import type { AgyBotBudgetStatus, AgyBotPresenceState, BotAvatar } from "@t3tools/contracts";
 import {
   BEE_HIVE_PALETTE,
   BEE_WING_PALETTE,
@@ -47,6 +47,35 @@ export function swarmBotActivityColor(
     case "error":
       return palette.nectar;
     case "idle":
+      return palette.inkMuted;
+  }
+}
+
+export function swarmBotPresenceColor(
+  state: AgyBotPresenceState,
+  palette: SwarmBotPalette,
+): string {
+  switch (state) {
+    case "waiting_approval":
+    case "running_routine":
+      return palette.honeyInk;
+    case "blocked":
+      return palette.nectar;
+    case "working":
+    case "thinking":
+      return palette.wing;
+    case "idle":
+      return palette.inkMuted;
+  }
+}
+
+export function swarmBotBudgetColor(status: AgyBotBudgetStatus, palette: SwarmBotPalette): string {
+  switch (status) {
+    case "exceeded":
+      return palette.nectar;
+    case "warning":
+      return palette.honeyInk;
+    case "ok":
       return palette.inkMuted;
   }
 }

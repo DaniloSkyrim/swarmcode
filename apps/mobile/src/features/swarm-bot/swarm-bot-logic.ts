@@ -1,8 +1,40 @@
-// Fork: Swarm Bot's pure rules, kept apart from the screens so they can be tested.
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+// Fork: Swarm Bot's pure rules, delegating presence/sorting/budget selectors to shared client-runtime.
 import {
+  botThreadOwners,
+  computeBudgetUtilization,
+  presenceStateToLegacyActivity,
+  resolveUnifiedBotPresence,
+  sortHiveBots,
+  summarizePresenceCounts,
+  threadOwnerKey,
+  threadsOwnedByBot,
+  withUnifiedBotPresence,
+  type AgyBotPresenceCounts,
+  type AgyBudgetDimension,
+  type AgyBudgetUtilizationSummary,
+  type UnifiedBotFallbackThread,
+  type UnifiedBotOwnedThread,
+  type UnifiedBotOwner,
+  type UnifiedBotPresence,
+} from "@t3tools/client-runtime/agy/selectors";
+import {
+  AGY_BUDGET_WARNING_MAX_PCT,
+  AGY_BUDGET_WARNING_MIN_PCT,
+  AGY_FAILOVER_COOLDOWN_MAX_SEC,
+  AGY_FAILOVER_COOLDOWN_MIN_SEC,
   BOT_HANDLE_PATTERN,
+  type AgyAutonomyApprovalGate,
+  type AgyBotAutonomyLevel,
+  type AgyBotAutonomyPolicy,
+  type AgyBotBudgetStatus,
+  type AgyBotBudgetUsageSnapshot,
+  type AgyBotMemoryCategory,
+  type AgyBotMemorySource,
+  type AgyBotPresenceState,
+  type AgyBudgetExceedAction,
+  type AgyFailoverTrigger,
+  type AgyFallbackModelEntry,
+  type AgyOperationalBudget,
   type BotBeeArchetype,
   type BotBeeWingTint,
   type BotConnectedAppCatalogEntryContract,
@@ -13,14 +45,31 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ServerConfig,
-  type ThreadId,
 } from "@t3tools/contracts";
 import type { BotActivityStatus } from "@t3tools/shared/beePersonality";
-import { msg, plural, part, type Msg } from "gt-react-native";
+import { msg, part, plural, type Msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
-import { resolveThreadListV2Status } from "../threads/threadListV2";
+
+export {
+  botThreadOwners,
+  computeBudgetUtilization,
+  presenceStateToLegacyActivity,
+  resolveUnifiedBotPresence,
+  sortHiveBots,
+  summarizePresenceCounts,
+  threadOwnerKey,
+  threadsOwnedByBot,
+  withUnifiedBotPresence,
+  type AgyBotPresenceCounts,
+  type AgyBudgetDimension,
+  type AgyBudgetUtilizationSummary,
+  type UnifiedBotFallbackThread,
+  type UnifiedBotOwnedThread,
+  type UnifiedBotOwner,
+  type UnifiedBotPresence,
+};
 
 export interface MobileBotActivity {
   readonly activity: BotActivityStatus;
@@ -29,142 +78,10 @@ export interface MobileBotActivity {
   readonly activeThreadsCount: number;
 }
 
-export type MobileBotOwner = Pick<BotSummary, "id" | "mainThreadId"> & {
+export type MobileBotWithPresence = BotSummary & {
   readonly environmentId: EnvironmentId;
+  readonly presence: UnifiedBotPresence;
 };
-
-export type MobileBotWithActivity = BotSummary & MobileBotActivity;
-
-export type MobileBotOwnedThread = Pick<
-  EnvironmentThreadShell,
-  "id" | "environmentId" | "lineage"
-> & {
-  readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | null;
-};
-
-type MobileBotActivityThread = MobileBotOwnedThread &
-  Parameters<typeof resolveThreadListV2Status>[0] &
-  Pick<EnvironmentThreadShell, "archivedAt">;
-
-const MAX_DELEGATION_DEPTH = 32;
-
-const threadKeyOf = (environmentId: EnvironmentId, threadId: ThreadId) =>
-  scopedThreadKey(scopeThreadRef(environmentId, threadId));
-
-function ownedParentKey(thread: MobileBotOwnedThread): string | null {
-  if (
-    thread.lineage.relationshipToParent === "subagent" &&
-    thread.lineage.parentThreadId !== null
-  ) {
-    return threadKeyOf(thread.environmentId, thread.lineage.parentThreadId);
-  }
-  const from = thread.delegatedFrom;
-  return from == null ? null : threadKeyOf(from.environmentId, from.threadId);
-}
-
-/** Which bot owns each thread: its main chat and everything delegated from it across linked servers. */
-export function mobileBotThreadOwners<B extends MobileBotOwner, T extends MobileBotOwnedThread>(
-  bots: readonly B[],
-  threads: readonly T[],
-): ReadonlyMap<string, B> {
-  const owners = new Map<string, B | null>();
-  for (const bot of bots) {
-    if (bot.mainThreadId !== null)
-      owners.set(threadKeyOf(bot.environmentId, bot.mainThreadId), bot);
-  }
-  const byKey = new Map(
-    threads.map((thread) => [threadKeyOf(thread.environmentId, thread.id), thread]),
-  );
-  const resolve = (key: string, depth: number): B | null => {
-    const known = owners.get(key);
-    if (known !== undefined) return known;
-    const thread = byKey.get(key);
-    const parent =
-      thread === undefined || depth >= MAX_DELEGATION_DEPTH ? null : ownedParentKey(thread);
-    const owner = parent === null ? null : resolve(parent, depth + 1);
-    owners.set(key, owner);
-    return owner;
-  };
-  const result = new Map<string, B>();
-  for (const key of byKey.keys()) {
-    const owner = resolve(key, 0);
-    if (owner !== null) result.set(key, owner);
-  }
-  return result;
-}
-
-export function mobileThreadOwnerKey(
-  thread: Pick<MobileBotOwnedThread, "environmentId" | "id">,
-): string {
-  return threadKeyOf(thread.environmentId, thread.id);
-}
-
-export function threadsOwnedByMobileBot<T extends MobileBotOwnedThread>(
-  bot: MobileBotOwner,
-  threads: readonly T[],
-): T[] {
-  const owners = mobileBotThreadOwners([bot], threads);
-  return threads.filter((thread) => owners.has(mobileThreadOwnerKey(thread)));
-}
-
-export function resolveMobileBotActivity(
-  threads: readonly MobileBotActivityThread[],
-): MobileBotActivity {
-  let approvals = 0;
-  let questions = 0;
-  let activeThreadsCount = 0;
-  let failed = false;
-  for (const thread of threads) {
-    if (thread.archivedAt !== null) continue;
-    const status = resolveThreadListV2Status({ ...thread, pendingGuestMessageCount: 0 });
-    if (status === "approval") {
-      approvals += 1;
-      activeThreadsCount += 1;
-    } else if (status === "input") {
-      questions += 1;
-      activeThreadsCount += 1;
-    } else if (
-      status === "working" ||
-      (status === "waiting" && thread.runtime?.status === "running")
-    ) {
-      activeThreadsCount += 1;
-    } else if (status === "failed") {
-      failed = true;
-    }
-  }
-  const activity: BotActivityStatus =
-    approvals > 0
-      ? "needs_approval"
-      : questions > 0
-        ? "needs_input"
-        : activeThreadsCount > 0
-          ? "working"
-          : failed
-            ? "error"
-            : "idle";
-  return {
-    activity,
-    pendingApprovalsCount: approvals,
-    pendingQuestionsCount: questions,
-    activeThreadsCount,
-  };
-}
-
-export function withEffectiveMobileBotActivity<
-  B extends MobileBotOwner,
-  T extends MobileBotActivityThread,
->(bots: readonly B[], threads: readonly T[]): (B & MobileBotActivity)[] {
-  const owners = mobileBotThreadOwners(bots, threads);
-  const byBot = new Map<B, T[]>();
-  for (const thread of threads) {
-    const owner = owners.get(mobileThreadOwnerKey(thread));
-    if (owner === undefined) continue;
-    const owned = byBot.get(owner);
-    if (owned === undefined) byBot.set(owner, [thread]);
-    else owned.push(thread);
-  }
-  return bots.map((bot) => ({ ...bot, ...resolveMobileBotActivity(byBot.get(bot) ?? []) }));
-}
 
 /** The handle a name suggests: lowercase, dashes for gaps, at most 32 characters. */
 export function slugifyBotHandle(name: string): string {
@@ -190,7 +107,70 @@ export function botMonogram(name: string): string {
   return letters.toUpperCase();
 }
 
-/** What the bot is up to, in a few words for its row. */
+export const BOT_PRESENCE_STATE_LABELS: Readonly<Record<AgyBotPresenceState, string | Msg>> = {
+  working: msg({ context: "bot presence state" })`Working`,
+  thinking: msg({ context: "bot presence state" })`Thinking`,
+  running_routine: msg({ context: "bot presence state" })`Routine`,
+  waiting_approval: msg({ context: "bot presence state" })`Needs you`,
+  blocked: msg({ context: "bot presence state" })`Blocked`,
+  idle: msg({ context: "bot presence state, resting" })`Idle`,
+};
+
+export const BOT_BUDGET_STATUS_LABELS: Readonly<Record<AgyBotBudgetStatus, string | Msg>> = {
+  ok: msg({ context: "bot budget health" })`Budget OK`,
+  warning: msg({ context: "bot budget health" })`Budget warning`,
+  exceeded: msg({ context: "bot budget health" })`Budget exceeded`,
+};
+
+export const BOT_FAILOVER_TRIGGER_LABELS: Readonly<Record<AgyFailoverTrigger, string | Msg>> = {
+  usage_limit: msg({ context: "model failover trigger" })`Usage limit`,
+  rate_limit: msg({ context: "model failover trigger" })`Rate limit`,
+  transient_error: msg({ context: "model failover trigger" })`Transient error`,
+};
+
+export const BOT_BUDGET_EXCEED_LABELS: Readonly<Record<AgyBudgetExceedAction, string | Msg>> = {
+  warn: msg({ context: "budget exceed policy" })`Warn only`,
+  pause_and_ask: msg({ context: "budget exceed policy" })`Pause & ask`,
+  stop: msg({ context: "budget exceed policy" })`Stop run`,
+};
+
+export const BOT_AUTONOMY_LEVEL_LABELS: Readonly<Record<AgyBotAutonomyLevel, string | Msg>> = {
+  supervised: msg({ context: "bot autonomy level" })`Supervised`,
+  balanced: msg({ context: "bot autonomy level" })`Balanced`,
+  autonomous: msg({ context: "bot autonomy level" })`Autonomous`,
+};
+
+export const BOT_AUTONOMY_LEVEL_DESCRIPTIONS: Readonly<Record<AgyBotAutonomyLevel, string | Msg>> =
+  {
+    supervised: msg`Asks before risky actions, writes, and external changes.`,
+    balanced: msg`Runs routine work freely while gating external or destructive steps.`,
+    autonomous: msg`Executes end-to-end within configured budgets and approval gates.`,
+  };
+
+export const BOT_APPROVAL_GATE_LABELS: Readonly<Record<AgyAutonomyApprovalGate, string | Msg>> = {
+  shell: msg({ context: "approval gate" })`Shell commands`,
+  external_write: msg({ context: "approval gate" })`External writes`,
+  browser_submit: msg({ context: "approval gate" })`Browser submits`,
+  git_push: msg({ context: "approval gate" })`Git push`,
+  bot_factory: msg({ context: "approval gate" })`Bot creation`,
+};
+
+export const BOT_MEMORY_CATEGORY_LABELS: Readonly<Record<AgyBotMemoryCategory, string | Msg>> = {
+  learned_fact: msg({ context: "structured bot memory category" })`Learned facts`,
+  preference: msg({ context: "structured bot memory category" })`Preferences`,
+  project_context: msg({ context: "structured bot memory category" })`Project context`,
+  operational_history: msg({ context: "structured bot memory category" })`History`,
+};
+
+export const BOT_MEMORY_SOURCE_LABELS: Readonly<Record<AgyBotMemorySource, string | Msg>> = {
+  user: msg({ context: "structured bot memory origin" })`User`,
+  bot_run: msg({ context: "structured bot memory origin" })`Bot run`,
+  swarm_distill: msg({ context: "structured bot memory origin" })`Swarm`,
+  archetype: msg({ context: "structured bot memory origin" })`Archetype`,
+  migrated_markdown: msg({ context: "structured bot memory origin" })`MEMORY.md`,
+};
+
+/** Legacy status formatter kept for compatibility with activity-only callers. */
 export function botStatusLine(
   bot: Pick<BotSummary, "archivedAt"> &
     Pick<MobileBotActivity, "activity" | "pendingApprovalsCount" | "pendingQuestionsCount"> & {
@@ -224,6 +204,92 @@ export function botStatusLine(
           )
         : resolve(msg({ context: "bot state, nothing to do" })`Resting`);
   }
+}
+
+/** Unified 6-state presence status headline for hive rows and bot headers. */
+export function botPresenceStatusLine(
+  bot: Pick<BotSummary, "archivedAt"> & {
+    readonly presence: UnifiedBotPresence;
+    readonly unreadCount?: number;
+  },
+  resolve: MessageResolver = m,
+): string {
+  if (bot.archivedAt !== null) return resolve(msg({ context: "bot state" })`Archived`);
+  const { presence } = bot;
+  const unreadCount = bot.unreadCount ?? 0;
+  switch (presence.state) {
+    case "waiting_approval": {
+      const pending = Math.max(
+        1,
+        presence.pendingNeedsYouCount,
+        presence.pendingApprovalsCount + presence.pendingQuestionsCount,
+      );
+      if (presence.pendingApprovalsCount === 0 && presence.pendingQuestionsCount > 0) {
+        return resolve(
+          msg`${plural({ count: presence.pendingQuestionsCount }, { "=1": "Has a question for you", other: part`Has ${{ count: presence.pendingQuestionsCount }} questions for you` })}`,
+        );
+      }
+      return resolve(
+        msg`${plural({ count: pending }, { "=1": "Needs your approval", other: part`Needs your attention on ${{ count: pending }} items` })}`,
+      );
+    }
+    case "blocked":
+      return presence.blockedReason && presence.blockedReason.trim().length > 0
+        ? presence.blockedReason.trim()
+        : resolve(msg({ context: "bot state" })`Blocked and needs attention`);
+    case "running_routine":
+      return presence.activeRoutineName && presence.activeRoutineName.trim().length > 0
+        ? resolve(msg`Running routine · ${{ name: presence.activeRoutineName.trim() }}`)
+        : resolve(msg({ context: "bot state" })`Running a routine`);
+    case "thinking":
+      return presence.currentTaskTitle && presence.currentTaskTitle.trim().length > 0
+        ? presence.currentTaskTitle.trim()
+        : resolve(msg({ context: "bot state" })`Thinking through next steps`);
+    case "working":
+      if (presence.currentTaskTitle && presence.currentTaskTitle.trim().length > 0) {
+        return presence.currentTaskTitle.trim();
+      }
+      return presence.activeThreadsCount > 1
+        ? resolve(msg`Working in ${{ count: presence.activeThreadsCount }} threads`)
+        : resolve(msg({ context: "bot state" })`Working`);
+    case "idle":
+      if (presence.paused) {
+        return resolve(msg({ context: "bot state" })`Paused`);
+      }
+      return unreadCount > 0
+        ? resolve(
+            msg`${plural({ count: unreadCount }, { one: part`${{ count: unreadCount }} update`, other: part`${{ count: unreadCount }} updates` })}`,
+          )
+        : resolve(msg({ context: "bot state, nothing to do" })`Resting`);
+  }
+}
+
+/** Secondary live preview line showing active tool and progress without opening the thread. */
+export function botPresencePreviewLine(
+  presence: UnifiedBotPresence,
+  resolve: MessageResolver = m,
+): string | null {
+  const parts: string[] = [];
+  if (presence.currentToolLabel && presence.currentToolLabel.trim().length > 0) {
+    parts.push(presence.currentToolLabel.trim());
+  }
+  if (presence.progressPercent !== null) {
+    parts.push(`${presence.progressPercent}%`);
+  }
+  if (
+    presence.state === "running_routine" &&
+    presence.currentTaskTitle &&
+    presence.currentTaskTitle.trim().length > 0
+  ) {
+    parts.unshift(presence.currentTaskTitle.trim());
+  }
+  if (parts.length === 0) {
+    if (presence.activeModelLabel && presence.failoverActive) {
+      return resolve(msg`Failover active · ${{ model: presence.activeModelLabel }}`);
+    }
+    return null;
+  }
+  return parts.join(" · ");
 }
 
 export const BOT_BEE_ARCHETYPE_LABELS: Readonly<Record<BotBeeArchetype, string | Msg>> = {
@@ -276,7 +342,7 @@ export function formatBotRuntimeMode(
   return choice ? resolve(choice.label) : mode;
 }
 
-function formatModelSelectionName(
+export function formatModelSelectionName(
   selection: ModelSelection,
   serverConfig: ServerConfig | null | undefined,
 ): { readonly label: string; readonly providerLabel: string | null } {
@@ -389,4 +455,254 @@ export function toggleBotConnectedAppId(
 ): ReadonlyArray<string> {
   const filtered = currentIds.filter((id) => id !== appId);
   return granted ? [...filtered, appId] : filtered;
+}
+
+export function moveListItem<T>(items: ReadonlyArray<T>, index: number, delta: -1 | 1): Array<T> {
+  const target = index + delta;
+  if (index < 0 || index >= items.length || target < 0 || target >= items.length) {
+    return [...items];
+  }
+  const next = [...items];
+  const current = next[index]!;
+  next[index] = next[target]!;
+  next[target] = current;
+  return next;
+}
+
+export function toggleFailoverTrigger(
+  triggers: ReadonlyArray<AgyFailoverTrigger>,
+  trigger: AgyFailoverTrigger,
+): Array<AgyFailoverTrigger> {
+  if (triggers.includes(trigger)) {
+    return triggers.filter((item) => item !== trigger);
+  }
+  return [...triggers, trigger];
+}
+
+export function toggleApprovalGate(
+  gates: ReadonlyArray<AgyAutonomyApprovalGate>,
+  gate: AgyAutonomyApprovalGate,
+): Array<AgyAutonomyApprovalGate> {
+  if (gates.includes(gate)) {
+    return gates.filter((item) => item !== gate);
+  }
+  return [...gates, gate];
+}
+
+export function parseOptionalPositiveInt(raw: string): number | null | "invalid" {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  if (!/^\d+$/.test(trimmed)) return "invalid";
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return "invalid";
+  return parsed;
+}
+
+export function parseOptionalPositiveNumber(raw: string): number | null | "invalid" {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) return "invalid";
+  return parsed;
+}
+
+export function parseBoundedInt(raw: string, min: number, max: number): number | "invalid" {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return "invalid";
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) return "invalid";
+  return parsed;
+}
+
+export function parseCommaList(raw: string, maxItems?: number): Array<string> {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const partItem of raw.split(",")) {
+    const trimmed = partItem.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
+    if (maxItems !== undefined && unique.length >= maxItems) break;
+  }
+  return unique;
+}
+
+export function formatCompactTokenCount(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 100) / 10}k`;
+  return String(Math.round(tokens));
+}
+
+export function formatBudgetUtilizationHeadline(
+  summary: AgyBudgetUtilizationSummary,
+  usage: AgyBotBudgetUsageSnapshot,
+  resolve: MessageResolver = m,
+): string {
+  if (!summary.hasConfiguredLimit || summary.limitingDimension === null) {
+    return resolve(
+      msg`${{ tokens: formatCompactTokenCount(usage.dailyTokensUsed) }} tokens · ${{ runs: usage.dailyRunsCount }} runs today`,
+    );
+  }
+  const pct = Math.round(summary.maxPercent ?? 0);
+  const dim = summary.dimensions[summary.limitingDimension];
+  switch (summary.limitingDimension) {
+    case "dailySpendUsd":
+      return resolve(
+        msg`${{ pct }}% daily spend ($${{ used: dim.used.toFixed(2) }} / $${{ limit: (dim.limit ?? 0).toFixed(2) }})`,
+      );
+    case "dailyTokens":
+      return resolve(
+        msg`${{ pct }}% daily tokens (${{ used: formatCompactTokenCount(dim.used) }} / ${{ limit: formatCompactTokenCount(dim.limit ?? 0) }})`,
+      );
+    case "runTokens":
+      return resolve(
+        msg`${{ pct }}% run tokens (${{ used: formatCompactTokenCount(dim.used) }} / ${{ limit: formatCompactTokenCount(dim.limit ?? 0) }})`,
+      );
+    case "runTurns":
+      return resolve(
+        msg`${{ pct }}% run turns (${{ used: dim.used }} / ${{ limit: dim.limit ?? 0 }})`,
+      );
+    case "runDurationSec":
+      return resolve(
+        msg`${{ pct }}% run duration (${{ used: dim.used }}s / ${{ limit: dim.limit ?? 0 }}s)`,
+      );
+  }
+}
+
+export interface BotProfileV2Draft {
+  readonly fallbackModelChain: ReadonlyArray<AgyFallbackModelEntry>;
+  readonly autoFailoverEnabled: boolean;
+  readonly failoverCooldownSec: string;
+  readonly maxTokensPerRun: string;
+  readonly maxTurnsPerRun: string;
+  readonly maxDurationSec: string;
+  readonly maxDailyTokens: string;
+  readonly maxDailySpendUsd: string;
+  readonly warningThresholdPct: string;
+  readonly onExceed: AgyBudgetExceedAction;
+  readonly autonomyLevel: AgyBotAutonomyLevel;
+  readonly requireApprovalFor: ReadonlyArray<AgyAutonomyApprovalGate>;
+  readonly allowedToolScopesText: Readonly<Record<string, string>>;
+}
+
+export function createProfileV2Draft(args: {
+  readonly fallbackModelChain: ReadonlyArray<AgyFallbackModelEntry>;
+  readonly autoFailoverEnabled: boolean;
+  readonly failoverCooldownSec: number;
+  readonly budget: AgyOperationalBudget;
+  readonly autonomyPolicy: AgyBotAutonomyPolicy;
+}): BotProfileV2Draft {
+  const allowedToolScopesText: Record<string, string> = {};
+  for (const [appId, tools] of Object.entries(args.autonomyPolicy.allowedToolScopes)) {
+    allowedToolScopesText[appId] = tools.join(", ");
+  }
+  return {
+    fallbackModelChain: [...args.fallbackModelChain],
+    autoFailoverEnabled: args.autoFailoverEnabled,
+    failoverCooldownSec: String(args.failoverCooldownSec),
+    maxTokensPerRun:
+      args.budget.maxTokensPerRun === null ? "" : String(args.budget.maxTokensPerRun),
+    maxTurnsPerRun: args.budget.maxTurnsPerRun === null ? "" : String(args.budget.maxTurnsPerRun),
+    maxDurationSec: args.budget.maxDurationSec === null ? "" : String(args.budget.maxDurationSec),
+    maxDailyTokens: args.budget.maxDailyTokens === null ? "" : String(args.budget.maxDailyTokens),
+    maxDailySpendUsd:
+      args.budget.maxDailySpendUsd === null ? "" : String(args.budget.maxDailySpendUsd),
+    warningThresholdPct: String(args.budget.warningThresholdPct),
+    onExceed: args.budget.onExceed,
+    autonomyLevel: args.autonomyPolicy.level,
+    requireApprovalFor: [...args.autonomyPolicy.requireApprovalFor],
+    allowedToolScopesText,
+  };
+}
+
+export type ParsedProfileV2Draft =
+  | {
+      readonly ok: true;
+      readonly fallbackModelChain: Array<AgyFallbackModelEntry>;
+      readonly autoFailoverEnabled: boolean;
+      readonly failoverCooldownSec: number;
+      readonly budget: AgyOperationalBudget;
+      readonly autonomyPolicy: AgyBotAutonomyPolicy;
+    }
+  | { readonly ok: false; readonly error: string };
+
+export function parseProfileV2Draft(
+  draft: BotProfileV2Draft,
+  resolve: MessageResolver = m,
+): ParsedProfileV2Draft {
+  const cooldown = parseBoundedInt(
+    draft.failoverCooldownSec,
+    AGY_FAILOVER_COOLDOWN_MIN_SEC,
+    AGY_FAILOVER_COOLDOWN_MAX_SEC,
+  );
+  if (cooldown === "invalid") {
+    return {
+      ok: false,
+      error: resolve(
+        msg`Failover cooldown must be between ${{ min: AGY_FAILOVER_COOLDOWN_MIN_SEC }} and ${{ max: AGY_FAILOVER_COOLDOWN_MAX_SEC }} seconds.`,
+      ),
+    };
+  }
+  const warningPct = parseBoundedInt(
+    draft.warningThresholdPct,
+    AGY_BUDGET_WARNING_MIN_PCT,
+    AGY_BUDGET_WARNING_MAX_PCT,
+  );
+  if (warningPct === "invalid") {
+    return {
+      ok: false,
+      error: resolve(
+        msg`Warning threshold must be between ${{ min: AGY_BUDGET_WARNING_MIN_PCT }}% and ${{ max: AGY_BUDGET_WARNING_MAX_PCT }}%.`,
+      ),
+    };
+  }
+  const maxTokensPerRun = parseOptionalPositiveInt(draft.maxTokensPerRun);
+  const maxTurnsPerRun = parseOptionalPositiveInt(draft.maxTurnsPerRun);
+  const maxDurationSec = parseOptionalPositiveInt(draft.maxDurationSec);
+  const maxDailyTokens = parseOptionalPositiveInt(draft.maxDailyTokens);
+  const maxDailySpendUsd = parseOptionalPositiveNumber(draft.maxDailySpendUsd);
+  if (
+    maxTokensPerRun === "invalid" ||
+    maxTurnsPerRun === "invalid" ||
+    maxDurationSec === "invalid" ||
+    maxDailyTokens === "invalid" ||
+    maxDailySpendUsd === "invalid"
+  ) {
+    return {
+      ok: false,
+      error: resolve(msg`Budget limits must be positive numbers or left blank.`),
+    };
+  }
+
+  const allowedToolScopes: Record<string, Array<string>> = {};
+  for (const [rawAppId, rawTools] of Object.entries(draft.allowedToolScopesText)) {
+    const appId = rawAppId.trim();
+    if (appId.length === 0) continue;
+    const parsedTools = parseCommaList(rawTools);
+    if (parsedTools.length > 0) {
+      allowedToolScopes[appId] = parsedTools;
+    }
+  }
+
+  return {
+    ok: true,
+    fallbackModelChain: [...draft.fallbackModelChain],
+    autoFailoverEnabled: draft.autoFailoverEnabled,
+    failoverCooldownSec: cooldown,
+    budget: {
+      maxTokensPerRun,
+      maxTurnsPerRun,
+      maxDurationSec,
+      maxDailyTokens,
+      maxDailySpendUsd,
+      warningThresholdPct: warningPct,
+      onExceed: draft.onExceed,
+    },
+    autonomyPolicy: {
+      level: draft.autonomyLevel,
+      requireApprovalFor: [...draft.requireApprovalFor],
+      allowedToolScopes,
+    },
+  };
 }

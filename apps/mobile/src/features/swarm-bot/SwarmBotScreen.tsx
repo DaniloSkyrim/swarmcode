@@ -1,8 +1,8 @@
-// Fork: the Swarm Bot tab. What the bots wait on gathers at the top; the bots follow.
+// Fork: the Swarm Bot tab. What the bots wait on gathers at the top; the 6-state live hive follows.
 import { useAtomValue } from "@effect/atom-react";
 import type { BotSummary, EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,9 +16,12 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useThreadShells } from "../../state/entities";
 import { formatEnvironmentQueryError } from "../../state/query";
 import {
+  hasAgyBotsV2Capability,
   swarmBotEnvironment,
   useArchivedBots,
   useBotsAcross,
+  useCanHatchBotArchetype,
+  useMobileBotPresenceMap,
   useSwarmBotEnvironments,
   useWaitingAcross,
 } from "../../state/swarmBot";
@@ -28,11 +31,21 @@ import { BotCell } from "./BotCell";
 import { SwarmBotButton } from "./SwarmBotButton";
 import { WaitingForYou } from "./WaitingForYou";
 import {
-  botStatusLine,
-  withEffectiveMobileBotActivity,
-  type MobileBotWithActivity,
+  BOT_BUDGET_STATUS_LABELS,
+  BOT_PRESENCE_STATE_LABELS,
+  botPresencePreviewLine,
+  botPresenceStatusLine,
+  sortHiveBots,
+  summarizePresenceCounts,
+  withUnifiedBotPresence,
+  type AgyBotPresenceCounts,
+  type MobileBotWithPresence,
 } from "./swarm-bot-logic";
-import { swarmBotActivityColor, useSwarmBotPalette } from "./swarm-bot-palette";
+import {
+  swarmBotBudgetColor,
+  swarmBotPresenceColor,
+  useSwarmBotPalette,
+} from "./swarm-bot-palette";
 
 export function SwarmBotScreen() {
   const m = useMessages();
@@ -64,6 +77,7 @@ function SwarmBotHive() {
   const openThread = useOpenLinkedThread();
   const { isReady, connected, withBots } = useSwarmBotEnvironments();
   const across = useBotsAcross(withBots);
+  const presenceByEnv = useMobileBotPresenceMap(withBots);
   const shells = useThreadShells();
   const waiting = useWaitingAcross(withBots);
   const [showArchived, setShowArchived] = useState(false);
@@ -95,25 +109,38 @@ function SwarmBotHive() {
     const result = across.find(
       (entry) => entry.environmentId === environment.environmentId,
     )?.result;
+    const activeBots =
+      result?._tag === "Success"
+        ? sortHiveBots(
+            withUnifiedBotPresence(
+              result.value.bots
+                .filter((bot) => bot.archivedAt === null)
+                .map((bot) => ({
+                  ...bot,
+                  environmentId: environment.environmentId,
+                })),
+              {
+                serverPresenceByBotId: presenceByEnv.get(environment.environmentId),
+                threads: shells,
+              },
+            ),
+          )
+        : null;
     return {
       environment,
-      bots:
-        result?._tag === "Success"
-          ? withEffectiveMobileBotActivity(
-              result.value.bots.map((bot) => ({
-                ...bot,
-                environmentId: environment.environmentId,
-              })),
-              shells,
-            )
-          : null,
+      hasV2: hasAgyBotsV2Capability(environment),
+      bots: activeBots,
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
   });
-  const total = sections.reduce((sum, section) => sum + (section.bots?.length ?? 0), 0);
+
+  const allActiveBots = sections.flatMap((section) => section.bots ?? []);
+  const presenceCounts = summarizePresenceCounts(allActiveBots);
+  const total = allActiveBots.length;
   const settled = sections.every((section) => section.bots !== null || section.error !== null);
   const labelled = withBots.length > 1;
   const createIn = withBots[0]?.environmentId ?? null;
+  const createInHasV2 = withBots[0] ? hasAgyBotsV2Capability(withBots[0]) : false;
 
   const openBot = (environmentId: EnvironmentId, bot: BotSummary) =>
     navigation.navigate("SwarmBot", { environmentId, botId: bot.id });
@@ -144,6 +171,7 @@ function SwarmBotHive() {
           })
         }
       />
+      {presenceCounts.total > 0 ? <HivePresenceSummaryStrip counts={presenceCounts} /> : null}
       {settled &&
       total === 0 &&
       !showArchived &&
@@ -179,6 +207,7 @@ function SwarmBotHive() {
           {createIn === null ? null : (
             <EmptyHiveCreateActions
               environmentId={createIn}
+              hasV2={createInHasV2}
               onCreate={() => newBot(createIn)}
               onStartWithHatch={() =>
                 navigation.navigate("SwarmBotEditor", { environmentId: createIn, hatch: true })
@@ -199,6 +228,7 @@ function SwarmBotHive() {
               </Text>
               <EnvironmentNewBotButton
                 environmentId={section.environment.environmentId}
+                hasV2={section.hasV2}
                 onPress={() => newBot(section.environment.environmentId)}
               />
             </View>
@@ -211,7 +241,7 @@ function SwarmBotHive() {
               <BotRow
                 key={bot.id}
                 bot={bot}
-                statusLine={botStatusLine(bot, m)}
+                statusLine={botPresenceStatusLine(bot, m)}
                 onPress={() => openBot(section.environment.environmentId, bot)}
               />
             ))}
@@ -235,38 +265,112 @@ function SwarmBotHive() {
   );
 }
 
+function HivePresenceSummaryStrip(props: { readonly counts: AgyBotPresenceCounts }) {
+  const gt = useGT();
+  const palette = useSwarmBotPalette();
+  const { counts } = props;
+  const pills: Array<{ readonly key: string; readonly label: string; readonly color: string }> = [
+    {
+      key: "active",
+      label: gt`${{ count: counts.active }} active`,
+      color: counts.active > 0 ? palette.wing : palette.inkMuted,
+    },
+  ];
+  if (counts.attention > 0) {
+    pills.unshift({
+      key: "attention",
+      label: gt`${{ count: counts.attention }} need attention`,
+      color: counts.byState.blocked > 0 ? palette.nectar : palette.honeyInk,
+    });
+  }
+  if (counts.paused > 0) {
+    pills.push({
+      key: "paused",
+      label: gt`${{ count: counts.paused }} paused`,
+      color: palette.inkMuted,
+    });
+  }
+  pills.push({
+    key: "total",
+    label: gt`${plural({ count: counts.total }, { one: part`${{ count: counts.total }} bot`, other: part`${{ count: counts.total }} bots` })}`,
+    color: palette.inkMuted,
+  });
+
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {pills.map((pill) => (
+        <View
+          key={pill.key}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: 999,
+            borderWidth: 1,
+            borderColor: palette.wax,
+            backgroundColor: palette.cell,
+          }}
+        >
+          <View
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: pill.color,
+            }}
+          />
+          <Text className="font-t3-medium text-xs" style={{ color: pill.color }}>
+            {pill.label}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function EmptyHiveCreateActions(props: {
   readonly environmentId: EnvironmentId;
+  readonly hasV2: boolean;
   readonly onCreate: () => void;
   readonly onStartWithHatch: () => void;
 }) {
   const gt = useGT();
   const canCreate = useAtomValue(swarmBotEnvironment.create.permissionAtom(props.environmentId));
-  if (!canCreate) return null;
+  const canHatchArchetype = useCanHatchBotArchetype(props.environmentId);
+  if (!canCreate && !canHatchArchetype) return null;
   return (
     <View style={{ gap: 10, alignSelf: "stretch" }}>
-      <SwarmBotButton label={gt`Create a bot`} onPress={props.onCreate} />
       <SwarmBotButton
-        tone="quiet"
-        label={gt`Start with Hatch, the bot that designs bots`}
-        onPress={props.onStartWithHatch}
+        label={props.hasV2 && canHatchArchetype ? gt`Hatch from archetype` : gt`Create a bot`}
+        onPress={props.onCreate}
       />
+      {canCreate ? (
+        <SwarmBotButton
+          tone="quiet"
+          label={gt`Start with Hatch, the bot that designs bots`}
+          onPress={props.onStartWithHatch}
+        />
+      ) : null}
     </View>
   );
 }
 
 function EnvironmentNewBotButton(props: {
   readonly environmentId: EnvironmentId;
+  readonly hasV2: boolean;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
   const palette = useSwarmBotPalette();
   const canCreate = useAtomValue(swarmBotEnvironment.create.permissionAtom(props.environmentId));
-  if (!canCreate) return null;
+  const canHatchArchetype = useCanHatchBotArchetype(props.environmentId);
+  if (!canCreate && !canHatchArchetype) return null;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`Create a bot`}
+      accessibilityLabel={props.hasV2 ? gt`Hatch or create a bot` : gt`Create a bot`}
       hitSlop={8}
       onPress={props.onPress}
       style={({ pressed }) => ({
@@ -278,7 +382,7 @@ function EnvironmentNewBotButton(props: {
       })}
     >
       <Text className="font-t3-bold text-sm" style={{ color: palette.onHoney }}>
-        {gt`New bot`}
+        {props.hasV2 ? gt`Hatch / New` : gt`New bot`}
       </Text>
     </Pressable>
   );
@@ -291,12 +395,12 @@ function ArchivedBots(props: {
   const gt = useGT();
   const m = useMessages();
   const palette = useSwarmBotPalette();
-  const archived = withEffectiveMobileBotActivity(
+  const archived = withUnifiedBotPresence(
     useArchivedBots(props.environmentId).map((bot) => ({
       ...bot,
       environmentId: props.environmentId,
     })),
-    [],
+    { threads: [] },
   );
   if (archived.length === 0) {
     return (
@@ -309,28 +413,84 @@ function ArchivedBots(props: {
     <BotRow
       key={bot.id}
       bot={bot}
-      statusLine={botStatusLine(bot, m)}
+      statusLine={botPresenceStatusLine(bot, m)}
       onPress={() => props.onOpen(bot)}
     />
   ));
 }
 
+function PresenceBadge(props: {
+  readonly label: string;
+  readonly color: string;
+  readonly dot?: boolean;
+}) {
+  const palette = useSwarmBotPalette();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: palette.wax,
+        backgroundColor: palette.ground,
+      }}
+    >
+      {props.dot ? (
+        <View
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: props.color,
+          }}
+        />
+      ) : null}
+      <Text className="font-t3-medium text-xs" style={{ color: props.color }} numberOfLines={1}>
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
 export function BotRow(props: {
-  readonly bot: MobileBotWithActivity;
+  readonly bot: MobileBotWithPresence;
   readonly statusLine: string;
   readonly onPress: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const palette = useSwarmBotPalette();
   const { bot } = props;
-  const waiting = bot.pendingApprovalsCount + bot.pendingQuestionsCount;
+  const { presence } = bot;
+  const stateColor = swarmBotPresenceColor(presence.state, palette);
+  const stateLabel = m(BOT_PRESENCE_STATE_LABELS[presence.state]);
+  const previewLine = botPresencePreviewLine(presence, m);
+  const waiting = Math.max(
+    presence.pendingNeedsYouCount,
+    presence.pendingApprovalsCount + presence.pendingQuestionsCount,
+  );
+  const progressPercent =
+    presence.progressPercent === null
+      ? null
+      : Math.min(100, Math.max(0, Math.round(presence.progressPercent)));
+  const showBlockedCallout =
+    presence.state === "blocked" &&
+    presence.blockedReason !== null &&
+    presence.blockedReason.trim().length > 0 &&
+    presence.blockedReason.trim() !== props.statusLine;
+
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${bot.name}, ${props.statusLine}`}
+      accessibilityLabel={`${bot.name}, ${stateLabel}, ${props.statusLine}`}
       onPress={props.onPress}
       style={({ pressed }) => ({
         flexDirection: "row",
-        alignItems: "center",
+        alignItems: "flex-start",
         gap: 12,
         paddingHorizontal: 12,
         paddingVertical: 12,
@@ -339,16 +499,18 @@ export function BotRow(props: {
         opacity: bot.archivedAt === null ? 1 : 0.6,
       })}
     >
-      <BotCell
-        avatar={bot.avatar}
-        bot={bot}
-        size={40}
-        activity={bot.activity}
-        archivedAt={bot.archivedAt}
-        surface={palette.cell}
-      />
-      <View className="min-w-0 flex-1">
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+      <View style={{ paddingTop: 2 }}>
+        <BotCell
+          avatar={bot.avatar}
+          bot={bot}
+          size={40}
+          presenceState={presence.state}
+          archivedAt={bot.archivedAt}
+          surface={palette.cell}
+        />
+      </View>
+      <View className="min-w-0 flex-1" style={{ gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <Text
             className="shrink font-t3-bold text-base"
             style={{ color: palette.ink }}
@@ -359,14 +521,83 @@ export function BotRow(props: {
           <Text className="shrink-0 text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
             @{bot.handle}
           </Text>
+          {bot.archivedAt === null ? (
+            <PresenceBadge label={stateLabel} color={stateColor} dot />
+          ) : null}
+          {presence.paused ? (
+            <PresenceBadge label={gt({ context: "bot state" })`Paused`} color={palette.inkMuted} />
+          ) : null}
         </View>
-        <Text
-          className="text-sm"
-          style={{ color: swarmBotActivityColor(bot.activity, palette) }}
-          numberOfLines={1}
-        >
+        <Text className="text-sm" style={{ color: stateColor }} numberOfLines={2}>
           {props.statusLine}
         </Text>
+        {previewLine ? (
+          <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
+            {previewLine}
+          </Text>
+        ) : null}
+        {progressPercent !== null ? (
+          <View
+            accessibilityRole="progressbar"
+            accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
+            style={{
+              height: 4,
+              borderRadius: 2,
+              backgroundColor: palette.wax,
+              overflow: "hidden",
+              marginTop: 2,
+            }}
+          >
+            <View
+              style={{
+                height: "100%",
+                width: `${progressPercent}%`,
+                backgroundColor: stateColor,
+                borderRadius: 2,
+              }}
+            />
+          </View>
+        ) : null}
+        {showBlockedCallout ? (
+          <Text className="text-xs" style={{ color: palette.nectar }} numberOfLines={2}>
+            {presence.blockedReason}
+          </Text>
+        ) : null}
+        {presence.activeRoutineName !== null ||
+        presence.activeSwarmIds.length > 0 ||
+        presence.budgetStatus !== "ok" ||
+        presence.failoverActive ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>
+            {presence.activeRoutineName !== null ? (
+              <PresenceBadge
+                label={gt`Routine: ${{ name: presence.activeRoutineName }}`}
+                color={palette.honeyInk}
+              />
+            ) : null}
+            {presence.activeSwarmIds.length > 0 ? (
+              <PresenceBadge
+                label={gt`${plural({ count: presence.activeSwarmIds.length }, { one: part`${{ count: presence.activeSwarmIds.length }} swarm`, other: part`${{ count: presence.activeSwarmIds.length }} swarms` })}`}
+                color={palette.wing}
+              />
+            ) : null}
+            {presence.budgetStatus !== "ok" ? (
+              <PresenceBadge
+                label={m(BOT_BUDGET_STATUS_LABELS[presence.budgetStatus])}
+                color={swarmBotBudgetColor(presence.budgetStatus, palette)}
+              />
+            ) : null}
+            {presence.failoverActive ? (
+              <PresenceBadge
+                label={
+                  presence.activeModelLabel
+                    ? gt`Failover · ${{ model: presence.activeModelLabel }}`
+                    : gt`Failover active`
+                }
+                color={palette.honeyInk}
+              />
+            ) : null}
+          </View>
+        ) : null}
       </View>
       {waiting > 0 ? (
         <View
@@ -378,6 +609,7 @@ export function BotRow(props: {
             alignItems: "center",
             justifyContent: "center",
             backgroundColor: palette.honey,
+            marginTop: 2,
           }}
         >
           <Text

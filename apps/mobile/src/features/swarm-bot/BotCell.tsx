@@ -1,6 +1,7 @@
 // Fork: a bot drawn as a honeycomb cell in its colour, wearing its emoji, its initials, or two eyes,
 // accented with Swarmcode's shared bee personality (archetype crest + wing tint) and a bounded one-shot spring.
-import type { BotAvatar, BotBeePersonality } from "@t3tools/contracts";
+import { presenceStateToLegacyActivity } from "@t3tools/client-runtime/agy/selectors";
+import type { AgyBotPresenceState, BotAvatar, BotBeePersonality } from "@t3tools/contracts";
 import {
   SWARMCODE_BEE_DNA,
   resolveBotBeeMood,
@@ -16,7 +17,11 @@ import { Animated, Text, View } from "react-native";
 import Svg, { Circle, Ellipse, G, Path, Polygon, Rect } from "react-native-svg";
 
 import { useReduceMotionEnabled } from "../../lib/appState";
-import { swarmBotActivityColor, useSwarmBotPalette } from "./swarm-bot-palette";
+import {
+  swarmBotActivityColor,
+  swarmBotPresenceColor,
+  useSwarmBotPalette,
+} from "./swarm-bot-palette";
 
 /** A pointy-top hexagon in a unit box, its corners softened by a round stroke. */
 const HEX_POINTS = "50,6 88,28 88,72 50,94 12,72 12,28";
@@ -31,6 +36,8 @@ export interface BotCellProps {
   /** Draws a ring in the ground colour, for cells that overlap in a stack. */
   readonly ringed?: boolean;
   readonly activity?: BotActivityStatus;
+  /** Optional 6-state Bots v2 presence state; drives status dot color and bee mood. */
+  readonly presenceState?: AgyBotPresenceState;
   readonly archivedAt?: string | null;
   /** The colour behind the cell, for its ring and status dot. Defaults to the ground. */
   readonly surface?: string;
@@ -453,10 +460,22 @@ export function BotCell(props: BotCellProps) {
     avatar: props.avatar,
     ...(props.bee !== undefined ? { bee: props.bee } : {}),
   });
+  const effectiveActivity =
+    props.presenceState !== undefined
+      ? presenceStateToLegacyActivity(props.presenceState)
+      : props.activity;
   const mood = resolveBotBeeMood({
-    activity: props.activity,
+    activity: effectiveActivity,
     archivedAt: props.archivedAt,
   });
+  const indicatorColor =
+    props.presenceState !== undefined
+      ? props.presenceState === "idle"
+        ? null
+        : swarmBotPresenceColor(props.presenceState, palette)
+      : props.activity === undefined || props.activity === "idle"
+        ? null
+        : swarmBotActivityColor(props.activity, palette);
   const fill = personality.cellColor;
   const surface = props.surface ?? palette.ground;
   const { size, avatar } = props;
@@ -549,7 +568,7 @@ export function BotCell(props: BotCellProps) {
           </Text>
         </View>
       )}
-      {props.activity === undefined || props.activity === "idle" ? null : (
+      {indicatorColor === null ? null : (
         <View
           style={{
             position: "absolute",
@@ -560,7 +579,7 @@ export function BotCell(props: BotCellProps) {
             borderRadius: dot / 2,
             borderWidth: 2,
             borderColor: surface,
-            backgroundColor: swarmBotActivityColor(props.activity, palette),
+            backgroundColor: indicatorColor,
           }}
         />
       )}

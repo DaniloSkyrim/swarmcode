@@ -34,7 +34,14 @@ import { useEnvironmentServerConfig, useThreadShells } from "../../state/entitie
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
-import { swarmBotEnvironment, useSwarmBot } from "../../state/swarmBot";
+import {
+  swarmBotEnvironment,
+  useCanUpdateBotProfileV2,
+  useHasAgyBotsV2Capability,
+  useMobileBotPresence,
+  useMobileBotProfileV2,
+  useSwarmBot,
+} from "../../state/swarmBot";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -44,21 +51,32 @@ import {
 import { resolveThreadListV2Status } from "../threads/threadListV2";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { BotCell } from "./BotCell";
+import { BudgetUtilizationCard } from "./BotProfileV2Section";
+import { BotStructuredMemorySection } from "./BotStructuredMemorySection";
 import { SwarmBotButton, SwarmBotChip } from "./SwarmBotButton";
 import { settleSwarmBotCommand } from "./swarm-bot-commands";
 import {
+  BOT_AUTONOMY_LEVEL_LABELS,
   BOT_BEE_ARCHETYPE_LABELS,
+  BOT_BUDGET_STATUS_LABELS,
   BOT_CONNECTED_APP_SCOPE_LABELS,
   BOT_CONNECTED_APP_STATUS_LABELS,
-  botStatusLine,
+  BOT_PRESENCE_STATE_LABELS,
+  botPresencePreviewLine,
+  botPresenceStatusLine,
+  computeBudgetUtilization,
   formatBotRuntimeMode,
   orderBotConnectedApps,
   resolveBotModelSummary,
-  resolveMobileBotActivity,
-  threadsOwnedByMobileBot,
+  resolveUnifiedBotPresence,
+  threadsOwnedByBot,
   toggleBotConnectedAppId,
 } from "./swarm-bot-logic";
-import { swarmBotActivityColor, useSwarmBotPalette } from "./swarm-bot-palette";
+import {
+  swarmBotBudgetColor,
+  swarmBotPresenceColor,
+  useSwarmBotPalette,
+} from "./swarm-bot-palette";
 
 export type SwarmBotTarget = {
   readonly environmentId: EnvironmentId;
@@ -104,6 +122,9 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
     swarmBotEnvironment.ensureMainThread.permissionAtom(environmentId),
   );
   const canStartTurn = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  const canUpdateProfileV2 = useCanUpdateBotProfileV2(environmentId);
+  const serverPresence = useMobileBotPresence(environmentId, botId);
   const shells = useThreadShells();
 
   if (bot === null) {
@@ -197,12 +218,19 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   ];
 
   const personality = resolveBotBeePersonality(bot);
-  const ownedThreads = threadsOwnedByMobileBot(
+  const ownedThreads = threadsOwnedByBot(
     { id: bot.id, mainThreadId: bot.mainThreadId, environmentId },
     shells,
   );
-  const liveActivity = resolveMobileBotActivity(ownedThreads);
-  const liveBot = { ...bot, ...liveActivity };
+  const livePresence = resolveUnifiedBotPresence({
+    botId: bot.id,
+    serverPresence,
+    threads: ownedThreads,
+    fallbackUpdatedAt: bot.updatedAt,
+  });
+  const liveBot = { ...bot, presence: livePresence };
+  const presenceColor = swarmBotPresenceColor(livePresence.state, palette);
+  const presencePreview = botPresencePreviewLine(livePresence, m);
   const canGiveTask = canStartTurn && (bot.mainThreadId !== null || canEnsureMainThread);
   const modelSummary = resolveBotModelSummary(
     {
@@ -254,7 +282,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
               avatar={bot.avatar}
               bot={bot}
               size={76}
-              activity={liveActivity.activity}
+              presenceState={livePresence.state}
               archivedAt={bot.archivedAt}
             />
             {bot.title ? (
@@ -270,12 +298,40 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                 {bot.description}
               </Text>
             ) : null}
-            <Text
-              className="text-center font-t3-medium text-sm"
-              style={{ color: swarmBotActivityColor(liveActivity.activity, palette) }}
-            >
-              {botStatusLine(liveBot, m)}
+            <Text className="text-center font-t3-medium text-sm" style={{ color: presenceColor }}>
+              {botPresenceStatusLine(liveBot, m)}
             </Text>
+            {presencePreview ? (
+              <Text className="text-center text-xs" style={{ color: palette.inkMuted }}>
+                {presencePreview}
+              </Text>
+            ) : null}
+            {livePresence.progressPercent !== null ? (
+              <View
+                accessibilityRole="progressbar"
+                accessibilityValue={{
+                  min: 0,
+                  max: 100,
+                  now: Math.min(100, Math.max(0, Math.round(livePresence.progressPercent))),
+                }}
+                style={{
+                  width: 200,
+                  height: 5,
+                  borderRadius: 3,
+                  backgroundColor: palette.wax,
+                  overflow: "hidden",
+                }}
+              >
+                <View
+                  style={{
+                    height: "100%",
+                    width: `${Math.min(100, Math.max(0, Math.round(livePresence.progressPercent)))}%`,
+                    backgroundColor: presenceColor,
+                    borderRadius: 3,
+                  }}
+                />
+              </View>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Inspect model, runtime mode and connected apps`}
@@ -288,6 +344,32 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                 paddingTop: 4,
               }}
             >
+              <ContextPill
+                label={m(BOT_PRESENCE_STATE_LABELS[livePresence.state])}
+                dotColor={presenceColor}
+              />
+              {livePresence.budgetStatus !== "ok" ? (
+                <ContextPill
+                  label={m(BOT_BUDGET_STATUS_LABELS[livePresence.budgetStatus])}
+                  dotColor={swarmBotBudgetColor(livePresence.budgetStatus, palette)}
+                />
+              ) : null}
+              {livePresence.failoverActive ? (
+                <ContextPill
+                  label={
+                    livePresence.activeModelLabel
+                      ? gt`Failover · ${{ model: livePresence.activeModelLabel }}`
+                      : gt`Failover active`
+                  }
+                  dotColor={palette.honeyInk}
+                />
+              ) : null}
+              {livePresence.activeSwarmIds.length > 0 ? (
+                <ContextPill
+                  label={gt`${plural({ count: livePresence.activeSwarmIds.length }, { one: part`${{ count: livePresence.activeSwarmIds.length }} swarm`, other: part`${{ count: livePresence.activeSwarmIds.length }} swarms` })}`}
+                  dotColor={palette.wing}
+                />
+              ) : null}
               <ContextPill
                 label={m(BOT_BEE_ARCHETYPE_LABELS[personality.archetype])}
                 dotColor={personality.wingPalette.swatch}
@@ -349,6 +431,8 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
               bot={bot}
               environmentId={environmentId}
               canUpdate={canUpdate && !archived}
+              canUpdateProfileV2={hasV2 && canUpdateProfileV2 && !archived}
+              hasV2={hasV2}
               globalDefaultModelSelection={botSettings.data?.settings.defaultModelSelection ?? null}
             />
           )}
@@ -467,7 +551,7 @@ function BotActivity(props: SectionProps) {
   const palette = useSwarmBotPalette();
   const openThread = useOpenLinkedThread();
   const shells = useThreadShells();
-  const ownedThreads = threadsOwnedByMobileBot(
+  const ownedThreads = threadsOwnedByBot(
     { id: props.bot.id, mainThreadId: props.bot.mainThreadId, environmentId: props.environmentId },
     shells,
   ).filter((shell) => shell.archivedAt === null);
@@ -548,7 +632,7 @@ function BotThreads(props: SectionProps) {
   const palette = useSwarmBotPalette();
   const openThread = useOpenLinkedThread();
   const shells = useThreadShells();
-  const threads = threadsOwnedByMobileBot(
+  const threads = threadsOwnedByBot(
     { id: props.bot.id, mainThreadId: props.bot.mainThreadId, environmentId: props.environmentId },
     shells,
   )
@@ -607,6 +691,7 @@ function BotMemory(props: SectionProps) {
   const gt = useGT();
   const palette = useSwarmBotPalette();
   const navigation = useNavigation();
+  const hasV2 = useHasAgyBotsV2Capability(props.environmentId);
   const memory = useEnvironmentQuery(
     swarmBotEnvironment.memory({
       environmentId: props.environmentId,
@@ -617,7 +702,7 @@ function BotMemory(props: SectionProps) {
     swarmBotEnvironment.writeMemoryFile.permissionAtom(props.environmentId),
   );
   const files = memory.data?.files.filter((file) => file.kind !== "playbook") ?? [];
-  return (
+  const renderRawFiles = () => (
     <View style={{ gap: 8 }}>
       {memory.data?.identityDrift ? (
         <Text className="text-sm" style={{ color: palette.honeyInk }}>
@@ -655,6 +740,15 @@ function BotMemory(props: SectionProps) {
         />
       ) : null}
     </View>
+  );
+
+  return (
+    <BotStructuredMemorySection
+      environmentId={props.environmentId}
+      botId={props.bot.id}
+      hasV2={hasV2}
+      renderRawFiles={renderRawFiles}
+    />
   );
 }
 
@@ -849,16 +943,20 @@ function BotPlaybooks(
 function BotAccess(
   props: SectionProps & {
     readonly canUpdate: boolean;
+    readonly canUpdateProfileV2: boolean;
+    readonly hasV2: boolean;
     readonly globalDefaultModelSelection: ModelSelection | null;
   },
 ) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const palette = useSwarmBotPalette();
   const serverConfig = useEnvironmentServerConfig(props.environmentId);
   const catalog = useEnvironmentQuery(
     swarmBotEnvironment.connectedAppsCatalog({ environmentId: props.environmentId, input: {} }),
   );
+  const profileV2 = useMobileBotProfileV2(props.environmentId, props.bot.id, props.hasV2);
   const updateBot = useAtomCommand(swarmBotEnvironment.update, { reportFailure: false });
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [savingModel, setSavingModel] = useState(false);
@@ -1065,6 +1163,52 @@ function BotAccess(
           ))}
         </View>
       </View>
+
+      {props.hasV2 ? (
+        <View style={{ gap: 10 }}>
+          <Heading>{gt`Failover, budget & autonomy`}</Heading>
+          {profileV2.error ? <Quiet>{profileV2.error}</Quiet> : null}
+          {profileV2.data !== null ? (
+            <>
+              <BudgetUtilizationCard
+                usage={profileV2.data.usage}
+                utilization={computeBudgetUtilization(
+                  profileV2.data.profile.budget,
+                  profileV2.data.usage,
+                )}
+              />
+              <Row
+                title={
+                  profileV2.data.profile.fallbackModelChain.length === 0
+                    ? gt`No fallback models`
+                    : gt`${plural({ count: profileV2.data.profile.fallbackModelChain.length }, { one: part`${{ count: profileV2.data.profile.fallbackModelChain.length }} fallback model`, other: part`${{ count: profileV2.data.profile.fallbackModelChain.length }} fallback models` })}`
+                }
+                detail={
+                  profileV2.data.profile.autoFailoverEnabled
+                    ? gt`Auto-failover on · ${{ seconds: profileV2.data.profile.failoverCooldownSec }}s cooldown`
+                    : gt`Auto-failover off`
+                }
+              />
+              <Row
+                title={gt`Autonomy · ${{ level: m(BOT_AUTONOMY_LEVEL_LABELS[profileV2.data.profile.autonomyPolicy.level]) }}`}
+                detail={gt`${plural({ count: profileV2.data.profile.autonomyPolicy.requireApprovalFor.length }, { one: part`${{ count: profileV2.data.profile.autonomyPolicy.requireApprovalFor.length }} approval gate`, other: part`${{ count: profileV2.data.profile.autonomyPolicy.requireApprovalFor.length }} approval gates` })}`}
+              />
+            </>
+          ) : null}
+          {props.canUpdateProfileV2 ? (
+            <SwarmBotButton
+              tone="quiet"
+              label={gt`Edit fallback, budget & autonomy`}
+              onPress={() =>
+                navigation.navigate("SwarmBotEditor", {
+                  environmentId: props.environmentId,
+                  botId: props.bot.id,
+                })
+              }
+            />
+          ) : null}
+        </View>
+      ) : null}
 
       <Heading>{gt`Connected apps`}</Heading>
       {catalog.error ? <Quiet>{catalog.error}</Quiet> : null}

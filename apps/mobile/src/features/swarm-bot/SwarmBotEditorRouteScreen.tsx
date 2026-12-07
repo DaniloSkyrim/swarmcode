@@ -1,4 +1,5 @@
-// Fork: create or edit a bot: how it looks, what it is called, and the role it plays.
+// Fork: create or edit a bot: 6-archetype Instant Hatch, custom/Hatch sculpting,
+// and Bot Profile v2 (fallback model chain, operational budgets, autonomy & tool scopes).
 import { useAtomValue } from "@effect/atom-react";
 import type {
   BotAvatar,
@@ -27,10 +28,19 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
-import { useProjects } from "../../state/entities";
-import { swarmBotEnvironment, useSwarmBot } from "../../state/swarmBot";
+import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import {
+  agyBotsV2Environment,
+  swarmBotEnvironment,
+  useCanUpdateBotProfileV2,
+  useHasAgyBotsV2Capability,
+  useMobileBotProfileV2,
+  useSwarmBot,
+} from "../../state/swarmBot";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { BotArchetypeHatchPicker } from "./BotArchetypeHatchPicker";
 import { BotCell } from "./BotCell";
+import { BotProfileV2Section } from "./BotProfileV2Section";
 import { SwarmBotButton, SwarmBotChip } from "./SwarmBotButton";
 import { settleSwarmBotCommand } from "./swarm-bot-commands";
 import {
@@ -38,8 +48,11 @@ import {
   BOT_BEE_ARCHETYPE_ROLES,
   BOT_BEE_WING_TINT_LABELS,
   botMonogram,
+  createProfileV2Draft,
   isValidBotHandle,
+  parseProfileV2Draft,
   slugifyBotHandle,
+  type BotProfileV2Draft,
 } from "./swarm-bot-logic";
 import {
   SWARM_BOT_CELL_COLORS,
@@ -55,6 +68,8 @@ export type SwarmBotEditorTarget = {
   /** Start from Hatch, R3 Code's bot that designs bots. */
   readonly hatch?: boolean;
 };
+
+type CreationMode = "archetypes" | "custom" | "hatch";
 
 const EMOJIS = ["🐝", "🤖", "🦉", "🦊", "🐙", "🛠️", "🧪", "📦"] as const;
 
@@ -119,15 +134,39 @@ function BotEditor(props: {
   const navigation = useNavigation();
   const palette = useSwarmBotPalette();
   const insets = useSafeAreaInsets();
+  const hasV2 = useHasAgyBotsV2Capability(props.environmentId);
+  const serverConfig = useEnvironmentServerConfig(props.environmentId);
   const create = useAtomCommand(swarmBotEnvironment.create, { reportFailure: false });
   const update = useAtomCommand(swarmBotEnvironment.update, { reportFailure: false });
+  const updateProfileV2 = useAtomCommand(agyBotsV2Environment.updateProfile, {
+    reportFailure: false,
+  });
   const canCreate = useAtomValue(swarmBotEnvironment.create.permissionAtom(props.environmentId));
   const canUpdate = useAtomValue(swarmBotEnvironment.update.permissionAtom(props.environmentId));
-  const canSave = props.initial === null ? canCreate : canUpdate;
+  const canUpdateProfileV2 = useCanUpdateBotProfileV2(props.environmentId);
   const projects = useProjects().filter(
     (project) => project.environmentId === props.environmentId && project.archivedAt == null,
   );
   const { initial } = props;
+
+  const [creationMode, setCreationMode] = useState<CreationMode>(() =>
+    initial !== null ? "custom" : props.hatch ? "hatch" : hasV2 ? "archetypes" : "custom",
+  );
+  const effectiveCreationMode: CreationMode =
+    initial !== null ? "custom" : !hasV2 && creationMode === "archetypes" ? "custom" : creationMode;
+
+  const profileV2Query = useMobileBotProfileV2(
+    props.environmentId,
+    initial?.id ?? ("" as BotId),
+    initial !== null && hasV2,
+  );
+  const [profileV2DraftOverride, setProfileV2DraftOverride] = useState<BotProfileV2Draft | null>(
+    null,
+  );
+  const effectiveProfileV2Draft =
+    profileV2DraftOverride ??
+    (profileV2Query.data !== null ? createProfileV2Draft(profileV2Query.data.profile) : null);
+
   const [saving, setSaving] = useState(false);
   const [previewPulse, setPreviewPulse] = useState(0);
   const [draft, setDraft] = useState<Draft>(() =>
@@ -163,8 +202,34 @@ function BotEditor(props: {
   );
   const patch = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
   const bumpPreview = () => setPreviewPulse((current) => current + 1);
+
+  const selectCreationMode = (nextMode: CreationMode) => {
+    setCreationMode(nextMode);
+    if (nextMode === "hatch" && draft.name.trim() === "") {
+      patch({
+        name: "Hatch",
+        handle: "hatch",
+        handleTouched: true,
+        title: gt`Bot designer`,
+        description: gt`Designs bots and reviews the fleet for friction and waste.`,
+        avatarKind: "icon",
+        color: "success",
+      });
+    } else if (nextMode === "custom" && draft.name === "Hatch" && draft.handle === "hatch") {
+      patch({
+        name: "",
+        handle: "",
+        handleTouched: false,
+        title: "",
+        description: "",
+        avatarKind: "monogram",
+        color: "warning",
+      });
+    }
+  };
+
   // The Hatch template sets its own name, handle and role on the server.
-  const templated = props.hatch && initial === null;
+  const templated = effectiveCreationMode === "hatch" && initial === null;
   const avatar: BotAvatar = {
     kind: draft.avatarKind,
     value:
@@ -174,7 +239,7 @@ function BotEditor(props: {
           ? botMonogram(draft.name)
           : initial?.avatar.kind === "icon"
             ? initial.avatar.value
-            : props.hatch
+            : templated
               ? "flask-conical"
               : "bot",
     color: draft.color,
@@ -183,7 +248,7 @@ function BotEditor(props: {
     name: draft.name,
     handle: draft.handle,
     title: draft.title,
-    template: initial?.template ?? (props.hatch ? ("hatch" as const) : undefined),
+    template: initial?.template ?? (templated ? ("hatch" as const) : undefined),
     avatar,
     bee: draft.bee,
   };
@@ -210,14 +275,24 @@ function BotEditor(props: {
     patch({ bee: undefined });
     bumpPreview();
   };
+
   const name = draft.name.trim();
   const handle = draft.handle.trim();
-  const problem =
+  const parsedProfileV2 =
+    initial !== null && hasV2 && effectiveProfileV2Draft !== null
+      ? parseProfileV2Draft(effectiveProfileV2Draft, m)
+      : null;
+  const profileProblem =
+    parsedProfileV2 !== null && !parsedProfileV2.ok ? parsedProfileV2.error : null;
+
+  const baseProblem =
     name.length === 0
       ? gt`Give the bot a name.`
       : !isValidBotHandle(handle)
         ? gt`A handle uses lowercase letters, digits, dashes or underscores, 32 at most.`
         : null;
+  const problem = baseProblem ?? profileProblem;
+  const canSave = initial === null ? canCreate : canUpdate || (hasV2 && canUpdateProfileV2);
 
   const save = async () => {
     if (saving || problem !== null || !canSave) return;
@@ -232,21 +307,51 @@ function BotEditor(props: {
       assignedProjectIds: draft.projectIds,
     };
     if (initial !== null) {
-      const beePatch =
-        draft.bee !== undefined
-          ? { bee: draft.bee }
-          : initial.bee !== undefined
-            ? { bee: null }
-            : {};
-      const saved = await settleSwarmBotCommand(
-        update({
-          environmentId: props.environmentId,
-          input: { id: initial.id, ...fields, ...beePatch },
-        }),
-        gt`Could not save the bot`,
-      );
+      let baseOk = true;
+      if (canUpdate) {
+        const beePatch =
+          draft.bee !== undefined
+            ? { bee: draft.bee }
+            : initial.bee !== undefined
+              ? { bee: null }
+              : {};
+        const saved = await settleSwarmBotCommand(
+          update({
+            environmentId: props.environmentId,
+            input: { id: initial.id, ...fields, ...beePatch },
+          }),
+          gt`Could not save the bot`,
+        );
+        baseOk = saved !== null;
+      }
+
+      let profileOk = true;
+      if (
+        baseOk &&
+        hasV2 &&
+        canUpdateProfileV2 &&
+        profileV2DraftOverride !== null &&
+        parsedProfileV2 !== null &&
+        parsedProfileV2.ok
+      ) {
+        const savedProfile = await settleSwarmBotCommand(
+          updateProfileV2({
+            environmentId: props.environmentId,
+            input: {
+              botId: initial.id,
+              fallbackModelChain: parsedProfileV2.fallbackModelChain,
+              autoFailoverEnabled: parsedProfileV2.autoFailoverEnabled,
+              failoverCooldownSec: parsedProfileV2.failoverCooldownSec,
+              budget: parsedProfileV2.budget,
+              autonomyPolicy: parsedProfileV2.autonomyPolicy,
+            },
+          }),
+          gt`Could not save bot profile settings`,
+        );
+        profileOk = savedProfile !== null;
+      }
       setSaving(false);
-      if (saved !== null) navigation.goBack();
+      if (baseOk && profileOk) navigation.goBack();
       return;
     }
     const created = await settleSwarmBotCommand(
@@ -255,7 +360,7 @@ function BotEditor(props: {
         input: {
           ...fields,
           ...(draft.bee !== undefined ? { bee: draft.bee } : {}),
-          ...(props.hatch ? { template: "hatch" as const } : {}),
+          ...(templated ? { template: "hatch" as const } : {}),
         },
       }),
       gt`Could not create the bot`,
@@ -309,315 +414,373 @@ function BotEditor(props: {
             gap: 18,
           }}
         >
-          <View style={{ alignItems: "center", gap: 14 }}>
-            <BotCell
-              avatar={avatar}
-              bot={previewIdentity}
-              bee={draft.bee ?? null}
-              size={84}
-              pulseKey={previewPulse}
-            />
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              {SWARM_BOT_CELL_COLORS.map((color) => (
-                <Pressable
-                  key={color}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: draft.color === color }}
-                  accessibilityLabel={gt`Cell colour ${{ color }}`}
-                  hitSlop={4}
-                  onPress={() => {
-                    patch({ color });
-                    bumpPreview();
-                  }}
-                  style={{
-                    padding: 2,
-                    borderRadius: 999,
-                    borderWidth: 2,
-                    borderColor: draft.color === color ? palette.ink : "transparent",
-                  }}
-                >
-                  <BotCell
-                    avatar={{ kind: "icon", value: "bot", color }}
-                    size={26}
-                    showPersonality={false}
-                  />
-                </Pressable>
-              ))}
-            </View>
+          {initial === null && hasV2 ? (
             <SegmentedControl
               options={[
-                { value: "monogram", label: gt`Initials` },
-                { value: "emoji", label: gt`Emoji` },
-                { value: "icon", label: gt({ context: "bot avatar style, two eyes" })`Eyes` },
+                { value: "archetypes", label: gt({ context: "bot creation tab" })`Archetypes` },
+                { value: "custom", label: gt({ context: "bot creation tab" })`Custom` },
+                { value: "hatch", label: gt({ context: "bot creation tab" })`Sculpt` },
               ]}
-              selected={draft.avatarKind}
-              onSelect={(avatarKind) => patch({ avatarKind })}
+              selected={effectiveCreationMode}
+              onSelect={selectCreationMode}
               size="compact"
-              className="w-72"
             />
-            {draft.avatarKind === "emoji" ? (
-              <View
-                style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}
-              >
-                {EMOJIS.map((emoji) => (
-                  <Pressable
-                    key={emoji}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: draft.emoji === emoji }}
-                    accessibilityLabel={emoji}
-                    onPress={() => patch({ emoji })}
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 12,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: draft.emoji === emoji ? palette.cellPressed : palette.cell,
-                    }}
-                  >
-                    <Text style={{ fontSize: 20 }}>{emoji}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-          </View>
-          <View
-            style={{
-              gap: 12,
-              padding: 14,
-              borderRadius: 16,
-              borderWidth: 1,
-              borderColor: palette.wax,
-              backgroundColor: palette.cell,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <View className="min-w-0 flex-1" style={{ gap: 2 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text className="font-t3-medium text-sm" style={{ color: palette.ink }}>
-                    {gt`Bee personality`}
-                  </Text>
-                  <View
-                    style={{
-                      paddingHorizontal: 7,
-                      paddingVertical: 2,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: palette.wax,
-                    }}
-                  >
-                    <Text className="text-xs" style={{ color: palette.inkMuted }}>
-                      {draft.bee !== undefined
-                        ? gt({ context: "bee personality override state" })`Custom`
-                        : gt({ context: "bee personality auto-derived state" })`Auto`}
-                    </Text>
-                  </View>
-                </View>
-                <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
-                  {m(BOT_BEE_ARCHETYPE_ROLES[resolvedBee.archetype])}
-                </Text>
-              </View>
-              {draft.bee !== undefined ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`Reset to automatic bee`}
-                  hitSlop={8}
-                  onPress={resetBee}
-                >
-                  <Text className="font-t3-medium text-xs" style={{ color: palette.honeyInk }}>
-                    {gt({ context: "verb, reset bee personality to automatic" })`Reset`}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <View style={{ gap: 6 }}>
-              <Text className="text-xs" style={{ color: palette.inkMuted }}>
-                {gt`Archetype`}
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {BOT_BEE_ARCHETYPES.map((archetype) => {
-                  const selected = resolvedBee.archetype === archetype;
-                  const spec = BOT_BEE_ARCHETYPE_SPECS[archetype];
-                  return (
-                    <SwarmBotChip
-                      key={archetype}
-                      label={m(BOT_BEE_ARCHETYPE_LABELS[archetype])}
-                      selected={selected}
-                      onPress={() => selectArchetype(archetype)}
-                      leading={
-                        <View
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: 4,
-                            backgroundColor: selected ? palette.onHoney : spec.accentHex,
-                          }}
-                        />
-                      }
-                    />
-                  );
-                })}
-              </View>
-            </View>
-            <View style={{ gap: 6 }}>
-              <Text className="text-xs" style={{ color: palette.inkMuted }}>
-                {gt`Wing tint`}
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                {BOT_BEE_WING_TINTS.map((tint) => {
-                  const wing = BOT_BEE_WING_PALETTES[tint];
-                  const selected = resolvedBee.wingTint === tint;
-                  const label = m(BOT_BEE_WING_TINT_LABELS[tint]);
-                  return (
+          ) : null}
+
+          {initial === null && effectiveCreationMode === "archetypes" ? (
+            <BotArchetypeHatchPicker
+              initialEnvironmentId={props.environmentId}
+              onHatched={(envId, hatchedBotId) =>
+                navigation.dispatch(
+                  StackActions.replace("SwarmBot", {
+                    environmentId: envId,
+                    botId: hatchedBotId,
+                  }),
+                )
+              }
+            />
+          ) : (
+            <>
+              <View style={{ alignItems: "center", gap: 14 }}>
+                <BotCell
+                  avatar={avatar}
+                  bot={previewIdentity}
+                  bee={draft.bee ?? null}
+                  size={84}
+                  pulseKey={previewPulse}
+                />
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  {SWARM_BOT_CELL_COLORS.map((color) => (
                     <Pressable
-                      key={tint}
+                      key={color}
                       accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                      accessibilityLabel={gt`${{ tint: label }} wings`}
+                      accessibilityState={{ selected: draft.color === color }}
+                      accessibilityLabel={gt`Cell colour ${{ color }}`}
                       hitSlop={4}
-                      onPress={() => selectWingTint(tint)}
+                      onPress={() => {
+                        patch({ color });
+                        bumpPreview();
+                      }}
                       style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        paddingHorizontal: 10,
-                        paddingVertical: 6,
+                        padding: 2,
                         borderRadius: 999,
-                        borderWidth: 1,
-                        borderColor: selected ? palette.ink : palette.wax,
-                        backgroundColor: selected ? palette.cellPressed : palette.ground,
+                        borderWidth: 2,
+                        borderColor: draft.color === color ? palette.ink : "transparent",
                       }}
                     >
+                      <BotCell
+                        avatar={{ kind: "icon", value: "bot", color }}
+                        size={26}
+                        showPersonality={false}
+                      />
+                    </Pressable>
+                  ))}
+                </View>
+                <SegmentedControl
+                  options={[
+                    { value: "monogram", label: gt`Initials` },
+                    { value: "emoji", label: gt`Emoji` },
+                    { value: "icon", label: gt({ context: "bot avatar style, two eyes" })`Eyes` },
+                  ]}
+                  selected={draft.avatarKind}
+                  onSelect={(avatarKind) => patch({ avatarKind })}
+                  size="compact"
+                  className="w-72"
+                />
+                {draft.avatarKind === "emoji" ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      justifyContent: "center",
+                      gap: 8,
+                    }}
+                  >
+                    {EMOJIS.map((emoji) => (
+                      <Pressable
+                        key={emoji}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: draft.emoji === emoji }}
+                        accessibilityLabel={emoji}
+                        onPress={() => patch({ emoji })}
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 12,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor:
+                            draft.emoji === emoji ? palette.cellPressed : palette.cell,
+                        }}
+                      >
+                        <Text style={{ fontSize: 20 }}>{emoji}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+              <View
+                style={{
+                  gap: 12,
+                  padding: 14,
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: palette.wax,
+                  backgroundColor: palette.cell,
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <View className="min-w-0 flex-1" style={{ gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Text className="font-t3-medium text-sm" style={{ color: palette.ink }}>
+                        {gt`Bee personality`}
+                      </Text>
                       <View
                         style={{
-                          width: 12,
-                          height: 12,
-                          borderRadius: 6,
-                          backgroundColor: wing.swatch,
+                          paddingHorizontal: 7,
+                          paddingVertical: 2,
+                          borderRadius: 999,
                           borderWidth: 1,
-                          borderColor: wing.shadow,
+                          borderColor: palette.wax,
                         }}
-                      />
-                      <Text className="text-xs" style={{ color: palette.ink }}>
-                        {label}
+                      >
+                        <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                          {draft.bee !== undefined
+                            ? gt({ context: "bee personality override state" })`Custom`
+                            : gt({ context: "bee personality auto-derived state" })`Auto`}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
+                      {m(BOT_BEE_ARCHETYPE_ROLES[resolvedBee.archetype])}
+                    </Text>
+                  </View>
+                  {draft.bee !== undefined ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Reset to automatic bee`}
+                      hitSlop={8}
+                      onPress={resetBee}
+                    >
+                      <Text className="font-t3-medium text-xs" style={{ color: palette.honeyInk }}>
+                        {gt({ context: "verb, reset bee personality to automatic" })`Reset`}
                       </Text>
                     </Pressable>
-                  );
-                })}
+                  ) : null}
+                </View>
+                <View style={{ gap: 6 }}>
+                  <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                    {gt`Archetype`}
+                  </Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {BOT_BEE_ARCHETYPES.map((archetype) => {
+                      const selected = resolvedBee.archetype === archetype;
+                      const spec = BOT_BEE_ARCHETYPE_SPECS[archetype];
+                      return (
+                        <SwarmBotChip
+                          key={archetype}
+                          label={m(BOT_BEE_ARCHETYPE_LABELS[archetype])}
+                          selected={selected}
+                          onPress={() => selectArchetype(archetype)}
+                          leading={
+                            <View
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: 4,
+                                backgroundColor: selected ? palette.onHoney : spec.accentHex,
+                              }}
+                            />
+                          }
+                        />
+                      );
+                    })}
+                  </View>
+                </View>
+                <View style={{ gap: 6 }}>
+                  <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                    {gt`Wing tint`}
+                  </Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                    {BOT_BEE_WING_TINTS.map((tint) => {
+                      const wing = BOT_BEE_WING_PALETTES[tint];
+                      const selected = resolvedBee.wingTint === tint;
+                      const label = m(BOT_BEE_WING_TINT_LABELS[tint]);
+                      return (
+                        <Pressable
+                          key={tint}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          accessibilityLabel={gt`${{ tint: label }} wings`}
+                          hitSlop={4}
+                          onPress={() => selectWingTint(tint)}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 999,
+                            borderWidth: 1,
+                            borderColor: selected ? palette.ink : palette.wax,
+                            backgroundColor: selected ? palette.cellPressed : palette.ground,
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: 12,
+                              height: 12,
+                              borderRadius: 6,
+                              backgroundColor: wing.swatch,
+                              borderWidth: 1,
+                              borderColor: wing.shadow,
+                            }}
+                          />
+                          <Text className="text-xs" style={{ color: palette.ink }}>
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
               </View>
-            </View>
-          </View>
-          {templated ? (
-            <Text className="text-center text-sm" style={{ color: palette.inkMuted }}>
-              {gt`Hatch keeps its own name, handle and role. Change them once it is created.`}
-            </Text>
-          ) : null}
-          {templated
-            ? null
-            : field(
-                gt`Name`,
+              {templated ? (
+                <Text className="text-center text-sm" style={{ color: palette.inkMuted }}>
+                  {gt`Hatch keeps its own name, handle and role. Change them once it is created.`}
+                </Text>
+              ) : null}
+              {templated
+                ? null
+                : field(
+                    gt`Name`,
+                    <TextInput
+                      value={draft.name}
+                      onChangeText={(next) =>
+                        setDraft((current) => ({
+                          ...current,
+                          name: next,
+                          ...(current.handleTouched ? {} : { handle: slugifyBotHandle(next) }),
+                        }))
+                      }
+                      placeholder={gt`Release captain`}
+                      maxLength={100}
+                      accessibilityLabel={gt`Name`}
+                    />,
+                  )}
+              {templated
+                ? null
+                : field(
+                    gt`Handle`,
+                    <TextInput
+                      value={draft.handle}
+                      onChangeText={(next) =>
+                        patch({ handle: next.toLowerCase(), handleTouched: true })
+                      }
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={32}
+                      accessibilityLabel={gt`Handle`}
+                    />,
+                    gt`Mention it as @${{ handle: handle || "handle" }} in any thread.`,
+                  )}
+              {field(
+                gt`Title`,
                 <TextInput
-                  value={draft.name}
-                  onChangeText={(next) =>
-                    setDraft((current) => ({
-                      ...current,
-                      name: next,
-                      ...(current.handleTouched ? {} : { handle: slugifyBotHandle(next) }),
-                    }))
-                  }
-                  placeholder={gt`Release captain`}
-                  maxLength={100}
-                  accessibilityLabel={gt`Name`}
+                  value={draft.title}
+                  onChangeText={(next) => patch({ title: next })}
+                  placeholder={gt`Keeps releases on schedule`}
+                  maxLength={160}
+                  accessibilityLabel={gt`Title`}
                 />,
               )}
-          {templated
-            ? null
-            : field(
-                gt`Handle`,
+              {field(
+                gt`Description`,
                 <TextInput
-                  value={draft.handle}
-                  onChangeText={(next) =>
-                    patch({ handle: next.toLowerCase(), handleTouched: true })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  maxLength={32}
-                  accessibilityLabel={gt`Handle`}
-                />,
-                gt`Mention it as @${{ handle: handle || "handle" }} in any thread.`,
-              )}
-          {field(
-            gt`Title`,
-            <TextInput
-              value={draft.title}
-              onChangeText={(next) => patch({ title: next })}
-              placeholder={gt`Keeps releases on schedule`}
-              maxLength={160}
-              accessibilityLabel={gt`Title`}
-            />,
-          )}
-          {field(
-            gt`Description`,
-            <TextInput
-              value={draft.description}
-              onChangeText={(next) => patch({ description: next })}
-              multiline
-              accessibilityLabel={gt`Description`}
-            />,
-          )}
-          {templated
-            ? null
-            : field(
-                gt`Role`,
-                <TextInput
-                  value={draft.rolePrompt}
-                  onChangeText={(next) => patch({ rolePrompt: next })}
+                  value={draft.description}
+                  onChangeText={(next) => patch({ description: next })}
                   multiline
-                  textAlignVertical="top"
-                  style={{ minHeight: 140 }}
-                  placeholder={gt`What the bot does, how it works, and what it must never do.`}
-                  accessibilityLabel={gt`Role`}
+                  accessibilityLabel={gt`Description`}
                 />,
-                gt`The bot reads this before every turn. It is saved as IDENTITY.md.`,
               )}
-          {projects.length === 0
-            ? null
-            : field(
-                gt`Projects`,
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {projects.map((project) => {
-                    const selected = draft.projectIds.includes(project.id);
-                    return (
-                      <SwarmBotChip
-                        key={project.id}
-                        role="checkbox"
-                        label={project.title}
-                        selected={selected}
-                        onPress={() =>
-                          setDraft((current) => ({
-                            ...current,
-                            projectIds: current.projectIds.includes(project.id)
-                              ? current.projectIds.filter((id) => id !== project.id)
-                              : [...current.projectIds, project.id],
-                          }))
-                        }
-                      />
-                    );
-                  })}
-                </View>,
-                gt`Where the bot works. It can still be asked about any project.`,
-              )}
-          {problem !== null && (draft.name.length > 0 || draft.handleTouched) ? (
-            <Text className="text-sm" style={{ color: palette.nectar }}>
-              {problem}
-            </Text>
-          ) : null}
-          <SwarmBotButton
-            label={initial === null ? gt`Create bot` : gt`Save bot`}
-            disabled={problem !== null || !canSave}
-            loading={saving}
-            onPress={() => void save()}
-          />
+              {templated
+                ? null
+                : field(
+                    gt`Role`,
+                    <TextInput
+                      value={draft.rolePrompt}
+                      onChangeText={(next) => patch({ rolePrompt: next })}
+                      multiline
+                      textAlignVertical="top"
+                      style={{ minHeight: 140 }}
+                      placeholder={gt`What the bot does, how it works, and what it must never do.`}
+                      accessibilityLabel={gt`Role`}
+                    />,
+                    gt`The bot reads this before every turn. It is saved as IDENTITY.md.`,
+                  )}
+              {projects.length === 0
+                ? null
+                : field(
+                    gt`Projects`,
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                      {projects.map((project) => {
+                        const selected = draft.projectIds.includes(project.id);
+                        return (
+                          <SwarmBotChip
+                            key={project.id}
+                            role="checkbox"
+                            label={project.title}
+                            selected={selected}
+                            onPress={() =>
+                              setDraft((current) => ({
+                                ...current,
+                                projectIds: current.projectIds.includes(project.id)
+                                  ? current.projectIds.filter((id) => id !== project.id)
+                                  : [...current.projectIds, project.id],
+                              }))
+                            }
+                          />
+                        );
+                      })}
+                    </View>,
+                    gt`Where the bot works. It can still be asked about any project.`,
+                  )}
+
+              {initial !== null && hasV2 ? (
+                profileV2Query.isPending && effectiveProfileV2Draft === null ? (
+                  <Text className="py-2 text-sm" style={{ color: palette.inkMuted }}>
+                    {gt`Loading fallback chain, budgets & autonomy…`}
+                  </Text>
+                ) : profileV2Query.error && effectiveProfileV2Draft === null ? (
+                  <Text className="text-sm" style={{ color: palette.nectar }}>
+                    {profileV2Query.error}
+                  </Text>
+                ) : effectiveProfileV2Draft !== null ? (
+                  <BotProfileV2Section
+                    draft={effectiveProfileV2Draft}
+                    onChange={setProfileV2DraftOverride}
+                    serverConfig={serverConfig}
+                    connectedAppIds={initial.connectedAppIds}
+                    usage={profileV2Query.data?.usage ?? null}
+                    disabled={!canUpdateProfileV2}
+                    validationError={profileProblem}
+                  />
+                ) : null
+              ) : null}
+
+              {baseProblem !== null && (draft.name.length > 0 || draft.handleTouched) ? (
+                <Text className="text-sm" style={{ color: palette.nectar }}>
+                  {baseProblem}
+                </Text>
+              ) : null}
+              <SwarmBotButton
+                label={initial === null ? gt`Create bot` : gt`Save bot`}
+                disabled={problem !== null || !canSave}
+                loading={saving}
+                onPress={() => void save()}
+              />
+            </>
+          )}
         </ScrollView>
       </ScreenContent>
     </View>

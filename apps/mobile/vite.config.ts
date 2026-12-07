@@ -55,6 +55,10 @@ const reactTests = [
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
+  "src/features/swarm-bot/SwarmBotPresence.test.tsx",
+  "src/features/swarm-bot/BotArchetypeHatchPicker.test.tsx",
+  "src/features/swarm-bot/BotProfileV2Section.test.tsx",
+  "src/features/swarm-bot/BotStructuredMemorySection.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
