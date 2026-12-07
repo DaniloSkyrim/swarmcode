@@ -504,7 +504,7 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
 );
 
 it.effect(
-  "blocks read_only swarm worker threads in agy_swarm_bot_threads from mutating MCP tools while allowing readsAsCaller and actsAsCaller",
+  "blocks read_only swarm worker threads in agy_swarm_bot_threads from mutating MCP tools including actsAsCaller and actsAsCallerAcrossLinks while permitting explicit allowReadOnlySwarmMember opt-in",
   () =>
     Effect.gen(function* () {
       const dbLayer = AgyDatabase.layerMemory;
@@ -518,6 +518,23 @@ it.effect(
               interactionMode: "default",
             }),
           ),
+      });
+
+      const SwarmOptInToolkit = Toolkit.make(
+        Tool.make("acts_as_caller_board", probe).annotate(
+          McpSchema.EnabledWhen,
+          McpInvocationContext.hiddenFromOutsideClients,
+        ),
+        Tool.make("acts_as_caller_across_links", probe),
+      );
+      const layerSwarmOptInHandlers = McpToolAccess.toLayer(SwarmOptInToolkit, {
+        acts_as_caller_board: McpToolAccess.actsAsCaller(() => ran, {
+          allowReadOnlySwarmMember: true,
+        }),
+        acts_as_caller_across_links: McpToolAccess.actsAsCallerAcrossLinks(
+          () => ran,
+          () => Effect.void,
+        ),
       });
 
       const fullLayer = Layer.mergeAll(
@@ -534,17 +551,25 @@ it.effect(
         `;
 
         const built = yield* ProbeToolkit;
+        const optInBuilt = yield* SwarmOptInToolkit;
 
-        // Allowed for read-only swarm worker: reads_as_caller & acts_as_caller (board tools)
-        for (const tool of ["reads", "reads_as_caller", "acts_as_caller"] as const) {
+        // Allowed for read-only swarm worker: reads, reads_as_caller, and explicit allowReadOnlySwarmMember opt-in
+        for (const tool of ["reads", "reads_as_caller"] as const) {
           const { result } = yield* built
             .handle(tool, {})
             .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
           expect(result).toEqual({ ran: "ran" });
         }
+        {
+          const { result } = yield* optInBuilt
+            .handle("acts_as_caller_board", {})
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+          expect(result).toEqual({ ran: "ran" });
+        }
 
-        // Blocked for read-only swarm worker: all mutating write/start/environment tools
+        // Blocked for read-only swarm worker: default actsAsCaller, actsAsCallerAcrossLinks, and all write tools
         for (const [tool, params] of [
+          ["acts_as_caller", {}],
           ["writes", {}],
           ["writes_owner_work", {}],
           ["writes_with_capability", {}],
@@ -560,9 +585,21 @@ it.effect(
             message: "Read-only swarm worker cannot execute mutating MCP tools.",
           });
         }
+        {
+          const { result } = yield* optInBuilt
+            .handle("acts_as_caller_across_links", {})
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+          expect(result).toMatchObject({
+            code: "capability_denied",
+            message: "Read-only swarm worker cannot execute mutating MCP tools.",
+          });
+        }
       }).pipe(
         Effect.provide(
-          McpToolAccess.HandlersLayer.layer(layerProbeHandlers).pipe(Layer.provideMerge(fullLayer)),
+          Layer.mergeAll(
+            McpToolAccess.HandlersLayer.layer(layerProbeHandlers),
+            McpToolAccess.HandlersLayer.layer(layerSwarmOptInHandlers),
+          ).pipe(Layer.provideMerge(fullLayer)),
         ),
       );
     }),

@@ -290,14 +290,22 @@ export function hasEligibleFallbackCandidate(
   attemptedKeys?: ReadonlySet<string>,
 ): boolean {
   if (trigger === null) return false;
-  const eligible = (member.fallbackModels ?? []).filter(
-    (entry) =>
-      entry.triggerOn.includes(trigger) &&
-      modelSelectionKey(entry.selection) !== memberCurrentModelKey(member) &&
-      !attemptedKeys?.has(modelSelectionKey(entry.selection)),
-  );
-  if (eligible.length === 0) return false;
-  if (attemptedKeys === undefined && (member.failoverCount ?? 0) >= eligible.length) {
+  const matchingKeys = new Set<string>();
+  for (const entry of member.fallbackModels ?? []) {
+    if (!entry.triggerOn.includes(trigger)) continue;
+    matchingKeys.add(modelSelectionKey(entry.selection));
+  }
+  if (matchingKeys.size === 0) return false;
+
+  const currentKey = memberCurrentModelKey(member);
+  let remainingCount = 0;
+  for (const key of matchingKeys) {
+    if (key === currentKey) continue;
+    if (attemptedKeys?.has(key)) continue;
+    remainingCount += 1;
+  }
+  if (remainingCount === 0) return false;
+  if (attemptedKeys === undefined && (member.failoverCount ?? 0) >= matchingKeys.size) {
     return false;
   }
   return true;

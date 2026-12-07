@@ -166,176 +166,43 @@ const assertWritableSwarmCaller = Effect.fn("SwarmHandlers.assertWritableSwarmCa
 });
 
 export const layer = McpToolAccess.toLayer(SwarmToolkit, {
-  t3_swarm: McpToolAccess.actsAsCaller((input) =>
-    asCaller((swarm, threadId) =>
-      Effect.gen(function* () {
-        const isReadOnlyAction =
-          input.action === "status" ||
-          input.action === "models" ||
-          (input.action === "channel" && input.op === "list") ||
-          (input.action === "consolidate" &&
-            (input.op === "preview" || input.op === "diff" || input.op === undefined));
-        if (!isReadOnlyAction) {
-          yield* assertWritableSwarmCaller(swarm, threadId);
-        }
+  t3_swarm: McpToolAccess.actsAsCaller(
+    (input) =>
+      asCaller((swarm, threadId) =>
+        Effect.gen(function* () {
+          const isReadOnlyAction =
+            input.action === "status" ||
+            input.action === "models" ||
+            (input.action === "channel" && input.op === "list") ||
+            (input.action === "consolidate" &&
+              (input.op === "preview" || input.op === "diff" || input.op === undefined));
+          if (!isReadOnlyAction) {
+            yield* assertWritableSwarmCaller(swarm, threadId);
+          }
 
-        switch (input.action) {
-          case "status":
-            return { result: yield* swarm.status(threadId) };
-          case "models":
-            return { result: yield* swarm.models(threadId, { all: input.all }) };
-          case "add": {
-            const planTasks =
-              input.planTasks === undefined
-                ? undefined
-                : Object.fromEntries(input.planTasks.map((entry) => [entry.worker, entry.summary]));
-            const swarmStrategy = asSwarmStrategy(input.strategy);
-            if (input.strategy !== undefined && swarmStrategy === undefined) {
-              return yield* invalid(
-                `Invalid swarm strategy "${input.strategy}". Expected one of: ${AGY_SWARM_STRATEGY_MODES.join(", ")}.`,
-              );
-            }
-            const meta = {
-              title: input.title,
-              kind: input.kind,
-              goal: input.goal,
-              planTasks,
-              threads: input.threads,
-              mode: input.mode,
-              integrityMode: input.integrityMode,
-              projectDir: input.projectDir,
-              artifacts: input.artifacts,
-              milestones: input.milestones,
-              rounds: input.rounds,
-              finalAudit: input.finalAudit,
-              strategy: swarmStrategy,
-              wakePolicy: input.wakePolicy,
-              batchWakeTimeoutSec: input.batchWakeTimeoutSec,
-            };
-            if (input.workers !== undefined) {
-              if (
-                input.name !== undefined ||
-                input.brief !== undefined ||
-                input.n !== undefined ||
-                input.workerTasks !== undefined ||
-                input.model !== undefined ||
-                input.reasoningEffort !== undefined ||
-                input.fork !== undefined ||
-                input.workspace !== undefined ||
-                input.channels !== undefined ||
-                input.owns !== undefined ||
-                input.readOnly !== undefined ||
-                input.manager !== undefined ||
-                input.botId !== undefined ||
-                input.fallbackModels !== undefined ||
-                input.budget !== undefined ||
-                input.taskNodeIds !== undefined
-              ) {
+          switch (input.action) {
+            case "status":
+              return { result: yield* swarm.status(threadId) };
+            case "models":
+              return { result: yield* swarm.models(threadId, { all: input.all }) };
+            case "add": {
+              const planTasks =
+                input.planTasks === undefined
+                  ? undefined
+                  : Object.fromEntries(
+                      input.planTasks.map((entry) => [entry.worker, entry.summary]),
+                    );
+              const swarmStrategy = asSwarmStrategy(input.strategy);
+              if (input.strategy !== undefined && swarmStrategy === undefined) {
                 return yield* invalid(
-                  "Pass either `workers` (with each worker's own options inside `workers[]`) or top-level single/numbered add fields, not both.",
+                  `Invalid swarm strategy "${input.strategy}". Expected one of: ${AGY_SWARM_STRATEGY_MODES.join(", ")}.`,
                 );
               }
-              return {
-                result: yield* swarm.add(threadId, {
-                  workers: input.workers.map((w) => ({
-                    name: w.name,
-                    brief: w.brief,
-                    model: w.model,
-                    reasoningEffort: w.reasoningEffort,
-                    workspace: w.workspace,
-                    channels: w.channels,
-                    fork: w.fork,
-                    owns: w.owns,
-                    readOnly: w.readOnly,
-                    manager: w.manager,
-                    botId: w.botId === undefined ? undefined : BotId.make(w.botId),
-                    fallbackModels: toFallbackEntries(w.fallbackModels),
-                    budget: toOperationalBudget(w.budget),
-                    taskNodeIds: w.taskNodeIds,
-                  })),
-                  ...meta,
-                }),
-              };
-            }
-            const tasks = input.workerTasks;
-            return {
-              result: yield* swarm.add(threadId, {
-                name: yield* required(input.name, "name"),
-                brief: yield* required(input.brief, "brief"),
-                model: input.model,
-                reasoningEffort: input.reasoningEffort,
-                n: input.n ?? tasks?.length,
-                tasks,
-                fork: input.fork,
-                workspace: input.workspace,
-                channels: input.channels,
-                owns: input.owns,
-                readOnly: input.readOnly,
-                manager: input.manager,
-                botId: input.botId === undefined ? undefined : BotId.make(input.botId),
-                fallbackModels: toFallbackEntries(input.fallbackModels),
-                budget: toOperationalBudget(input.budget),
-                taskNodeIds: input.taskNodeIds,
-                ...meta,
-              }),
-            };
-          }
-          case "kill": {
-            const targets =
-              input.names !== undefined && input.names.length > 0
-                ? input.name !== undefined
-                  ? [input.name, ...input.names]
-                  : input.names
-                : yield* required(input.name, "name");
-            return {
-              result: yield* swarm.kill(threadId, targets, {
-                force: input.force,
-              }),
-            };
-          }
-          case "land": {
-            const landStrategy = asLandStrategy(input.strategy);
-            if (input.strategy !== undefined && landStrategy === undefined) {
-              return yield* invalid(
-                `Invalid land strategy "${input.strategy}". Expected merge, squash, or cherry-pick.`,
-              );
-            }
-            return {
-              result: yield* swarm.land(threadId, {
-                name: yield* required(input.name, "name"),
-                strategy: landStrategy,
-                killAfter: input.killAfter,
-              }),
-            };
-          }
-          case "model":
-            return {
-              result: yield* swarm.setModel(threadId, {
-                name: input.name,
-                model: yield* required(input.model, "model"),
-                reasoningEffort: input.reasoningEffort,
-                resume: input.resume,
-                stopIfWorking: input.stopIfWorking,
-              }),
-            };
-          case "title":
-            return {
-              result: yield* swarm.setTitle(
-                threadId,
-                yield* required(input.title, "title"),
-                input.kind,
-              ),
-            };
-          case "plan": {
-            const tasks =
-              input.planTasks === undefined
-                ? undefined
-                : Object.fromEntries(input.planTasks.map((entry) => [entry.worker, entry.summary]));
-            const swarmStrategy = asSwarmStrategy(input.strategy);
-            return {
-              result: yield* swarm.setPlan(threadId, {
+              const meta = {
+                title: input.title,
+                kind: input.kind,
                 goal: input.goal,
-                tasks,
+                planTasks,
                 threads: input.threads,
                 mode: input.mode,
                 integrityMode: input.integrityMode,
@@ -345,205 +212,346 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                 rounds: input.rounds,
                 finalAudit: input.finalAudit,
                 strategy: swarmStrategy,
-              }),
-            };
-          }
-          case "channel": {
-            const channelOp = yield* required(input.op, "op");
-            if (
-              channelOp !== "create" &&
-              channelOp !== "join" &&
-              channelOp !== "leave" &&
-              channelOp !== "archive" &&
-              channelOp !== "list"
-            ) {
-              return yield* invalid(
-                `Invalid channel op "${channelOp}". Expected create, join, leave, archive, or list.`,
-              );
-            }
-            return {
-              result: yield* swarm.channel(threadId, {
-                op: channelOp,
-                channel: input.channel,
-                topic: input.topic,
-                name: input.name,
-              }),
-            };
-          }
-          case "pause":
-            return {
-              result: yield* swarm.pause(threadId, {
-                name: input.name,
-                reason: input.message,
-              }),
-            };
-          case "resume":
-            return {
-              result: yield* swarm.resume(threadId, {
-                name: input.name,
-                message: input.message,
-              }),
-            };
-          case "redirect":
-            return {
-              result: yield* swarm.redirect(threadId, {
-                name: yield* required(input.name, "name"),
-                instruction: yield* required(input.instruction, "instruction"),
-                channel: input.channel,
-              }),
-            };
-          case "budget": {
-            const budget = toOperationalBudget(input.budget);
-            return {
-              result: yield* swarm.updateBudgets(threadId, {
-                ...(input.name === "defaultWorker" && budget !== undefined
-                  ? { defaultWorker: budget }
-                  : input.name !== undefined && budget !== undefined
-                    ? { memberBudgets: { [input.name]: budget } }
-                    : budget !== undefined
-                      ? { swarm: budget }
-                      : {}),
-                ...(input.resetExceeded !== undefined
-                  ? { resetExceeded: input.resetExceeded }
-                  : {}),
-              }),
-            };
-          }
-          case "dag": {
-            const op = yield* required(input.op, "op");
-            let mutation: AgySwarmDagMutation;
-            switch (op) {
-              case "upsert_node": {
-                const node = yield* required(input.dagNodes?.[0], "dagNodes");
-                mutation = { kind: "upsert_node", node: toDagNodeInput(node) };
-                break;
-              }
-              case "update_status": {
-                const rawStatus = yield* required(input.nodeStatus, "nodeStatus");
-                const status = asTaskNodeStatus(rawStatus);
-                if (status === undefined) {
+                wakePolicy: input.wakePolicy,
+                batchWakeTimeoutSec: input.batchWakeTimeoutSec,
+              };
+              if (input.workers !== undefined) {
+                if (
+                  input.name !== undefined ||
+                  input.brief !== undefined ||
+                  input.n !== undefined ||
+                  input.workerTasks !== undefined ||
+                  input.model !== undefined ||
+                  input.reasoningEffort !== undefined ||
+                  input.fork !== undefined ||
+                  input.workspace !== undefined ||
+                  input.channels !== undefined ||
+                  input.owns !== undefined ||
+                  input.readOnly !== undefined ||
+                  input.manager !== undefined ||
+                  input.botId !== undefined ||
+                  input.fallbackModels !== undefined ||
+                  input.budget !== undefined ||
+                  input.taskNodeIds !== undefined
+                ) {
                   return yield* invalid(
-                    `Invalid nodeStatus "${rawStatus}". Expected one of: ${AGY_SWARM_TASK_NODE_STATUSES.join(", ")}.`,
+                    "Pass either `workers` (with each worker's own options inside `workers[]`) or top-level single/numbered add fields, not both.",
                   );
                 }
-                mutation = {
-                  kind: "update_status",
-                  nodeId: yield* required(input.nodeId, "nodeId"),
-                  status,
-                  ...(input.dagNodes?.[0]?.blockedReason !== undefined
-                    ? { blockedReason: input.dagNodes[0].blockedReason }
-                    : status === "blocked" && input.message !== undefined
-                      ? { blockedReason: input.message }
-                      : {}),
-                  ...(input.dagNodes?.[0]?.verificationEvidence !== undefined
-                    ? { verificationEvidence: input.dagNodes[0].verificationEvidence }
-                    : status === "done" && input.message !== undefined
-                      ? { verificationEvidence: input.message }
-                      : {}),
+                return {
+                  result: yield* swarm.add(threadId, {
+                    workers: input.workers.map((w) => ({
+                      name: w.name,
+                      brief: w.brief,
+                      model: w.model,
+                      reasoningEffort: w.reasoningEffort,
+                      workspace: w.workspace,
+                      channels: w.channels,
+                      fork: w.fork,
+                      owns: w.owns,
+                      readOnly: w.readOnly,
+                      manager: w.manager,
+                      botId: w.botId === undefined ? undefined : BotId.make(w.botId),
+                      fallbackModels: toFallbackEntries(w.fallbackModels),
+                      budget: toOperationalBudget(w.budget),
+                      taskNodeIds: w.taskNodeIds,
+                    })),
+                    ...meta,
+                  }),
                 };
-                break;
               }
-              case "reassign": {
-                mutation = {
-                  kind: "reassign",
-                  nodeId: yield* required(input.nodeId, "nodeId"),
-                  owner: input.name === undefined ? null : (input.name as AgySwarmMemberName),
-                  ...(input.botId === undefined ? {} : { botId: BotId.make(input.botId) }),
-                };
-                break;
-              }
-              case "unblock": {
-                mutation = {
-                  kind: "unblock",
-                  nodeId: yield* required(input.nodeId, "nodeId"),
-                  ...(input.message === undefined ? {} : { note: input.message }),
-                };
-                break;
-              }
-              case "remove_node": {
-                mutation = {
-                  kind: "remove_node",
-                  nodeId: yield* required(input.nodeId, "nodeId"),
-                };
-                break;
-              }
-              case "replace_dag": {
-                const nodes = yield* required(input.dagNodes, "dagNodes");
-                mutation = { kind: "replace_dag", nodes: nodes.map(toDagNodeInput) };
-                break;
-              }
-              default:
-                return yield* invalid(
-                  `Invalid dag op "${op}". Expected upsert_node, update_status, reassign, unblock, remove_node, or replace_dag.`,
-                );
-            }
-            const res = yield* swarm.mutateDag(threadId, mutation);
-            return {
-              result: `${res.message} Progress: ${res.dag.progressPercent}% (${res.dag.nodes.length} nodes, ${res.dag.ownershipConflicts.length} conflicts).`,
-            };
-          }
-          case "consolidate": {
-            const op = input.op ?? "preview";
-            const landStrategy = asLandStrategy(input.strategy);
-            if (op === "diff") {
-              const targetName = yield* required(input.name, "name");
-              const diff = yield* swarm.worktreeDiff(threadId, {
-                name: targetName as AgySwarmMemberName,
-              });
-              const fileLines = diff.files.map(
-                (f) => `  ${f.status} ${f.path} (+${f.additions}/-${f.deletions})`,
-              );
+              const tasks = input.workerTasks;
               return {
-                result: [
-                  `Diff for ${diff.name} (${diff.branch} vs ${diff.baseRef}, dirty=${diff.dirty}, truncated=${diff.truncated}):`,
-                  ...(fileLines.length > 0 ? fileLines : ["  (no committed file changes)"]),
-                ].join("\n"),
+                result: yield* swarm.add(threadId, {
+                  name: yield* required(input.name, "name"),
+                  brief: yield* required(input.brief, "brief"),
+                  model: input.model,
+                  reasoningEffort: input.reasoningEffort,
+                  n: input.n ?? tasks?.length,
+                  tasks,
+                  fork: input.fork,
+                  workspace: input.workspace,
+                  channels: input.channels,
+                  owns: input.owns,
+                  readOnly: input.readOnly,
+                  manager: input.manager,
+                  botId: input.botId === undefined ? undefined : BotId.make(input.botId),
+                  fallbackModels: toFallbackEntries(input.fallbackModels),
+                  budget: toOperationalBudget(input.budget),
+                  taskNodeIds: input.taskNodeIds,
+                  ...meta,
+                }),
               };
             }
-            if (op === "land") {
-              const targetNames =
+            case "kill": {
+              const targets =
                 input.names !== undefined && input.names.length > 0
-                  ? input.names
-                  : input.name !== undefined
-                    ? [input.name]
-                    : yield* required(input.names, "names");
-              const res = yield* swarm.landBatch(threadId, {
-                names: targetNames as AgySwarmMemberName[],
-                strategy: landStrategy,
-                killAfter: input.killAfter,
-                stopOnConflict: input.stopOnConflict,
-              });
-              return { result: res.message };
+                  ? input.name !== undefined
+                    ? [input.name, ...input.names]
+                    : input.names
+                  : yield* required(input.name, "name");
+              return {
+                result: yield* swarm.kill(threadId, targets, {
+                  force: input.force,
+                }),
+              };
             }
-            const preview = yield* swarm.worktreePreview(threadId, {
-              names: input.names as AgySwarmMemberName[] | undefined,
-              strategy: landStrategy,
-            });
-            const lines = preview.items.map(
-              (item) =>
-                `${item.name} (${item.branch}): ${item.clean ? "clean" : "conflict/dirty"} ahead=${item.aheadCommits} files=${item.diffStat.filesChanged}${item.conflicts.length > 0 ? ` conflicts=[${item.conflicts.join(", ")}]` : ""}`,
-            );
-            return {
-              result:
-                lines.length === 0
-                  ? "No active worktree branches to consolidate."
-                  : `Worktree preview (coordinatorDirty=${preview.coordinatorDirty}):\n${lines.join("\n")}`,
-            };
+            case "land": {
+              const landStrategy = asLandStrategy(input.strategy);
+              if (input.strategy !== undefined && landStrategy === undefined) {
+                return yield* invalid(
+                  `Invalid land strategy "${input.strategy}". Expected merge, squash, or cherry-pick.`,
+                );
+              }
+              return {
+                result: yield* swarm.land(threadId, {
+                  name: yield* required(input.name, "name"),
+                  strategy: landStrategy,
+                  killAfter: input.killAfter,
+                }),
+              };
+            }
+            case "model":
+              return {
+                result: yield* swarm.setModel(threadId, {
+                  name: input.name,
+                  model: yield* required(input.model, "model"),
+                  reasoningEffort: input.reasoningEffort,
+                  resume: input.resume,
+                  stopIfWorking: input.stopIfWorking,
+                }),
+              };
+            case "title":
+              return {
+                result: yield* swarm.setTitle(
+                  threadId,
+                  yield* required(input.title, "title"),
+                  input.kind,
+                ),
+              };
+            case "plan": {
+              const tasks =
+                input.planTasks === undefined
+                  ? undefined
+                  : Object.fromEntries(
+                      input.planTasks.map((entry) => [entry.worker, entry.summary]),
+                    );
+              const swarmStrategy = asSwarmStrategy(input.strategy);
+              return {
+                result: yield* swarm.setPlan(threadId, {
+                  goal: input.goal,
+                  tasks,
+                  threads: input.threads,
+                  mode: input.mode,
+                  integrityMode: input.integrityMode,
+                  projectDir: input.projectDir,
+                  artifacts: input.artifacts,
+                  milestones: input.milestones,
+                  rounds: input.rounds,
+                  finalAudit: input.finalAudit,
+                  strategy: swarmStrategy,
+                }),
+              };
+            }
+            case "channel": {
+              const channelOp = yield* required(input.op, "op");
+              if (
+                channelOp !== "create" &&
+                channelOp !== "join" &&
+                channelOp !== "leave" &&
+                channelOp !== "archive" &&
+                channelOp !== "list"
+              ) {
+                return yield* invalid(
+                  `Invalid channel op "${channelOp}". Expected create, join, leave, archive, or list.`,
+                );
+              }
+              return {
+                result: yield* swarm.channel(threadId, {
+                  op: channelOp,
+                  channel: input.channel,
+                  topic: input.topic,
+                  name: input.name,
+                }),
+              };
+            }
+            case "pause":
+              return {
+                result: yield* swarm.pause(threadId, {
+                  name: input.name,
+                  reason: input.message,
+                }),
+              };
+            case "resume":
+              return {
+                result: yield* swarm.resume(threadId, {
+                  name: input.name,
+                  message: input.message,
+                }),
+              };
+            case "redirect":
+              return {
+                result: yield* swarm.redirect(threadId, {
+                  name: yield* required(input.name, "name"),
+                  instruction: yield* required(input.instruction, "instruction"),
+                  channel: input.channel,
+                }),
+              };
+            case "budget": {
+              const budget = toOperationalBudget(input.budget);
+              return {
+                result: yield* swarm.updateBudgets(threadId, {
+                  ...(input.name === "defaultWorker" && budget !== undefined
+                    ? { defaultWorker: budget }
+                    : input.name !== undefined && budget !== undefined
+                      ? { memberBudgets: { [input.name]: budget } }
+                      : budget !== undefined
+                        ? { swarm: budget }
+                        : {}),
+                  ...(input.resetExceeded !== undefined
+                    ? { resetExceeded: input.resetExceeded }
+                    : {}),
+                }),
+              };
+            }
+            case "dag": {
+              const op = yield* required(input.op, "op");
+              let mutation: AgySwarmDagMutation;
+              switch (op) {
+                case "upsert_node": {
+                  const node = yield* required(input.dagNodes?.[0], "dagNodes");
+                  mutation = { kind: "upsert_node", node: toDagNodeInput(node) };
+                  break;
+                }
+                case "update_status": {
+                  const rawStatus = yield* required(input.nodeStatus, "nodeStatus");
+                  const status = asTaskNodeStatus(rawStatus);
+                  if (status === undefined) {
+                    return yield* invalid(
+                      `Invalid nodeStatus "${rawStatus}". Expected one of: ${AGY_SWARM_TASK_NODE_STATUSES.join(", ")}.`,
+                    );
+                  }
+                  mutation = {
+                    kind: "update_status",
+                    nodeId: yield* required(input.nodeId, "nodeId"),
+                    status,
+                    ...(input.dagNodes?.[0]?.blockedReason !== undefined
+                      ? { blockedReason: input.dagNodes[0].blockedReason }
+                      : status === "blocked" && input.message !== undefined
+                        ? { blockedReason: input.message }
+                        : {}),
+                    ...(input.dagNodes?.[0]?.verificationEvidence !== undefined
+                      ? { verificationEvidence: input.dagNodes[0].verificationEvidence }
+                      : status === "done" && input.message !== undefined
+                        ? { verificationEvidence: input.message }
+                        : {}),
+                  };
+                  break;
+                }
+                case "reassign": {
+                  mutation = {
+                    kind: "reassign",
+                    nodeId: yield* required(input.nodeId, "nodeId"),
+                    owner: input.name === undefined ? null : (input.name as AgySwarmMemberName),
+                    ...(input.botId === undefined ? {} : { botId: BotId.make(input.botId) }),
+                  };
+                  break;
+                }
+                case "unblock": {
+                  mutation = {
+                    kind: "unblock",
+                    nodeId: yield* required(input.nodeId, "nodeId"),
+                    ...(input.message === undefined ? {} : { note: input.message }),
+                  };
+                  break;
+                }
+                case "remove_node": {
+                  mutation = {
+                    kind: "remove_node",
+                    nodeId: yield* required(input.nodeId, "nodeId"),
+                  };
+                  break;
+                }
+                case "replace_dag": {
+                  const nodes = yield* required(input.dagNodes, "dagNodes");
+                  mutation = { kind: "replace_dag", nodes: nodes.map(toDagNodeInput) };
+                  break;
+                }
+                default:
+                  return yield* invalid(
+                    `Invalid dag op "${op}". Expected upsert_node, update_status, reassign, unblock, remove_node, or replace_dag.`,
+                  );
+              }
+              const res = yield* swarm.mutateDag(threadId, mutation);
+              return {
+                result: `${res.message} Progress: ${res.dag.progressPercent}% (${res.dag.nodes.length} nodes, ${res.dag.ownershipConflicts.length} conflicts).`,
+              };
+            }
+            case "consolidate": {
+              const op = input.op ?? "preview";
+              const landStrategy = asLandStrategy(input.strategy);
+              if (op === "diff") {
+                const targetName = yield* required(input.name, "name");
+                const diff = yield* swarm.worktreeDiff(threadId, {
+                  name: targetName as AgySwarmMemberName,
+                });
+                const fileLines = diff.files.map(
+                  (f) => `  ${f.status} ${f.path} (+${f.additions}/-${f.deletions})`,
+                );
+                return {
+                  result: [
+                    `Diff for ${diff.name} (${diff.branch} vs ${diff.baseRef}, dirty=${diff.dirty}, truncated=${diff.truncated}):`,
+                    ...(fileLines.length > 0 ? fileLines : ["  (no committed file changes)"]),
+                  ].join("\n"),
+                };
+              }
+              if (op === "land") {
+                const targetNames =
+                  input.names !== undefined && input.names.length > 0
+                    ? input.names
+                    : input.name !== undefined
+                      ? [input.name]
+                      : yield* required(input.names, "names");
+                const res = yield* swarm.landBatch(threadId, {
+                  names: targetNames as AgySwarmMemberName[],
+                  strategy: landStrategy,
+                  killAfter: input.killAfter,
+                  stopOnConflict: input.stopOnConflict,
+                });
+                return { result: res.message };
+              }
+              const preview = yield* swarm.worktreePreview(threadId, {
+                names: input.names as AgySwarmMemberName[] | undefined,
+                strategy: landStrategy,
+              });
+              const lines = preview.items.map(
+                (item) =>
+                  `${item.name} (${item.branch}): ${item.clean ? "clean" : "conflict/dirty"} ahead=${item.aheadCommits} files=${item.diffStat.filesChanged}${item.conflicts.length > 0 ? ` conflicts=[${item.conflicts.join(", ")}]` : ""}`,
+              );
+              return {
+                result:
+                  lines.length === 0
+                    ? "No active worktree branches to consolidate."
+                    : `Worktree preview (coordinatorDirty=${preview.coordinatorDirty}):\n${lines.join("\n")}`,
+              };
+            }
           }
-        }
-      }),
-    ),
-  ),
-  post_message: McpToolAccess.actsAsCaller((input) =>
-    asCaller((swarm, threadId) =>
-      swarm.post(threadId, { text: input.text, channel: input.channel }).pipe(
-        Effect.map((result) => ({
-          seq: result.seq,
-          mentions: [...result.mentions],
-          ...(result.note === undefined ? {} : { note: result.note }),
-        })),
+        }),
       ),
-    ),
+    { allowReadOnlySwarmMember: true },
+  ),
+  post_message: McpToolAccess.actsAsCaller(
+    (input) =>
+      asCaller((swarm, threadId) =>
+        swarm.post(threadId, { text: input.text, channel: input.channel }).pipe(
+          Effect.map((result) => ({
+            seq: result.seq,
+            mentions: [...result.mentions],
+            ...(result.note === undefined ? {} : { note: result.note }),
+          })),
+        ),
+      ),
+    { allowReadOnlySwarmMember: true },
   ),
   read_board: McpToolAccess.readsAsCaller((input) =>
     asCaller((swarm, threadId) =>

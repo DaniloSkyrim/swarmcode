@@ -5152,3 +5152,142 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "bare resume wakes paused/interrupted workers without unread mentions and setModel honors resume:false and paused state",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, setStatus }) =>
+        Effect.gen(function* () {
+          // 1. Pause worker (simulating interrupted shell status after thread.stop)
+          yield* swarm.pause(coordinatorId, { name: "worker", reason: "hold on" });
+          setStatus(workerId, "interrupted");
+
+          const sentBeforeModel = sent.length;
+          // setModel with resume: false MUST NOT wake the paused/interrupted worker
+          yield* swarm.setModel(coordinatorId, {
+            name: "worker",
+            model: "gpt-5-mini",
+            resume: false,
+          });
+          assert.strictEqual(sent.length, sentBeforeModel);
+          assert.strictEqual(
+            (yield* swarm.snapshot(coordinatorId))?.members.find((m) => m.name === "worker")
+              ?.paused,
+            true,
+          );
+
+          // setModel with omitted resume MUST NOT wake a paused worker either
+          yield* swarm.setModel(coordinatorId, {
+            name: "worker",
+            model: "gpt-5",
+          });
+          assert.strictEqual(sent.length, sentBeforeModel);
+          assert.strictEqual(
+            (yield* swarm.snapshot(coordinatorId))?.members.find((m) => m.name === "worker")
+              ?.paused,
+            true,
+          );
+
+          // Bare 1-click resume() (no message, no unread mentions) MUST wake the interrupted worker!
+          yield* swarm.resume(coordinatorId, { name: "worker" });
+          assert.strictEqual(sent.length, sentBeforeModel + 1);
+          assert.strictEqual(sent.at(-1)?.threadId, workerId);
+          assert.include(sent.at(-1)?.text ?? "", "resumed you");
+          assert.isUndefined(
+            (yield* swarm.snapshot(coordinatorId))?.members.find((m) => m.name === "worker")
+              ?.paused,
+          );
+
+          // 2. setModel with explicit resume: true on a paused worker clears paused AND wakes it
+          yield* swarm.pause(coordinatorId, { name: "worker", reason: "pause again" });
+          setStatus(workerId, "interrupted");
+          const sentBeforeExplicitResume = sent.length;
+          yield* swarm.setModel(coordinatorId, {
+            name: "worker",
+            model: "gpt-5-mini",
+            resume: true,
+          });
+          assert.strictEqual(sent.length, sentBeforeExplicitResume + 1);
+          assert.strictEqual(sent.at(-1)?.threadId, workerId);
+          assert.isUndefined(
+            (yield* swarm.snapshot(coordinatorId))?.members.find((m) => m.name === "worker")
+              ?.paused,
+          );
+
+          // 3. updateBudgets({ resetExceeded: true }) wakes budget-paused workers cleanly
+          yield* (
+            swarm.updateMemberBudgetState?.(workerId, {
+              name: "worker",
+              budgetStatus: "exceeded",
+              estimatedCostUsd: 1.5,
+            }) ?? Effect.void
+          );
+          yield* swarm.pause(coordinatorId, { name: "worker", reason: "Budget exceeded" });
+          setStatus(workerId, "interrupted");
+          const sentBeforeBudgetReset = sent.length;
+          yield* swarm.updateBudgets(coordinatorId, { resetExceeded: true });
+          assert.strictEqual(sent.length, sentBeforeBudgetReset + 1);
+          assert.strictEqual(sent.at(-1)?.threadId, workerId);
+          const afterResetMember = (yield* swarm.snapshot(coordinatorId))?.members.find(
+            (m) => m.name === "worker",
+          );
+          assert.strictEqual(afterResetMember?.budgetStatus, "ok");
+          assert.isUndefined(afterResetMember?.paused);
+        }),
+      {
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("codex"),
+            driver: "codex",
+            name: "Codex",
+            enabled: true,
+            installed: true,
+            models: [
+              { slug: "gpt-5", name: "GPT-5" },
+              { slug: "gpt-5-mini", name: "GPT-5 Mini" },
+            ],
+          } as unknown as import("@t3tools/contracts").ServerProvider,
+        ],
+      },
+    ),
+);
+
+it.effect(
+  "deduplicates exhaustion [quota] alerts between AgySwarm and recordRecoveryEvent and suppresses coordinator [quota] when fallback exists",
+  () =>
+    withSwarmHarness(
+      ({
+        swarm,
+        coordinatorId,
+        workerId,
+        setShellFields,
+        emitRunStatus,
+        awaitDomainSubscription,
+      }) =>
+        Effect.gen(function* () {
+          yield* awaitDomainSubscription();
+          setShellFields(workerId, {
+            lastErrorClass: "usage_limit",
+            lastError: "5-hour usage limit reached",
+          });
+          // First, recordRecoveryEvent posts the exhaustion [quota] alert
+          yield* (
+            swarm.recordRecoveryEvent?.(workerId, {
+              kind: "failover",
+              title: "Failover exhausted for @worker",
+              member: "worker",
+              boardAlertText: "@coordinator [quota] worker exhausted all fallback models",
+            }) ?? Effect.void
+          );
+          // Then AgySwarm's run.updated failed handler fires for the same failed run -> MUST NOT duplicate [quota]
+          yield* emitRunStatus(workerId, "failed", "run:quota-dedupe-1");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          const snap = yield* swarm.snapshot(coordinatorId);
+          const quotaPosts = (snap?.posts ?? []).filter((p) => p.text.includes("[quota]"));
+          assert.lengthOf(quotaPosts, 1);
+        }),
+    ),
+);

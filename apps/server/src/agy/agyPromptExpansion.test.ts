@@ -1,7 +1,9 @@
 import { assert, it } from "@effect/vitest";
 
 import {
+  AGY_SWARM_BUDGET_PRESETS,
   detectAgyBoardCommandKind,
+  detectAgyBoardCommandLaunchConfig,
   detectAgyBoardCommandStrategy,
   expandAgyCommandText,
 } from "./agyPromptExpansion.ts";
@@ -137,4 +139,57 @@ it("parses --strategy=<mode> on board commands, injects strategy guidance, and s
   assert.include(expanded, '<swarm_strategy mode="adversarial">');
   assert.include(expanded, "<user_request>\nHarden payment webhook\n</user_request>");
   assert.notInclude(expanded, "<user_request>\n--strategy=adversarial");
+});
+
+it("parses --budget and repeatable --role-model directives, injects coordinator guidance, and gates non-board & stacked /plan /swarm board", () => {
+  // Non-board text & stacked /plan /swarm board MUST return null
+  assert.isNull(detectAgyBoardCommandStrategy("--strategy=adversarial plain text"));
+  assert.isNull(detectAgyBoardCommandLaunchConfig("--strategy=adversarial --budget=light plain"));
+  assert.isNull(detectAgyBoardCommandStrategy("/plan /swarm board"));
+  assert.isNull(detectAgyBoardCommandLaunchConfig("/plan /swarm board"));
+  assert.isNull(detectAgyBoardCommandLaunchConfig("/swarm board"));
+  assert.isNull(detectAgyBoardCommandLaunchConfig("/plan --budget=light plan work"));
+
+  // Combined directives in any order
+  const parsed = detectAgyBoardCommandLaunchConfig(
+    "/teamwork --budget=light --strategy=staged_pipeline --role-model=architect=claude-opus-4-6 --role-model=@verifier=codex/gpt-5.4 Ship billing v2",
+  );
+  assert.deepStrictEqual(parsed, {
+    kind: "teamwork",
+    strategy: "staged_pipeline",
+    budgetPreset: "light",
+    roleModelHints: {
+      architect: "claude-opus-4-6",
+      verifier: "codex/gpt-5.4",
+    },
+    task: "Ship billing v2",
+  });
+
+  // Exact preset mappings
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxTokensPerRun, 150_000);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxDurationSec, 900);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxTurnsPerRun, 25);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.onExceed, "pause_and_ask");
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxTokensPerRun, 500_000);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxDurationSec, 2_700);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxTurnsPerRun, 60);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.onExceed, "pause_and_ask");
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxTokensPerRun, 1_500_000);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxDurationSec, 7_200);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxTurnsPerRun, 120);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.onExceed, "warn");
+
+  const expanded =
+    expandAgyCommandText(
+      "/swarm --strategy=adversarial --budget=standard --role-model=architect=claude-opus-4-6 --role-model=critic=codex/gpt-5.4 Audit auth flow",
+      { driver: "antigravity", nativeGoals: false },
+    ) ?? "";
+  assert.include(expanded, '<swarm_strategy mode="adversarial">');
+  assert.include(expanded, '<swarm_budget preset="standard">');
+  assert.include(expanded, "<swarm_role_models>");
+  assert.include(expanded, "- @architect: claude-opus-4-6");
+  assert.include(expanded, "- @critic: codex/gpt-5.4");
+  assert.include(expanded, "<user_request>\nAudit auth flow\n</user_request>");
+  assert.notInclude(expanded, "--budget=standard");
+  assert.notInclude(expanded, "--role-model=");
 });

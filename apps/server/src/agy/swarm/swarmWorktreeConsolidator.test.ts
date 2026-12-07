@@ -8,6 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Stream from "effect/Stream";
 
 import {
+  assertSafeGitRef,
   type ConsolidatorGitRunner,
   isGitMergeTreeWriteTreeSupported,
   landBatch,
@@ -220,4 +221,122 @@ it.effect(
       assert.deepStrictEqual(result.skippedNames, ["c"]);
       assert.strictEqual(result.results[2]?.skipped, true);
     }),
+);
+
+it.effect(
+  "rejects option-injection git refs before spawning git and preserves exact stats on renamed files",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const gitRunner = makeRealGitRunner(spawner);
+
+      // Direct ref validator checks
+      assert.strictEqual(assertSafeGitRef("main", "baseBranch"), "main");
+      assert.strictEqual(assertSafeGitRef("swarm/worker-a", "branch"), "swarm/worker-a");
+      assert.throws(() => assertSafeGitRef("--output=/tmp/pwned", "baseRef"));
+      assert.throws(() => assertSafeGitRef("-n", "branch"));
+      assert.throws(() => assertSafeGitRef("main..other", "baseRef"));
+      assert.throws(() => assertSafeGitRef("HEAD@{1}", "baseRef"));
+      assert.throws(() => assertSafeGitRef("HEAD~1", "baseRef"));
+      assert.throws(() => assertSafeGitRef("refs/heads/foo.lock", "branch"));
+      assert.throws(() => assertSafeGitRef("bad branch", "branch"));
+      assert.throws(() => assertSafeGitRef("", "branch"));
+
+      const rootDir = yield* fs.makeTempDirectory({ prefix: "t3-swarm-wt-security-" });
+      const repoDir = path.join(rootDir, "repo");
+      const wtRename = path.join(rootDir, "wt-rename");
+      const injectedOutFile = path.join(rootDir, "pwned.txt");
+
+      yield* Effect.gen(function* () {
+        const runGitOrThrow = (cwd: string, args: ReadonlyArray<string>) =>
+          gitRunner(cwd, args).pipe(
+            Effect.tap((res) =>
+              Effect.sync(() => {
+                assert.strictEqual(res.exitCode, 0, `git ${args.join(" ")} failed: ${res.stderr}`);
+              }),
+            ),
+          );
+
+        yield* fs.makeDirectory(repoDir, { recursive: true });
+        yield* runGitOrThrow(repoDir, ["init", "-b", "main"]);
+        yield* runGitOrThrow(repoDir, ["config", "user.email", "test@t3.codes"]);
+        yield* runGitOrThrow(repoDir, ["config", "user.name", "Test"]);
+        yield* fs.writeFileString(
+          path.join(repoDir, "rename_me.txt"),
+          "alpha\nbeta\ngamma\ndelta\nepsilon\n",
+        );
+        yield* runGitOrThrow(repoDir, ["add", "."]);
+        yield* runGitOrThrow(repoDir, ["commit", "-m", "init"]);
+
+        yield* runGitOrThrow(repoDir, [
+          "worktree",
+          "add",
+          "-b",
+          "swarm/rename-worker",
+          wtRename,
+          "main",
+        ]);
+        yield* runGitOrThrow(wtRename, ["mv", "rename_me.txt", "renamed.txt"]);
+        yield* fs.writeFileString(
+          path.join(wtRename, "renamed.txt"),
+          "alpha\nbeta\ngamma\ndelta\nepsilon\nadded-line\n",
+        );
+        yield* runGitOrThrow(wtRename, ["add", "."]);
+        yield* runGitOrThrow(wtRename, ["commit", "-m", "rename with edit"]);
+
+        // 1. --output=<path> injection in worktreeDiff & worktreePreview MUST fail before spawning git
+        let spawned = false;
+        const trackingRunner: ConsolidatorGitRunner = (cwd, args) => {
+          spawned = true;
+          return gitRunner(cwd, args);
+        };
+        const diffRes = yield* worktreeDiff({
+          name: memberName("rename-worker"),
+          branch: "swarm/rename-worker",
+          worktreePath: wtRename,
+          baseRef: `--output=${injectedOutFile}`,
+          gitRunner: trackingRunner,
+        }).pipe(Effect.result);
+        assert.strictEqual(diffRes._tag, "Failure");
+        assert.isFalse(spawned, "git must not be spawned on invalid baseRef");
+        assert.isFalse(
+          yield* fs.exists(injectedOutFile),
+          "injected output file must not be written",
+        );
+
+        const previewRes = yield* worktreePreview({
+          coordinatorDir: repoDir,
+          baseBranch: "main",
+          worktrees: [
+            {
+              name: memberName("bad-worker"),
+              branch: `--output=${injectedOutFile}`,
+              worktreePath: wtRename,
+            },
+          ],
+          gitRunner: trackingRunner,
+        }).pipe(Effect.result);
+        assert.strictEqual(previewRes._tag, "Failure");
+        assert.isFalse(spawned, "git must not be spawned on invalid worker branch");
+        assert.isFalse(yield* fs.exists(injectedOutFile));
+
+        // 2. Renamed files keep exact additions/deletions on destination path with no bogus duplicate
+        const diff = yield* worktreeDiff({
+          name: memberName("rename-worker"),
+          branch: "swarm/rename-worker",
+          worktreePath: wtRename,
+          baseRef: "main",
+          gitRunner,
+        });
+        assert.lengthOf(diff.files, 1);
+        assert.strictEqual(diff.files[0]?.path, "renamed.txt");
+        assert.isTrue(diff.files[0]?.status.startsWith("R"));
+        assert.strictEqual(diff.files[0]?.additions, 1);
+        assert.strictEqual(diff.files[0]?.deletions, 0);
+      }).pipe(
+        Effect.ensuring(fs.remove(rootDir, { recursive: true, force: true }).pipe(Effect.ignore)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

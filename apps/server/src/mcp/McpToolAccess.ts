@@ -188,11 +188,20 @@ export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
 
-export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+export const actsAsCaller = <P, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+  options?: {
+    /**
+     * Explicit opt-in for tools that are genuinely read-only or enforce stricter
+     * per-action read-only swarm checks (e.g. `t3_swarm`, `post_message`, `task_status`).
+     */
+    readonly allowReadOnlySwarmMember?: true;
+  },
+) =>
   declare(
     (params: P) =>
       requireThreadCaller.pipe(
-        Effect.andThen(callerChecked),
+        Effect.andThen(options?.allowReadOnlySwarmMember === true ? callerChecked : writingCaller),
         Effect.flatMap(() => handle(params)),
       ),
     undefined,
@@ -210,11 +219,11 @@ export const actsAsCallerAcrossLinks = <P, A, E, R, R2>(
 ) =>
   declare(
     (params: P): Effect.Effect<A, E | OrchestratorMcpFailure, R | R2 | WritingServices> =>
-      callerChecked.pipe(Effect.flatMap(() => handle(params))),
+      writingCaller.pipe(Effect.flatMap(() => handle(params))),
     // Its tool depends on R2, and the handler that forwards runs with its tool's services.
     (() =>
       requireThreadCaller.pipe(
-        Effect.andThen(callerChecked),
+        Effect.andThen(writingCaller),
         Effect.andThen(checkHere()),
       )) as RemoteCheck<P>,
   );

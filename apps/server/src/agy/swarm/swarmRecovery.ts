@@ -36,6 +36,74 @@ export * from "./swarmRecoveryCore.ts";
 
 const DEFAULT_FAILOVER_COOLDOWN_MS = 60_000;
 
+function extractUnknownOutputTail(output: unknown, maxChars = 120): string | null {
+  if (typeof output === "string") {
+    const trimmed = output.trim();
+    return trimmed.length > 0 ? trimmed.slice(-maxChars) : null;
+  }
+  if (output !== null && typeof output === "object") {
+    const record = output as Record<string, unknown>;
+    for (const key of ["error", "message", "detail", "stderr", "text"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim().length > 0) {
+        return value.trim().slice(-maxChars);
+      }
+    }
+    try {
+      const serialized = JSON.stringify(output);
+      if (serialized && serialized !== "{}" && serialized !== "[]") {
+        return serialized.slice(-maxChars);
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function buildCommandErrorSignature(item: {
+  readonly input: string;
+  readonly exitCode?: number | undefined;
+  readonly output?: string | undefined;
+  readonly title: string | null;
+}): string {
+  const parts: string[] = [];
+  const cmd = item.input.replace(/\s+/gu, " ").trim().slice(0, 80);
+  if (cmd.length > 0) parts.push(`cmd:${cmd}`);
+  if (item.exitCode !== undefined && item.exitCode !== 0) {
+    parts.push(`exit:${item.exitCode}`);
+  }
+  const outputTail =
+    item.output !== undefined && item.output.trim().length > 0
+      ? item.output.trim().slice(-100)
+      : null;
+  if (outputTail !== null) {
+    parts.push(outputTail);
+  } else if (item.title !== null && item.title.trim().length > 0) {
+    parts.push(item.title.trim().slice(0, 80));
+  }
+  return parts.length > 0 ? parts.join(" | ") : "command execution failed";
+}
+
+function buildDynamicToolErrorSignature(item: {
+  readonly toolName: string | null;
+  readonly output?: unknown;
+  readonly title: string | null;
+}): string {
+  const parts: string[] = [];
+  const outputTail = extractUnknownOutputTail(item.output, 120);
+  if (outputTail !== null) {
+    parts.push(outputTail);
+  }
+  if (item.title !== null && item.title.trim().length > 0) {
+    parts.push(item.title.trim().slice(0, 80));
+  }
+  if (parts.length === 0 && item.toolName !== null && item.toolName.trim().length > 0) {
+    parts.push(`${item.toolName.trim()} failed`);
+  }
+  return parts.length > 0 ? parts.join(" | ") : "dynamic tool failed";
+}
+
 export interface AgySwarmRecoveryServiceShape {
   readonly evaluateMemberFailure: (input: {
     readonly threadId: ThreadId;
@@ -252,39 +320,47 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
       cooldowns.set(failedKey, nowMs + failoverCooldownMs);
     }
 
-    const candidate = selectNextMemberFallback({
-      member,
-      trigger,
-      attemptedKeys: attempted,
-      cooldownUntilByKey: cooldowns,
-      nowMs,
-    });
-
-    if (candidate !== null && swarmService.applyMemberFailover !== undefined) {
-      const targetSpec = `${candidate.selection.instanceId}/${candidate.selection.model}`;
-      attempted.add(modelSelectionKey(candidate.selection));
-      const switchOutcome = yield* swarmService
-        .applyMemberFailover(input.threadId, {
-          name: member.name,
-          model: targetSpec,
+    if (swarmService.applyMemberFailover !== undefined) {
+      while (true) {
+        const candidate = selectNextMemberFallback({
+          member,
           trigger,
-          fromModel: member.model ?? failedKey,
-        })
-        .pipe(Effect.result);
+          attemptedKeys: attempted,
+          cooldownUntilByKey: cooldowns,
+          nowMs,
+        });
+        if (candidate === null) break;
+        const candidateKey = modelSelectionKey(candidate.selection);
+        const targetSpec = `${candidate.selection.instanceId}/${candidate.selection.model}`;
+        attempted.add(candidateKey);
+        const switchOutcome = yield* swarmService
+          .applyMemberFailover(input.threadId, {
+            name: member.name,
+            model: targetSpec,
+            trigger,
+            fromModel: member.model ?? failedKey,
+          })
+          .pipe(Effect.result);
 
-      if (switchOutcome._tag === "Success") {
-        return { action: "failover" as const, model: targetSpec };
+        if (switchOutcome._tag === "Success") {
+          return { action: "failover" as const, model: targetSpec };
+        }
+        cooldowns.set(candidateKey, nowMs + failoverCooldownMs);
       }
     }
 
     if (member.fallbackModels && member.fallbackModels.length > 0) {
+      const alertText =
+        member.role === "coordinator"
+          ? `[quota] coordinator exhausted all fallback models (${trigger}): ${(input.errorMessage ?? "turn failed").slice(0, 180)}. Switch coordinator's model in the Swarm panel to resume.`
+          : `@coordinator [quota] ${member.name} exhausted all fallback models (${trigger}): ${(input.errorMessage ?? "turn failed").slice(0, 180)}. Switch its model manually with t3_swarm{action:"model", name:"${member.name}", model:"...", resume:true}.`;
       yield* (
         swarmService.recordRecoveryEvent?.(input.threadId, {
           kind: "failover",
           title: `Failover exhausted for @${member.name}`,
           summary: `All fallback models exhausted after ${trigger}: ${input.errorMessage ?? "provider failure"}`,
           member: member.name,
-          boardAlertText: `@coordinator [quota] ${member.name} exhausted all fallback models (${trigger}): ${(input.errorMessage ?? "turn failed").slice(0, 180)}. Switch its model manually with t3_swarm{action:"model", name:"${member.name}", model:"...", resume:true}.`,
+          boardAlertText: alertText,
         }) ?? Effect.void
       ).pipe(Effect.ignore);
     }
@@ -298,13 +374,13 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
       title: `Swarm @${member.name} hit ${trigger.replaceAll("_", " ")}`,
       summary: input.errorMessage?.slice(0, 220) || `Member failed with ${trigger}.`,
       quickActions: [
+        { id: "retry", label: "Retry", style: "primary", actionType: "retry" },
         {
           id: "switch_fallback",
           label: "Switch Model",
-          style: "primary",
+          style: "secondary",
           actionType: "switch_fallback_model",
         },
-        { id: "retry", label: "Retry", style: "secondary", actionType: "retry" },
         { id: "dismiss", label: "Dismiss", style: "destructive", actionType: "dismiss" },
       ],
     });
@@ -429,30 +505,42 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
               const event = envelope.event;
               const threadId = ThreadId.make(event.threadId);
               if (event.type === "turn-item.updated") {
-                const payload = event.payload as {
-                  readonly type?: string;
-                  readonly status?: string;
-                  readonly toolName?: string;
-                  readonly name?: string;
-                  readonly error?: string;
-                  readonly detail?: string;
-                };
-                if (
-                  payload.type === "dynamic_tool_call" ||
-                  payload.type === "command_execution" ||
-                  payload.type === "mcp_tool_call"
-                ) {
-                  if (payload.status === "failed" || payload.status === "error") {
+                const item = event.payload;
+                if (item.type === "command_execution") {
+                  if (item.status !== "failed" && item.status !== "completed") return;
+                  const failed =
+                    item.status === "failed" ||
+                    item.outputIndicatesFailure === true ||
+                    (item.exitCode !== undefined && item.exitCode !== 0);
+                  if (failed) {
                     yield* recordToolOutcome({
                       threadId,
-                      toolName: payload.toolName ?? payload.name ?? payload.type,
+                      toolName: "command_execution",
                       failed: true,
-                      errorSignature: payload.error ?? payload.detail ?? "tool execution failed",
+                      errorSignature: buildCommandErrorSignature(item),
                     });
-                  } else if (payload.status === "completed" || payload.status === "succeeded") {
+                  } else {
                     yield* recordToolOutcome({
                       threadId,
-                      toolName: payload.toolName ?? payload.name ?? payload.type,
+                      toolName: "command_execution",
+                      failed: false,
+                    });
+                  }
+                  return;
+                }
+                if (item.type === "dynamic_tool") {
+                  const toolName = item.toolName ?? "dynamic_tool";
+                  if (item.status === "failed") {
+                    yield* recordToolOutcome({
+                      threadId,
+                      toolName,
+                      failed: true,
+                      errorSignature: buildDynamicToolErrorSignature(item),
+                    });
+                  } else if (item.status === "completed") {
+                    yield* recordToolOutcome({
+                      threadId,
+                      toolName,
                       failed: false,
                     });
                   }
