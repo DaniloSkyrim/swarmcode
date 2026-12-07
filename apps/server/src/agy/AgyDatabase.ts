@@ -36,6 +36,7 @@ export interface AgyBotDeleteCleanupResult {
   readonly deletedPlaybookVersions: number;
   readonly deletedSwarmThreads: number;
   readonly deletedBudgetUsageRows: number;
+  readonly deletedRunUsageRows: number;
 }
 
 export class AgyDatabaseError extends Schema.TaggedError<
@@ -394,6 +395,24 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
     )
   `;
 
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS agy_bot_run_usage (
+      run_id TEXT PRIMARY KEY,
+      bot_id TEXT NOT NULL,
+      day_key TEXT NOT NULL,
+      tokens_used INTEGER NOT NULL DEFAULT 0,
+      turns_used INTEGER NOT NULL DEFAULT 0,
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      spend_usd REAL NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_agy_bot_run_usage_bot_active
+      ON agy_bot_run_usage (bot_id, active, updated_at DESC)
+  `;
+
   const now = DateTime.formatIso(yield* DateTime.now);
   yield* sql`
     INSERT INTO agy_schema_meta (key, value, updated_at)
@@ -514,6 +533,11 @@ const make = Effect.fn("AgyDatabase.make")(function* (options: AgyDatabaseOption
               SELECT COUNT(*) AS count FROM agy_bot_budget_usage WHERE bot_id = ${botId}
             `,
           );
+          const deletedRunUsageRows = countOf(
+            yield* sql<{ readonly count: number | bigint }>`
+              SELECT COUNT(*) AS count FROM agy_bot_run_usage WHERE bot_id = ${botId}
+            `,
+          );
 
           yield* sql`DELETE FROM agy_bot_triggers WHERE bot_id = ${botId}`;
           yield* sql`DELETE FROM agy_space_members WHERE bot_id = ${botId}`;
@@ -526,6 +550,7 @@ const make = Effect.fn("AgyDatabase.make")(function* (options: AgyDatabaseOption
           yield* sql`DELETE FROM agy_playbook_versions WHERE bot_id = ${botId}`;
           yield* sql`DELETE FROM agy_swarm_bot_threads WHERE bot_id = ${botId}`;
           yield* sql`DELETE FROM agy_bot_budget_usage WHERE bot_id = ${botId}`;
+          yield* sql`DELETE FROM agy_bot_run_usage WHERE bot_id = ${botId}`;
 
           return {
             deletedTriggers,
@@ -536,6 +561,7 @@ const make = Effect.fn("AgyDatabase.make")(function* (options: AgyDatabaseOption
             deletedPlaybookVersions,
             deletedSwarmThreads,
             deletedBudgetUsageRows,
+            deletedRunUsageRows,
           };
         }),
       )

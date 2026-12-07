@@ -378,7 +378,104 @@ describe("bots/apps.ts allowedToolScopes enforcement", () => {
         );
         assert.isTrue(Exit.isFailure(deniedCall));
         assert.deepEqual(calledTools, ["create_comment"]);
+
+        // Non-canonical mixed-case key ("GitHub") must still restrict "github" (no allowlist bypass).
+        yield* profiles.updateProfile({
+          botId: botAdaId,
+          autonomyPolicy: {
+            level: "balanced",
+            requireApprovalFor: [],
+            allowedToolScopes: { GitHub: ["list_prs"] },
+          },
+        });
+        const mixedCaseTools = yield* BotApps.listAppTools({ appId: "github" });
+        assert.deepEqual(
+          mixedCaseTools.tools.map((t) => t.name),
+          ["list_prs"],
+        );
+        const mixedCaseDenied = yield* Effect.exit(
+          BotApps.callAppTool({
+            appId: "github",
+            tool: "delete_branch",
+            arguments: { branch: "main" },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(mixedCaseDenied));
+        assert.deepEqual(calledTools, ["create_comment"]);
       }).pipe(Effect.provide(serviceLayer), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "enforces un-normalized scope keys at lookup and fails closed when profile loading fails",
+    () =>
+      Effect.gen(function* () {
+        const calledTools: Array<string> = [];
+        const remoteTools: ReadonlyArray<ConnectedAppMcpClient.RemoteTool> = [
+          { name: "list_prs", description: "List PRs", annotations: { readOnlyHint: true } },
+          {
+            name: "delete_repo",
+            description: "Delete repo",
+            annotations: { readOnlyHint: false },
+          },
+        ];
+        const { serviceLayer } = makeContextLayer({
+          callerThread: makeShell(adaThreadId),
+          remoteTools,
+          calledTools,
+        });
+
+        // 1) Even if profile service returns raw uppercase key directly, lookup canonicalizes it.
+        const rawKeyLayer = Layer.merge(
+          serviceLayer,
+          Layer.mock(AgyBotProfileService.AgyBotProfileService)({
+            getAllowedToolScopes: () => Effect.succeed({ GitHub: ["list_prs"] }),
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const listed = yield* BotApps.listAppTools({ appId: "github" });
+          assert.deepEqual(
+            listed.tools.map((t) => t.name),
+            ["list_prs"],
+          );
+          const blocked = yield* Effect.exit(
+            BotApps.callAppTool({
+              appId: "github",
+              tool: "delete_repo",
+              arguments: {},
+            }),
+          );
+          assert.isTrue(Exit.isFailure(blocked));
+          assert.deepEqual(calledTools, []);
+        }).pipe(Effect.provide(rawKeyLayer), Effect.scoped);
+
+        // 2) Fail-closed when profile loading fails (DB error must NEVER grant unrestricted tool access).
+        const failingProfileLayer = Layer.merge(
+          serviceLayer,
+          Layer.mock(AgyBotProfileService.AgyBotProfileService)({
+            getAllowedToolScopes: () =>
+              Effect.fail(
+                new AgyBotProfileService.AgyBotProfileError({
+                  operation: "getAllowedToolScopes",
+                  botId: botAdaId,
+                  cause: new Error("SQLITE_BUSY"),
+                }),
+              ),
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const listExit = yield* Effect.exit(BotApps.listAppTools({ appId: "github" }));
+          assert.isTrue(Exit.isFailure(listExit));
+          const callExit = yield* Effect.exit(
+            BotApps.callAppTool({
+              appId: "github",
+              tool: "delete_repo",
+              arguments: {},
+            }),
+          );
+          assert.isTrue(Exit.isFailure(callExit));
+          assert.deepEqual(calledTools, []);
+        }).pipe(Effect.provide(failingProfileLayer), Effect.scoped);
+      }),
   );
 });

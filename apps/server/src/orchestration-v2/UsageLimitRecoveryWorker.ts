@@ -94,8 +94,11 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const skipLimitRecoveryForAgyFailover = yield* makeUsageLimitFailoverGuard(projections);
   const due = DueHint.make();
+  const skipLimitRecoveryForAgyFailover = yield* makeUsageLimitFailoverGuard(
+    projections,
+    due.invalidate,
+  );
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,

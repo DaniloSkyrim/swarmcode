@@ -30,6 +30,9 @@ import * as AgyBotProfileService from "./AgyBotProfileService.ts";
 import * as AgyBudgetStore from "./AgyBudgetStore.ts";
 
 const AGY_PRESENCE_COALESCE_MS = 250;
+const AGY_PRESENCE_RECOMPUTE_COALESCE_MS = 50;
+const MAX_THREAD_OWNER_CACHE_SIZE = 4096;
+const MAX_LINEAGE_DEPTH = 32;
 
 const PRESENCE_EVENT_TYPES: ReadonlyArray<OrchestrationV2DomainEvent["type"]> = [
   "run.created",
@@ -62,6 +65,7 @@ interface BotRuntimeOverlay {
 
 export interface AgyBotPresenceOptions {
   readonly coalesceMs?: number;
+  readonly recomputeCoalesceMs?: number;
 }
 
 function formatModelLabel(selection: Pick<ModelSelection, "instanceId" | "model">): string {
@@ -138,12 +142,15 @@ export class AgyBotPresenceService extends Context.Service<
       activeModelLabel?: string | null,
     ) => Effect.Effect<void>;
     readonly setBlockedReason: (botId: BotId, reason: string | null) => Effect.Effect<void>;
+    readonly refreshBot: (botId: BotId) => Effect.Effect<void>;
     readonly refreshNow: () => Effect.Effect<void>;
   }
 >()("t3/agy/bots/AgyBotPresenceService") {}
 
 const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBotPresenceOptions) {
   const coalesceMs = options?.coalesceMs ?? AGY_PRESENCE_COALESCE_MS;
+  const recomputeCoalesceMs =
+    options?.recomputeCoalesceMs ?? Math.min(AGY_PRESENCE_RECOMPUTE_COALESCE_MS, coalesceMs);
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const bots = yield* BotService.BotService;
@@ -156,12 +163,112 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
   const overlayRef = yield* Ref.make<Map<BotId, BotRuntimeOverlay>>(new Map());
   const snapshotRef = yield* Ref.make<Map<BotId, AgyBotPresenceEntry>>(new Map());
   const subscribersRef = yield* Ref.make<Set<Queue.Queue<void>>>(new Set());
+  const botsByIdRef = yield* Ref.make<Map<BotId, BotRecord>>(new Map());
+  const threadOwnerCacheRef = yield* Ref.make<Map<ThreadId, BotId | null>>(new Map());
+  const botThreadsRef = yield* Ref.make<Map<BotId, Set<ThreadId>>>(new Map());
+  const swarmsByThreadRef = yield* Ref.make<Map<ThreadId, Set<string>>>(new Map());
+  const dirtyStateRef = yield* Ref.make<{
+    readonly full: boolean;
+    readonly botIds: Set<BotId>;
+  }>({ full: false, botIds: new Set() });
+  const dirtyWakeQueue = yield* Queue.sliding<void>(1);
 
   const notifySubscribers = Effect.fnUntraced(function* () {
     const queues = yield* Ref.get(subscribersRef);
     for (const queue of queues) {
       Queue.offerUnsafe(queue, undefined);
     }
+  });
+
+  const loadOpenNeedsYouCountForBot = Effect.fnUntraced(function* (botId: BotId) {
+    const db = Option.getOrUndefined(agyDbOption);
+    if (db === undefined) return undefined;
+    const rows = yield* db.sql<{
+      readonly kind: string;
+      readonly count: number | bigint;
+    }>`
+        SELECT kind, COUNT(*) AS count
+        FROM agy_needs_you_items
+        WHERE bot_id = ${botId} AND status = 'open'
+        GROUP BY kind
+      `.pipe(Effect.orElseSucceed(() => []));
+    if (rows.length === 0) return undefined;
+    let total = 0;
+    let approval = 0;
+    for (const row of rows) {
+      const n = Number(row.count);
+      total += n;
+      if (row.kind === "approval" || row.kind === "question" || row.kind === "auth_handoff") {
+        approval += n;
+      }
+    }
+    return { total, approval } as const;
+  });
+
+  const loadBoundSwarmsForBot = Effect.fnUntraced(function* (botId: BotId) {
+    const db = Option.getOrUndefined(agyDbOption);
+    if (db === undefined) return undefined;
+    const rows = yield* db.sql<{ readonly swarm_id: string }>`
+        SELECT DISTINCT swarm_id
+        FROM agy_swarm_bot_threads
+        WHERE bot_id = ${botId}
+      `.pipe(Effect.orElseSucceed(() => []));
+    if (rows.length === 0) return undefined;
+    return new Set(rows.map((row) => row.swarm_id));
+  });
+
+  const clearOverlayBlockedReason = Effect.fnUntraced(function* (botId: BotId) {
+    yield* Ref.update(overlayRef, (current) => {
+      const prev = current.get(botId);
+      if (prev === undefined || prev.blockedReason === null) return current;
+      const next = new Map(current);
+      next.set(botId, { ...prev, blockedReason: null });
+      return next;
+    });
+  });
+
+  const cacheThreadOwner = Effect.fnUntraced(function* (threadId: ThreadId, botId: BotId | null) {
+    yield* Ref.update(threadOwnerCacheRef, (current) => {
+      if (current.get(threadId) === botId && current.has(threadId)) return current;
+      const next = new Map(current);
+      next.delete(threadId);
+      next.set(threadId, botId);
+      if (next.size > MAX_THREAD_OWNER_CACHE_SIZE) {
+        const oldest = next.keys().next().value;
+        if (oldest !== undefined) next.delete(oldest);
+      }
+      return next;
+    });
+    if (botId !== null) {
+      yield* Ref.update(botThreadsRef, (current) => {
+        const existing = current.get(botId);
+        if (existing?.has(threadId)) return current;
+        const next = new Map(current);
+        const set = new Set(existing ?? []);
+        set.add(threadId);
+        next.set(botId, set);
+        return next;
+      });
+    }
+  });
+
+  const resolveThreadOwner = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const cached = yield* Ref.get(threadOwnerCacheRef);
+    if (cached.has(threadId)) {
+      return cached.get(threadId) ?? null;
+    }
+    const owner = yield* bots.threadOwner(threadId).pipe(Effect.orElseSucceed(() => null));
+    const ownerId = owner !== null && owner.archivedAt === null ? owner.id : null;
+    if (owner !== null && owner.archivedAt === null) {
+      yield* Ref.update(botsByIdRef, (current) => {
+        if (current.has(owner.id)) return current;
+        const next = new Map(current);
+        next.set(owner.id, owner);
+        return next;
+      });
+    }
+    yield* cacheThreadOwner(threadId, ownerId);
+    return ownerId;
   });
 
   const loadOpenNeedsYouCounts = Effect.fnUntraced(function* () {
@@ -341,16 +448,6 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     if (waitingApprovalThread !== null || (needsYouCount?.approval ?? 0) > 0) {
       state = "waiting_approval";
       focusThread = waitingApprovalThread ?? liveThreads[0] ?? null;
-    } else if (
-      overlay?.blockedReason != null ||
-      budgetBlocks ||
-      (failedThread !== null &&
-        routineThread === null &&
-        workingThread === null &&
-        thinkingThread === null)
-    ) {
-      state = "blocked";
-      focusThread = failedThread ?? liveThreads[0] ?? null;
     } else if (routineThread !== null) {
       state = "running_routine";
       focusThread = routineThread;
@@ -363,6 +460,9 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     } else if (activeSwarmIds.length > 0 && liveThreads.some((t) => t.activeRunId !== null)) {
       state = "working";
       focusThread = liveThreads.find((t) => t.activeRunId !== null) ?? null;
+    } else if (overlay?.blockedReason != null || budgetBlocks || failedThread !== null) {
+      state = "blocked";
+      focusThread = failedThread ?? liveThreads[0] ?? null;
     }
 
     if (focusThread !== null && activeModelLabel === null) {
@@ -390,37 +490,137 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     } satisfies AgyBotPresenceEntry;
   });
 
+  const recomputeBot = Effect.fn("AgyBotPresenceService.recomputeBot")(function* (botId: BotId) {
+    const bot = (yield* Ref.get(botsByIdRef)).get(botId);
+    if (bot === undefined || bot.archivedAt !== null) return;
+
+    const trackedThreads = (yield* Ref.get(botThreadsRef)).get(botId);
+    const ownedThreadIds = new Set<ThreadId>(trackedThreads ?? []);
+    if (bot.mainThreadId !== null) {
+      ownedThreadIds.add(bot.mainThreadId);
+    }
+
+    const ownedThreads: Array<OrchestrationV2ThreadShell> = [];
+    for (const id of ownedThreadIds) {
+      const shell = yield* projections.getThreadShell(id).pipe(Effect.orElseSucceed(() => null));
+      if (shell !== null) ownedThreads.push(shell);
+    }
+
+    const threadActivities = yield* Ref.get(threadActivityRef);
+    const overlay = (yield* Ref.get(overlayRef)).get(botId);
+    const needsYouCount = yield* loadOpenNeedsYouCountForBot(botId);
+    const swarmsByThread = yield* Ref.get(swarmsByThreadRef);
+    const boundSwarms = yield* loadBoundSwarmsForBot(botId);
+
+    const entry = yield* computeBotPresence(
+      bot,
+      ownedThreads,
+      threadActivities,
+      overlay,
+      needsYouCount,
+      swarmsByThread,
+      boundSwarms,
+    );
+
+    const changed = yield* Ref.modify(snapshotRef, (current) => {
+      const prev = current.get(botId);
+      if (prev !== undefined && presenceEntriesEqual(prev, entry)) {
+        return [false, current] as const;
+      }
+      const next = new Map(current);
+      next.set(botId, entry);
+      return [true, next] as const;
+    });
+    if (changed) {
+      yield* notifySubscribers();
+    }
+  });
+
   const recomputeAll = Effect.fn("AgyBotPresenceService.recomputeAll")(function* () {
     const botRecords = yield* bots
       .list({ includeArchived: false })
-      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<BotRecord>));
+      .pipe(Effect.orElseSucceed(() => null as ReadonlyArray<BotRecord> | null));
+    if (botRecords === null) return;
+
     const activeThreadEntries = yield* projections
       .listActiveThreads()
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ProjectionStore.ActiveThreadListEntry>));
 
-    const ownedByBot = new Map<BotId, Array<OrchestrationV2ThreadShell>>();
-    const threadIds = new Set<ThreadId>();
-    for (const entry of activeThreadEntries) {
-      threadIds.add(entry.id);
-    }
+    const nextBotsById = new Map<BotId, BotRecord>();
+    const botByMainThread = new Map<ThreadId, BotId>();
+    const nextBotThreads = new Map<BotId, Set<ThreadId>>();
+    const nextThreadOwnerCache = new Map<ThreadId, BotId | null>();
+
     for (const bot of botRecords) {
-      ownedByBot.set(bot.id, []);
+      nextBotsById.set(bot.id, bot);
+      const threadSet = new Set<ThreadId>();
       if (bot.mainThreadId !== null) {
-        threadIds.add(bot.mainThreadId);
+        botByMainThread.set(bot.mainThreadId, bot.id);
+        threadSet.add(bot.mainThreadId);
+        nextThreadOwnerCache.set(bot.mainThreadId, bot.id);
+      }
+      nextBotThreads.set(bot.id, threadSet);
+    }
+
+    // Resolve thread ownership in-memory from active-thread lineage to avoid N+1 SQL scans on non-bot threads.
+    const entryById = new Map<ThreadId, ProjectionStore.ActiveThreadListEntry>();
+    for (const entry of activeThreadEntries) {
+      entryById.set(entry.id, entry);
+    }
+
+    const resolveEntryOwnerInMemory = (
+      entry: ProjectionStore.ActiveThreadListEntry,
+    ): { readonly resolved: boolean; readonly botId: BotId | null } => {
+      let current: ProjectionStore.ActiveThreadListEntry | undefined = entry;
+      for (let depth = 0; current !== undefined && depth < MAX_LINEAGE_DEPTH; depth += 1) {
+        const direct = botByMainThread.get(current.id);
+        if (direct !== undefined) {
+          return { resolved: true, botId: direct };
+        }
+        const lineage = current.lineage as
+          | {
+              readonly relationshipToParent?: string | null;
+              readonly parentThreadId?: ThreadId | null;
+            }
+          | undefined;
+        const parentId =
+          lineage?.relationshipToParent === "subagent" ? (lineage.parentThreadId ?? null) : null;
+        if (parentId === null) {
+          return { resolved: true, botId: null };
+        }
+        const parent = entryById.get(parentId);
+        if (parent === undefined) {
+          return { resolved: false, botId: null };
+        }
+        current = parent;
+      }
+      return { resolved: true, botId: null };
+    };
+
+    for (const entry of activeThreadEntries) {
+      const inMemory = resolveEntryOwnerInMemory(entry);
+      let ownerId = inMemory.botId;
+      if (!inMemory.resolved) {
+        const owner = yield* bots.threadOwner(entry.id).pipe(Effect.orElseSucceed(() => null));
+        ownerId = owner !== null && owner.archivedAt === null ? owner.id : null;
+      }
+      if (nextThreadOwnerCache.size < MAX_THREAD_OWNER_CACHE_SIZE || ownerId !== null) {
+        nextThreadOwnerCache.set(entry.id, ownerId);
+      }
+      if (ownerId !== null) {
+        nextBotThreads.get(ownerId)?.add(entry.id);
       }
     }
 
-    const threadById = new Map<ThreadId, OrchestrationV2ThreadShell>();
-    for (const id of threadIds) {
-      const shell = yield* projections.getThreadShell(id).pipe(Effect.orElseSucceed(() => null));
-      if (shell !== null) threadById.set(shell.id, shell);
+    const botOwnedThreadIds = new Set<ThreadId>();
+    for (const set of nextBotThreads.values()) {
+      for (const id of set) botOwnedThreadIds.add(id);
     }
 
-    for (const thread of threadById.values()) {
-      const owner = yield* bots.threadOwner(thread.id).pipe(Effect.orElseSucceed(() => null));
-      if (owner === null || owner.archivedAt !== null) continue;
-      const list = ownedByBot.get(owner.id);
-      if (list !== undefined) list.push(thread);
+    const threadById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    for (const id of botOwnedThreadIds) {
+      const shell = yield* projections.getThreadShell(id).pipe(Effect.orElseSucceed(() => null));
+      if (shell !== null) threadById.set(shell.id, shell);
     }
 
     const threadActivities = yield* Ref.get(threadActivityRef);
@@ -429,11 +629,21 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     const swarmsByThread = yield* resolveActiveSwarmsByThread();
     const boundSwarmsByBot = yield* loadSwarmBindingsByBot();
 
+    yield* Ref.set(botsByIdRef, nextBotsById);
+    yield* Ref.set(threadOwnerCacheRef, nextThreadOwnerCache);
+    yield* Ref.set(botThreadsRef, nextBotThreads);
+    yield* Ref.set(swarmsByThreadRef, swarmsByThread);
+
     const nextMap = new Map<BotId, AgyBotPresenceEntry>();
     for (const bot of botRecords) {
+      const owned: Array<OrchestrationV2ThreadShell> = [];
+      for (const tid of nextBotThreads.get(bot.id) ?? []) {
+        const shell = threadById.get(tid);
+        if (shell !== undefined) owned.push(shell);
+      }
       const entry = yield* computeBotPresence(
         bot,
-        ownedByBot.get(bot.id) ?? [],
+        owned,
         threadActivities,
         overlays.get(bot.id),
         needsYouCounts.get(bot.id),
@@ -459,14 +669,69 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     }
   });
 
+  const scheduleBotRecompute = Effect.fnUntraced(function* (botId: BotId) {
+    yield* Ref.update(dirtyStateRef, (state) => {
+      if (state.full || state.botIds.has(botId)) return state;
+      const botIds = new Set(state.botIds);
+      botIds.add(botId);
+      return { ...state, botIds };
+    });
+    Queue.offerUnsafe(dirtyWakeQueue, undefined);
+  });
+
+  const scheduleFullRecompute = Effect.fnUntraced(function* () {
+    yield* Ref.update(dirtyStateRef, (state) =>
+      state.full ? state : { full: true, botIds: new Set<BotId>() },
+    );
+    Queue.offerUnsafe(dirtyWakeQueue, undefined);
+  });
+
+  const drainDirtyRecomputes = Effect.gen(function* () {
+    for (;;) {
+      yield* Queue.take(dirtyWakeQueue);
+      for (;;) {
+        const batch = yield* Ref.getAndSet(dirtyStateRef, {
+          full: false,
+          botIds: new Set<BotId>(),
+        });
+        if (batch.full) {
+          yield* recomputeAll().pipe(Effect.ignoreCause);
+        } else if (batch.botIds.size > 0) {
+          for (const botId of batch.botIds) {
+            yield* recomputeBot(botId).pipe(Effect.ignoreCause);
+          }
+        } else {
+          break;
+        }
+        if (recomputeCoalesceMs > 0) {
+          yield* Effect.sleep(Duration.millis(recomputeCoalesceMs));
+        }
+        yield* Queue.clear(dirtyWakeQueue);
+        const remaining = yield* Ref.get(dirtyStateRef);
+        if (!remaining.full && remaining.botIds.size === 0) break;
+      }
+    }
+  });
+
   const handleDomainEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
     const occurredIso = DateTime.formatIso(event.occurredAt);
     if (event.type === "turn-item.updated") {
       const item = event.payload;
+      const isReasoning = item.type === "reasoning";
+      const isScheduledUserMsg = item.type === "user_message" && item.scheduledTaskId !== undefined;
+      const toolLabel = isReasoning || isScheduledUserMsg ? null : labelForTurnItem(item);
+      // Ignore noisy assistant_message / error / plan / usage chunks that cannot affect presence.
+      if (!isReasoning && !isScheduledUserMsg && toolLabel === null) {
+        return;
+      }
+
+      const botId = yield* resolveThreadOwner(event.threadId);
+      if (botId === null) return;
+
       const isLiveItem = item.status === "pending" || item.status === "running";
-      yield* Ref.update(threadActivityRef, (current) => {
-        const next = new Map(current);
-        const prev = next.get(event.threadId) ?? {
+      const activityChanged = yield* Ref.modify(threadActivityRef, (current) => {
+        const prev = current.get(event.threadId);
+        const base: LiveThreadActivity = prev ?? {
           currentToolLabel: null,
           thinking: false,
           activeRoutineId: null,
@@ -474,33 +739,51 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
           activeModelLabel: null,
           lastEventAt: occurredIso,
         };
-        if (item.type === "reasoning") {
-          next.set(event.threadId, {
-            ...prev,
+        let nextActivity: LiveThreadActivity;
+        if (isReasoning) {
+          nextActivity = {
+            ...base,
             thinking: isLiveItem || item.streaming,
             lastEventAt: occurredIso,
-          });
-        } else if (item.type === "user_message" && item.scheduledTaskId !== undefined) {
-          next.set(event.threadId, {
-            ...prev,
-            activeRoutineId: item.scheduledTaskId,
+          };
+        } else if (isScheduledUserMsg) {
+          nextActivity = {
+            ...base,
+            activeRoutineId: item.scheduledTaskId ?? null,
             activeRoutineName: item.title?.trim() || "Scheduled routine",
             lastEventAt: occurredIso,
-          });
+          };
         } else {
-          const label = labelForTurnItem(item);
-          if (label !== null) {
-            next.set(event.threadId, {
-              ...prev,
-              currentToolLabel: isLiveItem ? label : null,
-              thinking: isLiveItem ? false : prev.thinking,
-              lastEventAt: occurredIso,
-            });
-          }
+          nextActivity = {
+            ...base,
+            currentToolLabel: isLiveItem ? toolLabel : null,
+            thinking: isLiveItem ? false : base.thinking,
+            lastEventAt: occurredIso,
+          };
         }
-        return next;
+
+        if (
+          prev !== undefined &&
+          prev.currentToolLabel === nextActivity.currentToolLabel &&
+          prev.thinking === nextActivity.thinking &&
+          prev.activeRoutineId === nextActivity.activeRoutineId &&
+          prev.activeRoutineName === nextActivity.activeRoutineName
+        ) {
+          return [false, current] as const;
+        }
+        const next = new Map(current);
+        next.set(event.threadId, nextActivity);
+        return [true, next] as const;
       });
-    } else if (event.type === "run.created" || event.type === "run.updated") {
+      if (!activityChanged) return;
+      yield* scheduleBotRecompute(botId);
+      return;
+    }
+
+    if (event.type === "run.created" || event.type === "run.updated") {
+      const botId = yield* resolveThreadOwner(event.threadId);
+      if (botId === null) return;
+
       const run = event.payload;
       const terminal =
         run.status === "completed" ||
@@ -526,19 +809,64 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
         }
         return next;
       });
-    } else if (event.type === "thread.deleted" || event.type === "thread.archived") {
+      if (!terminal) {
+        yield* clearOverlayBlockedReason(botId);
+      }
+      yield* scheduleBotRecompute(botId);
+      return;
+    }
+
+    if (event.type === "thread.created" || event.type === "thread.unarchived") {
+      yield* Ref.update(threadOwnerCacheRef, (current) => {
+        if (!current.has(event.threadId)) return current;
+        const next = new Map(current);
+        next.delete(event.threadId);
+        return next;
+      });
+      const botId = yield* resolveThreadOwner(event.threadId);
+      if (botId === null) return;
+      yield* scheduleBotRecompute(botId);
+      return;
+    }
+
+    if (event.type === "thread.deleted" || event.type === "thread.archived") {
+      const botId = yield* resolveThreadOwner(event.threadId);
       yield* Ref.update(threadActivityRef, (current) => {
         if (!current.has(event.threadId)) return current;
         const next = new Map(current);
         next.delete(event.threadId);
         return next;
       });
+      yield* Ref.update(threadOwnerCacheRef, (current) => {
+        if (!current.has(event.threadId)) return current;
+        const next = new Map(current);
+        next.delete(event.threadId);
+        return next;
+      });
+      if (botId !== null) {
+        yield* Ref.update(botThreadsRef, (current) => {
+          const set = current.get(botId);
+          if (set === undefined || !set.has(event.threadId)) return current;
+          const next = new Map(current);
+          const nextSet = new Set(set);
+          nextSet.delete(event.threadId);
+          next.set(botId, nextSet);
+          return next;
+        });
+        yield* scheduleBotRecompute(botId);
+      }
+      return;
     }
-    yield* recomputeAll();
+
+    const botId = yield* resolveThreadOwner(event.threadId);
+    if (botId === null) return;
+    yield* scheduleBotRecompute(botId);
   });
 
   // Initial computation before background listeners attach.
   yield* recomputeAll();
+
+  yield* forkParked(drainDirtyRecomputes.pipe(Effect.ignoreCause));
 
   yield* forkParked(
     Stream.runForEach(
@@ -550,7 +878,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
   const botChangesSub = yield* bots.subscribeBotChanges;
   yield* forkParked(
     Stream.fromSubscription(botChangesSub).pipe(
-      Stream.runForEach(() => recomputeAll().pipe(Effect.ignoreCause)),
+      Stream.runForEach(() => scheduleFullRecompute().pipe(Effect.ignoreCause)),
       Effect.ignoreCause,
     ),
   );
@@ -558,7 +886,15 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
   const profileChangesSub = yield* profiles.subscribeChanges;
   yield* forkParked(
     Stream.fromSubscription(profileChangesSub).pipe(
-      Stream.runForEach(() => recomputeAll().pipe(Effect.ignoreCause)),
+      Stream.runForEach((botId) =>
+        Effect.gen(function* () {
+          const profile = yield* profiles.getProfile(botId).pipe(Effect.orElseSucceed(() => null));
+          if (profile !== null && !profile.paused) {
+            yield* clearOverlayBlockedReason(botId);
+          }
+          yield* scheduleBotRecompute(botId);
+        }).pipe(Effect.ignoreCause),
+      ),
       Effect.ignoreCause,
     ),
   );
@@ -566,7 +902,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
   const budgetChangesSub = yield* budgets.subscribeChanges;
   yield* forkParked(
     Stream.fromSubscription(budgetChangesSub).pipe(
-      Stream.runForEach(() => recomputeAll().pipe(Effect.ignoreCause)),
+      Stream.runForEach((botId) => scheduleBotRecompute(botId).pipe(Effect.ignoreCause)),
       Effect.ignoreCause,
     ),
   );
@@ -574,7 +910,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
   if (Option.isSome(agySwarmOption)) {
     yield* forkParked(
       agySwarmOption.value.activeChanges.pipe(
-        Stream.runForEach(() => recomputeAll().pipe(Effect.ignoreCause)),
+        Stream.runForEach(() => scheduleFullRecompute().pipe(Effect.ignoreCause)),
         Effect.ignoreCause,
       ),
     );
@@ -614,7 +950,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
       });
       return next;
     });
-    yield* recomputeAll();
+    yield* recomputeBot(botId);
   });
 
   const setBlockedReason = Effect.fn("AgyBotPresenceService.setBlockedReason")(function* (
@@ -631,7 +967,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
       next.set(botId, { ...prev, blockedReason: reason });
       return next;
     });
-    yield* recomputeAll();
+    yield* recomputeBot(botId);
   });
 
   const streamDeltas = (): Stream.Stream<AgyBotPresenceDelta> =>
@@ -707,6 +1043,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     streamDeltas,
     setFailoverActive,
     setBlockedReason,
+    refreshBot: recomputeBot,
     refreshNow: recomputeAll,
   });
 });

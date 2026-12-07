@@ -86,10 +86,22 @@ function modelLabel(selection: Pick<ModelSelection, "instanceId" | "model">): st
 interface FailoverTrackingState {
   /** Maps `${threadId}::${originUserMessageId}` -> Set of attempted model keys. */
   readonly attemptedByOrigin: Map<string, Set<string>>;
+  /** Maps `${threadId}::${originUserMessageId}` -> cumulative side effects executed across all hops. */
+  readonly sideEffectsByOrigin: Map<string, Array<string>>;
   /** Maps a failover continuation messageId -> root originUserMessageId. */
   readonly continuationToOrigin: Map<string, MessageId>;
   /** Deduplicates processing per failed runId. */
   readonly processedRunIds: Set<string>;
+}
+
+const MAX_TRACKED_FAILOVER_ENTRIES = 2048;
+
+function trimMapToLimit<K, V>(map: Map<K, V>, max: number): void {
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
 }
 
 export class AgyModelFailoverService extends Context.Service<
@@ -115,6 +127,7 @@ const make = Effect.gen(function* () {
 
   const trackingRef = yield* Ref.make<FailoverTrackingState>({
     attemptedByOrigin: new Map(),
+    sideEffectsByOrigin: new Map(),
     continuationToOrigin: new Map(),
     processedRunIds: new Set(),
   });
@@ -192,196 +205,303 @@ const make = Effect.gen(function* () {
       return { status: "ignored", reason: "failover_disabled" };
     }
 
-    const shell = yield* projections
-      .getThreadShell(run.threadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
-      return { status: "ignored", reason: "thread_unavailable" };
-    }
-    if (shell.activeRunId !== null && shell.activeRunId !== run.id) {
-      return { status: "ignored", reason: "newer_run_active" };
-    }
+    // Atomically reserve failover ownership for this (threadId, runId) before reading/switching
+    // so UsageLimitRecoveryWorker cannot double-act during the mid-switch window.
+    yield* profiles.reserveFailoverRun(run.threadId, run.id);
+    let leaseSettled = false;
+    const settleLease = (status: "dispatched" | "held" | "yielded") =>
+      Effect.suspend(() => {
+        leaseSettled = true;
+        return profiles.completeFailoverRun(run.threadId, run.id, status);
+      });
 
-    const records = yield* projections
-      .getThreadRecords(run.threadId, ["messages", "turnItems"])
-      .pipe(Effect.orElseSucceed(() => null));
-    if (records === null) {
-      return { status: "ignored", reason: "records_unavailable" };
-    }
+    return yield* Effect.gen(function* () {
+      const shell = yield* projections
+        .getThreadShell(run.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
+        yield* settleLease("yielded");
+        return { status: "ignored", reason: "thread_unavailable" } satisfies AgyFailoverOutcome;
+      }
+      if (shell.activeRunId !== null && shell.activeRunId !== run.id) {
+        yield* settleLease("yielded");
+        return { status: "ignored", reason: "newer_run_active" } satisfies AgyFailoverOutcome;
+      }
 
-    const runErrorItems = records.turnItems.filter(
-      (item): item is Extract<OrchestrationV2TurnItem, { type: "error" }> =>
-        item.runId === run.id && item.type === "error",
+      const records = yield* projections
+        .getThreadRecords(run.threadId, ["messages", "turnItems"])
+        .pipe(Effect.orElseSucceed(() => null));
+      if (records === null) {
+        yield* settleLease("yielded");
+        return { status: "ignored", reason: "records_unavailable" } satisfies AgyFailoverOutcome;
+      }
+
+      const runErrorItems = records.turnItems.filter(
+        (item): item is Extract<OrchestrationV2TurnItem, { type: "error" }> =>
+          item.runId === run.id && item.type === "error",
+      );
+      const latestError = runErrorItems[runErrorItems.length - 1]?.failure;
+
+      const trigger = classifyFailoverError({
+        errorClass: latestError?.class ?? shell.lastErrorClass,
+        message: latestError?.message ?? shell.lastError,
+        code: latestError?.code ?? shell.lastErrorCode,
+      });
+      if (trigger === null) {
+        yield* settleLease("yielded");
+        return { status: "ignored", reason: "unclassified_error" } satisfies AgyFailoverOutcome;
+      }
+
+      const failedModelKey = AgyBotProfileService.modelSelectionKey(run.modelSelection);
+      yield* profiles
+        .recordModelCooldown(bot.id, run.modelSelection, profile.failoverCooldownSec)
+        .pipe(Effect.ignore);
+
+      const currentRunSideEffects = describeCompletedSideEffects(records.turnItems, run.id);
+
+      const { originMessageId, attemptedSnapshot, cumulativeSideEffects } = yield* Ref.modify(
+        trackingRef,
+        (state) => {
+          const resolvedOrigin = resolveOriginMessageId(state, run.threadId, run.userMessageId);
+          const key = originKey(run.threadId, resolvedOrigin);
+          const attemptedByOrigin = new Map(state.attemptedByOrigin);
+          const existing = new Set(attemptedByOrigin.get(key) ?? []);
+          existing.add(failedModelKey);
+          attemptedByOrigin.set(key, existing);
+          trimMapToLimit(attemptedByOrigin, MAX_TRACKED_FAILOVER_ENTRIES);
+
+          const sideEffectsByOrigin = new Map(state.sideEffectsByOrigin);
+          const combinedSideEffects = [...(sideEffectsByOrigin.get(key) ?? [])];
+          for (const effectDesc of currentRunSideEffects) {
+            combinedSideEffects.push(effectDesc);
+          }
+          if (combinedSideEffects.length > 0) {
+            sideEffectsByOrigin.set(key, combinedSideEffects);
+            trimMapToLimit(sideEffectsByOrigin, MAX_TRACKED_FAILOVER_ENTRIES);
+          }
+
+          return [
+            {
+              originMessageId: resolvedOrigin,
+              attemptedSnapshot: new Set(existing),
+              cumulativeSideEffects: combinedSideEffects,
+            },
+            { ...state, attemptedByOrigin, sideEffectsByOrigin },
+          ] as const;
+        },
+      );
+
+      // At most fallbackModelChain.length failover dispatches per (threadId, originUserMessageId).
+      const maxTotalAttempts = profile.fallbackModelChain.length + 1;
+      if (attemptedSnapshot.size >= maxTotalAttempts) {
+        yield* setPresenceFailover(bot.id, false, null);
+        yield* setPresenceBlocked(
+          bot.id,
+          `All fallback models exhausted after ${trigger} (${attemptedSnapshot.size} attempts).`,
+        );
+        yield* settleLease("yielded");
+        return {
+          status: "exhausted",
+          trigger,
+          attemptedCount: attemptedSnapshot.size,
+        } satisfies AgyFailoverOutcome;
+      }
+
+      const eligibleCandidates: Array<ModelSelection> = [];
+      for (const candidate of profile.fallbackModelChain) {
+        if (!candidate.triggerOn.includes(trigger)) continue;
+        const candidateKey = AgyBotProfileService.modelSelectionKey(candidate.selection);
+        if (attemptedSnapshot.has(candidateKey)) continue;
+        if (yield* profiles.isModelInCooldown(bot.id, candidate.selection)) continue;
+        eligibleCandidates.push(candidate.selection);
+      }
+
+      if (eligibleCandidates.length === 0) {
+        yield* setPresenceFailover(bot.id, false, null);
+        yield* setPresenceBlocked(
+          bot.id,
+          `No eligible fallback model available for ${trigger} (candidates exhausted or in cooldown).`,
+        );
+        yield* settleLease("yielded");
+        return {
+          status: "exhausted",
+          trigger,
+          attemptedCount: attemptedSnapshot.size,
+        } satisfies AgyFailoverOutcome;
+      }
+
+      if (cumulativeSideEffects.length > 0 && profile.autonomyPolicy.level === "supervised") {
+        const reason = `Turn failed mid-execution (${trigger}) after ${cumulativeSideEffects.length} tool call(s); paused for human review to avoid duplicating side effects.`;
+        yield* setPresenceFailover(bot.id, false, null);
+        yield* setPresenceBlocked(bot.id, reason);
+        yield* settleLease("held");
+        return { status: "blocked", trigger, reason } satisfies AgyFailoverOutcome;
+      }
+
+      const originalMessage = records.messages.find((msg) => msg.id === originMessageId);
+      const dispatchMode: "retry_original" | "continuation" =
+        cumulativeSideEffects.length === 0 && originalMessage !== undefined
+          ? "retry_original"
+          : "continuation";
+
+      const nextText =
+        dispatchMode === "retry_original"
+          ? originalMessage!.text
+          : cumulativeSideEffects.length > 0
+            ? `The previous model failed partway through (${trigger}) after executing: ${cumulativeSideEffects.join(", ")}. Continue from where it stopped without repeating already-completed side effects.`
+            : `The previous model failed (${trigger}). Continue from where it stopped without repeating any already-completed work.`;
+      const nextAttachments =
+        dispatchMode === "retry_original" ? [...originalMessage!.attachments] : [];
+
+      let selected: ModelSelection | null = null;
+      let selectedSwitchCommandType: "thread.model-selection.set" | "provider.switch" =
+        "thread.model-selection.set";
+
+      for (const candidate of eligibleCandidates) {
+        if (attemptedSnapshot.size >= maxTotalAttempts) break;
+        const candidateSwitchType = modelSelectionCommandType(shell.providerInstanceId, candidate);
+        const switchNonce = yield* random.uuidV4().pipe(Effect.orDie);
+        const switchCommandId = CommandId.make(`agy-failover-switch:${run.id}:${switchNonce}`);
+        const switched = yield* threadManagement
+          .dispatch({
+            type: candidateSwitchType,
+            commandId: switchCommandId,
+            threadId: run.threadId,
+            modelSelection: candidate,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("AgyModelFailoverService.switch-failed", {
+                threadId: run.threadId,
+                runId: run.id,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+
+        if (switched) {
+          selected = candidate;
+          selectedSwitchCommandType = candidateSwitchType;
+          break;
+        }
+
+        const failedCandidateKey = AgyBotProfileService.modelSelectionKey(candidate);
+        attemptedSnapshot.add(failedCandidateKey);
+        yield* profiles
+          .recordModelCooldown(bot.id, candidate, profile.failoverCooldownSec)
+          .pipe(Effect.ignore);
+        yield* Ref.update(trackingRef, (state) => {
+          const attemptedByOrigin = new Map(state.attemptedByOrigin);
+          const key = originKey(run.threadId, originMessageId);
+          const set = new Set(attemptedByOrigin.get(key) ?? []);
+          set.add(failedCandidateKey);
+          attemptedByOrigin.set(key, set);
+          return { ...state, attemptedByOrigin };
+        });
+      }
+
+      if (selected === null) {
+        yield* setPresenceFailover(bot.id, false, null);
+        yield* setPresenceBlocked(
+          bot.id,
+          `All eligible fallback model switches failed after ${trigger}.`,
+        );
+        yield* settleLease("yielded");
+        return {
+          status: "exhausted",
+          trigger,
+          attemptedCount: attemptedSnapshot.size,
+        } satisfies AgyFailoverOutcome;
+      }
+
+      const dispatchNonce = yield* random.uuidV4().pipe(Effect.orDie);
+      const dispatchCommandId = CommandId.make(`agy-failover-dispatch:${run.id}:${dispatchNonce}`);
+      const nextMessageId = MessageId.make(`agy-failover-msg:${run.id}:${dispatchNonce}`);
+
+      const dispatched = yield* threadManagement
+        .dispatch({
+          type: "message.dispatch",
+          commandId: dispatchCommandId,
+          messageId: nextMessageId,
+          threadId: run.threadId,
+          text: nextText,
+          attachments: nextAttachments,
+          modelSelection: selected,
+          manualContinuationOfRunId: run.id,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("AgyModelFailoverService.dispatch-failed", {
+              threadId: run.threadId,
+              runId: run.id,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+
+      if (!dispatched) {
+        yield* setPresenceFailover(bot.id, false, null);
+        yield* setPresenceBlocked(bot.id, `Failover dispatch failed after ${trigger}.`);
+        yield* settleLease("yielded");
+        return {
+          status: "blocked",
+          trigger,
+          reason: "Failover dispatch failed.",
+        } satisfies AgyFailoverOutcome;
+      }
+
+      const selectedKey = AgyBotProfileService.modelSelectionKey(selected);
+      yield* Ref.update(trackingRef, (state) => {
+        const attemptedByOrigin = new Map(state.attemptedByOrigin);
+        const key = originKey(run.threadId, originMessageId);
+        const set = new Set(attemptedByOrigin.get(key) ?? []);
+        set.add(selectedKey);
+        attemptedByOrigin.set(key, set);
+        trimMapToLimit(attemptedByOrigin, MAX_TRACKED_FAILOVER_ENTRIES);
+
+        const continuationToOrigin = new Map(state.continuationToOrigin);
+        continuationToOrigin.set(`${run.threadId}::${nextMessageId}`, originMessageId);
+        trimMapToLimit(continuationToOrigin, MAX_TRACKED_FAILOVER_ENTRIES);
+        return { ...state, attemptedByOrigin, continuationToOrigin };
+      });
+
+      yield* settleLease("dispatched");
+      yield* setPresenceBlocked(bot.id, null);
+      yield* setPresenceFailover(bot.id, true, modelLabel(selected));
+
+      return {
+        status: "dispatched",
+        trigger,
+        targetSelection: selected,
+        mode: dispatchMode,
+        switchCommandType: selectedSwitchCommandType,
+      } satisfies AgyFailoverOutcome;
+    }).pipe(
+      Effect.onExit(() =>
+        leaseSettled ? Effect.void : profiles.completeFailoverRun(run.threadId, run.id, "yielded"),
+      ),
     );
-    const latestError = runErrorItems[runErrorItems.length - 1]?.failure;
-
-    const trigger = classifyFailoverError({
-      errorClass: latestError?.class ?? shell.lastErrorClass,
-      message: latestError?.message ?? shell.lastError,
-      code: latestError?.code ?? shell.lastErrorCode,
-    });
-    if (trigger === null) {
-      return { status: "ignored", reason: "unclassified_error" };
-    }
-
-    const failedModelKey = AgyBotProfileService.modelSelectionKey(run.modelSelection);
-    yield* profiles
-      .recordModelCooldown(bot.id, run.modelSelection, profile.failoverCooldownSec)
-      .pipe(Effect.ignore);
-
-    const { originMessageId, attemptedSnapshot } = yield* Ref.modify(trackingRef, (state) => {
-      const resolvedOrigin = resolveOriginMessageId(state, run.threadId, run.userMessageId);
-      const key = originKey(run.threadId, resolvedOrigin);
-      const attemptedByOrigin = new Map(state.attemptedByOrigin);
-      const existing = new Set(attemptedByOrigin.get(key) ?? []);
-      existing.add(failedModelKey);
-      attemptedByOrigin.set(key, existing);
-      return [
-        { originMessageId: resolvedOrigin, attemptedSnapshot: new Set(existing) },
-        { ...state, attemptedByOrigin },
-      ] as const;
-    });
-
-    // At most fallbackModelChain.length failover dispatches per (threadId, originUserMessageId).
-    const maxTotalAttempts = profile.fallbackModelChain.length + 1;
-    if (attemptedSnapshot.size >= maxTotalAttempts) {
-      yield* setPresenceFailover(bot.id, false, null);
-      yield* setPresenceBlocked(
-        bot.id,
-        `All fallback models exhausted after ${trigger} (${attemptedSnapshot.size} attempts).`,
-      );
-      return {
-        status: "exhausted",
-        trigger,
-        attemptedCount: attemptedSnapshot.size,
-      };
-    }
-
-    let selected: ModelSelection | null = null;
-    for (const candidate of profile.fallbackModelChain) {
-      if (!candidate.triggerOn.includes(trigger)) continue;
-      const candidateKey = AgyBotProfileService.modelSelectionKey(candidate.selection);
-      if (attemptedSnapshot.has(candidateKey)) continue;
-      if (yield* profiles.isModelInCooldown(bot.id, candidate.selection)) continue;
-      selected = candidate.selection;
-      break;
-    }
-
-    if (selected === null) {
-      yield* setPresenceFailover(bot.id, false, null);
-      yield* setPresenceBlocked(
-        bot.id,
-        `No eligible fallback model available for ${trigger} (candidates exhausted or in cooldown).`,
-      );
-      return {
-        status: "exhausted",
-        trigger,
-        attemptedCount: attemptedSnapshot.size,
-      };
-    }
-
-    const sideEffects = describeCompletedSideEffects(records.turnItems, run.id);
-    if (sideEffects.length > 0 && profile.autonomyPolicy.level === "supervised") {
-      const reason = `Turn failed mid-execution (${trigger}) after ${sideEffects.length} tool call(s); paused for human review to avoid duplicating side effects.`;
-      yield* setPresenceFailover(bot.id, false, null);
-      yield* setPresenceBlocked(bot.id, reason);
-      return { status: "blocked", trigger, reason };
-    }
-
-    const originalMessage = records.messages.find((msg) => msg.id === originMessageId);
-    const dispatchMode: "retry_original" | "continuation" =
-      sideEffects.length === 0 && originalMessage !== undefined ? "retry_original" : "continuation";
-
-    const nextText =
-      dispatchMode === "retry_original"
-        ? originalMessage!.text
-        : `The previous model failed partway through (${trigger}) after executing: ${sideEffects.join(", ")}. Continue from where it stopped without repeating already-completed side effects.`;
-    const nextAttachments =
-      dispatchMode === "retry_original" ? [...originalMessage!.attachments] : [];
-
-    const switchCommandType = modelSelectionCommandType(shell.providerInstanceId, selected);
-    const nonce = yield* random.uuidV4().pipe(Effect.orDie);
-    const switchCommandId = CommandId.make(`agy-failover-switch:${run.id}:${nonce}`);
-    const dispatchCommandId = CommandId.make(`agy-failover-dispatch:${run.id}:${nonce}`);
-    const nextMessageId = MessageId.make(`agy-failover-msg:${run.id}:${nonce}`);
-
-    yield* threadManagement
-      .dispatch({
-        type: switchCommandType,
-        commandId: switchCommandId,
-        threadId: run.threadId,
-        modelSelection: selected,
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("AgyModelFailoverService.switch-failed", {
-            threadId: run.threadId,
-            runId: run.id,
-            cause,
-          }),
-        ),
-      );
-
-    const dispatched = yield* threadManagement
-      .dispatch({
-        type: "message.dispatch",
-        commandId: dispatchCommandId,
-        messageId: nextMessageId,
-        threadId: run.threadId,
-        text: nextText,
-        attachments: nextAttachments,
-        modelSelection: selected,
-        manualContinuationOfRunId: run.id,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "agent",
-        creationSource: "server",
-      })
-      .pipe(
-        Effect.as(true),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("AgyModelFailoverService.dispatch-failed", {
-            threadId: run.threadId,
-            runId: run.id,
-            cause,
-          }).pipe(Effect.as(false)),
-        ),
-      );
-
-    if (!dispatched) {
-      yield* setPresenceFailover(bot.id, false, null);
-      yield* setPresenceBlocked(bot.id, `Failover dispatch failed after ${trigger}.`);
-      return { status: "blocked", trigger, reason: "Failover dispatch failed." };
-    }
-
-    const selectedKey = AgyBotProfileService.modelSelectionKey(selected);
-    yield* Ref.update(trackingRef, (state) => {
-      const attemptedByOrigin = new Map(state.attemptedByOrigin);
-      const key = originKey(run.threadId, originMessageId);
-      const set = new Set(attemptedByOrigin.get(key) ?? []);
-      set.add(selectedKey);
-      attemptedByOrigin.set(key, set);
-
-      const continuationToOrigin = new Map(state.continuationToOrigin);
-      continuationToOrigin.set(`${run.threadId}::${nextMessageId}`, originMessageId);
-      return { ...state, attemptedByOrigin, continuationToOrigin };
-    });
-
-    yield* setPresenceBlocked(bot.id, null);
-    yield* setPresenceFailover(bot.id, true, modelLabel(selected));
-
-    return {
-      status: "dispatched",
-      trigger,
-      targetSelection: selected,
-      mode: dispatchMode,
-      switchCommandType,
-    };
   });
 
   const handleCompletedRun = Effect.fn("AgyModelFailoverService.handleCompletedRun")(function* (
     run: OrchestrationV2Run,
   ) {
     if (run.status !== "completed") return;
+    yield* Ref.update(trackingRef, (state) => {
+      const resolvedOrigin = resolveOriginMessageId(state, run.threadId, run.userMessageId);
+      const key = originKey(run.threadId, resolvedOrigin);
+      if (!state.sideEffectsByOrigin.has(key) && !state.attemptedByOrigin.has(key)) {
+        return state;
+      }
+      const sideEffectsByOrigin = new Map(state.sideEffectsByOrigin);
+      sideEffectsByOrigin.delete(key);
+      return { ...state, sideEffectsByOrigin };
+    });
     const bot = yield* bots.threadOwner(run.threadId).pipe(Effect.orElseSucceed(() => null));
     if (bot === null) return;
     yield* setPresenceFailover(bot.id, false, null);

@@ -7,6 +7,8 @@ import {
   type AgyFailoverTrigger,
   type BotId,
   type ModelSelection,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -37,6 +39,49 @@ export function modelSelectionKey(selection: Pick<ModelSelection, "instanceId" |
   return `${selection.instanceId}::${selection.model}`;
 }
 
+function canonicalizeToolScopeAppKey(value: string): string {
+  const canonical = value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_")
+    .replace(/[^a-z0-9_]/g, "")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return canonical.length > 0 ? canonical : value.trim().toLowerCase();
+}
+
+function normalizeAllowedToolScopes(
+  scopes: Readonly<Record<string, ReadonlyArray<string>>>,
+): Record<string, ReadonlyArray<string>> {
+  const normalized: Record<string, Array<string>> = {};
+  for (const [rawKey, rawTools] of Object.entries(scopes)) {
+    const key = canonicalizeToolScopeAppKey(rawKey);
+    if (key.length === 0) continue;
+    const existing = normalized[key] ?? [];
+    const seen = new Set(existing);
+    for (const rawTool of rawTools) {
+      const tool = rawTool.trim();
+      if (tool.length === 0 || seen.has(tool)) continue;
+      seen.add(tool);
+      existing.push(tool);
+    }
+    normalized[key] = existing;
+  }
+  return normalized;
+}
+
+type FailoverRunLeaseStatus = "in_flight" | "dispatched" | "held" | "yielded";
+
+interface FailoverRunLeaseEntry {
+  readonly threadId: ThreadId;
+  readonly status: FailoverRunLeaseStatus;
+  readonly expiresAtMs: number;
+}
+
+const DEFAULT_FAILOVER_IN_FLIGHT_TTL_MS = 60_000;
+const DEFAULT_FAILOVER_SETTLED_TTL_MS = 3_600_000;
+const MAX_FAILOVER_RUN_LEASES = 2048;
+
 interface ProfileRow {
   readonly bot_id: string;
   readonly archetype_id: string | null;
@@ -57,7 +102,7 @@ function parseProfileRow(row: ProfileRow): AgyBotProfileExtension {
   });
   try {
     const parsed = JSON.parse(row.profile_json) as Record<string, unknown>;
-    return decodeProfileExtension({
+    const decoded = decodeProfileExtension({
       ...fallback,
       ...parsed,
       botId,
@@ -65,6 +110,13 @@ function parseProfileRow(row: ProfileRow): AgyBotProfileExtension {
       paused: row.paused === 1,
       updatedAt: row.updated_at,
     });
+    return {
+      ...decoded,
+      autonomyPolicy: {
+        ...decoded.autonomyPolicy,
+        allowedToolScopes: normalizeAllowedToolScopes(decoded.autonomyPolicy.allowedToolScopes),
+      },
+    };
   } catch {
     return fallback;
   }
@@ -106,6 +158,27 @@ export class AgyBotProfileService extends Context.Service<
       currentModelKey: string,
       attemptedModelKeys?: ReadonlySet<string>,
     ) => Effect.Effect<boolean, AgyBotProfileError>;
+    readonly reserveFailoverRun: (
+      threadId: ThreadId,
+      runId: RunId,
+      ttlMs?: number,
+    ) => Effect.Effect<void>;
+    readonly completeFailoverRun: (
+      threadId: ThreadId,
+      runId: RunId,
+      status: "dispatched" | "held" | "yielded",
+      ttlMs?: number,
+    ) => Effect.Effect<void>;
+    readonly getFailoverRunState: (
+      threadId: ThreadId,
+      runId: RunId,
+    ) => Effect.Effect<FailoverRunLeaseStatus | null>;
+    readonly hasInFlightFailoverOnThread: (threadId: ThreadId) => Effect.Effect<boolean>;
+    readonly subscribeFailoverYielded: Effect.Effect<
+      PubSub.Subscription<ThreadId>,
+      never,
+      Scope.Scope
+    >;
     readonly subscribeChanges: Effect.Effect<PubSub.Subscription<BotId>, never, Scope.Scope>;
   }
 >()("t3/agy/bots/AgyBotProfileService") {}
@@ -113,9 +186,12 @@ export class AgyBotProfileService extends Context.Service<
 const make = Effect.gen(function* () {
   const db = yield* AgyDatabase.AgyDatabase;
   const changes = yield* PubSub.unbounded<BotId>();
+  const failoverYielded = yield* PubSub.unbounded<ThreadId>();
   const cooldownsRef = yield* Ref.make<Map<string, number>>(new Map());
+  const failoverRunLeasesRef = yield* Ref.make<Map<string, FailoverRunLeaseEntry>>(new Map());
 
   const cooldownKey = (botId: BotId, modelKey: string): string => `${botId}::${modelKey}`;
+  const failoverLeaseKey = (threadId: ThreadId, runId: RunId): string => `${threadId}::${runId}`;
 
   const getProfile = Effect.fn("AgyBotProfileService.getProfile")(function* (botId: BotId) {
     const rows = yield* db.sql<ProfileRow>`
@@ -136,12 +212,19 @@ const make = Effect.gen(function* () {
     profile: AgyBotProfileExtension,
     operation: string,
   ) {
-    const validated = yield* decodeProfileExtensionEffect(profile).pipe(
+    const normalizedInput: AgyBotProfileExtension = {
+      ...profile,
+      autonomyPolicy: {
+        ...profile.autonomyPolicy,
+        allowedToolScopes: normalizeAllowedToolScopes(profile.autonomyPolicy.allowedToolScopes),
+      },
+    };
+    const validated = yield* decodeProfileExtensionEffect(normalizedInput).pipe(
       Effect.mapError(
         (cause) => new AgyBotProfileError({ operation, botId: profile.botId, cause }),
       ),
     );
-    const pausedFlag = validated.paused === true ? 1 : 0;
+    const pausedFlag = validated.paused ? 1 : 0;
     const json = yield* encodeProfileJson(validated).pipe(
       Effect.mapError(
         (cause) => new AgyBotProfileError({ operation, botId: validated.botId, cause }),
@@ -172,6 +255,7 @@ const make = Effect.gen(function* () {
     const next: AgyBotProfileExtension = {
       ...current,
       ...(input.archetypeId === undefined ? {} : { archetypeId: input.archetypeId }),
+      ...(input.paused === undefined ? {} : { paused: input.paused }),
       ...(input.fallbackModelChain === undefined
         ? {}
         : { fallbackModelChain: input.fallbackModelChain }),
@@ -296,6 +380,89 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  const setFailoverRunLease = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    status: FailoverRunLeaseStatus,
+    ttlMs: number,
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const key = failoverLeaseKey(threadId, runId);
+    yield* Ref.update(failoverRunLeasesRef, (current) => {
+      const next = new Map(current);
+      next.delete(key);
+      next.set(key, {
+        threadId,
+        status,
+        expiresAtMs: nowMs + Math.max(1_000, ttlMs),
+      });
+      if (next.size > MAX_FAILOVER_RUN_LEASES) {
+        for (const [k, entry] of next) {
+          if (entry.expiresAtMs <= nowMs || next.size > MAX_FAILOVER_RUN_LEASES) {
+            next.delete(k);
+          }
+          if (next.size <= MAX_FAILOVER_RUN_LEASES) break;
+        }
+      }
+      return next;
+    });
+  });
+
+  const reserveFailoverRun = Effect.fn("AgyBotProfileService.reserveFailoverRun")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    ttlMs = DEFAULT_FAILOVER_IN_FLIGHT_TTL_MS,
+  ) {
+    yield* setFailoverRunLease(threadId, runId, "in_flight", ttlMs);
+  });
+
+  const completeFailoverRun = Effect.fn("AgyBotProfileService.completeFailoverRun")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    status: "dispatched" | "held" | "yielded",
+    ttlMs = DEFAULT_FAILOVER_SETTLED_TTL_MS,
+  ) {
+    yield* setFailoverRunLease(threadId, runId, status, ttlMs);
+    if (status === "yielded") {
+      yield* PubSub.publish(failoverYielded, threadId);
+    }
+  });
+
+  const getFailoverRunState = Effect.fn("AgyBotProfileService.getFailoverRunState")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const key = failoverLeaseKey(threadId, runId);
+    return yield* Ref.modify(failoverRunLeasesRef, (current) => {
+      const entry = current.get(key);
+      if (entry === undefined) return [null, current] as const;
+      if (entry.expiresAtMs <= nowMs) {
+        const next = new Map(current);
+        next.delete(key);
+        return [null, next] as const;
+      }
+      return [entry.status, current] as const;
+    });
+  });
+
+  const hasInFlightFailoverOnThread = Effect.fn("AgyBotProfileService.hasInFlightFailoverOnThread")(
+    function* (threadId: ThreadId) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const current = yield* Ref.get(failoverRunLeasesRef);
+      for (const entry of current.values()) {
+        if (
+          entry.threadId === threadId &&
+          entry.status === "in_flight" &&
+          entry.expiresAtMs > nowMs
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+  );
+
   return AgyBotProfileService.of({
     getProfile,
     updateProfile,
@@ -307,6 +474,11 @@ const make = Effect.gen(function* () {
     isModelInCooldown,
     clearModelCooldowns,
     hasEligibleFallbackCandidate,
+    reserveFailoverRun,
+    completeFailoverRun,
+    getFailoverRunState,
+    hasInFlightFailoverOnThread,
+    subscribeFailoverYielded: PubSub.subscribe(failoverYielded),
     subscribeChanges: PubSub.subscribe(changes),
   });
 });

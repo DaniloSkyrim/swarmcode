@@ -275,7 +275,10 @@ describe("AgyBudgetWatchdog", () => {
             },
           });
           assert.equal(dispatched.length, 1);
-          assert.equal(dispatched[0]?.type, "thread.stop");
+          assert.equal(dispatched[0]?.type, "run.interrupt");
+          if (dispatched[0]?.type === "run.interrupt") {
+            assert.equal(dispatched[0].runId, runA1);
+          }
           assert.equal(yield* profiles.isPaused(botA), true);
 
           // Complete runA1 so tracking clears.
@@ -335,6 +338,16 @@ describe("AgyBudgetWatchdog", () => {
             },
           });
           assert.equal(dispatched.length, 1);
+          yield* watchdog.handleDomainEvent({
+            id: EventId.make("ev:6b"),
+            threadId: threadA,
+            runId: runA2,
+            nodeId: NodeId.make("node:1"),
+            providerInstanceId: primaryClaude.instanceId,
+            occurredAt: NOW_UTC,
+            type: "run.updated",
+            payload: makeRun(runA2, threadA, { status: "completed" }),
+          });
 
           // 3) maxDurationSec bounded timer stops active run via TestClock.
           yield* profiles.updateProfile({
@@ -360,7 +373,85 @@ describe("AgyBudgetWatchdog", () => {
           });
           yield* TestClock.adjust(Duration.seconds(31));
           assert.equal(dispatched.length, 2);
-          assert.equal(dispatched[1]?.type, "thread.stop");
+          assert.equal(dispatched[1]?.type, "run.interrupt");
+          if (dispatched[1]?.type === "run.interrupt") {
+            assert.equal(dispatched[1].runId, runA3);
+          }
+
+          // 4) Late trailing provider-turn.updated after terminal run.updated MUST NOT resuscitate tracking.
+          yield* watchdog.handleDomainEvent({
+            id: EventId.make("ev:8"),
+            threadId: threadA,
+            runId: runA3,
+            nodeId: NodeId.make("node:1"),
+            providerInstanceId: primaryClaude.instanceId,
+            occurredAt: NOW_UTC,
+            type: "run.updated",
+            payload: makeRun(runA3, threadA, { status: "completed" }),
+          });
+          assert.equal(yield* watchdog.getTrackedRunCount(), 0);
+
+          yield* watchdog.handleDomainEvent({
+            id: EventId.make("ev:9"),
+            threadId: threadA,
+            runId: runA3,
+            nodeId: NodeId.make("node:1"),
+            providerInstanceId: primaryClaude.instanceId,
+            occurredAt: NOW_UTC,
+            type: "provider-turn.updated",
+            payload: {
+              id: ProviderTurnId.make("turn:late"),
+              providerThreadId: ProviderThreadId.make("pt:1"),
+              nodeId: NodeId.make("node:1"),
+              runAttemptId: RunAttemptId.make("att:1"),
+              nativeTurnRef: null,
+              ordinal: 2,
+              status: "completed",
+              startedAt: NOW_UTC,
+              completedAt: NOW_UTC,
+              tokenUsage: { usedTokens: 999, updatedAt: NOW },
+            },
+          });
+          assert.equal(yield* watchdog.getTrackedRunCount(), 0);
+          assert.equal(dispatched.length, 2);
+
+          // 5) Duration timer firing after run completed must NOT pause bot or dispatch stop.
+          const runA4 = RunId.make("run:watch-a4");
+          yield* profiles.updateProfile({
+            botId: botA,
+            paused: false,
+            budget: defaultAgyOperationalBudget({
+              maxDurationSec: 10,
+              onExceed: "pause_and_ask",
+            }),
+          });
+          yield* Ref.set(
+            shellsRef,
+            new Map([[threadA, makeShell(threadA, { activeRunId: runA4, status: "running" })]]),
+          );
+          yield* watchdog.handleDomainEvent({
+            id: EventId.make("ev:10"),
+            threadId: threadA,
+            runId: runA4,
+            nodeId: NodeId.make("node:1"),
+            providerInstanceId: primaryClaude.instanceId,
+            occurredAt: NOW_UTC,
+            type: "run.updated",
+            payload: makeRun(runA4, threadA, { status: "running", completedAt: null }),
+          });
+          yield* watchdog.handleDomainEvent({
+            id: EventId.make("ev:11"),
+            threadId: threadA,
+            runId: runA4,
+            nodeId: NodeId.make("node:1"),
+            providerInstanceId: primaryClaude.instanceId,
+            occurredAt: NOW_UTC,
+            type: "run.updated",
+            payload: makeRun(runA4, threadA, { status: "completed" }),
+          });
+          yield* TestClock.adjust(Duration.seconds(15));
+          assert.equal(yield* profiles.isPaused(botA), false);
+          assert.equal(dispatched.length, 2);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       }),
   );
@@ -627,6 +718,218 @@ describe("AgyModelFailoverService & UsageLimitRecoveryWorker precedence", () => 
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       }),
   );
+
+  it.effect(
+    "preserves cumulative side effects on 2nd-hop failover, holds mid-switch lease against UsageLimitRecoveryWorker, yields cleanly on exhaustion, and skips failed switches",
+    () =>
+      Effect.gen(function* () {
+        const botId = BotId.make("bot:failover-b4b5");
+        const threadId = ThreadId.make("thread:failover-b4b5");
+        const originMsgId = MessageId.make("msg:origin-b4");
+        const botRecord = makeBotRecord(botId, "failoverb4", threadId);
+        const thirdModel: ModelSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4-mini",
+        };
+
+        const run1Id = RunId.make("run:hop1");
+        const run2Id = RunId.make("run:hop2");
+        const run3Id = RunId.make("run:hop3");
+
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const guardDuringSwitch: Array<boolean> = [];
+        const currentShellRef = yield* Ref.make(
+          makeShell(threadId, {
+            status: "failed",
+            latestRunId: run1Id,
+            modelSelection: primaryClaude,
+            lastErrorClass: "usage_limit",
+            lastError: "429 Too many requests",
+          }),
+        );
+        const turnItemsRef = yield* Ref.make<ReadonlyArray<OrchestrationV2TurnItem>>([
+          {
+            id: TurnItemId.make("item:fc-hop1"),
+            threadId,
+            runId: run1Id,
+            nodeId: NodeId.make("node:1"),
+            providerThreadId: ProviderThreadId.make("pt:1"),
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            title: "Edited migrations/001.sql",
+            status: "completed",
+            startedAt: NOW_UTC,
+            completedAt: NOW_UTC,
+            updatedAt: NOW_UTC,
+            type: "file_change",
+            fileName: "migrations/001.sql",
+          } as unknown as OrchestrationV2TurnItem,
+        ]);
+        const messages: ReadonlyArray<OrchestrationV2ConversationMessage> = [
+          {
+            id: originMsgId,
+            threadId,
+            role: "user",
+            text: "DROP staging schema and migrate",
+            attachments: [],
+            createdAt: NOW_UTC,
+            updatedAt: NOW_UTC,
+            createdBy: "user",
+            creationSource: "web",
+          } as unknown as OrchestrationV2ConversationMessage,
+        ];
+
+        const eventPubSub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+        const failSwitchForRef = yield* Ref.make<string | null>(null);
+        let checkGuardRef: ((tid: ThreadId) => Effect.Effect<boolean>) | null = null;
+
+        const projectionService = ProjectionStore.ProjectionStoreV2.of({
+          getThreadShell: (id: ThreadId) =>
+            Ref.get(currentShellRef).pipe(Effect.map((s) => (s.id === id ? s : null))),
+          getThreadRecords: () =>
+            Ref.get(turnItemsRef).pipe(
+              Effect.map((turnItems) => ({ messages, turnItems }) as never),
+            ),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]);
+
+        const baseLayer = Layer.mergeAll(
+          AgyLayers.makeAgyCoreDataLayer(AgyDatabase.layerMemory).pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+          Layer.mock(EventSink.EventSinkV2)({
+            stream: () => Stream.fromPubSub(eventPubSub),
+          }),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionService),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            dispatch: (cmd: OrchestrationV2ServerCommand) =>
+              Effect.gen(function* () {
+                if (
+                  (cmd.type === "thread.model-selection.set" || cmd.type === "provider.switch") &&
+                  cmd.modelSelection.model === (yield* Ref.get(failSwitchForRef))
+                ) {
+                  return yield* Effect.fail(new Error("provider_disabled") as never);
+                }
+                dispatched.push(cmd);
+                // Simulate mid-switch projection update BEFORE message.dispatch runs!
+                if (cmd.type === "thread.model-selection.set" || cmd.type === "provider.switch") {
+                  yield* Ref.update(currentShellRef, (s) => ({
+                    ...s,
+                    providerInstanceId: cmd.modelSelection.instanceId,
+                    modelSelection: cmd.modelSelection,
+                  }));
+                  if (checkGuardRef !== null) {
+                    guardDuringSwitch.push(yield* checkGuardRef(threadId));
+                  }
+                }
+                return {} as never;
+              }),
+          }),
+          Layer.mock(BotService.BotService)({
+            threadOwner: (tid: ThreadId) => Effect.succeed(tid === threadId ? botRecord : null),
+          }),
+        );
+
+        const testLayer = AgyModelFailoverService.layer.pipe(Layer.provideMerge(baseLayer));
+
+        yield* Effect.gen(function* () {
+          const profiles = yield* AgyBotProfileService.AgyBotProfileService;
+          const failover = yield* AgyModelFailoverService.AgyModelFailoverService;
+          const yieldedWakeCount = yield* Ref.make(0);
+
+          yield* profiles.updateProfile({
+            botId,
+            autoFailoverEnabled: true,
+            failoverCooldownSec: 60,
+            fallbackModelChain: [
+              { selection: sameProviderClaude, triggerOn: ["rate_limit"] },
+              { selection: crossProviderCodex, triggerOn: ["rate_limit"] },
+              { selection: thirdModel, triggerOn: ["rate_limit"] },
+            ],
+            autonomyPolicy: {
+              level: "balanced",
+              requireApprovalFor: [],
+              allowedToolScopes: {},
+            },
+          });
+
+          const skipLimitRecovery = yield* makeUsageLimitFailoverGuard(
+            projectionService,
+            Ref.update(yieldedWakeCount, (n) => n + 1),
+          );
+          checkGuardRef = skipLimitRecovery;
+
+          // Classifier alignment (B5.1): errorClass="usage_limit" + "429 Too many requests" -> "rate_limit" -> guard returns true!
+          assert.equal(yield* skipLimitRecovery(threadId), true);
+
+          // Hop 1: run1 had file_change("migrations/001.sql") -> continuation + mid-switch guard stays true!
+          const hop1 = yield* failover.handleFailedRun(
+            makeRun(run1Id, threadId, {
+              modelSelection: primaryClaude,
+              userMessageId: originMsgId,
+            }),
+          );
+          assert.equal(hop1.status, "dispatched");
+          if (hop1.status === "dispatched") {
+            assert.equal(hop1.mode, "continuation");
+            assert.deepEqual(hop1.targetSelection, sameProviderClaude);
+          }
+          // Even after switch changed modelSelection mid-flight, guard returned true (B5.2).
+          assert.deepEqual(guardDuringSwitch, [true]);
+
+          // Hop 2 (B4 + NB3): run2 fails immediately with 0 tool calls, and crossProviderCodex switch fails -> falls back to thirdModel in CONTINUATION mode (NEVER replays original prompt!).
+          const msg1 = dispatched.find((c) => c.type === "message.dispatch");
+          const msg1Id = msg1?.type === "message.dispatch" ? msg1.messageId : originMsgId;
+          yield* Ref.set(turnItemsRef, []);
+          yield* Ref.set(failSwitchForRef, crossProviderCodex.model);
+          yield* Ref.update(currentShellRef, (s) => ({
+            ...s,
+            latestRunId: run2Id,
+            modelSelection: sameProviderClaude,
+          }));
+
+          const hop2 = yield* failover.handleFailedRun(
+            makeRun(run2Id, threadId, {
+              modelSelection: sameProviderClaude,
+              userMessageId: msg1Id,
+            }),
+          );
+          assert.equal(hop2.status, "dispatched");
+          if (hop2.status === "dispatched") {
+            assert.equal(hop2.mode, "continuation");
+            assert.deepEqual(hop2.targetSelection, thirdModel);
+          }
+          const msgDispatches = dispatched.filter((c) => c.type === "message.dispatch");
+          const hop2Msg = msgDispatches[1];
+          assert.isDefined(hop2Msg);
+          if (hop2Msg?.type === "message.dispatch") {
+            assert.notEqual(hop2Msg.text, "DROP staging schema and migrate");
+            assert.include(hop2Msg.text, "file_change(migrations/001.sql)");
+          }
+
+          // Hop 3 exhaustion (B5.3): even after cooldown expires (and even if primaryClaude were in chain),
+          // exhausted run yields immediately to UsageLimitRecoveryWorker and notifies wake callback!
+          yield* TestClock.adjust(Duration.seconds(120));
+          const msg2Id = hop2Msg?.type === "message.dispatch" ? hop2Msg.messageId : originMsgId;
+          yield* Ref.update(currentShellRef, (s) => ({
+            ...s,
+            latestRunId: run3Id,
+            modelSelection: thirdModel,
+          }));
+          const hop3 = yield* failover.handleFailedRun(
+            makeRun(run3Id, threadId, {
+              modelSelection: thirdModel,
+              userMessageId: msg2Id,
+            }),
+          );
+          assert.equal(hop3.status, "exhausted");
+          assert.equal(yield* skipLimitRecovery(threadId), false);
+          yield* Effect.yieldNow;
+          assert.isAbove(yield* Ref.get(yieldedWakeCount), 0);
+        }).pipe(Effect.provide(testLayer), Effect.scoped);
+      }),
+  );
 });
 
 describe("AgyBotPresenceService", () => {
@@ -785,6 +1088,170 @@ describe("AgyBotPresenceService", () => {
           assert.equal(deltaFrame.entries[0]?.blockedReason, "Quota exhausted");
 
           yield* Fiber.interrupt(streamFiber);
+        }).pipe(Effect.provide(testLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "skips N+1 scans on noisy assistant_message / non-bot turn-item events and never lets sticky blockedReason mask active runs",
+    () =>
+      Effect.gen(function* () {
+        const botA = BotId.make("bot:perf-a");
+        const threadA = ThreadId.make("thread:perf-a");
+        const nonBotThreads = Array.from({ length: 25 }, (_, i) =>
+          ThreadId.make(`thread:user-${i}`),
+        );
+
+        const botsRef = yield* Ref.make<Array<BotRecord>>([makeBotRecord(botA, "perfa", threadA)]);
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [threadA, makeShell(threadA, { status: "idle" })],
+        ]);
+        for (const tid of nonBotThreads) {
+          shells.set(
+            tid,
+            makeShell(tid, { status: "running", activeRunId: RunId.make(`r:${tid}`) }),
+          );
+        }
+        const shellsRef = yield* Ref.make(shells);
+        const listActiveCallsRef = yield* Ref.make(0);
+        const getShellCallsRef = yield* Ref.make<Array<ThreadId>>([]);
+        const botChanges = yield* PubSub.unbounded<void>();
+        const eventPubSub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+
+        const baseLayer = Layer.mergeAll(
+          AgyLayers.makeAgyCoreDataLayer(AgyDatabase.layerMemory).pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+          Layer.mock(EventSink.EventSinkV2)({
+            stream: () => Stream.fromPubSub(eventPubSub),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            listActiveThreads: () =>
+              Ref.update(listActiveCallsRef, (n) => n + 1).pipe(
+                Effect.andThen(Ref.get(shellsRef)),
+                Effect.map((m) => [...m.values()] as never),
+              ),
+            getThreadShell: (id: ThreadId) =>
+              Ref.update(getShellCallsRef, (arr) => [...arr, id]).pipe(
+                Effect.andThen(Ref.get(shellsRef)),
+                Effect.map((m) => m.get(id) ?? null),
+              ),
+          }),
+          Layer.mock(BotService.BotService)({
+            list: () => Ref.get(botsRef),
+            threadOwner: (tid: ThreadId) =>
+              Ref.get(botsRef).pipe(
+                Effect.map((list) => list.find((b) => b.mainThreadId === tid) ?? null),
+              ),
+            subscribeBotChanges: PubSub.subscribe(botChanges),
+          }),
+        );
+
+        const testLayer = AgyBotPresenceService.layerWithOptions({
+          coalesceMs: 0,
+          recomputeCoalesceMs: 0,
+        }).pipe(Layer.provideMerge(baseLayer));
+
+        yield* Effect.gen(function* () {
+          const presence = yield* AgyBotPresenceService.AgyBotPresenceService;
+          const profiles = yield* AgyBotProfileService.AgyBotProfileService;
+
+          // Initial recomputeAll ONLY queried getThreadShell for bot-owned threadA, NOT the 25 non-bot threads!
+          assert.equal(yield* Ref.get(listActiveCallsRef), 1);
+          assert.deepEqual(yield* Ref.get(getShellCallsRef), [threadA]);
+
+          yield* Ref.set(listActiveCallsRef, 0);
+          yield* Ref.set(getShellCallsRef, []);
+
+          // Stream 20 assistant_message chunks on botA + tool updates on non-bot threads -> ZERO recomputes!
+          for (let i = 0; i < 10; i += 1) {
+            yield* PubSub.publish(eventPubSub, {
+              event: {
+                id: EventId.make(`ev:msg-${i}`),
+                threadId: threadA,
+                runId: RunId.make("r:stream"),
+                nodeId: NodeId.make("node:1"),
+                providerInstanceId: primaryClaude.instanceId,
+                occurredAt: NOW_UTC,
+                type: "turn-item.updated",
+                payload: {
+                  id: TurnItemId.make("item:msg"),
+                  type: "assistant_message",
+                  status: "running",
+                  streaming: true,
+                  text: `chunk ${i}`,
+                },
+              },
+            } as unknown as OrchestrationV2StoredEvent);
+            yield* PubSub.publish(eventPubSub, {
+              event: {
+                id: EventId.make(`ev:nonbot-${i}`),
+                threadId: nonBotThreads[i % nonBotThreads.length]!,
+                runId: RunId.make("r:nonbot"),
+                nodeId: NodeId.make("node:1"),
+                providerInstanceId: primaryClaude.instanceId,
+                occurredAt: NOW_UTC,
+                type: "turn-item.updated",
+                payload: {
+                  id: TurnItemId.make(`item:cmd-${i}`),
+                  type: "command_execution",
+                  status: "running",
+                  input: "npm test",
+                },
+              },
+            } as unknown as OrchestrationV2StoredEvent);
+          }
+          for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
+          assert.equal(yield* Ref.get(listActiveCallsRef), 0);
+          assert.deepEqual(yield* Ref.get(getShellCallsRef), []);
+
+          // Sticky blockedReason (Critic B4): blocked when idle, NEVER masks active running state, and clears on new run & unpause!
+          yield* presence.setBlockedReason(botA, "Budget exceeded");
+          assert.equal((yield* presence.getPresence(botA))?.state, "blocked");
+
+          // While threadA is actively running, state MUST be "working" (not masked by sticky blockedReason).
+          yield* Ref.update(shellsRef, (m) =>
+            new Map(m).set(
+              threadA,
+              makeShell(threadA, { activeRunId: RunId.make("r:new"), status: "running" }),
+            ),
+          );
+          yield* presence.refreshBot(botA);
+          assert.equal((yield* presence.getPresence(botA))?.state, "working");
+
+          // New run.created clears stale overlay.blockedReason so once idle again, bot returns to idle!
+          yield* PubSub.publish(eventPubSub, {
+            event: {
+              id: EventId.make("ev:new-run"),
+              threadId: threadA,
+              runId: RunId.make("r:new"),
+              nodeId: NodeId.make("node:1"),
+              providerInstanceId: primaryClaude.instanceId,
+              occurredAt: NOW_UTC,
+              type: "run.created",
+              payload: makeRun(RunId.make("r:new"), threadA, {
+                status: "running",
+                completedAt: null,
+              }),
+            },
+          } as unknown as OrchestrationV2StoredEvent);
+          for (let i = 0; i < 6; i += 1) yield* Effect.yieldNow;
+          yield* Ref.update(shellsRef, (m) =>
+            new Map(m).set(threadA, makeShell(threadA, { status: "idle" })),
+          );
+          yield* presence.refreshBot(botA);
+          assert.equal((yield* presence.getPresence(botA))?.state, "idle");
+          assert.equal((yield* presence.getPresence(botA))?.blockedReason, null);
+
+          // Unpausing via profile update also clears sticky blockedReason.
+          yield* profiles.setPaused(botA, true);
+          yield* presence.setBlockedReason(botA, "Paused due to budget");
+          assert.equal((yield* presence.getPresence(botA))?.state, "blocked");
+          yield* profiles.updateProfile({ botId: botA, paused: false });
+          for (let i = 0; i < 8; i += 1) yield* Effect.yieldNow;
+          assert.equal((yield* presence.getPresence(botA))?.state, "idle");
+          assert.equal((yield* presence.getPresence(botA))?.paused, false);
+          assert.equal((yield* presence.getPresence(botA))?.blockedReason, null);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       }),
   );

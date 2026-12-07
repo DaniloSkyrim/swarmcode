@@ -100,6 +100,17 @@ export function makeAgyBotsV2Handlers(deps: {
       const usage = yield* budgetService
         .getUsageSnapshot(input.botId)
         .pipe(Effect.mapError(() => requestError("Failed to load bot budget usage.", input.botId)));
+      if (Option.isSome(presence)) {
+        const shouldClearBlocked =
+          input.paused === false ||
+          (!profile.paused &&
+            (input.budget !== undefined || input.fallbackModelChain !== undefined));
+        if (shouldClearBlocked) {
+          yield* presence.value.setBlockedReason(input.botId, null).pipe(Effect.ignore);
+        } else {
+          yield* presence.value.refreshBot(input.botId).pipe(Effect.ignore);
+        }
+      }
       return { profile, usage };
     }),
 

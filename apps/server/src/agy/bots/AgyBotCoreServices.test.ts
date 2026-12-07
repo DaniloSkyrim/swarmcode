@@ -113,6 +113,32 @@ describe("AgyBotProfileService", () => {
         yield* profiles.hasEligibleFallbackCandidate(id, "usage_limit", primaryKey),
         true,
       );
+
+      // Pause/unpause reversible via updateProfile and allowedToolScopes canonicalized on save.
+      const toggledPausedProfile = yield* profiles.updateProfile({
+        botId: id,
+        paused: true,
+        autonomyPolicy: {
+          level: "balanced",
+          requireApprovalFor: ["git_push"],
+          allowedToolScopes: {
+            "  GitHub  ": ["list_prs", "get_pr"],
+            "google-calendar": ["list_events"],
+          },
+        },
+      });
+      assert.equal(toggledPausedProfile.paused, true);
+      assert.deepEqual(toggledPausedProfile.autonomyPolicy.allowedToolScopes, {
+        github: ["list_prs", "get_pr"],
+        google_calendar: ["list_events"],
+      });
+
+      const unpausedProfile = yield* profiles.updateProfile({
+        botId: id,
+        paused: false,
+      });
+      assert.equal(unpausedProfile.paused, false);
+      assert.equal(yield* profiles.isPaused(id), false);
     }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped),
   );
 });
@@ -333,6 +359,186 @@ describe("AgyBudgetStore", () => {
         assert.equal(warnOnly.action, "warn");
       }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped),
   );
+
+  it.effect(
+    "enforces per-run limits across concurrent runs and UTC midnight rollover, and unblocks on unpause",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-07T23:59:30.000Z"));
+        const profiles = yield* AgyBotProfileService.AgyBotProfileService;
+        const budgets = yield* AgyBudgetStore.AgyBudgetStore;
+        const id = botId("budget-concurrent");
+        const tid = threadId("budget-concurrent");
+
+        yield* profiles.updateProfile({
+          botId: id,
+          budget: defaultAgyOperationalBudget({
+            maxTokensPerRun: 1_000,
+            maxTurnsPerRun: 2,
+            onExceed: "pause_and_ask",
+          }),
+        });
+
+        // Concurrent interleaved turns on runA and runB must NOT reset each other or inflate dailyRunsCount.
+        const rA = runId("conc-a");
+        const rB = runId("conc-b");
+        const s1 = yield* budgets.recordTurnUsage({
+          botId: id,
+          runId: rA,
+          tokensDelta: 600,
+          turnsDelta: 1,
+        });
+        assert.equal(s1.status, "ok");
+        assert.equal(s1.activeRunTokensUsed, 600);
+        assert.equal(s1.dailyRunsCount, 1);
+
+        const s2 = yield* budgets.recordTurnUsage({
+          botId: id,
+          runId: rB,
+          tokensDelta: 600,
+          turnsDelta: 1,
+        });
+        assert.equal(s2.status, "ok");
+        assert.equal(s2.activeRunTokensUsed, 600);
+        assert.equal(s2.dailyRunsCount, 2);
+
+        const s3 = yield* budgets.recordTurnUsage({
+          botId: id,
+          runId: rA,
+          tokensDelta: 600,
+          turnsDelta: 1,
+        });
+        assert.equal(s3.status, "exceeded");
+        assert.equal(s3.activeRunTokensUsed, 1_200);
+        assert.equal(s3.activeRunTurnsUsed, 2);
+        assert.equal(s3.dailyRunsCount, 2);
+
+        const s4 = yield* budgets.recordTurnUsage({
+          botId: id,
+          runId: rB,
+          tokensDelta: 600,
+          turnsDelta: 1,
+        });
+        assert.equal(s4.status, "exceeded");
+        assert.equal(s4.activeRunTokensUsed, 1_200);
+        assert.equal(s4.dailyRunsCount, 2);
+
+        yield* budgets.clearActiveRun(id, rA);
+        yield* budgets.clearActiveRun(id, rB);
+
+        // Run crossing UTC midnight keeps per-run token accumulation intact.
+        const rMidnight = runId("midnight-run");
+        const beforeMidnight = yield* budgets.recordTurnUsage({
+          botId: id,
+          runId: rMidnight,
+          tokensDelta: 600,
+          turnsDelta: 1,
+        });
+        assert.equal(beforeMidnight.dayKey, "2026-12-07");
+        assert.equal(beforeMidnight.status, "ok");
+
+        yield* TestClock.adjust(Duration.seconds(60));
+        const afterMidnight = yield* budgets.recordTurnUsage({
+          botId: id,
+          runId: rMidnight,
+          tokensDelta: 600,
+          turnsDelta: 1,
+        });
+        assert.equal(afterMidnight.dayKey, "2026-12-08");
+        assert.equal(afterMidnight.activeRunTokensUsed, 1_200);
+        assert.equal(afterMidnight.status, "exceeded");
+        yield* budgets.clearActiveRun(id, rMidnight);
+
+        // Reversible pause via updateProfile unblocks checkPreTurnBudget.
+        yield* profiles.setPaused(id, true);
+        assert.equal((yield* budgets.checkPreTurnBudget(id, tid)).allowed, false);
+        yield* profiles.updateProfile({ botId: id, paused: false });
+        assert.equal((yield* budgets.checkPreTurnBudget(id, tid)).allowed, true);
+      }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped),
+  );
+});
+
+describe("AgyBotStructuredMemoryService bulk cleanup source filter & restore", () => {
+  it.effect(
+    "filters bulkCleanup by source server-side, supports restore via bulkCleanup and upsert, and avoids dangling surrogates",
+    () =>
+      Effect.gen(function* () {
+        const memory = yield* AgyBotStructuredMemoryService.AgyBotStructuredMemoryService;
+        const id = botId("mem-source-cleanup");
+
+        const userMem = yield* memory.upsert({
+          botId: id,
+          category: "operational_history",
+          title: "Manual user note",
+          content: "Created directly by the user.",
+          source: "user",
+        });
+        const botRunMem = yield* memory.upsert({
+          botId: id,
+          category: "operational_history",
+          title: "Auto bot note",
+          content: "Created during an automated bot run.",
+          source: "bot_run",
+        });
+
+        // Bulk archive ONLY source="bot_run".
+        const archived = yield* memory.bulkCleanup({
+          botId: id,
+          mode: "archive",
+          category: "operational_history",
+          source: "bot_run",
+        });
+        assert.deepEqual(archived.affectedIds, [botRunMem.entry.id]);
+
+        const activeOnly = yield* memory.query({ botId: id, includeArchived: false });
+        assert.deepEqual(
+          activeOnly.entries.map((e) => e.id),
+          [userMem.entry.id],
+        );
+
+        // Restore via bulkCleanup(mode: "restore") with source filter.
+        const restored = yield* memory.bulkCleanup({
+          botId: id,
+          mode: "restore",
+          source: "bot_run",
+        });
+        assert.deepEqual(restored.affectedIds, [botRunMem.entry.id]);
+        const afterRestore = yield* memory.query({ botId: id, includeArchived: false });
+        assert.equal(afterRestore.entries.length, 2);
+
+        // Soft-delete then restore via upsert(id).
+        yield* memory.delete({ botId: id, id: botRunMem.entry.id, hardDelete: false });
+        const restoredViaUpsert = yield* memory.upsert({
+          id: botRunMem.entry.id,
+          botId: id,
+          category: "operational_history",
+          title: "Restored auto bot note",
+          content: "Back to active.",
+        });
+        assert.equal(restoredViaUpsert.entry.archivedAt, null);
+
+        // Surrogate-pair truncation safety under 10 KiB cap.
+        const emojiText = "🚀".repeat(4_000);
+        yield* memory.upsert({
+          botId: id,
+          category: "learned_fact",
+          title: "Emoji stress",
+          content: emojiText,
+          pinned: true,
+        });
+        const section = yield* memory.buildPromptSection(id);
+        assert.isNotNull(section);
+        const sectionText = section!.text;
+        for (let i = 0; i < sectionText.length; i += 1) {
+          const code = sectionText.charCodeAt(i);
+          if (code >= 0xd800 && code <= 0xdbff) {
+            const next = sectionText.charCodeAt(i + 1);
+            assert.isTrue(next >= 0xdc00 && next <= 0xdfff);
+            i += 1;
+          }
+        }
+      }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped),
+  );
 });
 
 describe("AgyBotArchetypeService & Cross-DB lifecycle cleanup", () => {
@@ -535,6 +741,131 @@ describe("AgyBotArchetypeService & Cross-DB lifecycle cleanup", () => {
         `;
           assert.equal(leftoverMem.length, 0);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "skips lifecycle reconciliation on transient bots.list() failure without wiping agy.sqlite and clears cooldowns on real deletion",
+    () =>
+      Effect.gen(function* () {
+        const idA = botId("transient-a");
+        const idB = botId("transient-b");
+        const botsRef = yield* Ref.make<Array<BotRecord>>([
+          {
+            id: idA,
+            name: "Bot A",
+            handle: BotHandle.make("bota"),
+            title: "Bot A",
+            description: "",
+            rolePrompt: "Role A",
+            identityHash: "a".repeat(64),
+            avatar: { kind: "emoji", value: "🐝", color: "amber" },
+            bee: { archetype: "worker" },
+            preferredModelSelection: null,
+            defaultRuntimeMode: "full-access",
+            assignedProjectIds: [],
+            skillNames: [],
+            connectedAppIds: [],
+            connectedAppScopes: {},
+            browserProfileId: null,
+            canCreateBots: false,
+            mainThreadId: null,
+            memoryRoot: "/tmp/bota",
+            createdAt: NOW,
+            updatedAt: NOW,
+            archivedAt: null,
+          },
+          {
+            id: idB,
+            name: "Bot B",
+            handle: BotHandle.make("botb"),
+            title: "Bot B",
+            description: "",
+            rolePrompt: "Role B",
+            identityHash: "b".repeat(64),
+            avatar: { kind: "emoji", value: "🐝", color: "amber" },
+            bee: { archetype: "worker" },
+            preferredModelSelection: null,
+            defaultRuntimeMode: "full-access",
+            assignedProjectIds: [],
+            skillNames: [],
+            connectedAppIds: [],
+            connectedAppScopes: {},
+            browserProfileId: null,
+            canCreateBots: false,
+            mainThreadId: null,
+            memoryRoot: "/tmp/botb",
+            createdAt: NOW,
+            updatedAt: NOW,
+            archivedAt: null,
+          },
+        ]);
+        const failListRef = yield* Ref.make(false);
+
+        const mockBots = BotService.BotService.of({
+          list: () =>
+            Ref.get(failListRef).pipe(
+              Effect.flatMap((shouldFail) =>
+                shouldFail
+                  ? Effect.fail(
+                      new BotService.BotServiceError({
+                        operation: "bots.list",
+                        cause: new Error("SQLITE_BUSY"),
+                      }),
+                    )
+                  : Ref.get(botsRef),
+              ),
+            ),
+        } as unknown as BotService.BotService["Service"]);
+
+        yield* Effect.gen(function* () {
+          const agyDb = yield* AgyDatabase.AgyDatabase;
+          const profiles = yield* AgyBotProfileService.AgyBotProfileService;
+          const memory = yield* AgyBotStructuredMemoryService.AgyBotStructuredMemoryService;
+          const archivedRef = yield* Ref.make<Map<BotId, boolean>>(new Map());
+
+          yield* profiles.updateProfile({ botId: idA, autoFailoverEnabled: true });
+          yield* profiles.updateProfile({ botId: idB, autoFailoverEnabled: true });
+          yield* profiles.recordModelCooldown(idB, primaryModel, 120);
+          yield* memory.upsert({
+            botId: idA,
+            category: "learned_fact",
+            title: "Keep safe",
+            content: "Must survive transient bots.list error.",
+            pinned: true,
+          });
+
+          // Healthy initial reconcile.
+          yield* AgyLayers.reconcileBotLifecycle(mockBots, agyDb, archivedRef, profiles);
+
+          // Transient SQLITE_BUSY on bots.list MUST NOT wipe agy.sqlite!
+          yield* Ref.set(failListRef, true);
+          yield* AgyLayers.reconcileBotLifecycle(mockBots, agyDb, archivedRef, profiles);
+
+          const profilesAfterError = yield* agyDb.sql<{ readonly bot_id: string }>`
+            SELECT bot_id FROM agy_bot_profiles ORDER BY bot_id
+          `;
+          assert.deepEqual(
+            profilesAfterError.map((r) => r.bot_id),
+            [idA, idB],
+          );
+          const memoriesAfterError = yield* memory.query({ botId: idA });
+          assert.equal(memoriesAfterError.entries.length, 1);
+
+          // Real deletion removes only idB and clears its in-memory model cooldowns.
+          yield* Ref.set(failListRef, false);
+          yield* Ref.update(botsRef, (list) => list.filter((b) => b.id !== idB));
+          yield* AgyLayers.reconcileBotLifecycle(mockBots, agyDb, archivedRef, profiles);
+
+          const profilesAfterDelete = yield* agyDb.sql<{ readonly bot_id: string }>`
+            SELECT bot_id FROM agy_bot_profiles ORDER BY bot_id
+          `;
+          assert.deepEqual(
+            profilesAfterDelete.map((r) => r.bot_id),
+            [idA],
+          );
+          assert.equal(yield* profiles.isModelInCooldown(idB, primaryModel), false);
+        }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped);
       }),
   );
 });

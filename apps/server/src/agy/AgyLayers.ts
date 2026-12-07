@@ -1,6 +1,8 @@
 import type { BotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
@@ -46,6 +48,7 @@ const collectKnownAgyBotIds = Effect.fn("AgyLayers.collectKnownAgyBotIds")(funct
       UNION SELECT bot_id FROM agy_needs_you_items WHERE bot_id IS NOT NULL AND status IN ('open', 'snoozed')
       UNION SELECT bot_id FROM agy_swarm_bot_threads WHERE bot_id IS NOT NULL
       UNION SELECT bot_id FROM agy_bot_budget_usage
+      UNION SELECT bot_id FROM agy_bot_run_usage
     )
   `.pipe(Effect.orElseSucceed(() => []));
   return rows.map((row) => row.bot_id as BotId);
@@ -59,8 +62,16 @@ export const reconcileBotLifecycle = Effect.fn("AgyLayers.reconcileBotLifecycle"
   bots: BotService.BotService["Service"],
   db: AgyDatabase.AgyDatabase["Service"],
   archivedByBotRef: Ref.Ref<Map<BotId, boolean>>,
+  profiles?: AgyBotProfileService.AgyBotProfileService["Service"],
 ) {
-  const records = yield* bots.list({ includeArchived: true }).pipe(Effect.orElseSucceed(() => []));
+  const listExit = yield* Effect.exit(bots.list({ includeArchived: true }));
+  if (Exit.isFailure(listExit)) {
+    yield* Effect.logWarning("AgyLayers.reconcileBotLifecycle.bots-list-failed", {
+      cause: listExit.cause,
+    });
+    return;
+  }
+  const records = listExit.value;
   const currentById = new Map<BotId, boolean>();
   for (const bot of records) {
     currentById.set(bot.id, bot.archivedAt !== null);
@@ -79,6 +90,9 @@ export const reconcileBotLifecycle = Effect.fn("AgyLayers.reconcileBotLifecycle"
   }
   for (const id of toDelete) {
     yield* db.deleteBotData(id).pipe(Effect.ignore);
+    if (profiles !== undefined) {
+      yield* profiles.clearModelCooldowns(id).pipe(Effect.ignore);
+    }
   }
 
   // Sync archive/unarchive trigger states idempotently.
@@ -96,16 +110,19 @@ const layerBotLifecycleSync = Layer.effectDiscard(
   Effect.gen(function* () {
     const bots = yield* BotService.BotService;
     const db = yield* AgyDatabase.AgyDatabase;
+    const profiles = Option.getOrUndefined(
+      yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService),
+    );
     const archivedByBotRef = yield* Ref.make<Map<BotId, boolean>>(new Map());
 
     // Subscribe before startup reconcile so no concurrent change is missed.
     const subscription = yield* bots.subscribeBotChanges;
-    yield* reconcileBotLifecycle(bots, db, archivedByBotRef);
+    yield* reconcileBotLifecycle(bots, db, archivedByBotRef, profiles);
 
     yield* forkParked(
       Stream.fromSubscription(subscription).pipe(
         Stream.runForEach(() =>
-          reconcileBotLifecycle(bots, db, archivedByBotRef).pipe(Effect.ignoreCause),
+          reconcileBotLifecycle(bots, db, archivedByBotRef, profiles).pipe(Effect.ignoreCause),
         ),
         Effect.ignoreCause,
       ),

@@ -137,6 +137,7 @@ describe("Bot profile extensions, budgets, and default factories", () => {
     expect(policy.level).toBe("balanced");
     expect(policy.allowedToolScopes).toEqual({});
     expect(decodeProfile(profile)).toEqual(profile);
+    expect(profile.paused).toBe(false);
     expect(decodeUsage(usage)).toEqual(usage);
   });
 
@@ -213,9 +214,11 @@ describe("Bot profile extensions, budgets, and default factories", () => {
 
     const patch = decodeProfileUpdate({
       botId: SAMPLE_BOT_ID,
+      paused: false,
       autoFailoverEnabled: true,
       failoverCooldownSec: 300,
     });
+    expect(patch.paused).toBe(false);
     expect(patch.autoFailoverEnabled).toBe(true);
   });
 });
@@ -345,10 +348,12 @@ describe("Structured memory schemas", () => {
       botId: SAMPLE_BOT_ID,
       mode: "archive",
       category: "operational_history",
+      source: "bot_run",
       olderThan: SAMPLE_TIME,
       unpinnedOnly: true,
     });
     expect(cleanup.mode).toBe("archive");
+    expect(cleanup.source).toBe("bot_run");
   });
 
   it("rejects oversized titles/content, too many tags, and invalid limits", () => {

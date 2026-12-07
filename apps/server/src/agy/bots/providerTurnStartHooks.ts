@@ -1,9 +1,11 @@
 import type { ModelSelection, OrchestrationV2ProviderFailure, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import * as BotService from "../../bots/BotService.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { forkParked } from "../../serverActivation.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
 import * as AgyBudgetStore from "./AgyBudgetStore.ts";
 import { classifyFailoverError } from "./failoverClassifier.ts";
@@ -60,13 +62,26 @@ export const makeAgyTurnStartHooks = Effect.gen(function* () {
 
 /**
  * Tier-1 guard for `UsageLimitRecoveryWorker` so it defers to `AgyModelFailoverService`
- * whenever an active bot thread has an eligible fallback model candidate for `usage_limit`.
+ * whenever an active bot thread has an in-flight/dispatched failover lease or an eligible
+ * fallback model candidate matching the same failure classification, and yields immediately
+ * once failover exhausts all candidates.
  */
 export const makeUsageLimitFailoverGuard = Effect.fn("makeUsageLimitFailoverGuard")(function* (
   projections: ProjectionStore.ProjectionStoreV2["Service"],
+  onFailoverYielded?: Effect.Effect<void>,
 ) {
   const botServiceOpt = yield* Effect.serviceOption(BotService.BotService);
   const profileServiceOpt = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
+
+  if (onFailoverYielded !== undefined && Option.isSome(profileServiceOpt)) {
+    const yieldedSub = yield* profileServiceOpt.value.subscribeFailoverYielded;
+    yield* forkParked(
+      Stream.fromSubscription(yieldedSub).pipe(
+        Stream.runForEach(() => onFailoverYielded),
+        Effect.ignoreCause,
+      ),
+    );
+  }
 
   return Effect.fnUntraced(function* (threadId: ThreadId): Effect.fn.Return<boolean> {
     const bots = Option.getOrUndefined(botServiceOpt);
@@ -78,9 +93,28 @@ export const makeUsageLimitFailoverGuard = Effect.fn("makeUsageLimitFailoverGuar
       .getThreadShell(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (shell === null) return false;
+
+    if (shell.latestRunId !== null) {
+      const lease = yield* profiles.getFailoverRunState(threadId, shell.latestRunId);
+      if (lease === "in_flight" || lease === "dispatched" || lease === "held") {
+        return true;
+      }
+      if (lease === "yielded") {
+        return false;
+      }
+    } else if (yield* profiles.hasInFlightFailoverOnThread(threadId)) {
+      return true;
+    }
+
+    const trigger = classifyFailoverError({
+      errorClass: shell.lastErrorClass,
+      message: shell.lastError,
+      code: shell.lastErrorCode,
+    });
+    if (trigger === null) return false;
     const currentKey = AgyBotProfileService.modelSelectionKey(shell.modelSelection);
     return yield* profiles
-      .hasEligibleFallbackCandidate(bot.id, "usage_limit", currentKey)
+      .hasEligibleFallbackCandidate(bot.id, trigger, currentKey)
       .pipe(Effect.orElseSucceed(() => false));
   });
 });

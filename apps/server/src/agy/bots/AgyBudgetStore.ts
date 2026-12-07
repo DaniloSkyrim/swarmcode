@@ -56,6 +56,18 @@ interface BudgetRow {
   readonly updated_at: string;
 }
 
+interface RunUsageRow {
+  readonly run_id: string;
+  readonly bot_id: string;
+  readonly day_key: string;
+  readonly tokens_used: number;
+  readonly turns_used: number;
+  readonly duration_sec: number;
+  readonly spend_usd: number;
+  readonly active: number;
+  readonly updated_at: string;
+}
+
 function utcDayKey(now: DateTime.Utc): string {
   return DateTime.formatIso(now).slice(0, 10);
 }
@@ -137,29 +149,92 @@ function evaluateBudgetStatus(
   return { status, exceededReason };
 }
 
-function rowToSnapshot(row: BudgetRow, budget: AgyOperationalBudget): AgyBotBudgetUsageSnapshot {
-  const evaluated = evaluateBudgetStatus(budget, {
-    dailyTokensUsed: Number(row.daily_tokens_used),
-    dailySpendUsd: Number(row.daily_spend_usd),
-    activeRunTokensUsed: Number(row.active_run_tokens_used),
-    activeRunTurnsUsed: Number(row.active_run_turns_used),
-    activeRunDurationSec: Number(row.active_run_duration_sec),
-  });
+function statusSeverity(status: AgyBotBudgetStatus): number {
+  if (status === "exceeded") return 2;
+  if (status === "warning") return 1;
+  return 0;
+}
+
+function buildBudgetSnapshot(params: {
+  readonly botId: BotId;
+  readonly dayKey: string;
+  readonly fallbackUpdatedAt: string;
+  readonly dailyRow: BudgetRow | undefined;
+  readonly runRow: RunUsageRow | undefined;
+  readonly budget: AgyOperationalBudget;
+}): AgyBotBudgetUsageSnapshot {
+  const { botId, dayKey, fallbackUpdatedAt, dailyRow, runRow, budget } = params;
+  const dailyTokensUsed = dailyRow
+    ? Math.max(0, Math.round(Number(dailyRow.daily_tokens_used)))
+    : 0;
+  const dailySpendUsd = dailyRow ? Math.max(0, Number(dailyRow.daily_spend_usd)) : 0;
+  const dailyRunsCount = dailyRow ? Math.max(0, Math.round(Number(dailyRow.daily_runs_count))) : 0;
+  const activeRunId = runRow ? runRow.run_id : null;
+  const activeRunTokensUsed = runRow ? Math.max(0, Math.round(Number(runRow.tokens_used))) : 0;
+  const activeRunTurnsUsed = runRow ? Math.max(0, Math.round(Number(runRow.turns_used))) : 0;
+  const activeRunDurationSec = runRow ? Math.max(0, Math.round(Number(runRow.duration_sec))) : 0;
+  const activeRunSpendUsd = runRow ? Math.max(0, Number(runRow.spend_usd)) : 0;
+
+  const evaluated = evaluateBudgetStatus(
+    budget,
+    {
+      dailyTokensUsed,
+      dailySpendUsd,
+      activeRunTokensUsed,
+      activeRunTurnsUsed,
+      activeRunDurationSec,
+    },
+    { includeRunLimits: runRow !== undefined },
+  );
+
+  const updatedAt =
+    runRow !== undefined && dailyRow !== undefined
+      ? runRow.updated_at >= dailyRow.updated_at
+        ? runRow.updated_at
+        : dailyRow.updated_at
+      : (runRow?.updated_at ?? dailyRow?.updated_at ?? fallbackUpdatedAt);
+
   return {
-    botId: row.bot_id as BotId,
-    dayKey: row.day_key,
-    dailyTokensUsed: Math.max(0, Math.round(Number(row.daily_tokens_used))),
-    dailySpendUsd: Math.max(0, Number(row.daily_spend_usd)),
-    dailyRunsCount: Math.max(0, Math.round(Number(row.daily_runs_count))),
-    activeRunId: row.active_run_id,
-    activeRunTokensUsed: Math.max(0, Math.round(Number(row.active_run_tokens_used))),
-    activeRunTurnsUsed: Math.max(0, Math.round(Number(row.active_run_turns_used))),
-    activeRunDurationSec: Math.max(0, Math.round(Number(row.active_run_duration_sec))),
-    activeRunSpendUsd: Math.max(0, Number(row.active_run_spend_usd)),
+    botId,
+    dayKey,
+    dailyTokensUsed,
+    dailySpendUsd,
+    dailyRunsCount,
+    activeRunId,
+    activeRunTokensUsed,
+    activeRunTurnsUsed,
+    activeRunDurationSec,
+    activeRunSpendUsd,
     status: evaluated.status,
     exceededReason: evaluated.exceededReason,
-    updatedAt: row.updated_at,
+    updatedAt,
   };
+}
+
+function pickRepresentativeActiveRun(
+  activeRuns: ReadonlyArray<RunUsageRow>,
+  dailyTokensUsed: number,
+  dailySpendUsd: number,
+  budget: AgyOperationalBudget,
+): RunUsageRow | undefined {
+  let chosen: RunUsageRow | undefined;
+  let chosenSeverity = -1;
+  for (const run of activeRuns) {
+    const evaluated = evaluateBudgetStatus(budget, {
+      dailyTokensUsed,
+      dailySpendUsd,
+      activeRunTokensUsed: Number(run.tokens_used),
+      activeRunTurnsUsed: Number(run.turns_used),
+      activeRunDurationSec: Number(run.duration_sec),
+    });
+    const severity = statusSeverity(evaluated.status);
+    if (severity > chosenSeverity) {
+      chosen = run;
+      chosenSeverity = severity;
+      if (severity === 2) break;
+    }
+  }
+  return chosen;
 }
 
 export class AgyBudgetStore extends Context.Service<
@@ -221,35 +296,49 @@ const make = Effect.gen(function* () {
         (cause) => new AgyBudgetStoreError({ operation: "getUsageSnapshot", botId, cause }),
       ),
     );
-    const row = rows[0];
-    if (row === undefined) {
+    const dailyRow = rows[0];
+
+    let selectedRunRow: RunUsageRow | undefined;
+    if (runId != null) {
+      const runRows = yield* db.sql<RunUsageRow>`
+        SELECT * FROM agy_bot_run_usage
+        WHERE run_id = ${runId} AND bot_id = ${botId} AND active = 1
+        LIMIT 1
+      `.pipe(
+        Effect.mapError(
+          (cause) => new AgyBudgetStoreError({ operation: "getUsageSnapshot", botId, cause }),
+        ),
+      );
+      selectedRunRow = runRows[0];
+    } else {
+      const activeRuns = yield* db.sql<RunUsageRow>`
+        SELECT * FROM agy_bot_run_usage
+        WHERE bot_id = ${botId} AND active = 1
+        ORDER BY updated_at DESC
+      `.pipe(
+        Effect.mapError(
+          (cause) => new AgyBudgetStoreError({ operation: "getUsageSnapshot", botId, cause }),
+        ),
+      );
+      selectedRunRow = pickRepresentativeActiveRun(
+        activeRuns,
+        dailyRow ? Number(dailyRow.daily_tokens_used) : 0,
+        dailyRow ? Number(dailyRow.daily_spend_usd) : 0,
+        profile.budget,
+      );
+    }
+
+    if (dailyRow === undefined && selectedRunRow === undefined) {
       return defaultAgyBotBudgetUsageSnapshot(botId, dayKey, nowIso);
     }
-    const snapshot = rowToSnapshot(row, profile.budget);
-    if (runId != null && snapshot.activeRunId !== runId) {
-      const evaluated = evaluateBudgetStatus(
-        profile.budget,
-        {
-          dailyTokensUsed: snapshot.dailyTokensUsed,
-          dailySpendUsd: snapshot.dailySpendUsd,
-          activeRunTokensUsed: 0,
-          activeRunTurnsUsed: 0,
-          activeRunDurationSec: 0,
-        },
-        { includeRunLimits: false },
-      );
-      return {
-        ...snapshot,
-        activeRunId: null,
-        activeRunTokensUsed: 0,
-        activeRunTurnsUsed: 0,
-        activeRunDurationSec: 0,
-        activeRunSpendUsd: 0,
-        status: evaluated.status,
-        exceededReason: evaluated.exceededReason,
-      };
-    }
-    return snapshot;
+    return buildBudgetSnapshot({
+      botId,
+      dayKey,
+      fallbackUpdatedAt: nowIso,
+      dailyRow,
+      runRow: selectedRunRow,
+      budget: profile.budget,
+    });
   });
 
   const checkPreTurnBudget = Effect.fn("AgyBudgetStore.checkPreTurnBudget")(function* (
@@ -324,22 +413,45 @@ const make = Effect.gen(function* () {
     const snapshot = yield* db
       .withTransaction(
         Effect.gen(function* () {
+          const existingRunRows = yield* db.sql<RunUsageRow>`
+            SELECT * FROM agy_bot_run_usage
+            WHERE run_id = ${input.runId}
+            LIMIT 1
+          `;
+          const existingRun = existingRunRows[0];
+          const isNewRun = existingRun === undefined;
+
+          const activeRunTokensUsed = existingRun ? Number(existingRun.tokens_used) : 0;
+          const activeRunTurnsUsed = existingRun ? Number(existingRun.turns_used) : 0;
+          const activeRunDurationSec = existingRun ? Number(existingRun.duration_sec) : 0;
+          const activeRunSpendUsd = existingRun ? Number(existingRun.spend_usd) : 0;
+          const runDayKey = existingRun?.day_key ?? dayKey;
+
+          yield* db.sql`
+            INSERT INTO agy_bot_run_usage (
+              run_id, bot_id, day_key, tokens_used, turns_used, duration_sec, spend_usd, active, updated_at
+            ) VALUES (
+              ${input.runId}, ${input.botId}, ${runDayKey}, ${activeRunTokensUsed},
+              ${activeRunTurnsUsed}, ${activeRunDurationSec}, ${activeRunSpendUsd}, 1, ${nowIso}
+            )
+            ON CONFLICT(run_id) DO UPDATE SET
+              active = 1,
+              updated_at = excluded.updated_at
+          `;
+
           const rows = yield* db.sql<BudgetRow>`
             SELECT * FROM agy_bot_budget_usage
             WHERE bot_id = ${input.botId} AND day_key = ${dayKey}
             LIMIT 1
           `;
           const existing = rows[0];
-          const sameRun = existing?.active_run_id === input.runId;
           const dailyTokensUsed = existing ? Number(existing.daily_tokens_used) : 0;
           const dailySpendUsd = existing ? Number(existing.daily_spend_usd) : 0;
           const dailyRunsCount = existing
-            ? Number(existing.daily_runs_count) + (sameRun ? 0 : 1)
-            : 1;
-          const activeRunTokensUsed = sameRun ? Number(existing!.active_run_tokens_used) : 0;
-          const activeRunTurnsUsed = sameRun ? Number(existing!.active_run_turns_used) : 0;
-          const activeRunDurationSec = sameRun ? Number(existing!.active_run_duration_sec) : 0;
-          const activeRunSpendUsd = sameRun ? Number(existing!.active_run_spend_usd) : 0;
+            ? Number(existing.daily_runs_count) + (isNewRun ? 1 : 0)
+            : isNewRun
+              ? 1
+              : 0;
           const evaluated = evaluateBudgetStatus(profile.budget, {
             dailyTokensUsed,
             dailySpendUsd,
@@ -434,22 +546,20 @@ const make = Effect.gen(function* () {
     const snapshot = yield* db
       .withTransaction(
         Effect.gen(function* () {
-          const rows = yield* db.sql<BudgetRow>`
-            SELECT * FROM agy_bot_budget_usage
-            WHERE bot_id = ${input.botId} AND day_key = ${dayKey}
+          // Key per-run counters strictly by run_id so concurrent runs and UTC midnight rollovers
+          // never reset or clobber in-flight per-run token/turn/duration budgets.
+          const existingRunRows = yield* db.sql<RunUsageRow>`
+            SELECT * FROM agy_bot_run_usage
+            WHERE run_id = ${input.runId}
             LIMIT 1
           `;
-          const existing = rows[0];
-          const sameRun = existing?.active_run_id === input.runId;
-          const dailyTokensUsed = (existing ? Number(existing.daily_tokens_used) : 0) + tokensDelta;
-          const dailySpendUsd = (existing ? Number(existing.daily_spend_usd) : 0) + spendDelta;
-          const dailyRunsCount = existing
-            ? Number(existing.daily_runs_count) + (sameRun ? 0 : 1)
-            : 1;
-          const prevRunTokens = sameRun ? Number(existing!.active_run_tokens_used) : 0;
-          const prevRunTurns = sameRun ? Number(existing!.active_run_turns_used) : 0;
-          const prevRunDuration = sameRun ? Number(existing!.active_run_duration_sec) : 0;
-          const prevRunSpend = sameRun ? Number(existing!.active_run_spend_usd) : 0;
+          const existingRun = existingRunRows[0];
+          const isNewRun = existingRun === undefined;
+
+          const prevRunTokens = existingRun ? Number(existingRun.tokens_used) : 0;
+          const prevRunTurns = existingRun ? Number(existingRun.turns_used) : 0;
+          const prevRunDuration = existingRun ? Number(existingRun.duration_sec) : 0;
+          const prevRunSpend = existingRun ? Number(existingRun.spend_usd) : 0;
 
           const activeRunTokensUsed = prevRunTokens + tokensDelta;
           const activeRunTurnsUsed = prevRunTurns + turnsDelta;
@@ -458,6 +568,37 @@ const make = Effect.gen(function* () {
               ? prevRunDuration
               : Math.max(prevRunDuration, durationSecInput);
           const activeRunSpendUsd = prevRunSpend + spendDelta;
+          const runDayKey = existingRun?.day_key ?? dayKey;
+
+          yield* db.sql`
+            INSERT INTO agy_bot_run_usage (
+              run_id, bot_id, day_key, tokens_used, turns_used, duration_sec, spend_usd, active, updated_at
+            ) VALUES (
+              ${input.runId}, ${input.botId}, ${runDayKey}, ${activeRunTokensUsed},
+              ${activeRunTurnsUsed}, ${activeRunDurationSec}, ${activeRunSpendUsd}, 1, ${nowIso}
+            )
+            ON CONFLICT(run_id) DO UPDATE SET
+              tokens_used = excluded.tokens_used,
+              turns_used = excluded.turns_used,
+              duration_sec = excluded.duration_sec,
+              spend_usd = excluded.spend_usd,
+              active = 1,
+              updated_at = excluded.updated_at
+          `;
+
+          const rows = yield* db.sql<BudgetRow>`
+            SELECT * FROM agy_bot_budget_usage
+            WHERE bot_id = ${input.botId} AND day_key = ${dayKey}
+            LIMIT 1
+          `;
+          const existing = rows[0];
+          const dailyTokensUsed = (existing ? Number(existing.daily_tokens_used) : 0) + tokensDelta;
+          const dailySpendUsd = (existing ? Number(existing.daily_spend_usd) : 0) + spendDelta;
+          const dailyRunsCount = existing
+            ? Number(existing.daily_runs_count) + (isNewRun ? 1 : 0)
+            : isNewRun
+              ? 1
+              : 0;
 
           const evaluated = evaluateBudgetStatus(profile.budget, {
             dailyTokensUsed,
@@ -532,31 +673,15 @@ const make = Effect.gen(function* () {
     const snapshot = yield* db
       .withTransaction(
         Effect.gen(function* () {
-          const rows = yield* db.sql<BudgetRow>`
-            SELECT * FROM agy_bot_budget_usage
-            WHERE bot_id = ${botId} AND day_key = ${dayKey}
-            LIMIT 1
+          yield* db.sql`
+            UPDATE agy_bot_run_usage
+            SET active = 0, updated_at = ${nowIso}
+            WHERE run_id = ${runId} AND bot_id = ${botId}
           `;
-          const existing = rows[0];
-          if (existing === undefined) {
-            return defaultAgyBotBudgetUsageSnapshot(botId, dayKey, nowIso);
-          }
-          if (existing.active_run_id !== runId) {
-            return rowToSnapshot(existing, profile.budget);
-          }
-          const dailyTokensUsed = Number(existing.daily_tokens_used);
-          const dailySpendUsd = Number(existing.daily_spend_usd);
-          const evaluated = evaluateBudgetStatus(
-            profile.budget,
-            {
-              dailyTokensUsed,
-              dailySpendUsd,
-              activeRunTokensUsed: 0,
-              activeRunTurnsUsed: 0,
-              activeRunDurationSec: 0,
-            },
-            { includeRunLimits: false },
-          );
+          yield* db.sql`
+            DELETE FROM agy_bot_run_usage
+            WHERE bot_id = ${botId} AND active = 0 AND day_key < ${dayKey}
+          `;
           yield* db.sql`
             UPDATE agy_bot_budget_usage
             SET active_run_id = NULL,
@@ -564,24 +689,55 @@ const make = Effect.gen(function* () {
                 active_run_turns_used = 0,
                 active_run_duration_sec = 0,
                 active_run_spend_usd = 0,
-                status = ${evaluated.status},
-                exceeded_reason = ${evaluated.exceededReason},
                 updated_at = ${nowIso}
-            WHERE bot_id = ${botId} AND day_key = ${dayKey}
+            WHERE bot_id = ${botId} AND day_key <> ${dayKey} AND active_run_id = ${runId}
           `;
-          return {
+
+          const rows = yield* db.sql<BudgetRow>`
+            SELECT * FROM agy_bot_budget_usage
+            WHERE bot_id = ${botId} AND day_key = ${dayKey}
+            LIMIT 1
+          `;
+          const existing = rows[0];
+          const remainingActiveRuns = yield* db.sql<RunUsageRow>`
+            SELECT * FROM agy_bot_run_usage
+            WHERE bot_id = ${botId} AND active = 1
+            ORDER BY updated_at DESC
+          `;
+          const dailyTokensUsed = existing ? Number(existing.daily_tokens_used) : 0;
+          const dailySpendUsd = existing ? Number(existing.daily_spend_usd) : 0;
+          const nextActiveRun = pickRepresentativeActiveRun(
+            remainingActiveRuns,
+            dailyTokensUsed,
+            dailySpendUsd,
+            profile.budget,
+          );
+          const nextSnapshot = buildBudgetSnapshot({
             botId,
             dayKey,
-            dailyTokensUsed: Math.round(dailyTokensUsed),
-            dailySpendUsd,
-            dailyRunsCount: Math.round(Number(existing.daily_runs_count)),
-            activeRunId: null,
-            activeRunTokensUsed: 0,
-            activeRunTurnsUsed: 0,
-            activeRunDurationSec: 0,
-            activeRunSpendUsd: 0,
-            status: evaluated.status,
-            exceededReason: evaluated.exceededReason,
+            fallbackUpdatedAt: nowIso,
+            dailyRow: existing,
+            runRow: nextActiveRun,
+            budget: profile.budget,
+          });
+
+          if (existing !== undefined) {
+            yield* db.sql`
+              UPDATE agy_bot_budget_usage
+              SET active_run_id = ${nextSnapshot.activeRunId},
+                  active_run_tokens_used = ${nextSnapshot.activeRunTokensUsed},
+                  active_run_turns_used = ${nextSnapshot.activeRunTurnsUsed},
+                  active_run_duration_sec = ${nextSnapshot.activeRunDurationSec},
+                  active_run_spend_usd = ${nextSnapshot.activeRunSpendUsd},
+                  status = ${nextSnapshot.status},
+                  exceeded_reason = ${nextSnapshot.exceededReason},
+                  updated_at = ${nowIso}
+              WHERE bot_id = ${botId} AND day_key = ${dayKey}
+            `;
+          }
+
+          return {
+            ...nextSnapshot,
             updatedAt: nowIso,
           } satisfies AgyBotBudgetUsageSnapshot;
         }),

@@ -100,7 +100,14 @@ function truncateUtf8Bytes(text: string, maxBytes: number): string {
       high = mid - 1;
     }
   }
-  return `${text.slice(0, low)}${suffix}`;
+  let cut = low;
+  if (cut > 0) {
+    const code = text.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      cut -= 1;
+    }
+  }
+  return `${text.slice(0, cut)}${suffix}`;
 }
 
 function normalizeTags(tags: ReadonlyArray<string> | undefined): Array<string> {
@@ -715,6 +722,7 @@ const make = Effect.gen(function* () {
     const idFilter =
       input.ids !== undefined && input.ids.length > 0 ? new Set(input.ids) : undefined;
     const categoryFilter = input.category ?? null;
+    const sourceFilter = input.source ?? null;
     const olderThan = input.olderThan ?? null;
 
     return yield* db
@@ -724,6 +732,7 @@ const make = Effect.gen(function* () {
             SELECT * FROM agy_bot_memory_entries
             WHERE bot_id = ${input.botId}
               AND (${categoryFilter} IS NULL OR category = ${categoryFilter})
+              AND (${sourceFilter} IS NULL OR source = ${sourceFilter})
           `;
 
           const matchingIds: Array<string> = [];

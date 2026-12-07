@@ -80,6 +80,25 @@ const make = Effect.gen(function* () {
 
   const activeRunsRef = yield* Ref.make<Map<RunId, TrackedBotRun>>(new Map());
   const activeRunByThreadRef = yield* Ref.make<Map<ThreadId, RunId>>(new Map());
+  const terminalRunIdsRef = yield* Ref.make<Set<RunId>>(new Set());
+  const MAX_TERMINAL_RUN_IDS = 2048;
+
+  const markRunTerminal = Effect.fnUntraced(function* (runId: RunId) {
+    yield* Ref.update(terminalRunIdsRef, (set) => {
+      if (set.has(runId)) return set;
+      const next = new Set(set);
+      next.add(runId);
+      if (next.size > MAX_TERMINAL_RUN_IDS) {
+        const oldest = next.values().next().value;
+        if (oldest !== undefined) next.delete(oldest);
+      }
+      return next;
+    });
+  });
+
+  const isRunTerminal = Effect.fnUntraced(function* (runId: RunId) {
+    return (yield* Ref.get(terminalRunIdsRef)).has(runId);
+  });
 
   const setPresenceBlocked = (botId: BotId, reason: string | null) =>
     Option.match(presenceOption, {
@@ -105,9 +124,12 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (yield* isRunTerminal(runId)) return;
+
     const alreadyEnforced = yield* Ref.modify(activeRunsRef, (map) => {
       const entry = map.get(runId);
-      if (entry === undefined) return [false, map] as const;
+      // Treat already-cleaned-up runs as settled so stale timers cannot pause/block a finished run.
+      if (entry === undefined) return [true, map] as const;
       if (entry.exceededEnforced) return [true, map] as const;
       const next = new Map(map);
       next.set(runId, { ...entry, exceededEnforced: true });
@@ -115,16 +137,18 @@ const make = Effect.gen(function* () {
     });
     if (alreadyEnforced) return;
 
-    // Idempotent stop guard: dispatch thread.stop ONLY if this run is still the thread's activeRunId.
+    // Target the exact runId via `run.interrupt` so a delayed abort can never kill a newer run.
     const shell = yield* projections
       .getThreadShell(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (shell !== null && shell.activeRunId === runId) {
       yield* threadManagement
         .dispatch({
-          type: "thread.stop",
+          type: "run.interrupt",
           commandId: CommandId.make(`agy-budget-stop:${runId}`),
           threadId,
+          runId,
+          reason: reason ?? "Operational budget exceeded.",
         })
         .pipe(
           Effect.catchCause((cause) =>
@@ -171,6 +195,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     runId: RunId,
   ) {
+    if (yield* isRunTerminal(runId)) return null;
     const existing = (yield* Ref.get(activeRunsRef)).get(runId);
     if (existing !== undefined) return existing;
 
@@ -178,6 +203,11 @@ const make = Effect.gen(function* () {
     yield* budgets.recordRunStarted({ botId, runId }).pipe(Effect.ignore);
 
     const profile = yield* profiles.getProfile(botId).pipe(Effect.orElseSucceed(() => null));
+    if (yield* isRunTerminal(runId)) {
+      yield* budgets.clearActiveRun(botId, runId).pipe(Effect.ignore);
+      return null;
+    }
+
     let durationFiber: Fiber.Fiber<void, never> | null = null;
     const maxDurationSec = profile?.budget.maxDurationSec ?? null;
 
@@ -185,6 +215,7 @@ const make = Effect.gen(function* () {
       durationFiber = yield* Effect.sleep(Duration.seconds(maxDurationSec)).pipe(
         Effect.andThen(
           Effect.gen(function* () {
+            if (yield* isRunTerminal(runId)) return;
             const stillTracked = (yield* Ref.get(activeRunsRef)).get(runId);
             if (stillTracked === undefined) return;
             const snapshot = yield* budgets
@@ -195,6 +226,10 @@ const make = Effect.gen(function* () {
                 durationSec: maxDurationSec,
               })
               .pipe(Effect.orElseSucceed(() => null));
+            if ((yield* isRunTerminal(runId)) || !(yield* Ref.get(activeRunsRef)).has(runId)) {
+              yield* budgets.clearActiveRun(botId, runId).pipe(Effect.ignore);
+              return;
+            }
             if (snapshot !== null && snapshot.status === "exceeded") {
               yield* enforceBudgetExceed(botId, threadId, runId, snapshot.exceededReason);
             }
@@ -215,6 +250,14 @@ const make = Effect.gen(function* () {
       durationFiber,
       exceededEnforced: false,
     };
+
+    if (yield* isRunTerminal(runId)) {
+      if (durationFiber !== null) {
+        yield* Fiber.interrupt(durationFiber).pipe(Effect.ignore);
+      }
+      yield* budgets.clearActiveRun(botId, runId).pipe(Effect.ignore);
+      return null;
+    }
 
     yield* Ref.update(activeRunsRef, (map) => {
       const next = new Map(map);
@@ -242,6 +285,7 @@ const make = Effect.gen(function* () {
         run.status === "rolled_back";
 
       if (isTerminal) {
+        yield* markRunTerminal(run.id);
         const removed = yield* cleanupTrackedRun(run.id);
         if (removed !== null) {
           const nowMs = yield* Clock.currentTimeMillis;
@@ -262,6 +306,7 @@ const make = Effect.gen(function* () {
       }
 
       if (run.status === "starting" || run.status === "running") {
+        if (yield* isRunTerminal(run.id)) return;
         const bot = yield* bots.threadOwner(run.threadId).pipe(Effect.orElseSucceed(() => null));
         if (bot === null || bot.archivedAt !== null) return;
         yield* startTrackingRun(bot.id, run.threadId, run.id);
@@ -280,13 +325,15 @@ const make = Effect.gen(function* () {
         runId = shell?.activeRunId ?? null;
       }
       if (runId === null) return;
+      if (yield* isRunTerminal(runId)) return;
 
-      let tracked = (yield* Ref.get(activeRunsRef)).get(runId);
+      let tracked: TrackedBotRun | null | undefined = (yield* Ref.get(activeRunsRef)).get(runId);
       if (tracked === undefined) {
         const bot = yield* bots.threadOwner(threadId).pipe(Effect.orElseSucceed(() => null));
         if (bot === null || bot.archivedAt !== null) return;
         tracked = yield* startTrackingRun(bot.id, threadId, runId);
       }
+      if (tracked === null) return;
 
       const reportedTokens = extractTurnTotalTokens(turn);
       const isTurnTerminal =
@@ -333,6 +380,10 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.orElseSucceed(() => null));
       if (snapshot === null) return;
+      if (yield* isRunTerminal(runId)) {
+        yield* budgets.clearActiveRun(tracked.botId, tracked.runId).pipe(Effect.ignore);
+        return;
+      }
 
       if (snapshot.status === "warning") {
         yield* Effect.logWarning("AgyBudgetWatchdog.budget-warning", {

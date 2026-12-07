@@ -19,6 +19,11 @@ const connectedAppsFailure = () =>
     code: "orchestration_error",
     message: "R3 could not read its connected app configuration.",
   });
+const profilePolicyFailure = () =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: "R3 could not verify the bot's allowed tool scopes.",
+  });
 
 /** A remote tool is read-only only when its server says so; anything else needs write scope. */
 const isReadOnly = (tool: ConnectedAppMcpClient.RemoteTool) =>
@@ -58,11 +63,31 @@ const allowedToolsForApp = Effect.fn("mcp.bots.allowedToolsForApp")(function* (
     yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService),
   );
   if (profileService === undefined) return null;
+  // Fail closed when profile policy cannot be loaded so DB/read failures never grant unrestricted tools.
   const scopes = yield* profileService
     .getAllowedToolScopes(botId)
-    .pipe(Effect.orElseSucceed(() => ({}) as Readonly<Record<string, ReadonlyArray<string>>>));
-  const allowlist = scopes[canonicalId] ?? scopes[rawAppId];
-  return allowlist !== undefined && allowlist.length > 0 ? new Set(allowlist) : null;
+    .pipe(Effect.mapError(profilePolicyFailure));
+  const normalizedCanonical = canonicalConnectedAppId(canonicalId);
+  const normalizedRaw = rawAppId.trim().toLowerCase();
+  const matchedTools = new Set<string>();
+  let matched = false;
+  for (const [scopeKey, tools] of Object.entries(scopes)) {
+    const trimmedLower = scopeKey.trim().toLowerCase();
+    if (
+      trimmedLower === normalizedRaw ||
+      trimmedLower === normalizedCanonical ||
+      canonicalConnectedAppId(scopeKey) === normalizedCanonical
+    ) {
+      if (tools.length > 0) {
+        matched = true;
+        for (const tool of tools) {
+          const trimmedTool = tool.trim();
+          if (trimmedTool.length > 0) matchedTools.add(trimmedTool);
+        }
+      }
+    }
+  }
+  return matched ? matchedTools : null;
 });
 
 export const listAppTools = Effect.fn("mcp.bots.listAppTools")(function* (input: {

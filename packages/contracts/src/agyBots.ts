@@ -166,7 +166,7 @@ export type AgyBotArchetypeId = typeof AgyBotArchetypeId.Type;
 export const AgyBotProfileExtension = Schema.Struct({
   botId: BotId,
   archetypeId: Schema.NullOr(AgyBotArchetypeId),
-  paused: Schema.optional(Schema.Boolean),
+  paused: Schema.Boolean,
   fallbackModelChain: Schema.Array(AgyFallbackModelEntry).check(
     Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
   ),
@@ -236,6 +236,7 @@ export function defaultAgyBotProfileExtension(
   return {
     botId,
     archetypeId: null,
+    paused: false,
     fallbackModelChain: [],
     autoFailoverEnabled: false,
     failoverCooldownSec: AGY_FAILOVER_COOLDOWN_DEFAULT_SEC,
@@ -282,6 +283,7 @@ export type AgyBotProfileGetResult = typeof AgyBotProfileGetResult.Type;
 export const AgyBotProfileUpdateInput = Schema.Struct({
   botId: BotId,
   archetypeId: Schema.optional(Schema.NullOr(AgyBotArchetypeId)),
+  paused: Schema.optional(Schema.Boolean),
   fallbackModelChain: Schema.optional(
     Schema.Array(AgyFallbackModelEntry).check(
       Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
@@ -430,6 +432,7 @@ export const AgyBotMemoryBulkCleanupInput = Schema.Struct({
   mode: AgyBotMemoryBulkCleanupMode,
   ids: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(200))),
   category: Schema.optional(AgyBotMemoryCategory),
+  source: Schema.optional(AgyBotMemorySource),
   olderThan: Schema.optional(IsoDateTime),
   /** Defaults to true so pinned rules are never bulk-evicted accidentally. */
   unpinnedOnly: Schema.optional(Schema.Boolean),
