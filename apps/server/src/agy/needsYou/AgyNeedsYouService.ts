@@ -1374,6 +1374,13 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       }
 
       case "resume_after_auth": {
+        if (item.status !== "open" && item.status !== "snoozed") {
+          return yield* new AgyNeedsYouError({
+            operation: "resume_after_auth",
+            itemId: item.id,
+            message: `Cannot resume_after_auth an auth_handoff item with status "${item.status}".`,
+          });
+        }
         yield* releaseAuthHandoffResources(item);
         const updated: AgyNeedsYouItem = {
           ...item,
@@ -1418,6 +1425,13 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       }
 
       case "cancel_handoff": {
+        if (item.status !== "open" && item.status !== "snoozed") {
+          return yield* new AgyNeedsYouError({
+            operation: "cancel_handoff",
+            itemId: item.id,
+            message: `Cannot cancel_handoff an auth_handoff item with status "${item.status}".`,
+          });
+        }
         yield* releaseAuthHandoffResources(item);
         const updated: AgyNeedsYouItem = {
           ...item,

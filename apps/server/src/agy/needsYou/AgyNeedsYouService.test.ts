@@ -857,6 +857,16 @@ describe("AgyNeedsYouService", () => {
               )!.id,
             );
             expect(superseded?.status).toBe("dismissed");
+            // Terminal auth_handoff items must reject resume_after_auth & cancel_handoff without flipping status.
+            const resumeClosedErr = yield* nyRestarted
+              .resolve({ itemId: superseded!.id, actionType: "resume_after_auth" })
+              .pipe(Effect.flip);
+            expect(resumeClosedErr._tag).toBe("AgyNeedsYouError");
+            const cancelClosedErr = yield* nyRestarted
+              .resolve({ itemId: superseded!.id, actionType: "cancel_handoff" })
+              .pipe(Effect.flip);
+            expect(cancelClosedErr._tag).toBe("AgyNeedsYouError");
+            expect((yield* nyRestarted.getItem(superseded!.id))?.status).toBe("dismissed");
           }).pipe(Effect.provide(makeServiceLayer()), Effect.scoped);
         }).pipe(Effect.provide(dbLayer));
       }),

@@ -464,12 +464,21 @@ describe("claimPreviewRecording", () => {
           "ControlOrMeta+Enter",
           "Control+NumpadEnter",
           "Shift+Space",
+          "Pause+\r+Pause",
+          "Pause+\n+Pause",
+          "Control+\r+Control",
+          "Shift+\n+Shift",
+          "CapsLock+\r+CapsLock",
         ]) {
           const err = yield* directToolkit
             .handle("preview_act", { action: "press", key })
             .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
           expect(err).toMatchObject({ code: "capability_denied" });
         }
+        const newlineTypeErr = yield* directToolkit
+          .handle("preview_act", { action: "type", text: "hello\r" })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+        expect(newlineTypeErr).toMatchObject({ code: "capability_denied" });
         const dragErr = yield* directToolkit
           .handle("preview_act", {
             action: "drag",

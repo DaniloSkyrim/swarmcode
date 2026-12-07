@@ -241,9 +241,15 @@ const hashJson = (value: unknown) => Hash.string(JSON.stringify(value));
 
 const isBrowserSubmitAct = (action: string, decoded: Record<string, unknown>): boolean => {
   if (action === "evaluate" || action === "drag") return true;
-  if (action === "type") return decoded.submit === true;
+  if (action === "type") {
+    return (
+      decoded.submit === true || (typeof decoded.text === "string" && /[\r\n]/.test(decoded.text))
+    );
+  }
   if (action === "press") {
     if (typeof decoded.key !== "string") return false;
+    // Playwright treats raw CR/LF aliases (`\r`, `\n`) as Enter even inside chords.
+    if (/[\r\n]/.test(decoded.key)) return true;
     return decoded.key
       .split("+")
       .some((part) => part === " " || BROWSER_SUBMIT_KEYS.has(part.trim().toLowerCase()));
