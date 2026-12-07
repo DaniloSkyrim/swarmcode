@@ -82,4 +82,17 @@ describe("t3code/no-reanimated-with-repeat", () => {
       export type Repeat = typeof withRepeat;
     `,
   );
+
+  rule.invalid(
+    "reports withRepeat accessed through an aliased Reanimated namespace variable",
+    `
+      import * as Reanimated from "react-native-reanimated";
+
+      const R = Reanimated;
+      export const value = R.withRepeat(R.withTiming(1), -1);
+    `,
+    (output) => {
+      assert.match(output, /Do not use Reanimated `withRepeat`/);
+    },
+  );
 });

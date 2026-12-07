@@ -95,7 +95,33 @@ describe("t3code/no-manual-effect-runtime-in-services", () => {
 
       export type Exec = typeof exec;
       export const runtime = ManagedRuntime.make();
+      export function helper() {
+        const Effect = { runPromise: () => "local" };
+        return Effect.runPromise();
+      }
     `,
+  );
+
+  rule.invalid(
+    "reports aliased variable runners, namespace aliases, and barrel namespaces",
+    `
+      import * as EffectPkg from "effect";
+      import * as Effect from "effect/Effect";
+      import * as ManagedRuntime from "effect/ManagedRuntime";
+      import * as Layer from "effect/Layer";
+
+      const run = Effect.runPromise;
+      const mk = ManagedRuntime.make;
+      const E = Effect;
+      export const a = () => run(E.runSync(EffectPkg.Effect.succeed("ok")) as never);
+      export const b = () => EffectPkg.Effect.runFork(mk(Layer.empty) as never);
+    `,
+    (output) => {
+      assert.match(output, /Do not use Effect\.runPromise inside server services/);
+      assert.match(output, /Do not use Effect\.runSync inside server services/);
+      assert.match(output, /Do not use Effect\.runFork inside server services/);
+      assert.match(output, /Do not use ManagedRuntime\.make inside server services/);
+    },
   );
 });
 

@@ -67,4 +67,42 @@ describe("t3code/no-browser-test-lifecycle-hooks", () => {
       afterEach();
     `,
   );
+
+  rule.invalid(
+    "reports aliased variable assignments of vitest and global lifecycle hooks",
+    `
+      import * as vitest from "vitest";
+
+      const beforeEach = vitest.beforeEach;
+      const setup = vitest.afterEach;
+      const runAll = beforeAll;
+      const { afterAll: cleanup = () => {} } = vitest;
+      beforeEach(() => {});
+      setup(() => {});
+      runAll(() => {});
+      cleanup(() => {});
+    `,
+    (output) => {
+      assert.match(output, /Do not use `beforeEach` in browser tests/);
+      assert.match(output, /Do not use `afterEach` in browser tests/);
+      assert.match(output, /Do not use `beforeAll` in browser tests/);
+      assert.match(output, /Do not use `afterAll` in browser tests/);
+    },
+  );
+
+  rule.invalid(
+    "does not let block-scoped shadowing suppress outer global lifecycle hooks",
+    `
+      function helper(beforeEach: () => void) {
+        const afterEach = () => {};
+        beforeEach();
+        afterEach();
+      }
+
+      beforeEach(() => {});
+    `,
+    (output) => {
+      assert.match(output, /Do not use `beforeEach` in browser tests/);
+    },
+  );
 });

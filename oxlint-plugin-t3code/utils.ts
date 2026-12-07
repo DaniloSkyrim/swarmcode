@@ -56,3 +56,37 @@ export function isIdentifier(node: Option.Option<AstNode>, name?: string): boole
     (name === undefined || expression.name === name)
   );
 }
+
+export function collectPatternIdentifiers(node: unknown, out: Array<string> = []): Array<string> {
+  const current = asAstNode(node);
+  if (Option.isNone(current)) return out;
+  const pattern = current.value;
+  switch (pattern.type) {
+    case "Identifier":
+      if (typeof pattern.name === "string") {
+        out.push(pattern.name);
+      }
+      break;
+    case "AssignmentPattern":
+      collectPatternIdentifiers(pattern.left, out);
+      break;
+    case "RestElement":
+      collectPatternIdentifiers(pattern.argument, out);
+      break;
+    case "ArrayPattern":
+      for (const element of pattern.elements) {
+        collectPatternIdentifiers(element, out);
+      }
+      break;
+    case "ObjectPattern":
+      for (const prop of pattern.properties) {
+        if (prop.type === "RestElement") {
+          collectPatternIdentifiers(prop.argument, out);
+        } else if (prop.type === "Property") {
+          collectPatternIdentifiers(prop.value, out);
+        }
+      }
+      break;
+  }
+  return out;
+}

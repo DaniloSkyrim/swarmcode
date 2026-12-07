@@ -67,7 +67,7 @@ export default defineRule({
         }
       },
       VariableDeclarator(node) {
-        if (node.id.type !== "ObjectPattern" || !node.init) return;
+        if (!node.init) return;
         const init = unwrapExpression(node.init);
         if (
           Option.isNone(init) ||
@@ -76,6 +76,11 @@ export default defineRule({
         ) {
           return;
         }
+        if (node.id.type === "Identifier") {
+          reanimatedNamespaces.add(node.id.name);
+          return;
+        }
+        if (node.id.type !== "ObjectPattern") return;
         for (const prop of node.id.properties) {
           if (prop.type !== "Property") continue;
           const key = getPropertyName(prop.key);

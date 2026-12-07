@@ -148,22 +148,84 @@ describe("repository policy invariants", () => {
     }
   });
 
-  it("keeps docs/internals/*.md references in code and docs pointing to existing files", () => {
-    const roots = ["apps", "packages", "scripts", "evals", "docs", ".agents", ".macroscope"];
-    const sourcePattern = /\.(?:[cm]?[jt]sx?|md)$/u;
+  it("keeps references to repo internal docs, rules, and skills pointing to existing files", () => {
+    const roots = [
+      "apps",
+      "packages",
+      "infra",
+      "scripts",
+      "evals",
+      "docs",
+      "skills",
+      "oxlint-plugin-t3code",
+      ".agents",
+      ".github",
+      ".macroscope",
+    ];
+    const rootFiles = [
+      "AGENTS.md",
+      "CONTRIBUTING.md",
+      "README.md",
+      "SECURITY.md",
+      ".coderabbit.config.ts",
+      "vite.config.ts",
+    ].map((file) => NodePath.join(REPO_ROOT, file));
+    const sourcePattern = /\.(?:[cm]?[jt]sx?|md|ya?ml|sh)$/u;
+    const referencePatterns: ReadonlyArray<{
+      readonly marker: string;
+      readonly pattern: RegExp;
+      readonly prefix: string;
+    }> = [
+      {
+        marker: "docs/internals/",
+        pattern: /docs\/internals\/([a-zA-Z0-9._-]+\.md)/g,
+        prefix: "docs/internals/",
+      },
+      {
+        marker: "docs/internals/images/",
+        pattern: /docs\/internals\/images\/([a-zA-Z0-9._-]+)/g,
+        prefix: "docs/internals/images/",
+      },
+      {
+        marker: ".macroscope/check-run-agents/",
+        pattern: /\.macroscope\/check-run-agents\/([a-zA-Z0-9._-]+\.md)/g,
+        prefix: ".macroscope/check-run-agents/",
+      },
+      {
+        marker: ".cursor/rules/",
+        pattern: /\.cursor\/rules\/([a-zA-Z0-9._-]+\.mdc)/g,
+        prefix: ".cursor/rules/",
+      },
+      {
+        marker: "apps/mobile-nitro/.agents/skills/",
+        pattern: /apps\/mobile-nitro\/\.agents\/skills\/([a-zA-Z0-9._-]+\/SKILL\.md)/g,
+        prefix: "apps/mobile-nitro/.agents/skills/",
+      },
+      {
+        marker: ".agents/skills/",
+        pattern:
+          /(?<![/~$}])\.agents\/skills\/((?:contribution-triage|launch-video|test-t3-mobile)\/SKILL\.md)/g,
+        prefix: ".agents/skills/",
+      },
+    ];
 
+    const files = rootFiles.filter((file) => NodeFS.existsSync(file));
     for (const root of roots) {
       const dir = NodePath.join(REPO_ROOT, root);
       if (!NodeFS.existsSync(dir)) continue;
-      const files = walkFiles(dir, (file) => sourcePattern.test(file));
-      for (const file of files) {
-        const content = NodeFS.readFileSync(file, "utf8");
-        if (!content.includes("docs/internals/")) continue;
-        for (const match of content.matchAll(/docs\/internals\/([a-zA-Z0-9._-]+\.md)/g)) {
-          const target = `docs/internals/${match[1]!}`;
+      files.push(...walkFiles(dir, (file) => sourcePattern.test(file)));
+    }
+
+    for (const file of files) {
+      if (file === import.meta.filename) continue;
+      const content = NodeFS.readFileSync(file, "utf8");
+      for (const { marker, pattern, prefix } of referencePatterns) {
+        if (!content.includes(marker)) continue;
+        for (const match of content.matchAll(pattern)) {
+          const target = `${prefix}${match[1]!}`;
           assert.isTrue(
             NodeFS.existsSync(NodePath.join(REPO_ROOT, target)),
-            `${NodePath.relative(REPO_ROOT, file)} references missing internal doc: ${target}`,
+            `${NodePath.relative(REPO_ROOT, file)} references missing repo doc/rule/skill: ${target}`,
           );
         }
       }
