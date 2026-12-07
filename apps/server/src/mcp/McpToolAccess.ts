@@ -142,30 +142,39 @@ const assertNotReadOnlySwarmMember = Effect.fn("McpToolAccess.assertNotReadOnlyS
     const threadId = caller.scope.thread?.threadId;
     if (threadId === undefined) return;
     const registryOpt = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
-    let isReadOnly = false;
-    if (Option.isSome(registryOpt)) {
-      isReadOnly = yield* registryOpt.value.isReadOnly(threadId).pipe(
-        Effect.mapError(
-          () =>
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "Could not verify swarm worker read-only policy.",
-            }),
-        ),
-      );
-    } else {
-      const agyDbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
-      if (Option.isNone(agyDbOpt)) return;
-      const rows = yield* agyDbOpt.value.sql<{ readonly read_only: number }>`
-        SELECT read_only FROM agy_swarm_bot_threads WHERE thread_id = ${threadId} LIMIT 1
-      `.pipe(Effect.orElseSucceed(() => []));
-      isReadOnly = rows[0]?.read_only === 1;
-    }
-    if (isReadOnly) {
-      return yield* new OrchestratorMcpFailure({
-        code: "capability_denied",
-        message: "Read-only swarm worker cannot execute mutating MCP tools.",
+    const agyDbOpt = Option.isSome(registryOpt)
+      ? Option.none()
+      : yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+    if (Option.isNone(registryOpt) && Option.isNone(agyDbOpt)) return;
+    const policyFailure = () =>
+      new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "Could not verify swarm worker read-only policy.",
       });
+    const chain =
+      caller.caller !== undefined
+        ? yield* AgyBotThreadRegistry.collectSubagentLineage(caller.caller, (id) =>
+            caller.threads.getThreadShell(id).pipe(Effect.mapError(policyFailure)),
+          )
+        : [{ id: threadId, lineage: undefined }];
+    for (const node of chain) {
+      let isReadOnly = false;
+      if (Option.isSome(registryOpt)) {
+        isReadOnly = yield* registryOpt.value
+          .isReadOnly(node.id)
+          .pipe(Effect.mapError(policyFailure));
+      } else if (Option.isSome(agyDbOpt)) {
+        const rows = yield* agyDbOpt.value.sql<{ readonly read_only: number }>`
+          SELECT read_only FROM agy_swarm_bot_threads WHERE thread_id = ${node.id} LIMIT 1
+        `.pipe(Effect.mapError(policyFailure));
+        isReadOnly = Number(rows[0]?.read_only ?? 0) !== 0;
+      }
+      if (isReadOnly) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Read-only swarm worker cannot execute mutating MCP tools.",
+        });
+      }
     }
   },
 );

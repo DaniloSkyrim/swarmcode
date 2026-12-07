@@ -93,9 +93,10 @@ const lookupSwarmBinding = Effect.fn("mcp.bots.factorySwarmBinding")(function* (
   if (Option.isNone(dbOpt)) return null;
   const rows = yield* dbOpt.value.sql<{
     readonly bot_id: string | null;
+    readonly member_name: string;
     readonly read_only: number;
   }>`
-    SELECT bot_id, read_only
+    SELECT bot_id, member_name, read_only
     FROM agy_swarm_bot_threads
     WHERE thread_id = ${thread.id}
     LIMIT 1
@@ -104,8 +105,36 @@ const lookupSwarmBinding = Effect.fn("mcp.bots.factorySwarmBinding")(function* (
   if (row === undefined) return null;
   return {
     botId: row.bot_id as BotId | null,
+    memberName: row.member_name,
     readOnly: Number(row.read_only) !== 0,
   };
+});
+
+const resolveSwarmLineagePolicy = Effect.fn("mcp.bots.factorySwarmLineagePolicy")(function* (
+  threads: Pick<ThreadManagement.ThreadManagementService["Service"], "getThreadShell">,
+  thread: OrchestrationV2ThreadShell,
+  resolvedBotId: BotId | undefined,
+) {
+  const chain = yield* AgyBotThreadRegistry.collectSubagentLineage(thread, (id) =>
+    threads.getThreadShell(id).pipe(Effect.mapError(unavailable)),
+  );
+  let readOnly = false;
+  let statelessSwarmWorker = false;
+  for (const [depth, node] of chain.entries()) {
+    const binding = yield* lookupSwarmBinding(node);
+    if (binding?.readOnly === true) {
+      readOnly = true;
+    }
+    if (
+      (binding !== null && binding.botId === null && binding.memberName !== "coordinator") ||
+      (depth > 0 &&
+        node.lineage?.swarmMember === true &&
+        (binding?.botId == null || resolvedBotId === undefined))
+    ) {
+      statelessSwarmWorker = true;
+    }
+  }
+  return { readOnly, statelessSwarmWorker };
 });
 
 const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateId?: BotId) {
@@ -115,14 +144,14 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateI
   if (thread === undefined || thread.activeRunId === null) {
     return yield* denied("Bot factory tools need an active R3 thread run.");
   }
-  const swarmBinding = yield* lookupSwarmBinding(thread);
-  if (swarmBinding?.readOnly === true) {
+  const { botId, bot } = yield* botForThread(thread);
+  const swarmPolicy = yield* resolveSwarmLineagePolicy(context.threads, thread, botId);
+  if (swarmPolicy.readOnly) {
     return yield* denied("Read-only swarm workers cannot create or update bots.");
   }
-  if (swarmBinding !== null && swarmBinding.botId === null) {
+  if (swarmPolicy.statelessSwarmWorker) {
     return yield* denied("Stateless swarm workers cannot create or update bots.");
   }
-  const { botId, bot } = yield* botForThread(thread);
   const selfUpdate = selfUpdateId !== undefined && selfUpdateId === botId;
   if (selfUpdate && (bot?.archivedAt !== null || callerLinkOrigin(context) !== undefined)) {
     return yield* denied(
@@ -171,14 +200,14 @@ const factoryThread = Effect.fn("mcp.bots.factoryCaller")(function* (selfUpdateI
       { scope: context.scope, caller: sender },
       "manage this environment's bots",
     );
-    const senderBinding = yield* lookupSwarmBinding(sender);
-    if (senderBinding?.readOnly === true) {
+    const source = yield* botForThread(sender);
+    const senderPolicy = yield* resolveSwarmLineagePolicy(context.threads, sender, source.botId);
+    if (senderPolicy.readOnly) {
       return yield* denied("A read-only swarm worker cannot trigger the bot factory.");
     }
-    if (senderBinding !== null && senderBinding.botId === null) {
+    if (senderPolicy.statelessSwarmWorker) {
       return yield* denied("A stateless swarm worker cannot trigger the bot factory.");
     }
-    const source = yield* botForThread(sender);
     if (!isAllowedCaller(sender, source.botId, source.bot)) {
       return yield* denied("The sending thread cannot use the bot factory.");
     }

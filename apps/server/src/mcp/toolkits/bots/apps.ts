@@ -96,26 +96,39 @@ const allowedToolsForApp = Effect.fn("mcp.bots.allowedToolsForApp")(function* (
   return matched ? matchedTools : null;
 });
 
-/** Whether the calling thread is marked read-only in `AgyBotThreadRegistry`. Fails closed on DB error. */
+/** Whether the calling thread (or any subagent ancestor) is marked read-only in `AgyBotThreadRegistry`. Fails closed on DB error. */
 const isCallerReadOnlySwarmMember = Effect.fn("mcp.bots.isCallerReadOnlySwarmMember")(function* () {
   const context = yield* loadCaller();
   const threadId = context.caller?.id ?? context.scope.thread?.threadId;
   if (threadId === undefined) return false;
   const registryOpt = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
-  if (Option.isSome(registryOpt)) {
-    return yield* registryOpt.value
-      .isReadOnly(threadId)
-      .pipe(Effect.mapError(profilePolicyFailure));
+  const dbOpt = Option.isSome(registryOpt)
+    ? Option.none()
+    : yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+  if (Option.isNone(registryOpt) && Option.isNone(dbOpt)) return false;
+  const chain =
+    context.caller !== undefined
+      ? yield* AgyBotThreadRegistry.collectSubagentLineage(context.caller, (id) =>
+          context.threads.getThreadShell(id).pipe(Effect.mapError(profilePolicyFailure)),
+        )
+      : [{ id: threadId, lineage: undefined }];
+  for (const node of chain) {
+    if (Option.isSome(registryOpt)) {
+      const readOnly = yield* registryOpt.value
+        .isReadOnly(node.id)
+        .pipe(Effect.mapError(profilePolicyFailure));
+      if (readOnly) return true;
+    } else if (Option.isSome(dbOpt)) {
+      const rows = yield* dbOpt.value.sql<{ readonly read_only: number }>`
+          SELECT read_only
+          FROM agy_swarm_bot_threads
+          WHERE thread_id = ${node.id}
+          LIMIT 1
+        `.pipe(Effect.mapError(profilePolicyFailure));
+      if (Number(rows[0]?.read_only ?? 0) !== 0) return true;
+    }
   }
-  const dbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
-  if (Option.isNone(dbOpt)) return false;
-  const rows = yield* dbOpt.value.sql<{ readonly read_only: number }>`
-      SELECT read_only
-      FROM agy_swarm_bot_threads
-      WHERE thread_id = ${threadId}
-      LIMIT 1
-    `.pipe(Effect.mapError(profilePolicyFailure));
-  return Number(rows[0]?.read_only ?? 0) !== 0;
+  return false;
 });
 
 export const listAppTools = Effect.fn("mcp.bots.listAppTools")(function* (input: {

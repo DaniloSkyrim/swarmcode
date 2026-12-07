@@ -16,6 +16,47 @@ export interface AgyBotThreadBinding {
   readonly createdAt: string;
 }
 
+export const SWARM_LINEAGE_MAX_DEPTH = 32;
+
+export interface SwarmThreadLineageNode {
+  readonly id: ThreadId;
+  readonly lineage?:
+    | {
+        readonly parentThreadId?: ThreadId | null | undefined;
+        readonly relationshipToParent?: string | null | undefined;
+        readonly swarmMember?: boolean | undefined;
+      }
+    | null
+    | undefined;
+}
+
+/**
+ * Walks `startThread` and its ancestors along `relationshipToParent === "subagent"`,
+ * bounded by `SWARM_LINEAGE_MAX_DEPTH` with a visited-set cycle guard.
+ */
+export const collectSubagentLineage = Effect.fn("AgyBotThreadRegistry.collectSubagentLineage")(
+  function* <E, R>(
+    startThread: SwarmThreadLineageNode,
+    getThreadShell: (id: ThreadId) => Effect.Effect<SwarmThreadLineageNode | null, E, R>,
+  ): Effect.fn.Return<ReadonlyArray<SwarmThreadLineageNode>, E, R> {
+    const chain: SwarmThreadLineageNode[] = [];
+    const visited = new Set<ThreadId>();
+    let current: SwarmThreadLineageNode | null = startThread;
+    for (let depth = 0; current !== null && depth < SWARM_LINEAGE_MAX_DEPTH; depth += 1) {
+      if (visited.has(current.id)) break;
+      visited.add(current.id);
+      chain.push(current);
+      const parentId: ThreadId | null =
+        current.lineage?.relationshipToParent === "subagent"
+          ? (current.lineage.parentThreadId ?? null)
+          : null;
+      if (parentId === null || visited.has(parentId)) break;
+      current = yield* getThreadShell(parentId);
+    }
+    return chain;
+  },
+);
+
 export interface AgyBotThreadRegisterInput {
   readonly threadId: ThreadId;
   readonly botId?: BotId | null | undefined;

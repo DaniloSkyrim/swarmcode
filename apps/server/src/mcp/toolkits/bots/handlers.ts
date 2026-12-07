@@ -195,22 +195,29 @@ const requireActingAs = Effect.fn("mcp.bots.requireActingAs")(function* (
 ) {
   const context = yield* loadCaller();
   const caller = yield* BotFactory.callingBot();
-  const binding =
-    context.caller === undefined ? null : yield* lookupSwarmThreadBinding(context.caller.id);
-  if (
-    (context.caller?.lineage?.swarmMember === true && caller === undefined) ||
-    (binding !== null && binding.botId === null)
-  ) {
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: `Stateless swarm workers cannot ${action} for a persistent bot.`,
-    });
-  }
-  if (binding?.readOnly === true) {
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: `Read-only swarm workers cannot ${action}.`,
-    });
+  const chain =
+    context.caller === undefined
+      ? []
+      : yield* AgyBotThreadRegistry.collectSubagentLineage(context.caller, (id) =>
+          context.threads.getThreadShell(id).pipe(Effect.mapError(unavailable)),
+        );
+  for (const node of chain) {
+    const binding = yield* lookupSwarmThreadBinding(node.id);
+    if (
+      (node.lineage?.swarmMember === true && (binding?.botId == null || caller === undefined)) ||
+      (binding !== null && binding.botId === null && binding.memberName !== "coordinator")
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: `Stateless swarm workers cannot ${action} for a persistent bot.`,
+      });
+    }
+    if (binding?.readOnly === true) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: `Read-only swarm workers cannot ${action}.`,
+      });
+    }
   }
   if (caller !== undefined && caller.botId !== botId) {
     const handle = caller.bot === null ? "this bot" : `@${caller.bot.handle}`;

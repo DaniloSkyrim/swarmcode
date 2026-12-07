@@ -1485,3 +1485,201 @@ it.effect(
       assert.deepStrictEqual(appCallsRw, ["send"]);
     }),
 );
+
+it.effect(
+  "preserves non-bot swarm coordinator access across bot memory/playbooks/factory while blocking stateless worker subagents and readOnly worker subagents",
+  () =>
+    Effect.gen(function* () {
+      // 1. Regular non-bot user thread that coordinated a swarm (memberName === "coordinator", botId === null)
+      // MUST retain full access to bot_memory_write, bot_playbook_save, and bot_create.
+      const coordinatorThreadId = ThreadId.make("thread:user-swarm-coord");
+      const coordinatorThread: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(null),
+        id: coordinatorThreadId,
+      };
+      const coordWrites: Array<{ readonly relativePath: string; readonly content: string }> = [];
+      const coordCreations: Array<{ readonly name: string; readonly pastBurst: boolean }> = [];
+      const coordDeps = harness({
+        factoryThread: coordinatorThread,
+        memoryWrites: coordWrites,
+        creations: coordCreations,
+        swarmBinding: {
+          threadId: coordinatorThreadId,
+          swarmId: "swarm-user-coord",
+          botId: null,
+          memberName: "coordinator",
+          readOnly: false,
+          createdAt: at,
+        },
+      });
+      const coordMemOk = yield* callTool<{ file?: { relativePath?: string } }>(
+        coordDeps,
+        "bot_memory_write",
+        {
+          botId,
+          relativePath: "MEMORY.md",
+          content: "coordinator note",
+        },
+      );
+      assert.equal(coordMemOk.file?.relativePath, "MEMORY.md");
+      assert.equal(coordWrites.length, 1);
+
+      const coordCreateOk = yield* callTool<{ bot?: { name?: string }; code?: string }>(
+        coordDeps,
+        "bot_create",
+        {
+          name: "Coordinator Created",
+          rolePrompt: "Helper created by user coordinator thread",
+          assignedProjectIds: [projectId],
+          playbooks: [{ slug: "inspect", title: "Inspect", content: "Check everything." }],
+        },
+      ).pipe(approving("accept"));
+      assert.equal(coordCreateOk.code, undefined);
+      assert.equal(coordCreations.length, 1);
+
+      // 2. 1-hop AND 2-hop subagents delegated from a stateless swarm worker are BLOCKED
+      // across bot_memory_write, bot_playbook_save, and bot_create (CHAL-B5).
+      const statelessWorkerId = ThreadId.make("thread:stateless-worker-parent");
+      const subagentHop1Id = ThreadId.make("thread:stateless-subagent-1");
+      const subagentHop2Id = ThreadId.make("thread:stateless-subagent-2");
+      const statelessParentShell: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(null),
+        id: statelessWorkerId,
+        lineage: {
+          parentThreadId: mainThreadId,
+          relationshipToParent: null,
+          rootThreadId: mainThreadId,
+          swarmMember: true,
+        },
+      };
+      const hop1Shell: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(null),
+        id: subagentHop1Id,
+        lineage: {
+          parentThreadId: statelessWorkerId,
+          relationshipToParent: "subagent",
+          rootThreadId: mainThreadId,
+        },
+      };
+      const hop2Shell: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(null),
+        id: subagentHop2Id,
+        lineage: {
+          parentThreadId: subagentHop1Id,
+          relationshipToParent: "subagent",
+          rootThreadId: mainThreadId,
+        },
+      };
+
+      for (const callerShell of [hop1Shell, hop2Shell]) {
+        const subWrites: Array<{ readonly relativePath: string; readonly content: string }> = [];
+        const subDeps = harness({
+          factoryThread: callerShell,
+          extraShells: new Map([
+            [statelessWorkerId, statelessParentShell],
+            [subagentHop1Id, hop1Shell],
+            [subagentHop2Id, hop2Shell],
+          ]),
+          memoryWrites: subWrites,
+          swarmBinding: {
+            threadId: statelessWorkerId,
+            swarmId: "swarm-sec-sub",
+            botId: null,
+            memberName: "worker-1",
+            readOnly: false,
+            createdAt: at,
+          },
+        });
+        const memDenied = yield* callTool<{ code?: string }>(subDeps, "bot_memory_write", {
+          botId,
+          relativePath: "MEMORY.md",
+          content: "subagent escape",
+        });
+        assert.equal(memDenied.code, "capability_denied");
+
+        const pbDenied = yield* callTool<{ code?: string }>(subDeps, "bot_playbook_save", {
+          botId,
+          slug: "escape",
+          title: "Escape",
+          content: "bad",
+        });
+        assert.equal(pbDenied.code, "capability_denied");
+
+        const createDenied = yield* callTool<{ code?: string }>(subDeps, "bot_create", {
+          name: "Subagent Escape Bot",
+          rolePrompt: "Should fail",
+        }).pipe(approving("accept"));
+        assert.equal(createDenied.code, "capability_denied");
+        assert.equal(subWrites.length, 0);
+      }
+
+      // 3. 1-hop subagent of a readOnly recruited persistent bot is blocked from writes and clamped on apps.
+      const roRecruitedId = ThreadId.make("thread:ro-recruited-parent");
+      const roSubagentId = ThreadId.make("thread:ro-recruited-subagent");
+      const adaWithApps: BotRecord = {
+        ...bot(botId, "ada", mainThreadId),
+        canCreateBots: true,
+        connectedAppIds: ["gmail"],
+        connectedAppScopes: { gmail: "write" },
+      };
+      const roParentShell: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(botId),
+        id: roRecruitedId,
+        lineage: {
+          parentThreadId: mainThreadId,
+          relationshipToParent: null,
+          rootThreadId: mainThreadId,
+          swarmMember: true,
+        },
+      };
+      const roSubShell: OrchestrationV2ThreadShell = {
+        ...liveFactoryThread(botId),
+        id: roSubagentId,
+        lineage: {
+          parentThreadId: roRecruitedId,
+          relationshipToParent: "subagent",
+          rootThreadId: mainThreadId,
+        },
+      };
+      const roSubAppCalls: Array<string> = [];
+      const roSubDeps = harness({
+        bots: [adaWithApps, bot(targetBotId, "worker", null)],
+        factoryThread: roSubShell,
+        extraShells: new Map([[roRecruitedId, roParentShell]]),
+        appScope: "write",
+        appCalls: roSubAppCalls,
+        swarmBinding: {
+          threadId: roRecruitedId,
+          swarmId: "swarm-ro-sub",
+          botId,
+          memberName: "auditor",
+          readOnly: true,
+          createdAt: at,
+        },
+      });
+      const roSubMemDenied = yield* callTool<{ code?: string }>(roSubDeps, "bot_memory_write", {
+        botId,
+        relativePath: "MEMORY.md",
+        content: "nope",
+      });
+      assert.equal(roSubMemDenied.code, "capability_denied");
+
+      const roSubAppTools = yield* callTool<{
+        scope: string;
+        tools: ReadonlyArray<{ name: string }>;
+      }>(roSubDeps, "bot_app_tools", { appId: "gmail" });
+      assert.equal(roSubAppTools.scope, "read");
+      assert.deepStrictEqual(
+        roSubAppTools.tools.map((t) => t.name),
+        ["search"],
+      );
+
+      const roSubWriteCall = yield* callTool<{ code?: string }>(roSubDeps, "bot_app_call", {
+        appId: "gmail",
+        tool: "send",
+        arguments: {},
+      });
+      assert.equal(roSubWriteCall.code, "capability_denied");
+      assert.deepStrictEqual(roSubAppCalls, []);
+    }),
+);

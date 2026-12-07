@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  type OrchestrationV2ThreadShell,
   type ThreadId as ThreadIdType,
   ProjectId,
   ProviderInstanceId,
@@ -1716,6 +1717,133 @@ it.effect(
 
         const resolvedStateless = yield* service.threadOwner(statelessThreadId);
         assert.isNull(resolvedStateless);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.effect(
+  "threadOwner resolves 1-hop and 2-hop subagents of a recruited bot swarm worker while returning null for stateless worker subagents",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-subagent-reg-" });
+      const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const memoryLayer = BotMemoryService.layer.pipe(Layer.provideMerge(platformLayer));
+      const configLayer = ServerConfig.ServerConfig.layerTest(
+        process.cwd(),
+        path.join(directory, "home"),
+      ).pipe(Layer.provideMerge(platformLayer));
+      const storeLayer = BotStore.layer.pipe(
+        Layer.provide(BotDatabase.layerConfig),
+        Layer.provide(configLayer),
+      );
+      const registryLayer = AgyBotThreadRegistry.layer.pipe(
+        Layer.provide(AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+      );
+
+      const recruitedWorkerId = threadId("recruited-worker");
+      const recruitedSub1Id = threadId("recruited-sub-1");
+      const recruitedSub2Id = threadId("recruited-sub-2");
+      const statelessWorkerId = threadId("stateless-worker");
+      const statelessSub1Id = threadId("stateless-sub-1");
+
+      const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+        [
+          recruitedWorkerId,
+          {
+            id: recruitedWorkerId,
+            lineage: {
+              rootThreadId: recruitedWorkerId,
+              parentThreadId: null,
+              relationshipToParent: null,
+              swarmMember: true,
+            },
+          } as OrchestrationV2ThreadShell,
+        ],
+        [
+          recruitedSub1Id,
+          {
+            id: recruitedSub1Id,
+            lineage: {
+              rootThreadId: recruitedWorkerId,
+              parentThreadId: recruitedWorkerId,
+              relationshipToParent: "subagent",
+            },
+          } as OrchestrationV2ThreadShell,
+        ],
+        [
+          recruitedSub2Id,
+          {
+            id: recruitedSub2Id,
+            lineage: {
+              rootThreadId: recruitedWorkerId,
+              parentThreadId: recruitedSub1Id,
+              relationshipToParent: "subagent",
+            },
+          } as OrchestrationV2ThreadShell,
+        ],
+        [
+          statelessWorkerId,
+          {
+            id: statelessWorkerId,
+            lineage: {
+              rootThreadId: statelessWorkerId,
+              parentThreadId: null,
+              relationshipToParent: null,
+              swarmMember: true,
+            },
+          } as OrchestrationV2ThreadShell,
+        ],
+        [
+          statelessSub1Id,
+          {
+            id: statelessSub1Id,
+            lineage: {
+              rootThreadId: statelessWorkerId,
+              parentThreadId: statelessWorkerId,
+              relationshipToParent: "subagent",
+            },
+          } as OrchestrationV2ThreadShell,
+        ],
+      ]);
+
+      const threadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (tid) => Effect.succeed(shells.get(tid) ?? null),
+      });
+
+      const serviceLayer = BotService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(storeLayer, memoryLayer, configLayer, registryLayer, threadsLayer),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const registry = yield* AgyBotThreadRegistry.AgyBotThreadRegistry;
+        const created = yield* service.create({
+          name: "Subagent Owner",
+          handle: "subowner",
+          rolePrompt: "Owns recruited worker subagents.",
+        });
+        yield* registry.register({
+          threadId: recruitedWorkerId,
+          swarmId: "swarm-sub",
+          botId: created.id,
+          memberName: "subowner",
+          readOnly: false,
+        });
+        yield* registry.register({
+          threadId: statelessWorkerId,
+          swarmId: "swarm-sub",
+          botId: null,
+          memberName: "worker-1",
+          readOnly: false,
+        });
+
+        assert.strictEqual((yield* service.threadOwner(recruitedSub1Id))?.id, created.id);
+        assert.strictEqual((yield* service.threadOwner(recruitedSub2Id))?.id, created.id);
+        assert.isNull(yield* service.threadOwner(statelessSub1Id));
       }).pipe(Effect.provide(serviceLayer));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );

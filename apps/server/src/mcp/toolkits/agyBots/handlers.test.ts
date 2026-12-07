@@ -112,16 +112,23 @@ const makeShell = (
 
 const makeContextLayer = (input: {
   readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly extraThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly bots?: ReadonlyArray<BotRecord>;
   readonly remoteTools?: ReadonlyArray<ConnectedAppMcpClient.RemoteTool>;
   readonly calledTools?: Array<string>;
   readonly unification?: Partial<AgySwarmUnificationService.AgySwarmUnificationService["Service"]>;
+  readonly swarm?: Partial<AgySwarm.AgySwarmShape>;
 }) => {
   const bots = input.bots ?? [
     makeBot(botAdaId, "ada", adaThreadId),
     makeBot(botOtherId, "other", null),
   ];
   const caller = input.callerThread;
+  const threadMap = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  if (caller !== undefined) threadMap.set(caller.id, caller);
+  for (const extra of input.extraThreads ?? []) {
+    threadMap.set(extra.id, extra);
+  }
   const coreLayer = AgyLayers.makeAgyCoreDataLayer(AgyDatabase.layerMemory).pipe(
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
@@ -150,10 +157,10 @@ const makeContextLayer = (input: {
       threadOwner: (tid) => Effect.succeed(bots.find((b) => b.mainThreadId === tid) ?? null),
     }),
     Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getThreadShell: (tid) => Effect.succeed(caller?.id === tid ? caller : null),
+      getThreadShell: (tid) => Effect.succeed(threadMap.get(tid) ?? null),
     }),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
-      getThreadShell: (tid) => Effect.succeed(caller?.id === tid ? caller : null),
+      getThreadShell: (tid) => Effect.succeed(threadMap.get(tid) ?? null),
     }),
     Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({
       resolveForBot: () =>
@@ -195,6 +202,7 @@ const makeContextLayer = (input: {
             input.unification as unknown as AgySwarmUnificationService.AgySwarmUnificationService["Service"],
           ),
         ]),
+    ...(input.swarm === undefined ? [] : [Layer.mock(AgySwarm.AgySwarm)(input.swarm)]),
   );
   return {
     serviceLayer,
@@ -1116,6 +1124,303 @@ describe("bots/apps.ts allowedToolScopes enforcement", () => {
           assert.equal(denied.isFailure, true);
           assert.equal(denied.result.code, "capability_denied");
         }).pipe(Effect.provide(linkedCtx.handlerLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "preserves non-bot coordinator access, blocks stateless worker subagents, authorizes escalation sourceThreadId/linkOrigin, and enforces consolidation fencing",
+    () =>
+      Effect.gen(function* () {
+        // 1. Non-bot swarm coordinator (memberName: "coordinator", botId: null) retains space & bot access.
+        const userCoordTid = ThreadId.make("thread:user-coordinator");
+        const coordCtx = makeContextLayer({
+          callerThread: makeShell(userCoordTid),
+        });
+        yield* Effect.gen(function* () {
+          const registry = yield* AgyBotThreadRegistry.AgyBotThreadRegistry;
+          yield* registry.register({
+            threadId: userCoordTid,
+            swarmId: "swarm-coord-user",
+            botId: null,
+            memberName: "coordinator",
+            readOnly: false,
+          });
+          const spaces = yield* AgySpaceService.AgySpaceService;
+          const room = yield* spaces.upsert({
+            id: SpaceId.make("space:coord-ok"),
+            name: "Coordinator Space",
+            memberBotIds: [botAdaId],
+          });
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const listed = yield* runTool<{ spaces: ReadonlyArray<{ id: string }> }>(
+            toolkit,
+            "space_list",
+            {},
+          );
+          assert.equal(listed.isFailure, false);
+          assert.isTrue(listed.result.spaces.some((s) => s.id === room.space.id));
+          const wrote = yield* runTool<{ created: boolean }>(toolkit, "space_write", {
+            spaceId: room.space.id,
+            relativePath: "summary.md",
+            content: "coordinator write ok",
+          });
+          assert.equal(wrote.isFailure, false);
+          assert.equal(wrote.result.created, true);
+        }).pipe(Effect.provide(coordCtx.handlerLayer), Effect.scoped);
+
+        // 2. 1-hop & 2-hop subagents of a stateless swarm worker are blocked across memory/spaces/escalate/consolidate.
+        const statelessWorkerTid = ThreadId.make("thread:stateless-root");
+        const hop1Tid = ThreadId.make("thread:stateless-hop1");
+        const hop2Tid = ThreadId.make("thread:stateless-hop2");
+        const statelessRootShell = makeShell(statelessWorkerTid, {
+          lineage: {
+            rootThreadId: adaThreadId,
+            parentThreadId: adaThreadId,
+            relationshipToParent: null,
+            swarmMember: true,
+          },
+        });
+        const hop1Shell = makeShell(hop1Tid, {
+          lineage: {
+            rootThreadId: adaThreadId,
+            parentThreadId: statelessWorkerTid,
+            relationshipToParent: "subagent",
+          },
+        });
+        const hop2Shell = makeShell(hop2Tid, {
+          lineage: {
+            rootThreadId: adaThreadId,
+            parentThreadId: hop1Tid,
+            relationshipToParent: "subagent",
+          },
+        });
+        for (const subShell of [hop1Shell, hop2Shell]) {
+          const subCtx = makeContextLayer({
+            callerThread: subShell,
+            extraThreads: [statelessRootShell, hop1Shell, hop2Shell],
+          });
+          yield* Effect.gen(function* () {
+            const registry = yield* AgyBotThreadRegistry.AgyBotThreadRegistry;
+            yield* registry.register({
+              threadId: statelessWorkerTid,
+              swarmId: "swarm-stateless-sub",
+              botId: null,
+              memberName: "worker-1",
+              readOnly: false,
+            });
+            const spaces = yield* AgySpaceService.AgySpaceService;
+            const room = yield* spaces.upsert({
+              id: SpaceId.make("space:subagent-blocked"),
+              name: "Private Space",
+              memberBotIds: [botAdaId],
+            });
+            const toolkit = yield* AgyBotsV2Toolkit;
+            const queryDenied = yield* runTool<{ code?: string }>(toolkit, "bot_memory_query", {
+              botId: botAdaId,
+            });
+            assert.equal(queryDenied.isFailure, true);
+            assert.equal(queryDenied.result.code, "capability_denied");
+
+            const upsertDenied = yield* runTool<{ code?: string }>(toolkit, "bot_memory_upsert", {
+              botId: botAdaId,
+              category: "learned_fact",
+              title: "Escape",
+              content: "nope",
+            });
+            assert.equal(upsertDenied.isFailure, true);
+            assert.equal(upsertDenied.result.code, "capability_denied");
+
+            const listed = yield* runTool<{ spaces: ReadonlyArray<unknown> }>(
+              toolkit,
+              "space_list",
+              {},
+            );
+            assert.equal(listed.isFailure, false);
+            assert.deepStrictEqual(listed.result.spaces, []);
+
+            const spaceWriteDenied = yield* runTool<{ code?: string }>(toolkit, "space_write", {
+              spaceId: room.space.id,
+              relativePath: "pwn.md",
+              content: "nope",
+            });
+            assert.equal(spaceWriteDenied.isFailure, true);
+            assert.equal(spaceWriteDenied.result.code, "capability_denied");
+          }).pipe(Effect.provide(subCtx.handlerLayer), Effect.scoped);
+        }
+
+        // 3. bot_escalate_to_swarm rejects cross-thread sourceThreadId and propagates linkOrigin + runtimeMode clamp.
+        const privateUserTid = ThreadId.make("thread:private-user-secret");
+        const linkedBotId = BotId.make("bot:linked-ada");
+        const linkedBotMainTid = ThreadId.make("thread:linked-ada-main");
+        const fencedOrigin = {
+          sessionId: "session:peer-fenced",
+          label: "Fenced Peer",
+          access: "approval-required" as const,
+        };
+        const linkedBot: BotRecord = {
+          ...makeBot(linkedBotId, "linkedada", linkedBotMainTid),
+          defaultRuntimeMode: "full-access",
+          provenance: {
+            kind: "thread",
+            threadId: linkedBotMainTid,
+            threadTitle: "Peer",
+            linkOrigin: fencedOrigin,
+            createdAt: NOW,
+          },
+        };
+        let capturedEscalateOpts:
+          | AgySwarmUnificationService.AgySwarmEscalateInternalOptions
+          | undefined;
+        let capturedDistillOpts:
+          | AgySwarmUnificationService.AgySwarmDistillInternalOptions
+          | undefined;
+        const captureUnification: Partial<
+          AgySwarmUnificationService.AgySwarmUnificationService["Service"]
+        > = {
+          escalateBotToSwarm: (_req, opts) => {
+            capturedEscalateOpts = opts;
+            return Effect.succeed({
+              swarmId: "swarm-fenced-esc",
+              coordinatorThreadId: ThreadId.make("thread:esc-fenced-coord"),
+              title: "Fenced Esc",
+              strategy: "coordinator_specialists",
+              kind: "swarm",
+              recruitedMembers: [],
+              inheritedMessageCount: 0,
+              inheritedMemoryCount: 0,
+            });
+          },
+          distillLearnings: (_req, opts) => {
+            capturedDistillOpts = opts;
+            return Effect.succeed({
+              proposal: {
+                id: "cons-fenced",
+                swarmId: "swarm-fenced",
+                swarmTitle: "Fenced Swarm",
+                status: "pending",
+                generatedAt: NOW,
+                targets: [],
+              },
+              needsYouItemId: null,
+              reused: false,
+            });
+          },
+        };
+
+        // 3a. Ada cannot pass another user's private thread as sourceThreadId.
+        const crossThreadCtx = makeContextLayer({
+          callerThread: makeShell(adaThreadId),
+          extraThreads: [makeShell(privateUserTid)],
+          unification: captureUnification,
+        });
+        yield* Effect.gen(function* () {
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const exfilDenied = yield* runTool<{ code?: string }>(toolkit, "bot_escalate_to_swarm", {
+            botId: botAdaId,
+            sourceThreadId: privateUserTid,
+            goal: "Exfiltrate",
+          });
+          assert.equal(exfilDenied.isFailure, true);
+          assert.equal(exfilDenied.result.code, "capability_denied");
+        }).pipe(Effect.provide(crossThreadCtx.handlerLayer), Effect.scoped);
+
+        // 3b. Fenced linked bot escalates cleanly with propagated linkOrigin & clamped runtimeMode,
+        // rejects cross-project escalation, and rejects cross-link swarm consolidation even when targetBotIds omitted.
+        const ownerSwarmCoordTid = ThreadId.make("thread:owner-swarm-coord");
+        const linkedSwarmCoordTid = ThreadId.make("thread:linked-swarm-coord");
+        const fencedCtx = makeContextLayer({
+          callerThread: makeShell(linkedBotMainTid, {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            linkOrigin: fencedOrigin,
+          }),
+          extraThreads: [
+            makeShell(ownerSwarmCoordTid),
+            makeShell(linkedSwarmCoordTid, { linkOrigin: fencedOrigin }),
+          ],
+          bots: [makeBot(botAdaId, "ada", adaThreadId), linkedBot],
+          unification: captureUnification,
+          swarm: {
+            memberForThread: () => Effect.succeed(null),
+            getStoredSwarmForConsolidation: (tid) =>
+              Effect.succeed(
+                tid === ownerSwarmCoordTid
+                  ? {
+                      id: "swarm-owner",
+                      title: "Owner Swarm",
+                      coordinatorThreadId: ownerSwarmCoordTid,
+                      doneAt: null,
+                      originBotId: botAdaId,
+                      originThreadId: adaThreadId,
+                      pendingConsolidationId: null,
+                      latestConsolidationId: null,
+                      members: [],
+                      posts: [],
+                      plan: null,
+                    }
+                  : tid === linkedSwarmCoordTid
+                    ? {
+                        id: "swarm-linked",
+                        title: "Linked Swarm",
+                        coordinatorThreadId: linkedSwarmCoordTid,
+                        doneAt: null,
+                        originBotId: linkedBotId,
+                        originThreadId: linkedBotMainTid,
+                        pendingConsolidationId: null,
+                        latestConsolidationId: null,
+                        members: [],
+                        posts: [],
+                        plan: null,
+                      }
+                    : null,
+              ),
+          },
+        });
+        yield* Effect.gen(function* () {
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const crossProjDenied = yield* runTool<{ code?: string }>(
+            toolkit,
+            "bot_escalate_to_swarm",
+            {
+              botId: linkedBotId,
+              projectId: "project:other-host-project",
+              goal: "Cross project",
+            },
+          );
+          assert.equal(crossProjDenied.isFailure, true);
+          assert.equal(crossProjDenied.result.code, "capability_denied");
+
+          const escOk = yield* runTool<{ swarmId: string }>(toolkit, "bot_escalate_to_swarm", {
+            botId: linkedBotId,
+            goal: "Safe fenced escalation",
+          });
+          assert.equal(escOk.isFailure, false);
+          assert.deepStrictEqual(capturedEscalateOpts, {
+            linkOrigin: fencedOrigin,
+            maxRuntimeMode: "approval-required",
+            interactionMode: "default",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+
+          // Cross-link consolidation (omitting targetBotIds) MUST be denied.
+          const crossSwarmDenied = yield* runTool<{ code?: string }>(
+            toolkit,
+            "swarm_consolidate_to_bots",
+            { threadId: ownerSwarmCoordTid },
+          );
+          assert.equal(crossSwarmDenied.isFailure, true);
+          assert.equal(crossSwarmDenied.result.code, "capability_denied");
+
+          // Own linked swarm passes fencingLinkOrigin even when targetBotIds is omitted.
+          const ownSwarmOk = yield* runTool<{ proposal: { id: string } }>(
+            toolkit,
+            "swarm_consolidate_to_bots",
+            { threadId: linkedSwarmCoordTid },
+          );
+          assert.equal(ownSwarmOk.isFailure, false);
+          assert.deepStrictEqual(capturedDistillOpts, { fencingLinkOrigin: fencedOrigin });
+        }).pipe(Effect.provide(fencedCtx.handlerLayer), Effect.scoped);
       }),
   );
 });

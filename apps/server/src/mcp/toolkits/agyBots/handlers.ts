@@ -18,9 +18,9 @@ import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
 import * as AgySwarmUnificationService from "../../../agy/swarm/swarmUnification.ts";
 import { createdOverLink } from "../../../bots/BotLinkAccess.ts";
 import * as BotService from "../../../bots/BotService.ts";
-import { assertNotLinked, fencingLinkOrigin } from "../../linkOrigin.ts";
+import { assertNotLinked, assertSameLink, fencingLinkOrigin } from "../../linkOrigin.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { loadCaller, unavailable } from "../../threadAccess.ts";
+import { type Caller, loadCaller, unavailable } from "../../threadAccess.ts";
 import { AgyBotsV2Toolkit } from "./tools.ts";
 
 const invalid = (message: string) =>
@@ -53,7 +53,7 @@ const getSwarmThreadBinding = Effect.fn("mcp.agyBots.getSwarmThreadBinding")(fun
   if (Option.isSome(registryOpt)) {
     const bound = yield* registryOpt.value
       .getBinding(threadId)
-      .pipe(Effect.orElseSucceed(() => null));
+      .pipe(Effect.mapError(() => unavailable()));
     if (bound !== null) {
       dbBinding = {
         botId: bound.botId,
@@ -73,14 +73,14 @@ const getSwarmThreadBinding = Effect.fn("mcp.agyBots.getSwarmThreadBinding")(fun
       FROM agy_swarm_bot_threads
       WHERE thread_id = ${threadId}
       LIMIT 1
-    `.pipe(Effect.orElseSucceed(() => []));
+    `.pipe(Effect.mapError(() => unavailable()));
     const row = rows[0];
     if (row !== undefined) {
       dbBinding = {
         botId: row.bot_id as BotId | null,
         swarmId: row.swarm_id,
         memberName: row.member_name,
-        readOnly: row.read_only === 1,
+        readOnly: Number(row.read_only) !== 0,
       };
     }
   }
@@ -117,19 +117,72 @@ const getSwarmThreadBinding = Effect.fn("mcp.agyBots.getSwarmThreadBinding")(fun
   };
 });
 
-const isStatelessSwarmWorker = (
-  callerThread:
-    | { readonly lineage?: { readonly swarmMember?: boolean | undefined } | undefined }
-    | undefined,
-  callerBot: BotRecord | null,
-  binding: { readonly botId: BotId | null; readonly memberName: string } | null,
-): boolean => {
-  if (callerBot !== null) return false;
-  if (callerThread?.lineage?.swarmMember === true) return true;
-  if (binding !== null && binding.botId === null && binding.memberName !== "coordinator") {
-    return true;
+interface CallerSwarmContext {
+  readonly binding: {
+    readonly botId: BotId | null;
+    readonly swarmId: string;
+    readonly memberName: string;
+    readonly readOnly: boolean;
+  } | null;
+  readonly readOnly: boolean;
+  readonly hasNonCoordinatorStatelessBinding: boolean;
+  readonly hasSwarmMemberLineage: boolean;
+}
+
+const resolveCallerSwarmContext = Effect.fn("mcp.agyBots.resolveCallerSwarmContext")(function* (
+  context: Caller,
+) {
+  const callerThread = context.caller;
+  if (callerThread === undefined) {
+    return {
+      binding: null,
+      readOnly: false,
+      hasNonCoordinatorStatelessBinding: false,
+      hasSwarmMemberLineage: false,
+    };
   }
-  return false;
+  const chain = yield* AgyBotThreadRegistry.collectSubagentLineage(callerThread, (id) =>
+    context.threads.getThreadShell(id).pipe(Effect.mapError(() => unavailable())),
+  );
+  let firstBinding: CallerSwarmContext["binding"] = null;
+  let readOnly = false;
+  let hasNonCoordinatorStatelessBinding = false;
+  let hasSwarmMemberLineage = false;
+
+  for (const node of chain) {
+    const nodeBinding = yield* getSwarmThreadBinding(node.id);
+    if (firstBinding === null && nodeBinding !== null) {
+      firstBinding = nodeBinding;
+    }
+    if (nodeBinding?.readOnly === true) {
+      readOnly = true;
+    }
+    if (
+      nodeBinding !== null &&
+      nodeBinding.botId === null &&
+      nodeBinding.memberName !== "coordinator"
+    ) {
+      hasNonCoordinatorStatelessBinding = true;
+    }
+    if (node.lineage?.swarmMember === true) {
+      hasSwarmMemberLineage = true;
+    }
+  }
+
+  return {
+    binding: firstBinding,
+    readOnly,
+    hasNonCoordinatorStatelessBinding,
+    hasSwarmMemberLineage,
+  };
+});
+
+const isStatelessSwarmWorker = (
+  effectiveBot: BotRecord | null,
+  swarmCtx: CallerSwarmContext,
+): boolean => {
+  if (effectiveBot !== null) return false;
+  return swarmCtx.hasNonCoordinatorStatelessBinding || swarmCtx.hasSwarmMemberLineage;
 };
 
 const resolveCallerAndTarget = Effect.fn("mcp.agyBots.resolveCallerAndTarget")(function* (input: {
@@ -144,14 +197,15 @@ const resolveCallerAndTarget = Effect.fn("mcp.agyBots.resolveCallerAndTarget")(f
     callerThread === undefined
       ? null
       : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
-  const binding = callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
+  const swarmCtx = yield* resolveCallerSwarmContext(context);
 
-  if (input.mutate && binding?.readOnly === true) {
+  if (input.mutate && swarmCtx.readOnly) {
     return yield* denied("Read-only swarm workers cannot mutate bot memory.");
   }
 
-  // Stateless swarm workers (without persistent bot binding) cannot read or mutate bot memory.
-  if (isStatelessSwarmWorker(callerThread, callerBot, binding)) {
+  // Stateless swarm workers (including delegated subagents without persistent bot binding)
+  // cannot read or mutate bot memory.
+  if (isStatelessSwarmWorker(callerBot, swarmCtx)) {
     return yield* denied(
       input.mutate
         ? "Stateless swarm worker threads cannot mutate bot memory. Ask the owning bot or coordinator instead."
@@ -198,9 +252,10 @@ const resolveSpaceAccess = Effect.fn("mcp.agyBots.resolveSpaceAccess")(function*
     callerThread === undefined
       ? null
       : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
-  const binding = callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
+  const swarmCtx = yield* resolveCallerSwarmContext(context);
+  const binding = swarmCtx.binding;
 
-  if (input.mutate && binding?.readOnly === true) {
+  if (input.mutate && swarmCtx.readOnly) {
     return yield* denied("Read-only swarm workers cannot write shared space artifacts.");
   }
 
@@ -211,8 +266,7 @@ const resolveSpaceAccess = Effect.fn("mcp.agyBots.resolveSpaceAccess")(function*
         ? yield* bots.get({ id: binding.botId }).pipe(Effect.mapError(() => unavailable()))
         : null;
 
-  const isSwarmWorker = callerThread?.lineage?.swarmMember === true || binding !== null;
-  if (isSwarmWorker && effectiveBot === null) {
+  if (isStatelessSwarmWorker(effectiveBot, swarmCtx)) {
     return yield* denied(
       "Stateless swarm workers without an owning bot cannot access shared spaces.",
     );
@@ -350,8 +404,8 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
           "bot_request_human_handoff requires an active thread or a bot with a main thread.",
         );
       }
-      const binding =
-        callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
+      const swarmCtx = yield* resolveCallerSwarmContext(context);
+      const binding = swarmCtx.binding;
       const browserProfileId =
         input.browserProfileId !== undefined
           ? input.browserProfileId
@@ -384,9 +438,9 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
           callerThread === undefined
             ? null
             : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
-        const binding =
-          callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
-        if (binding?.readOnly === true) {
+        const swarmCtx = yield* resolveCallerSwarmContext(context);
+        const binding = swarmCtx.binding;
+        if (swarmCtx.readOnly) {
           return yield* denied("Read-only swarm workers cannot emit bot handoffs.");
         }
         const effectiveBot =
@@ -395,7 +449,7 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
             : binding?.botId !== null && binding?.botId !== undefined
               ? yield* bots.get({ id: binding.botId }).pipe(Effect.mapError(() => unavailable()))
               : null;
-        if (effectiveBot === null) {
+        if (isStatelessSwarmWorker(effectiveBot, swarmCtx) || effectiveBot === null) {
           return yield* denied("bot_handoff must be called from an active bot thread.");
         }
         if (effectiveBot.archivedAt !== null) {
@@ -433,16 +487,15 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
         callerThread === undefined
           ? null
           : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
-      const binding =
-        callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
+      const swarmCtx = yield* resolveCallerSwarmContext(context);
+      const binding = swarmCtx.binding;
       const effectiveBot =
         callerBot !== null
           ? callerBot
           : binding?.botId !== null && binding?.botId !== undefined
             ? yield* bots.get({ id: binding.botId }).pipe(Effect.mapError(() => unavailable()))
             : null;
-      const isSwarmWorker = callerThread?.lineage?.swarmMember === true || binding !== null;
-      if (isSwarmWorker && effectiveBot === null) {
+      if (isStatelessSwarmWorker(effectiveBot, swarmCtx)) {
         return { spaces: [] };
       }
       const origin = fencingLinkOrigin(context);
@@ -514,8 +567,9 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
     { linkedCallers: "allowed" },
   ),
 
-  bot_escalate_to_swarm: McpToolAccess.writes(
-    (input) =>
+  bot_escalate_to_swarm: McpToolAccess.startsThreads(
+    (_input) => ({}),
+    (input, startedModes) =>
       Effect.gen(function* () {
         const context = yield* loadCaller();
         const bots = yield* BotService.BotService;
@@ -524,12 +578,11 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
           callerThread === undefined
             ? null
             : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
-        const binding =
-          callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
-        if (binding?.readOnly === true) {
+        const swarmCtx = yield* resolveCallerSwarmContext(context);
+        if (swarmCtx.readOnly) {
           return yield* denied("Read-only swarm workers cannot escalate a bot to a swarm.");
         }
-        if (isStatelessSwarmWorker(callerThread, callerBot, binding)) {
+        if (isStatelessSwarmWorker(callerBot, swarmCtx)) {
           return yield* denied(
             "Stateless swarm workers cannot escalate a persistent bot to a swarm.",
           );
@@ -571,31 +624,76 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
             "sourceThreadId is required when calling outside an active thread and the bot has no main thread.",
           );
         }
+        const sourceThread = yield* context.threads
+          .getThreadShell(sourceThreadId)
+          .pipe(Effect.mapError(() => unavailable()));
+        if (sourceThread === null || sourceThread.deletedAt !== null) {
+          return yield* invalid(`Source thread "${sourceThreadId}" was not found.`);
+        }
+        yield* assertSameLink(context, sourceThread);
+        if (
+          callerBot !== null &&
+          sourceThread.id !== callerThread?.id &&
+          sourceThread.id !== bot.mainThreadId
+        ) {
+          const sourceOwner = yield* bots
+            .threadOwner(sourceThread.id)
+            .pipe(Effect.mapError(() => unavailable()));
+          if (sourceOwner?.id !== bot.id) {
+            return yield* denied(
+              `A bot's thread can only escalate its own threads; @${callerBot.handle} cannot read source thread "${sourceThread.id}".`,
+            );
+          }
+        }
+        if (
+          origin !== undefined &&
+          input.projectId !== undefined &&
+          input.projectId !== sourceThread.projectId
+        ) {
+          return yield* denied(
+            "A fenced linked caller cannot escalate a bot into a different project than its source thread.",
+          );
+        }
         const unificationOpt = yield* Effect.serviceOption(
           AgySwarmUnificationService.AgySwarmUnificationService,
         );
         if (Option.isNone(unificationOpt)) {
           return yield* unavailable();
         }
+        const effectiveLinkOrigin =
+          origin ?? sourceThread.linkOrigin ?? startedModes.linkOrigin ?? null;
         return yield* unificationOpt.value
-          .escalateBotToSwarm({
-            botId: bot.id,
-            sourceThreadId,
-            ...(input.goal === undefined ? {} : { goal: input.goal }),
-            ...(input.title === undefined ? {} : { title: input.title }),
-            ...(input.strategy === undefined ? {} : { strategy: input.strategy }),
-            ...(input.kind === undefined ? {} : { kind: input.kind }),
-            ...(input.inheritMemory === undefined ? {} : { inheritMemory: input.inheritMemory }),
-            ...(input.inheritRecentMessages === undefined
-              ? {}
-              : { inheritRecentMessages: input.inheritRecentMessages }),
-            ...(input.recruitBotIds === undefined ? {} : { recruitBotIds: input.recruitBotIds }),
-            ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
-            ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
-          })
-          .pipe(Effect.mapError((error) => invalid(error.message)));
+          .escalateBotToSwarm(
+            {
+              botId: bot.id,
+              sourceThreadId,
+              ...(input.goal === undefined ? {} : { goal: input.goal }),
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.strategy === undefined ? {} : { strategy: input.strategy }),
+              ...(input.kind === undefined ? {} : { kind: input.kind }),
+              ...(input.inheritMemory === undefined ? {} : { inheritMemory: input.inheritMemory }),
+              ...(input.inheritRecentMessages === undefined
+                ? {}
+                : { inheritRecentMessages: input.inheritRecentMessages }),
+              ...(input.recruitBotIds === undefined ? {} : { recruitBotIds: input.recruitBotIds }),
+              ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+            },
+            {
+              linkOrigin: effectiveLinkOrigin,
+              maxRuntimeMode: startedModes.runtimeMode,
+              interactionMode: startedModes.interactionMode,
+              createdBy: "agent",
+              creationSource: "mcp",
+            },
+          )
+          .pipe(
+            Effect.mapError((error) =>
+              error.code === "capability_denied" ? denied(error.message) : invalid(error.message),
+            ),
+          );
       }),
-    { linkedCallers: "allowed" },
+    "stamped",
   ),
 
   swarm_consolidate_to_bots: McpToolAccess.writes(
@@ -608,12 +706,11 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
           callerThread === undefined
             ? null
             : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
-        const binding =
-          callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
-        if (binding?.readOnly === true) {
+        const swarmCtx = yield* resolveCallerSwarmContext(context);
+        if (swarmCtx.readOnly) {
           return yield* denied("Read-only swarm workers cannot consolidate swarm learnings.");
         }
-        if (isStatelessSwarmWorker(callerThread, callerBot, binding)) {
+        if (isStatelessSwarmWorker(callerBot, swarmCtx)) {
           return yield* denied(
             "Stateless swarm workers cannot consolidate learnings into persistent bots.",
           );
@@ -623,6 +720,82 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
           return yield* invalid("threadId is required when not calling from a swarm thread.");
         }
         const origin = fencingLinkOrigin(context);
+        const targetThreadShell = yield* context.threads
+          .getThreadShell(targetThreadId)
+          .pipe(Effect.mapError(() => unavailable()));
+        if (targetThreadShell !== null) {
+          yield* assertSameLink(context, targetThreadShell);
+        }
+
+        const swarmOpt = yield* Effect.serviceOption(AgySwarm.AgySwarm);
+        if (
+          Option.isSome(swarmOpt) &&
+          swarmOpt.value.getStoredSwarmForConsolidation !== undefined
+        ) {
+          const storedSwarm = yield* swarmOpt.value.getStoredSwarmForConsolidation(targetThreadId);
+          if (storedSwarm !== null) {
+            const coordinatorShell =
+              storedSwarm.coordinatorThreadId === targetThreadId
+                ? targetThreadShell
+                : yield* context.threads
+                    .getThreadShell(storedSwarm.coordinatorThreadId)
+                    .pipe(Effect.mapError(() => unavailable()));
+            if (coordinatorShell !== null) {
+              yield* assertSameLink(context, coordinatorShell);
+            } else if (origin !== undefined) {
+              yield* assertNotLinked(
+                context,
+                "consolidate learnings for a swarm outside this link",
+              );
+            }
+            if (callerBot !== null) {
+              const coordinatorOwner = yield* bots
+                .threadOwner(storedSwarm.coordinatorThreadId)
+                .pipe(Effect.mapError(() => unavailable()));
+              const isMember =
+                storedSwarm.originBotId === callerBot.id ||
+                coordinatorOwner?.id === callerBot.id ||
+                storedSwarm.members.some((m) => m.botId === callerBot.id) ||
+                (callerThread !== undefined &&
+                  (storedSwarm.coordinatorThreadId === callerThread.id ||
+                    storedSwarm.members.some((m) => m.threadId === callerThread.id)));
+              if (!isMember) {
+                return yield* denied(
+                  `Bot @${callerBot.handle} does not belong to swarm "${storedSwarm.title}" and cannot consolidate its learnings.`,
+                );
+              }
+              if (input.targetBotIds !== undefined) {
+                const allowedBotIds = new Set<BotId>([callerBot.id]);
+                if (storedSwarm.originBotId !== null) allowedBotIds.add(storedSwarm.originBotId);
+                if (coordinatorOwner !== null) allowedBotIds.add(coordinatorOwner.id);
+                for (const member of storedSwarm.members) {
+                  if (member.botId !== null) allowedBotIds.add(member.botId);
+                }
+                for (const targetBotId of input.targetBotIds) {
+                  if (!allowedBotIds.has(targetBotId)) {
+                    return yield* denied(
+                      `Bot @${callerBot.handle} cannot consolidate learnings into bot "${targetBotId}", which did not participate in this swarm.`,
+                    );
+                  }
+                }
+              }
+            }
+          }
+        } else if (
+          callerBot !== null &&
+          targetThreadId !== callerThread?.id &&
+          targetThreadId !== callerBot.mainThreadId
+        ) {
+          const targetOwner = yield* bots
+            .threadOwner(targetThreadId)
+            .pipe(Effect.mapError(() => unavailable()));
+          if (targetOwner?.id !== callerBot.id) {
+            return yield* denied(
+              `Bot @${callerBot.handle} cannot consolidate learnings for another thread "${targetThreadId}".`,
+            );
+          }
+        }
+
         if (origin !== undefined && input.targetBotIds !== undefined) {
           for (const targetBotId of input.targetBotIds) {
             const bot = yield* requireBot(targetBotId);
@@ -641,18 +814,25 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
           return yield* unavailable();
         }
         return yield* unificationOpt.value
-          .distillLearnings({
-            threadId: targetThreadId,
-            ...(input.proposalId === undefined ? {} : { proposalId: input.proposalId }),
-            ...(input.forceRegenerate === undefined
-              ? {}
-              : { forceRegenerate: input.forceRegenerate }),
-            ...(input.targetBotIds === undefined ? {} : { targetBotIds: input.targetBotIds }),
-            ...(input.createNeedsYouCard === undefined
-              ? {}
-              : { createNeedsYouCard: input.createNeedsYouCard }),
-          })
-          .pipe(Effect.mapError((error) => invalid(error.message)));
+          .distillLearnings(
+            {
+              threadId: targetThreadId,
+              ...(input.proposalId === undefined ? {} : { proposalId: input.proposalId }),
+              ...(input.forceRegenerate === undefined
+                ? {}
+                : { forceRegenerate: input.forceRegenerate }),
+              ...(input.targetBotIds === undefined ? {} : { targetBotIds: input.targetBotIds }),
+              ...(input.createNeedsYouCard === undefined
+                ? {}
+                : { createNeedsYouCard: input.createNeedsYouCard }),
+            },
+            origin === undefined ? undefined : { fencingLinkOrigin: origin },
+          )
+          .pipe(
+            Effect.mapError((error) =>
+              error.code === "capability_denied" ? denied(error.message) : invalid(error.message),
+            ),
+          );
       }),
     { linkedCallers: "allowed" },
   ),

@@ -566,6 +566,8 @@ export interface ApplyConsolidationRequest {
   readonly dismiss?: boolean | undefined;
 }
 
+const inFlightProposalIds = new Set<string>();
+
 /**
  * Shared real consolidation executor used by BOTH `AgySwarmUnificationService.applyLearnings`
  * and `AgyNeedsYouService.resolve({ actionType: "apply_learnings" })` without circular DI.
@@ -573,207 +575,314 @@ export interface ApplyConsolidationRequest {
 export const applyConsolidationProposal = Effect.fn(
   "SwarmConsolidationCore.applyConsolidationProposal",
 )(function* (deps: ApplyConsolidationDeps, input: ApplyConsolidationRequest) {
-  const loaded = yield* loadConsolidationProposalById(deps.db, input.proposalId);
-  if (loaded === null) {
-    return yield* new AgySwarmConsolidationError({
-      code: "not_found",
-      proposalId: input.proposalId,
-      message: `Swarm consolidation proposal "${input.proposalId}" was not found.`,
-    });
-  }
-  const { proposal } = loaded;
-  if (input.expectedSwarmId !== undefined && proposal.swarmId !== input.expectedSwarmId) {
+  if (inFlightProposalIds.has(input.proposalId)) {
     return yield* new AgySwarmConsolidationError({
       code: "invalid_state",
-      proposalId: proposal.id,
-      message: `Consolidation proposal "${proposal.id}" does not belong to this swarm.`,
+      proposalId: input.proposalId,
+      message: `Consolidation proposal "${input.proposalId}" is currently being applied.`,
     });
   }
+  inFlightProposalIds.add(input.proposalId);
 
-  if (input.dismiss === true) {
-    if (proposal.status === "applied") {
+  return yield* Effect.gen(function* () {
+    const loaded = yield* loadConsolidationProposalById(deps.db, input.proposalId);
+    if (loaded === null) {
+      return yield* new AgySwarmConsolidationError({
+        code: "not_found",
+        proposalId: input.proposalId,
+        message: `Swarm consolidation proposal "${input.proposalId}" was not found.`,
+      });
+    }
+    const { row, proposal } = loaded;
+    if (input.expectedSwarmId !== undefined && proposal.swarmId !== input.expectedSwarmId) {
       return yield* new AgySwarmConsolidationError({
         code: "invalid_state",
         proposalId: proposal.id,
-        message: `Consolidation proposal "${proposal.id}" has already been applied and cannot be dismissed.`,
+        message: `Consolidation proposal "${proposal.id}" does not belong to this swarm.`,
       });
     }
-    const dismissedProposal: AgySwarmConsolidationProposal = {
-      ...proposal,
-      status: "dismissed",
-    };
-    yield* saveConsolidationProposal(deps.db, dismissedProposal);
-    return {
-      proposal: dismissedProposal,
-      appliedMemoriesCount: 0,
-      appliedPlaybooksCount: 0,
-      updatedBotIds: [],
-    } satisfies AgySwarmApplyLearningsResult;
-  }
+    if (row.status === "applying") {
+      return yield* new AgySwarmConsolidationError({
+        code: "invalid_state",
+        proposalId: proposal.id,
+        message: `Consolidation proposal "${proposal.id}" is currently being applied.`,
+      });
+    }
 
-  if (proposal.status === "applied") {
-    return yield* new AgySwarmConsolidationError({
-      code: "invalid_state",
-      proposalId: proposal.id,
-      message: `Consolidation proposal "${proposal.id}" has already been applied.`,
-    });
-  }
-  if (proposal.status === "dismissed") {
-    return yield* new AgySwarmConsolidationError({
-      code: "invalid_state",
-      proposalId: proposal.id,
-      message: `Consolidation proposal "${proposal.id}" was dismissed and cannot be applied.`,
-    });
-  }
-
-  const originalTargetsByBotId = new Map(
-    proposal.targets.map((target) => [target.botId, target] as const),
-  );
-
-  // Build effective targets list and validate every active bot before mutating anything.
-  const effectiveTargets: AgySwarmConsolidationTarget[] = [];
-  const validatedBots = new Map<BotId, BotRecord>();
-
-  if (input.targets !== undefined) {
-    for (const override of input.targets) {
-      const bot = yield* deps.bots.get({ id: override.botId }).pipe(
+    if (input.dismiss === true) {
+      if (row.status === "applied") {
+        return yield* new AgySwarmConsolidationError({
+          code: "invalid_state",
+          proposalId: proposal.id,
+          message: `Consolidation proposal "${proposal.id}" has already been applied and cannot be dismissed.`,
+        });
+      }
+      if (row.status === "dismissed") {
+        return yield* new AgySwarmConsolidationError({
+          code: "invalid_state",
+          proposalId: proposal.id,
+          message: `Consolidation proposal "${proposal.id}" has already been dismissed.`,
+        });
+      }
+      const claimedDismiss = yield* deps.db.sql<{ readonly id: string }>`
+        UPDATE agy_swarm_consolidations
+        SET status = 'applying'
+        WHERE id = ${proposal.id} AND status = 'pending'
+        RETURNING id
+      `.pipe(
         Effect.mapError(
           (cause) =>
             new AgySwarmConsolidationError({
               code: "storage_error",
               proposalId: proposal.id,
-              message: `Failed to verify target bot "${override.botId}".`,
+              message: "Failed to claim swarm consolidation proposal for dismissal.",
               cause,
             }),
         ),
       );
-      if (bot === null || bot.archivedAt !== null) {
+      if (claimedDismiss.length === 0) {
         return yield* new AgySwarmConsolidationError({
-          code: "invalid_target",
+          code: "invalid_state",
           proposalId: proposal.id,
-          message: `Target bot "${override.botId}" does not exist or is archived.`,
+          message: `Consolidation proposal "${proposal.id}" is no longer pending.`,
         });
       }
-      validatedBots.set(bot.id, bot);
-      const original = originalTargetsByBotId.get(override.botId);
-      effectiveTargets.push({
-        botId: bot.id,
-        botName: original?.botName ?? bot.name,
-        proposedMemories: [...override.memories],
-        proposedPlaybooks: [...override.playbooks],
-        artifactPaths: original ? [...original.artifactPaths] : [],
+      const dismissedProposal: AgySwarmConsolidationProposal = {
+        ...proposal,
+        status: "dismissed",
+      };
+      yield* saveConsolidationProposal(deps.db, dismissedProposal).pipe(
+        Effect.onError(() =>
+          deps.db.sql`
+            UPDATE agy_swarm_consolidations
+            SET status = 'pending'
+            WHERE id = ${proposal.id} AND status = 'applying'
+          `.pipe(Effect.ignore),
+        ),
+      );
+      return {
+        proposal: dismissedProposal,
+        appliedMemoriesCount: 0,
+        appliedPlaybooksCount: 0,
+        updatedBotIds: [],
+      } satisfies AgySwarmApplyLearningsResult;
+    }
+
+    if (row.status === "applied") {
+      return yield* new AgySwarmConsolidationError({
+        code: "invalid_state",
+        proposalId: proposal.id,
+        message: `Consolidation proposal "${proposal.id}" has already been applied.`,
       });
     }
-  } else {
-    for (const target of proposal.targets) {
-      const hasSelected =
-        target.proposedMemories.some((m) => m.selected) ||
-        target.proposedPlaybooks.some((p) => p.selected);
-      if (hasSelected) {
-        const bot = yield* deps.bots.get({ id: target.botId }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgySwarmConsolidationError({
-                code: "storage_error",
-                proposalId: proposal.id,
-                message: `Failed to verify target bot "${target.botId}".`,
-                cause,
-              }),
-          ),
-        );
-        if (bot === null || bot.archivedAt !== null) {
-          return yield* new AgySwarmConsolidationError({
-            code: "invalid_target",
+    if (row.status === "dismissed") {
+      return yield* new AgySwarmConsolidationError({
+        code: "invalid_state",
+        proposalId: proposal.id,
+        message: `Consolidation proposal "${proposal.id}" was dismissed and cannot be applied.`,
+      });
+    }
+
+    // Atomic SQLite compare-and-swap claim BEFORE executing any memory/playbook writes.
+    const claimed = yield* deps.db.sql<{ readonly id: string }>`
+      UPDATE agy_swarm_consolidations
+      SET status = 'applying'
+      WHERE id = ${proposal.id} AND status = 'pending'
+      RETURNING id
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgySwarmConsolidationError({
+            code: "storage_error",
             proposalId: proposal.id,
-            message: `Target bot "${target.botId}" does not exist or is archived.`,
+            message: "Failed to claim swarm consolidation proposal.",
+            cause,
+          }),
+      ),
+    );
+    if (claimed.length === 0) {
+      return yield* new AgySwarmConsolidationError({
+        code: "invalid_state",
+        proposalId: proposal.id,
+        message: `Consolidation proposal "${proposal.id}" is no longer pending.`,
+      });
+    }
+
+    let wroteAny = false;
+    const rollbackPreWrite = () =>
+      wroteAny
+        ? Effect.void
+        : deps.db.sql`
+            UPDATE agy_swarm_consolidations
+            SET status = 'pending'
+            WHERE id = ${proposal.id} AND status = 'applying'
+          `.pipe(Effect.ignore);
+
+    return yield* Effect.gen(function* () {
+      const originalTargetsByBotId = new Map(
+        proposal.targets.map((target) => [target.botId, target] as const),
+      );
+
+      // Build effective targets list and validate every active bot with selected items before mutating anything.
+      const effectiveTargets: AgySwarmConsolidationTarget[] = [];
+      const validatedBots = new Map<BotId, BotRecord>();
+
+      if (input.targets !== undefined) {
+        for (const override of input.targets) {
+          const hasSelected =
+            override.memories.some((m) => m.selected) || override.playbooks.some((p) => p.selected);
+          const original = originalTargetsByBotId.get(override.botId);
+          let botName = original?.botName ?? String(override.botId);
+          if (hasSelected) {
+            const bot = yield* deps.bots.get({ id: override.botId }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgySwarmConsolidationError({
+                    code: "storage_error",
+                    proposalId: proposal.id,
+                    message: `Failed to verify target bot "${override.botId}".`,
+                    cause,
+                  }),
+              ),
+            );
+            if (bot === null || bot.archivedAt !== null) {
+              return yield* new AgySwarmConsolidationError({
+                code: "invalid_target",
+                proposalId: proposal.id,
+                message: `Target bot "${override.botId}" does not exist or is archived.`,
+              });
+            }
+            validatedBots.set(bot.id, bot);
+            botName = original?.botName ?? bot.name;
+          }
+          effectiveTargets.push({
+            botId: override.botId,
+            botName,
+            proposedMemories: [...override.memories],
+            proposedPlaybooks: [...override.playbooks],
+            artifactPaths: original ? [...original.artifactPaths] : [],
           });
         }
-        validatedBots.set(bot.id, bot);
+      } else {
+        for (const target of proposal.targets) {
+          const hasSelected =
+            target.proposedMemories.some((m) => m.selected) ||
+            target.proposedPlaybooks.some((p) => p.selected);
+          if (hasSelected) {
+            const bot = yield* deps.bots.get({ id: target.botId }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgySwarmConsolidationError({
+                    code: "storage_error",
+                    proposalId: proposal.id,
+                    message: `Failed to verify target bot "${target.botId}".`,
+                    cause,
+                  }),
+              ),
+            );
+            if (bot === null || bot.archivedAt !== null) {
+              return yield* new AgySwarmConsolidationError({
+                code: "invalid_target",
+                proposalId: proposal.id,
+                message: `Target bot "${target.botId}" does not exist or is archived.`,
+              });
+            }
+            validatedBots.set(bot.id, bot);
+          }
+          effectiveTargets.push(target);
+        }
       }
-      effectiveTargets.push(target);
-    }
-  }
 
-  let appliedMemoriesCount = 0;
-  let appliedPlaybooksCount = 0;
-  const updatedBotIds = new Set<BotId>();
+      let appliedMemoriesCount = 0;
+      let appliedPlaybooksCount = 0;
+      const updatedBotIds = new Set<BotId>();
 
-  for (const target of effectiveTargets) {
-    for (const mem of target.proposedMemories) {
-      if (!mem.selected) continue;
-      yield* deps.structuredMemory
-        .upsert({
-          botId: target.botId,
-          category: mem.category,
-          title: mem.title,
-          content: mem.content,
-          pinned: mem.pinned,
-          tags: [...mem.tags],
-          source: "swarm_distill",
-          sourceRef: {
-            swarmId: proposal.swarmId,
-            runId: proposal.id,
-          },
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgySwarmConsolidationError({
-                code: "storage_error",
-                proposalId: proposal.id,
-                message: `Failed to write consolidated memory "${mem.title}" to bot "${target.botName}".`,
-                cause,
-              }),
-          ),
-        );
-      appliedMemoriesCount += 1;
-      updatedBotIds.add(target.botId);
-    }
+      for (const target of effectiveTargets) {
+        for (const mem of target.proposedMemories) {
+          if (!mem.selected) continue;
+          yield* deps.structuredMemory
+            .upsert({
+              botId: target.botId,
+              category: mem.category,
+              title: mem.title,
+              content: mem.content,
+              pinned: mem.pinned,
+              tags: [...mem.tags],
+              source: "swarm_distill",
+              sourceRef: {
+                swarmId: proposal.swarmId,
+                runId: proposal.id,
+              },
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgySwarmConsolidationError({
+                    code: "storage_error",
+                    proposalId: proposal.id,
+                    message: `Failed to write consolidated memory "${mem.title}" to bot "${target.botName}".`,
+                    cause,
+                  }),
+              ),
+            );
+          wroteAny = true;
+          appliedMemoriesCount += 1;
+          updatedBotIds.add(target.botId);
+        }
 
-    for (const pb of target.proposedPlaybooks) {
-      if (!pb.selected) continue;
-      yield* deps.playbookVersions
-        .saveVersion({
-          botId: target.botId,
-          playbookSlug: pb.slug,
-          title: pb.title,
-          description: pb.description,
-          content: pb.content,
-          changeNote: truncate(
-            `Consolidated from swarm "${proposal.swarmTitle}" (${proposal.id})`,
-            500,
-          ),
-          createdBy: "swarm_distill",
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgySwarmConsolidationError({
-                code: "storage_error",
-                proposalId: proposal.id,
-                message: `Failed to save consolidated playbook "${pb.slug}" to bot "${target.botName}".`,
-                cause,
-              }),
-          ),
-        );
-      appliedPlaybooksCount += 1;
-      updatedBotIds.add(target.botId);
-    }
-  }
+        for (const pb of target.proposedPlaybooks) {
+          if (!pb.selected) continue;
+          yield* deps.playbookVersions
+            .saveVersion({
+              botId: target.botId,
+              playbookSlug: pb.slug,
+              title: pb.title,
+              description: pb.description,
+              content: pb.content,
+              changeNote: truncate(
+                `Consolidated from swarm "${proposal.swarmTitle}" (${proposal.id})`,
+                500,
+              ),
+              createdBy: "swarm_distill",
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgySwarmConsolidationError({
+                    code: "storage_error",
+                    proposalId: proposal.id,
+                    message: `Failed to save consolidated playbook "${pb.slug}" to bot "${target.botName}".`,
+                    cause,
+                  }),
+              ),
+            );
+          wroteAny = true;
+          appliedPlaybooksCount += 1;
+          updatedBotIds.add(target.botId);
+        }
+      }
 
-  const nowIso = DateTime.formatIso(yield* DateTime.now);
-  const appliedProposal: AgySwarmConsolidationProposal = {
-    ...proposal,
-    status: "applied",
-    appliedAt: nowIso,
-    targets: effectiveTargets,
-  };
-  yield* saveConsolidationProposal(deps.db, appliedProposal);
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const appliedProposal: AgySwarmConsolidationProposal = {
+        ...proposal,
+        status: "applied",
+        appliedAt: nowIso,
+        targets: effectiveTargets,
+      };
+      yield* saveConsolidationProposal(deps.db, appliedProposal);
 
-  return {
-    proposal: appliedProposal,
-    appliedMemoriesCount,
-    appliedPlaybooksCount,
-    updatedBotIds: [...updatedBotIds],
-  } satisfies AgySwarmApplyLearningsResult;
+      return {
+        proposal: appliedProposal,
+        appliedMemoriesCount,
+        appliedPlaybooksCount,
+        updatedBotIds: [...updatedBotIds],
+      } satisfies AgySwarmApplyLearningsResult;
+    }).pipe(Effect.onError(() => rollbackPreWrite()));
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        inFlightProposalIds.delete(input.proposalId);
+      }),
+    ),
+  );
 });
