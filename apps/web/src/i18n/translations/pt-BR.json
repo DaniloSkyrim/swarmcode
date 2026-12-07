@@ -23532,7 +23532,7 @@
   "68d7d4454c426288": "One board",
   "377f58ffbae844c2": "Updates land here. You step in only when asked.",
   "7ff8d8b551adc335": "Waiting for the first update",
-  "6db6491ad27026c9": "Goal",
+  "6db6491ad27026c9": "Objetivo",
   "f4fa4dc7fc6a8201": "Awaiting your input",
   "4ded69266072369e": "Working…",
   "06d3c1e158cbeb47": "No updates posted yet.",
@@ -23641,7 +23641,7 @@
     },
     " working"
   ],
-  "ba65798f8e1d83e8": "Swarm title",
+  "ba65798f8e1d83e8": "Título do enxame",
   "b75bd525a36728bc": "Save swarm title",
   "6e981fbe3388f56a": "Cancel rename",
   "2e144f271ca97710": "Swarm title cannot be empty",
@@ -24769,5 +24769,153 @@
   "dc8d22602432703d": "Abrir DAG de tarefas e grafo de menções",
   "b27ac833ff4c08f3": "Retomar Swarm",
   "3b97f9c093ebab8e": "Pausar Swarm",
-  "cb8fffec91a68063": "DAG e Grafo"
+  "cb8fffec91a68063": "DAG e Grafo",
+  "3455440e4b998aaa": "Escalar bot ativo para enxame",
+  "438b05e3e73781d4": ["Iniciar um enxame coordenado a partir de ", ["botName"]],
+  "db7e3fef4352b9ac": "Recrutar bot para o enxame ativo",
+  "0b0ea36cffb25c0b": ["Adicionar um bot persistente a ", ["swarmTitle"]],
+  "80568372195b0b02": "Consolidar aprendizados do enxame",
+  "17b7831a320b54bb": ["Revisar e aplicar memórias e playbooks de ", ["swarmTitle"]],
+  "ecbaef7f679c11ef": "Nenhuma conversa de bot ativa",
+  "685a7e60cd173ca3": "Abra primeiro um espaço de trabalho ou conversa de bot para escalá-lo para um enxame.",
+  "dbaacad1ca2b7834": "Revisar e aplicar",
+  "edb1808ec7a37960": "Aplicar tudo",
+  "476b915a5d71cce1": "Fato aprendido",
+  "94b3b6a3dd48afd9": "Preferência",
+  "32f5b3557618a6db": "Contexto do projeto",
+  "2f400daf3e6ca9fb": "Histórico operacional",
+  "b912db4ab612e58a": "Não foi possível destilar os aprendizados do enxame.",
+  "175d7f19ba0b6762": "Não foi possível aplicar os aprendizados selecionados. Tente novamente.",
+  "423cbf6053a7d3f8": "Aprendizados aplicados",
+  "5002bc9444e48d48": [["memories"], " memórias e ", ["playbooks"], " playbooks salvos."],
+  "4e3b202e4e2097b9": "Não foi possível descartar a proposta de consolidação. Tente novamente.",
+  "e27fd691782aaa55": "Consolidação descartada",
+  "4cca82b4e70165e0": "Você pode destilar aprendizados novamente a qualquer momento pela visão geral do enxame.",
+  "267af52e249cfb1b": "Aplicado",
+  "865433d0daa8bd18": "Aguardando revisão",
+  "7938bd10c6d14f21": ["Selecionar memória ", ["title"]],
+  "bafe7f409ac815ca": "Título da memória",
+  "c905f496cc8b42f2": "Conteúdo da memória",
+  "9037c113b889b047": "tags separadas por vírgula",
+  "5538b6b0c2689a67": "Tags da memória",
+  "4c80c752e2910fa2": ["Selecionar playbook ", ["title"]],
+  "5fa7723600640b1e": "Slug do playbook",
+  "98746f98424a760d": "Descrição curta (opcional)",
+  "b1e0d31736453ebb": "Conteúdo do playbook",
+  "405d3e226d467e2f": [
+    "Consolidar aprendizados: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9fda3521a3dc30e5": "Revise, edite e aplique memórias e playbooks destilados de volta a cada bot participante.",
+  "bfb32da66c45e613": "Permissão necessária",
+  "f27ff1e220c5e51f": "Você não tem permissão para destilar ou aplicar aprendizados de enxame neste ambiente.",
+  "4ae6f882bdedc056": "Destilando aprendizados dos resultados do enxame…",
+  "95de0625eea6bd2b": "Nenhum bot persistente participante",
+  "427c2b61eb8b577c": "Este enxame não teve bots persistentes para receber memórias ou playbooks consolidados.",
+  "6c99b65c074a238b": "Memórias propostas",
+  "b67dfd6af7548dc9": "Fixada",
+  "fc05d4fb26dd6f1a": "Tags",
+  "fd8f9d1d2502a865": "Playbooks propostos",
+  "0e8ed59183cb06fd": "Artefatos referenciados",
+  "9266d0998b1159d9": "Destilar novamente",
+  "fee0585768e522eb": "Descartando…",
+  "2e0c1a399a88dc17": [
+    "Aplicar selecionados (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "77dd139377923faf": "Escalar para enxame",
+  "f6d5ef4d15f78881": "Enxame",
+  "f19177b816662735": "Trabalho em equipe",
+  "6f30394a1601148b": "Boost",
+  "7e40596095b7d748": "Workspace compartilhado",
+  "8cdc3c7bfb5e07c6": "Worktrees isolados",
+  "7036b9f7705c9c14": "Não foi possível escalar a conversa para um enxame. Tente novamente.",
+  "ecd84f7e0a740b11": ["Enxame iniciado: ", ["title"]],
+  "3b2aaa438d6867c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot recrutado com ", ["memories"], " memórias"],
+        "other": [["count"], " bots recrutados com ", ["memories"], " memórias"]
+      }
+    ]
+  ],
+  "710f6ada620cf678": [["memories"], " memórias e ", ["messages"], " mensagens herdadas."],
+  "38aff4bea8c8cd35": "Descreva o resultado que este enxame deve entregar (deixe em branco para inferir da conversa recente)",
+  "96f97bb75c051fdb": "ex.: Sprint de estabilização de release",
+  "085d02218a23b065": "Modo de estratégia do enxame",
+  "21f53e2b8485dc93": "Controle deslizante de mensagens recentes",
+  "4ae2716a66bc05ac": "Quantidade de mensagens recentes",
+  "dd2c4535a3cc2efb": [
+    "Escalar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para enxame"
+  ],
+  "bc3c325a7573ea62": "Promova esta conversa de bot para um enxame multiagente coordenado levando memórias selecionadas, contexto recente e colegas.",
+  "882e7fccdb42849e": "Você não tem permissão para escalar conversas de bots para enxames neste ambiente.",
+  "bd623a7b4bd1dda5": "Objetivo do enxame",
+  "0ec067eab3b1cc99": "Título personalizado do enxame (opcional)",
+  "7458569720cd2279": "Modo de estratégia",
+  "6dcc64903920f380": "Tipo de enxame",
+  "73cda1943e40ce5d": "Modo de workspace",
+  "5e76f7761bba5dbe": "Herdar memória do bot",
+  "61d164b791f403a2": [
+    "Inicializar o coordenador com memórias estruturadas fixadas e relevantes de",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "a21cd42ccaf4ecb6": "Mensagens recentes da conversa para levar",
+  "a34a03518d65839f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mensagens"
+  ],
+  "9a2ea3b36cbad33f": "Pré-recrutar bots persistentes (opcional)",
+  "9f4c884dc3743c2f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " selecionados"
+  ],
+  "c5c110b61b3c0699": "Ainda não há outros bots ativos neste ambiente. Você pode recrutar bots a qualquer momento pelo quadro do enxame.",
+  "e25633d5d2169558": "Iniciando enxame…",
+  "74304319c9112557": "Iniciar enxame",
+  "0db2a1b921df525a": "Bots: Escalar para enxame",
+  "b48994cbfbcfe3d5": "Origem do worker",
+  "09596f3d72deacae": "ex.: apps/web/src/agy, docs/",
+  "d68f1c5019be3377": "Novo especialista",
+  "3edf32c14a66fa9a": "Recrutar bot persistente",
+  "d17e1a7becdc91da": "Selecionar um bot persistente",
+  "b5f667fc40989c94": "Nenhum bot persistente ativo encontrado neste ambiente. Crie primeiro um bot na Colmeia de Bots para recrutá-lo aqui.",
+  "bc4a2bbb74552270": "No enxame",
+  "b182519b405224e0": "Nome do membro do enxame",
+  "fb11e6a77e83e15a": "Caminhos sob responsabilidade (opcional)",
+  "c86a1c242f75aa05": "Recrutando…",
+  "bd2fb92dedef2985": "Recrutar bot",
+  "852f20b3d5f025c2": ["Abrir workspace do bot para ", ["member"]],
+  "546ea461d72e2f1e": "Abrir workspace do bot",
+  "c4e699f831cb7227": "Abrir workspace do bot",
+  "271685757117100c": "Consolidar aprendizados do enxame",
+  "5869d32d83e8cfb9": "Uma proposta de aprendizados destilados está pronta para sua revisão.",
+  "043d868b0bd9bd16": "Destile memórias e playbooks deste enxame de volta para os bots participantes.",
+  "d5fefd23b97f9d8b": "Revise e destile resultados reutilizáveis deste enxame concluído.",
+  "9a89d6a4a8139045": "Consolidar aprendizados"
 }

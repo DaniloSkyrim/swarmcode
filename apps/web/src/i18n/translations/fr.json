@@ -21696,7 +21696,7 @@
     }
   ],
   "3d9a2f6b9c114039": "Fournisseurs",
-  "f4baf8deafbb227d": "Ignorés",
+  "f4baf8deafbb227d": "Ignoré",
   "f938bb483eb3d189": "redémarre en dernier",
   "c7a96a282279387e": "mettez à jour T3 Code sur cette machine",
   "4a537961b4c9ed6d": "non connecté",
@@ -23627,7 +23627,7 @@
   "68d7d4454c426288": "One board",
   "377f58ffbae844c2": "Updates land here. You step in only when asked.",
   "7ff8d8b551adc335": "Waiting for the first update",
-  "6db6491ad27026c9": "Goal",
+  "6db6491ad27026c9": "Objectif",
   "f4fa4dc7fc6a8201": "Awaiting your input",
   "4ded69266072369e": "Working…",
   "06d3c1e158cbeb47": "No updates posted yet.",
@@ -23736,7 +23736,7 @@
     },
     " working"
   ],
-  "ba65798f8e1d83e8": "Swarm title",
+  "ba65798f8e1d83e8": "Titre de l’essaim",
   "b75bd525a36728bc": "Save swarm title",
   "6e981fbe3388f56a": "Cancel rename",
   "2e144f271ca97710": "Swarm title cannot be empty",
@@ -24864,5 +24864,153 @@
   "dc8d22602432703d": "Ouvrir le DAG des tâches et le graphe de mentions",
   "b27ac833ff4c08f3": "Reprendre le Swarm",
   "3b97f9c093ebab8e": "Mettre le Swarm en pause",
-  "cb8fffec91a68063": "DAG & Graphe"
+  "cb8fffec91a68063": "DAG & Graphe",
+  "3455440e4b998aaa": "Escalader le bot actif vers un essaim",
+  "438b05e3e73781d4": ["Lancer un essaim coordonné depuis ", ["botName"]],
+  "db7e3fef4352b9ac": "Recruter un bot dans l’essaim actif",
+  "0b0ea36cffb25c0b": ["Ajouter un bot persistant à ", ["swarmTitle"]],
+  "80568372195b0b02": "Consolider les apprentissages de l’essaim",
+  "17b7831a320b54bb": ["Examiner et appliquer les mémoires et playbooks de ", ["swarmTitle"]],
+  "ecbaef7f679c11ef": "Aucune conversation de bot active",
+  "685a7e60cd173ca3": "Ouvrez d’abord un espace de travail ou une conversation de bot pour l’escalader vers un essaim.",
+  "dbaacad1ca2b7834": "Examiner et appliquer",
+  "edb1808ec7a37960": "Tout appliquer",
+  "476b915a5d71cce1": "Fait appris",
+  "94b3b6a3dd48afd9": "Préférence",
+  "32f5b3557618a6db": "Contexte du projet",
+  "2f400daf3e6ca9fb": "Historique opérationnel",
+  "b912db4ab612e58a": "Impossible de distiller les apprentissages de l’essaim.",
+  "175d7f19ba0b6762": "Impossible d’appliquer les apprentissages sélectionnés. Veuillez réessayer.",
+  "423cbf6053a7d3f8": "Apprentissages appliqués",
+  "5002bc9444e48d48": [["memories"], " mémoires et ", ["playbooks"], " playbooks enregistrés."],
+  "4e3b202e4e2097b9": "Impossible d’ignorer la proposition de consolidation. Veuillez réessayer.",
+  "e27fd691782aaa55": "Consolidation ignorée",
+  "4cca82b4e70165e0": "Vous pouvez redistiller les apprentissages à tout moment depuis la vue d’ensemble de l’essaim.",
+  "267af52e249cfb1b": "Appliqué",
+  "865433d0daa8bd18": "En attente de révision",
+  "7938bd10c6d14f21": ["Sélectionner la mémoire ", ["title"]],
+  "bafe7f409ac815ca": "Titre de la mémoire",
+  "c905f496cc8b42f2": "Contenu de la mémoire",
+  "9037c113b889b047": "étiquettes séparées par des virgules",
+  "5538b6b0c2689a67": "Étiquettes de la mémoire",
+  "4c80c752e2910fa2": ["Sélectionner le playbook ", ["title"]],
+  "5fa7723600640b1e": "Slug du playbook",
+  "98746f98424a760d": "Brève description (facultatif)",
+  "b1e0d31736453ebb": "Contenu du playbook",
+  "405d3e226d467e2f": [
+    "Consolider les apprentissages : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9fda3521a3dc30e5": "Examinez, modifiez et appliquez les mémoires et playbooks distillés à chaque bot participant.",
+  "bfb32da66c45e613": "Autorisation requise",
+  "f27ff1e220c5e51f": "Vous n’avez pas l’autorisation de distiller ou d’appliquer les apprentissages d’essaim dans cet environnement.",
+  "4ae6f882bdedc056": "Distillation des apprentissages à partir des résultats de l’essaim…",
+  "95de0625eea6bd2b": "Aucun bot persistant participant",
+  "427c2b61eb8b577c": "Cet essaim ne contenait aucun bot persistant pour recevoir des mémoires ou playbooks consolidés.",
+  "6c99b65c074a238b": "Mémoires proposées",
+  "b67dfd6af7548dc9": "Épinglée",
+  "fc05d4fb26dd6f1a": "Étiquettes",
+  "fd8f9d1d2502a865": "Playbooks proposés",
+  "0e8ed59183cb06fd": "Artefacts référencés",
+  "9266d0998b1159d9": "Redistiller",
+  "fee0585768e522eb": "Ignorance en cours…",
+  "2e0c1a399a88dc17": [
+    "Appliquer la sélection (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "77dd139377923faf": "Escalader vers un essaim",
+  "f6d5ef4d15f78881": "Essaim",
+  "f19177b816662735": "Travail d’équipe",
+  "6f30394a1601148b": "Boost",
+  "7e40596095b7d748": "Espace de travail partagé",
+  "8cdc3c7bfb5e07c6": "Worktrees isolés",
+  "7036b9f7705c9c14": "Impossible d’escalader la conversation vers un essaim. Veuillez réessayer.",
+  "ecd84f7e0a740b11": ["Essaim lancé : ", ["title"]],
+  "3b2aaa438d6867c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bot recruté avec ", ["memories"], " mémoires"],
+        "other": [["count"], " bots recrutés avec ", ["memories"], " mémoires"]
+      }
+    ]
+  ],
+  "710f6ada620cf678": [["memories"], " mémoires et ", ["messages"], " messages hérités."],
+  "38aff4bea8c8cd35": "Décrivez le résultat attendu de cet essaim (laissez vide pour le déduire de la conversation récente)",
+  "96f97bb75c051fdb": "ex. Sprint de stabilisation de version",
+  "085d02218a23b065": "Mode de stratégie de l’essaim",
+  "21f53e2b8485dc93": "Curseur des messages récents",
+  "4ae2716a66bc05ac": "Nombre de messages récents",
+  "dd2c4535a3cc2efb": [
+    "Escalader ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vers un essaim"
+  ],
+  "bc3c325a7573ea62": "Transformez cette conversation de bot en essaim multi-agents coordonné tout en conservant les mémoires choisies, le contexte récent et les coéquipiers.",
+  "882e7fccdb42849e": "Vous n’avez pas l’autorisation d’escalader des conversations de bots vers des essaims dans cet environnement.",
+  "bd623a7b4bd1dda5": "Objectif de l’essaim",
+  "0ec067eab3b1cc99": "Titre personnalisé de l’essaim (facultatif)",
+  "7458569720cd2279": "Mode de stratégie",
+  "6dcc64903920f380": "Type d’essaim",
+  "73cda1943e40ce5d": "Mode d’espace de travail",
+  "5e76f7761bba5dbe": "Hériter de la mémoire du bot",
+  "61d164b791f403a2": [
+    "Initialiser le coordinateur avec les mémoires structurées épinglées et pertinentes de",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "a21cd42ccaf4ecb6": "Messages récents de la conversation à transférer",
+  "a34a03518d65839f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " messages"
+  ],
+  "9a2ea3b36cbad33f": "Pré-recruter des bots persistants (facultatif)",
+  "9f4c884dc3743c2f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sélectionnés"
+  ],
+  "c5c110b61b3c0699": "Aucun autre bot actif dans cet environnement pour le moment. Vous pouvez recruter des bots à tout moment depuis le tableau de l’essaim.",
+  "e25633d5d2169558": "Lancement de l’essaim…",
+  "74304319c9112557": "Lancer l’essaim",
+  "0db2a1b921df525a": "Bots : Escalader vers un essaim",
+  "b48994cbfbcfe3d5": "Source du travailleur",
+  "09596f3d72deacae": "ex. apps/web/src/agy, docs/",
+  "d68f1c5019be3377": "Nouveau spécialiste",
+  "3edf32c14a66fa9a": "Recruter un bot persistant",
+  "d17e1a7becdc91da": "Sélectionner un bot persistant",
+  "b5f667fc40989c94": "Aucun bot persistant actif trouvé dans cet environnement. Créez d’abord un bot dans la Ruche de Bots pour le recruter ici.",
+  "bc4a2bbb74552270": "Dans l’essaim",
+  "b182519b405224e0": "Nom du membre de l’essaim",
+  "fb11e6a77e83e15a": "Chemins attribués (facultatif)",
+  "c86a1c242f75aa05": "Recrutement…",
+  "bd2fb92dedef2985": "Recruter un bot",
+  "852f20b3d5f025c2": ["Ouvrir l’espace de travail du bot pour ", ["member"]],
+  "546ea461d72e2f1e": "Ouvrir l’espace de travail du bot",
+  "c4e699f831cb7227": "Ouvrir l’espace de travail du bot",
+  "271685757117100c": "Consolider les apprentissages de l’essaim",
+  "5869d32d83e8cfb9": "Une proposition d’apprentissages distillés est prête pour votre révision.",
+  "043d868b0bd9bd16": "Distillez les mémoires et playbooks de cet essaim vers les bots participants.",
+  "d5fefd23b97f9d8b": "Examinez et distillez les résultats réutilisables de cet essaim terminé.",
+  "9a89d6a4a8139045": "Consolider les apprentissages"
 }

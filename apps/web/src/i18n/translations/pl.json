@@ -23186,7 +23186,7 @@
     }
   ],
   "3d9a2f6b9c114039": "Dostawcy",
-  "f4baf8deafbb227d": "Pominięte",
+  "f4baf8deafbb227d": "Pominięto",
   "f938bb483eb3d189": "uruchamia się ponownie jako ostatni",
   "c7a96a282279387e": "zaktualizuj T3 Code na tym komputerze",
   "4a537961b4c9ed6d": "niepołączony",
@@ -25157,7 +25157,7 @@
   "68d7d4454c426288": "One board",
   "377f58ffbae844c2": "Updates land here. You step in only when asked.",
   "7ff8d8b551adc335": "Waiting for the first update",
-  "6db6491ad27026c9": "Goal",
+  "6db6491ad27026c9": "Cel",
   "f4fa4dc7fc6a8201": "Awaiting your input",
   "4ded69266072369e": "Working…",
   "06d3c1e158cbeb47": "No updates posted yet.",
@@ -25266,7 +25266,7 @@
     },
     " working"
   ],
-  "ba65798f8e1d83e8": "Swarm title",
+  "ba65798f8e1d83e8": "Tytuł roju",
   "b75bd525a36728bc": "Save swarm title",
   "6e981fbe3388f56a": "Cancel rename",
   "2e144f271ca97710": "Swarm title cannot be empty",
@@ -26412,5 +26412,159 @@
   "dc8d22602432703d": "Otwórz DAG zadań i graf wzmianek",
   "b27ac833ff4c08f3": "Wznów Swarm",
   "3b97f9c093ebab8e": "Wstrzymaj Swarm",
-  "cb8fffec91a68063": "DAG i Graf"
+  "cb8fffec91a68063": "DAG i Graf",
+  "3455440e4b998aaa": "Eskaluj aktywnego bota do roju",
+  "438b05e3e73781d4": ["Uruchom skoordynowany rój na podstawie ", ["botName"]],
+  "db7e3fef4352b9ac": "Rekrutuj bota do aktywnego roju",
+  "0b0ea36cffb25c0b": ["Dodaj trwałego bota do ", ["swarmTitle"]],
+  "80568372195b0b02": "Konsoliduj wnioski roju",
+  "17b7831a320b54bb": ["Przejrzyj i zastosuj wspomnienia oraz playbooki z ", ["swarmTitle"]],
+  "ecbaef7f679c11ef": "Brak aktywnej rozmowy z botem",
+  "685a7e60cd173ca3": "Najpierw otwórz obszar roboczy lub rozmowę bota, aby eskalować ją do roju.",
+  "dbaacad1ca2b7834": "Przejrzyj i zastosuj",
+  "edb1808ec7a37960": "Zastosuj wszystko",
+  "476b915a5d71cce1": "Poznany fakt",
+  "94b3b6a3dd48afd9": "Preferencja",
+  "32f5b3557618a6db": "Kontekst projektu",
+  "2f400daf3e6ca9fb": "Historia operacyjna",
+  "b912db4ab612e58a": "Nie udało się wydestylować wniosków roju.",
+  "175d7f19ba0b6762": "Nie udało się zastosować wybranych wniosków. Spróbuj ponownie.",
+  "423cbf6053a7d3f8": "Wnioski zastosowane",
+  "5002bc9444e48d48": ["Zapisano ", ["memories"], " wspomnień i ", ["playbooks"], " playbooków."],
+  "4e3b202e4e2097b9": "Nie udało się odrzucić propozycji konsolidacji. Spróbuj ponownie.",
+  "e27fd691782aaa55": "Konsolidacja odrzucona",
+  "4cca82b4e70165e0": "Możesz ponownie wydestylować wnioski w dowolnym momencie z przeglądu roju.",
+  "267af52e249cfb1b": "Zastosowano",
+  "865433d0daa8bd18": "Oczekuje na przegląd",
+  "7938bd10c6d14f21": ["Wybierz wspomnienie ", ["title"]],
+  "bafe7f409ac815ca": "Tytuł wspomnienia",
+  "c905f496cc8b42f2": "Treść wspomnienia",
+  "9037c113b889b047": "tagi rozdzielone przecinkami",
+  "5538b6b0c2689a67": "Tagi wspomnienia",
+  "4c80c752e2910fa2": ["Wybierz playbook ", ["title"]],
+  "5fa7723600640b1e": "Slug playbooka",
+  "98746f98424a760d": "Krótki opis (opcjonalnie)",
+  "b1e0d31736453ebb": "Treść playbooka",
+  "405d3e226d467e2f": [
+    "Konsoliduj wnioski: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9fda3521a3dc30e5": "Przejrzyj, edytuj i zastosuj wydestylowane wspomnienia oraz playbooki z powrotem do każdego uczestniczącego bota.",
+  "bfb32da66c45e613": "Wymagane uprawnienie",
+  "f27ff1e220c5e51f": "Nie masz uprawnień do destylowania ani stosowania wniosków roju w tym środowisku.",
+  "4ae6f882bdedc056": "Destylowanie wniosków z wyników roju…",
+  "95de0625eea6bd2b": "Brak uczestniczących trwałych botów",
+  "427c2b61eb8b577c": "Ten rój nie miał trwałych botów, które mogłyby otrzymać skonsolidowane wspomnienia lub playbooki.",
+  "6c99b65c074a238b": "Proponowane wspomnienia",
+  "b67dfd6af7548dc9": "Przypięte",
+  "fc05d4fb26dd6f1a": "Tagi",
+  "fd8f9d1d2502a865": "Proponowane playbooki",
+  "0e8ed59183cb06fd": "Powiązane artefakty",
+  "9266d0998b1159d9": "Destyluj ponownie",
+  "fee0585768e522eb": "Odrzucanie…",
+  "2e0c1a399a88dc17": [
+    "Zastosuj wybrane (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "77dd139377923faf": "Eskaluj do roju",
+  "f6d5ef4d15f78881": "Rój",
+  "f19177b816662735": "Praca zespołowa",
+  "6f30394a1601148b": "Boost",
+  "7e40596095b7d748": "Wspólny obszar roboczy",
+  "8cdc3c7bfb5e07c6": "Izolowane worktree",
+  "7036b9f7705c9c14": "Nie udało się eskalować rozmowy do roju. Spróbuj ponownie.",
+  "ecd84f7e0a740b11": ["Uruchomiono rój: ", ["title"]],
+  "3b2aaa438d6867c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zrekrutowano ", ["count"], " bota z ", ["memories"], " wspomnieniami"],
+        "other": ["Zrekrutowano ", ["count"], " botów z ", ["memories"], " wspomnieniami"]
+      }
+    ]
+  ],
+  "710f6ada620cf678": [
+    "Odziedziczono ",
+    ["memories"],
+    " wspomnień i ",
+    ["messages"],
+    " wiadomości."
+  ],
+  "38aff4bea8c8cd35": "Opisz rezultat, który ten rój powinien dostarczyć (pozostaw puste, aby wywnioskować z ostatniej rozmowy)",
+  "96f97bb75c051fdb": "np. Sprint wzmacniania wydania",
+  "085d02218a23b065": "Tryb strategii roju",
+  "21f53e2b8485dc93": "Suwak ostatnich wiadomości",
+  "4ae2716a66bc05ac": "Liczba ostatnich wiadomości",
+  "dd2c4535a3cc2efb": [
+    "Eskaluj ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " do roju"
+  ],
+  "bc3c325a7573ea62": "Przekształć tę rozmowę bota w skoordynowany rój wieloagentowy, przenosząc wybrane wspomnienia, bieżący kontekst i członków zespołu.",
+  "882e7fccdb42849e": "Nie masz uprawnień do eskalowania rozmów botów do rojów w tym środowisku.",
+  "bd623a7b4bd1dda5": "Cel roju",
+  "0ec067eab3b1cc99": "Własny tytuł roju (opcjonalnie)",
+  "7458569720cd2279": "Tryb strategii",
+  "6dcc64903920f380": "Rodzaj roju",
+  "73cda1943e40ce5d": "Tryb obszaru roboczego",
+  "5e76f7761bba5dbe": "Dziedzicz pamięć bota",
+  "61d164b791f403a2": [
+    "Zainicjuj koordynatora przypiętymi i istotnymi ustrukturyzowanymi wspomnieniami z",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "a21cd42ccaf4ecb6": "Ostatnie wiadomości rozmowy do przeniesienia",
+  "a34a03518d65839f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wiadomości"
+  ],
+  "9a2ea3b36cbad33f": "Wstępnie rekrutuj trwałe boty (opcjonalnie)",
+  "9f4c884dc3743c2f": [
+    "Wybrano: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c5c110b61b3c0699": "Brak innych aktywnych botów w tym środowisku. Możesz rekrutować boty w dowolnym momencie z tablicy roju.",
+  "e25633d5d2169558": "Uruchamianie roju…",
+  "74304319c9112557": "Uruchom rój",
+  "0db2a1b921df525a": "Boty: Eskaluj do roju",
+  "b48994cbfbcfe3d5": "Źródło workera",
+  "09596f3d72deacae": "np. apps/web/src/agy, docs/",
+  "d68f1c5019be3377": "Nowy specjalista",
+  "3edf32c14a66fa9a": "Rekrutuj trwałego bota",
+  "d17e1a7becdc91da": "Wybierz trwałego bota",
+  "b5f667fc40989c94": "Nie znaleziono aktywnych trwałych botów w tym środowisku. Najpierw utwórz bota w Ulu Botów, aby go tu zrekrutować.",
+  "bc4a2bbb74552270": "W roju",
+  "b182519b405224e0": "Nazwa członka roju",
+  "fb11e6a77e83e15a": "Przypisane ścieżki (opcjonalnie)",
+  "c86a1c242f75aa05": "Rekrutowanie…",
+  "bd2fb92dedef2985": "Rekrutuj bota",
+  "852f20b3d5f025c2": ["Otwórz obszar roboczy bota dla ", ["member"]],
+  "546ea461d72e2f1e": "Otwórz obszar roboczy bota",
+  "c4e699f831cb7227": "Otwórz obszar roboczy bota",
+  "271685757117100c": "Konsoliduj wnioski roju",
+  "5869d32d83e8cfb9": "Wydestylowana propozycja wniosków jest gotowa do przeglądu.",
+  "043d868b0bd9bd16": "Wydestyluj wspomnienia i playbooki z tego roju z powrotem do uczestniczących botów.",
+  "d5fefd23b97f9d8b": "Przejrzyj i wydestyluj wyniki wielokrotnego użytku z tego ukończonego roju.",
+  "9a89d6a4a8139045": "Konsoliduj wnioski"
 }

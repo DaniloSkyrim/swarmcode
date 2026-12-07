@@ -1,8 +1,8 @@
 export { AgyConsolidationModal, type AgyConsolidationModalProps } from "./AgyConsolidationModal";
 export {
-  AgyEscalateToSwarmDialog,
-  type AgyEscalateToSwarmDialogProps,
-} from "./AgyEscalateToSwarmDialog";
+  AgyEscalateToSwarmButton,
+  type AgyEscalateToSwarmButtonProps,
+} from "./AgyEscalateToSwarmButton";
 export { AgyUnificationDialogHost } from "./AgyUnificationDialogHost";
 export {
   openEscalateToSwarmDialog,

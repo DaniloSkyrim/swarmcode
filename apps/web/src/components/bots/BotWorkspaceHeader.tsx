@@ -8,6 +8,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { AgyBotRunControlBar } from "~/agy/bots";
+import { AgyEscalateToSwarmButton } from "~/agy/unification";
 import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
@@ -187,6 +188,11 @@ export function BotWorkspaceHeaderActions({
     <>
       <AgyBotRunControlBar
         botId={bot.id}
+        environmentId={environmentId ?? null}
+        threadId={threadId ?? null}
+      />
+      <AgyEscalateToSwarmButton
+        bot={bot}
         environmentId={environmentId ?? null}
         threadId={threadId ?? null}
       />

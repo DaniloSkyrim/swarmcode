@@ -5,6 +5,7 @@
     ".github/workflows/agy-sync.yml",
     "apps/mobile-nitro/src/state/agySwarm.ts",
     "apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/t3_bots.xml",
+    "apps/mobile/src/features/agent-awareness/notificationCategories.ts",
     "apps/mobile/src/features/agy/bots/AgyBotAutonomy.test.tsx",
     "apps/mobile/src/features/agy/bots/AgyBotRunControlBar.tsx",
     "apps/mobile/src/features/agy/bots/AgyPlaybookVersionsSheet.tsx",
@@ -24,6 +25,9 @@
     "apps/mobile/src/features/agy/swarm/MobileSwarmSummaryWidgets.tsx",
     "apps/mobile/src/features/agy/swarm/MobileSwarmSurgicalControls.tsx",
     "apps/mobile/src/features/agy/swarm/MobileSwarmV2.test.tsx",
+    "apps/mobile/src/features/agy/unification/MobileConsolidationModal.tsx",
+    "apps/mobile/src/features/agy/unification/MobileEscalateToSwarmModal.tsx",
+    "apps/mobile/src/features/agy/unification/MobileUnification.test.tsx",
     "apps/mobile/src/features/settings/AntigravityOrchestratorMobileSection.tsx",
     "apps/mobile/src/features/swarm-bot/BotArchetypeHatchPicker.test.tsx",
     "apps/mobile/src/features/swarm-bot/BotArchetypeHatchPicker.tsx",
@@ -52,6 +56,7 @@
     "apps/mobile/src/features/threads/SwarmBeeAvatar.tsx",
     "apps/mobile/src/features/threads/SwarmcodeBeeIcon.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmBar.tsx",
+    "apps/mobile/src/features/threads/ThreadSwarmSheet.test.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmSheet.tsx",
     "apps/mobile/src/features/threads/agy-slash-commands.test.ts",
     "apps/mobile/src/features/threads/agy-slash-commands.ts",
@@ -61,6 +66,8 @@
     "apps/mobile/src/state/agyNeedsYou.ts",
     "apps/mobile/src/state/agySwarm.ts",
     "apps/mobile/src/state/swarmBot.ts",
+    "apps/server/src/agy/AgyBotThreadRegistry.test.ts",
+    "apps/server/src/agy/AgyBotThreadRegistry.ts",
     "apps/server/src/agy/AgyDatabase.test.ts",
     "apps/server/src/agy/AgyDatabase.ts",
     "apps/server/src/agy/AgyLayers.ts",
@@ -104,6 +111,7 @@
     "apps/server/src/agy/swarm/AgySwarm.ts",
     "apps/server/src/agy/swarm/swarmBoard.test.ts",
     "apps/server/src/agy/swarm/swarmBoard.ts",
+    "apps/server/src/agy/swarm/swarmConsolidationCore.ts",
     "apps/server/src/agy/swarm/swarmDag.test.ts",
     "apps/server/src/agy/swarm/swarmDag.ts",
     "apps/server/src/agy/swarm/swarmModes.test.ts",
@@ -111,12 +119,15 @@
     "apps/server/src/agy/swarm/swarmRecovery.test.ts",
     "apps/server/src/agy/swarm/swarmRecovery.ts",
     "apps/server/src/agy/swarm/swarmRecoveryCore.ts",
+    "apps/server/src/agy/swarm/swarmUnification.test.ts",
+    "apps/server/src/agy/swarm/swarmUnification.ts",
     "apps/server/src/agy/swarm/swarmWorktreeConsolidator.test.ts",
     "apps/server/src/agy/swarm/swarmWorktreeConsolidator.ts",
     "apps/server/src/agy/swarmToolExposure.test.ts",
     "apps/server/src/agy/ws/agyBotsV2Handlers.ts",
     "apps/server/src/agy/ws/agyNeedsYouSpacesHandlers.ts",
     "apps/server/src/agy/ws/agySwarmV2Handlers.ts",
+    "apps/server/src/agy/ws/agyUnificationHandlers.ts",
     "apps/server/src/mcp/toolkits/agyBots/handlers.test.ts",
     "apps/server/src/mcp/toolkits/agyBots/handlers.ts",
     "apps/server/src/mcp/toolkits/agyBots/tools.ts",
@@ -144,6 +155,7 @@
     "apps/web/src/agy/bots/index.ts",
     "apps/web/src/agy/needs-you/AgyAuthHandoffCard.tsx",
     "apps/web/src/agy/needs-you/AgyCommandPaletteItems.tsx",
+    "apps/web/src/agy/needs-you/AgyGlobalShortcuts.tsx",
     "apps/web/src/agy/needs-you/AgyNeedsYouDrawer.tsx",
     "apps/web/src/agy/needs-you/AgyNeedsYouInboxView.tsx",
     "apps/web/src/agy/needs-you/AgyNeedsYouItemCard.tsx",
@@ -166,6 +178,13 @@
     "apps/web/src/agy/swarm/index.ts",
     "apps/web/src/agy/swarm/swarmFormatters.ts",
     "apps/web/src/agy/swarmTokens.css",
+    "apps/web/src/agy/unification/AgyConsolidationModal.tsx",
+    "apps/web/src/agy/unification/AgyEscalateToSwarmButton.tsx",
+    "apps/web/src/agy/unification/AgyEscalateToSwarmDialog.tsx",
+    "apps/web/src/agy/unification/AgyUnification.browser.test.tsx",
+    "apps/web/src/agy/unification/AgyUnificationDialogHost.tsx",
+    "apps/web/src/agy/unification/index.ts",
+    "apps/web/src/agy/unification/unificationDialogStore.ts",
     "apps/web/src/agy/useAgyOrchestratorPicker.tsx",
     "apps/web/src/agy/useAgyUiCommands.ts",
     "apps/web/src/components/CommandPaletteBotItems.test.tsx",
@@ -1187,6 +1206,54 @@
     {
       "file": "apps/server/src/mcp/toolkits/orchestrator/handlers.ts",
       "snippets": ["{ allowReadOnlySwarmMember: true }"]
+    },
+    {
+      "file": "apps/mobile/src/features/agent-awareness/foregroundNotificationBehavior.ts",
+      "snippets": ["extractAgentNotificationDeepLink"]
+    },
+    {
+      "file": "apps/mobile/src/features/agent-awareness/notificationNavigation.ts",
+      "snippets": ["import { EnvironmentId } from \"@t3tools/contracts\";"]
+    },
+    {
+      "file": "apps/mobile/src/features/agent-awareness/notificationPayload.ts",
+      "snippets": ["AGENT_NOTIFICATION_ACTIONS"]
+    },
+    {
+      "file": "apps/mobile/src/features/agent-awareness/notificationPermissions.ts",
+      "snippets": [
+        "import { registerAgentNotificationCategories } from \"./notificationCategories\";"
+      ]
+    },
+    {
+      "file": "apps/mobile/src/features/agent-awareness/notificationResponseConsumer.ts",
+      "snippets": [
+        "readonly handleResponse: (response: NotificationResponse) => void | Promise<void>;"
+      ]
+    },
+    {
+      "file": "apps/mobile/src/features/shortcuts/appShortcuts.ts",
+      "snippets": ["export const NEW_TASK_SHORTCUT_ID = \"new-task\";"]
+    },
+    {
+      "file": "apps/mobile/src/features/shortcuts/appShortcutsRuntime.ts",
+      "snippets": ["buildStaticShortcutActions"]
+    },
+    {
+      "file": "apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx",
+      "snippets": ["import { EnvironmentId, ThreadId } from \"@t3tools/contracts\";"]
+    },
+    {
+      "file": "apps/mobile/src/features/voice-input/VoiceInputProvider.tsx",
+      "snippets": ["dispatchVoiceTranscript"]
+    },
+    {
+      "file": "apps/mobile/src/features/voice-input/voiceDestination.ts",
+      "snippets": ["DEFAULT_PROVIDER_INTERACTION_MODE"]
+    },
+    {
+      "file": "apps/mobile/src/features/voice-input/voiceInputSession.ts",
+      "snippets": ["Optional interceptor to redirect committed transcripts"]
     }
   ]
 }
