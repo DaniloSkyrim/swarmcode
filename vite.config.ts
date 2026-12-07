@@ -45,6 +45,11 @@ const includesTestProject = (project: string) => ownedTestProjects?.has(project)
 
 const RESTRICTED_IMPORT_PATHS = [
   {
+    name: "effect",
+    message:
+      'Import Effect modules from their subpath (`import * as Effect from "effect/Effect"`) instead of the `effect` barrel.',
+  },
+  {
     name: "react-native",
     importNames: ["FlatList"],
     message:
@@ -71,6 +76,20 @@ const RESTRICTED_IMPORT_PATHS = [
     importNames: ["RefreshControl"],
     message:
       "Use RefreshControl from src/components/ui/RefreshControl: Android bottom sheets own the pull at the top, so it steps aside there.",
+  },
+];
+
+const RESTRICTED_GLOBAL_IMPORT_PATTERNS = [
+  {
+    group: ["**/.repos/**", ".repos/**"],
+    message: "Never import from .repos/; it is a read-only reference directory.",
+  },
+];
+
+const RESTRICTED_CLIENT_ANALYTICS_PATTERNS = [
+  {
+    group: ["posthog-js", "@posthog/*", "mixpanel-browser", "@amplitude/*", "@segment/*"],
+    message: "Clients never load a browser analytics SDK; telemetry flows through the server.",
   },
 ];
 
@@ -312,13 +331,17 @@ export default defineConfig({
       "typescript/unbound-method": "off",
       "eslint/no-restricted-imports": [
         "error",
-        { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
+        {
+          paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+          patterns: RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+        },
       ],
       "t3code/no-global-process-runtime": "error",
       "t3code/no-inline-schema-compile": "error",
       "t3code/no-low-value-comments": "error",
       "t3code/no-manual-effect-runtime-in-tests": "error",
       "t3code/no-native-title-tooltip": "error",
+      "t3code/no-service-layer-alias-import": "error",
       // Test files only (the rule checks the filename).
       "t3code/no-polling-loop-in-tests": "error",
       "t3code/no-layout-command-approval-writes": "error",
@@ -432,14 +455,53 @@ export default defineConfig({
             "error",
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                ...RESTRICTED_CLIENT_ANALYTICS_PATTERNS,
+                ...RESTRICTED_UI_VARIANT_PATTERNS,
+              ],
             },
           ],
         },
       },
       {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
-        rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: RESTRICTED_IMPORT_PATHS,
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                ...RESTRICTED_CLIENT_ANALYTICS_PATTERNS,
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/web/src/**"],
+        excludeFiles: ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
+        rules: { "t3code/no-inline-style-tag": "error" },
+      },
+      {
+        files: ["apps/web/src/**/*.browser.test.{ts,tsx}"],
+        rules: { "t3code/no-browser-test-lifecycle-hooks": "error" },
+      },
+      {
+        files: ["apps/desktop/src/**", "apps/mobile-nitro/src/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                ...RESTRICTED_CLIENT_ANALYTICS_PATTERNS,
+              ],
+            },
+          ],
+        },
       },
       {
         // The server and every client load a forge's shared definition, so a UI runtime
@@ -451,6 +513,7 @@ export default defineConfig({
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
                 {
                   group: [
                     "react",
@@ -486,6 +549,7 @@ export default defineConfig({
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
                 {
                   group: [
                     "@t3tools/source-control-*/client/*",
@@ -496,7 +560,122 @@ export default defineConfig({
                   message:
                     "A forge's client entry is UI-only; the server reads its `shared/definition`.",
                 },
+                {
+                  group: ["**/*Copy", "**/*Copy.ts", "**/*Copy.tsx"],
+                  message:
+                    "Server code must not import client *Copy translation modules; clients localize server data.",
+                },
               ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/server/src/**"],
+        excludeFiles: [
+          "**/*.{test,spec,testkit}.{ts,tsx}",
+          "apps/server/src/bin.ts",
+          "apps/server/src/binMain.ts",
+          "apps/server/src/server.ts",
+          "apps/server/src/startupAccess.ts",
+          "apps/server/src/cli/managedChatGptToken.ts",
+          "apps/server/src/mcp/AcpMcpStdioBridge.ts",
+          "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "apps/server/src/preview/ServerBrowser.ts",
+          "apps/server/src/process/launchedChild.ts",
+          "apps/server/src/process/providerProcesses.ts",
+          "apps/server/src/provider/CodexChatGptSessionLock.ts",
+        ],
+        rules: { "t3code/no-manual-effect-runtime-in-services": "error" },
+      },
+      {
+        files: ["packages/provider-*/src/server/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                {
+                  group: ["**/apps/server/**"],
+                  message:
+                    "Provider packages must not import from apps/server; depend on @t3tools/provider-core instead.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["packages/provider-*/src/client/**", "packages/provider-*/src/client.ts"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                {
+                  group: ["node:*", "../server/*", "../../server/*", "**/apps/server/**"],
+                  message:
+                    "Provider client definitions load in browsers and React Native; keep Node and server code out.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["scripts/metrics/{server,web,mobile,wire}/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                {
+                  group: ["../server/*", "../web/*", "../mobile/*", "../wire/*"],
+                  message:
+                    "Benchmarks share helpers via scripts/metrics/core, never by importing sibling benchmarks.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["scripts/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "yargs",
+                  message:
+                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+                },
+                {
+                  name: "commander",
+                  message:
+                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+                },
+                {
+                  name: "minimist",
+                  message:
+                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+                },
+                {
+                  name: "cac",
+                  message:
+                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+                },
+              ],
+              patterns: RESTRICTED_GLOBAL_IMPORT_PATTERNS,
             },
           ],
         },
@@ -504,7 +683,18 @@ export default defineConfig({
       {
         files: ["apps/mobile/src/**"],
         rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                ...RESTRICTED_CLIENT_ANALYTICS_PATTERNS,
+              ],
+            },
+          ],
           "t3code/no-mobile-uniwind-theme-escape-hatches": "error",
+          "t3code/no-reanimated-with-repeat": "error",
           "t3code/require-registered-list-scroll": "error",
         },
       },
@@ -655,6 +845,8 @@ export default defineConfig({
           "apps/mobile/src/**",
           "packages/client-runtime/src/**",
           "packages/contracts/src/**",
+          "packages/provider-*/src/client/**",
+          "packages/provider-*/src/client.ts",
           "packages/shared/src/**",
         ],
         excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],

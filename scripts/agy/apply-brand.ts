@@ -13,6 +13,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const NAME = "Swarmcode";
 const APP_ID = "io.github.daniloskyrim.swarmcode";
+const NSIS_SHORTCUT_DESCRIPTION_MAX_LENGTH = 259;
+const NSIS_SHORTCUT_DESCRIPTION = `${NAME} is an unofficial fork of T3 Code, not affiliated with T3 Tools, Inc. An open-source desktop app for coding agents that works with your existing agent subscriptions.`;
 const rebrand = (text: string) => text.replaceAll("T3 Code", NAME);
 const rebrandAll = (text: string) => text.replaceAll("T3 Code", NAME).replaceAll("R3 Code", NAME);
 
@@ -293,7 +295,7 @@ const edits = (
       // corrupts the .lnk, which blanks the icon in Start and Task Manager.
       [
         `"T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely."`,
-        `"${NAME} is an unofficial fork of T3 Code, not affiliated with T3 Tools, Inc. An open-source desktop app for coding agents that works with your existing agent subscriptions."`,
+        JSON.stringify(NSIS_SHORTCUT_DESCRIPTION),
       ],
       // The package name is the install folder; "t3code" would share the official app's.
       [
@@ -649,6 +651,11 @@ const applyBrand = Effect.fn("applyBrand")(function* (checkOnly: boolean) {
     if (!(yield* fs.exists(path.join(root, file)))) problems.push(`missing: ${file}`);
   }
 
+  if (NSIS_SHORTCUT_DESCRIPTION.length > NSIS_SHORTCUT_DESCRIPTION_MAX_LENGTH) {
+    problems.push(
+      `NSIS shortcut description is ${NSIS_SHORTCUT_DESCRIPTION.length} chars (max ${NSIS_SHORTCUT_DESCRIPTION_MAX_LENGTH}).`,
+    );
+  }
   if (problems.length > 0) return yield* new AgyBrandCheckFailed({ problems });
   if (checkOnly) return yield* Effect.log("Swarmcode rebrand targets ok.");
 
