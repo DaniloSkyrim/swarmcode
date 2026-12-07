@@ -97,10 +97,16 @@ describe("repository policy invariants", () => {
     assert.equal(firstImport, 'import "./platform/globals.ts";');
   });
 
-  it("keeps relative markdown links in AGENTS.md and docs/internals resolvable", () => {
+  it("keeps relative markdown links in root docs, READMEs, and docs/internals resolvable", () => {
     const docsDir = NodePath.join(REPO_ROOT, "docs/internals");
     const markdownFiles = [
       NodePath.join(REPO_ROOT, "AGENTS.md"),
+      NodePath.join(REPO_ROOT, "README.md"),
+      NodePath.join(REPO_ROOT, "SECURITY.md"),
+      NodePath.join(REPO_ROOT, "docs/README.md"),
+      NodePath.join(REPO_ROOT, "apps/mobile/README.md"),
+      NodePath.join(REPO_ROOT, "infra/relay/README.md"),
+      NodePath.join(REPO_ROOT, "packages/client-runtime/README.md"),
       ...(NodeFS.existsSync(docsDir)
         ? NodeFS.readdirSync(docsDir)
             .filter((name) => name.endsWith(".md"))
@@ -128,6 +134,36 @@ describe("repository policy invariants", () => {
           `${NodePath.relative(REPO_ROOT, file)} links to missing path: ${rawTarget}`,
         );
       }
+    }
+  });
+
+  it("keeps .coderabbit.config.ts DOC_RULES pointing to existing files", () => {
+    const configText = NodeFS.readFileSync(
+      NodePath.join(REPO_ROOT, ".coderabbit.config.ts"),
+      "utf8",
+    );
+    const matches = [...configText.matchAll(/\bfiles:\s*"([^"]+)"/g)];
+    assert.isTrue(matches.length > 0);
+    for (const match of matches) {
+      const target = match[1]!;
+      assert.isTrue(
+        NodeFS.existsSync(NodePath.join(REPO_ROOT, target)),
+        `.coderabbit.config.ts references missing file: ${target}`,
+      );
+    }
+  });
+
+  it("uses Layer.mock instead of brittle Layer.succeed for WorkspacePaths stubs in project tests", () => {
+    const testFiles = walkFiles(NodePath.join(REPO_ROOT, "apps/server/src/project"), (file) =>
+      file.endsWith(".test.ts"),
+    );
+    for (const file of testFiles) {
+      const content = NodeFS.readFileSync(file, "utf8");
+      assert.notMatch(
+        content,
+        /Layer\.succeed\(\s*WorkspacePaths\.WorkspacePaths\b/,
+        `${NodePath.relative(REPO_ROOT, file)} uses brittle Layer.succeed(WorkspacePaths.WorkspacePaths, ...); use Layer.mock(WorkspacePaths.WorkspacePaths)({...}) instead`,
+      );
     }
   });
 });

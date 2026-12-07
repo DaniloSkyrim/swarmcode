@@ -123,10 +123,36 @@ export function mergePreservedUpstreamCatalog(
   );
 }
 
+const formatWrittenCatalogs = Effect.fn("r3I18n.formatWrittenCatalogs")(function* (
+  repoRoot: string,
+  files: ReadonlyArray<string>,
+) {
+  if (files.length === 0) return;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make("vp", ["fmt", ...files], {
+      cwd: repoRoot,
+      stderr: "pipe",
+    }),
+  );
+  const [output, errors, code] = yield* Effect.all(
+    [
+      Stream.mkString(Stream.decodeText(child.stdout)),
+      Stream.mkString(Stream.decodeText(child.stderr)),
+      child.exitCode,
+    ],
+    { concurrency: "unbounded" },
+  );
+  if (code !== 0) {
+    return yield* new CatalogError({ message: `vp fmt failed:\n${output}${errors}` });
+  }
+}, Effect.scoped);
+
 const updateCatalogs = Effect.fn("r3I18n.updateCatalogs")(function* (check: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const app = path.resolve(import.meta.dirname, "../apps/web");
+  const repoRoot = path.resolve(import.meta.dirname, "..");
+  const app = path.resolve(repoRoot, "apps/web");
   const upstreamDir = path.dirname(config.files.gt.output);
   const [all, upstream, existingUpstream, existingOverlay] = yield* Effect.all(
     [
@@ -155,6 +181,7 @@ const updateCatalogs = Effect.fn("r3I18n.updateCatalogs")(function* (check: bool
   );
 
   const problems: string[] = [];
+  const writtenFiles: string[] = [];
   for (const locale of [config.defaultLocale, ...config.locales]) {
     const baseFile = path.join(app, upstreamDir, `${locale}.json`);
     const overlayFile = path.join(app, OVERLAY_DIR, `${locale}.json`);
@@ -179,6 +206,7 @@ const updateCatalogs = Effect.fn("r3I18n.updateCatalogs")(function* (check: bool
         );
       } else {
         yield* fs.writeFileString(file, `${yield* encodeCatalog(expected)}\n`);
+        writtenFiles.push(file);
       }
     }
   }
@@ -186,6 +214,9 @@ const updateCatalogs = Effect.fn("r3I18n.updateCatalogs")(function* (check: bool
     return yield* new CatalogError({
       message: `${problems.join("\n")}\nRun \`vp run i18n:generate\` in apps/web.`,
     });
+  }
+  if (!check && writtenFiles.length > 0) {
+    yield* formatWrittenCatalogs(repoRoot, writtenFiles);
   }
   yield* Console.log(
     check ? "Web i18n catalogs match the source." : "Generated web i18n catalogs.",

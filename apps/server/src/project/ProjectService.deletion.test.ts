@@ -51,7 +51,7 @@ const layerServices = Layer.mergeAll(
   ProjectStore.layer,
   IdAllocator.layer,
   ThreadCommandExecutor.layer,
-  Layer.succeed(WorkspacePaths.WorkspacePaths, {
+  Layer.mock(WorkspacePaths.WorkspacePaths)({
     normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
     resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
       Effect.succeed({ absolutePath: `${workspaceRoot}/${relativePath}`, relativePath }),
