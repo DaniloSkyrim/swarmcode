@@ -220,10 +220,26 @@ describe("AgySpaceService", () => {
           AgySpaceService.spaceIdDirSegment("team_alpha"),
         );
         expect(AgySpaceService.spaceIdDirSegment("team.").endsWith(".")).toBe(false);
-        expect(AgySpaceService.spaceIdDirSegment("con")).toBe("_r_con");
+        expect(AgySpaceService.spaceIdDirSegment("con").startsWith("s_con_")).toBe(true);
         expect(AgySpaceService.spaceIdDirSegment("con")).not.toBe(
           AgySpaceService.spaceIdDirSegment("_r_con"),
         );
+        const longUpperId = SpaceId.make("A:".repeat(64));
+        const longLowerId = SpaceId.make("a:".repeat(64));
+        const longUpperSeg = AgySpaceService.spaceIdDirSegment(longUpperId);
+        const longLowerSeg = AgySpaceService.spaceIdDirSegment(longLowerId);
+        expect(longUpperSeg.length).toBeLessThanOrEqual(64);
+        expect(longLowerSeg.length).toBeLessThanOrEqual(64);
+        expect(longUpperSeg).not.toBe(longLowerSeg);
+        yield* spaces.upsert({ id: longUpperId, name: "Long Upper", memberBotIds: [BOT_A] });
+        yield* spaces.writeArtifact({
+          spaceId: longUpperId,
+          relativePath: "long.txt",
+          content: "LONG_OK",
+        });
+        expect(
+          (yield* spaces.readArtifact({ spaceId: longUpperId, relativePath: "long.txt" })).content,
+        ).toBe("LONG_OK");
 
         const spaceUpper = (yield* spaces.upsert({
           id: SpaceId.make("TeamAlpha"),

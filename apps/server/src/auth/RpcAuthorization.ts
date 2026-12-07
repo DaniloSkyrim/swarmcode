@@ -430,14 +430,8 @@ const needsYouAuthHandoffGuardItemId = (method: string, payload: unknown): strin
     method === AGY_BOTS_V2_WS_METHODS.needsYouDismiss ||
     method === AGY_BOTS_V2_WS_METHODS.needsYouReopen ||
     method === AGY_BOTS_V2_WS_METHODS.needsYouSnooze ||
-    method === AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze
-  ) {
-    return itemId.trim();
-  }
-  if (
-    method === AGY_BOTS_V2_WS_METHODS.needsYouResolve &&
-    "actionType" in payload &&
-    (payload as { readonly actionType?: unknown }).actionType === "dismiss"
+    method === AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze ||
+    method === AGY_BOTS_V2_WS_METHODS.needsYouResolve
   ) {
     return itemId.trim();
   }

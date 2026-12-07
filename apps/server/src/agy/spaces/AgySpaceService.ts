@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
 import {
@@ -214,15 +216,16 @@ function rowToArtifact(row: ArtifactRow): AgySpaceArtifact {
   };
 }
 
-const WINDOWS_RESERVED_DEVICE_PATTERN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
-
-/** Strictly injective, case-insensitive FS & Windows safe directory name (only `[a-z0-9-]` pass literally). */
+/** Bounded, case-insensitive FS & Windows safe directory name (always <= 60 lowercase ASCII chars). */
 export function spaceIdDirSegment(spaceId: string): string {
-  const escaped = spaceId.replace(
-    /[^a-z0-9-]/g,
-    (ch) => `_x${ch.codePointAt(0)!.toString(16).toLowerCase()}_`,
-  );
-  return WINDOWS_RESERVED_DEVICE_PATTERN.test(escaped) ? `_r_${escaped}` : escaped;
+  const slug =
+    spaceId
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 32) || "space";
+  const digest = NodeCrypto.createHash("sha256").update(spaceId, "utf8").digest("hex").slice(0, 24);
+  return `s_${slug}_${digest}`;
 }
 
 function isWithinDirectory(root: string, candidate: string, sep: string): boolean {

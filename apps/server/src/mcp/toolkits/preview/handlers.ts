@@ -240,12 +240,13 @@ const BROWSER_SUBMIT_KEYS = new Set(["enter", "numpadenter", "return", "space", 
 const hashJson = (value: unknown) => Hash.string(JSON.stringify(value));
 
 const isBrowserSubmitAct = (action: string, decoded: Record<string, unknown>): boolean => {
-  if (action === "evaluate") return true;
+  if (action === "evaluate" || action === "drag") return true;
   if (action === "type") return decoded.submit === true;
   if (action === "press") {
     if (typeof decoded.key !== "string") return false;
-    if (decoded.key === " ") return true;
-    return BROWSER_SUBMIT_KEYS.has(decoded.key.trim().toLowerCase());
+    return decoded.key
+      .split("+")
+      .some((part) => part === " " || BROWSER_SUBMIT_KEYS.has(part.trim().toLowerCase()));
   }
   if (action === "click") {
     const selector = typeof decoded.selector === "string" ? decoded.selector.trim() : "";

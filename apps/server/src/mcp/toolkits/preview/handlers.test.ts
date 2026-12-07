@@ -456,6 +456,28 @@ describe("claimPreviewRecording", () => {
             code: "capability_denied",
           });
         }
+        for (const key of [
+          "Control+Enter",
+          "Meta+Enter",
+          "Shift+Enter",
+          "Alt+Enter",
+          "ControlOrMeta+Enter",
+          "Control+NumpadEnter",
+          "Shift+Space",
+        ]) {
+          const err = yield* directToolkit
+            .handle("preview_act", { action: "press", key })
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+          expect(err).toMatchObject({ code: "capability_denied" });
+        }
+        const dragErr = yield* directToolkit
+          .handle("preview_act", {
+            action: "drag",
+            source: 'role=button[name="Submit Payment"]',
+            target: 'role=button[name="Submit Payment"]',
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+        expect(dragErr).toMatchObject({ code: "capability_denied" });
         expect(requests).toHaveLength(0);
 
         yield* directToolkit
@@ -517,6 +539,28 @@ describe("claimPreviewRecording", () => {
               Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
             );
           expect(chainedErr).toMatchObject({ code: "capability_denied" });
+          const workerChordErr = yield* dbWorkerToolkit
+            .handle("preview_act", { action: "press", key: "Control+Enter" })
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.flip,
+              Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+            );
+          expect(workerChordErr).toMatchObject({ code: "capability_denied" });
+          const workerDragErr = yield* dbWorkerToolkit
+            .handle("preview_act", {
+              action: "drag",
+              source: 'css=button[type="submit"]',
+              target: 'css=button[type="submit"]',
+            })
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.flip,
+              Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+            );
+          expect(workerDragErr).toMatchObject({ code: "capability_denied" });
         }).pipe(Effect.provide(dbLayer));
 
         // 3. Ephemeral swarm worker (via AgySwarm.memberForThread -> coordinatorThreadId) MUST NOT bypass browser_submit!

@@ -1200,6 +1200,20 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     const item = decoded.item;
     const nowIso = DateTime.formatIso(yield* DateTime.now);
 
+    if (
+      item.kind === "auth_handoff" &&
+      input.actionType !== "open_browser_takeover" &&
+      input.actionType !== "resume_after_auth" &&
+      input.actionType !== "cancel_handoff" &&
+      input.actionType !== "dismiss"
+    ) {
+      return yield* new AgyNeedsYouError({
+        operation: input.actionType,
+        itemId: item.id,
+        message: `Action "${input.actionType}" is not allowed for auth_handoff items.`,
+      });
+    }
+
     switch (input.actionType) {
       case "approve":
       case "approve_session":
@@ -1326,6 +1340,13 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       }
 
       case "open_browser_takeover": {
+        if (item.status !== "open" && item.status !== "snoozed") {
+          return yield* new AgyNeedsYouError({
+            operation: "open_browser_takeover",
+            itemId: item.id,
+            message: `Cannot open browser takeover for an auth_handoff item with status "${item.status}".`,
+          });
+        }
         const handoff = item.authHandoff;
         if (handoff === null) {
           return yield* new AgyNeedsYouError({

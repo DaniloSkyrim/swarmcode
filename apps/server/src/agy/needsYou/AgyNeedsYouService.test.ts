@@ -767,6 +767,33 @@ describe("AgyNeedsYouService", () => {
               _tag: "EnvironmentAuthorizationError",
               requiredPermission: AuthPreviewOperateScope,
             });
+            for (const actionType of ["retry", "redirect"] as const) {
+              expect(
+                yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouResolve]({
+                  itemId: reopened.item.id,
+                  actionType,
+                  ...(actionType === "redirect" ? { instruction: "skip" } : {}),
+                }).pipe(Effect.flip),
+              ).toMatchObject({
+                _tag: "EnvironmentAuthorizationError",
+                requiredPermission: AuthPreviewOperateScope,
+              });
+              const serviceErr = yield* ny
+                .resolve({
+                  itemId: reopened.item.id,
+                  actionType,
+                  ...(actionType === "redirect" ? { instruction: "skip" } : {}),
+                })
+                .pipe(Effect.flip);
+              expect(serviceErr._tag).toBe("AgyNeedsYouError");
+            }
+            const staleTakeoverErr = yield* ny
+              .resolve({
+                itemId: conflictItem.id,
+                actionType: "open_browser_takeover",
+              })
+              .pipe(Effect.flip);
+            expect(staleTakeoverErr._tag).toBe("AgyNeedsYouError");
             expect(
               yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouReopen]({
                 itemId: conflictItem.id,
