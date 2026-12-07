@@ -74,9 +74,12 @@ function rehydrateMembersByName(
   next: AgySwarmSnapshot,
 ): { readonly members: ReadonlyArray<AgySwarmMember>; readonly missingBrief: boolean } {
   const sameSwarm = previous !== null && previous.id === next.id;
-  const previousBriefByName = new Map<string, string | null>();
+  const previousBriefByName = new Map<string, string>();
   if (sameSwarm) {
     for (const member of previous.members) {
+      if (member.briefOmitted === true || member.brief === null) {
+        continue;
+      }
       previousBriefByName.set(member.name, member.brief);
     }
   }
@@ -86,11 +89,12 @@ function rehydrateMembersByName(
       return member;
     }
     const { briefOmitted: _omitted, ...rest } = member;
-    if (sameSwarm && previousBriefByName.has(member.name)) {
-      return { ...rest, brief: previousBriefByName.get(member.name) ?? null };
+    const prevBrief = sameSwarm ? previousBriefByName.get(member.name) : undefined;
+    if (prevBrief !== undefined && prevBrief !== null) {
+      return { ...rest, brief: prevBrief };
     }
     missingBrief = true;
-    return { ...rest, brief: null };
+    return { ...rest, brief: null, briefOmitted: true };
   });
   return { members, missingBrief };
 }
@@ -143,10 +147,12 @@ export function mergeDeltaSwarmSnapshotWithStatus(
         needsResync: missingBrief,
       };
     }
-    // Base-head mismatch: retain prior posts (never wipe to []) and request full resync.
+    // Base-head mismatch: retain prior posts and their true head (never advance to next.head)
+    // so subsequent deltas cannot falsely match a skipped head before full resync succeeds.
     return {
       snapshot: {
         ...rest,
+        head: sameSwarm ? previous.head : 0,
         members,
         posts: sameSwarm ? previous.posts : [],
       },
@@ -173,6 +179,7 @@ export function mergeDeltaSwarmSnapshotWithStatus(
   return {
     snapshot: {
       ...rest,
+      head: sameSwarm ? previous.head : 0,
       members,
       posts: sameSwarm ? previous.posts : [],
     },
@@ -212,22 +219,30 @@ export function hydrateSessionSwarmSnapshotStream<E, R, E2 = never, R2 = never>(
           currentSnapshot = snapshot;
 
           if (!needsResync || fetchFullSnapshot === undefined || snapshot === null) {
+            if (!needsResync) {
+              lastResyncKey = null;
+            }
             return snapshot;
           }
 
-          const resyncKey = `${snapshot.id}:${snapshot.head}`;
+          const missingBriefNames = snapshot.members
+            .filter((member) => member.briefOmitted === true)
+            .map((member) => member.name)
+            .join(",");
+          const resyncKey = `${snapshot.id}:${next?.head ?? snapshot.head}:${snapshot.head}:${missingBriefNames}`;
           if (lastResyncKey === resyncKey) {
             return snapshot;
           }
-          lastResyncKey = resyncKey;
 
           const resynced = yield* fetchFullSnapshot(session).pipe(
             Effect.orElseSucceed(() => undefined),
           );
           if (resynced !== undefined) {
             currentSnapshot = resynced;
+            lastResyncKey = resynced === null ? null : resyncKey;
             return resynced;
           }
+          lastResyncKey = null;
           return snapshot;
         }),
       ),

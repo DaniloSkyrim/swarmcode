@@ -120,6 +120,7 @@ it("retains previous.posts (never wipes to []) and signals needsResync on postsB
 
   const merged = mergeDeltaSwarmSnapshotWithStatus(initial, mismatched);
   assert.isTrue(merged.needsResync);
+  assert.strictEqual(merged.snapshot?.head, 2);
   assert.deepStrictEqual(
     merged.snapshot?.posts.map((p) => p.seq),
     [1, 2],
@@ -210,3 +211,138 @@ it("rehydrates briefOmitted strictly by member.name even when members are added,
     assert.isUndefined(member.briefOmitted);
   }
 });
+
+it.effect(
+  "retries resync on subsequent delta after transient fetchFullSnapshot failure with zero post holes",
+  () =>
+    Effect.gen(function* () {
+      const fakeSession = {} as RpcSession;
+      const initial = makeSnapshot();
+      const gapFrame = makeSnapshot({
+        posts: [],
+        postsOmitted: true,
+        postsDelta: [makePost(5, "beta", "Skipped seqs 3..4")],
+        postsBaseHead: 4,
+        head: 5,
+      });
+      const nextDelta = makeSnapshot({
+        posts: [],
+        postsOmitted: true,
+        postsDelta: [makePost(6, "alpha", "After gap")],
+        postsBaseHead: 5,
+        head: 6,
+      });
+      const fullResynced = makeSnapshot({
+        posts: [
+          makePost(1, "coordinator", "Start"),
+          makePost(2, "alpha", "Working"),
+          makePost(3, "alpha", "Mid 1"),
+          makePost(4, "beta", "Mid 2"),
+          makePost(5, "beta", "Skipped seqs 3..4"),
+          makePost(6, "alpha", "After gap"),
+        ],
+        head: 6,
+      });
+
+      let fetchCount = 0;
+      const hydrated = hydrateSessionSwarmSnapshotStream(
+        Stream.fromIterable([
+          [fakeSession, initial] as const,
+          [fakeSession, gapFrame] as const,
+          [fakeSession, nextDelta] as const,
+        ]),
+        () =>
+          Effect.suspend(() => {
+            fetchCount += 1;
+            if (fetchCount === 1) {
+              return Effect.fail("transient network blip");
+            }
+            return Effect.succeed(fullResynced);
+          }),
+      );
+
+      const emitted = [...(yield* Stream.runCollect(hydrated))];
+      assert.strictEqual(fetchCount, 2);
+      assert.lengthOf(emitted, 3);
+      // Frame 2 failed resync transiently -> keeps true head 2 and posts [1, 2].
+      assert.strictEqual(emitted[1]?.head, 2);
+      assert.deepStrictEqual(
+        emitted[1]?.posts.map((p) => p.seq),
+        [1, 2],
+      );
+      // Frame 3 does NOT falsely match head 5 -> retries resync and recovers [1..6].
+      assert.strictEqual(emitted[2]?.head, 6);
+      assert.deepStrictEqual(
+        emitted[2]?.posts.map((p) => p.seq),
+        [1, 2, 3, 4, 5, 6],
+      );
+    }),
+);
+
+it.effect(
+  "keeps missingBrief flagged after transient resync failure and recovers full brief on retry",
+  () =>
+    Effect.gen(function* () {
+      const fakeSession = {} as RpcSession;
+      const initial = makeSnapshot({
+        members: [makeMember("coordinator", null), makeMember("alpha", "Alpha brief")],
+      });
+      const omittedGammaFrame1 = makeSnapshot({
+        posts: [],
+        postsOmitted: true,
+        postsBaseHead: 2,
+        head: 2,
+        members: [
+          makeMember("coordinator", null),
+          makeMember("alpha", null, { briefOmitted: true }),
+          makeMember("gamma", null, { briefOmitted: true }),
+        ],
+      });
+      const omittedGammaFrame2 = makeSnapshot({
+        posts: [],
+        postsOmitted: true,
+        postsBaseHead: 2,
+        head: 2,
+        members: [
+          makeMember("coordinator", null),
+          makeMember("alpha", null, { briefOmitted: true }),
+          makeMember("gamma", null, { briefOmitted: true }),
+        ],
+      });
+      const fullResynced = makeSnapshot({
+        members: [
+          makeMember("coordinator", null),
+          makeMember("alpha", "Alpha brief"),
+          makeMember("gamma", "Gamma recovered brief"),
+        ],
+      });
+
+      let fetchCount = 0;
+      const hydrated = hydrateSessionSwarmSnapshotStream(
+        Stream.fromIterable([
+          [fakeSession, initial] as const,
+          [fakeSession, omittedGammaFrame1] as const,
+          [fakeSession, omittedGammaFrame2] as const,
+        ]),
+        () =>
+          Effect.suspend(() => {
+            fetchCount += 1;
+            if (fetchCount === 1) {
+              return Effect.fail("transient snapshot error");
+            }
+            return Effect.succeed(fullResynced);
+          }),
+      );
+
+      const emitted = [...(yield* Stream.runCollect(hydrated))];
+      assert.strictEqual(fetchCount, 2);
+      assert.lengthOf(emitted, 3);
+      const gammaAfterFailure = emitted[1]?.members.find((m) => m.name === "gamma");
+      assert.strictEqual(gammaAfterFailure?.brief, null);
+      assert.strictEqual(gammaAfterFailure?.briefOmitted, true);
+
+      const gammaRecovered = emitted[2]?.members.find((m) => m.name === "gamma");
+      assert.strictEqual(gammaRecovered?.brief, "Gamma recovered brief");
+      assert.isUndefined(gammaRecovered?.briefOmitted);
+    }),
+);

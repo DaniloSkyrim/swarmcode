@@ -213,6 +213,19 @@ async function executeMockCommand(
   const name = command.label ?? "unknown";
   commandHarness.calls.push({ command: name, input: value.input });
   if (name === "worktreePreview") {
+    const input = value.input as { readonly names?: ReadonlyArray<string> } | undefined;
+    if (input?.names && input.names.length > 0) {
+      const byName = new Map(
+        commandHarness.worktreePreviewResult.items.map((item) => [item.name, item]),
+      );
+      const reordered = input.names
+        .map((itemName) => byName.get(itemName))
+        .filter((item): item is NonNullable<typeof item> => item !== undefined);
+      return AsyncResult.success({
+        ...commandHarness.worktreePreviewResult,
+        items: reordered,
+      });
+    }
     return AsyncResult.success(commandHarness.worktreePreviewResult);
   }
   if (name === "worktreeDiff") {
@@ -510,7 +523,7 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
 }
 
 describe("Swarm v2 Web UI", () => {
-  it("SwarmStrategyPicker updates composer text for all 4 presets, supports clear, and hides on /swarm board", async () => {
+  it("SwarmStrategyPicker updates composer text for strategies, budget presets, and role model hints, supports clear, and hides on /swarm board (including stacked)", async () => {
     resetHarness();
     const onBudgetChange = vi.fn();
 
@@ -528,38 +541,100 @@ describe("Swarm v2 Web UI", () => {
       );
     }
 
-    await using screen = await render(<PickerHarness />);
-    await userEvent.click(screen.getByTestId("swarm-strategy-picker-trigger"));
-    await expect.element(page.getByTestId("swarm-strategy-picker-popover")).toBeVisible();
-    await expect
-      .element(page.getByTestId("swarm-strategy-option-coordinator_specialists"))
-      .toBeVisible();
-    await expect.element(page.getByTestId("swarm-strategy-option-fanout_fanin")).toBeVisible();
-    await expect.element(page.getByTestId("swarm-strategy-option-staged_pipeline")).toBeVisible();
-    await expect.element(page.getByTestId("swarm-strategy-option-adversarial")).toBeVisible();
+    {
+      await using screen = await render(<PickerHarness />);
+      await userEvent.click(screen.getByTestId("swarm-strategy-picker-trigger"));
+      await expect.element(page.getByTestId("swarm-strategy-picker-popover")).toBeVisible();
+      await expect
+        .element(page.getByTestId("swarm-strategy-option-coordinator_specialists"))
+        .toBeVisible();
+      await expect.element(page.getByTestId("swarm-strategy-option-fanout_fanin")).toBeVisible();
+      await expect.element(page.getByTestId("swarm-strategy-option-staged_pipeline")).toBeVisible();
+      await expect.element(page.getByTestId("swarm-strategy-option-adversarial")).toBeVisible();
 
-    await userEvent.click(page.getByTestId("swarm-strategy-option-staged_pipeline"));
-    await expect
-      .element(screen.getByTestId("composer-text-preview"))
-      .toHaveTextContent("/teamwork --strategy=staged_pipeline Build the billing dashboard");
+      await userEvent.click(page.getByTestId("swarm-strategy-option-staged_pipeline"));
+      await expect
+        .element(page.getByTestId("composer-text-preview"))
+        .toHaveTextContent("/teamwork --strategy=staged_pipeline Build the billing dashboard");
 
-    await userEvent.click(page.getByTestId("swarm-strategy-budget-compact"));
-    expect(onBudgetChange).toHaveBeenCalledWith(
-      "compact",
-      expect.objectContaining({ maxTokensPerRun: 200_000 }),
-    );
+      await userEvent.click(page.getByTestId("swarm-strategy-budget-compact"));
+      expect(onBudgetChange).toHaveBeenCalledWith(
+        "compact",
+        expect.objectContaining({ maxTokensPerRun: 200_000 }),
+      );
+      await expect
+        .element(page.getByTestId("composer-text-preview"))
+        .toHaveTextContent(
+          "/teamwork --strategy=staged_pipeline --budget=light Build the billing dashboard",
+        );
 
-    await userEvent.click(page.getByTestId("swarm-strategy-clear"));
-    await expect
-      .element(screen.getByTestId("composer-text-preview"))
-      .toHaveTextContent("/teamwork Build the billing dashboard");
+      await userEvent.click(page.getByTestId("swarm-strategy-role-hints-toggle"));
+      const explorerInput = page.getByTestId("swarm-strategy-role-hint-explorer");
+      await expect.element(explorerInput).toBeVisible();
+      await userEvent.type(explorerInput, "claude-opus-4-6");
+      await expect
+        .element(page.getByTestId("composer-text-preview"))
+        .toHaveTextContent(
+          "/teamwork --strategy=staged_pipeline --budget=light --role-model=explorer=claude-opus-4-6 Build the billing dashboard",
+        );
 
-    await using boardScreen = await render(
-      <SwarmStrategyPicker composerText="/swarm board" onComposerTextChange={vi.fn()} />,
-    );
-    await expect
-      .element(boardScreen.getByTestId("swarm-strategy-picker-trigger"))
-      .not.toBeInTheDocument();
+      // Clearing budget and role model hint strips the directives cleanly.
+      await userEvent.click(page.getByTestId("swarm-strategy-budget-none"));
+      await expect
+        .element(page.getByTestId("composer-text-preview"))
+        .toHaveTextContent(
+          "/teamwork --strategy=staged_pipeline --role-model=explorer=claude-opus-4-6 Build the billing dashboard",
+        );
+
+      await userEvent.clear(explorerInput);
+      await expect
+        .element(page.getByTestId("composer-text-preview"))
+        .toHaveTextContent("/teamwork --strategy=staged_pipeline Build the billing dashboard");
+
+      await userEvent.click(page.getByTestId("swarm-strategy-clear"));
+      await expect
+        .element(page.getByTestId("composer-text-preview"))
+        .toHaveTextContent("/teamwork Build the billing dashboard");
+    }
+
+    // Works with ZERO optional callbacks (ChatComposer mount shape).
+    function UnwiredPickerHarness() {
+      const [text, setText] = useState("/swarm --strategy=staged_pipeline Ship release");
+      return (
+        <div>
+          <SwarmStrategyPicker composerText={text} onComposerTextChange={setText} />
+          <output data-testid="unwired-composer-preview">{text}</output>
+        </div>
+      );
+    }
+
+    {
+      await using unwiredScreen = await render(<UnwiredPickerHarness />);
+      await userEvent.click(unwiredScreen.getByTestId("swarm-strategy-picker-trigger"));
+      await expect.element(page.getByTestId("swarm-strategy-budget-extended")).toBeVisible();
+      await userEvent.click(page.getByTestId("swarm-strategy-budget-extended"));
+      await expect
+        .element(page.getByTestId("unwired-composer-preview"))
+        .toHaveTextContent("/swarm --strategy=staged_pipeline --budget=deep Ship release");
+    }
+
+    {
+      await using boardScreen = await render(
+        <SwarmStrategyPicker composerText="/swarm board" onComposerTextChange={vi.fn()} />,
+      );
+      await expect
+        .element(boardScreen.getByTestId("swarm-strategy-picker-trigger"))
+        .not.toBeInTheDocument();
+    }
+
+    {
+      await using stackedBoardScreen = await render(
+        <SwarmStrategyPicker composerText="/plan /swarm board" onComposerTextChange={vi.fn()} />,
+      );
+      await expect
+        .element(stackedBoardScreen.getByTestId("swarm-strategy-picker-trigger"))
+        .not.toBeInTheDocument();
+    }
   });
 
   it("SwarmOverview renders strategy badge, DAG progress, budget burn modal, timeline preview, executive summary, and pause/resume", async () => {
@@ -822,6 +897,29 @@ describe("Swarm v2 Web UI", () => {
           .first(),
       )
       .toBeVisible();
+
+    // Reordering branches passes `names: orderedNames` to worktreePreview and refreshes with the new order.
+    await userEvent.click(page.getByTestId("swarm-consolidate-move-down-alpha"));
+    expect(
+      commandHarness.calls.some(
+        (call) =>
+          call.command === "worktreePreview" &&
+          JSON.stringify((call.input as { names?: string[] }).names) ===
+            JSON.stringify(["beta", "alpha"]),
+      ),
+    ).toBe(true);
+
+    const previewCallsBeforeRefresh = commandHarness.calls.filter(
+      (call) => call.command === "worktreePreview",
+    ).length;
+    await userEvent.click(page.getByTestId("swarm-consolidate-refresh"));
+    const previewCallsAfterRefresh = commandHarness.calls.filter(
+      (call) => call.command === "worktreePreview",
+    );
+    expect(previewCallsAfterRefresh.length).toBeGreaterThan(previewCallsBeforeRefresh);
+    expect(
+      (previewCallsAfterRefresh.at(-1)?.input as { names?: string[] } | undefined)?.names,
+    ).toEqual(["beta", "alpha"]);
 
     await userEvent.click(page.getByTestId("swarm-consolidate-land-clean"));
     expect(
