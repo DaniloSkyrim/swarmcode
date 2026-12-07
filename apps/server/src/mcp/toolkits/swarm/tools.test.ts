@@ -1,12 +1,15 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { BotId, EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as AgyBotThreadRegistry from "../../../agy/AgyBotThreadRegistry.ts";
 import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
+import * as AgySwarmUnificationService from "../../../agy/swarm/swarmUnification.ts";
+import * as BotService from "../../../bots/BotService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -422,4 +425,265 @@ it.effect(
       }
     });
   },
+);
+
+it.effect(
+  "blocks stateless swarm workers, their subagents, and fenced links from abusing t3_swarm consolidate learnings",
+  () =>
+    Effect.gen(function* () {
+      const ownerBotId = BotId.make("bot:owner-ada");
+      const linkedBotId = BotId.make("bot:linked-scout");
+      const coordThreadId = ThreadId.make("thread:swarm-coord");
+      const statelessWorkerTid = ThreadId.make("thread:stateless-worker");
+      const subagentTid = ThreadId.make("thread:stateless-subagent");
+      const fencedCoordTid = ThreadId.make("thread:fenced-coord");
+      const fencedOrigin = {
+        sessionId: "session:peer-fenced",
+        label: "Fenced Peer",
+        access: "approval-required" as const,
+      };
+      let distillCalled = 0;
+      let capturedFencingOrigin: unknown = undefined;
+
+      const makeConsolidateEnv = (input: {
+        readonly callerThreadId: ThreadId;
+        readonly callerShell: Record<string, unknown>;
+        readonly extraShells?: ReadonlyMap<ThreadId, Record<string, unknown>>;
+        readonly member?: {
+          readonly role: "coordinator" | "worker";
+          readonly botId: BotId | null;
+          readonly readOnly: boolean;
+        } | null;
+        readonly registryBindings?: ReadonlyMap<ThreadId, AgyBotThreadRegistry.AgyBotThreadBinding>;
+      }) =>
+        Layer.mergeAll(
+          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("env:test"),
+            requestNamespace: input.callerThreadId,
+            thread: {
+              threadId: input.callerThreadId,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              providerSessionId: "session:consolidate",
+            },
+            client: undefined,
+            issuedAt: 0,
+            capabilities: new Set(["orchestration" as const]),
+          }),
+          Layer.mock(AgySwarm.AgySwarm)({
+            memberForThread: () =>
+              Effect.succeed(
+                input.member === undefined || input.member === null
+                  ? null
+                  : {
+                      swarmId: "swarm-cons-sec",
+                      memberName: input.member.role === "coordinator" ? "coordinator" : "worker-1",
+                      role: input.member.role,
+                      readOnly: input.member.readOnly,
+                      botId: input.member.botId,
+                      coordinatorThreadId: coordThreadId,
+                    },
+              ),
+            getStoredSwarmForConsolidation: () =>
+              Effect.succeed({
+                id: "swarm-cons-sec",
+                title: "Sec Swarm",
+                coordinatorThreadId:
+                  input.callerThreadId === fencedCoordTid ? fencedCoordTid : coordThreadId,
+                doneAt: null,
+                originBotId: ownerBotId,
+                originThreadId: null,
+                pendingConsolidationId: null,
+                latestConsolidationId: null,
+                members: [],
+                posts: [],
+                plan: null,
+              }),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (tid) =>
+              Effect.succeed(
+                (tid === input.callerThreadId
+                  ? input.callerShell
+                  : (input.extraShells?.get(tid) ?? null)) as never,
+              ),
+          }),
+          Layer.mock(BotService.BotService)({
+            get: ({ id }) =>
+              Effect.succeed(
+                id === ownerBotId
+                  ? ({
+                      id: ownerBotId,
+                      name: "Owner Ada",
+                      handle: "ada",
+                      archivedAt: null,
+                      provenance: { kind: "user" },
+                    } as never)
+                  : id === linkedBotId
+                    ? ({
+                        id: linkedBotId,
+                        name: "Linked Scout",
+                        handle: "scout",
+                        archivedAt: null,
+                        provenance: {
+                          kind: "thread",
+                          threadId: fencedCoordTid,
+                          threadTitle: "Peer",
+                          linkOrigin: fencedOrigin,
+                          createdAt: "2026-12-07T00:00:00.000Z",
+                        },
+                      } as never)
+                    : null,
+              ),
+          }),
+          Layer.mock(AgyBotThreadRegistry.AgyBotThreadRegistry)({
+            getBinding: (tid) => Effect.succeed(input.registryBindings?.get(tid) ?? null),
+            isReadOnly: (tid) =>
+              Effect.succeed(input.registryBindings?.get(tid)?.readOnly === true),
+          }),
+          Layer.succeed(AgySwarmUnificationService.AgySwarmUnificationService, {
+            escalateBotToSwarm: () => Effect.die("unused"),
+            applyLearnings: () => Effect.die("unused"),
+            distillLearnings: (_req, opts) => {
+              distillCalled += 1;
+              capturedFencingOrigin = opts?.fencingLinkOrigin;
+              return Effect.succeed({
+                proposal: {
+                  id: "cons-ok",
+                  swarmId: "swarm-cons-sec",
+                  swarmTitle: "Sec Swarm",
+                  status: "pending" as const,
+                  generatedAt: "2026-12-07T00:00:00.000Z",
+                  targets: [],
+                },
+                needsYouItemId: null,
+                reused: false,
+              });
+            },
+          }),
+        );
+
+      const baseShell = (id: ThreadId, extra: Record<string, unknown> = {}) => ({
+        id,
+        archivedAt: null,
+        deletedAt: null,
+        activeRunId: RunId.make("run:1"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        linkOrigin: null,
+        lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+        ...extra,
+      });
+
+      // 1. Writable stateless swarm worker is DENIED t3_swarm{action:"consolidate", op:"learnings"}.
+      const statelessDeps = makeConsolidateEnv({
+        callerThreadId: statelessWorkerTid,
+        callerShell: baseShell(statelessWorkerTid, {
+          lineage: {
+            rootThreadId: coordThreadId,
+            parentThreadId: coordThreadId,
+            relationshipToParent: null,
+            swarmMember: true,
+          },
+        }),
+        member: { role: "worker", botId: null, readOnly: false },
+      });
+      const statelessToolkit = yield* SwarmToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(statelessDeps)),
+        ),
+      );
+      const statelessRes = yield* statelessToolkit
+        .handle("t3_swarm", {
+          action: "consolidate",
+          op: "learnings",
+          targetBotIds: [ownerBotId],
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(statelessDeps));
+      assert.isTrue(statelessRes.at(-1)?.isFailure);
+      assert.strictEqual(
+        (statelessRes.at(-1)?.result as { code?: string })?.code,
+        "capability_denied",
+      );
+      assert.strictEqual(distillCalled, 0);
+
+      // 2. Subagent of a stateless swarm worker is ALSO denied t3_swarm consolidate learnings.
+      const subDeps = makeConsolidateEnv({
+        callerThreadId: subagentTid,
+        callerShell: baseShell(subagentTid, {
+          lineage: {
+            rootThreadId: coordThreadId,
+            parentThreadId: statelessWorkerTid,
+            relationshipToParent: "subagent",
+          },
+        }),
+        extraShells: new Map([
+          [
+            statelessWorkerTid,
+            baseShell(statelessWorkerTid, {
+              lineage: {
+                rootThreadId: coordThreadId,
+                parentThreadId: coordThreadId,
+                relationshipToParent: null,
+                swarmMember: true,
+              },
+            }),
+          ],
+        ]),
+        member: null,
+        registryBindings: new Map([
+          [
+            statelessWorkerTid,
+            {
+              threadId: statelessWorkerTid,
+              swarmId: "swarm-cons-sec",
+              botId: null,
+              memberName: "worker-1",
+              readOnly: false,
+              createdAt: "2026-12-07T00:00:00.000Z",
+            },
+          ],
+        ]),
+      });
+      const subToolkit = yield* SwarmToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(subDeps)),
+        ),
+      );
+      const subRes = yield* subToolkit
+        .handle("t3_swarm", { action: "consolidate", op: "learnings", targetBotIds: [ownerBotId] })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(subDeps));
+      assert.isTrue(subRes.at(-1)?.isFailure);
+      assert.strictEqual((subRes.at(-1)?.result as { code?: string })?.code, "capability_denied");
+      assert.strictEqual(distillCalled, 0);
+
+      // 3. Fenced linked coordinator cannot target an owner bot via t3_swarm consolidate,
+      // and passes fencingLinkOrigin when targeting its own link-created bot.
+      const fencedDeps = makeConsolidateEnv({
+        callerThreadId: fencedCoordTid,
+        callerShell: baseShell(fencedCoordTid, { linkOrigin: fencedOrigin }),
+        member: { role: "coordinator", botId: linkedBotId, readOnly: false },
+      });
+      const fencedToolkit = yield* SwarmToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(SwarmHandlers.layer).pipe(Layer.provide(fencedDeps)),
+        ),
+      );
+      const fencedDenied = yield* fencedToolkit
+        .handle("t3_swarm", { action: "consolidate", op: "learnings", targetBotIds: [ownerBotId] })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(fencedDeps));
+      assert.isTrue(fencedDenied.at(-1)?.isFailure);
+      assert.strictEqual(
+        (fencedDenied.at(-1)?.result as { code?: string })?.code,
+        "capability_denied",
+      );
+      assert.strictEqual(distillCalled, 0);
+
+      const fencedAllowed = yield* fencedToolkit
+        .handle("t3_swarm", { action: "consolidate", op: "learnings", targetBotIds: [linkedBotId] })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(fencedDeps));
+      assert.isFalse(fencedAllowed.at(-1)?.isFailure);
+      assert.strictEqual(distillCalled, 1);
+      assert.deepStrictEqual(capturedFencingOrigin, fencedOrigin);
+    }),
 );

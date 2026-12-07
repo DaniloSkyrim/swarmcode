@@ -12,8 +12,12 @@ import {
   type BotId,
   type BotRecord,
   CommandId,
+  linkOriginIsFenced,
   MessageId,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2LinkOrigin,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -25,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { createdOverLink } from "../../bots/BotLinkAccess.ts";
 import * as BotService from "../../bots/BotService.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -51,10 +56,44 @@ export class AgySwarmUnificationError extends Schema.TaggedError<
 >()("AgySwarmUnificationError", {
   operation: Schema.String,
   message: Schema.String,
+  code: Schema.optional(Schema.Literals(["invalid_request", "capability_denied"])),
   botId: Schema.optional(Schema.String),
   swarmId: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {}
+
+export interface AgySwarmEscalateInternalOptions {
+  readonly linkOrigin?: OrchestrationV2LinkOrigin | null | undefined;
+  readonly maxRuntimeMode?: RuntimeMode | undefined;
+  readonly interactionMode?: ProviderInteractionMode | undefined;
+  readonly createdBy?: "user" | "agent" | undefined;
+  readonly creationSource?: "server" | "mcp" | undefined;
+}
+
+export interface AgySwarmDistillInternalOptions {
+  readonly fencingLinkOrigin?: OrchestrationV2LinkOrigin | undefined;
+}
+
+const RUNTIME_MODE_RANK: Readonly<Record<RuntimeMode, number>> = {
+  "approval-required": 0,
+  "auto-accept-edits": 1,
+  auto: 2,
+  "full-access": 3,
+};
+
+function clampRuntimeMode(candidate: RuntimeMode, ceiling: RuntimeMode): RuntimeMode {
+  return RUNTIME_MODE_RANK[candidate] <= RUNTIME_MODE_RANK[ceiling] ? candidate : ceiling;
+}
+
+function linkOriginRuntimeCeiling(
+  origin: OrchestrationV2LinkOrigin | null | undefined,
+): RuntimeMode | null {
+  if (origin == null || !linkOriginIsFenced(origin)) return null;
+  if (origin.access === undefined || origin.access === "read-only") {
+    return "approval-required";
+  }
+  return origin.access;
+}
 
 const RESERVED_MEMBER_NAMES = new Set(["coordinator", "all", "user", "system"]);
 
@@ -105,9 +144,11 @@ export class AgySwarmUnificationService extends Context.Service<
   {
     readonly escalateBotToSwarm: (
       input: AgyBotEscalateToSwarmInput,
+      options?: AgySwarmEscalateInternalOptions,
     ) => Effect.Effect<AgyBotEscalateToSwarmResult, AgySwarmUnificationError>;
     readonly distillLearnings: (
       input: AgySwarmDistillLearningsInput,
+      options?: AgySwarmDistillInternalOptions,
     ) => Effect.Effect<AgySwarmDistillLearningsResult, AgySwarmUnificationError>;
     readonly applyLearnings: (
       input: AgySwarmApplyLearningsInput,
@@ -197,7 +238,7 @@ const make = Effect.gen(function* () {
 
   const escalateBotToSwarm: AgySwarmUnificationService["Service"]["escalateBotToSwarm"] = Effect.fn(
     "AgySwarmUnificationService.escalateBotToSwarm",
-  )(function* (input) {
+  )(function* (input, options) {
     const bot = yield* bots.get({ id: input.botId }).pipe(
       Effect.mapError(
         (cause) =>
@@ -236,6 +277,25 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const effectiveLinkOrigin: OrchestrationV2LinkOrigin | null =
+      options?.linkOrigin != null && linkOriginIsFenced(options.linkOrigin)
+        ? options.linkOrigin
+        : sourceThread.linkOrigin != null && linkOriginIsFenced(sourceThread.linkOrigin)
+          ? sourceThread.linkOrigin
+          : (options?.linkOrigin ?? sourceThread.linkOrigin ?? null);
+    const fencedOrigin =
+      effectiveLinkOrigin !== null && linkOriginIsFenced(effectiveLinkOrigin)
+        ? effectiveLinkOrigin
+        : null;
+    if (fencedOrigin !== null && !createdOverLink(bot, fencedOrigin)) {
+      return yield* new AgySwarmUnificationError({
+        operation: "escalateBotToSwarm",
+        code: "capability_denied",
+        botId: bot.id,
+        message: `Linked caller cannot escalate "@${bot.handle}", a bot that link did not create.`,
+      });
+    }
+
     // Validate recruited bots upfront before launching any threads.
     const uniqueRecruitIds = [...new Set(input.recruitBotIds ?? [])].filter((id) => id !== bot.id);
     const recruitBots: BotRecord[] = [];
@@ -256,6 +316,14 @@ const make = Effect.gen(function* () {
           operation: "escalateBotToSwarm",
           botId: recruitId,
           message: `Recruited bot "${recruitId}" does not exist or is archived.`,
+        });
+      }
+      if (fencedOrigin !== null && !createdOverLink(candidate, fencedOrigin)) {
+        return yield* new AgySwarmUnificationError({
+          operation: "escalateBotToSwarm",
+          code: "capability_denied",
+          botId: recruitId,
+          message: `Linked caller cannot recruit "@${candidate.handle}", a bot that link did not create.`,
         });
       }
       recruitBots.push(candidate);
@@ -296,10 +364,24 @@ const make = Effect.gen(function* () {
       `Continue and scale work escalated from @${bot.handle} (${sourceThread.title}).`;
 
     const modelSelection = bot.preferredModelSelection ?? sourceThread.modelSelection;
-    const runtimeMode =
-      profile?.autonomyPolicy.level === "supervised"
-        ? "approval-required"
-        : (bot.defaultRuntimeMode ?? sourceThread.runtimeMode);
+    const requiresTurnApproval =
+      profile !== null &&
+      (profile.autonomyPolicy.level === "supervised" ||
+        profile.autonomyPolicy.requireApprovalFor.includes("shell") ||
+        profile.autonomyPolicy.requireApprovalFor.includes("git_push"));
+    let runtimeMode: RuntimeMode = requiresTurnApproval
+      ? "approval-required"
+      : (bot.defaultRuntimeMode ?? sourceThread.runtimeMode);
+    if (options?.maxRuntimeMode !== undefined) {
+      runtimeMode = clampRuntimeMode(runtimeMode, options.maxRuntimeMode);
+    }
+    const linkCeiling = linkOriginRuntimeCeiling(effectiveLinkOrigin);
+    if (linkCeiling !== null) {
+      runtimeMode = clampRuntimeMode(runtimeMode, linkCeiling);
+    }
+    const interactionMode: ProviderInteractionMode = options?.interactionMode ?? "default";
+    const createdBy = options?.createdBy ?? "user";
+    const creationSource = options?.creationSource ?? "server";
 
     const launchCommandId = CommandId.make(`agy-escalate:${yield* nextUuid()}`);
     const launched = yield* launches
@@ -310,7 +392,8 @@ const make = Effect.gen(function* () {
         titleRenamed: true,
         modelSelection,
         runtimeMode,
-        interactionMode: "default",
+        interactionMode,
+        ...(effectiveLinkOrigin !== null ? { linkOrigin: effectiveLinkOrigin } : {}),
         workspaceStrategy:
           sourceThread.worktreePath !== null
             ? {
@@ -319,8 +402,8 @@ const make = Effect.gen(function* () {
                 ...(sourceThread.branch !== null ? { branch: sourceThread.branch } : {}),
               }
             : { type: "root" },
-        createdBy: "user",
-        creationSource: "server",
+        createdBy,
+        creationSource,
       })
       .pipe(
         Effect.mapError(
@@ -475,8 +558,8 @@ const make = Effect.gen(function* () {
         text: coordinatorPrompt,
         attachments: [],
         mode: "queue",
-        createdBy: "user",
-        creationSource: "server",
+        createdBy,
+        creationSource,
       })
       .pipe(
         Effect.mapError(
@@ -505,7 +588,7 @@ const make = Effect.gen(function* () {
 
   const distillLearnings: AgySwarmUnificationService["Service"]["distillLearnings"] = Effect.fn(
     "AgySwarmUnificationService.distillLearnings",
-  )(function* (input) {
+  )(function* (input, options) {
     if (swarm.getStoredSwarmForConsolidation === undefined) {
       return yield* new AgySwarmUnificationError({
         operation: "distillLearnings",
@@ -519,6 +602,51 @@ const make = Effect.gen(function* () {
         message: `No swarm found for thread "${input.threadId}".`,
       });
     }
+
+    const fencingOrigin =
+      options?.fencingLinkOrigin !== undefined && linkOriginIsFenced(options.fencingLinkOrigin)
+        ? options.fencingLinkOrigin
+        : undefined;
+
+    const assertBotsWithinFencingLink = Effect.fnUntraced(function* (botIds: Iterable<BotId>) {
+      if (fencingOrigin === undefined) return;
+      const checked = new Set<BotId>();
+      for (const botId of botIds) {
+        if (checked.has(botId)) continue;
+        checked.add(botId);
+        const bot = yield* bots.get({ id: botId }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgySwarmUnificationError({
+                operation: "distillLearnings",
+                swarmId: storedSwarm.id,
+                botId,
+                message: `Failed to verify target bot "${botId}" against link fence.`,
+                cause,
+              }),
+          ),
+        );
+        if (bot !== null && !createdOverLink(bot, fencingOrigin)) {
+          return yield* new AgySwarmUnificationError({
+            operation: "distillLearnings",
+            code: "capability_denied",
+            swarmId: storedSwarm.id,
+            botId,
+            message: `Linked caller cannot consolidate learnings to "@${bot.handle}", a bot that link did not create.`,
+          });
+        }
+      }
+    });
+
+    const swarmParticipantBotIds = new Set<BotId>();
+    if (storedSwarm.originBotId !== null) swarmParticipantBotIds.add(storedSwarm.originBotId);
+    for (const member of storedSwarm.members) {
+      if (member.botId !== null) swarmParticipantBotIds.add(member.botId);
+    }
+    for (const explicitId of input.targetBotIds ?? []) {
+      swarmParticipantBotIds.add(explicitId);
+    }
+    yield* assertBotsWithinFencingLink(swarmParticipantBotIds);
 
     if (input.proposalId !== undefined) {
       const loaded = yield* loadConsolidationProposalById(db, input.proposalId).pipe(
@@ -546,6 +674,7 @@ const make = Effect.gen(function* () {
           message: `Consolidation proposal "${input.proposalId}" does not belong to this swarm.`,
         });
       }
+      yield* assertBotsWithinFencingLink(loaded.proposal.targets.map((target) => target.botId));
       const existingCard = yield* findOpenNeedsYouForConsolidation(loaded.proposal.id);
       return {
         proposal: loaded.proposal,
@@ -567,6 +696,7 @@ const make = Effect.gen(function* () {
         ),
       );
       if (pending !== null) {
+        yield* assertBotsWithinFencingLink(pending.targets.map((target) => target.botId));
         let needsYouItemId: string | null =
           (yield* findOpenNeedsYouForConsolidation(pending.id))?.id ?? null;
         if (needsYouItemId === null && input.createNeedsYouCard !== false) {

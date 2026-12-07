@@ -20,10 +20,16 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import * as AgyBotThreadRegistry from "../../../agy/AgyBotThreadRegistry.ts";
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
 import * as AgySwarmUnificationService from "../../../agy/swarm/swarmUnification.ts";
+import { createdOverLink } from "../../../bots/BotLinkAccess.ts";
+import * as BotService from "../../../bots/BotService.ts";
+import { assertNotLinked, assertSameLink, fencingLinkOrigin } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { loadCaller, unavailable } from "../../threadAccess.ts";
 import { SwarmToolkit } from "./tools.ts";
 
 const invalid = (message: string) =>
@@ -141,11 +147,11 @@ function toDagNodeInput(raw: {
 }
 
 /** The calling thread and the swarm service, with swarm refusals as invalid requests. */
-const asCaller = Effect.fn("SwarmHandlers.asCaller")(function* <A>(
+const asCaller = Effect.fn("SwarmHandlers.asCaller")(function* <A, R = never>(
   use: (
     swarm: AgySwarm.AgySwarmShape,
     threadId: ThreadId,
-  ) => Effect.Effect<A, AgySwarm.AgySwarmError | OrchestratorMcpFailure>,
+  ) => Effect.Effect<A, AgySwarm.AgySwarmError | OrchestratorMcpFailure, R>,
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const thread = yield* McpInvocationContext.requireThreadScope(scope, "The swarm");
@@ -154,6 +160,41 @@ const asCaller = Effect.fn("SwarmHandlers.asCaller")(function* <A>(
     Effect.mapError((error) => (error._tag === "AgySwarmError" ? invalid(error.message) : error)),
   );
 });
+
+const lookupSwarmBindingForThread = Effect.fn("SwarmHandlers.lookupSwarmBindingForThread")(
+  function* (threadId: ThreadId) {
+    const registryOpt = yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry);
+    if (Option.isSome(registryOpt)) {
+      return yield* registryOpt.value
+        .getBinding(threadId)
+        .pipe(Effect.mapError(() => unavailable()));
+    }
+    const dbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+    if (Option.isNone(dbOpt)) return null;
+    const rows = yield* dbOpt.value.sql<{
+      readonly bot_id: string | null;
+      readonly swarm_id: string;
+      readonly member_name: string;
+      readonly read_only: number;
+      readonly created_at: string;
+    }>`
+      SELECT bot_id, swarm_id, member_name, read_only, created_at
+      FROM agy_swarm_bot_threads
+      WHERE thread_id = ${threadId}
+      LIMIT 1
+    `.pipe(Effect.mapError(() => unavailable()));
+    const row = rows[0];
+    if (row === undefined) return null;
+    return {
+      threadId,
+      botId: row.bot_id === null ? null : BotId.make(row.bot_id),
+      swarmId: row.swarm_id,
+      memberName: row.member_name,
+      readOnly: Number(row.read_only) !== 0,
+      createdAt: row.created_at,
+    } satisfies AgyBotThreadRegistry.AgyBotThreadBinding;
+  },
+);
 
 const assertWritableSwarmCaller = Effect.fn("SwarmHandlers.assertWritableSwarmCaller")(function* (
   swarm: AgySwarm.AgySwarmShape,
@@ -164,6 +205,19 @@ const assertWritableSwarmCaller = Effect.fn("SwarmHandlers.assertWritableSwarmCa
   ).pipe(Effect.catchDefect(() => Effect.succeed(null)));
   if (info?.readOnly === true) {
     return yield* denied("Read-only swarm worker cannot execute mutating t3_swarm actions.");
+  }
+  const context = yield* loadCaller();
+  const chain =
+    context.caller !== undefined
+      ? yield* AgyBotThreadRegistry.collectSubagentLineage(context.caller, (id) =>
+          context.threads.getThreadShell(id).pipe(Effect.mapError(() => unavailable())),
+        )
+      : [{ id: threadId, lineage: undefined }];
+  for (const node of chain) {
+    const binding = yield* lookupSwarmBindingForThread(node.id);
+    if (binding?.readOnly === true) {
+      return yield* denied("Read-only swarm worker cannot execute mutating t3_swarm actions.");
+    }
   }
 });
 
@@ -533,31 +587,103 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                   AgySwarmUnificationService.AgySwarmUnificationService,
                 );
                 if (Option.isSome(unificationOpt)) {
+                  const storedSwarm =
+                    swarm.getStoredSwarmForConsolidation !== undefined
+                      ? yield* swarm.getStoredSwarmForConsolidation(threadId)
+                      : null;
                   const shouldRunLearnings =
                     op === "learnings" ||
                     op === "distill" ||
                     (input.targetBotIds !== undefined && input.targetBotIds.length > 0) ||
-                    (swarm.getStoredSwarmForConsolidation !== undefined &&
-                      (yield* swarm
-                        .getStoredSwarmForConsolidation(threadId)
-                        .pipe(
-                          Effect.map(
-                            (stored) =>
-                              stored !== null &&
-                              (stored.originBotId !== null ||
-                                stored.members.some((m) => m.botId !== null)),
-                          ),
-                        )));
+                    (storedSwarm !== null &&
+                      (storedSwarm.originBotId !== null ||
+                        storedSwarm.members.some((m) => m.botId !== null)));
                   if (shouldRunLearnings) {
+                    const info = yield* Effect.suspend(() =>
+                      swarm.memberForThread === undefined
+                        ? Effect.succeed(null)
+                        : swarm.memberForThread(threadId),
+                    ).pipe(Effect.catchDefect(() => Effect.succeed(null)));
+                    if (info !== null && info.role !== "coordinator" && info.botId == null) {
+                      return yield* denied(
+                        "Stateless swarm workers cannot consolidate learnings into persistent bots.",
+                      );
+                    }
+                    const context = yield* loadCaller();
+                    const chain =
+                      context.caller !== undefined
+                        ? yield* AgyBotThreadRegistry.collectSubagentLineage(context.caller, (id) =>
+                            context.threads
+                              .getThreadShell(id)
+                              .pipe(Effect.mapError(() => unavailable())),
+                          )
+                        : [{ id: threadId, lineage: undefined }];
+                    for (const node of chain) {
+                      const binding = yield* lookupSwarmBindingForThread(node.id);
+                      if (
+                        (binding !== null &&
+                          binding.botId === null &&
+                          binding.memberName !== "coordinator") ||
+                        (node.lineage?.swarmMember === true &&
+                          binding?.botId == null &&
+                          info?.botId == null &&
+                          info?.role !== "coordinator")
+                      ) {
+                        return yield* denied(
+                          "Stateless swarm workers cannot consolidate learnings into persistent bots.",
+                        );
+                      }
+                    }
+                    const origin = fencingLinkOrigin(context);
+                    if (origin !== undefined) {
+                      if (storedSwarm !== null) {
+                        const coordShell = yield* context.threads
+                          .getThreadShell(storedSwarm.coordinatorThreadId)
+                          .pipe(Effect.mapError(() => unavailable()));
+                        if (coordShell !== null) {
+                          yield* assertSameLink(context, coordShell);
+                        } else {
+                          yield* assertNotLinked(
+                            context,
+                            "consolidate learnings for a swarm outside this link",
+                          );
+                        }
+                      }
+                      if (input.targetBotIds !== undefined) {
+                        const botsOpt = yield* Effect.serviceOption(BotService.BotService);
+                        if (Option.isSome(botsOpt)) {
+                          for (const rawId of input.targetBotIds) {
+                            const targetBot = yield* botsOpt.value
+                              .get({ id: BotId.make(rawId) })
+                              .pipe(Effect.mapError(() => unavailable()));
+                            if (targetBot !== null && !createdOverLink(targetBot, origin)) {
+                              yield* assertNotLinked(
+                                context,
+                                `consolidate learnings to @${targetBot.handle}, a bot that link did not create`,
+                              );
+                            }
+                          }
+                        }
+                      }
+                    }
                     const distilled = yield* unificationOpt.value
-                      .distillLearnings({
-                        threadId,
-                        ...(input.force === undefined ? {} : { forceRegenerate: input.force }),
-                        ...(input.targetBotIds === undefined
-                          ? {}
-                          : { targetBotIds: input.targetBotIds.map((id) => BotId.make(id)) }),
-                      })
-                      .pipe(Effect.mapError((error) => invalid(error.message)));
+                      .distillLearnings(
+                        {
+                          threadId,
+                          ...(input.force === undefined ? {} : { forceRegenerate: input.force }),
+                          ...(input.targetBotIds === undefined
+                            ? {}
+                            : { targetBotIds: input.targetBotIds.map((id) => BotId.make(id)) }),
+                        },
+                        origin === undefined ? undefined : { fencingLinkOrigin: origin },
+                      )
+                      .pipe(
+                        Effect.mapError((error) =>
+                          error.code === "capability_denied"
+                            ? denied(error.message)
+                            : invalid(error.message),
+                        ),
+                      );
                     const targetCount = distilled.proposal.targets.length;
                     const memCount = distilled.proposal.targets.reduce(
                       (sum, target) => sum + target.proposedMemories.length,

@@ -1221,7 +1221,8 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
                 const snap = yield* swarmService
                   .snapshot(coordinatorThreadId)
                   .pipe(Effect.orElseSucceed(() => null));
-                const swarmId = snap?.id ?? key;
+                if (snap === null || snap.doneAt === null) continue;
+                const swarmId = snap.id;
                 if (completedSwarmsNotified.has(swarmId)) continue;
                 completedSwarmsNotified.add(swarmId);
                 const originBot = yield* bots

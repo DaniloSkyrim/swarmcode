@@ -229,6 +229,10 @@ const makeHarness = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly title: string;
     readonly runtimeMode: string;
+    readonly interactionMode?: string | undefined;
+    readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | undefined;
+    readonly createdBy?: string | undefined;
+    readonly creationSource?: string | undefined;
     readonly modelSelection: ModelSelection;
     readonly text: string;
   }> = [];
@@ -324,6 +328,10 @@ const makeHarness = Effect.gen(function* () {
       readonly threadId?: ThreadId;
       readonly title: string;
       readonly runtimeMode: string;
+      readonly interactionMode?: string;
+      readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
+      readonly createdBy?: string;
+      readonly creationSource?: string;
       readonly modelSelection: ModelSelection;
       readonly initialMessage?: { readonly text: string };
     }) =>
@@ -335,6 +343,13 @@ const makeHarness = Effect.gen(function* () {
           makeShell(tid, {
             title: input.title,
             runtimeMode: input.runtimeMode as OrchestrationV2ThreadShell["runtimeMode"],
+            ...(input.interactionMode === undefined
+              ? {}
+              : {
+                  interactionMode:
+                    input.interactionMode as OrchestrationV2ThreadShell["interactionMode"],
+                }),
+            ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
             modelSelection: input.modelSelection,
             status: "running",
           }),
@@ -343,6 +358,10 @@ const makeHarness = Effect.gen(function* () {
           threadId: tid,
           title: input.title,
           runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          linkOrigin: input.linkOrigin,
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
           modelSelection: input.modelSelection,
           text: input.initialMessage?.text ?? "",
         });
@@ -468,6 +487,7 @@ const makeHarness = Effect.gen(function* () {
 
   return {
     fullLayer,
+    botsMap,
     adaBot,
     scoutBot,
     archivedBot,
@@ -918,6 +938,231 @@ describe("M5 Swarm-Bot Unification Engine", () => {
                 cmd.text?.includes("Summarize completed swarm outcomes.") === true,
             ),
           );
+        }).pipe(Effect.provide(ctx.fullLayer));
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+  );
+
+  it.effect(
+    "propagates fenced linkOrigin + clamps runtimeMode on escalation, enforces link fencing in distillLearnings, prevents concurrent double-apply, and allows unselected archived bot targets",
+    () =>
+      Effect.gen(function* () {
+        const ctx = yield* makeHarness;
+        yield* Effect.gen(function* () {
+          const unification = yield* AgySwarmUnificationService.AgySwarmUnificationService;
+          const swarm = yield* AgySwarm.AgySwarm;
+          const profiles = yield* AgyBotProfileService.AgyBotProfileService;
+          const structuredMemory =
+            yield* AgyBotStructuredMemoryService.AgyBotStructuredMemoryService;
+          const playbookVersions = yield* AgyPlaybookVersionService.AgyPlaybookVersionService;
+          const db = yield* AgyDatabase.AgyDatabase;
+
+          // 1. Fenced linkOrigin propagation + runtimeMode clamping + inability to recruit owner bots.
+          const fencedOrigin = {
+            sessionId: "session:peer-fenced",
+            label: "Fenced Peer",
+            access: "approval-required" as const,
+          };
+          const linkedBotId = BotId.make("bot:linked-only");
+          const linkedThreadId = ThreadId.make("thread:linked-only-main");
+          ctx.botsMap.set(linkedBotId, {
+            ...makeBot({
+              id: linkedBotId,
+              name: "Linked Worker",
+              handle: "linkedworker",
+              mainThreadId: linkedThreadId,
+            }),
+            defaultRuntimeMode: "full-access",
+            provenance: {
+              kind: "thread",
+              threadId: linkedThreadId,
+              threadTitle: "Peer chat",
+              linkOrigin: fencedOrigin,
+              createdAt: NOW,
+            },
+          });
+          ctx.shells.set(
+            linkedThreadId,
+            makeShell(linkedThreadId, {
+              title: "Linked chat",
+              runtimeMode: "approval-required",
+              linkOrigin: fencedOrigin,
+            }),
+          );
+
+          const fencedEsc = yield* unification.escalateBotToSwarm(
+            {
+              botId: linkedBotId,
+              sourceThreadId: linkedThreadId,
+              goal: "Fenced work",
+            },
+            {
+              linkOrigin: fencedOrigin,
+              maxRuntimeMode: "approval-required",
+              createdBy: "agent",
+              creationSource: "mcp",
+            },
+          );
+          const coordShell = ctx.shells.get(fencedEsc.coordinatorThreadId);
+          assert.deepStrictEqual(coordShell?.linkOrigin, fencedOrigin);
+          assert.strictEqual(coordShell?.runtimeMode, "approval-required");
+
+          // Escalated fenced coordinator CANNOT recruit owner-created Ada!
+          const stealExit = yield* Effect.exit(
+            swarm.add(fencedEsc.coordinatorThreadId, {
+              name: "steal-ada",
+              brief: "Should be refused by link fence",
+              botId: ADA_ID,
+            }),
+          );
+          assert.isTrue(stealExit._tag === "Failure");
+
+          // 2. CRIT-NB1: requireApprovalFor including "shell" clamps escalated runtimeMode to approval-required.
+          yield* profiles.updateProfile({
+            botId: ADA_ID,
+            autonomyPolicy: {
+              level: "balanced",
+              requireApprovalFor: ["shell"],
+              allowedToolScopes: {},
+            },
+          });
+          const shellGatedEsc = yield* unification.escalateBotToSwarm({
+            botId: ADA_ID,
+            sourceThreadId: ADA_THREAD_ID,
+            goal: "Shell gated escalation",
+            recruitBotIds: [SCOUT_ID],
+          });
+          assert.strictEqual(
+            ctx.shells.get(shellGatedEsc.coordinatorThreadId)?.runtimeMode,
+            "approval-required",
+          );
+
+          // 3. distillLearnings with fencingLinkOrigin rejects owner swarm even when targetBotIds is omitted.
+          const fencedDistillExit = yield* Effect.exit(
+            unification.distillLearnings(
+              { threadId: shellGatedEsc.coordinatorThreadId },
+              { fencingLinkOrigin: fencedOrigin },
+            ),
+          );
+          assert.isTrue(fencedDistillExit._tag === "Failure");
+
+          // 4. CHAL-B6: Concurrent double-apply succeeds ONCE and fails ONCE with zero duplicates.
+          yield* swarm.post(shellGatedEsc.coordinatorThreadId, {
+            text: "[done] Concurrent apply test:\n1. Always claim consolidation atomically.\n2. Verify zero duplicate memories or playbooks.",
+          });
+          const distilled = yield* unification.distillLearnings({
+            threadId: shellGatedEsc.coordinatorThreadId,
+            targetBotIds: [ADA_ID],
+            forceRegenerate: true,
+          });
+          const [exitA, exitB] = yield* Effect.all(
+            [
+              Effect.exit(
+                unification.applyLearnings({
+                  threadId: shellGatedEsc.coordinatorThreadId,
+                  proposalId: distilled.proposal.id,
+                }),
+              ),
+              Effect.exit(
+                unification.applyLearnings({
+                  threadId: shellGatedEsc.coordinatorThreadId,
+                  proposalId: distilled.proposal.id,
+                }),
+              ),
+            ],
+            { concurrency: "unbounded" },
+          );
+          const successes = [exitA, exitB].filter((e) => e._tag === "Success");
+          const failures = [exitA, exitB].filter((e) => e._tag === "Failure");
+          assert.strictEqual(successes.length, 1);
+          assert.strictEqual(failures.length, 1);
+
+          const appliedMemories = (yield* structuredMemory.query({ botId: ADA_ID })).entries.filter(
+            (e) => e.sourceRef?.runId === distilled.proposal.id,
+          );
+          const expectedMemCount = distilled.proposal.targets
+            .filter((t) => t.botId === ADA_ID)
+            .flatMap((t) => t.proposedMemories)
+            .filter((m) => m.selected).length;
+          assert.strictEqual(appliedMemories.length, expectedMemCount);
+
+          const adaProposedPlaybooks = distilled.proposal.targets
+            .filter((t) => t.botId === ADA_ID)
+            .flatMap((t) => t.proposedPlaybooks)
+            .filter((p) => p.selected);
+          assert.isAtLeast(adaProposedPlaybooks.length, 1);
+          for (const pb of adaProposedPlaybooks) {
+            const pbRes = yield* playbookVersions.versions({
+              botId: ADA_ID,
+              playbookSlug: pb.slug,
+            });
+            assert.strictEqual(pbRes.versions.length, 1);
+          }
+
+          // 5. CRIT-NB6: Explicit input.targets with an archived bot whose items are all selected:false succeeds,
+          // while selected:true on an archived bot fails and rolls status back to pending.
+          const secondDistill = yield* unification.distillLearnings({
+            threadId: shellGatedEsc.coordinatorThreadId,
+            targetBotIds: [SCOUT_ID],
+            forceRegenerate: true,
+          });
+          const scoutTarget = secondDistill.proposal.targets[0]!;
+          const archivedSelectedExit = yield* Effect.exit(
+            unification.applyLearnings({
+              threadId: shellGatedEsc.coordinatorThreadId,
+              proposalId: secondDistill.proposal.id,
+              targets: [
+                {
+                  botId: ARCHIVED_ID,
+                  memories: [
+                    {
+                      tempId: "m-arch-1",
+                      category: "learned_fact",
+                      title: "Archived selected",
+                      content: "Should fail",
+                      pinned: false,
+                      tags: [],
+                      selected: true,
+                    },
+                  ],
+                  playbooks: [],
+                },
+              ],
+            }),
+          );
+          assert.isTrue(archivedSelectedExit._tag === "Failure");
+          // Verify pre-write failure rolled status back from 'applying' to 'pending'!
+          const statusRows = yield* db.sql<{ readonly status: string }>`
+            SELECT status FROM agy_swarm_consolidations WHERE id = ${secondDistill.proposal.id}
+          `;
+          assert.strictEqual(statusRows[0]?.status, "pending");
+
+          const archivedUnselectedOk = yield* unification.applyLearnings({
+            threadId: shellGatedEsc.coordinatorThreadId,
+            proposalId: secondDistill.proposal.id,
+            targets: [
+              {
+                botId: ARCHIVED_ID,
+                memories: [
+                  {
+                    tempId: "m-arch-2",
+                    category: "learned_fact",
+                    title: "Archived unselected",
+                    content: "Skipped cleanly",
+                    pinned: false,
+                    tags: [],
+                    selected: false,
+                  },
+                ],
+                playbooks: [],
+              },
+              {
+                botId: SCOUT_ID,
+                memories: scoutTarget.proposedMemories.map((m) => ({ ...m })),
+                playbooks: scoutTarget.proposedPlaybooks.map((p) => ({ ...p })),
+              },
+            ],
+          });
+          assert.strictEqual(archivedUnselectedOk.proposal.status, "applied");
         }).pipe(Effect.provide(ctx.fullLayer));
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
   );

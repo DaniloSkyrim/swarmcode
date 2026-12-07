@@ -37,6 +37,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as PullRequestService from "../../pullRequest/PullRequestService.ts";
 import * as AgyDatabase from "../AgyDatabase.ts";
+import * as AgySwarm from "../swarm/AgySwarm.ts";
 import * as AgyBotAuditService from "./AgyBotAuditService.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
 import * as AgyBotTriggerEngine from "./AgyBotTriggerEngine.ts";
@@ -483,6 +484,126 @@ describe("AgyBotTriggerEngine", () => {
 
           // Silence unused ref lint.
           void repoStateRef;
+        }).pipe(Effect.provide(engineLayer));
+      }),
+  );
+
+  it.effect(
+    "does not prematurely fire or dedupe swarm_completed when active workers drop to 0 while doneAt is still null",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const dispatchedRef = yield* Ref.make<Array<OrchestrationV2ServerCommand>>([]);
+        const eventPubSub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+        const activeChangesPubSub = yield* PubSub.unbounded<{
+          readonly active: ReadonlyArray<{
+            readonly threadId: ThreadId;
+            readonly title: string;
+            readonly working: number;
+            readonly waiting: number;
+          }>;
+        }>();
+        let currentDoneAt: string | null = null;
+        const coordThreadId = ThreadId.make("thread:swarm-temp-zero");
+
+        const basePlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+        const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(basePlatform));
+        const botList: ReadonlyArray<BotRecord> = [makeBot(BOT_A, "ada", THREAD_A)];
+
+        const fakeSwarmLayer = Layer.succeed(AgySwarm.AgySwarm, {
+          activeChanges: Stream.unwrap(
+            Effect.map(PubSub.subscribe(activeChangesPubSub), Stream.fromSubscription),
+          ),
+          snapshot: () =>
+            Effect.succeed({
+              id: "swarm-temp-zero",
+              title: "Temp Zero Workers Swarm",
+              coordinatorThreadId: coordThreadId,
+              doneAt: currentDoneAt,
+              originBotId: BOT_A,
+              members: [],
+              plan: null,
+            } as never),
+        } as unknown as AgySwarm.AgySwarmShape);
+
+        const depsLayer = Layer.mergeAll(
+          basePlatform,
+          dbLayer,
+          fakeSwarmLayer,
+          AgyBotProfileService.layer.pipe(Layer.provide(dbLayer)),
+          AgyBotAuditService.layer.pipe(Layer.provide(Layer.mergeAll(basePlatform, dbLayer))),
+          Layer.succeed(BotService.BotService, {
+            get: ({ id }: { readonly id: BotId }) =>
+              Effect.succeed(botList.find((b) => b.id === id) ?? null),
+            list: () => Effect.succeed(botList),
+            threadOwner: (tid: ThreadId) =>
+              Effect.succeed(botList.find((b) => b.mainThreadId === tid) ?? null),
+          } as unknown as BotService.BotService["Service"]),
+          Layer.succeed(BotStore.BotStore, {
+            getBot: (id: BotId) => Effect.succeed(botList.find((b) => b.id === id) ?? null),
+            listBots: () => Effect.succeed(botList),
+          } as unknown as BotStore.BotStore["Service"]),
+          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            dispatch: (cmd: OrchestrationV2ServerCommand) =>
+              Ref.update(dispatchedRef, (items) => [...items, cmd]).pipe(
+                Effect.as({ sequence: 1 } as never),
+              ),
+          } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadShell: () => Effect.succeed(null),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(EventSink.EventSinkV2, {
+            stream: () =>
+              Stream.unwrap(Effect.map(PubSub.subscribe(eventPubSub), Stream.fromSubscription)),
+          } as unknown as EventSink.EventSinkV2["Service"]),
+          Layer.succeed(ProjectService.ProjectService, {
+            getById: () => Effect.succeedNone,
+          } as unknown as ProjectService.ProjectService["Service"]),
+          Layer.succeed(PullRequestService.PullRequestService, {
+            listPullRequests: () => Effect.succeed([]),
+          } as unknown as PullRequestService.PullRequestService["Service"]),
+        );
+
+        const engineLayer = AgyBotTriggerEngine.layer.pipe(Layer.provideMerge(depsLayer));
+        yield* Effect.gen(function* () {
+          const engine = yield* AgyBotTriggerEngine.AgyBotTriggerEngine;
+          const trig = yield* engine.upsert({
+            botId: BOT_A,
+            name: "Done Only Trigger",
+            kind: "swarm_completed",
+            prompt: "Run only when doneAt is set",
+            config: { kind: "swarm_completed", onlyWhenParticipating: true, originBotOnly: true },
+          });
+
+          // Swarm starts active.
+          yield* PubSub.publish(activeChangesPubSub, {
+            active: [{ threadId: coordThreadId, title: "Temp Zero", working: 1, waiting: 0 }],
+          });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          // Active workers drop to 0 while doneAt is STILL null (e.g. replacing workers).
+          yield* PubSub.publish(activeChangesPubSub, { active: [] });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          const afterTempZero = yield* engine.list({ botId: BOT_A });
+          expect(afterTempZero.triggers.find((t) => t.id === trig.trigger.id)?.runCount).toBe(0);
+
+          // Now swarm becomes active again and ACTUALLY finishes (doneAt set).
+          yield* PubSub.publish(activeChangesPubSub, {
+            active: [{ threadId: coordThreadId, title: "Temp Zero", working: 1, waiting: 0 }],
+          });
+          yield* Effect.yieldNow;
+          currentDoneAt = NOW;
+          yield* PubSub.publish(activeChangesPubSub, { active: [] });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          const afterRealDone = yield* engine.list({ botId: BOT_A });
+          expect(afterRealDone.triggers.find((t) => t.id === trig.trigger.id)?.runCount).toBe(1);
         }).pipe(Effect.provide(engineLayer));
       }),
   );

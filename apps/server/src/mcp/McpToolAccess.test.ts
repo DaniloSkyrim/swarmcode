@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -602,5 +603,130 @@ it.effect(
           ).pipe(Layer.provideMerge(fullLayer)),
         ),
       );
+    }),
+);
+
+it.effect(
+  "fails closed when AgyDatabase fallback query errors and blocks 1-hop/2-hop subagents of read_only swarm workers",
+  () =>
+    Effect.gen(function* () {
+      // 1. AgyDatabase SQL fallback fails closed with orchestration_error instead of failing open.
+      const failingDbLayer = Layer.succeed(AgyDatabase.AgyDatabase, {
+        sql: (() =>
+          Effect.fail(
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: "sqlite busy" }),
+          )) as never,
+        withTransaction: ((eff: Effect.Effect<unknown>) => eff) as never,
+      } as unknown as AgyDatabase.AgyDatabase["Service"]);
+      const failingLayer = Layer.mergeAll(
+        failingDbLayer,
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              liveThreadShell(threadId, {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              }),
+            ),
+        }),
+        Layer.succeed(McpInvocationContext.McpInvocationContext, threadCaller(fullAccessThreadId)),
+      );
+      yield* Effect.gen(function* () {
+        const built = yield* ProbeToolkit;
+        const { result } = yield* built
+          .handle("writes", {})
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+        expect(result).toMatchObject({
+          code: "orchestration_error",
+          message: "Could not verify swarm worker read-only policy.",
+        });
+      }).pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerProbeHandlers).pipe(
+            Layer.provideMerge(failingLayer),
+          ),
+        ),
+      );
+
+      // 2. 1-hop and 2-hop subagents of a read_only swarm worker are blocked on mutating tools.
+      const roWorkerId = ThreadId.make("thread:ro-swarm-root");
+      const hop1Id = ThreadId.make("thread:ro-subagent-hop1");
+      const hop2Id = ThreadId.make("thread:ro-subagent-hop2");
+      const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+        [
+          roWorkerId,
+          {
+            ...liveThreadShell(roWorkerId, {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }),
+            lineage: {
+              rootThreadId: fullAccessThreadId,
+              parentThreadId: fullAccessThreadId,
+              relationshipToParent: null,
+              swarmMember: true,
+            },
+          },
+        ],
+        [
+          hop1Id,
+          {
+            ...liveThreadShell(hop1Id, {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }),
+            lineage: {
+              rootThreadId: roWorkerId,
+              parentThreadId: roWorkerId,
+              relationshipToParent: "subagent",
+            },
+          },
+        ],
+        [
+          hop2Id,
+          {
+            ...liveThreadShell(hop2Id, {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }),
+            lineage: {
+              rootThreadId: roWorkerId,
+              parentThreadId: hop1Id,
+              relationshipToParent: "subagent",
+            },
+          },
+        ],
+      ]);
+
+      for (const callerId of [hop1Id, hop2Id]) {
+        const subagentLayer = Layer.mergeAll(
+          AgyDatabase.layerMemory,
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (tid) => Effect.succeed(shells.get(tid) ?? null),
+          }),
+          Layer.succeed(McpInvocationContext.McpInvocationContext, threadCaller(callerId)),
+        );
+        yield* Effect.gen(function* () {
+          const db = yield* AgyDatabase.AgyDatabase;
+          yield* db.sql`
+            INSERT INTO agy_swarm_bot_threads (thread_id, bot_id, swarm_id, member_name, read_only, created_at)
+            VALUES (${roWorkerId}, NULL, 'swarm-ro-sub', 'auditor', 1, '2026-12-07T00:00:00.000Z')
+          `;
+          const built = yield* ProbeToolkit;
+          const { result } = yield* built
+            .handle("writes", {})
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+          expect(result).toMatchObject({
+            code: "capability_denied",
+            message: "Read-only swarm worker cannot execute mutating MCP tools.",
+          });
+        }).pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(layerProbeHandlers).pipe(
+              Layer.provideMerge(subagentLayer),
+            ),
+          ),
+        );
+      }
     }),
 );

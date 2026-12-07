@@ -3299,7 +3299,9 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       const forkRuntimeMode =
         spec.readOnly && !supportsPlanReadOnly
           ? ("approval-required" as const)
-          : adderShell.runtimeMode;
+          : spec.supervisedBot === true
+            ? ("approval-required" as const)
+            : adderShell.runtimeMode;
       const forkInteractionMode =
         spec.readOnly && supportsPlanReadOnly ? ("plan" as const) : ("default" as const);
       yield* threads
@@ -3777,7 +3779,11 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                 ? { fallbackModels: botProfile.fallbackModelChain }
                 : {}),
               ...(botProfile !== null ? { budget: botProfile.budget } : {}),
-              supervised: botProfile?.autonomyPolicy.level === "supervised",
+              supervised:
+                botProfile !== null &&
+                (botProfile.autonomyPolicy.level === "supervised" ||
+                  botProfile.autonomyPolicy.requireApprovalFor.includes("shell") ||
+                  botProfile.autonomyPolicy.requireApprovalFor.includes("git_push")),
             };
           }
 

@@ -351,6 +351,23 @@ const make = Effect.gen(function* () {
 
   const threadOwner: BotService["Service"]["threadOwner"] = Effect.fn("BotService.threadOwner")(
     function* (threadId) {
+      const registry = Option.orElse(
+        yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry),
+        () => threadRegistry,
+      );
+      const lookupBotForThread = Effect.fnUntraced(function* (candidateThreadId: ThreadId) {
+        const byMain = yield* store
+          .getBotByMainThreadId(candidateThreadId, { includeArchived: true })
+          .pipe(Effect.mapError(serviceError("bots.getByMainThreadId")));
+        if (byMain !== null) return byMain;
+        if (Option.isNone(registry)) return null;
+        const binding = yield* registry.value
+          .getBinding(candidateThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        return binding?.botId != null
+          ? yield* store.getBot(binding.botId).pipe(Effect.mapError(serviceError("bots.get")))
+          : null;
+      });
       if (Option.isSome(threads)) {
         const thread = yield* threads.value
           .getThreadShell(threadId)
@@ -358,18 +375,11 @@ const make = Effect.gen(function* () {
         if (thread === null) return null;
         const owned = yield* threadOwningBotByLookup(
           thread,
-          (candidateThreadId) =>
-            store
-              .getBotByMainThreadId(candidateThreadId, { includeArchived: true })
-              .pipe(Effect.mapError(serviceError("bots.getByMainThreadId"))),
+          lookupBotForThread,
           threads.value.getThreadShell,
         );
         if (owned !== null) return owned;
       }
-      const registry = Option.orElse(
-        yield* Effect.serviceOption(AgyBotThreadRegistry.AgyBotThreadRegistry),
-        () => threadRegistry,
-      );
       const binding = Option.isSome(registry)
         ? yield* registry.value.getBinding(threadId).pipe(Effect.orElseSucceed(() => null))
         : null;
