@@ -1,26 +1,33 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createAgyBotsV2EnvironmentAtoms } from "@t3tools/client-runtime/state/agy-bots-v2";
-import type { AtomCommand, AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AgyBotArchetypeHatchInput,
-  AgyBotArchetypeHatchResult,
-  AgyBotArchetypesListResult,
-  AgyBotMemoryBulkCleanupInput,
-  AgyBotMemoryBulkCleanupResult,
-  AgyBotMemoryDeleteInput,
-  AgyBotMemoryDeleteResult,
-  AgyBotMemoryPinInput,
-  AgyBotMemoryPinResult,
-  AgyBotMemoryQueryInput,
-  AgyBotMemoryQueryResult,
-  AgyBotMemoryUpsertInput,
-  AgyBotMemoryUpsertResult,
-  AgyBotPresenceEntry,
-  AgyBotProfileGetResult,
-  AgyBotProfileUpdateInput,
-  AgyBotProfileUpdateResult,
-  BotId,
-  EnvironmentId,
+import {
+  createEnvironmentRpcCommand,
+  type AtomCommand,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  WS_METHODS,
+  type AgyBotArchetypeHatchInput,
+  type AgyBotArchetypeHatchResult,
+  type AgyBotArchetypesListResult,
+  type AgyBotMemoryBulkCleanupInput,
+  type AgyBotMemoryBulkCleanupResult,
+  type AgyBotMemoryDeleteInput,
+  type AgyBotMemoryDeleteResult,
+  type AgyBotMemoryPinInput,
+  type AgyBotMemoryPinResult,
+  type AgyBotMemoryQueryInput,
+  type AgyBotMemoryQueryResult,
+  type AgyBotMemoryUpsertInput,
+  type AgyBotMemoryUpsertResult,
+  type AgyBotPresenceEntry,
+  type AgyBotProfileGetResult,
+  type AgyBotProfileUpdateInput,
+  type AgyBotProfileUpdateResult,
+  type BotCreateInput,
+  type BotEnsureMainThreadResult,
+  type BotId,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -33,6 +40,16 @@ import { environmentServerConfigsAtom } from "./server";
 import { useAtomCommand } from "./use-atom-command";
 
 const agyBotsV2Environment = createAgyBotsV2EnvironmentAtoms(connectionAtomRuntime);
+
+const createBotOnEnvironmentCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "web-agy-bots-v2:bots-create",
+  tag: WS_METHODS.botsCreate,
+});
+
+const ensureBotMainThreadOnEnvironmentCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "web-agy-bots-v2:bots-ensure-main-thread",
+  tag: WS_METHODS.botsEnsureMainThread,
+});
 
 const EMPTY_PRESENCE_MAP: ReadonlyMap<BotId, AgyBotPresenceEntry> = new Map();
 const EMPTY_PRESENCE_RESULT_ATOM = Atom.make(
@@ -240,4 +257,18 @@ export function useBulkCleanupAgyBotMemory(
   environmentId: EnvironmentId | null,
 ): AgyBotsV2Action<AgyBotMemoryBulkCleanupInput, AgyBotMemoryBulkCleanupResult, unknown> {
   return useGuardedAgyBotsV2Action(agyBotsV2Environment.bulkCleanupMemory, environmentId);
+}
+
+export function useCreateBotOnEnvironment(): (args: {
+  readonly environmentId: EnvironmentId;
+  readonly input: BotCreateInput;
+}) => Promise<AtomCommandResult<unknown, unknown>> {
+  return useAtomCommand(createBotOnEnvironmentCommand, { reportFailure: false });
+}
+
+export function useEnsureBotMainThreadOnEnvironment(): (args: {
+  readonly environmentId: EnvironmentId;
+  readonly input: { readonly botId: BotId };
+}) => Promise<AtomCommandResult<BotEnsureMainThreadResult, unknown>> {
+  return useAtomCommand(ensureBotMainThreadOnEnvironmentCommand, { reportFailure: false });
 }

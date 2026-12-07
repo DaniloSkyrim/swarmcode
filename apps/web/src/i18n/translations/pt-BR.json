@@ -23975,5 +23975,41 @@
   "55aaf92313e77e0d": "Filtro de idade",
   "d751ba06509d81f1": "Executando limpeza…",
   "86658abfb17ac46a": "Excluir não fixadas correspondentes",
-  "1485383255d470dc": "Arquivar não fixadas correspondentes"
+  "1485383255d470dc": "Arquivar não fixadas correspondentes",
+  "3deeab765b161863": "Não foi possível pausar o bot.",
+  "5d000bf9cd0a1109": "Não foi possível retomar o bot.",
+  "b37bac5cd1ea6291": "Bot pausado.",
+  "d7405025c7a1673e": "Bot retomado.",
+  "c984e6a1649820a5": "Bot pausado",
+  "9b453d130e32723b": "Este bot não iniciará novos turnos até que você o retome.",
+  "e7fe6ebe602cc357": "Retomar bot",
+  "1c719e9477c610fb": "Pause este bot para bloquear novos turnos sem remover seu agendamento.",
+  "c7c87ca8d3dc702f": "Pausar bot",
+  "8ebf9ad91cd2dfa4": [
+    "Ajude-me a moldar um bot personalizado com base no arquétipo ",
+    ["archetype"],
+    " (",
+    ["archetypeId"],
+    "): ",
+    ["tagline"]
+  ],
+  "6848686ec40ee487": "Pausar",
+  "838929699f2c6ea2": "O bot está pausado. Novos turnos ficam bloqueados até ser retomado.",
+  "40f7038b914de487": "Não foi possível restaurar a entrada de memória.",
+  "4e0e55c8ee0149c4": "Memória restaurada.",
+  "35b7116858e8b204": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " memória arquivada restaurada."],
+        "other": [["count"], " memórias arquivadas restauradas."]
+      }
+    ]
+  ],
+  "35cbd656fd79c241": "Excluir memória permanentemente",
+  "b27e930ba50ceb72": "Mostrar arquivadas",
+  "fcb33c360f425102": "Restaurar arquivadas",
+  "53d78ca767f50670": "Mostrar arquivadas",
+  "d81ab4e5182e69c6": "Restaurar arquivadas correspondentes"
 }

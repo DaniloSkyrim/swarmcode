@@ -3,7 +3,13 @@ export {
   type AgyBotProfileV2SectionProps,
   type AgyConnectedAppOption,
 } from "./AgyBotProfileV2Section";
-export { AgyHatchDialog, type AgyHatchDialogProps } from "./AgyHatchDialog";
+export {
+  AgyHatchDialog,
+  AgyHiveHatchStudioButton,
+  useSeedAgyConversationalHatchDraft,
+  type AgyHatchDialogProps,
+  type AgyHiveHatchStudioButtonProps,
+} from "./AgyHatchDialog";
 export type { AgyModelSelectionPickerProps } from "./AgyModelSelectionPicker";
 export {
   AgyBotLiveStatusStrip,

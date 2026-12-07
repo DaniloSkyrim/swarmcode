@@ -11,13 +11,20 @@ vi.mock("react-native", () => ({
   Pressable: ({
     children,
     onPress,
+    disabled,
     accessibilityLabel,
   }: {
     children?: ReactNode;
-    onPress?: () => void;
+    onPress?: (event: { stopPropagation: () => void }) => void;
+    disabled?: boolean;
     accessibilityLabel?: string;
   }) => (
-    <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={accessibilityLabel}
+      onClick={(event) => onPress?.(event)}
+    >
       {children}
     </button>
   ),
@@ -60,15 +67,19 @@ vi.mock("../../native/v5-workspace-context", () => ({
 vi.mock("../../state/entities", () => ({ useThreadShells: () => [] }));
 vi.mock("../../state/query", () => ({ formatEnvironmentQueryError: () => "Error" }));
 vi.mock("../../state/swarmBot", () => ({
+  agyBotsV2Environment: { updateProfile: {} },
   hasAgyBotsV2Capability: () => true,
   swarmBotEnvironment: { create: { permissionAtom: () => null } },
   useArchivedBots: () => [],
   useBotsAcross: () => [],
   useCanHatchBotArchetype: () => true,
+  useCanUpdateBotProfileV2: () => true,
   useMobileBotPresenceMap: () => new Map(),
   useSwarmBotEnvironments: () => ({ isReady: true, connected: [], withBots: [], withBotsV2: [] }),
   useWaitingAcross: () => [],
 }));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("./swarm-bot-commands", () => ({ settleSwarmBotCommand: vi.fn() }));
 vi.mock("../layout/workspace/navigation-tab-order", () => ({
   NAVIGATION_TAB_LABELS: { bots: "Bots" },
 }));
@@ -222,5 +233,32 @@ describe("BotRow 6-state presence", () => {
       );
       expect(container.textContent).toContain(item.expected);
     }
+  });
+
+  it("exposes a 1-click Resume bot action on paused rows without opening the row", () => {
+    const onPress = vi.fn();
+    const onResume = vi.fn();
+    const bot = makeBot({ state: "blocked", paused: true, blockedReason: "Budget exceeded" });
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    act(() =>
+      root.render(
+        <BotRow
+          bot={bot}
+          statusLine={botPresenceStatusLine(bot)}
+          onPress={onPress}
+          onResume={onResume}
+        />,
+      ),
+    );
+
+    const resumeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Resume bot"]');
+    expect(resumeBtn).not.toBeNull();
+    act(() => resumeBtn!.click());
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onPress).not.toHaveBeenCalled();
   });
 });

@@ -35,6 +35,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import {
+  agyBotsV2Environment,
   swarmBotEnvironment,
   useCanUpdateBotProfileV2,
   useHasAgyBotsV2Capability,
@@ -111,11 +112,15 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   );
   const [section, setSection] = useState<Section>("activity");
   const [opening, setOpening] = useState(false);
+  const [togglingPaused, setTogglingPaused] = useState(false);
   const ensureMainThread = useAtomCommand(swarmBotEnvironment.ensureMainThread, {
     reportFailure: false,
   });
   const updateBot = useAtomCommand(swarmBotEnvironment.update, { reportFailure: false });
   const deleteBot = useAtomCommand(swarmBotEnvironment.delete, { reportFailure: false });
+  const updateProfileV2 = useAtomCommand(agyBotsV2Environment.updateProfile, {
+    reportFailure: false,
+  });
   const canUpdate = useAtomValue(swarmBotEnvironment.update.permissionAtom(environmentId));
   const canDelete = useAtomValue(swarmBotEnvironment.delete.permissionAtom(environmentId));
   const canEnsureMainThread = useAtomValue(
@@ -125,6 +130,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   const hasV2 = useHasAgyBotsV2Capability(environmentId);
   const canUpdateProfileV2 = useCanUpdateBotProfileV2(environmentId);
   const serverPresence = useMobileBotPresence(environmentId, botId);
+  const profileV2 = useMobileBotProfileV2(environmentId, botId, hasV2);
   const shells = useThreadShells();
 
   if (bot === null) {
@@ -167,6 +173,17 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
       openThread({ environmentId: String(environmentId), threadId: String(threadId) });
   };
   const archived = bot.archivedAt !== null;
+  const isPaused =
+    hasV2 && (serverPresence?.paused === true || profileV2.data?.profile.paused === true);
+  const setPaused = async (nextPaused: boolean) => {
+    if (!hasV2 || !canUpdateProfileV2 || togglingPaused) return;
+    setTogglingPaused(true);
+    await settleSwarmBotCommand(
+      updateProfileV2({ environmentId, input: { botId, paused: nextPaused } }),
+      nextPaused ? gt`Could not pause the bot` : gt`Could not resume the bot`,
+    );
+    setTogglingPaused(false);
+  };
   const setArchived = (next: boolean) =>
     void settleSwarmBotCommand(
       updateBot({ environmentId, input: { id: botId, archived: next } }),
@@ -188,6 +205,16 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
     });
 
   const actionItems = [
+    ...(hasV2 && canUpdateProfileV2 && !archived
+      ? [
+          {
+            id: "pause",
+            title: isPaused ? gt`Resume bot` : gt`Pause bot`,
+            icon: isPaused ? "play.circle" : "pause.circle",
+            onPress: () => void setPaused(!isPaused),
+          },
+        ]
+      : []),
     ...(canUpdate
       ? [
           {
@@ -391,6 +418,35 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
             ) : null
           ) : (
             <View style={{ gap: 10 }}>
+              {isPaused ? (
+                <View
+                  testID="swarm-bot-paused-banner"
+                  style={{
+                    gap: 10,
+                    padding: 14,
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    borderColor: palette.honey,
+                    backgroundColor: palette.cell,
+                  }}
+                >
+                  <View style={{ gap: 2 }}>
+                    <Text className="font-t3-bold text-sm" style={{ color: palette.honeyInk }}>
+                      {gt`Bot paused`}
+                    </Text>
+                    <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                      {gt`This bot will not start new turns until you resume it.`}
+                    </Text>
+                  </View>
+                  {canUpdateProfileV2 ? (
+                    <SwarmBotButton
+                      label={gt`Resume bot`}
+                      loading={togglingPaused}
+                      onPress={() => void setPaused(false)}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
               {bot.mainThreadId !== null || canEnsureMainThread ? (
                 <SwarmBotButton
                   label={gt`Open chat`}

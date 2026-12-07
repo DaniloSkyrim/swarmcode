@@ -1012,7 +1012,11 @@
     {
       "file": "apps/web/src/components/bots/BotHiveHubView.tsx",
       "snippets": [
-        "import { AgyHatchDialog, ConnectedAgyHivePresenceOverviewBar } from \"~/agy/bots\";",
+        "AgyHiveHatchStudioButton,",
+        "ConnectedAgyHivePresenceOverviewBar,",
+        "useSeedAgyConversationalHatchDraft,",
+        "import { useCreateBotOnEnvironment } from \"~/state/agyBotsV2\";",
+        "<AgyHiveHatchStudioButton",
         "<ConnectedAgyHivePresenceOverviewBar",
         "<AgyHatchDialog"
       ]

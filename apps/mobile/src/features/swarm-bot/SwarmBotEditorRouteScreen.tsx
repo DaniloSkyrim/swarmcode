@@ -168,6 +168,7 @@ function BotEditor(props: {
     (profileV2Query.data !== null ? createProfileV2Draft(profileV2Query.data.profile) : null);
 
   const [saving, setSaving] = useState(false);
+  const [togglingPaused, setTogglingPaused] = useState(false);
   const [previewPulse, setPreviewPulse] = useState(0);
   const [draft, setDraft] = useState<Draft>(() =>
     initial !== null
@@ -293,6 +294,19 @@ function BotEditor(props: {
         : null;
   const problem = baseProblem ?? profileProblem;
   const canSave = initial === null ? canCreate : canUpdate || (hasV2 && canUpdateProfileV2);
+
+  const togglePaused = async (nextPaused: boolean) => {
+    if (initial === null || !hasV2 || !canUpdateProfileV2 || togglingPaused) return;
+    setTogglingPaused(true);
+    await settleSwarmBotCommand(
+      updateProfileV2({
+        environmentId: props.environmentId,
+        input: { botId: initial.id, paused: nextPaused },
+      }),
+      nextPaused ? gt`Could not pause the bot` : gt`Could not resume the bot`,
+    );
+    setTogglingPaused(false);
+  };
 
   const save = async () => {
     if (saving || problem !== null || !canSave) return;
@@ -762,6 +776,9 @@ function BotEditor(props: {
                     serverConfig={serverConfig}
                     connectedAppIds={initial.connectedAppIds}
                     usage={profileV2Query.data?.usage ?? null}
+                    paused={profileV2Query.data?.profile.paused ?? false}
+                    onTogglePaused={(nextPaused) => void togglePaused(nextPaused)}
+                    togglingPaused={togglingPaused}
                     disabled={!canUpdateProfileV2}
                     validationError={profileProblem}
                   />

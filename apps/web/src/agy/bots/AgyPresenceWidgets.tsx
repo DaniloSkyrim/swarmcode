@@ -20,10 +20,12 @@ import {
   GaugeIcon,
   HexagonIcon,
   PauseIcon,
+  PlayIcon,
   RepeatIcon,
   ShieldAlertIcon,
   WrenchIcon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -39,6 +41,7 @@ import {
   useAgyBotPresence,
   useAgyBotPresenceAcross,
   useAgyBotsV2EnvironmentIds,
+  useUpdateAgyBotProfile,
 } from "~/state/agyBotsV2";
 import { useEnvironments } from "~/state/environments";
 
@@ -152,6 +155,10 @@ export interface AgyBotLiveStatusStripProps {
   readonly presence: AgyBotPresenceEntry | null;
   readonly compact?: boolean | undefined;
   readonly showBudgetOk?: boolean | undefined;
+  readonly onResumeBot?: (() => void) | undefined;
+  readonly onPauseBot?: (() => void) | undefined;
+  readonly pauseActionDisabled?: boolean | undefined;
+  readonly pauseActionBusy?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -159,6 +166,10 @@ export function AgyBotLiveStatusStrip({
   presence,
   compact = false,
   showBudgetOk = true,
+  onResumeBot,
+  onPauseBot,
+  pauseActionDisabled = false,
+  pauseActionBusy = false,
   className,
 }: AgyBotLiveStatusStripProps) {
   const gt = useGT();
@@ -233,6 +244,23 @@ export function AgyBotLiveStatusStrip({
               {m(BUDGET_STATUS_LABELS[presence.budgetStatus])}
             </Badge>
           ) : null}
+
+          {!presence.paused && !compact && onPauseBot ? (
+            <Button
+              type="button"
+              size="micro"
+              variant="ghost"
+              data-testid="agy-bot-pause-btn"
+              disabled={pauseActionDisabled || pauseActionBusy}
+              onClick={(event) => {
+                event.stopPropagation();
+                onPauseBot();
+              }}
+            >
+              <PauseIcon aria-hidden />
+              <T>Pause</T>
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -284,6 +312,36 @@ export function AgyBotLiveStatusStrip({
         </div>
       ) : null}
 
+      {presence.paused ? (
+        <div
+          data-testid="agy-bot-paused-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/35 bg-warning-surface px-2 py-1.5 text-xs text-warning-foreground"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <PauseIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              <T>Bot is paused. New turns are blocked until resumed.</T>
+            </span>
+          </div>
+          {onResumeBot ? (
+            <Button
+              type="button"
+              size="micro"
+              variant="outline"
+              data-testid="agy-bot-resume-btn"
+              disabled={pauseActionDisabled || pauseActionBusy}
+              onClick={(event) => {
+                event.stopPropagation();
+                onResumeBot();
+              }}
+            >
+              <PlayIcon aria-hidden />
+              <T>Resume bot</T>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {presence.blockedReason !== null ? (
         <div
           data-testid="agy-bot-blocked-reason"
@@ -317,11 +375,29 @@ export function ConnectedAgyBotLiveStatusStrip({
   className,
 }: ConnectedAgyBotLiveStatusStripProps) {
   const presence = useAgyBotPresence(environmentId, botId);
+  const updateProfile = useUpdateAgyBotProfile(environmentId);
+  const [pauseBusy, setPauseBusy] = useState(false);
+
+  const handleSetPaused = async (nextPaused: boolean) => {
+    if (botId === null || !updateProfile.allowed || pauseBusy) return;
+    setPauseBusy(true);
+    await updateProfile.run({ botId, paused: nextPaused });
+    setPauseBusy(false);
+  };
+
   return (
     <AgyBotLiveStatusStrip
       presence={presence}
       compact={compact}
       showBudgetOk={showBudgetOk}
+      onResumeBot={
+        botId !== null && updateProfile.allowed ? () => void handleSetPaused(false) : undefined
+      }
+      onPauseBot={
+        botId !== null && updateProfile.allowed ? () => void handleSetPaused(true) : undefined
+      }
+      pauseActionDisabled={!updateProfile.allowed}
+      pauseActionBusy={pauseBusy}
       className={className}
     />
   );
@@ -336,6 +412,7 @@ export interface AgyHivePresenceOverviewBarProps {
   readonly entries: readonly PresenceCountSubject[];
   readonly environments?: readonly AgyEnvironmentOption[] | undefined;
   readonly selectedEnvironmentId?: EnvironmentId | null | undefined;
+  readonly selectedEnvironmentLabel?: string | undefined;
   readonly onSelectEnvironment?: ((environmentId: EnvironmentId | null) => void) | undefined;
   readonly activeStateFilter?: AgyBotPresenceState | null | undefined;
   readonly onSelectStateFilter?: ((state: AgyBotPresenceState | null) => void) | undefined;
@@ -348,6 +425,7 @@ export function AgyHivePresenceOverviewBar({
   entries,
   environments,
   selectedEnvironmentId = null,
+  selectedEnvironmentLabel,
   onSelectEnvironment,
   activeStateFilter = null,
   onSelectStateFilter,
@@ -360,7 +438,8 @@ export function AgyHivePresenceOverviewBar({
   const selectedLabel =
     selectedEnvironmentId === null
       ? gt`All environments`
-      : (environments?.find((env) => env.environmentId === selectedEnvironmentId)?.label ??
+      : (selectedEnvironmentLabel ??
+        environments?.find((env) => env.environmentId === selectedEnvironmentId)?.label ??
         selectedEnvironmentId);
 
   return (
@@ -483,11 +562,17 @@ export function ConnectedAgyHivePresenceOverviewBar({
       label: env.label,
     }));
 
+  const resolvedSelectedLabel =
+    selectedEnvironmentId === null
+      ? undefined
+      : environments.find((env) => env.environmentId === selectedEnvironmentId)?.label;
+
   return (
     <AgyHivePresenceOverviewBar
       entries={entries}
       environments={environmentOptions}
       selectedEnvironmentId={selectedEnvironmentId}
+      selectedEnvironmentLabel={resolvedSelectedLabel}
       onSelectEnvironment={onSelectEnvironment}
       activeStateFilter={activeStateFilter}
       onSelectStateFilter={onSelectStateFilter}

@@ -16,20 +16,24 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useThreadShells } from "../../state/entities";
 import { formatEnvironmentQueryError } from "../../state/query";
 import {
+  agyBotsV2Environment,
   hasAgyBotsV2Capability,
   swarmBotEnvironment,
   useArchivedBots,
   useBotsAcross,
   useCanHatchBotArchetype,
+  useCanUpdateBotProfileV2,
   useMobileBotPresenceMap,
   useSwarmBotEnvironments,
   useWaitingAcross,
 } from "../../state/swarmBot";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { NAVIGATION_TAB_LABELS } from "../layout/workspace/navigation-tab-order";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { BotCell } from "./BotCell";
 import { SwarmBotButton } from "./SwarmBotButton";
 import { WaitingForYou } from "./WaitingForYou";
+import { settleSwarmBotCommand } from "./swarm-bot-commands";
 import {
   BOT_BUDGET_STATUS_LABELS,
   BOT_PRESENCE_STATE_LABELS,
@@ -238,8 +242,10 @@ function SwarmBotHive() {
               </Text>
             )}
             {section.bots?.map((bot) => (
-              <BotRow
+              <EnvironmentBotRow
                 key={bot.id}
+                environmentId={section.environment.environmentId}
+                hasV2={section.hasV2}
                 bot={bot}
                 statusLine={botPresenceStatusLine(bot, m)}
                 onPress={() => openBot(section.environment.environmentId, bot)}
@@ -456,10 +462,51 @@ function PresenceBadge(props: {
   );
 }
 
+function EnvironmentBotRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly hasV2: boolean;
+  readonly bot: MobileBotWithPresence;
+  readonly statusLine: string;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const canUpdateProfileV2 = useCanUpdateBotProfileV2(props.environmentId);
+  const updateProfileV2 = useAtomCommand(agyBotsV2Environment.updateProfile, {
+    reportFailure: false,
+  });
+  const [resuming, setResuming] = useState(false);
+
+  const resume = async () => {
+    if (!props.hasV2 || !canUpdateProfileV2 || resuming) return;
+    setResuming(true);
+    await settleSwarmBotCommand(
+      updateProfileV2({
+        environmentId: props.environmentId,
+        input: { botId: props.bot.id, paused: false },
+      }),
+      gt`Could not resume the bot`,
+    );
+    setResuming(false);
+  };
+
+  return (
+    <BotRow
+      bot={props.bot}
+      statusLine={props.statusLine}
+      onPress={props.onPress}
+      {...(props.hasV2 && canUpdateProfileV2 && props.bot.presence.paused
+        ? { onResume: () => void resume(), resuming }
+        : {})}
+    />
+  );
+}
+
 export function BotRow(props: {
   readonly bot: MobileBotWithPresence;
   readonly statusLine: string;
   readonly onPress: () => void;
+  readonly onResume?: () => void;
+  readonly resuming?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -484,142 +531,186 @@ export function BotRow(props: {
     presence.blockedReason.trim() !== props.statusLine;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${bot.name}, ${stateLabel}, ${props.statusLine}`}
-      onPress={props.onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 12,
-        paddingHorizontal: 12,
-        paddingVertical: 12,
+    <View
+      style={{
         borderRadius: 16,
-        backgroundColor: pressed ? palette.cellPressed : palette.cell,
+        backgroundColor: palette.cell,
         opacity: bot.archivedAt === null ? 1 : 0.6,
-      })}
+        overflow: "hidden",
+      }}
     >
-      <View style={{ paddingTop: 2 }}>
-        <BotCell
-          avatar={bot.avatar}
-          bot={bot}
-          size={40}
-          presenceState={presence.state}
-          archivedAt={bot.archivedAt}
-          surface={palette.cell}
-        />
-      </View>
-      <View className="min-w-0 flex-1" style={{ gap: 4 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <Text
-            className="shrink font-t3-bold text-base"
-            style={{ color: palette.ink }}
-            numberOfLines={1}
-          >
-            {bot.name}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${bot.name}, ${stateLabel}, ${props.statusLine}`}
+        onPress={props.onPress}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: 12,
+          paddingHorizontal: 12,
+          paddingVertical: 12,
+          backgroundColor: pressed ? palette.cellPressed : "transparent",
+        })}
+      >
+        <View style={{ paddingTop: 2 }}>
+          <BotCell
+            avatar={bot.avatar}
+            bot={bot}
+            size={40}
+            presenceState={presence.state}
+            archivedAt={bot.archivedAt}
+            surface={palette.cell}
+          />
+        </View>
+        <View className="min-w-0 flex-1" style={{ gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <Text
+              className="shrink font-t3-bold text-base"
+              style={{ color: palette.ink }}
+              numberOfLines={1}
+            >
+              {bot.name}
+            </Text>
+            <Text
+              className="shrink-0 text-xs"
+              style={{ color: palette.inkMuted }}
+              numberOfLines={1}
+            >
+              @{bot.handle}
+            </Text>
+            {bot.archivedAt === null ? (
+              <PresenceBadge label={stateLabel} color={stateColor} dot />
+            ) : null}
+            {presence.paused ? (
+              <PresenceBadge
+                label={gt({ context: "bot state" })`Paused`}
+                color={palette.inkMuted}
+              />
+            ) : null}
+          </View>
+          <Text className="text-sm" style={{ color: stateColor }} numberOfLines={2}>
+            {props.statusLine}
           </Text>
-          <Text className="shrink-0 text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
-            @{bot.handle}
-          </Text>
-          {bot.archivedAt === null ? (
-            <PresenceBadge label={stateLabel} color={stateColor} dot />
+          {previewLine ? (
+            <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
+              {previewLine}
+            </Text>
           ) : null}
-          {presence.paused ? (
-            <PresenceBadge label={gt({ context: "bot state" })`Paused`} color={palette.inkMuted} />
+          {progressPercent !== null ? (
+            <View
+              accessibilityRole="progressbar"
+              accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
+              style={{
+                height: 4,
+                borderRadius: 2,
+                backgroundColor: palette.wax,
+                overflow: "hidden",
+                marginTop: 2,
+              }}
+            >
+              <View
+                style={{
+                  height: "100%",
+                  width: `${progressPercent}%`,
+                  backgroundColor: stateColor,
+                  borderRadius: 2,
+                }}
+              />
+            </View>
+          ) : null}
+          {showBlockedCallout ? (
+            <Text className="text-xs" style={{ color: palette.nectar }} numberOfLines={2}>
+              {presence.blockedReason}
+            </Text>
+          ) : null}
+          {presence.activeRoutineName !== null ||
+          presence.activeSwarmIds.length > 0 ||
+          presence.budgetStatus !== "ok" ||
+          presence.failoverActive ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>
+              {presence.activeRoutineName !== null ? (
+                <PresenceBadge
+                  label={gt`Routine: ${{ name: presence.activeRoutineName }}`}
+                  color={palette.honeyInk}
+                />
+              ) : null}
+              {presence.activeSwarmIds.length > 0 ? (
+                <PresenceBadge
+                  label={gt`${plural({ count: presence.activeSwarmIds.length }, { one: part`${{ count: presence.activeSwarmIds.length }} swarm`, other: part`${{ count: presence.activeSwarmIds.length }} swarms` })}`}
+                  color={palette.wing}
+                />
+              ) : null}
+              {presence.budgetStatus !== "ok" ? (
+                <PresenceBadge
+                  label={m(BOT_BUDGET_STATUS_LABELS[presence.budgetStatus])}
+                  color={swarmBotBudgetColor(presence.budgetStatus, palette)}
+                />
+              ) : null}
+              {presence.failoverActive ? (
+                <PresenceBadge
+                  label={
+                    presence.activeModelLabel
+                      ? gt`Failover · ${{ model: presence.activeModelLabel }}`
+                      : gt`Failover active`
+                  }
+                  color={palette.honeyInk}
+                />
+              ) : null}
+            </View>
           ) : null}
         </View>
-        <Text className="text-sm" style={{ color: stateColor }} numberOfLines={2}>
-          {props.statusLine}
-        </Text>
-        {previewLine ? (
-          <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={1}>
-            {previewLine}
-          </Text>
-        ) : null}
-        {progressPercent !== null ? (
+        {waiting > 0 ? (
           <View
-            accessibilityRole="progressbar"
-            accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
             style={{
-              height: 4,
-              borderRadius: 2,
-              backgroundColor: palette.wax,
-              overflow: "hidden",
+              minWidth: 22,
+              height: 22,
+              paddingHorizontal: 6,
+              borderRadius: 11,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: palette.honey,
               marginTop: 2,
             }}
           >
-            <View
-              style={{
-                height: "100%",
-                width: `${progressPercent}%`,
-                backgroundColor: stateColor,
-                borderRadius: 2,
-              }}
-            />
+            <Text
+              className="font-t3-extrabold text-xs"
+              style={{ color: palette.onHoney, fontVariant: ["tabular-nums"] }}
+            >
+              {waiting}
+            </Text>
           </View>
         ) : null}
-        {showBlockedCallout ? (
-          <Text className="text-xs" style={{ color: palette.nectar }} numberOfLines={2}>
-            {presence.blockedReason}
-          </Text>
-        ) : null}
-        {presence.activeRoutineName !== null ||
-        presence.activeSwarmIds.length > 0 ||
-        presence.budgetStatus !== "ok" ||
-        presence.failoverActive ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>
-            {presence.activeRoutineName !== null ? (
-              <PresenceBadge
-                label={gt`Routine: ${{ name: presence.activeRoutineName }}`}
-                color={palette.honeyInk}
-              />
-            ) : null}
-            {presence.activeSwarmIds.length > 0 ? (
-              <PresenceBadge
-                label={gt`${plural({ count: presence.activeSwarmIds.length }, { one: part`${{ count: presence.activeSwarmIds.length }} swarm`, other: part`${{ count: presence.activeSwarmIds.length }} swarms` })}`}
-                color={palette.wing}
-              />
-            ) : null}
-            {presence.budgetStatus !== "ok" ? (
-              <PresenceBadge
-                label={m(BOT_BUDGET_STATUS_LABELS[presence.budgetStatus])}
-                color={swarmBotBudgetColor(presence.budgetStatus, palette)}
-              />
-            ) : null}
-            {presence.failoverActive ? (
-              <PresenceBadge
-                label={
-                  presence.activeModelLabel
-                    ? gt`Failover · ${{ model: presence.activeModelLabel }}`
-                    : gt`Failover active`
-                }
-                color={palette.honeyInk}
-              />
-            ) : null}
-          </View>
-        ) : null}
-      </View>
-      {waiting > 0 ? (
+      </Pressable>
+      {presence.paused && props.onResume !== undefined ? (
         <View
           style={{
-            minWidth: 22,
-            height: 22,
-            paddingHorizontal: 6,
-            borderRadius: 11,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: palette.honey,
-            marginTop: 2,
+            paddingHorizontal: 12,
+            paddingBottom: 12,
+            paddingLeft: 64,
+            alignItems: "flex-start",
           }}
         >
-          <Text
-            className="font-t3-extrabold text-xs"
-            style={{ color: palette.onHoney, fontVariant: ["tabular-nums"] }}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Resume bot`}
+            disabled={props.resuming === true}
+            onPress={() => props.onResume?.()}
+            style={{
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: palette.honey,
+              backgroundColor: palette.honey,
+              opacity: props.resuming === true ? 0.5 : 1,
+            }}
           >
-            {waiting}
-          </Text>
+            <Text className="font-t3-bold text-xs" style={{ color: palette.onHoney }}>
+              {gt`Resume bot`}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }

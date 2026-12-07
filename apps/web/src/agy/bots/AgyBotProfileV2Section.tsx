@@ -33,6 +33,8 @@ import {
   ArrowUpIcon,
   CheckIcon,
   GaugeIcon,
+  PauseIcon,
+  PlayIcon,
   PlugIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -43,7 +45,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -129,6 +131,31 @@ function nextProfileFallbackKey(): string {
   return `profile-fb-${nextProfileFallbackSeq}`;
 }
 
+function normalizeToolScopeAppKey(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function normalizeAllowedToolScopes(
+  scopes: Readonly<Record<string, readonly string[]>>,
+): Record<string, readonly string[]> {
+  const normalized: Record<string, string[]> = {};
+  for (const [rawKey, tools] of Object.entries(scopes)) {
+    const key = normalizeToolScopeAppKey(rawKey);
+    if (key.length === 0) continue;
+    const bucket = normalized[key] ?? [];
+    for (const rawTool of tools) {
+      const tool = rawTool.trim();
+      if (tool.length > 0 && !bucket.includes(tool)) {
+        bucket.push(tool);
+      }
+    }
+    if (bucket.length > 0) {
+      normalized[key] = bucket;
+    }
+  }
+  return normalized;
+}
+
 function draftFromProfile(key: string, profile: AgyBotProfileExtension): ProfileDraftState {
   return {
     key,
@@ -139,7 +166,10 @@ function draftFromProfile(key: string, profile: AgyBotProfileExtension): Profile
     autoFailoverEnabled: profile.autoFailoverEnabled,
     failoverCooldownSec: profile.failoverCooldownSec,
     budget: profile.budget,
-    autonomyPolicy: profile.autonomyPolicy,
+    autonomyPolicy: {
+      ...profile.autonomyPolicy,
+      allowedToolScopes: normalizeAllowedToolScopes(profile.autonomyPolicy.allowedToolScopes),
+    },
   };
 }
 
@@ -235,6 +265,7 @@ function AgyBotProfileV2SectionContent({
   const entityKey = `${environmentId ?? ""}:${botId}`;
   const [draft, setDraft] = useState<ProfileDraftState | null>(null);
   const [saving, setSaving] = useState(false);
+  const [togglingPause, setTogglingPause] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<{
     readonly tone: "success" | "error";
     readonly message: string;
@@ -358,10 +389,11 @@ function AgyBotProfileV2SectionContent({
   };
 
   const addToolScope = (appId: string, rawTool: string) => {
+    const normalizedAppId = normalizeToolScopeAppKey(appId);
     const trimmedTool = rawTool.trim();
-    if (trimmedTool.length === 0) return;
+    if (normalizedAppId.length === 0 || trimmedTool.length === 0) return;
     mutateDraft((current) => {
-      const existing = current.autonomyPolicy.allowedToolScopes[appId] ?? [];
+      const existing = current.autonomyPolicy.allowedToolScopes[normalizedAppId] ?? [];
       if (existing.includes(trimmedTool)) return current;
       return {
         ...current,
@@ -369,25 +401,26 @@ function AgyBotProfileV2SectionContent({
           ...current.autonomyPolicy,
           allowedToolScopes: {
             ...current.autonomyPolicy.allowedToolScopes,
-            [appId]: [...existing, trimmedTool],
+            [normalizedAppId]: [...existing, trimmedTool],
           },
         },
       };
     });
-    setToolDraftByApp({ ...toolDraftByApp, [appId]: "" });
+    setToolDraftByApp({ ...toolDraftByApp, [normalizedAppId]: "" });
   };
 
   const removeToolScope = (appId: string, toolName: string) => {
+    const normalizedAppId = normalizeToolScopeAppKey(appId);
     mutateDraft((current) => {
-      const existing = current.autonomyPolicy.allowedToolScopes[appId] ?? [];
+      const existing = current.autonomyPolicy.allowedToolScopes[normalizedAppId] ?? [];
       const filtered = existing.filter((tool) => tool !== toolName);
       const nextScopes: Record<string, readonly string[]> = {
         ...current.autonomyPolicy.allowedToolScopes,
       };
       if (filtered.length === 0) {
-        delete nextScopes[appId];
+        delete nextScopes[normalizedAppId];
       } else {
-        nextScopes[appId] = filtered;
+        nextScopes[normalizedAppId] = filtered;
       }
       return {
         ...current,
@@ -400,11 +433,12 @@ function AgyBotProfileV2SectionContent({
   };
 
   const clearAppToolScopes = (appId: string) => {
+    const normalizedAppId = normalizeToolScopeAppKey(appId);
     mutateDraft((current) => {
       const nextScopes: Record<string, readonly string[]> = {
         ...current.autonomyPolicy.allowedToolScopes,
       };
-      delete nextScopes[appId];
+      delete nextScopes[normalizedAppId];
       return {
         ...current,
         autonomyPolicy: {
@@ -416,12 +450,39 @@ function AgyBotProfileV2SectionContent({
   };
 
   const handleAddAppRow = () => {
-    const trimmed = newAppIdInput.trim();
-    if (trimmed.length === 0) return;
-    if (!extraAppIds.includes(trimmed)) {
-      setExtraAppIds([...extraAppIds, trimmed]);
+    const normalized = normalizeToolScopeAppKey(newAppIdInput);
+    if (normalized.length === 0) return;
+    if (!extraAppIds.includes(normalized)) {
+      setExtraAppIds([...extraAppIds, normalized]);
     }
     setNewAppIdInput("");
+  };
+
+  const handleSetPaused = async (nextPaused: boolean) => {
+    if (!updateProfile.allowed || togglingPause) return;
+    setTogglingPause(true);
+    setStatusFeedback(null);
+    const result = await updateProfile.run({
+      botId,
+      paused: nextPaused,
+    });
+    setTogglingPause(false);
+
+    if (result._tag === "Failure") {
+      setStatusFeedback({
+        tone: "error",
+        message: errorText(
+          squashAtomCommandFailure(result),
+          nextPaused ? gt`Could not pause bot.` : gt`Could not resume bot.`,
+        ),
+      });
+      return;
+    }
+
+    setStatusFeedback({
+      tone: "success",
+      message: nextPaused ? gt`Bot paused.` : gt`Bot resumed.`,
+    });
   };
 
   const handleSave = async () => {
@@ -434,7 +495,10 @@ function AgyBotProfileV2SectionContent({
       autoFailoverEnabled: activeDraft.autoFailoverEnabled,
       failoverCooldownSec: activeDraft.failoverCooldownSec,
       budget: activeDraft.budget,
-      autonomyPolicy: activeDraft.autonomyPolicy,
+      autonomyPolicy: {
+        ...activeDraft.autonomyPolicy,
+        allowedToolScopes: normalizeAllowedToolScopes(activeDraft.autonomyPolicy.allowedToolScopes),
+      },
     });
     setSaving(false);
 
@@ -456,14 +520,16 @@ function AgyBotProfileV2SectionContent({
     });
   };
 
-  const appNameById = new Map(connectedApps.map((app) => [app.id, app.name] as const));
+  const appNameById = new Map(
+    connectedApps.map((app) => [normalizeToolScopeAppKey(app.id), app.name] as const),
+  );
   const scopedAppIds = Array.from(
     new Set([
-      ...connectedApps.map((app) => app.id),
-      ...Object.keys(activeDraft.autonomyPolicy.allowedToolScopes),
-      ...extraAppIds,
+      ...connectedApps.map((app) => normalizeToolScopeAppKey(app.id)),
+      ...Object.keys(activeDraft.autonomyPolicy.allowedToolScopes).map(normalizeToolScopeAppKey),
+      ...extraAppIds.map(normalizeToolScopeAppKey),
     ]),
-  );
+  ).filter((id) => id.length > 0);
 
   return (
     <section
@@ -476,6 +542,58 @@ function AgyBotProfileV2SectionContent({
           <AlertDescription>{profileQuery.error}</AlertDescription>
         </Alert>
       ) : null}
+
+      {/* Pause / Resume Control */}
+      {serverProfile.paused ? (
+        <Alert variant="warning" data-testid="agy-profile-paused-banner">
+          <PauseIcon aria-hidden />
+          <AlertTitle>
+            <T>Bot paused</T>
+          </AlertTitle>
+          <AlertDescription>
+            <T>This bot will not start new turns until you resume it.</T>
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              data-testid="agy-profile-resume-btn"
+              disabled={!updateProfile.allowed || togglingPause}
+              onClick={() => void handleSetPaused(false)}
+            >
+              <PlayIcon aria-hidden />
+              <T>Resume bot</T>
+            </Button>
+          </AlertAction>
+        </Alert>
+      ) : (
+        <div
+          data-testid="agy-profile-run-state-row"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-card/70 px-4 py-3"
+        >
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <Badge size="sm" variant="success">
+              <PlayIcon aria-hidden />
+              <T>Active</T>
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              <T>Pause this bot to block new turns without removing its schedule.</T>
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="agy-profile-pause-btn"
+            disabled={!updateProfile.allowed || togglingPause}
+            onClick={() => void handleSetPaused(true)}
+          >
+            <PauseIcon aria-hidden />
+            <T>Pause bot</T>
+          </Button>
+        </div>
+      )}
 
       {/* Fallback Model Chain */}
       <div

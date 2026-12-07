@@ -23808,5 +23808,41 @@
   "55aaf92313e77e0d": "Åldersfilter",
   "d751ba06509d81f1": "Kör rensning...",
   "86658abfb17ac46a": "Ta bort matchande ofästa",
-  "1485383255d470dc": "Arkivera matchande ofästa"
+  "1485383255d470dc": "Arkivera matchande ofästa",
+  "3deeab765b161863": "Kunde inte pausa boten.",
+  "5d000bf9cd0a1109": "Kunde inte återuppta boten.",
+  "b37bac5cd1ea6291": "Bot pausad.",
+  "d7405025c7a1673e": "Bot återupptagen.",
+  "c984e6a1649820a5": "Bot pausad",
+  "9b453d130e32723b": "Den här boten startar inga nya omgångar förrän du återupptar den.",
+  "e7fe6ebe602cc357": "Återuppta bot",
+  "1c719e9477c610fb": "Pausa den här boten för att blockera nya omgångar utan att ta bort dess schema.",
+  "c7c87ca8d3dc702f": "Pausa bot",
+  "8ebf9ad91cd2dfa4": [
+    "Hjälp mig att utforma en anpassad bot baserad på arketypen ",
+    ["archetype"],
+    " (",
+    ["archetypeId"],
+    "): ",
+    ["tagline"]
+  ],
+  "6848686ec40ee487": "Pausa",
+  "838929699f2c6ea2": "Boten är pausad. Nya omgångar blockeras tills den återupptas.",
+  "40f7038b914de487": "Kunde inte återställa minnesposten.",
+  "4e0e55c8ee0149c4": "Minne återställt.",
+  "35b7116858e8b204": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Återställde ", ["count"], " arkiverat minne."],
+        "other": ["Återställde ", ["count"], " arkiverade minnen."]
+      }
+    ]
+  ],
+  "35cbd656fd79c241": "Ta bort minne permanent",
+  "b27e930ba50ceb72": "Visa arkiverade",
+  "fcb33c360f425102": "Återställ arkiverade",
+  "53d78ca767f50670": "Visa arkiverade",
+  "d81ab4e5182e69c6": "Återställ matchande arkiverade"
 }

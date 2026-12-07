@@ -21,6 +21,7 @@ import {
   type AgyBotProfileUpdateInput,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -31,6 +32,7 @@ import {
   AgyBotPresenceBadge,
   AgyBotProfileV2Section,
   AgyHatchDialog,
+  AgyHiveHatchStudioButton,
   AgyHivePresenceOverviewBar,
   AgyStructuredMemoryPanel,
 } from "./index";
@@ -288,6 +290,7 @@ vi.mock("~/state/agyBotsV2", () => ({
   useAgyBotStructuredMemory: (_envId: unknown, queryInput: AgyBotMemoryQueryInput | null) => {
     mockState.lastMemoryQuery = queryInput;
     const filtered = mockState.memories.filter((entry) => {
+      if (!queryInput?.includeArchived && entry.archivedAt !== null) return false;
       if (queryInput?.category && entry.category !== queryInput.category) return false;
       if (queryInput?.pinnedOnly && !entry.pinned) return false;
       if (
@@ -337,6 +340,8 @@ vi.mock("~/state/agyBotsV2", () => ({
     allowed: mockState.v2Available && mockState.allowed,
     run: (input: AgyBotMemoryBulkCleanupInput) => mockState.bulkCleanupRun(input),
   }),
+  useCreateBotOnEnvironment: () => vi.fn(async () => AsyncResult.success({})),
+  useEnsureBotMainThreadOnEnvironment: () => vi.fn(async () => AsyncResult.success({})),
 }));
 
 vi.mock("~/state/environments", () => ({
@@ -561,6 +566,46 @@ describe("AgyHatchDialog", () => {
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("exposes Hatch Studio trigger button and resets dialog draft state across close and reopen", async () => {
+    setupMockState();
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <AgyHiveHatchStudioButton onClick={() => setOpen(true)} />
+          <AgyHatchDialog
+            open={open}
+            onClose={() => setOpen(false)}
+            defaultEnvironmentId={ENV_PRIMARY}
+          />
+        </div>
+      );
+    }
+
+    await using _screen = await render(<Harness />);
+
+    await userEvent.click(page.getByTestId("agy-hive-hatch-studio-btn"));
+    await expect.element(page.getByLabelText("Bot name")).toBeVisible();
+
+    const nameInput = page.getByLabelText("Bot name");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Custom Stale Name");
+    await userEvent.type(
+      page.getByLabelText("Extra role instructions (optional)"),
+      "Temporary note",
+    );
+    await expect.element(nameInput).toHaveValue("Custom Stale Name");
+
+    // Close and reopen via Hatch Studio button
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(page.getByTestId("agy-hive-hatch-studio-btn"));
+
+    // Draft fields must reset cleanly to archetype defaults
+    await expect.element(page.getByLabelText("Bot name")).toHaveValue("Chief of Staff");
+    await expect.element(page.getByLabelText("Extra role instructions (optional)")).toHaveValue("");
+  });
 });
 
 describe("AgyStructuredMemoryPanel", () => {
@@ -629,6 +674,64 @@ describe("AgyStructuredMemoryPanel", () => {
     // Toggle to raw files slot
     await userEvent.click(page.getByTestId("agy-memory-mode-raw"));
     await expect.element(page.getByTestId("raw-memory-placeholder")).toBeVisible();
+  });
+
+  it("shows archived memories with 1-click restore and passes server-side source filter to bulk cleanup", async () => {
+    setupMockState();
+    mockState.memories = [
+      ...SAMPLE_MEMORIES,
+      {
+        id: "mem-archived",
+        botId: BOT_ID,
+        category: "operational_history",
+        title: "Old run summary",
+        content: "Completed deploy verification.",
+        pinned: false,
+        tags: ["deploy"],
+        source: "bot_run",
+        createdAt: NOW,
+        updatedAt: NOW,
+        archivedAt: NOW,
+      },
+    ];
+
+    await using _screen = await render(
+      <AgyStructuredMemoryPanel environmentId={ENV_PRIMARY} botId={BOT_ID} />,
+    );
+
+    // Archived entry is hidden by default
+    await expect.element(page.getByTestId("agy-memory-row-mem-archived")).not.toBeInTheDocument();
+
+    // Toggle "Show archived" on and restore entry
+    await userEvent.click(page.getByTestId("agy-memory-show-archived-switch"));
+    expect(mockState.lastMemoryQuery?.includeArchived).toBe(true);
+    await expect.element(page.getByTestId("agy-memory-row-mem-archived")).toBeVisible();
+    await expect.element(page.getByTestId("agy-memory-archived-badge-mem-archived")).toBeVisible();
+    await userEvent.click(page.getByTestId("agy-memory-restore-btn-mem-archived"));
+    expect(mockState.bulkCleanupRun).toHaveBeenCalledWith({
+      botId: BOT_ID,
+      mode: "restore",
+      ids: ["mem-archived"],
+      unpinnedOnly: false,
+    });
+
+    // Switch visible filter to Preferences (no bot_run entries visible) and run server-side source cleanup
+    mockState.bulkCleanupRun.mockClear();
+    await userEvent.click(page.getByTestId("agy-memory-cat-preference"));
+    await userEvent.click(page.getByTestId("agy-memory-bulk-cleanup-btn"));
+    await userEvent.click(page.getByLabelText("Source filter"));
+    await userEvent.click(page.getByRole("option", { name: "Bot run" }));
+    await userEvent.click(page.getByTestId("agy-cleanup-confirm-btn"));
+
+    expect(mockState.bulkCleanupRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: BOT_ID,
+        mode: "archive",
+        source: "bot_run",
+        unpinnedOnly: true,
+      }),
+    );
+    expect(mockState.bulkCleanupRun.mock.calls[0]?.[0]?.ids).toBeUndefined();
   });
 });
 
@@ -699,5 +802,87 @@ describe("AgyBotProfileV2Section", () => {
     expect(submitted?.fallbackModelChain?.[0]?.selection.model).toBe("gpt-5.4");
     expect(submitted?.fallbackModelChain?.[1]?.selection.model).toBe("claude-sonnet-4-6");
     expect(submitted?.fallbackModelChain).toHaveLength(3);
+  });
+
+  it("supports reversible Pause and Resume controls and canonicalizes allowedToolScopes app keys", async () => {
+    setupMockState();
+    const onResumeStrip = vi.fn();
+    const onPauseStrip = vi.fn();
+
+    await using stripScreen = await render(
+      <div>
+        <AgyBotLiveStatusStrip
+          presence={makePresenceEntry({ state: "blocked", paused: true })}
+          onResumeBot={onResumeStrip}
+        />
+        <AgyBotLiveStatusStrip
+          presence={makePresenceEntry({ state: "idle", paused: false })}
+          onPauseBot={onPauseStrip}
+        />
+      </div>,
+    );
+
+    await expect.element(page.getByTestId("agy-bot-paused-banner")).toBeVisible();
+    await userEvent.click(page.getByTestId("agy-bot-resume-btn"));
+    expect(onResumeStrip).toHaveBeenCalledTimes(1);
+    await userEvent.click(page.getByTestId("agy-bot-pause-btn"));
+    expect(onPauseStrip).toHaveBeenCalledTimes(1);
+    await stripScreen.unmount();
+
+    // Paused profile renders Resume bot banner
+    mockState.profileResult = {
+      ...SAMPLE_PROFILE_RESULT,
+      profile: {
+        ...SAMPLE_PROFILE_RESULT.profile,
+        paused: true,
+      },
+    };
+
+    await using pausedScreen = await render(
+      <AgyBotProfileV2Section environmentId={ENV_PRIMARY} botId={BOT_ID} />,
+    );
+    await expect.element(page.getByTestId("agy-profile-paused-banner")).toBeVisible();
+    await userEvent.click(page.getByTestId("agy-profile-resume-btn"));
+    expect(mockState.updateProfileRun).toHaveBeenCalledWith({
+      botId: BOT_ID,
+      paused: false,
+    });
+    await pausedScreen.unmount();
+
+    // Active profile supports 1-click Pause and lowercases custom app keys in allowedToolScopes
+    mockState.updateProfileRun.mockClear();
+    mockState.profileResult = SAMPLE_PROFILE_RESULT;
+    await using _activeScreen = await render(
+      <AgyBotProfileV2Section
+        environmentId={ENV_PRIMARY}
+        botId={BOT_ID}
+        connectedApps={[{ id: "github", name: "GitHub" }]}
+      />,
+    );
+
+    await userEvent.click(page.getByTestId("agy-profile-pause-btn"));
+    expect(mockState.updateProfileRun).toHaveBeenCalledWith({
+      botId: BOT_ID,
+      paused: true,
+    });
+
+    mockState.updateProfileRun.mockClear();
+    await userEvent.type(page.getByTestId("agy-scope-new-app-input"), "  Linear  ");
+    await userEvent.click(page.getByTestId("agy-scope-add-app-btn"));
+    await userEvent.type(page.getByTestId("agy-tool-input-linear"), "list_issues");
+    await userEvent.click(page.getByTestId("agy-tool-add-btn-linear"));
+    await userEvent.click(page.getByTestId("agy-profile-save-btn"));
+
+    expect(mockState.updateProfileRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: BOT_ID,
+        autonomyPolicy: expect.objectContaining({
+          allowedToolScopes: {
+            github: ["list_prs"],
+            linear: ["list_issues"],
+          },
+        }),
+      }),
+    );
   });
 });

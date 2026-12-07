@@ -1,12 +1,23 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { type BotId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  type AgyBotArchetypeSpec,
+  type BotId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var, plural, part } from "gt-react";
 import { ArchiveIcon, HexagonIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 
-import { AgyHatchDialog, ConnectedAgyHivePresenceOverviewBar } from "~/agy/bots";
+import {
+  AgyHatchDialog,
+  AgyHiveHatchStudioButton,
+  ConnectedAgyHivePresenceOverviewBar,
+  useSeedAgyConversationalHatchDraft,
+} from "~/agy/bots";
+import { useCreateBotOnEnvironment } from "~/state/agyBotsV2";
 import { isElectron } from "~/env";
 import { providerInstanceEntriesFor } from "~/providerInstances";
 import {
@@ -416,6 +427,8 @@ export function BotHiveHubView() {
   const threads = useQuietThreadShells();
   const projects = useProjects();
   const createBot = useCreateBot();
+  const createBotOnEnvironment = useCreateBotOnEnvironment();
+  const seedConversationalHatchDraft = useSeedAgyConversationalHatchDraft();
 
   const [viewTab, setViewTab] = useState<HiveViewTab>("active");
   const [query, setQuery] = useState("");
@@ -474,10 +487,46 @@ export function BotHiveHubView() {
     });
   };
 
-  const hatchFirstBot = async () => {
+  const hatchFirstBot = async (target?: {
+    readonly environmentId: EnvironmentId;
+    readonly archetype: AgyBotArchetypeSpec | null;
+  }) => {
     if (!canCreate || hatching) return;
     setHatching(true);
-    const result = await createBot(HATCH_BOT_CREATE_INPUT);
+    const targetEnvironmentId = target?.environmentId ?? primaryEnvironmentId;
+    const targetArchetype = target?.archetype ?? null;
+    const existingHatch =
+      targetEnvironmentId === null
+        ? undefined
+        : activeBots.find(
+            (bot) => bot.environmentId === targetEnvironmentId && bot.template === "hatch",
+          );
+    if (existingHatch !== undefined) {
+      await seedConversationalHatchDraft({
+        environmentId: existingHatch.environmentId,
+        botId: existingHatch.id,
+        mainThreadId: existingHatch.mainThreadId,
+        archetype: targetArchetype,
+      });
+      setHatching(false);
+      openBotWorkspace(existingHatch.id);
+      return;
+    }
+    const createInput =
+      targetArchetype === null
+        ? HATCH_BOT_CREATE_INPUT
+        : {
+            ...HATCH_BOT_CREATE_INPUT,
+            title: targetArchetype.name,
+            description: targetArchetype.tagline,
+          };
+    const result =
+      targetEnvironmentId !== null && targetEnvironmentId !== primaryEnvironmentId
+        ? await createBotOnEnvironment({
+            environmentId: targetEnvironmentId,
+            input: createInput,
+          })
+        : await createBot(createInput);
     setHatching(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
@@ -489,8 +538,18 @@ export function BotHiveHubView() {
       return;
     }
     if (result._tag === "Success") {
-      const created = (result.value as { bot?: { id?: BotId } } | undefined)?.bot;
+      const created = (
+        result.value as { bot?: { id?: BotId; mainThreadId?: ThreadId | null } } | undefined
+      )?.bot;
       if (created?.id !== undefined) {
+        if (targetEnvironmentId !== null) {
+          await seedConversationalHatchDraft({
+            environmentId: targetEnvironmentId,
+            botId: created.id,
+            mainThreadId: created.mainThreadId ?? null,
+            archetype: targetArchetype,
+          });
+        }
         openBotWorkspace(created.id);
       }
     }
@@ -535,6 +594,12 @@ export function BotHiveHubView() {
               {hatching ? <Spinner /> : <HexagonIcon aria-hidden />}
               <T>Add Hatch</T>
             </Button>
+          ) : null}
+          {canCreate && summary.active > 0 && summary.hasHatch ? (
+            <AgyHiveHatchStudioButton
+              disabled={hatching}
+              onClick={() => setHatchDialogOpen(true)}
+            />
           ) : null}
           {canCreate ? (
             <Button
@@ -715,9 +780,9 @@ export function BotHiveHubView() {
           setHatchDialogOpen(false);
           openBotWorkspace(result.bot.id);
         }}
-        onStartConversationalHatch={() => {
+        onStartConversationalHatch={({ environmentId, archetype }) => {
           setHatchDialogOpen(false);
-          void hatchFirstBot();
+          void hatchFirstBot({ environmentId, archetype });
         }}
       />
       <DeleteArchivedBotDialog bot={pendingDeleteBot} onClose={() => setPendingDeleteBot(null)} />

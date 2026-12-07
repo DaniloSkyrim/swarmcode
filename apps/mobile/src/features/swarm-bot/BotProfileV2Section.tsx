@@ -22,7 +22,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { NativeSwitch } from "../../components/ui/NativeSwitch";
 import { buildModelOptions } from "../../lib/modelOptions";
-import { SwarmBotChip } from "./SwarmBotButton";
+import { SwarmBotButton, SwarmBotChip } from "./SwarmBotButton";
 import {
   BOT_APPROVAL_GATE_LABELS,
   BOT_AUTONOMY_LEVEL_DESCRIPTIONS,
@@ -35,6 +35,7 @@ import {
   formatCompactTokenCount,
   formatModelSelectionName,
   moveListItem,
+  normalizeToolScopeAppKey,
   parseProfileV2Draft,
   toggleApprovalGate,
   toggleFailoverTrigger,
@@ -58,6 +59,9 @@ export interface BotProfileV2SectionProps {
   readonly serverConfig: ServerConfig | null;
   readonly connectedAppIds?: ReadonlyArray<string>;
   readonly usage?: AgyBotBudgetUsageSnapshot | null;
+  readonly paused?: boolean;
+  readonly onTogglePaused?: (nextPaused: boolean) => void;
+  readonly togglingPaused?: boolean;
   readonly disabled?: boolean;
   readonly showToolScopes?: boolean;
   readonly validationError?: string | null;
@@ -123,27 +127,31 @@ export function BotProfileV2Section(props: BotProfileV2SectionProps) {
   };
 
   const scopeAppIds = [
-    ...new Set([...(props.connectedAppIds ?? []), ...Object.keys(draft.allowedToolScopesText)]),
-  ];
+    ...new Set([
+      ...(props.connectedAppIds ?? []).map(normalizeToolScopeAppKey),
+      ...Object.keys(draft.allowedToolScopesText).map(normalizeToolScopeAppKey),
+    ]),
+  ].filter((id) => id.length > 0);
 
   const updateAppScopeText = (appId: string, value: string) => {
-    if (disabled) return;
+    const normalized = normalizeToolScopeAppKey(appId);
+    if (disabled || normalized.length === 0) return;
     patch({
       allowedToolScopesText: {
         ...draft.allowedToolScopesText,
-        [appId]: value,
+        [normalized]: value,
       },
     });
   };
 
   const addCustomScopeApp = () => {
-    const trimmed = newScopeAppId.trim();
-    if (disabled || trimmed.length === 0) return;
-    if (!(trimmed in draft.allowedToolScopesText)) {
+    const normalized = normalizeToolScopeAppKey(newScopeAppId);
+    if (disabled || normalized.length === 0) return;
+    if (!(normalized in draft.allowedToolScopesText)) {
       patch({
         allowedToolScopesText: {
           ...draft.allowedToolScopesText,
-          [trimmed]: "",
+          [normalized]: "",
         },
       });
     }
@@ -158,6 +166,66 @@ export function BotProfileV2Section(props: BotProfileV2SectionProps) {
 
   return (
     <View style={{ gap: 16 }}>
+      {props.paused !== undefined && props.onTogglePaused !== undefined ? (
+        props.paused ? (
+          <View
+            testID="bot-profile-v2-paused-banner"
+            style={{
+              gap: 10,
+              padding: 14,
+              borderRadius: 16,
+              borderWidth: 1,
+              borderColor: palette.honey,
+              backgroundColor: palette.cell,
+            }}
+          >
+            <View style={{ gap: 2 }}>
+              <Text className="font-t3-bold text-sm" style={{ color: palette.honeyInk }}>
+                {gt`Bot paused`}
+              </Text>
+              <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                {gt`This bot will not start new turns until you resume it.`}
+              </Text>
+            </View>
+            <SwarmBotButton
+              label={gt`Resume bot`}
+              loading={props.togglingPaused === true}
+              disabled={disabled}
+              onPress={() => props.onTogglePaused?.(false)}
+            />
+          </View>
+        ) : (
+          <View
+            testID="bot-profile-v2-active-banner"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              padding: 14,
+              borderRadius: 16,
+              borderWidth: 1,
+              borderColor: palette.wax,
+              backgroundColor: palette.cell,
+            }}
+          >
+            <View className="min-w-0 flex-1" style={{ gap: 2 }}>
+              <Text className="font-t3-bold text-sm" style={{ color: palette.ink }}>
+                {gt`Bot active`}
+              </Text>
+              <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                {gt`Pause this bot to block new turns without deleting its schedule.`}
+              </Text>
+            </View>
+            <SmallActionPill
+              label={gt`Pause bot`}
+              disabled={disabled || props.togglingPaused === true}
+              onPress={() => props.onTogglePaused?.(true)}
+            />
+          </View>
+        )
+      ) : null}
+
       {props.usage != null && utilization !== null ? (
         <BudgetUtilizationCard usage={props.usage} utilization={utilization} />
       ) : null}

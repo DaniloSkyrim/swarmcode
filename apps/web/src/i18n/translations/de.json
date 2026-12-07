@@ -24034,5 +24034,41 @@
   "55aaf92313e77e0d": "Altersfilter",
   "d751ba06509d81f1": "Bereinigung läuft...",
   "86658abfb17ac46a": "Passende nicht angeheftete löschen",
-  "1485383255d470dc": "Passende nicht angeheftete archivieren"
+  "1485383255d470dc": "Passende nicht angeheftete archivieren",
+  "3deeab765b161863": "Bot konnte nicht pausiert werden.",
+  "5d000bf9cd0a1109": "Bot konnte nicht fortgesetzt werden.",
+  "b37bac5cd1ea6291": "Bot pausiert.",
+  "d7405025c7a1673e": "Bot fortgesetzt.",
+  "c984e6a1649820a5": "Bot pausiert",
+  "9b453d130e32723b": "Dieser Bot startet keine neuen Durchläufe, bis du ihn fortsetzt.",
+  "e7fe6ebe602cc357": "Bot fortsetzen",
+  "1c719e9477c610fb": "Pausiere diesen Bot, um neue Durchläufe zu blockieren, ohne seinen Zeitplan zu entfernen.",
+  "c7c87ca8d3dc702f": "Bot pausieren",
+  "8ebf9ad91cd2dfa4": [
+    "Hilf mir, einen benutzerdefinierten Bot auf Basis des Archetyps ",
+    ["archetype"],
+    " (",
+    ["archetypeId"],
+    ") zu gestalten: ",
+    ["tagline"]
+  ],
+  "6848686ec40ee487": "Pausieren",
+  "838929699f2c6ea2": "Bot ist pausiert. Neue Durchläufe sind blockiert, bis er fortgesetzt wird.",
+  "40f7038b914de487": "Erinnerungseintrag konnte nicht wiederhergestellt werden.",
+  "4e0e55c8ee0149c4": "Erinnerung wiederhergestellt.",
+  "35b7116858e8b204": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivierte Erinnerung wiederhergestellt."],
+        "other": [["count"], " archivierte Erinnerungen wiederhergestellt."]
+      }
+    ]
+  ],
+  "35cbd656fd79c241": "Erinnerung endgültig löschen",
+  "b27e930ba50ceb72": "Archivierte anzeigen",
+  "fcb33c360f425102": "Archivierte wiederherstellen",
+  "53d78ca767f50670": "Archivierte anzeigen",
+  "d81ab4e5182e69c6": "Passende archivierte wiederherstellen"
 }

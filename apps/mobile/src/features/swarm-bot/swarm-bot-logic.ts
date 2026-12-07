@@ -586,6 +586,10 @@ export interface BotProfileV2Draft {
   readonly allowedToolScopesText: Readonly<Record<string, string>>;
 }
 
+export function normalizeToolScopeAppKey(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
 export function createProfileV2Draft(args: {
   readonly fallbackModelChain: ReadonlyArray<AgyFallbackModelEntry>;
   readonly autoFailoverEnabled: boolean;
@@ -593,8 +597,21 @@ export function createProfileV2Draft(args: {
   readonly budget: AgyOperationalBudget;
   readonly autonomyPolicy: AgyBotAutonomyPolicy;
 }): BotProfileV2Draft {
+  const mergedToolsByApp: Record<string, Array<string>> = {};
+  for (const [rawAppId, tools] of Object.entries(args.autonomyPolicy.allowedToolScopes)) {
+    const appId = normalizeToolScopeAppKey(rawAppId);
+    if (appId.length === 0) continue;
+    const existing = mergedToolsByApp[appId] ?? [];
+    for (const rawTool of tools) {
+      const tool = rawTool.trim();
+      if (tool.length > 0 && !existing.includes(tool)) {
+        existing.push(tool);
+      }
+    }
+    mergedToolsByApp[appId] = existing;
+  }
   const allowedToolScopesText: Record<string, string> = {};
-  for (const [appId, tools] of Object.entries(args.autonomyPolicy.allowedToolScopes)) {
+  for (const [appId, tools] of Object.entries(mergedToolsByApp)) {
     allowedToolScopesText[appId] = tools.join(", ");
   }
   return {
@@ -677,11 +694,15 @@ export function parseProfileV2Draft(
 
   const allowedToolScopes: Record<string, Array<string>> = {};
   for (const [rawAppId, rawTools] of Object.entries(draft.allowedToolScopesText)) {
-    const appId = rawAppId.trim();
+    const appId = normalizeToolScopeAppKey(rawAppId);
     if (appId.length === 0) continue;
     const parsedTools = parseCommaList(rawTools);
     if (parsedTools.length > 0) {
-      allowedToolScopes[appId] = parsedTools;
+      const existing = allowedToolScopes[appId] ?? [];
+      for (const tool of parsedTools) {
+        if (!existing.includes(tool)) existing.push(tool);
+      }
+      allowedToolScopes[appId] = existing;
     }
   }
 

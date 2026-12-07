@@ -15,6 +15,7 @@ import {
 import { msg, part, plural, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   AlertTriangleIcon,
+  ArchiveIcon,
   BrainIcon,
   FileDownIcon,
   FileTextIcon,
@@ -23,6 +24,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlusIcon,
+  RotateCcwIcon,
   SearchIcon,
   ShieldCheckIcon,
   TagIcon,
@@ -163,6 +165,7 @@ export function AgyStructuredMemoryPanel({
   const [categoryFilter, setCategoryFilter] = useState<AgyBotMemoryCategory | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [importMarkdownRequested, setImportMarkdownRequested] = useState(false);
 
   const [editorDraft, setEditorDraft] = useState<MemoryEditorDraft | null>(null);
@@ -174,8 +177,7 @@ export function AgyStructuredMemoryPanel({
   } | null>(null);
 
   const [cleanupOpen, setCleanupOpen] = useState(false);
-  const [cleanupMode, setCleanupMode] =
-    useState<Exclude<AgyBotMemoryBulkCleanupMode, "restore">>("archive");
+  const [cleanupMode, setCleanupMode] = useState<AgyBotMemoryBulkCleanupMode>("archive");
   const [cleanupCategory, setCleanupCategory] = useState<AgyBotMemoryCategory | "all">("all");
   const [cleanupSource, setCleanupSource] = useState<AgyBotMemorySource | "all">("all");
   const [cleanupOlderThan, setCleanupOlderThan] = useState<OlderThanOption>("any");
@@ -190,6 +192,7 @@ export function AgyStructuredMemoryPanel({
           ...(categoryFilter !== "all" ? { category: categoryFilter } : {}),
           ...(trimmedQuery.length > 0 ? { query: trimmedQuery } : {}),
           ...(pinnedOnly ? { pinnedOnly: true } : {}),
+          ...(includeArchived ? { includeArchived: true } : {}),
           ...(importMarkdownRequested ? { importMarkdownIfEmpty: true } : {}),
           limit: 200,
         };
@@ -243,10 +246,11 @@ export function AgyStructuredMemoryPanel({
     if (botId === null || !deleteAction.allowed || busyId !== null) return;
     setBusyId(entry.id);
     setActionFeedback(null);
+    const hardDelete = entry.archivedAt !== null;
     const result = await deleteAction.run({
       botId,
       id: entry.id,
-      hardDelete: false,
+      hardDelete,
     });
     setBusyId(null);
     if (result._tag === "Failure") {
@@ -259,6 +263,30 @@ export function AgyStructuredMemoryPanel({
     if (editorDraft?.id === entry.id) {
       setEditorDraft(null);
     }
+  };
+
+  const handleRestoreEntry = async (entry: AgyBotMemoryEntry) => {
+    if (botId === null || !bulkCleanupAction.allowed || busyId !== null) return;
+    setBusyId(entry.id);
+    setActionFeedback(null);
+    const result = await bulkCleanupAction.run({
+      botId,
+      mode: "restore",
+      ids: [entry.id],
+      unpinnedOnly: false,
+    });
+    setBusyId(null);
+    if (result._tag === "Failure") {
+      setActionFeedback({
+        tone: "error",
+        message: errorText(squashAtomCommandFailure(result), gt`Could not restore memory entry.`),
+      });
+      return;
+    }
+    setActionFeedback({
+      tone: "info",
+      message: gt`Memory restored.`,
+    });
   };
 
   const handleSaveDraft = async () => {
@@ -306,35 +334,13 @@ export function AgyStructuredMemoryPanel({
     setActionFeedback(null);
 
     const olderThanIso = computeOlderThanIso(cleanupOlderThan);
-    const sourceFilteredIds =
-      cleanupSource === "all"
-        ? undefined
-        : entries
-            .filter(
-              (item) =>
-                !item.pinned &&
-                item.source === cleanupSource &&
-                (cleanupCategory === "all" || item.category === cleanupCategory),
-            )
-            .map((item) => item.id);
-
-    if (sourceFilteredIds !== undefined && sourceFilteredIds.length === 0) {
-      setCleaningUp(false);
-      setCleanupOpen(false);
-      setActionFeedback({
-        tone: "info",
-        message: gt`No unpinned memories matched that source filter.`,
-      });
-      return;
-    }
-
     const result = await bulkCleanupAction.run({
       botId,
       mode: cleanupMode,
-      ...(sourceFilteredIds !== undefined ? { ids: sourceFilteredIds } : {}),
       ...(cleanupCategory !== "all" ? { category: cleanupCategory } : {}),
+      ...(cleanupSource !== "all" ? { source: cleanupSource } : {}),
       ...(olderThanIso !== undefined ? { olderThan: olderThanIso } : {}),
-      unpinnedOnly: true,
+      unpinnedOnly: cleanupMode !== "restore",
     });
     setCleaningUp(false);
     setCleanupOpen(false);
@@ -353,7 +359,9 @@ export function AgyStructuredMemoryPanel({
         message:
           cleanupMode === "delete"
             ? gt`${plural({ count }, { one: part`Deleted ${{ count }} unpinned memory.`, other: part`Deleted ${{ count }} unpinned memories.` })}`
-            : gt`${plural({ count }, { one: part`Archived ${{ count }} unpinned memory.`, other: part`Archived ${{ count }} unpinned memories.` })}`,
+            : cleanupMode === "restore"
+              ? gt`${plural({ count }, { one: part`Restored ${{ count }} archived memory.`, other: part`Restored ${{ count }} archived memories.` })}`
+              : gt`${plural({ count }, { one: part`Archived ${{ count }} unpinned memory.`, other: part`Archived ${{ count }} unpinned memories.` })}`,
       });
     }
   };
@@ -369,16 +377,20 @@ export function AgyStructuredMemoryPanel({
 
   const renderMemoryRow = ({ item }: { readonly item: AgyBotMemoryEntry }) => {
     const rowBusy = busyId === item.id;
+    const isArchived = item.archivedAt !== null;
     return (
       <div className="pb-2">
         <article
           data-testid={`agy-memory-row-${item.id}`}
           data-memory-pinned={item.pinned ? "true" : "false"}
+          data-memory-archived={isArchived ? "true" : "false"}
           className={cn(
             "flex flex-col gap-2 rounded-lg border p-3 transition-colors",
-            item.pinned
-              ? "border-primary/40 bg-primary/4"
-              : "border-border/75 bg-card/80 hover:border-foreground/20",
+            isArchived
+              ? "border-dashed border-border/70 bg-muted/25 opacity-80"
+              : item.pinned
+                ? "border-primary/40 bg-primary/4"
+                : "border-border/75 bg-card/80 hover:border-foreground/20",
           )}
         >
           <div className="flex items-start justify-between gap-2">
@@ -393,6 +405,16 @@ export function AgyStructuredMemoryPanel({
                   >
                     <PinIcon aria-hidden />
                     <T>Pinned rule</T>
+                  </Badge>
+                ) : null}
+                {isArchived ? (
+                  <Badge
+                    size="sm"
+                    variant="warning"
+                    data-testid={`agy-memory-archived-badge-${item.id}`}
+                  >
+                    <ArchiveIcon aria-hidden />
+                    <T>Archived</T>
                   </Badge>
                 ) : null}
               </div>
@@ -413,34 +435,50 @@ export function AgyStructuredMemoryPanel({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                size="icon-xs"
-                variant={item.pinned ? "secondary" : "ghost"}
-                disabled={!pinAction.allowed || rowBusy}
-                aria-label={item.pinned ? gt`Unpin memory` : gt`Pin memory`}
-                data-testid={`agy-memory-pin-btn-${item.id}`}
-                onClick={() => void handleTogglePin(item)}
-              >
-                {item.pinned ? <PinOffIcon aria-hidden /> : <PinIcon aria-hidden />}
-              </Button>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                disabled={!upsertAction.allowed || rowBusy}
-                aria-label={gt`Edit memory`}
-                data-testid={`agy-memory-edit-btn-${item.id}`}
-                onClick={() => setEditorDraft(draftFromEntry(item))}
-              >
-                <PencilIcon aria-hidden />
-              </Button>
+              {isArchived ? (
+                <Button
+                  type="button"
+                  size="micro"
+                  variant="outline"
+                  disabled={!bulkCleanupAction.allowed || rowBusy}
+                  data-testid={`agy-memory-restore-btn-${item.id}`}
+                  onClick={() => void handleRestoreEntry(item)}
+                >
+                  <RotateCcwIcon aria-hidden />
+                  <T>Restore</T>
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant={item.pinned ? "secondary" : "ghost"}
+                    disabled={!pinAction.allowed || rowBusy}
+                    aria-label={item.pinned ? gt`Unpin memory` : gt`Pin memory`}
+                    data-testid={`agy-memory-pin-btn-${item.id}`}
+                    onClick={() => void handleTogglePin(item)}
+                  >
+                    {item.pinned ? <PinOffIcon aria-hidden /> : <PinIcon aria-hidden />}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={!upsertAction.allowed || rowBusy}
+                    aria-label={gt`Edit memory`}
+                    data-testid={`agy-memory-edit-btn-${item.id}`}
+                    onClick={() => setEditorDraft(draftFromEntry(item))}
+                  >
+                    <PencilIcon aria-hidden />
+                  </Button>
+                </>
+              )}
               <Button
                 type="button"
                 size="icon-xs"
                 variant="ghost-destructive"
                 disabled={!deleteAction.allowed || rowBusy}
-                aria-label={gt`Delete memory`}
+                aria-label={isArchived ? gt`Delete memory permanently` : gt`Delete memory`}
                 data-testid={`agy-memory-delete-btn-${item.id}`}
                 onClick={() => void handleDeleteEntry(item)}
               >
@@ -616,6 +654,19 @@ export function AgyStructuredMemoryPanel({
               />
               <span className="text-xs text-foreground">
                 <T>Pinned only</T>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/25 px-2.5 py-1">
+              <Switch
+                size="sm"
+                aria-label={gt`Show archived`}
+                data-testid="agy-memory-show-archived-switch"
+                checked={includeArchived}
+                onCheckedChange={setIncludeArchived}
+              />
+              <span className="text-xs text-foreground">
+                <T>Show archived</T>
               </span>
             </div>
           </div>
@@ -845,7 +896,11 @@ export function AgyStructuredMemoryPanel({
                     <Select
                       value={cleanupMode}
                       onValueChange={(nextValue) => {
-                        if (nextValue === "archive" || nextValue === "delete") {
+                        if (
+                          nextValue === "archive" ||
+                          nextValue === "restore" ||
+                          nextValue === "delete"
+                        ) {
                           setCleanupMode(nextValue);
                         }
                       }}
@@ -854,11 +909,14 @@ export function AgyStructuredMemoryPanel({
                         <SelectValue>
                           {cleanupMode === "archive"
                             ? gt`Archive (recoverable)`
-                            : gt`Delete permanently`}
+                            : cleanupMode === "restore"
+                              ? gt`Restore archived`
+                              : gt`Delete permanently`}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
                         <SelectItem value="archive">{gt`Archive (recoverable)`}</SelectItem>
+                        <SelectItem value="restore">{gt`Restore archived`}</SelectItem>
                         <SelectItem value="delete">{gt`Delete permanently`}</SelectItem>
                       </SelectPopup>
                     </Select>
@@ -982,6 +1040,8 @@ export function AgyStructuredMemoryPanel({
                     <T>Running cleanup...</T>
                   ) : cleanupMode === "delete" ? (
                     <T>Delete matching unpinned</T>
+                  ) : cleanupMode === "restore" ? (
+                    <T>Restore matching archived</T>
                   ) : (
                     <T>Archive matching unpinned</T>
                   )}

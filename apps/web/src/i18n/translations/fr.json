@@ -24070,5 +24070,41 @@
   "55aaf92313e77e0d": "Filtre d’âge",
   "d751ba06509d81f1": "Nettoyage en cours…",
   "86658abfb17ac46a": "Supprimer les non épinglées correspondantes",
-  "1485383255d470dc": "Archiver les non épinglées correspondantes"
+  "1485383255d470dc": "Archiver les non épinglées correspondantes",
+  "3deeab765b161863": "Impossible de mettre le bot en pause.",
+  "5d000bf9cd0a1109": "Impossible de reprendre le bot.",
+  "b37bac5cd1ea6291": "Bot mis en pause.",
+  "d7405025c7a1673e": "Bot repris.",
+  "c984e6a1649820a5": "Bot en pause",
+  "9b453d130e32723b": "Ce bot ne démarrera aucun nouveau tour tant que vous ne l'aurez pas repris.",
+  "e7fe6ebe602cc357": "Reprendre le bot",
+  "1c719e9477c610fb": "Mettez ce bot en pause pour bloquer les nouveaux tours sans supprimer sa planification.",
+  "c7c87ca8d3dc702f": "Mettre en pause",
+  "8ebf9ad91cd2dfa4": [
+    "Aide-moi à façonner un bot personnalisé basé sur l'archétype ",
+    ["archetype"],
+    " (",
+    ["archetypeId"],
+    ") : ",
+    ["tagline"]
+  ],
+  "6848686ec40ee487": "Pause",
+  "838929699f2c6ea2": "Le bot est en pause. Les nouveaux tours sont bloqués jusqu'à sa reprise.",
+  "40f7038b914de487": "Impossible de restaurer l'entrée de mémoire.",
+  "4e0e55c8ee0149c4": "Mémoire restaurée.",
+  "35b7116858e8b204": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mémoire archivée restaurée."],
+        "other": [["count"], " mémoires archivées restaurées."]
+      }
+    ]
+  ],
+  "35cbd656fd79c241": "Supprimer définitivement la mémoire",
+  "b27e930ba50ceb72": "Afficher les archives",
+  "fcb33c360f425102": "Restaurer les archives",
+  "53d78ca767f50670": "Afficher les archives",
+  "d81ab4e5182e69c6": "Restaurer les archives correspondantes"
 }

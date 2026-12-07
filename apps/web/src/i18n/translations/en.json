@@ -23673,5 +23673,41 @@
   "55aaf92313e77e0d": "Age filter",
   "d751ba06509d81f1": "Running cleanup...",
   "86658abfb17ac46a": "Delete matching unpinned",
-  "1485383255d470dc": "Archive matching unpinned"
+  "1485383255d470dc": "Archive matching unpinned",
+  "3deeab765b161863": "Could not pause bot.",
+  "5d000bf9cd0a1109": "Could not resume bot.",
+  "b37bac5cd1ea6291": "Bot paused.",
+  "d7405025c7a1673e": "Bot resumed.",
+  "c984e6a1649820a5": "Bot paused",
+  "9b453d130e32723b": "This bot will not start new turns until you resume it.",
+  "e7fe6ebe602cc357": "Resume bot",
+  "1c719e9477c610fb": "Pause this bot to block new turns without removing its schedule.",
+  "c7c87ca8d3dc702f": "Pause bot",
+  "8ebf9ad91cd2dfa4": [
+    "Help me sculpt a custom bot based on the ",
+    ["archetype"],
+    " (",
+    ["archetypeId"],
+    ") archetype: ",
+    ["tagline"]
+  ],
+  "6848686ec40ee487": "Pause",
+  "838929699f2c6ea2": "Bot is paused. New turns are blocked until resumed.",
+  "40f7038b914de487": "Could not restore memory entry.",
+  "4e0e55c8ee0149c4": "Memory restored.",
+  "35b7116858e8b204": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Restored ", ["count"], " archived memory."],
+        "other": ["Restored ", ["count"], " archived memories."]
+      }
+    ]
+  ],
+  "35cbd656fd79c241": "Delete memory permanently",
+  "b27e930ba50ceb72": "Show archived",
+  "fcb33c360f425102": "Restore archived",
+  "53d78ca767f50670": "Show archived",
+  "d81ab4e5182e69c6": "Restore matching archived"
 }

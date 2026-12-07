@@ -23959,5 +23959,41 @@
   "55aaf92313e77e0d": "Filtro de antigüedad",
   "d751ba06509d81f1": "Ejecutando limpieza...",
   "86658abfb17ac46a": "Eliminar coincidencias sin fijar",
-  "1485383255d470dc": "Archivar coincidencias sin fijar"
+  "1485383255d470dc": "Archivar coincidencias sin fijar",
+  "3deeab765b161863": "No se pudo pausar el bot.",
+  "5d000bf9cd0a1109": "No se pudo reanudar el bot.",
+  "b37bac5cd1ea6291": "Bot pausado.",
+  "d7405025c7a1673e": "Bot reanudado.",
+  "c984e6a1649820a5": "Bot pausado",
+  "9b453d130e32723b": "Este bot no iniciará nuevos turnos hasta que lo reanudes.",
+  "e7fe6ebe602cc357": "Reanudar bot",
+  "1c719e9477c610fb": "Pausa este bot para bloquear nuevos turnos sin eliminar su programación.",
+  "c7c87ca8d3dc702f": "Pausar bot",
+  "8ebf9ad91cd2dfa4": [
+    "Ayúdame a diseñar un bot personalizado basado en el arquetipo ",
+    ["archetype"],
+    " (",
+    ["archetypeId"],
+    "): ",
+    ["tagline"]
+  ],
+  "6848686ec40ee487": "Pausar",
+  "838929699f2c6ea2": "El bot está pausado. Los nuevos turnos están bloqueados hasta reanudarlo.",
+  "40f7038b914de487": "No se pudo restaurar la entrada de memoria.",
+  "4e0e55c8ee0149c4": "Memoria restaurada.",
+  "35b7116858e8b204": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se restauró ", ["count"], " memoria archivada."],
+        "other": ["Se restauraron ", ["count"], " memorias archivadas."]
+      }
+    ]
+  ],
+  "35cbd656fd79c241": "Eliminar memoria permanentemente",
+  "b27e930ba50ceb72": "Mostrar archivadas",
+  "fcb33c360f425102": "Restaurar archivadas",
+  "53d78ca767f50670": "Mostrar archivadas",
+  "d81ab4e5182e69c6": "Restaurar archivadas coincidentes"
 }

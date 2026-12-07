@@ -104,6 +104,21 @@ vi.mock("../../lib/modelOptions", () => ({
   ],
 }));
 vi.mock("./SwarmBotButton", () => ({
+  SwarmBotButton: ({
+    label,
+    onPress,
+    disabled,
+    loading,
+  }: {
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+    loading?: boolean;
+  }) => (
+    <button type="button" disabled={disabled || loading} onClick={onPress}>
+      {label}
+    </button>
+  ),
   SwarmBotChip: ({
     label,
     selected,
@@ -263,6 +278,76 @@ describe("BotProfileV2Section", () => {
       expect(parsed.autonomyPolicy.level).toBe("autonomous");
       expect(parsed.autonomyPolicy.requireApprovalFor).toEqual(["git_push", "shell"]);
       expect(parsed.autonomyPolicy.allowedToolScopes).toEqual({ github: ["list_prs"] });
+    }
+  });
+
+  it("renders reversible Pause and Resume controls and canonicalizes allowedToolScopes app keys", () => {
+    const onTogglePaused = vi.fn();
+    let latestDraft = createProfileV2Draft({
+      fallbackModelChain: [],
+      autoFailoverEnabled: false,
+      failoverCooldownSec: 120,
+      budget: defaultAgyOperationalBudget(),
+      autonomyPolicy: defaultAgyAutonomyPolicy({
+        allowedToolScopes: {
+          "  GitHub  ": ["list_prs"],
+          github: ["create_comment"],
+        },
+      }),
+    });
+
+    function PausedHarness(props: { readonly paused: boolean }) {
+      const [draft, setDraft] = useState(latestDraft);
+      return (
+        <BotProfileV2Section
+          draft={draft}
+          onChange={(next) => {
+            latestDraft = next;
+            setDraft(next);
+          }}
+          serverConfig={serverConfig}
+          paused={props.paused}
+          onTogglePaused={onTogglePaused}
+        />
+      );
+    }
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    act(() => root.render(<PausedHarness paused />));
+    expect(container.textContent).toContain("Bot paused");
+    const resumeBtn = [...container.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "Resume bot",
+    );
+    expect(resumeBtn).toBeDefined();
+    act(() => resumeBtn!.click());
+    expect(onTogglePaused).toHaveBeenCalledWith(false);
+
+    act(() => root.render(<PausedHarness paused={false} />));
+    expect(container.textContent).toContain("Bot active");
+    const pauseBtn = [...container.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "Pause bot",
+    );
+    expect(pauseBtn).toBeDefined();
+    act(() => pauseBtn!.click());
+    expect(onTogglePaused).toHaveBeenCalledWith(true);
+
+    // Canonicalized allowedToolScopes keys
+    const parsed = parseProfileV2Draft({
+      ...latestDraft,
+      allowedToolScopesText: {
+        ...latestDraft.allowedToolScopesText,
+        "  Linear  ": "list_issues, create_issue",
+      },
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.autonomyPolicy.allowedToolScopes).toEqual({
+        github: ["list_prs", "create_comment"],
+        linear: ["list_issues", "create_issue"],
+      });
     }
   });
 });

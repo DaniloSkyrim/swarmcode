@@ -25618,5 +25618,41 @@
   "55aaf92313e77e0d": "Filtr wieku",
   "d751ba06509d81f1": "Trwa czyszczenie...",
   "86658abfb17ac46a": "Usuń pasujące nieprzypięte",
-  "1485383255d470dc": "Archiwizuj pasujące nieprzypięte"
+  "1485383255d470dc": "Archiwizuj pasujące nieprzypięte",
+  "3deeab765b161863": "Nie udało się wstrzymać bota.",
+  "5d000bf9cd0a1109": "Nie udało się wznowić bota.",
+  "b37bac5cd1ea6291": "Bot wstrzymany.",
+  "d7405025c7a1673e": "Bot wznowiony.",
+  "c984e6a1649820a5": "Bot wstrzymany",
+  "9b453d130e32723b": "Ten bot nie rozpocznie nowych tur, dopóki go nie wznowisz.",
+  "e7fe6ebe602cc357": "Wznów bota",
+  "1c719e9477c610fb": "Wstrzymaj tego bota, aby zablokować nowe tury bez usuwania jego harmonogramu.",
+  "c7c87ca8d3dc702f": "Wstrzymaj bota",
+  "8ebf9ad91cd2dfa4": [
+    "Pomóż mi stworzyć własnego bota na podstawie archetypu ",
+    ["archetype"],
+    " (",
+    ["archetypeId"],
+    "): ",
+    ["tagline"]
+  ],
+  "6848686ec40ee487": "Wstrzymaj",
+  "838929699f2c6ea2": "Bot jest wstrzymany. Nowe tury są zablokowane do czasu wznowienia.",
+  "40f7038b914de487": "Nie udało się przywrócić wpisu pamięci.",
+  "4e0e55c8ee0149c4": "Pamięć przywrócona.",
+  "35b7116858e8b204": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przywrócono ", ["count"], " zarchiwizowaną pamięć."],
+        "other": ["Przywrócono ", ["count"], " zarchiwizowanych pamięci."]
+      }
+    ]
+  ],
+  "35cbd656fd79c241": "Usuń pamięć trwale",
+  "b27e930ba50ceb72": "Pokaż zarchiwizowane",
+  "fcb33c360f425102": "Przywróć zarchiwizowane",
+  "53d78ca767f50670": "Pokaż zarchiwizowane",
+  "d81ab4e5182e69c6": "Przywróć pasujące zarchiwizowane"
 }
