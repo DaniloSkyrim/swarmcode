@@ -1,8 +1,9 @@
-// Fork: Swarmcode Bots v2 wire contracts (presence, profile extensions, budgets,
-// 6-archetype Hatch catalog, and structured memory).
+// Fork: Swarmcode Bots v2 & M3 Autonomy wire contracts (presence, profile extensions,
+// budgets, 6-archetype Hatch, structured memory, Needs You, auth handoffs, versionable
+// playbooks, triggers, audit trail, run control, shared spaces, and Show Me v2 workflows).
 import * as Schema from "effect/Schema";
 
-import { BotBeePersonality } from "./agy.ts";
+import { AgySwarmMemberName, BotBeePersonality } from "./agy.ts";
 import {
   BotId,
   IsoDateTime,
@@ -13,8 +14,15 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { BotAvatar, BotRecord } from "./bots.ts";
+import { BrowserProfileId } from "./browserProfile.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { RuntimeMode } from "./providerPolicy.ts";
+import { PreviewTabId } from "./preview.ts";
+import { PreviewAutomationWorkflowStep } from "./previewAutomationExtensions.ts";
+import {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+  RuntimeMode,
+} from "./providerPolicy.ts";
 
 export const AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH = 5;
 export const AGY_FAILOVER_COOLDOWN_MIN_SEC = 30;
@@ -27,7 +35,23 @@ export const AGY_BOT_MEMORY_TITLE_MAX_LENGTH = 160;
 export const AGY_BOT_MEMORY_CONTENT_MAX_LENGTH = 8_192;
 export const AGY_BOT_MEMORY_TAGS_MAX_COUNT = 12;
 
+export const SpaceId = TrimmedNonEmptyString.pipe(Schema.brand("SpaceId"));
+export type SpaceId = typeof SpaceId.Type;
+
 const AgyPlaybookSlug = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-_]{0,63}$/));
+const AgySha256Hex = TrimmedNonEmptyString.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const AgySpaceArtifactPath = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(256),
+  Schema.makeFilter(
+    (value) =>
+      !value.startsWith("/") &&
+      !value.startsWith("\\") &&
+      !value.includes("\\") &&
+      !value.includes("\0") &&
+      !value.split("/").some((segment) => segment === "" || segment === "." || segment === ".."),
+    { expected: "a safe relative POSIX artifact path without traversal segments" },
+  ),
+);
 
 const NonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -44,6 +68,30 @@ export const AGY_BOTS_V2_WS_METHODS = {
   memoryPin: "agy.bots.memory.pin",
   memoryDelete: "agy.bots.memory.delete",
   memoryBulkCleanup: "agy.bots.memory.bulkCleanup",
+  playbooksVersions: "agy.bots.playbooks.versions",
+  playbooksSaveVersion: "agy.bots.playbooks.saveVersion",
+  playbooksRollback: "agy.bots.playbooks.rollback",
+  triggersList: "agy.bots.triggers.list",
+  triggersUpsert: "agy.bots.triggers.upsert",
+  triggersDelete: "agy.bots.triggers.delete",
+  triggersRunNow: "agy.bots.triggers.runNow",
+  auditList: "agy.bots.audit.list",
+  runControl: "agy.bots.runControl",
+  workflowUpdateSteps: "agy.bots.workflow.updateSteps",
+  workflowReplay: "agy.bots.workflow.replay",
+  needsYouSubscribe: "agy.needsYou.subscribe",
+  needsYouResolve: "agy.needsYou.resolve",
+  needsYouSnooze: "agy.needsYou.snooze",
+  needsYouUnsnooze: "agy.needsYou.unsnooze",
+  needsYouDismiss: "agy.needsYou.dismiss",
+  needsYouReopen: "agy.needsYou.reopen",
+  spacesList: "agy.spaces.list",
+  spacesGet: "agy.spaces.get",
+  spacesReadArtifact: "agy.spaces.readArtifact",
+  spacesUpsert: "agy.spaces.upsert",
+  spacesDelete: "agy.spaces.delete",
+  spacesWriteArtifact: "agy.spaces.writeArtifact",
+  spacesDeleteArtifact: "agy.spaces.deleteArtifact",
 } as const;
 export type AgyBotsV2WsMethod =
   (typeof AGY_BOTS_V2_WS_METHODS)[keyof typeof AGY_BOTS_V2_WS_METHODS];
@@ -578,3 +626,667 @@ export const AgyBotArchetypeHatchResult = Schema.Struct({
   seededTriggerCount: NonNegativeInt,
 });
 export type AgyBotArchetypeHatchResult = typeof AgyBotArchetypeHatchResult.Type;
+
+export const AGY_NEEDS_YOU_KINDS = [
+  "approval",
+  "question",
+  "auth_handoff",
+  "failure_alert",
+  "deliverable_review",
+] as const;
+export const AgyNeedsYouKind = Schema.Literals(AGY_NEEDS_YOU_KINDS);
+export type AgyNeedsYouKind = typeof AgyNeedsYouKind.Type;
+
+export const AgyNeedsYouSource = Schema.Literals(["bot", "swarm", "space"]);
+export type AgyNeedsYouSource = typeof AgyNeedsYouSource.Type;
+
+export const AGY_NEEDS_YOU_PRIORITIES = ["critical", "high", "normal"] as const;
+export const AgyNeedsYouPriority = Schema.Literals(AGY_NEEDS_YOU_PRIORITIES);
+export type AgyNeedsYouPriority = typeof AgyNeedsYouPriority.Type;
+
+export const AgyNeedsYouStatus = Schema.Literals(["open", "snoozed", "resolved", "dismissed"]);
+export type AgyNeedsYouStatus = typeof AgyNeedsYouStatus.Type;
+
+export const AgyNeedsYouQuickActionType = Schema.Literals([
+  "approve",
+  "approve_session",
+  "deny",
+  "answer",
+  "open_browser_takeover",
+  "resume_after_auth",
+  "cancel_handoff",
+  "retry",
+  "switch_fallback_model",
+  "extend_budget_resume",
+  "redirect",
+  "land_worktree",
+  "apply_learnings",
+  "dismiss",
+]);
+export type AgyNeedsYouQuickActionType = typeof AgyNeedsYouQuickActionType.Type;
+
+export const AgyNeedsYouQuickAction = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  style: Schema.Literals(["primary", "secondary", "destructive"]),
+  actionType: AgyNeedsYouQuickActionType,
+  payload: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+});
+export type AgyNeedsYouQuickAction = typeof AgyNeedsYouQuickAction.Type;
+
+export const AgyAuthHandoffReason = Schema.Literals([
+  "login",
+  "2fa",
+  "captcha",
+  "oauth",
+  "manual_step",
+]);
+export type AgyAuthHandoffReason = typeof AgyAuthHandoffReason.Type;
+
+export const AgyNeedsYouAuthHandoff = Schema.Struct({
+  handoffId: TrimmedNonEmptyString,
+  reason: AgyAuthHandoffReason,
+  url: Schema.NullOr(Schema.String),
+  previewTabId: Schema.NullOr(PreviewTabId),
+  browserProfileId: Schema.NullOr(BrowserProfileId),
+  instructions: Schema.String,
+});
+export type AgyNeedsYouAuthHandoff = typeof AgyNeedsYouAuthHandoff.Type;
+
+export const AgyNeedsYouQuestionOption = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  description: Schema.optional(Schema.String),
+});
+export type AgyNeedsYouQuestionOption = typeof AgyNeedsYouQuestionOption.Type;
+
+export const AgyNeedsYouDeliverableRef = Schema.Struct({
+  consolidationId: Schema.optional(Schema.String),
+  artifactPaths: Schema.optional(Schema.Array(Schema.String)),
+  worktreeBranches: Schema.optional(Schema.Array(Schema.String)),
+});
+export type AgyNeedsYouDeliverableRef = typeof AgyNeedsYouDeliverableRef.Type;
+
+export const AgyNeedsYouItem = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: AgyNeedsYouKind,
+  source: AgyNeedsYouSource,
+  priority: AgyNeedsYouPriority,
+  status: AgyNeedsYouStatus,
+  botId: Schema.NullOr(BotId),
+  swarmId: Schema.NullOr(Schema.String),
+  memberName: Schema.NullOr(AgySwarmMemberName),
+  threadId: Schema.NullOr(ThreadId),
+  providerSessionId: Schema.NullOr(Schema.String),
+  requestId: Schema.NullOr(Schema.String),
+  title: Schema.String.check(Schema.isMaxLength(240)),
+  summary: Schema.String.check(Schema.isMaxLength(2_000)),
+  detail: Schema.NullOr(Schema.String.check(Schema.isMaxLength(32_768))),
+  authHandoff: Schema.NullOr(AgyNeedsYouAuthHandoff),
+  questionOptions: Schema.Array(AgyNeedsYouQuestionOption),
+  deliverableRef: Schema.NullOr(AgyNeedsYouDeliverableRef),
+  quickActions: Schema.Array(AgyNeedsYouQuickAction),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  snoozedUntil: Schema.NullOr(IsoDateTime),
+  expiresAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+});
+export type AgyNeedsYouItem = typeof AgyNeedsYouItem.Type;
+
+export const AgyNeedsYouDelta = Schema.Struct({
+  seq: NonNegativeInt,
+  fullSnapshot: Schema.Boolean,
+  upserts: Schema.Array(AgyNeedsYouItem),
+  removedIds: Schema.Array(TrimmedNonEmptyString),
+  openCount: NonNegativeInt,
+  criticalCount: NonNegativeInt,
+});
+export type AgyNeedsYouDelta = typeof AgyNeedsYouDelta.Type;
+
+export const AgyNeedsYouSubscribeInput = Schema.Struct({
+  includeHistory: Schema.optional(Schema.Boolean),
+  historyLimit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+});
+export type AgyNeedsYouSubscribeInput = typeof AgyNeedsYouSubscribeInput.Type;
+
+const AgyNeedsYouBudgetExtension = Schema.Struct({
+  addTokensPerRun: Schema.optional(PositiveInt),
+  addTurnsPerRun: Schema.optional(PositiveInt),
+  addDurationSec: Schema.optional(PositiveInt),
+  addDailyTokens: Schema.optional(PositiveInt),
+  addDailySpendUsd: Schema.optional(PositiveFinite),
+});
+
+export const AgyNeedsYouResolveInput = Schema.Struct({
+  itemId: TrimmedNonEmptyString,
+  actionType: AgyNeedsYouQuickActionType,
+  decision: Schema.optional(ProviderApprovalDecision),
+  feedback: Schema.optional(Schema.String.check(Schema.isMaxLength(4_096))),
+  answers: Schema.optional(ProviderUserInputAnswers),
+  instruction: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8_192))),
+  modelSelection: Schema.optional(ModelSelection),
+  budgetExtension: Schema.optional(AgyNeedsYouBudgetExtension),
+  handoffNote: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
+  payload: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+});
+export type AgyNeedsYouResolveInput = typeof AgyNeedsYouResolveInput.Type;
+
+export const AgyNeedsYouResolveResult = Schema.Struct({
+  item: AgyNeedsYouItem,
+  resolved: Schema.Boolean,
+  message: Schema.optional(Schema.String),
+  previewTabId: Schema.optional(Schema.NullOr(PreviewTabId)),
+  dispatchedCommandId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type AgyNeedsYouResolveResult = typeof AgyNeedsYouResolveResult.Type;
+
+export const AgyNeedsYouSnoozeInput = Schema.Struct({
+  itemId: TrimmedNonEmptyString,
+  snoozedUntil: Schema.optional(IsoDateTime),
+  durationMinutes: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_080 })),
+  ),
+}).check(
+  Schema.makeFilter(
+    (input) => input.snoozedUntil !== undefined || input.durationMinutes !== undefined,
+    { expected: "either snoozedUntil or durationMinutes" },
+  ),
+);
+export type AgyNeedsYouSnoozeInput = typeof AgyNeedsYouSnoozeInput.Type;
+
+export const AgyNeedsYouItemActionInput = Schema.Struct({
+  itemId: TrimmedNonEmptyString,
+});
+export type AgyNeedsYouItemActionInput = typeof AgyNeedsYouItemActionInput.Type;
+
+export const AgyNeedsYouMutationResult = Schema.Struct({
+  item: AgyNeedsYouItem,
+});
+export type AgyNeedsYouMutationResult = typeof AgyNeedsYouMutationResult.Type;
+
+const AgyWorkflowParameterName = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/),
+);
+
+export const AgyWorkflowStep = Schema.Struct({
+  ...PreviewAutomationWorkflowStep.fields,
+  text: Schema.optional(Schema.String),
+  sensitiveRedacted: Schema.optional(Schema.Boolean),
+  stepId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  enabled: Schema.Boolean,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  parameterName: Schema.optional(AgyWorkflowParameterName),
+  waitAfterMs: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 60_000 }))),
+});
+export type AgyWorkflowStep = typeof AgyWorkflowStep.Type;
+
+export const AgyPlaybookVersionCreatedBy = Schema.Literals(["user", "bot", "swarm_distill"]);
+export type AgyPlaybookVersionCreatedBy = typeof AgyPlaybookVersionCreatedBy.Type;
+
+export const AgyPlaybookVersion = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  botId: BotId,
+  playbookSlug: AgyPlaybookSlug,
+  version: PositiveInt,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  description: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_000))),
+  content: Schema.String.check(Schema.isMaxLength(65_536)),
+  steps: Schema.NullOr(Schema.Array(AgyWorkflowStep)),
+  changeNote: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500)))),
+  createdBy: AgyPlaybookVersionCreatedBy,
+  createdAt: IsoDateTime,
+});
+export type AgyPlaybookVersion = typeof AgyPlaybookVersion.Type;
+
+export const AgyPlaybookVersionsListInput = Schema.Struct({
+  botId: BotId,
+  playbookSlug: AgyPlaybookSlug,
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type AgyPlaybookVersionsListInput = typeof AgyPlaybookVersionsListInput.Type;
+
+export const AgyPlaybookVersionsListResult = Schema.Struct({
+  botId: BotId,
+  playbookSlug: AgyPlaybookSlug,
+  versions: Schema.Array(AgyPlaybookVersion),
+  latestVersion: Schema.NullOr(PositiveInt),
+});
+export type AgyPlaybookVersionsListResult = typeof AgyPlaybookVersionsListResult.Type;
+
+export const AgyPlaybookSaveVersionInput = Schema.Struct({
+  botId: BotId,
+  playbookSlug: AgyPlaybookSlug,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  description: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_000)))),
+  content: Schema.String.check(Schema.isMaxLength(65_536)),
+  steps: Schema.optional(
+    Schema.NullOr(Schema.Array(AgyWorkflowStep).check(Schema.isMaxLength(500))),
+  ),
+  changeNote: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500)))),
+  createdBy: Schema.optional(AgyPlaybookVersionCreatedBy),
+});
+export type AgyPlaybookSaveVersionInput = typeof AgyPlaybookSaveVersionInput.Type;
+
+export const AgyPlaybookSaveVersionResult = Schema.Struct({
+  version: AgyPlaybookVersion,
+});
+export type AgyPlaybookSaveVersionResult = typeof AgyPlaybookSaveVersionResult.Type;
+
+export const AgyPlaybookRollbackInput = Schema.Struct({
+  botId: BotId,
+  playbookSlug: AgyPlaybookSlug,
+  targetVersion: PositiveInt,
+  changeNote: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500)))),
+});
+export type AgyPlaybookRollbackInput = typeof AgyPlaybookRollbackInput.Type;
+
+export const AgyPlaybookRollbackResult = Schema.Struct({
+  version: AgyPlaybookVersion,
+  rolledBackFromVersion: PositiveInt,
+});
+export type AgyPlaybookRollbackResult = typeof AgyPlaybookRollbackResult.Type;
+
+export const AgyWorkflowUpdateStepsInput = Schema.Struct({
+  botId: BotId,
+  playbookSlug: AgyPlaybookSlug,
+  steps: Schema.Array(AgyWorkflowStep).check(Schema.isMaxLength(500)),
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+  description: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_000)))),
+  changeNote: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500)))),
+  createdBy: Schema.optional(AgyPlaybookVersionCreatedBy),
+});
+export type AgyWorkflowUpdateStepsInput = typeof AgyWorkflowUpdateStepsInput.Type;
+
+export const AgyWorkflowUpdateStepsResult = Schema.Struct({
+  version: AgyPlaybookVersion,
+});
+export type AgyWorkflowUpdateStepsResult = typeof AgyWorkflowUpdateStepsResult.Type;
+
+export const AgyWorkflowReplayInput = Schema.Struct({
+  botId: BotId,
+  playbookSlug: AgyPlaybookSlug,
+  version: Schema.optional(PositiveInt),
+  parameters: Schema.optional(
+    Schema.Record(AgyWorkflowParameterName, Schema.String.check(Schema.isMaxLength(4_096))),
+  ),
+  resumeFromStepId: Schema.optional(TrimmedNonEmptyString),
+  previewTabId: Schema.optional(PreviewTabId),
+});
+export type AgyWorkflowReplayInput = typeof AgyWorkflowReplayInput.Type;
+
+const AgyWorkflowStepReplayResult = Schema.Struct({
+  stepId: TrimmedNonEmptyString,
+  status: Schema.Literals(["passed", "skipped", "failed", "waiting_human_auth"]),
+  durationMs: NonNegativeInt,
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+export const AgyWorkflowReplayResult = Schema.Struct({
+  runId: TrimmedNonEmptyString,
+  status: Schema.Literals(["completed", "failed", "waiting_human_auth"]),
+  completedSteps: NonNegativeInt,
+  totalSteps: NonNegativeInt,
+  failedStepId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+  authHandoffId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  stepResults: Schema.Array(AgyWorkflowStepReplayResult),
+});
+export type AgyWorkflowReplayResult = typeof AgyWorkflowReplayResult.Type;
+
+const AgyBotCronMisfirePolicy = Schema.Literals(["skip", "run_once"]);
+const AgyBotPrEventType = Schema.Literals([
+  "opened",
+  "review_requested",
+  "checks_failed",
+  "merged",
+]);
+
+export const AgyBotTriggerConfig = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("cron"),
+    expression: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+    timezone: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+    misfire: AgyBotCronMisfirePolicy,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("repo_change"),
+    projectId: ProjectId,
+    branchPattern: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+    pathGlobs: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+      Schema.isMaxLength(32),
+    ),
+    debounceSec: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3_600 })),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("pr_event"),
+    projectId: ProjectId,
+    events: Schema.Array(AgyBotPrEventType).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("bot_handoff"),
+    fromBotIds: Schema.optional(Schema.Array(BotId).check(Schema.isMaxLength(50))),
+    tagFilter: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("swarm_completed"),
+    onlyWhenParticipating: Schema.Boolean,
+    originBotOnly: Schema.Boolean,
+  }),
+]);
+export type AgyBotTriggerConfig = typeof AgyBotTriggerConfig.Type;
+
+export const AgyBotTrigger = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  botId: BotId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  enabled: Schema.Boolean,
+  pausedByArchive: Schema.optional(Schema.Boolean),
+  kind: AgyBotTriggerKind,
+  prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+  playbookSlug: Schema.NullOr(AgyPlaybookSlug),
+  config: AgyBotTriggerConfig,
+  lastTriggeredAt: Schema.NullOr(IsoDateTime),
+  nextRunAt: Schema.NullOr(IsoDateTime),
+  runCount: NonNegativeInt,
+  lastStatus: Schema.NullOr(Schema.String),
+  lastError: Schema.NullOr(Schema.String),
+  createdAt: Schema.optional(IsoDateTime),
+  updatedAt: IsoDateTime,
+}).check(
+  Schema.makeFilter((trigger) => trigger.config.kind === trigger.kind, {
+    expected: "trigger config.kind matching trigger.kind",
+  }),
+);
+export type AgyBotTrigger = typeof AgyBotTrigger.Type;
+
+export const AgyBotTriggersListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  enabledOnly: Schema.optional(Schema.Boolean),
+  kind: Schema.optional(AgyBotTriggerKind),
+});
+export type AgyBotTriggersListInput = typeof AgyBotTriggersListInput.Type;
+
+export const AgyBotTriggersListResult = Schema.Struct({
+  triggers: Schema.Array(AgyBotTrigger),
+});
+export type AgyBotTriggersListResult = typeof AgyBotTriggersListResult.Type;
+
+export const AgyBotTriggerUpsertInput = Schema.Struct({
+  id: Schema.optional(TrimmedNonEmptyString),
+  botId: BotId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  enabled: Schema.optional(Schema.Boolean),
+  kind: AgyBotTriggerKind,
+  prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+  playbookSlug: Schema.optional(Schema.NullOr(AgyPlaybookSlug)),
+  config: AgyBotTriggerConfig,
+}).check(
+  Schema.makeFilter((trigger) => trigger.config.kind === trigger.kind, {
+    expected: "trigger config.kind matching trigger.kind",
+  }),
+);
+export type AgyBotTriggerUpsertInput = typeof AgyBotTriggerUpsertInput.Type;
+
+export const AgyBotTriggerUpsertResult = Schema.Struct({
+  trigger: AgyBotTrigger,
+  created: Schema.Boolean,
+});
+export type AgyBotTriggerUpsertResult = typeof AgyBotTriggerUpsertResult.Type;
+
+export const AgyBotTriggerDeleteInput = Schema.Struct({
+  botId: BotId,
+  triggerId: TrimmedNonEmptyString,
+});
+export type AgyBotTriggerDeleteInput = typeof AgyBotTriggerDeleteInput.Type;
+
+export const AgyBotTriggerDeleteResult = Schema.Struct({
+  botId: BotId,
+  triggerId: TrimmedNonEmptyString,
+  deleted: Schema.Boolean,
+});
+export type AgyBotTriggerDeleteResult = typeof AgyBotTriggerDeleteResult.Type;
+
+export const AgyBotTriggerRunNowInput = Schema.Struct({
+  botId: BotId,
+  triggerId: TrimmedNonEmptyString,
+});
+export type AgyBotTriggerRunNowInput = typeof AgyBotTriggerRunNowInput.Type;
+
+export const AgyBotTriggerRunNowResult = Schema.Struct({
+  trigger: AgyBotTrigger,
+  executionId: TrimmedNonEmptyString,
+  threadId: ThreadId,
+});
+export type AgyBotTriggerRunNowResult = typeof AgyBotTriggerRunNowResult.Type;
+
+export const AgyBotExecutionStatus = Schema.Literals([
+  "running",
+  "paused",
+  "completed",
+  "failed",
+  "cancelled",
+  "budget_stopped",
+]);
+export type AgyBotExecutionStatus = typeof AgyBotExecutionStatus.Type;
+
+const AgyBotExecutionTriggerKind = Schema.Literals([
+  "manual",
+  "cron",
+  "repo_change",
+  "pr_event",
+  "bot_handoff",
+  "swarm_completed",
+  "swarm",
+  "workflow_replay",
+]);
+
+export const AgyBotExecutionFailoverEvent = Schema.Struct({
+  from: TrimmedNonEmptyString,
+  to: TrimmedNonEmptyString,
+  reason: Schema.String,
+  at: IsoDateTime,
+});
+export type AgyBotExecutionFailoverEvent = typeof AgyBotExecutionFailoverEvent.Type;
+
+export const AgyBotExecutionToolInvocation = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  count: NonNegativeInt,
+  errorCount: NonNegativeInt,
+});
+export type AgyBotExecutionToolInvocation = typeof AgyBotExecutionToolInvocation.Type;
+
+export const AgyBotExecutionRecord = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  botId: BotId,
+  threadId: ThreadId,
+  runId: Schema.NullOr(TrimmedNonEmptyString),
+  triggerKind: AgyBotExecutionTriggerKind,
+  triggerLabel: Schema.String,
+  triggerId: Schema.NullOr(TrimmedNonEmptyString),
+  status: AgyBotExecutionStatus,
+  modelUsed: Schema.NullOr(Schema.String),
+  failoverEvents: Schema.Array(AgyBotExecutionFailoverEvent),
+  toolsInvoked: Schema.Array(AgyBotExecutionToolInvocation),
+  tokensIn: NonNegativeInt,
+  tokensOut: NonNegativeInt,
+  cachedTokens: NonNegativeInt,
+  estimatedCostUsd: Schema.NullOr(NonNegativeFinite),
+  durationMs: Schema.NullOr(NonNegativeInt),
+  summary: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  startedAt: IsoDateTime,
+  finishedAt: Schema.NullOr(IsoDateTime),
+});
+export type AgyBotExecutionRecord = typeof AgyBotExecutionRecord.Type;
+
+export const AgyBotAuditListInput = Schema.Struct({
+  botId: BotId,
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  cursor: Schema.optional(TrimmedNonEmptyString),
+  status: Schema.optional(AgyBotExecutionStatus),
+  triggerKind: Schema.optional(AgyBotExecutionTriggerKind),
+});
+export type AgyBotAuditListInput = typeof AgyBotAuditListInput.Type;
+
+export const AgyBotAuditListResult = Schema.Struct({
+  records: Schema.Array(AgyBotExecutionRecord),
+  nextCursor: Schema.NullOr(TrimmedNonEmptyString),
+  hasMore: Schema.Boolean,
+  total: Schema.optional(NonNegativeInt),
+});
+export type AgyBotAuditListResult = typeof AgyBotAuditListResult.Type;
+
+export const AgyBotRunControlAction = Schema.Literals(["pause", "resume", "redirect"]);
+export type AgyBotRunControlAction = typeof AgyBotRunControlAction.Type;
+
+export const AgyBotRunControlInput = Schema.Struct({
+  botId: BotId,
+  action: AgyBotRunControlAction,
+  instruction: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8_192))),
+  threadId: Schema.optional(ThreadId),
+}).check(
+  Schema.makeFilter((input) => input.action !== "redirect" || input.instruction !== undefined, {
+    expected: "instruction when action is redirect",
+  }),
+);
+export type AgyBotRunControlInput = typeof AgyBotRunControlInput.Type;
+
+export const AgyBotRunControlResult = Schema.Struct({
+  botId: BotId,
+  action: AgyBotRunControlAction,
+  paused: Schema.Boolean,
+  threadId: Schema.NullOr(ThreadId),
+  interruptedRun: Schema.Boolean,
+  dispatchedCommandId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type AgyBotRunControlResult = typeof AgyBotRunControlResult.Type;
+
+const AGY_SPACE_ARTIFACT_MAX_BYTES = 524_288;
+const AgySpaceDeleteMode = Schema.Literals(["archive", "unarchive", "delete"]);
+
+export const AgySpace = Schema.Struct({
+  id: SpaceId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  description: Schema.String.check(Schema.isMaxLength(2_000)),
+  icon: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  projectIds: Schema.Array(ProjectId).check(Schema.isMaxLength(50)),
+  memberBotIds: Schema.Array(BotId).check(Schema.isMaxLength(100)),
+  sharedContext: Schema.String.check(Schema.isMaxLength(65_536)),
+  artifactCount: NonNegativeInt,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  archivedAt: Schema.NullOr(IsoDateTime),
+});
+export type AgySpace = typeof AgySpace.Type;
+
+export const AgySpaceArtifact = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  spaceId: SpaceId,
+  relativePath: AgySpaceArtifactPath,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  sizeBytes: NonNegativeInt,
+  sha256: AgySha256Hex,
+  createdByBotId: Schema.NullOr(BotId),
+  createdBySwarmId: Schema.NullOr(Schema.String),
+  updatedAt: IsoDateTime,
+});
+export type AgySpaceArtifact = typeof AgySpaceArtifact.Type;
+
+export const AgySpacesListInput = Schema.Struct({
+  includeArchived: Schema.optional(Schema.Boolean),
+  botId: Schema.optional(BotId),
+  projectId: Schema.optional(ProjectId),
+});
+export type AgySpacesListInput = typeof AgySpacesListInput.Type;
+
+export const AgySpacesListResult = Schema.Struct({
+  spaces: Schema.Array(AgySpace),
+});
+export type AgySpacesListResult = typeof AgySpacesListResult.Type;
+
+export const AgySpaceGetInput = Schema.Struct({
+  spaceId: SpaceId,
+});
+export type AgySpaceGetInput = typeof AgySpaceGetInput.Type;
+
+export const AgySpaceGetResult = Schema.Struct({
+  space: AgySpace,
+  artifacts: Schema.Array(AgySpaceArtifact),
+});
+export type AgySpaceGetResult = typeof AgySpaceGetResult.Type;
+
+export const AgySpaceUpsertInput = Schema.Struct({
+  id: Schema.optional(SpaceId),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  description: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
+  icon: Schema.optional(Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(64)))),
+  projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMaxLength(50))),
+  memberBotIds: Schema.optional(Schema.Array(BotId).check(Schema.isMaxLength(100))),
+  sharedContext: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+});
+export type AgySpaceUpsertInput = typeof AgySpaceUpsertInput.Type;
+
+export const AgySpaceUpsertResult = Schema.Struct({
+  space: AgySpace,
+  created: Schema.Boolean,
+});
+export type AgySpaceUpsertResult = typeof AgySpaceUpsertResult.Type;
+
+export const AgySpaceDeleteInput = Schema.Struct({
+  spaceId: SpaceId,
+  mode: Schema.optional(AgySpaceDeleteMode),
+});
+export type AgySpaceDeleteInput = typeof AgySpaceDeleteInput.Type;
+
+export const AgySpaceDeleteResult = Schema.Struct({
+  spaceId: SpaceId,
+  mode: AgySpaceDeleteMode,
+  deleted: Schema.Boolean,
+  space: Schema.optional(Schema.NullOr(AgySpace)),
+});
+export type AgySpaceDeleteResult = typeof AgySpaceDeleteResult.Type;
+
+export const AgySpaceReadArtifactInput = Schema.Struct({
+  spaceId: SpaceId,
+  relativePath: AgySpaceArtifactPath,
+});
+export type AgySpaceReadArtifactInput = typeof AgySpaceReadArtifactInput.Type;
+
+export const AgySpaceReadArtifactResult = Schema.Struct({
+  artifact: AgySpaceArtifact,
+  content: Schema.String,
+});
+export type AgySpaceReadArtifactResult = typeof AgySpaceReadArtifactResult.Type;
+
+export const AgySpaceWriteArtifactInput = Schema.Struct({
+  spaceId: SpaceId,
+  relativePath: AgySpaceArtifactPath,
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  mimeType: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+  content: Schema.String.check(Schema.isMaxLength(AGY_SPACE_ARTIFACT_MAX_BYTES)),
+  expectedSha256: Schema.optional(Schema.NullOr(AgySha256Hex)),
+  createdByBotId: Schema.optional(Schema.NullOr(BotId)),
+  createdBySwarmId: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type AgySpaceWriteArtifactInput = typeof AgySpaceWriteArtifactInput.Type;
+
+export const AgySpaceWriteArtifactResult = Schema.Struct({
+  artifact: AgySpaceArtifact,
+  created: Schema.Boolean,
+});
+export type AgySpaceWriteArtifactResult = typeof AgySpaceWriteArtifactResult.Type;
+
+export const AgySpaceDeleteArtifactInput = Schema.Struct({
+  spaceId: SpaceId,
+  relativePath: AgySpaceArtifactPath,
+  expectedSha256: Schema.optional(Schema.NullOr(AgySha256Hex)),
+});
+export type AgySpaceDeleteArtifactInput = typeof AgySpaceDeleteArtifactInput.Type;
+
+export const AgySpaceDeleteArtifactResult = Schema.Struct({
+  spaceId: SpaceId,
+  relativePath: AgySpaceArtifactPath,
+  deleted: Schema.Boolean,
+});
+export type AgySpaceDeleteArtifactResult = typeof AgySpaceDeleteArtifactResult.Type;

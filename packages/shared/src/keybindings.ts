@@ -85,6 +85,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+j", command: "preview.toggle" },
   { key: "alt+s", command: "swarm.toggle", when: "!terminalFocus && !editableFocus" },
   { key: "alt+j", command: "swarm.jumpNeedsInput", when: "!terminalFocus && !editableFocus" },
+  { key: "alt+n", command: "needsYou.toggle", when: "!terminalFocus && !editableFocus" },
+  { key: "alt+b", command: "bots.openHive", when: "!terminalFocus && !editableFocus" },
   { key: "mod+r", command: "preview.refresh", when: "previewFocus" },
   { key: "mod+l", command: "preview.focusUrl", when: "previewFocus" },
   { key: "mod+=", command: "preview.zoomIn", when: "previewFocus" },

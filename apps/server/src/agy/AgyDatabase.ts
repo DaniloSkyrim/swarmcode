@@ -11,7 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 
-export const AGY_SCHEMA_VERSION = 1;
+export const AGY_SCHEMA_VERSION = 2;
 
 const MAX_FTS_QUERY_TOKENS = 16;
 
@@ -216,6 +216,7 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
       run_count INTEGER NOT NULL DEFAULT 0,
       last_status TEXT,
       last_error TEXT,
+      created_at TEXT,
       updated_at TEXT NOT NULL
     )
   `;
@@ -223,9 +224,16 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
   if (!triggerColumns.some(({ name }) => name === "paused_by_archive")) {
     yield* sql`ALTER TABLE agy_bot_triggers ADD COLUMN paused_by_archive INTEGER NOT NULL DEFAULT 0`;
   }
+  if (!triggerColumns.some(({ name }) => name === "created_at")) {
+    yield* sql`ALTER TABLE agy_bot_triggers ADD COLUMN created_at TEXT`;
+  }
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_agy_bot_triggers_bot
       ON agy_bot_triggers (bot_id, enabled)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_agy_bot_triggers_schedule
+      ON agy_bot_triggers (enabled, kind, next_run_at)
   `;
 
   yield* sql`
@@ -255,6 +263,10 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_agy_bot_executions_bot_started
       ON agy_bot_executions (bot_id, started_at DESC)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_agy_bot_executions_run
+      ON agy_bot_executions (run_id)
   `;
 
   yield* sql`
@@ -318,10 +330,17 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
       request_id TEXT,
       payload_json TEXT NOT NULL,
       snoozed_until TEXT,
+      expires_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )
   `;
+  const needsYouColumns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(agy_needs_you_items)
+  `;
+  if (!needsYouColumns.some(({ name }) => name === "expires_at")) {
+    yield* sql`ALTER TABLE agy_needs_you_items ADD COLUMN expires_at TEXT`;
+  }
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_agy_needs_you_items_status
       ON agy_needs_you_items (status, priority, created_at DESC)
@@ -329,6 +348,18 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_agy_needs_you_items_bot
       ON agy_needs_you_items (bot_id, status)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_agy_needs_you_items_request
+      ON agy_needs_you_items (request_id, status)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_agy_needs_you_items_thread
+      ON agy_needs_you_items (thread_id, status)
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_agy_needs_you_items_snoozed
+      ON agy_needs_you_items (status, snoozed_until)
   `;
 
   yield* sql`

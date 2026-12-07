@@ -78,6 +78,8 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "diff.toggle",
   "swarm.toggle",
   "swarm.jumpNeedsInput",
+  "needsYou.toggle",
+  "bots.openHive",
   "preview.toggle",
   "preview.refresh",
   "preview.focusUrl",

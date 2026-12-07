@@ -8,18 +8,26 @@ import {
   defaultAgyOperationalBudget,
   type AgyBotPresenceEntry,
   type AgyBotPresenceState,
+  type AgyNeedsYouItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   botThreadOwners,
   computeBudgetUtilization,
+  dedupeNeedsYouNotificationKeys,
+  filterNeedsYouItems,
+  groupNeedsYouItems,
   resolveUnifiedBotPresence,
   sortHiveBots,
+  sortNeedsYouItems,
+  summarizeNeedsYouCounts,
   summarizePresenceCounts,
   threadsOwnedByBot,
   withUnifiedBotPresence,
+  type ScopedNeedsYouItem,
   type UnifiedBotFallbackThread,
+  type WrappedNeedsYouItem,
 } from "./selectors.ts";
 
 const ENV_LOCAL = EnvironmentId.make("env:local");
@@ -537,5 +545,393 @@ describe("computeBudgetUtilization", () => {
     expect(exceeded.dimensions.dailySpendUsd.used).toBe(0);
     expect(exceeded.dimensions.runTurns.used).toBe(0);
     expect(exceeded.dimensions.runDurationSec.percent).toBe(50);
+  });
+});
+
+function makeNeedsYouItem(overrides: Partial<AgyNeedsYouItem> = {}): AgyNeedsYouItem {
+  return {
+    id: "ny-1",
+    kind: "approval",
+    source: "bot",
+    priority: "normal",
+    status: "open",
+    botId: BOT_A,
+    swarmId: null,
+    memberName: null,
+    threadId: ThreadId.make("thread-1"),
+    providerSessionId: null,
+    requestId: null,
+    title: "Approve shell command",
+    summary: "Run database migration",
+    detail: null,
+    authHandoff: null,
+    questionOptions: [],
+    deliverableRef: null,
+    quickActions: [],
+    createdAt: "2026-12-07T01:00:00.000Z",
+    updatedAt: "2026-12-07T01:00:00.000Z",
+    snoozedUntil: null,
+    ...overrides,
+  };
+}
+
+describe("sortNeedsYouItems", () => {
+  it("orders by critical > high > normal, newest createdAt desc, then id and environmentId asc", () => {
+    const items: ScopedNeedsYouItem[] = [
+      {
+        ...makeNeedsYouItem({
+          id: "ny-normal-old",
+          priority: "normal",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        }),
+        environmentId: ENV_LOCAL,
+      },
+      {
+        ...makeNeedsYouItem({
+          id: "ny-high-b",
+          priority: "high",
+          createdAt: "2026-12-07T02:00:00.000Z",
+        }),
+        environmentId: ENV_LOCAL,
+      },
+      {
+        ...makeNeedsYouItem({
+          id: "ny-high-a",
+          priority: "high",
+          createdAt: "2026-12-07T02:00:00.000Z",
+        }),
+        environmentId: ENV_LOCAL,
+      },
+      {
+        ...makeNeedsYouItem({
+          id: "ny-critical-old",
+          priority: "critical",
+          createdAt: "2026-12-07T00:30:00.000Z",
+        }),
+        environmentId: ENV_REMOTE,
+      },
+      {
+        ...makeNeedsYouItem({
+          id: "ny-critical-new",
+          priority: "critical",
+          createdAt: "2026-12-07T03:00:00.000Z",
+        }),
+        environmentId: ENV_REMOTE,
+      },
+      {
+        ...makeNeedsYouItem({
+          id: "ny-critical-new",
+          priority: "critical",
+          createdAt: "2026-12-07T03:00:00.000Z",
+        }),
+        environmentId: ENV_LOCAL,
+      },
+    ];
+
+    const originalOrder = items.map((entry) => `${entry.environmentId}:${entry.id}`);
+    const sorted = sortNeedsYouItems(items);
+
+    expect(items.map((entry) => `${entry.environmentId}:${entry.id}`)).toEqual(originalOrder);
+    expect(sorted.map((entry) => `${entry.environmentId}:${entry.id}`)).toEqual([
+      `${ENV_LOCAL}:ny-critical-new`,
+      `${ENV_REMOTE}:ny-critical-new`,
+      `${ENV_REMOTE}:ny-critical-old`,
+      `${ENV_LOCAL}:ny-high-a`,
+      `${ENV_LOCAL}:ny-high-b`,
+      `${ENV_LOCAL}:ny-normal-old`,
+    ]);
+  });
+
+  it("handles invalid createdAt timestamps cleanly without destabilizing sort order", () => {
+    const valid = makeNeedsYouItem({ id: "ny-valid", createdAt: "2026-12-07T01:00:00.000Z" });
+    const invalid = makeNeedsYouItem({ id: "ny-invalid", createdAt: "not-a-date" });
+    expect(sortNeedsYouItems([invalid, valid]).map((item) => item.id)).toEqual([
+      "ny-valid",
+      "ny-invalid",
+    ]);
+  });
+});
+
+describe("filterNeedsYouItems, groupNeedsYouItems, and summarizeNeedsYouCounts", () => {
+  const wrappedItems: WrappedNeedsYouItem[] = [
+    {
+      environmentId: ENV_LOCAL,
+      item: makeNeedsYouItem({
+        id: "ny-approval",
+        kind: "approval",
+        source: "bot",
+        priority: "high",
+        status: "open",
+        botId: BOT_A,
+        title: "Approve git push",
+        createdAt: "2026-12-07T03:00:00.000Z",
+      }),
+    },
+    {
+      environmentId: ENV_LOCAL,
+      item: makeNeedsYouItem({
+        id: "ny-auth",
+        kind: "auth_handoff",
+        source: "bot",
+        priority: "critical",
+        status: "open",
+        botId: BOT_A,
+        title: "Complete GitHub 2FA",
+        summary: "Browser takeover needed",
+        createdAt: "2026-12-07T02:00:00.000Z",
+      }),
+    },
+    {
+      environmentId: ENV_REMOTE,
+      item: makeNeedsYouItem({
+        id: "ny-question",
+        kind: "question",
+        source: "swarm",
+        priority: "high",
+        status: "open",
+        botId: null,
+        swarmId: "swarm-1",
+        memberName: "worker-1",
+        title: "Pick migration strategy",
+        createdAt: "2026-12-07T04:00:00.000Z",
+      }),
+    },
+    {
+      environmentId: ENV_REMOTE,
+      item: makeNeedsYouItem({
+        id: "ny-failure",
+        kind: "failure_alert",
+        source: "bot",
+        priority: "critical",
+        status: "open",
+        botId: BOT_B,
+        swarmId: "swarm-1",
+        title: "Daily budget exceeded",
+        createdAt: "2026-12-07T01:00:00.000Z",
+      }),
+    },
+    {
+      environmentId: ENV_LOCAL,
+      item: makeNeedsYouItem({
+        id: "ny-deliverable",
+        kind: "deliverable_review",
+        source: "space",
+        priority: "normal",
+        status: "open",
+        botId: BOT_B,
+        title: "Review release summary",
+        createdAt: "2026-12-07T05:00:00.000Z",
+      }),
+    },
+    {
+      environmentId: ENV_LOCAL,
+      item: makeNeedsYouItem({
+        id: "ny-snoozed",
+        kind: "approval",
+        source: "bot",
+        priority: "critical",
+        status: "snoozed",
+        botId: BOT_A,
+        snoozedUntil: "2026-12-07T08:00:00.000Z",
+        title: "Snoozed approval",
+        createdAt: "2026-12-07T06:00:00.000Z",
+      }),
+    },
+    {
+      environmentId: ENV_LOCAL,
+      item: makeNeedsYouItem({
+        id: "ny-resolved",
+        kind: "question",
+        source: "bot",
+        priority: "high",
+        status: "resolved",
+        botId: BOT_A,
+        title: "Already answered",
+        createdAt: "2026-12-07T00:10:00.000Z",
+      }),
+    },
+    {
+      environmentId: ENV_REMOTE,
+      item: makeNeedsYouItem({
+        id: "ny-dismissed",
+        kind: "failure_alert",
+        source: "swarm",
+        priority: "normal",
+        status: "dismissed",
+        botId: null,
+        swarmId: "swarm-2",
+        title: "Dismissed alert",
+        createdAt: "2026-12-07T00:05:00.000Z",
+      }),
+    },
+  ];
+
+  it("groups multi-env wrapped items by status bucket and kind and summarizes actionable counts", () => {
+    const grouped = groupNeedsYouItems(wrappedItems);
+
+    expect(grouped.byStatus.open.map((entry) => entry.item.id)).toEqual([
+      "ny-auth",
+      "ny-failure",
+      "ny-question",
+      "ny-approval",
+      "ny-deliverable",
+    ]);
+    expect(grouped.byStatus.snoozed.map((entry) => entry.item.id)).toEqual(["ny-snoozed"]);
+    expect(grouped.byStatus.history.map((entry) => entry.item.id)).toEqual([
+      "ny-resolved",
+      "ny-dismissed",
+    ]);
+
+    expect(grouped.byKind.approval.map((entry) => entry.item.id)).toEqual([
+      "ny-snoozed",
+      "ny-approval",
+    ]);
+    expect(grouped.openByKind.approval.map((entry) => entry.item.id)).toEqual(["ny-approval"]);
+    expect(grouped.openByKind.question.map((entry) => entry.item.id)).toEqual(["ny-question"]);
+    expect(grouped.openByKind.auth_handoff.map((entry) => entry.item.id)).toEqual(["ny-auth"]);
+    expect(grouped.openByKind.failure_alert.map((entry) => entry.item.id)).toEqual(["ny-failure"]);
+    expect(grouped.openByKind.deliverable_review.map((entry) => entry.item.id)).toEqual([
+      "ny-deliverable",
+    ]);
+
+    expect(grouped.counts).toEqual({
+      open: 5,
+      critical: 2,
+      high: 2,
+      snoozed: 1,
+      history: 2,
+      approvals: 1,
+      questions: 1,
+      authHandoffs: 1,
+      failures: 1,
+      deliverables: 1,
+      byBot: {
+        [BOT_A]: 2,
+        [BOT_B]: 2,
+      },
+      bySwarm: {
+        "swarm-1": 2,
+      },
+    });
+    expect(summarizeNeedsYouCounts(wrappedItems)).toEqual(grouped.counts);
+  });
+
+  it("filters by status bucket, environment, bot, swarm, kind, and case-insensitive search query", () => {
+    expect(
+      filterNeedsYouItems(wrappedItems, { bucket: "history" }).map((entry) => entry.item.id),
+    ).toEqual(["ny-resolved", "ny-dismissed"]);
+    expect(
+      filterNeedsYouItems(wrappedItems, { environmentId: ENV_REMOTE, bucket: "open" }).map(
+        (entry) => entry.item.id,
+      ),
+    ).toEqual(["ny-question", "ny-failure"]);
+    expect(
+      filterNeedsYouItems(wrappedItems, { swarmId: "swarm-1", bucket: "open" }).map(
+        (entry) => entry.item.id,
+      ),
+    ).toEqual(["ny-question", "ny-failure"]);
+    expect(
+      filterNeedsYouItems(wrappedItems, { query: "takeover" }).map((entry) => entry.item.id),
+    ).toEqual(["ny-auth"]);
+    expect(
+      filterNeedsYouItems(wrappedItems, { botId: BOT_B, kind: "deliverable_review" }).map(
+        (entry) => entry.item.id,
+      ),
+    ).toEqual(["ny-deliverable"]);
+  });
+});
+
+describe("dedupeNeedsYouNotificationKeys", () => {
+  it("deduplicates thread-backed approvals/questions against pending thread keys while keeping distinct alerts and cross-env items", () => {
+    const thread1 = ThreadId.make("thread-1");
+    const thread2 = ThreadId.make("thread-2");
+
+    const items: ScopedNeedsYouItem[] = [
+      // Overlaps with pending thread notification on (ENV_LOCAL, thread1).
+      {
+        ...makeNeedsYouItem({
+          id: "ny-overlap-approval",
+          kind: "approval",
+          priority: "high",
+          threadId: thread1,
+          requestId: "req-1",
+        }),
+        environmentId: ENV_LOCAL,
+      },
+      // Duplicate emission of the same request on ENV_REMOTE — must collapse to 1, separate from ENV_LOCAL.
+      {
+        ...makeNeedsYouItem({
+          id: "ny-remote-1",
+          kind: "approval",
+          priority: "high",
+          threadId: thread1,
+          requestId: "req-1",
+          createdAt: "2026-12-07T02:00:00.000Z",
+        }),
+        environmentId: ENV_REMOTE,
+      },
+      {
+        ...makeNeedsYouItem({
+          id: "ny-remote-1-dup",
+          kind: "approval",
+          priority: "normal",
+          threadId: thread1,
+          requestId: "req-1",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        }),
+        environmentId: ENV_REMOTE,
+      },
+      // Auth handoff on the SAME thread as a pending thread notification stays distinct.
+      {
+        ...makeNeedsYouItem({
+          id: "ny-handoff",
+          kind: "auth_handoff",
+          priority: "critical",
+          threadId: thread1,
+          authHandoff: {
+            handoffId: "ho-1",
+            reason: "2fa",
+            url: "https://example.com/2fa",
+            previewTabId: "tab-1",
+            browserProfileId: "default",
+            instructions: "Complete 2FA",
+          },
+        }),
+        environmentId: ENV_LOCAL,
+      },
+      // Snoozed and resolved items must never contribute to the badge.
+      {
+        ...makeNeedsYouItem({
+          id: "ny-snoozed",
+          kind: "failure_alert",
+          status: "snoozed",
+          threadId: thread2,
+        }),
+        environmentId: ENV_LOCAL,
+      },
+      {
+        ...makeNeedsYouItem({
+          id: "ny-resolved",
+          kind: "deliverable_review",
+          status: "resolved",
+          threadId: thread2,
+        }),
+        environmentId: ENV_LOCAL,
+      },
+    ];
+
+    const result = dedupeNeedsYouNotificationKeys(items, [
+      { environmentId: ENV_LOCAL, threadId: thread1 },
+      `${ENV_LOCAL}:${thread2}`,
+    ]);
+
+    expect(result.combinedKeys).toEqual([
+      `thread:${ENV_LOCAL}:${thread1}`,
+      `thread:${ENV_LOCAL}:${thread2}`,
+      `handoff:${ENV_LOCAL}:ho-1`,
+      `request:${ENV_REMOTE}:req-1`,
+    ]);
+    expect(result.badgeCount).toBe(4);
+    expect(result.distinctItems.map((entry) => entry.id)).toEqual(["ny-handoff", "ny-remote-1"]);
   });
 });

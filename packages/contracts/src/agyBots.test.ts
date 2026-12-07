@@ -6,9 +6,14 @@ import {
   AGY_BOT_MEMORY_CATEGORIES,
   AGY_BOT_PRESENCE_STATES,
   AGY_BOTS_V2_WS_METHODS,
+  AGY_NEEDS_YOU_KINDS,
+  AGY_NEEDS_YOU_PRIORITIES,
   AgyBotArchetypeHatchInput,
   AgyBotArchetypeSpec,
+  AgyBotAuditListInput,
+  AgyBotAuditListResult,
   AgyBotBudgetUsageSnapshot,
+  AgyBotExecutionRecord,
   AgyBotMemoryBulkCleanupInput,
   AgyBotMemoryEntry,
   AgyBotMemoryQueryInput,
@@ -17,7 +22,43 @@ import {
   AgyBotPresenceEntry,
   AgyBotProfileExtension,
   AgyBotProfileUpdateInput,
+  AgyBotRunControlInput,
+  AgyBotRunControlResult,
+  AgyBotTrigger,
+  AgyBotTriggerDeleteInput,
+  AgyBotTriggerRunNowInput,
+  AgyBotTriggerRunNowResult,
+  AgyBotTriggerUpsertInput,
+  AgyBotTriggersListInput,
+  AgyNeedsYouDelta,
+  AgyNeedsYouItem,
+  AgyNeedsYouItemActionInput,
+  AgyNeedsYouMutationResult,
+  AgyNeedsYouResolveInput,
+  AgyNeedsYouResolveResult,
+  AgyNeedsYouSnoozeInput,
+  AgyNeedsYouSubscribeInput,
   AgyOperationalBudget,
+  AgyPlaybookRollbackInput,
+  AgyPlaybookRollbackResult,
+  AgyPlaybookSaveVersionInput,
+  AgyPlaybookVersion,
+  AgyPlaybookVersionsListInput,
+  AgySpace,
+  AgySpaceArtifact,
+  AgySpaceDeleteArtifactInput,
+  AgySpaceDeleteInput,
+  AgySpaceGetInput,
+  AgySpaceGetResult,
+  AgySpaceReadArtifactInput,
+  AgySpaceUpsertInput,
+  AgySpaceWriteArtifactInput,
+  AgySpacesListInput,
+  AgyWorkflowReplayInput,
+  AgyWorkflowReplayResult,
+  AgyWorkflowStep,
+  AgyWorkflowUpdateStepsInput,
+  SpaceId,
   defaultAgyAutonomyPolicy,
   defaultAgyBotBudgetUsageSnapshot,
   defaultAgyBotProfileExtension,
@@ -60,7 +101,7 @@ describe("ExecutionEnvironmentCapabilities.agyBotsSwarmV2", () => {
 });
 
 describe("AGY_BOTS_V2_WS_METHODS", () => {
-  it("exposes all 10 M2 RPC method names", () => {
+  it("exposes all 10 M2 and 24 M3 RPC method names verbatim", () => {
     expect(Object.values(AGY_BOTS_V2_WS_METHODS)).toEqual([
       "agy.bots.presenceSubscribe",
       "agy.bots.profile.get",
@@ -72,6 +113,30 @@ describe("AGY_BOTS_V2_WS_METHODS", () => {
       "agy.bots.memory.pin",
       "agy.bots.memory.delete",
       "agy.bots.memory.bulkCleanup",
+      "agy.bots.playbooks.versions",
+      "agy.bots.playbooks.saveVersion",
+      "agy.bots.playbooks.rollback",
+      "agy.bots.triggers.list",
+      "agy.bots.triggers.upsert",
+      "agy.bots.triggers.delete",
+      "agy.bots.triggers.runNow",
+      "agy.bots.audit.list",
+      "agy.bots.runControl",
+      "agy.bots.workflow.updateSteps",
+      "agy.bots.workflow.replay",
+      "agy.needsYou.subscribe",
+      "agy.needsYou.resolve",
+      "agy.needsYou.snooze",
+      "agy.needsYou.unsnooze",
+      "agy.needsYou.dismiss",
+      "agy.needsYou.reopen",
+      "agy.spaces.list",
+      "agy.spaces.get",
+      "agy.spaces.readArtifact",
+      "agy.spaces.upsert",
+      "agy.spaces.delete",
+      "agy.spaces.writeArtifact",
+      "agy.spaces.deleteArtifact",
     ]);
   });
 });
@@ -392,5 +457,552 @@ describe("Structured memory schemas", () => {
     ).toThrow();
     expect(() => decodeMemoryQuery({ botId: SAMPLE_BOT_ID, limit: 0 })).toThrow();
     expect(() => decodeMemoryQuery({ botId: SAMPLE_BOT_ID, limit: 201 })).toThrow();
+  });
+});
+
+const SAMPLE_SPACE_ID = SpaceId.make("space-core-1");
+const SAMPLE_SHA256 = "a".repeat(64);
+const decodeSpaceId = Schema.decodeSync(SpaceId);
+
+const decodeNeedsYouItem = Schema.decodeUnknownSync(AgyNeedsYouItem);
+const encodeNeedsYouItem = Schema.encodeSync(AgyNeedsYouItem);
+const decodeNeedsYouDelta = Schema.decodeUnknownSync(AgyNeedsYouDelta);
+const decodeNeedsYouSubscribe = Schema.decodeUnknownSync(AgyNeedsYouSubscribeInput);
+const decodeNeedsYouResolve = Schema.decodeUnknownSync(AgyNeedsYouResolveInput);
+const decodeNeedsYouResolveResult = Schema.decodeUnknownSync(AgyNeedsYouResolveResult);
+const decodeNeedsYouSnooze = Schema.decodeUnknownSync(AgyNeedsYouSnoozeInput);
+const decodeNeedsYouItemAction = Schema.decodeUnknownSync(AgyNeedsYouItemActionInput);
+const decodeNeedsYouMutationResult = Schema.decodeUnknownSync(AgyNeedsYouMutationResult);
+const decodeWorkflowStep = Schema.decodeUnknownSync(AgyWorkflowStep);
+const decodeWorkflowUpdateSteps = Schema.decodeUnknownSync(AgyWorkflowUpdateStepsInput);
+const decodeWorkflowReplay = Schema.decodeUnknownSync(AgyWorkflowReplayInput);
+const decodeWorkflowReplayResult = Schema.decodeUnknownSync(AgyWorkflowReplayResult);
+const decodePlaybookVersion = Schema.decodeUnknownSync(AgyPlaybookVersion);
+const decodePlaybookVersionsList = Schema.decodeUnknownSync(AgyPlaybookVersionsListInput);
+const decodePlaybookSaveVersion = Schema.decodeUnknownSync(AgyPlaybookSaveVersionInput);
+const decodePlaybookRollback = Schema.decodeUnknownSync(AgyPlaybookRollbackInput);
+const decodePlaybookRollbackResult = Schema.decodeUnknownSync(AgyPlaybookRollbackResult);
+const decodeTrigger = Schema.decodeUnknownSync(AgyBotTrigger);
+const decodeTriggersList = Schema.decodeUnknownSync(AgyBotTriggersListInput);
+const decodeTriggerUpsert = Schema.decodeUnknownSync(AgyBotTriggerUpsertInput);
+const decodeTriggerDelete = Schema.decodeUnknownSync(AgyBotTriggerDeleteInput);
+const decodeTriggerRunNow = Schema.decodeUnknownSync(AgyBotTriggerRunNowInput);
+const decodeTriggerRunNowResult = Schema.decodeUnknownSync(AgyBotTriggerRunNowResult);
+const decodeExecutionRecord = Schema.decodeUnknownSync(AgyBotExecutionRecord);
+const decodeAuditList = Schema.decodeUnknownSync(AgyBotAuditListInput);
+const decodeAuditListResult = Schema.decodeUnknownSync(AgyBotAuditListResult);
+const decodeRunControl = Schema.decodeUnknownSync(AgyBotRunControlInput);
+const decodeRunControlResult = Schema.decodeUnknownSync(AgyBotRunControlResult);
+const decodeSpace = Schema.decodeUnknownSync(AgySpace);
+const decodeSpaceArtifact = Schema.decodeUnknownSync(AgySpaceArtifact);
+const decodeSpacesList = Schema.decodeUnknownSync(AgySpacesListInput);
+const decodeSpaceGet = Schema.decodeUnknownSync(AgySpaceGetInput);
+const decodeSpaceGetResult = Schema.decodeUnknownSync(AgySpaceGetResult);
+const decodeSpaceUpsert = Schema.decodeUnknownSync(AgySpaceUpsertInput);
+const decodeSpaceDelete = Schema.decodeUnknownSync(AgySpaceDeleteInput);
+const decodeSpaceReadArtifact = Schema.decodeUnknownSync(AgySpaceReadArtifactInput);
+const decodeSpaceWriteArtifact = Schema.decodeUnknownSync(AgySpaceWriteArtifactInput);
+const decodeSpaceDeleteArtifact = Schema.decodeUnknownSync(AgySpaceDeleteArtifactInput);
+
+describe("M3 Needs You & Conversational Auth Handoff schemas", () => {
+  const baseNeedsYouItem = {
+    id: "ny-1",
+    kind: "auth_handoff" as const,
+    source: "bot" as const,
+    priority: "critical" as const,
+    status: "open" as const,
+    botId: SAMPLE_BOT_ID,
+    swarmId: "swarm-1",
+    memberName: "worker-1",
+    threadId: SAMPLE_THREAD_ID,
+    providerSessionId: "sess-1",
+    requestId: "req-1",
+    title: "Complete 2FA login",
+    summary: "Bot paused at GitHub 2FA challenge",
+    detail: "Approve the authenticator prompt in the embedded browser tab.",
+    authHandoff: {
+      handoffId: "handoff-1",
+      reason: "2fa" as const,
+      url: "https://github.com/sessions/two-factor",
+      previewTabId: "tab-1",
+      browserProfileId: "default",
+      instructions: "Complete 2FA and click Resume.",
+    },
+    questionOptions: [{ id: "opt-1", label: "Proceed", description: "Continue after login" }],
+    deliverableRef: {
+      consolidationId: "cons-1",
+      artifactPaths: ["docs/summary.md"],
+      worktreeBranches: ["swarm/worker-1"],
+    },
+    quickActions: [
+      {
+        id: "act-1",
+        label: "Open browser takeover",
+        style: "primary" as const,
+        actionType: "open_browser_takeover" as const,
+      },
+      {
+        id: "act-2",
+        label: "Resume after auth",
+        style: "secondary" as const,
+        actionType: "resume_after_auth" as const,
+        payload: { handoffId: "handoff-1" },
+      },
+    ],
+    createdAt: SAMPLE_TIME,
+    updatedAt: SAMPLE_TIME,
+    snoozedUntil: null,
+  };
+
+  it("round-trips Needs You items, deltas, subscribe, resolve, snooze, and reversible actions", () => {
+    for (const kind of AGY_NEEDS_YOU_KINDS) {
+      for (const priority of AGY_NEEDS_YOU_PRIORITIES) {
+        const decoded = decodeNeedsYouItem({ ...baseNeedsYouItem, kind, priority });
+        const encoded = encodeNeedsYouItem(decoded);
+        expect(decodeNeedsYouItem(encoded)).toEqual(decoded);
+      }
+    }
+
+    const delta = decodeNeedsYouDelta({
+      seq: 7,
+      fullSnapshot: false,
+      upserts: [baseNeedsYouItem],
+      removedIds: ["ny-old"],
+      openCount: 3,
+      criticalCount: 1,
+    });
+    expect(delta.seq).toBe(7);
+    expect(delta.removedIds).toEqual(["ny-old"]);
+
+    expect(decodeNeedsYouSubscribe({})).toEqual({});
+    expect(decodeNeedsYouSubscribe({ includeHistory: true, historyLimit: 50 }).historyLimit).toBe(
+      50,
+    );
+
+    const resolveInput = decodeNeedsYouResolve({
+      itemId: "ny-1",
+      actionType: "extend_budget_resume",
+      decision: "acceptForSession",
+      feedback: "Extend by 50k tokens",
+      answers: { confirm: "yes" },
+      instruction: "Continue with deploy check",
+      modelSelection: SAMPLE_MODEL_SELECTION,
+      budgetExtension: { addTokensPerRun: 50_000, addDailySpendUsd: 2.5 },
+      handoffNote: "2FA done",
+      payload: { source: "inbox" },
+    });
+    expect(resolveInput.budgetExtension?.addTokensPerRun).toBe(50_000);
+
+    const resolveResult = decodeNeedsYouResolveResult({
+      item: { ...baseNeedsYouItem, status: "resolved" },
+      resolved: true,
+      message: "Resumed after auth",
+      previewTabId: "tab-1",
+      dispatchedCommandId: "cmd-1",
+    });
+    expect(resolveResult.resolved).toBe(true);
+
+    expect(decodeNeedsYouSnooze({ itemId: "ny-1", durationMinutes: 30 }).durationMinutes).toBe(30);
+    expect(decodeNeedsYouSnooze({ itemId: "ny-1", snoozedUntil: SAMPLE_TIME }).snoozedUntil).toBe(
+      SAMPLE_TIME,
+    );
+    expect(decodeNeedsYouItemAction({ itemId: "ny-1" }).itemId).toBe("ny-1");
+    expect(decodeNeedsYouMutationResult({ item: baseNeedsYouItem }).item.id).toBe("ny-1");
+  });
+
+  it("rejects invalid Needs You snooze, member name, action type, and control-char profile IDs", () => {
+    expect(() => decodeNeedsYouSnooze({ itemId: "ny-1" })).toThrow();
+    expect(() => decodeNeedsYouSnooze({ itemId: "ny-1", durationMinutes: 0 })).toThrow();
+    expect(() => decodeNeedsYouSnooze({ itemId: "ny-1", durationMinutes: 10_081 })).toThrow();
+    expect(() => decodeNeedsYouItem({ ...baseNeedsYouItem, memberName: "BAD NAME!" })).toThrow();
+    expect(() => decodeNeedsYouResolve({ itemId: "ny-1", actionType: "unknown_action" })).toThrow();
+    expect(() =>
+      decodeNeedsYouItem({
+        ...baseNeedsYouItem,
+        authHandoff: { ...baseNeedsYouItem.authHandoff, browserProfileId: "bad\u0000id" },
+      }),
+    ).toThrow();
+    expect(() => decodeNeedsYouSubscribe({ historyLimit: 0 })).toThrow();
+  });
+});
+
+describe("M3 Show Me v2 Workflow Steps & Playbook Versioning schemas", () => {
+  const sampleStep = {
+    action: "input" as const,
+    url: "https://app.example.com/login",
+    timestamp: SAMPLE_TIME,
+    role: "textbox",
+    ariaLabel: "Workspace slug",
+    placeholder: "Enter workspace",
+    dataTestId: "workspace-input",
+    selector: 'input[name="workspace"]',
+    text: "Workspace",
+    event: "input" as const,
+    value: "acme",
+    checked: false,
+    sensitiveRedacted: true,
+    stepId: "step-1",
+    enabled: true,
+    label: "Fill workspace slug",
+    parameterName: "workspace_slug",
+    waitAfterMs: 250,
+  };
+
+  it("preserves all semantic Playwright locators on AgyWorkflowStep and validates versions/replays", () => {
+    const step = decodeWorkflowStep(sampleStep);
+    expect(step.dataTestId).toBe("workspace-input");
+    expect(step.sensitiveRedacted).toBe(true);
+    expect(step.parameterName).toBe("workspace_slug");
+
+    const version = decodePlaybookVersion({
+      id: "pbv-1",
+      botId: SAMPLE_BOT_ID,
+      playbookSlug: "deploy-staging",
+      version: 2,
+      title: "Deploy Staging",
+      description: "Automated staging rollout",
+      content: "# Deploy Staging\n1. Fill workspace slug",
+      steps: [step],
+      changeNote: "Parameterized workspace slug",
+      createdBy: "user",
+      createdAt: SAMPLE_TIME,
+    });
+    expect(version.steps).toHaveLength(1);
+    expect(version.version).toBe(2);
+
+    expect(
+      decodePlaybookVersionsList({
+        botId: SAMPLE_BOT_ID,
+        playbookSlug: "deploy-staging",
+        limit: 20,
+      }).limit,
+    ).toBe(20);
+    expect(
+      decodePlaybookSaveVersion({
+        botId: SAMPLE_BOT_ID,
+        playbookSlug: "deploy-staging",
+        title: "Deploy Staging",
+        content: "# Content",
+        steps: [step],
+        createdBy: "swarm_distill",
+      }).createdBy,
+    ).toBe("swarm_distill");
+    expect(
+      decodePlaybookRollback({
+        botId: SAMPLE_BOT_ID,
+        playbookSlug: "deploy-staging",
+        targetVersion: 1,
+      }).targetVersion,
+    ).toBe(1);
+    expect(
+      decodePlaybookRollbackResult({ version, rolledBackFromVersion: 1 }).rolledBackFromVersion,
+    ).toBe(1);
+    expect(
+      decodeWorkflowUpdateSteps({
+        botId: SAMPLE_BOT_ID,
+        playbookSlug: "deploy-staging",
+        steps: [step],
+      }).steps,
+    ).toHaveLength(1);
+
+    const replayInput = decodeWorkflowReplay({
+      botId: SAMPLE_BOT_ID,
+      playbookSlug: "deploy-staging",
+      version: 2,
+      parameters: { workspace_slug: "prod-eu" },
+      resumeFromStepId: "step-1",
+      previewTabId: "tab-replay-1",
+    });
+    expect(replayInput.parameters?.workspace_slug).toBe("prod-eu");
+
+    const replayResult = decodeWorkflowReplayResult({
+      runId: "replay-1",
+      status: "waiting_human_auth",
+      completedSteps: 1,
+      totalSteps: 3,
+      failedStepId: null,
+      error: null,
+      authHandoffId: "handoff-1",
+      stepResults: [{ stepId: "step-1", status: "waiting_human_auth", durationMs: 420 }],
+    });
+    expect(replayResult.authHandoffId).toBe("handoff-1");
+  });
+
+  it("rejects invalid parameterName, waitAfterMs, and non-positive playbook versions", () => {
+    expect(() => decodeWorkflowStep({ ...sampleStep, parameterName: "123-bad" })).toThrow();
+    expect(() => decodeWorkflowStep({ ...sampleStep, waitAfterMs: 60_001 })).toThrow();
+    expect(() =>
+      decodePlaybookRollback({
+        botId: SAMPLE_BOT_ID,
+        playbookSlug: "deploy-staging",
+        targetVersion: 0,
+      }),
+    ).toThrow();
+  });
+});
+
+describe("M3 Cron/Event Triggers, Execution Audit Trail, and Run Control schemas", () => {
+  it("validates all 5 discriminated trigger kinds and rejects kind/config mismatches", () => {
+    const configs = [
+      {
+        kind: "cron" as const,
+        expression: "0 9 * * 1-5",
+        timezone: "UTC",
+        misfire: "skip" as const,
+      },
+      {
+        kind: "repo_change" as const,
+        projectId: SAMPLE_PROJECT_ID,
+        branchPattern: "main",
+        pathGlobs: ["apps/server/**"],
+        debounceSec: 30,
+      },
+      {
+        kind: "pr_event" as const,
+        projectId: SAMPLE_PROJECT_ID,
+        events: ["opened" as const, "checks_failed" as const],
+      },
+      { kind: "bot_handoff" as const, fromBotIds: [SAMPLE_BOT_ID], tagFilter: "urgent" },
+      { kind: "swarm_completed" as const, onlyWhenParticipating: true, originBotOnly: false },
+    ];
+
+    for (const config of configs) {
+      const trigger = decodeTrigger({
+        id: `trig-${config.kind}`,
+        botId: SAMPLE_BOT_ID,
+        name: `Trigger ${config.kind}`,
+        enabled: true,
+        kind: config.kind,
+        prompt: "Inspect and report",
+        playbookSlug: "triage",
+        config,
+        lastTriggeredAt: null,
+        nextRunAt: SAMPLE_TIME,
+        runCount: 0,
+        lastStatus: null,
+        lastError: null,
+        createdAt: SAMPLE_TIME,
+        updatedAt: SAMPLE_TIME,
+      });
+      expect(trigger.config.kind).toBe(config.kind);
+    }
+
+    expect(decodeTriggersList({ botId: SAMPLE_BOT_ID, enabledOnly: true }).enabledOnly).toBe(true);
+    expect(
+      decodeTriggerUpsert({
+        botId: SAMPLE_BOT_ID,
+        name: "Weekday triage",
+        kind: "cron",
+        prompt: "Summarize PRs",
+        config: configs[0],
+      }).kind,
+    ).toBe("cron");
+    expect(decodeTriggerDelete({ botId: SAMPLE_BOT_ID, triggerId: "trig-cron" }).triggerId).toBe(
+      "trig-cron",
+    );
+    expect(decodeTriggerRunNow({ botId: SAMPLE_BOT_ID, triggerId: "trig-cron" }).triggerId).toBe(
+      "trig-cron",
+    );
+    expect(
+      decodeTriggerRunNowResult({
+        trigger: decodeTrigger({
+          id: "trig-cron",
+          botId: SAMPLE_BOT_ID,
+          name: "Weekday triage",
+          enabled: true,
+          kind: "cron",
+          prompt: "Summarize PRs",
+          playbookSlug: null,
+          config: configs[0],
+          lastTriggeredAt: SAMPLE_TIME,
+          nextRunAt: SAMPLE_TIME,
+          runCount: 1,
+          lastStatus: "running",
+          lastError: null,
+          updatedAt: SAMPLE_TIME,
+        }),
+        executionId: "exec-1",
+        threadId: SAMPLE_THREAD_ID,
+      }).executionId,
+    ).toBe("exec-1");
+
+    // Mismatched trigger kind vs config.kind must fail.
+    expect(() =>
+      decodeTriggerUpsert({
+        botId: SAMPLE_BOT_ID,
+        name: "Bad mismatch",
+        kind: "cron",
+        prompt: "Run",
+        config: configs[4],
+      }),
+    ).toThrow();
+
+    // pr_event requires at least one event.
+    expect(() =>
+      decodeTriggerUpsert({
+        botId: SAMPLE_BOT_ID,
+        name: "Empty PR events",
+        kind: "pr_event",
+        prompt: "Run",
+        config: { kind: "pr_event", projectId: SAMPLE_PROJECT_ID, events: [] },
+      }),
+    ).toThrow();
+  });
+
+  it("validates audit trail records, pagination, and run control pause/resume/redirect", () => {
+    const record = decodeExecutionRecord({
+      id: "exec-1",
+      botId: SAMPLE_BOT_ID,
+      threadId: SAMPLE_THREAD_ID,
+      runId: "run-1",
+      triggerKind: "cron",
+      triggerLabel: "Daily triage",
+      triggerId: "trig-cron",
+      status: "completed",
+      modelUsed: "claude-sonnet-4-5",
+      failoverEvents: [
+        { from: "claude-opus-4-6", to: "claude-sonnet-4-5", reason: "rate_limit", at: SAMPLE_TIME },
+      ],
+      toolsInvoked: [{ name: "git_diff", count: 3, errorCount: 0 }],
+      tokensIn: 1200,
+      tokensOut: 450,
+      cachedTokens: 800,
+      estimatedCostUsd: 0.042,
+      durationMs: 4300,
+      summary: "Reviewed 4 open PRs",
+      error: null,
+      startedAt: SAMPLE_TIME,
+      finishedAt: SAMPLE_TIME,
+    });
+    expect(record.failoverEvents).toHaveLength(1);
+
+    expect(
+      decodeAuditList({
+        botId: SAMPLE_BOT_ID,
+        limit: 25,
+        cursor: "2026-12-07T00:00:00.000Z",
+        status: "completed",
+        triggerKind: "cron",
+      }).limit,
+    ).toBe(25);
+    expect(
+      decodeAuditListResult({ records: [record], nextCursor: null, hasMore: false, total: 1 })
+        .records,
+    ).toHaveLength(1);
+
+    expect(decodeRunControl({ botId: SAMPLE_BOT_ID, action: "pause" }).action).toBe("pause");
+    expect(decodeRunControl({ botId: SAMPLE_BOT_ID, action: "resume" }).action).toBe("resume");
+    expect(
+      decodeRunControl({
+        botId: SAMPLE_BOT_ID,
+        action: "redirect",
+        instruction: "Focus on flaky tests first",
+        threadId: SAMPLE_THREAD_ID,
+      }).instruction,
+    ).toBe("Focus on flaky tests first");
+    expect(
+      decodeRunControlResult({
+        botId: SAMPLE_BOT_ID,
+        action: "pause",
+        paused: true,
+        threadId: SAMPLE_THREAD_ID,
+        interruptedRun: true,
+      }).paused,
+    ).toBe(true);
+
+    // Redirect without instruction must fail.
+    expect(() => decodeRunControl({ botId: SAMPLE_BOT_ID, action: "redirect" })).toThrow();
+    expect(() => decodeAuditList({ botId: SAMPLE_BOT_ID, limit: 101 })).toThrow();
+  });
+});
+
+describe("M3 Shared Multi-Bot Spaces schemas", () => {
+  const sampleSpace = {
+    id: SAMPLE_SPACE_ID,
+    name: "Release War Room",
+    description: "Shared coordination room for release bots",
+    icon: "rocket",
+    projectIds: [SAMPLE_PROJECT_ID],
+    memberBotIds: [SAMPLE_BOT_ID],
+    sharedContext: "Freeze merges at 18:00 UTC.",
+    artifactCount: 1,
+    createdAt: SAMPLE_TIME,
+    updatedAt: SAMPLE_TIME,
+    archivedAt: null,
+  };
+
+  const sampleArtifact = {
+    id: "art-1",
+    spaceId: SAMPLE_SPACE_ID,
+    relativePath: "reports/release-checklist.md",
+    title: "Release Checklist",
+    mimeType: "text/markdown",
+    sizeBytes: 128,
+    sha256: SAMPLE_SHA256,
+    createdByBotId: SAMPLE_BOT_ID,
+    createdBySwarmId: null,
+    updatedAt: SAMPLE_TIME,
+  };
+
+  it("decodes spaces, artifacts, and all CRUD RPC inputs/results", () => {
+    expect(decodeSpace(sampleSpace).id).toBe(SAMPLE_SPACE_ID);
+    expect(decodeSpaceArtifact(sampleArtifact).relativePath).toBe("reports/release-checklist.md");
+    expect(decodeSpacesList({ includeArchived: false, botId: SAMPLE_BOT_ID }).botId).toBe(
+      SAMPLE_BOT_ID,
+    );
+    expect(decodeSpaceGet({ spaceId: SAMPLE_SPACE_ID }).spaceId).toBe(SAMPLE_SPACE_ID);
+    expect(
+      decodeSpaceGetResult({ space: sampleSpace, artifacts: [sampleArtifact] }).artifacts,
+    ).toHaveLength(1);
+    expect(
+      decodeSpaceUpsert({
+        id: SAMPLE_SPACE_ID,
+        name: "Release War Room",
+        memberBotIds: [SAMPLE_BOT_ID],
+      }).name,
+    ).toBe("Release War Room");
+    expect(decodeSpaceDelete({ spaceId: SAMPLE_SPACE_ID, mode: "archive" }).mode).toBe("archive");
+    expect(
+      decodeSpaceReadArtifact({
+        spaceId: SAMPLE_SPACE_ID,
+        relativePath: "reports/release-checklist.md",
+      }).relativePath,
+    ).toBe("reports/release-checklist.md");
+    expect(
+      decodeSpaceWriteArtifact({
+        spaceId: SAMPLE_SPACE_ID,
+        relativePath: "reports/release-checklist.md",
+        content: "# Release Checklist\n- [x] Verify tests",
+        expectedSha256: SAMPLE_SHA256,
+      }).expectedSha256,
+    ).toBe(SAMPLE_SHA256);
+    expect(
+      decodeSpaceDeleteArtifact({
+        spaceId: SAMPLE_SPACE_ID,
+        relativePath: "reports/release-checklist.md",
+      }).relativePath,
+    ).toBe("reports/release-checklist.md");
+  });
+
+  it("rejects path traversal, leading slashes, backslashes, and bad sha256 in space artifacts", () => {
+    for (const badPath of [
+      "../escape.md",
+      "reports/../../secret.txt",
+      "/etc/passwd",
+      "reports\\win.md",
+      "./dot.md",
+      "reports//double.md",
+    ]) {
+      expect(() =>
+        decodeSpaceWriteArtifact({
+          spaceId: SAMPLE_SPACE_ID,
+          relativePath: badPath,
+          content: "bad",
+        }),
+      ).toThrow();
+    }
+
+    expect(() => decodeSpaceArtifact({ ...sampleArtifact, sha256: "not-a-sha256" })).toThrow();
+    expect(() => decodeSpaceId("   ")).toThrow();
   });
 });

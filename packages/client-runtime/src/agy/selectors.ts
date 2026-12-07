@@ -1,10 +1,16 @@
 // Fork: Pure shared Bots v2 selectors unifying Web, Desktop, Mobile, and Mobile-Nitro.
 import {
   AGY_BOT_PRESENCE_STATES,
+  AGY_NEEDS_YOU_KINDS,
   type AgyBotBudgetStatus,
   type AgyBotBudgetUsageSnapshot,
   type AgyBotPresenceEntry,
   type AgyBotPresenceState,
+  type AgyNeedsYouItem,
+  type AgyNeedsYouKind,
+  type AgyNeedsYouPriority,
+  type AgyNeedsYouSource,
+  type AgyNeedsYouStatus,
   type AgyOperationalBudget,
   type BotId,
   type BotSummary,
@@ -618,5 +624,395 @@ export function computeBudgetUtilization(
     clampedMaxPercent: maxPercent === null ? null : Math.min(100, Math.max(0, maxPercent)),
     limitingDimension,
     dimensions,
+  };
+}
+
+export type ScopedNeedsYouItem<T extends AgyNeedsYouItem = AgyNeedsYouItem> = T & {
+  readonly environmentId: EnvironmentId;
+};
+
+export type WrappedNeedsYouItem<T extends AgyNeedsYouItem = AgyNeedsYouItem> = {
+  readonly environmentId: EnvironmentId;
+  readonly item: T;
+};
+
+export type NeedsYouSelectorSubject = AgyNeedsYouItem | ScopedNeedsYouItem | WrappedNeedsYouItem;
+
+export type AgyNeedsYouStatusBucket = "open" | "snoozed" | "history";
+export type AgyNeedsYouStatusFilter = AgyNeedsYouStatusBucket | "all";
+
+export interface NeedsYouFilterOptions {
+  readonly bucket?: AgyNeedsYouStatusFilter | undefined;
+  readonly statuses?: readonly AgyNeedsYouStatus[] | undefined;
+  readonly kind?: AgyNeedsYouKind | undefined;
+  readonly kinds?: readonly AgyNeedsYouKind[] | undefined;
+  readonly source?: AgyNeedsYouSource | undefined;
+  readonly sources?: readonly AgyNeedsYouSource[] | undefined;
+  readonly priority?: AgyNeedsYouPriority | undefined;
+  readonly priorities?: readonly AgyNeedsYouPriority[] | undefined;
+  readonly botId?: BotId | null | undefined;
+  readonly swarmId?: string | null | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly query?: string | undefined;
+}
+
+export interface AgyNeedsYouCounts {
+  readonly open: number;
+  readonly critical: number;
+  readonly high: number;
+  readonly snoozed: number;
+  readonly history: number;
+  readonly approvals: number;
+  readonly questions: number;
+  readonly authHandoffs: number;
+  readonly failures: number;
+  readonly deliverables: number;
+  readonly byBot: Readonly<Record<string, number>>;
+  readonly bySwarm: Readonly<Record<string, number>>;
+}
+
+export interface AgyNeedsYouGroupedResult<T extends NeedsYouSelectorSubject> {
+  readonly sorted: readonly T[];
+  readonly byStatus: Readonly<Record<AgyNeedsYouStatusBucket, readonly T[]>>;
+  readonly byKind: Readonly<Record<AgyNeedsYouKind, readonly T[]>>;
+  readonly openByKind: Readonly<Record<AgyNeedsYouKind, readonly T[]>>;
+  readonly counts: AgyNeedsYouCounts;
+}
+
+export type PendingThreadNotificationKey =
+  | string
+  | {
+      readonly environmentId?: EnvironmentId | null | undefined;
+      readonly threadId: ThreadId;
+    };
+
+export interface AgyNeedsYouNotificationDedupeResult<
+  T extends NeedsYouSelectorSubject = NeedsYouSelectorSubject,
+> {
+  readonly itemKeys: readonly string[];
+  readonly combinedKeys: readonly string[];
+  readonly distinctItems: readonly T[];
+  readonly badgeCount: number;
+}
+
+function unwrapNeedsYouItem(subject: NeedsYouSelectorSubject): AgyNeedsYouItem {
+  return "item" in subject ? subject.item : subject;
+}
+
+function needsYouEnvironmentIdOf(subject: NeedsYouSelectorSubject): EnvironmentId | null {
+  return "environmentId" in subject ? (subject.environmentId ?? null) : null;
+}
+
+function needsYouPriorityRank(priority: AgyNeedsYouPriority): number {
+  switch (priority) {
+    case "critical":
+      return 0;
+    case "high":
+      return 1;
+    case "normal":
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+function needsYouStatusBucket(status: AgyNeedsYouStatus): AgyNeedsYouStatusBucket {
+  if (status === "open") return "open";
+  if (status === "snoozed") return "snoozed";
+  return "history";
+}
+
+function createdAtMsOf(item: AgyNeedsYouItem): number {
+  const parsed = Date.parse(item.createdAt);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+/**
+ * Sorts Needs You items deterministically: `critical > high > normal`, then newest
+ * `createdAt` descending, tie-breaking by `id` (and `environmentId` for multi-env items).
+ */
+export function sortNeedsYouItems<T extends NeedsYouSelectorSubject>(items: readonly T[]): T[] {
+  return [...items].sort((left, right) => {
+    const leftItem = unwrapNeedsYouItem(left);
+    const rightItem = unwrapNeedsYouItem(right);
+
+    const priorityDiff =
+      needsYouPriorityRank(leftItem.priority) - needsYouPriorityRank(rightItem.priority);
+    if (priorityDiff !== 0) return priorityDiff;
+
+    const leftMs = createdAtMsOf(leftItem);
+    const rightMs = createdAtMsOf(rightItem);
+    if (leftMs !== rightMs) return rightMs - leftMs;
+
+    const idDiff = leftItem.id.localeCompare(rightItem.id, "en");
+    if (idDiff !== 0) return idDiff;
+
+    const leftEnv = needsYouEnvironmentIdOf(left) ?? "";
+    const rightEnv = needsYouEnvironmentIdOf(right) ?? "";
+    return leftEnv.localeCompare(rightEnv, "en");
+  });
+}
+
+export function filterNeedsYouItems<T extends NeedsYouSelectorSubject>(
+  items: readonly T[],
+  filter?: NeedsYouFilterOptions,
+): T[] {
+  if (!filter) return [...items];
+
+  const normalizedQuery = filter.query?.trim().toLowerCase() ?? "";
+  const statusSet = filter.statuses ? new Set(filter.statuses) : null;
+  const kindSet = filter.kinds
+    ? new Set(filter.kinds)
+    : filter.kind
+      ? new Set([filter.kind])
+      : null;
+  const sourceSet = filter.sources
+    ? new Set(filter.sources)
+    : filter.source
+      ? new Set([filter.source])
+      : null;
+  const prioritySet = filter.priorities
+    ? new Set(filter.priorities)
+    : filter.priority
+      ? new Set([filter.priority])
+      : null;
+
+  return items.filter((subject) => {
+    const item = unwrapNeedsYouItem(subject);
+
+    if (
+      filter.bucket &&
+      filter.bucket !== "all" &&
+      needsYouStatusBucket(item.status) !== filter.bucket
+    ) {
+      return false;
+    }
+    if (statusSet && !statusSet.has(item.status)) return false;
+    if (kindSet && !kindSet.has(item.kind)) return false;
+    if (sourceSet && !sourceSet.has(item.source)) return false;
+    if (prioritySet && !prioritySet.has(item.priority)) return false;
+    if (filter.botId !== undefined && filter.botId !== null && item.botId !== filter.botId) {
+      return false;
+    }
+    if (
+      filter.swarmId !== undefined &&
+      filter.swarmId !== null &&
+      item.swarmId !== filter.swarmId
+    ) {
+      return false;
+    }
+    if (filter.environmentId !== undefined && filter.environmentId !== null) {
+      if (needsYouEnvironmentIdOf(subject) !== filter.environmentId) return false;
+    }
+
+    if (normalizedQuery.length > 0) {
+      const haystack = [
+        item.title,
+        item.summary,
+        item.detail ?? "",
+        item.memberName ?? "",
+        item.kind,
+        item.source,
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(normalizedQuery)) return false;
+    }
+
+    return true;
+  });
+}
+
+/**
+ * Counts open actionable items (total, priority, kind, per-bot, per-swarm) alongside
+ * reversible snoozed and history counts so badges never inflate with resolved/snoozed items.
+ */
+export function summarizeNeedsYouCounts(
+  items: readonly NeedsYouSelectorSubject[],
+): AgyNeedsYouCounts {
+  let open = 0;
+  let critical = 0;
+  let high = 0;
+  let snoozed = 0;
+  let history = 0;
+  let approvals = 0;
+  let questions = 0;
+  let authHandoffs = 0;
+  let failures = 0;
+  let deliverables = 0;
+  const byBot: Record<string, number> = {};
+  const bySwarm: Record<string, number> = {};
+
+  for (const subject of items) {
+    const item = unwrapNeedsYouItem(subject);
+    if (item.status === "snoozed") {
+      snoozed += 1;
+      continue;
+    }
+    if (item.status !== "open") {
+      history += 1;
+      continue;
+    }
+
+    open += 1;
+    if (item.priority === "critical") critical += 1;
+    else if (item.priority === "high") high += 1;
+
+    switch (item.kind) {
+      case "approval":
+        approvals += 1;
+        break;
+      case "question":
+        questions += 1;
+        break;
+      case "auth_handoff":
+        authHandoffs += 1;
+        break;
+      case "failure_alert":
+        failures += 1;
+        break;
+      case "deliverable_review":
+        deliverables += 1;
+        break;
+    }
+
+    if (item.botId !== null) {
+      byBot[item.botId] = (byBot[item.botId] ?? 0) + 1;
+    }
+    if (item.swarmId !== null && item.swarmId.length > 0) {
+      bySwarm[item.swarmId] = (bySwarm[item.swarmId] ?? 0) + 1;
+    }
+  }
+
+  return {
+    open,
+    critical,
+    high,
+    snoozed,
+    history,
+    approvals,
+    questions,
+    authHandoffs,
+    failures,
+    deliverables,
+    byBot,
+    bySwarm,
+  };
+}
+
+function emptyKindBuckets<T>(): Record<AgyNeedsYouKind, T[]> {
+  return {
+    approval: [],
+    question: [],
+    auth_handoff: [],
+    failure_alert: [],
+    deliverable_review: [],
+  };
+}
+
+/**
+ * Pure cross-surface Needs You inbox selector supporting single-env and multi-env items.
+ * Produces deterministically sorted slices grouped by status bucket (`open`, `snoozed`, `history`)
+ * and kind (`approval`, `question`, `auth_handoff`, `failure_alert`, `deliverable_review`).
+ */
+export function groupNeedsYouItems<T extends NeedsYouSelectorSubject>(
+  items: readonly T[],
+  filter?: NeedsYouFilterOptions,
+): AgyNeedsYouGroupedResult<T> {
+  const sorted = sortNeedsYouItems(filter ? filterNeedsYouItems(items, filter) : items);
+  const byStatus: Record<AgyNeedsYouStatusBucket, T[]> = {
+    open: [],
+    snoozed: [],
+    history: [],
+  };
+  const byKind = emptyKindBuckets<T>();
+  const openByKind = emptyKindBuckets<T>();
+
+  for (const subject of sorted) {
+    const item = unwrapNeedsYouItem(subject);
+    const bucket = needsYouStatusBucket(item.status);
+    byStatus[bucket].push(subject);
+    if (AGY_NEEDS_YOU_KINDS.includes(item.kind)) {
+      byKind[item.kind].push(subject);
+      if (bucket === "open") {
+        openByKind[item.kind].push(subject);
+      }
+    }
+  }
+
+  return {
+    sorted,
+    byStatus,
+    byKind,
+    openByKind,
+    counts: summarizeNeedsYouCounts(sorted),
+  };
+}
+
+function normalizePendingThreadKey(entry: PendingThreadNotificationKey): string | null {
+  if (typeof entry === "string") {
+    const trimmed = entry.trim();
+    if (trimmed.length === 0) return null;
+    return trimmed.startsWith("thread:") ? trimmed : `thread:${trimmed}`;
+  }
+  const envPrefix = entry.environmentId ? `${entry.environmentId}:` : "";
+  return `thread:${envPrefix}${entry.threadId}`;
+}
+
+/**
+ * Deduplicates notification keys across open Needs You items and existing pending thread
+ * notifications so the Desktop badge aggregator never double-counts approvals/questions.
+ */
+export function dedupeNeedsYouNotificationKeys<T extends NeedsYouSelectorSubject>(
+  items: readonly T[],
+  pendingThreadKeys: readonly PendingThreadNotificationKey[] = [],
+): AgyNeedsYouNotificationDedupeResult<T> {
+  const pendingThreadSet = new Set<string>();
+  const combinedKeySet = new Set<string>();
+  for (const entry of pendingThreadKeys) {
+    const normalized = normalizePendingThreadKey(entry);
+    if (normalized === null) continue;
+    pendingThreadSet.add(normalized);
+    combinedKeySet.add(normalized);
+  }
+
+  const itemKeySet = new Set<string>();
+  const distinctItems: T[] = [];
+
+  for (const subject of sortNeedsYouItems(items)) {
+    const item = unwrapNeedsYouItem(subject);
+    if (item.status !== "open") continue;
+
+    const envId = needsYouEnvironmentIdOf(subject);
+    const envPrefix = envId ? `${envId}:` : "";
+    const threadKey = item.threadId !== null ? `thread:${envPrefix}${item.threadId}` : null;
+
+    let canonicalKey: string;
+    if (
+      (item.kind === "approval" || item.kind === "question") &&
+      threadKey !== null &&
+      pendingThreadSet.has(threadKey)
+    ) {
+      canonicalKey = threadKey;
+    } else if (item.kind === "auth_handoff" && item.authHandoff !== null) {
+      canonicalKey = `handoff:${envPrefix}${item.authHandoff.handoffId}`;
+    } else if (item.requestId !== null && item.requestId.trim().length > 0) {
+      canonicalKey = `request:${envPrefix}${item.requestId.trim()}`;
+    } else {
+      canonicalKey = `item:${envPrefix}${item.id}`;
+    }
+
+    itemKeySet.add(canonicalKey);
+    if (!combinedKeySet.has(canonicalKey)) {
+      combinedKeySet.add(canonicalKey);
+      distinctItems.push(subject);
+    }
+  }
+
+  return {
+    itemKeys: [...itemKeySet],
+    combinedKeys: [...combinedKeySet],
+    distinctItems,
+    badgeCount: combinedKeySet.size,
   };
 }

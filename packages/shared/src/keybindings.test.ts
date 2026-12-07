@@ -363,3 +363,85 @@ describe("extractKeybindingOverrides", () => {
     expect(mergeWithDefaultKeybindings(compactSidebarOverride)).toEqual(standardSidebarOverride);
   });
 });
+
+describe("M3 Needs You and Bots Hive default keybindings", () => {
+  const expectedWhenAst = {
+    type: "and" as const,
+    left: { type: "not" as const, node: { type: "identifier" as const, name: "terminalFocus" } },
+    right: { type: "not" as const, node: { type: "identifier" as const, name: "editableFocus" } },
+  };
+
+  it("compiles alt+n (needsYou.toggle) and alt+b (bots.openHive) with !terminalFocus && !editableFocus", () => {
+    const needsYouDefault = DEFAULT_KEYBINDINGS.find((rule) => rule.command === "needsYou.toggle");
+    const botsHiveDefault = DEFAULT_KEYBINDINGS.find((rule) => rule.command === "bots.openHive");
+
+    expect(needsYouDefault).toEqual({
+      key: "alt+n",
+      command: "needsYou.toggle",
+      when: "!terminalFocus && !editableFocus",
+    });
+    expect(botsHiveDefault).toEqual({
+      key: "alt+b",
+      command: "bots.openHive",
+      when: "!terminalFocus && !editableFocus",
+    });
+
+    const resolvedNeedsYou = DEFAULT_RESOLVED_KEYBINDINGS.find(
+      (rule) => rule.command === "needsYou.toggle",
+    );
+    const resolvedBotsHive = DEFAULT_RESOLVED_KEYBINDINGS.find(
+      (rule) => rule.command === "bots.openHive",
+    );
+
+    expect(resolvedNeedsYou).toBeDefined();
+    expect(resolvedNeedsYou?.shortcut).toEqual({
+      key: "n",
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: true,
+      modKey: false,
+    });
+    expect(resolvedNeedsYou?.whenAst).toEqual(expectedWhenAst);
+
+    expect(resolvedBotsHive).toBeDefined();
+    expect(resolvedBotsHive?.shortcut).toEqual({
+      key: "b",
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: true,
+      modKey: false,
+    });
+    expect(resolvedBotsHive?.whenAst).toEqual(expectedWhenAst);
+
+    expect(
+      matchesKeybindingShortcut(
+        {
+          key: "n",
+          code: "KeyN",
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: true,
+        },
+        resolvedNeedsYou!.shortcut,
+        "Win32",
+      ),
+    ).toBe(true);
+    expect(
+      matchesKeybindingShortcut(
+        {
+          key: "∫",
+          code: "KeyB",
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: true,
+        },
+        resolvedBotsHive!.shortcut,
+        "MacIntel",
+      ),
+    ).toBe(true);
+  });
+});
