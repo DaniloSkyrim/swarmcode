@@ -60,9 +60,12 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
     permissions.canResolve && (permissions.canOperatePreview ?? permissions.canResolve);
   const canLandWorktree =
     permissions.canResolve && (permissions.canLandWorktree ?? permissions.canResolve);
-  const canDismissItem =
-    permissions.canDismiss &&
-    (item.kind !== "auth_handoff" || (permissions.canOperatePreview ?? permissions.canResolve));
+  const canOperateHandoffLifecycle =
+    item.kind !== "auth_handoff" || (permissions.canOperatePreview ?? permissions.canResolve);
+  const canDismissItem = permissions.canDismiss && canOperateHandoffLifecycle;
+  const canSnoozeItem = permissions.canSnooze && canOperateHandoffLifecycle;
+  const canUnsnoozeItem = permissions.canUnsnooze && canOperateHandoffLifecycle;
+  const canReopenItem = permissions.canReopen && canOperateHandoffLifecycle;
   const { resolve } = useMobileResolveNeedsYou(item.environmentId);
   const { snooze } = useMobileSnoozeNeedsYou(item.environmentId);
   const { unsnooze } = useMobileUnsnoozeNeedsYou(item.environmentId);
@@ -179,14 +182,14 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
   };
 
   const handleSnooze = async (durationMinutes: number) => {
-    if (!permissions.canSnooze || isBusy) return;
+    if (!canSnoozeItem || isBusy) return;
     setBusyKey(`snooze:${durationMinutes}`);
     await snooze(item.environmentId, { itemId: item.id, durationMinutes });
     setBusyKey(null);
   };
 
   const handleUnsnooze = async () => {
-    if (!permissions.canUnsnooze || isBusy) return;
+    if (!canUnsnoozeItem || isBusy) return;
     setBusyKey("unsnooze");
     await unsnooze(item.environmentId, { itemId: item.id });
     setBusyKey(null);
@@ -200,7 +203,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
   };
 
   const handleReopen = async () => {
-    if (!permissions.canReopen || isBusy) return;
+    if (!canReopenItem || isBusy) return;
     setBusyKey("reopen");
     await reopen(item.environmentId, { itemId: item.id });
     setBusyKey(null);
@@ -416,7 +419,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
       >
         {isOpen ? (
           <>
-            {permissions.canSnooze ? (
+            {canSnoozeItem ? (
               <>
                 <QuietLink
                   label={gt`Snooze 15m`}
@@ -445,7 +448,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
 
         {isSnoozed ? (
           <>
-            {permissions.canUnsnooze ? (
+            {canUnsnoozeItem ? (
               <ActionPill
                 label={gt`Unsnooze`}
                 tone="primary"
@@ -465,7 +468,7 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
           </>
         ) : null}
 
-        {isHistory && permissions.canReopen ? (
+        {isHistory && canReopenItem ? (
           <ActionPill
             label={gt`Reopen`}
             tone="secondary"

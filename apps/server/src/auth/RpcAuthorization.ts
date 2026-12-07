@@ -428,7 +428,9 @@ const needsYouAuthHandoffGuardItemId = (method: string, payload: unknown): strin
   if (typeof itemId !== "string" || itemId.trim().length === 0) return null;
   if (
     method === AGY_BOTS_V2_WS_METHODS.needsYouDismiss ||
-    method === AGY_BOTS_V2_WS_METHODS.needsYouReopen
+    method === AGY_BOTS_V2_WS_METHODS.needsYouReopen ||
+    method === AGY_BOTS_V2_WS_METHODS.needsYouSnooze ||
+    method === AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze
   ) {
     return itemId.trim();
   }

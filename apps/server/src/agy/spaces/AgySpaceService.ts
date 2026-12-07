@@ -214,9 +214,15 @@ function rowToArtifact(row: ArtifactRow): AgySpaceArtifact {
   };
 }
 
-/** Strictly injective, cross-platform safe directory name (escapes `_`, `:`, and all non-`[a-zA-Z0-9.-]` chars). */
+const WINDOWS_RESERVED_DEVICE_PATTERN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+
+/** Strictly injective, case-insensitive FS & Windows safe directory name (only `[a-z0-9-]` pass literally). */
 export function spaceIdDirSegment(spaceId: string): string {
-  return spaceId.replace(/[^a-zA-Z0-9.-]/g, (ch) => `_x${ch.codePointAt(0)!.toString(16)}_`);
+  const escaped = spaceId.replace(
+    /[^a-z0-9-]/g,
+    (ch) => `_x${ch.codePointAt(0)!.toString(16).toLowerCase()}_`,
+  );
+  return WINDOWS_RESERVED_DEVICE_PATTERN.test(escaped) ? `_r_${escaped}` : escaped;
 }
 
 function isWithinDirectory(root: string, candidate: string, sep: string): boolean {

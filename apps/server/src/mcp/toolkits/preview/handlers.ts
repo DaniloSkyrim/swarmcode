@@ -12,6 +12,8 @@ import {
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
   OrchestratorMcpFailure,
+  type BotId,
+  type BotRecord,
   type ToolActivityIcon,
   type ThreadId,
   type PreviewAutomationOperation,
@@ -39,7 +41,9 @@ import {
   toSafeThreadAttachmentSegment,
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
+import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
@@ -231,7 +235,7 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 const BROWSER_SUBMIT_TEXT_PATTERN =
   /\b(submit|send|confirm|save|pay|checkout|publish|post|delete|order|purchase|apply|sign in|log in)\b/i;
 const BENIGN_CLICK_LOCATOR_PATTERN =
-  /^role=(textbox|searchbox|combobox|tab|tabpanel|heading|region|navigation|main|article|document)\b/i;
+  /^role=(textbox|searchbox|combobox|tab|tabpanel|heading|region|navigation|main|article|document)(?:\[(?:name|exact)=(?:"[^"\\[\]<>]*"|'[^'\\[\]<>]*'|true|false)(?:\s+(?:name|exact)=(?:"[^"\\[\]<>]*"|'[^'\\[\]<>]*'|true|false))*\])?$/i;
 const BROWSER_SUBMIT_KEYS = new Set(["enter", "numpadenter", "return", "space", "spacebar"]);
 const hashJson = (value: unknown) => Hash.string(JSON.stringify(value));
 
@@ -260,15 +264,18 @@ const isBrowserSubmitAct = (action: string, decoded: Record<string, unknown>): b
     if (role.toLowerCase() === "button" || /^role=button\b/i.test(locator)) {
       return true;
     }
-    // Fail-closed for opaque ref clicks (`aria-ref=...`), coordinate clicks, and selectors
-    // that cannot be statically proven benign so snapshot refs cannot bypass `browser_submit`.
+    // Fail-closed for opaque ref clicks (`aria-ref=...`), coordinate clicks, chained/internal
+    // Playwright locators (`>>`, `internal:`), and any selector not statically proven benign.
     if (ref.length > 0 || /^aria-ref=/i.test(locator) || hasCoords) {
       return true;
     }
-    if (locator.length > 0 && !BENIGN_CLICK_LOCATOR_PATTERN.test(locator)) {
+    if (locator.includes(">>") || /\binternal:/i.test(locator)) {
       return true;
     }
     if (selector.length > 0) {
+      return true;
+    }
+    if (locator.length === 0 || !BENIGN_CLICK_LOCATOR_PATTERN.test(locator)) {
       return true;
     }
   }
@@ -291,12 +298,62 @@ const enforceBrowserSubmitApproval = Effect.fn("PreviewToolkit.enforceBrowserSub
         code: "orchestration_error",
         message: "Could not verify bot browser submission approval policy.",
       });
-    const bot = yield* botService.threadOwner(threadId).pipe(Effect.mapError(policyFailure));
-    if (bot === null || bot.archivedAt !== null) return;
-    const gates = yield* profileService
-      .getRequireApprovalFor(bot.id)
-      .pipe(Effect.mapError(policyFailure));
-    if (!gates.includes("browser_submit")) return;
+    const candidateBots: Array<BotRecord> = [];
+    const seenBotIds = new Set<string>();
+    const addCandidate = (candidate: BotRecord | null) => {
+      if (candidate === null || candidate.archivedAt !== null || seenBotIds.has(candidate.id)) {
+        return;
+      }
+      seenBotIds.add(candidate.id);
+      candidateBots.push(candidate);
+    };
+
+    const directBot = yield* botService.threadOwner(threadId).pipe(Effect.mapError(policyFailure));
+    addCandidate(directBot);
+
+    if (directBot === null) {
+      const dbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+      if (Option.isSome(dbOpt)) {
+        const rows = yield* dbOpt.value.sql<{ readonly bot_id: string | null }>`
+          SELECT bot_id
+          FROM agy_swarm_bot_threads
+          WHERE thread_id = ${threadId}
+          LIMIT 1
+        `.pipe(Effect.mapError(policyFailure));
+        const dbBotId = rows[0]?.bot_id;
+        if (dbBotId !== null && dbBotId !== undefined && dbBotId.length > 0) {
+          const recruitedBot = yield* botService
+            .get({ id: dbBotId as BotId })
+            .pipe(Effect.mapError(policyFailure));
+          addCandidate(recruitedBot);
+        }
+      }
+
+      const swarmOpt = yield* Effect.serviceOption(AgySwarm.AgySwarm);
+      if (Option.isSome(swarmOpt) && swarmOpt.value.memberForThread !== undefined) {
+        const member = yield* swarmOpt.value
+          .memberForThread(threadId)
+          .pipe(Effect.mapError(policyFailure));
+        if (member !== null && member.coordinatorThreadId !== null) {
+          const coordinatorBot = yield* botService
+            .threadOwner(member.coordinatorThreadId)
+            .pipe(Effect.mapError(policyFailure));
+          addCandidate(coordinatorBot);
+        }
+      }
+    }
+
+    let bot: BotRecord | null = null;
+    for (const candidate of candidateBots) {
+      const gates = yield* profileService
+        .getRequireApprovalFor(candidate.id)
+        .pipe(Effect.mapError(policyFailure));
+      if (gates.includes("browser_submit")) {
+        bot = candidate;
+        break;
+      }
+    }
+    if (bot === null) return;
 
     const state = `${bot.id}:${action}:${hashJson(decoded)}`;
     const reply = yield* McpClientInput.answered("bot-browser-submit");

@@ -763,17 +763,21 @@ function BotWorkspace({
       recording.status === "review" && recording.steps.length > 0
         ? convertRecordedWorkflowSteps(recording.steps)
         : undefined;
-    await commandPromise(savePlaybook({ botId: bot.id, ...input }));
     if (agyV2Available && saveAgyPlaybookVersion.allowed) {
-      await saveAgyPlaybookVersion.run({
-        botId: bot.id,
-        playbookSlug: input.slug,
-        title: input.title,
-        description: input.description ?? null,
-        content: input.content,
-        ...(recordedSteps !== undefined ? { steps: recordedSteps } : {}),
-      });
+      await commandPromise(
+        saveAgyPlaybookVersion.run({
+          botId: bot.id,
+          playbookSlug: input.slug,
+          title: input.title,
+          description: input.description ?? null,
+          content: input.content,
+          ...(recordedSteps !== undefined ? { steps: recordedSteps } : {}),
+        }),
+      );
+      refreshBotManageLists(registry, bot.id, ["memory", "playbooks"]);
+      return;
     }
+    await commandPromise(savePlaybook({ botId: bot.id, ...input }));
   });
   const onDeletePlaybook = useStableCallback(
     (input: { readonly slug: string; readonly expectedSha256?: string | null | undefined }) =>

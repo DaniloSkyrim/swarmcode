@@ -965,10 +965,120 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     return decoded;
   });
 
-  const snooze = Effect.fn("AgyNeedsYouService.snooze")(function* (input: AgyNeedsYouSnoozeInput) {
-    const decoded = yield* requireDecodedItem(input.itemId);
+  const reactivateAuthHandoff = Effect.fn("AgyNeedsYouService.reactivateAuthHandoff")(function* (
+    decoded: DecodedNeedsYouRow,
+    operation: "reopen" | "unsnooze",
+    options: { readonly refreshTtl: boolean },
+  ) {
+    const handoff = decoded.item.authHandoff;
+    if (handoff === null) {
+      return yield* new AgyNeedsYouError({
+        operation,
+        itemId: decoded.item.id,
+        message: `Cannot ${operation} an auth handoff item without handoff metadata.`,
+      });
+    }
     const nowMs = yield* Clock.currentTimeMillis;
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    const wasActive = decoded.item.status === "open" || decoded.item.status === "snoozed";
+    const attempt = yield* Effect.sync(() =>
+      tryAcquireProfilePermitSync(handoff.browserProfileId, handoff.handoffId),
+    );
+    if (!attempt.acquired) {
+      return yield* new AgyNeedsYouError({
+        operation,
+        itemId: decoded.item.id,
+        message: `Cannot ${operation} auth handoff because another active handoff already holds this browser profile.`,
+      });
+    }
+    const browser = Option.getOrUndefined(browserOpt);
+    let gateAppliedTabId: PreviewTabId | null = null;
+    const rollbackReactivation = Effect.gen(function* () {
+      if (!wasActive) {
+        if (gateAppliedTabId !== null && browser?.clearHandoffGate !== undefined) {
+          yield* browser
+            .clearHandoffGate({
+              tabId: gateAppliedTabId,
+              handoffId: handoff.handoffId,
+              threadId: decoded.item.threadId ?? undefined,
+            })
+            .pipe(Effect.ignore);
+        }
+        yield* releaseProfilePermit(handoff.handoffId);
+      }
+    });
+    return yield* Effect.gen(function* () {
+      if (browser?.beginHandoffGate !== undefined && handoff.previewTabId !== null) {
+        const gateResult = yield* browser
+          .beginHandoffGate({
+            tabId: handoff.previewTabId,
+            handoffId: handoff.handoffId,
+            threadId: decoded.item.threadId ?? undefined,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new AgyNeedsYouError({
+                  operation: `${operation}.beginHandoffGate`,
+                  itemId: decoded.item.id,
+                  message: "Failed to re-arm browser handoff gate.",
+                  cause,
+                }),
+            ),
+          );
+        if (gateResult.applied) {
+          gateAppliedTabId = handoff.previewTabId;
+        }
+      }
+      const existingExpiresAt = decoded.item.expiresAt;
+      const existingExpiryMs =
+        typeof existingExpiresAt === "string" ? Date.parse(existingExpiresAt) : Number.NaN;
+      const expiresAt =
+        !options.refreshTtl &&
+        typeof existingExpiresAt === "string" &&
+        Number.isFinite(existingExpiryMs) &&
+        existingExpiryMs > nowMs
+          ? existingExpiresAt
+          : DateTime.formatIso(DateTime.makeUnsafe(nowMs + DEFAULT_HANDOFF_TTL_MINUTES * 60_000));
+      const updated: AgyNeedsYouItem = {
+        ...decoded.item,
+        status: "open",
+        snoozedUntil: null,
+        expiresAt,
+        updatedAt: nowIso,
+      };
+      yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
+      return { item: updated } satisfies AgyNeedsYouMutationResult;
+    }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? rollbackReactivation : Effect.void)));
+  });
+
+  const snooze = Effect.fn("AgyNeedsYouService.snooze")(function* (input: AgyNeedsYouSnoozeInput) {
+    const decoded = yield* requireDecodedItem(input.itemId);
+    if (decoded.item.status !== "open") {
+      return yield* new AgyNeedsYouError({
+        operation: "snooze",
+        itemId: decoded.item.id,
+        message: `Cannot snooze Needs You item in "${decoded.item.status}" status.`,
+      });
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    let expiresAt = decoded.item.expiresAt;
+    if (decoded.item.kind === "auth_handoff") {
+      if (decoded.item.authHandoff === null) {
+        return yield* new AgyNeedsYouError({
+          operation: "snooze",
+          itemId: decoded.item.id,
+          message: "Cannot snooze an auth handoff item without handoff metadata.",
+        });
+      }
+      const existingExpiryMs = typeof expiresAt === "string" ? Date.parse(expiresAt) : Number.NaN;
+      if (!Number.isFinite(existingExpiryMs) || existingExpiryMs <= nowMs) {
+        expiresAt = DateTime.formatIso(
+          DateTime.makeUnsafe(nowMs + DEFAULT_HANDOFF_TTL_MINUTES * 60_000),
+        );
+      }
+    }
     const snoozedUntil =
       input.snoozedUntil ??
       DateTime.formatIso(
@@ -978,6 +1088,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       ...decoded.item,
       status: "snoozed",
       snoozedUntil,
+      expiresAt,
       updatedAt: nowIso,
     };
     yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
@@ -988,6 +1099,16 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     input: AgyNeedsYouItemActionInput,
   ) {
     const decoded = yield* requireDecodedItem(input.itemId);
+    if (decoded.item.status !== "snoozed") {
+      return yield* new AgyNeedsYouError({
+        operation: "unsnooze",
+        itemId: decoded.item.id,
+        message: `Cannot unsnooze Needs You item in "${decoded.item.status}" status.`,
+      });
+    }
+    if (decoded.item.kind === "auth_handoff") {
+      return yield* reactivateAuthHandoff(decoded, "unsnooze", { refreshTtl: false });
+    }
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     const updated: AgyNeedsYouItem = {
       ...decoded.item,
@@ -1021,84 +1142,10 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     input: AgyNeedsYouItemActionInput,
   ) {
     const decoded = yield* requireDecodedItem(input.itemId);
-    const nowMs = yield* Clock.currentTimeMillis;
-    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-
     if (decoded.item.kind === "auth_handoff") {
-      const handoff = decoded.item.authHandoff;
-      if (handoff === null) {
-        return yield* new AgyNeedsYouError({
-          operation: "reopen",
-          itemId: decoded.item.id,
-          message: "Cannot reopen an auth handoff item without handoff metadata.",
-        });
-      }
-      const wasActive = decoded.item.status === "open" || decoded.item.status === "snoozed";
-      const attempt = yield* Effect.sync(() =>
-        tryAcquireProfilePermitSync(handoff.browserProfileId, handoff.handoffId),
-      );
-      if (!attempt.acquired) {
-        return yield* new AgyNeedsYouError({
-          operation: "reopen",
-          itemId: decoded.item.id,
-          message:
-            "Cannot reopen auth handoff because another active handoff already holds this browser profile.",
-        });
-      }
-      const browser = Option.getOrUndefined(browserOpt);
-      let gateAppliedTabId: PreviewTabId | null = null;
-      const rollbackReopen = Effect.gen(function* () {
-        if (!wasActive) {
-          if (gateAppliedTabId !== null && browser?.clearHandoffGate !== undefined) {
-            yield* browser
-              .clearHandoffGate({
-                tabId: gateAppliedTabId,
-                handoffId: handoff.handoffId,
-                threadId: decoded.item.threadId ?? undefined,
-              })
-              .pipe(Effect.ignore);
-          }
-          yield* releaseProfilePermit(handoff.handoffId);
-        }
-      });
-      return yield* Effect.gen(function* () {
-        if (browser?.beginHandoffGate !== undefined && handoff.previewTabId !== null) {
-          const gateResult = yield* browser
-            .beginHandoffGate({
-              tabId: handoff.previewTabId,
-              handoffId: handoff.handoffId,
-              threadId: decoded.item.threadId ?? undefined,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AgyNeedsYouError({
-                    operation: "reopen.beginHandoffGate",
-                    itemId: decoded.item.id,
-                    message: "Failed to re-arm browser handoff gate.",
-                    cause,
-                  }),
-              ),
-            );
-          if (gateResult.applied) {
-            gateAppliedTabId = handoff.previewTabId;
-          }
-        }
-        const expiresAt = DateTime.formatIso(
-          DateTime.makeUnsafe(nowMs + DEFAULT_HANDOFF_TTL_MINUTES * 60_000),
-        );
-        const updated: AgyNeedsYouItem = {
-          ...decoded.item,
-          status: "open",
-          snoozedUntil: null,
-          expiresAt,
-          updatedAt: nowIso,
-        };
-        yield* persistRow(updated, decoded.workflowResume, decoded.questionIds);
-        return { item: updated } satisfies AgyNeedsYouMutationResult;
-      }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? rollbackReopen : Effect.void)));
+      return yield* reactivateAuthHandoff(decoded, "reopen", { refreshTtl: true });
     }
-
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
     const updated: AgyNeedsYouItem = {
       ...decoded.item,
       status: "open",
@@ -1221,7 +1268,11 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
                   : rawKeys.length === 1
                     ? rawAnswers[rawKeys[0]!]
                     : undefined;
-              if (missingRequired.length === 1 && fallbackValue !== undefined) {
+              if (
+                expectedQuestions.length === 1 &&
+                missingRequired.length === 1 &&
+                fallbackValue !== undefined
+              ) {
                 mapped[missingRequired[0]!.id] = fallbackValue;
               } else {
                 return yield* new AgyNeedsYouError({
@@ -1827,6 +1878,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
             updatedAt: nowIso,
           },
           existing.workflowResume,
+          existing.questionIds,
         ).pipe(Effect.ignore);
       }
     },
@@ -1851,6 +1903,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           updatedAt: nowIso,
         },
         decoded.workflowResume,
+        decoded.questionIds,
       ).pipe(Effect.ignore);
     }
 
@@ -1875,6 +1928,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           updatedAt: nowIso,
         },
         decoded.workflowResume,
+        decoded.questionIds,
       ).pipe(Effect.ignore);
     }
   });

@@ -209,6 +209,87 @@ describe("AgySpaceService", () => {
         });
         expect(colonReadBack.content).toBe("ORIGINAL_COLON_CONTENT");
 
+        // Case-insensitive FS (Windows NTFS / macOS APFS) and Windows path safety:
+        // "TeamAlpha" vs "teamalpha", "team.alpha" vs "team_alpha", trailing dot "team.", and reserved "con".
+        const upperSeg = AgySpaceService.spaceIdDirSegment("TeamAlpha");
+        const lowerSeg = AgySpaceService.spaceIdDirSegment("teamalpha");
+        expect(upperSeg).toBe(upperSeg.toLowerCase());
+        expect(lowerSeg).toBe(lowerSeg.toLowerCase());
+        expect(upperSeg.toLowerCase()).not.toBe(lowerSeg.toLowerCase());
+        expect(AgySpaceService.spaceIdDirSegment("team.alpha")).not.toBe(
+          AgySpaceService.spaceIdDirSegment("team_alpha"),
+        );
+        expect(AgySpaceService.spaceIdDirSegment("team.").endsWith(".")).toBe(false);
+        expect(AgySpaceService.spaceIdDirSegment("con")).toBe("_r_con");
+        expect(AgySpaceService.spaceIdDirSegment("con")).not.toBe(
+          AgySpaceService.spaceIdDirSegment("_r_con"),
+        );
+
+        const spaceUpper = (yield* spaces.upsert({
+          id: SpaceId.make("TeamAlpha"),
+          name: "TeamAlpha Upper",
+          memberBotIds: [BOT_A],
+        })).space;
+        const spaceLower = (yield* spaces.upsert({
+          id: SpaceId.make("teamalpha"),
+          name: "teamalpha Lower",
+          memberBotIds: [BOT_B],
+        })).space;
+        const spaceTrailingDot = (yield* spaces.upsert({
+          id: SpaceId.make("team."),
+          name: "Trailing Dot",
+          memberBotIds: [BOT_A],
+        })).space;
+        const spaceCon = (yield* spaces.upsert({
+          id: SpaceId.make("con"),
+          name: "Reserved Device Name",
+          memberBotIds: [BOT_A],
+        })).space;
+
+        yield* spaces.writeArtifact({
+          spaceId: spaceUpper.id,
+          relativePath: "secret.md",
+          content: "UPPER_SECRET",
+        });
+        yield* spaces.writeArtifact({
+          spaceId: spaceLower.id,
+          relativePath: "secret.md",
+          content: "LOWER_SECRET",
+        });
+        yield* spaces.writeArtifact({
+          spaceId: spaceTrailingDot.id,
+          relativePath: "note.md",
+          content: "DOT_OK",
+        });
+        yield* spaces.writeArtifact({
+          spaceId: spaceCon.id,
+          relativePath: "note.md",
+          content: "CON_OK",
+        });
+
+        expect(
+          (yield* spaces.readArtifact({ spaceId: spaceUpper.id, relativePath: "secret.md" }))
+            .content,
+        ).toBe("UPPER_SECRET");
+        expect(
+          (yield* spaces.readArtifact({ spaceId: spaceLower.id, relativePath: "secret.md" }))
+            .content,
+        ).toBe("LOWER_SECRET");
+        expect(
+          (yield* spaces.readArtifact({ spaceId: spaceTrailingDot.id, relativePath: "note.md" }))
+            .content,
+        ).toBe("DOT_OK");
+        expect(
+          (yield* spaces.readArtifact({ spaceId: spaceCon.id, relativePath: "note.md" })).content,
+        ).toBe("CON_OK");
+
+        // Hard-deleting "teamalpha" must NEVER wipe "TeamAlpha"'s files on case-insensitive FS.
+        yield* spaces.delete({ spaceId: spaceLower.id, mode: "delete" });
+        expect(
+          (yield* spaces.readArtifact({ spaceId: spaceUpper.id, relativePath: "secret.md" }))
+            .content,
+        ).toBe("UPPER_SECRET");
+
         // Archiving a space must reject subsequent writeArtifact and deleteArtifact mutations.
         yield* spaces.delete({ spaceId: spaceColon.id, mode: "archive" });
         const archivedWrite = yield* Effect.result(

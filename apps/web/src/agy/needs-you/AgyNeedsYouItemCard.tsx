@@ -139,8 +139,12 @@ export function AgyNeedsYouItemCard({
   const reopenAction = useReopenAgyNeedsYou(item.environmentId);
   const canOperatePreview = resolveAction.allowed && actionPermissions.canOperatePreview;
   const canLandWorktree = resolveAction.allowed && actionPermissions.canLandWorktree;
-  const canDismissItem =
-    dismissAction.allowed && (item.kind !== "auth_handoff" || actionPermissions.canOperatePreview);
+  const canOperateHandoffLifecycle =
+    item.kind !== "auth_handoff" || actionPermissions.canOperatePreview;
+  const canDismissItem = dismissAction.allowed && canOperateHandoffLifecycle;
+  const canSnoozeItem = snoozeAction.allowed && canOperateHandoffLifecycle;
+  const canUnsnoozeItem = unsnoozeAction.allowed && canOperateHandoffLifecycle;
+  const canReopenItem = reopenAction.allowed && canOperateHandoffLifecycle;
   const questionKey = item.questionId?.trim() || item.requestId?.trim() || "answer";
 
   const [busy, setBusy] = useState(false);
@@ -609,11 +613,7 @@ export function AgyNeedsYouItemCard({
               <Popover open={snoozeOpen} onOpenChange={setSnoozeOpen}>
                 <PopoverTrigger
                   render={
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      disabled={busy || !snoozeAction.allowed}
-                    >
+                    <Button size="xs" variant="ghost-muted" disabled={busy || !canSnoozeItem}>
                       <AlarmClockIcon aria-hidden />
                       {gt`Snooze`}
                     </Button>
@@ -660,7 +660,7 @@ export function AgyNeedsYouItemCard({
               <Button
                 size="xs"
                 variant="secondary"
-                disabled={busy || !unsnoozeAction.allowed}
+                disabled={busy || !canUnsnoozeItem}
                 onClick={() => {
                   void runUnsnooze();
                 }}
@@ -686,7 +686,7 @@ export function AgyNeedsYouItemCard({
             <Button
               size="xs"
               variant="outline"
-              disabled={busy || !reopenAction.allowed}
+              disabled={busy || !canReopenItem}
               onClick={() => {
                 void runReopen();
               }}

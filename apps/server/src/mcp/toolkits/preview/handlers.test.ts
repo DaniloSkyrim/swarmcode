@@ -22,6 +22,9 @@ import {
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
 } from "../../../attachmentStore.ts";
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
+import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
+import * as AgySwarm from "../../../agy/swarm/AgySwarm.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -359,5 +362,210 @@ describe("claimPreviewRecording", () => {
           ),
         ),
       ),
+  );
+
+  it.effect(
+    "enforces browser_submit approval for chained Playwright locators and bot swarm worker threads",
+    () =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+        const connected = yield* Deferred.make<void>();
+        const tabId = PreviewTabId.make("tab-submit-guard");
+        const requests: PreviewAutomationRequest[] = [];
+        const events = yield* broker.connect({
+          clientId: "client-submit-guard",
+          environmentId: scope.environmentId,
+          supportedOperations: [...PREVIEW_AUTOMATION_SERVER_OPERATIONS],
+        });
+        yield* Stream.runForEach(events, (event) => {
+          if (event.type === "connected") return Deferred.succeed(connected, undefined);
+          requests.push(event.request);
+          return broker.respond({
+            clientId: "client-submit-guard",
+            connectionId: event.connectionId,
+            requestId: event.request.requestId,
+            ok: true,
+            result: {
+              available: true,
+              visible: false,
+              tabId,
+              url: "https://example.com",
+              title: "Example",
+              loading: false,
+            },
+          });
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(connected);
+
+        const botId = BotId.make("bot:guarded");
+        const coordThreadId = ThreadId.make("thread-coord");
+        const dbWorkerThreadId = ThreadId.make("thread-worker-db");
+        const liveWorkerThreadId = ThreadId.make("thread-worker-live");
+        const guardedBot = {
+          id: botId,
+          name: "Guarded",
+          handle: "guarded",
+          rolePrompt: "Guarded bot.",
+          identityHash: "b".repeat(64),
+          avatar: { kind: "monogram" as const, value: "GD", color: "blue" },
+          preferredModelSelection: null,
+          defaultRuntimeMode: null,
+          assignedProjectIds: [],
+          skillNames: [],
+          connectedAppIds: [],
+          browserProfileId: null,
+          mainThreadId: coordThreadId,
+          memoryRoot: "/tmp/guarded",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          archivedAt: null,
+        };
+
+        const profileLayer = Layer.mock(AgyBotProfileService.AgyBotProfileService)({
+          getRequireApprovalFor: (id) =>
+            Effect.succeed(id === botId ? (["browser_submit"] as const) : ([] as const)),
+        });
+        const botLayer = Layer.mock(BotService.BotService)({
+          threadOwner: (tid) =>
+            Effect.succeed(
+              tid === scope.thread?.threadId || tid === coordThreadId ? guardedBot : null,
+            ),
+          get: ({ id }) => Effect.succeed(id === botId ? guardedBot : null),
+        });
+
+        // 1. Direct bot thread: chained/internal/unknown locators MUST require approval; plain benign role locator succeeds.
+        const directToolkit = yield* PreviewStandardToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(layerStandard).pipe(
+              Layer.provide(Layer.mergeAll(botLayer, profileLayer)),
+            ),
+          ),
+        );
+        for (const locator of [
+          'role=main >> role=button[name="OK"]',
+          "role=document >> css=button#wire-funds",
+          "role=region >> internal:role=button",
+          "css=button#wire-funds",
+          "aria-ref=e12",
+        ]) {
+          const err = yield* directToolkit
+            .handle("preview_act", { action: "click", locator })
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+          expect(err).toMatchObject({
+            code: "capability_denied",
+          });
+        }
+        expect(requests).toHaveLength(0);
+
+        yield* directToolkit
+          .handle("preview_act", { action: "click", locator: 'role=textbox[name="Email"]' })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(requests.filter((request) => request.operation !== "status")).toHaveLength(1);
+
+        // 2. Recruited bot swarm worker (via agy_swarm_bot_threads.bot_id) MUST NOT bypass browser_submit!
+        const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer));
+        yield* Effect.gen(function* () {
+          const db = yield* AgyDatabase.AgyDatabase;
+          yield* db.sql`
+            INSERT INTO agy_swarm_bot_threads (
+              thread_id, swarm_id, member_name, bot_id, read_only, created_at
+            ) VALUES (
+              ${dbWorkerThreadId}, 'swarm:1', 'worker-db', ${botId}, 0, '2026-01-01T00:00:00.000Z'
+            )
+          `;
+          const dbWorkerBotLayer = Layer.mock(BotService.BotService)({
+            threadOwner: () => Effect.succeed(null),
+            get: ({ id }) => Effect.succeed(id === botId ? guardedBot : null),
+          });
+          const workerScope = {
+            ...scope,
+            thread: { ...scope.thread!, threadId: dbWorkerThreadId },
+          };
+          const dbWorkerToolkit = yield* PreviewStandardToolkit.pipe(
+            Effect.provide(
+              McpToolAccess.HandlersLayer.layer(layerStandard).pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    dbWorkerBotLayer,
+                    profileLayer,
+                    Layer.succeed(AgyDatabase.AgyDatabase, db),
+                    Layer.succeed(McpInvocationContext.McpInvocationContext, workerScope),
+                  ),
+                ),
+              ),
+            ),
+          );
+          const evalErr = yield* dbWorkerToolkit
+            .handle("preview_evaluate", { expression: "document.forms[0].submit()" })
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.flip,
+              Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+            );
+          expect(evalErr).toMatchObject({ code: "capability_denied" });
+          const chainedErr = yield* dbWorkerToolkit
+            .handle("preview_act", {
+              action: "click",
+              locator: 'role=main >> role=button[name="OK"]',
+            })
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.flip,
+              Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+            );
+          expect(chainedErr).toMatchObject({ code: "capability_denied" });
+        }).pipe(Effect.provide(dbLayer));
+
+        // 3. Ephemeral swarm worker (via AgySwarm.memberForThread -> coordinatorThreadId) MUST NOT bypass browser_submit!
+        const liveWorkerScope = {
+          ...scope,
+          thread: { ...scope.thread!, threadId: liveWorkerThreadId },
+        };
+        const liveWorkerBotLayer = Layer.mock(BotService.BotService)({
+          threadOwner: (tid) => Effect.succeed(tid === coordThreadId ? guardedBot : null),
+          get: () => Effect.succeed(null),
+        });
+        const swarmLayer = Layer.mock(AgySwarm.AgySwarm)({
+          memberForThread: (tid) =>
+            Effect.succeed(
+              tid === liveWorkerThreadId
+                ? {
+                    swarmId: "swarm:live",
+                    memberName: "worker-live",
+                    role: "worker" as const,
+                    coordinatorThreadId: coordThreadId,
+                    readOnly: false,
+                  }
+                : null,
+            ),
+        });
+        const liveWorkerToolkit = yield* PreviewStandardToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(layerStandard).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  liveWorkerBotLayer,
+                  profileLayer,
+                  swarmLayer,
+                  Layer.succeed(McpInvocationContext.McpInvocationContext, liveWorkerScope),
+                ),
+              ),
+            ),
+          ),
+        );
+        const liveEvalErr = yield* liveWorkerToolkit
+          .handle("preview_evaluate", { expression: "1 + 1" })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.flip,
+            Effect.provideService(McpInvocationContext.McpInvocationContext, liveWorkerScope),
+          );
+        expect(liveEvalErr).toMatchObject({ code: "capability_denied" });
+        expect(requests.filter((request) => request.operation !== "status")).toHaveLength(1);
+      }).pipe(withPreviewScope),
   );
 });

@@ -538,7 +538,8 @@ describe("AgyNeedsYouService", () => {
               expect(lastCmd.answers).toEqual({ "q-deploy-env": "Production" });
             }
 
-            // Multi-question request rejects incomplete single-key answers cleanly.
+            // Multi-question request rejects incomplete single-key answers cleanly,
+            // AND preserves questionIds across snooze + processTimersNow() auto-reopen!
             const multiFail = yield* Effect.result(
               ny.resolve({
                 itemId: `req:${multiQuestionReqId}`,
@@ -547,6 +548,40 @@ describe("AgyNeedsYouService", () => {
               }),
             );
             expect(multiFail._tag).toBe("Failure");
+
+            const snoozedMulti = yield* ny.snooze({
+              itemId: `req:${multiQuestionReqId}`,
+              durationMinutes: 5,
+            });
+            expect(snoozedMulti.item.status).toBe("snoozed");
+            // Re-snoozing an already-snoozed item must fail cleanly.
+            const doubleSnooze = yield* Effect.result(
+              ny.snooze({ itemId: `req:${multiQuestionReqId}`, durationMinutes: 5 }),
+            );
+            expect(doubleSnooze._tag).toBe("Failure");
+
+            yield* TestClock.setTime(Date.parse("2026-12-07T12:06:00.000Z"));
+            yield* ny.processTimersNow();
+            const reopenedMulti = yield* ny.getItem(`req:${multiQuestionReqId}`);
+            expect(reopenedMulti?.status).toBe("open");
+            // Verify SQLite payload_json still preserves questionIds after processTimersNow()!
+            const persistedMultiRows = yield* sharedDb.sql<{ readonly payload_json: string }>`
+              SELECT payload_json FROM agy_needs_you_items WHERE id = ${`req:${multiQuestionReqId}`}
+            `;
+            expect(JSON.parse(persistedMultiRows[0]!.payload_json).questionIds).toEqual([
+              "q-env",
+              "q-region",
+            ]);
+            // Partial single-key answer MUST still fail after snooze auto-reopen!
+            const partialAfterAutoReopen = yield* Effect.result(
+              ny.resolve({
+                itemId: `req:${multiQuestionReqId}`,
+                actionType: "answer",
+                answers: { "q-env": "Staging" },
+              }),
+            );
+            expect(partialAfterAutoReopen._tag).toBe("Failure");
+            yield* TestClock.setTime(Date.parse(NOW));
 
             // 2. previewTabId-only handoff resolves real profileId via findTab BEFORE acquiring permit.
             const tabOnlyHandoff = yield* ny.requestHumanHandoff({
@@ -619,8 +654,35 @@ describe("AgyNeedsYouService", () => {
             const conflictReopen = yield* Effect.result(ny.reopen({ itemId: conflictItem.id }));
             expect(conflictReopen._tag).toBe("Failure");
 
-            // 5. RpcAuthorization rejects dismiss/reopen/resolve(dismiss) on auth_handoff and
-            // workflow.replay when caller lacks AuthPreviewOperateScope, while allowing normal dismiss.
+            // 4b. snooze() rejects non-open items and unsnooze() rejects non-snoozed items (including dismissed auth_handoff).
+            const unsnoozeDismissedHandoff = yield* Effect.result(
+              ny.unsnooze({ itemId: conflictItem.id }),
+            );
+            expect(unsnoozeDismissedHandoff._tag).toBe("Failure");
+            expect((yield* ny.getItem(conflictItem.id))?.status).toBe("dismissed");
+
+            const snoozeDismissedHandoff = yield* Effect.result(
+              ny.snooze({ itemId: conflictItem.id, durationMinutes: 10 }),
+            );
+            expect(snoozeDismissedHandoff._tag).toBe("Failure");
+            const unsnoozeOpenHandoff = yield* Effect.result(
+              ny.unsnooze({ itemId: reopened.item.id }),
+            );
+            expect(unsnoozeOpenHandoff._tag).toBe("Failure");
+
+            // Valid snooze -> unsnooze on an active auth_handoff keeps non-null expiresAt and re-arms gate.
+            const snoozedHandoff = yield* ny.snooze({
+              itemId: reopened.item.id,
+              durationMinutes: 5,
+            });
+            expect(snoozedHandoff.item.status).toBe("snoozed");
+            expect(snoozedHandoff.item.expiresAt).not.toBeNull();
+            const unsnoozedHandoff = yield* ny.unsnooze({ itemId: reopened.item.id });
+            expect(unsnoozedHandoff.item.status).toBe("open");
+            expect(unsnoozedHandoff.item.expiresAt).not.toBeNull();
+
+            // 5. RpcAuthorization rejects dismiss/reopen/snooze/unsnooze/resolve(dismiss) on auth_handoff and
+            // workflow.replay when caller lacks AuthPreviewOperateScope, while allowing normal lifecycle actions.
             const normalAlert = yield* ny.upsertItem({
               kind: "failure_alert",
               source: "bot",
@@ -635,6 +697,8 @@ describe("AgyNeedsYouService", () => {
               AGY_BOTS_V2_WS_METHODS.needsYouDismiss,
               AGY_BOTS_V2_WS_METHODS.needsYouResolve,
               AGY_BOTS_V2_WS_METHODS.needsYouReopen,
+              AGY_BOTS_V2_WS_METHODS.needsYouSnooze,
+              AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze,
             ] as const;
             const rpcGroup = WsRpcGroup.omit(
               ...[...WsRpcGroup.requests.keys()].filter(
@@ -664,6 +728,12 @@ describe("AgyNeedsYouService", () => {
               ),
               rpcGroup.toLayerHandler(AGY_BOTS_V2_WS_METHODS.needsYouReopen, (input) =>
                 ny.reopen(input).pipe(Effect.orDie),
+              ),
+              rpcGroup.toLayerHandler(AGY_BOTS_V2_WS_METHODS.needsYouSnooze, (input) =>
+                ny.snooze(input).pipe(Effect.orDie),
+              ),
+              rpcGroup.toLayerHandler(AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze, (input) =>
+                ny.unsnooze(input).pipe(Effect.orDie),
               ),
             );
             const limitedClient = yield* RpcTest.makeClient(rpcGroup).pipe(
@@ -705,7 +775,33 @@ describe("AgyNeedsYouService", () => {
               _tag: "EnvironmentAuthorizationError",
               requiredPermission: AuthPreviewOperateScope,
             });
-            // Non-auth_handoff dismiss still succeeds with AuthOrchestrationOperateScope alone.
+            expect(
+              yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouSnooze]({
+                itemId: reopened.item.id,
+                durationMinutes: 10,
+              }).pipe(Effect.flip),
+            ).toMatchObject({
+              _tag: "EnvironmentAuthorizationError",
+              requiredPermission: AuthPreviewOperateScope,
+            });
+            expect(
+              yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze]({
+                itemId: conflictItem.id,
+              }).pipe(Effect.flip),
+            ).toMatchObject({
+              _tag: "EnvironmentAuthorizationError",
+              requiredPermission: AuthPreviewOperateScope,
+            });
+            // Non-auth_handoff snooze/unsnooze/dismiss still succeed with AuthOrchestrationOperateScope alone.
+            const snoozedNormal = yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouSnooze]({
+              itemId: normalAlert.id,
+              durationMinutes: 10,
+            });
+            expect(snoozedNormal.item.status).toBe("snoozed");
+            const unsnoozedNormal = yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze]({
+              itemId: normalAlert.id,
+            });
+            expect(unsnoozedNormal.item.status).toBe("open");
             const dismissedNormal = yield* limitedClient[AGY_BOTS_V2_WS_METHODS.needsYouDismiss]({
               itemId: normalAlert.id,
             });
