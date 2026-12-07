@@ -93,6 +93,25 @@ const RESTRICTED_CLIENT_ANALYTICS_PATTERNS = [
   },
 ];
 
+const RESTRICTED_SCRIPT_CLI_PATHS = [
+  {
+    name: "yargs",
+    message: "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+  },
+  {
+    name: "commander",
+    message: "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+  },
+  {
+    name: "minimist",
+    message: "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+  },
+  {
+    name: "cac",
+    message: "Use effect/cli in repository scripts instead of third-party CLI parsers.",
+  },
+];
+
 const RESTRICTED_UI_VARIANT_PATTERNS = [
   {
     group: ["**/components/ui/*", "**/ui/*", "./ui/*"],
@@ -465,6 +484,21 @@ export default defineConfig({
         },
       },
       {
+        files: ["apps/web/src/components/ui/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                ...RESTRICTED_CLIENT_ANALYTICS_PATTERNS,
+              ],
+            },
+          ],
+        },
+      },
+      {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
         rules: {
           "eslint/no-restricted-imports": [
@@ -617,28 +651,20 @@ export default defineConfig({
               patterns: [
                 ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
                 {
-                  group: ["node:*", "../server/*", "../../server/*", "**/apps/server/**"],
+                  group: [
+                    "node:*",
+                    "./server/*",
+                    "./server/**",
+                    "../server/*",
+                    "../server/**",
+                    "../../server/*",
+                    "../../server/**",
+                    "../../../server/*",
+                    "../../../server/**",
+                    "**/apps/server/**",
+                  ],
                   message:
                     "Provider client definitions load in browsers and React Native; keep Node and server code out.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ["scripts/metrics/{server,web,mobile,wire}/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
-                {
-                  group: ["../server/*", "../web/*", "../mobile/*", "../wire/*"],
-                  message:
-                    "Benchmarks share helpers via scripts/metrics/core, never by importing sibling benchmarks.",
                 },
               ],
             },
@@ -654,28 +680,50 @@ export default defineConfig({
               paths: [
                 ...RESTRICTED_IMPORT_PATHS,
                 RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
-                {
-                  name: "yargs",
-                  message:
-                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
-                },
-                {
-                  name: "commander",
-                  message:
-                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
-                },
-                {
-                  name: "minimist",
-                  message:
-                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
-                },
-                {
-                  name: "cac",
-                  message:
-                    "Use effect/cli in repository scripts instead of third-party CLI parsers.",
-                },
+                ...RESTRICTED_SCRIPT_CLI_PATHS,
               ],
               patterns: RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+            },
+          ],
+        },
+      },
+      {
+        // Placed after `scripts/**` so the cross-benchmark pattern is not shadowed.
+        files: ["scripts/metrics/{server,web,mobile,wire}/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                ...RESTRICTED_SCRIPT_CLI_PATHS,
+              ],
+              patterns: [
+                ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                {
+                  group: [
+                    "../server/*",
+                    "../server/**",
+                    "../web/*",
+                    "../web/**",
+                    "../mobile/*",
+                    "../mobile/**",
+                    "../wire/*",
+                    "../wire/**",
+                    "../../server/*",
+                    "../../server/**",
+                    "../../web/*",
+                    "../../web/**",
+                    "../../mobile/*",
+                    "../../mobile/**",
+                    "../../wire/*",
+                    "../../wire/**",
+                  ],
+                  message:
+                    "Benchmarks share helpers via scripts/metrics/core, never by importing sibling benchmarks.",
+                },
+              ],
             },
           ],
         },

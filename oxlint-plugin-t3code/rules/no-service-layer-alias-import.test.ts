@@ -32,6 +32,15 @@ describe("t3code/no-service-layer-alias-import", () => {
     `,
   );
 
+  rule.valid(
+    "allows type-only aliased imports",
+    `
+      import type { make as MakeFoo } from "@t3tools/shared/Foo";
+
+      export type Create = MakeFoo;
+    `,
+  );
+
   rule.invalid(
     "reports aliased layer import from a relative service module",
     `

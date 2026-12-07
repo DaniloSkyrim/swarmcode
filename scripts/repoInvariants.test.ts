@@ -97,21 +97,26 @@ describe("repository policy invariants", () => {
     assert.equal(firstImport, 'import "./platform/globals.ts";');
   });
 
-  it("keeps relative markdown links in root docs, READMEs, and docs/internals resolvable", () => {
-    const docsDir = NodePath.join(REPO_ROOT, "docs/internals");
+  it("keeps relative markdown links across repo docs, skills, evals, and READMEs resolvable", () => {
+    const collectMarkdownUnder = (relDir: string): Array<string> => {
+      const dir = NodePath.join(REPO_ROOT, relDir);
+      return NodeFS.existsSync(dir) ? walkFiles(dir, (file) => file.endsWith(".md")) : [];
+    };
+
     const markdownFiles = [
       NodePath.join(REPO_ROOT, "AGENTS.md"),
+      NodePath.join(REPO_ROOT, "CONTRIBUTING.md"),
       NodePath.join(REPO_ROOT, "README.md"),
       NodePath.join(REPO_ROOT, "SECURITY.md"),
-      NodePath.join(REPO_ROOT, "docs/README.md"),
       NodePath.join(REPO_ROOT, "apps/mobile/README.md"),
+      NodePath.join(REPO_ROOT, "apps/mobile-nitro/README.md"),
       NodePath.join(REPO_ROOT, "infra/relay/README.md"),
+      NodePath.join(REPO_ROOT, "infra/task-cache/README.md"),
       NodePath.join(REPO_ROOT, "packages/client-runtime/README.md"),
-      ...(NodeFS.existsSync(docsDir)
-        ? NodeFS.readdirSync(docsDir)
-            .filter((name) => name.endsWith(".md"))
-            .map((name) => NodePath.join(docsDir, name))
-        : []),
+      ...collectMarkdownUnder("docs"),
+      ...collectMarkdownUnder(".agents"),
+      ...collectMarkdownUnder("evals"),
+      ...collectMarkdownUnder("scripts"),
     ];
 
     for (const file of markdownFiles) {

@@ -37,4 +37,27 @@ describe("t3code/no-reanimated-with-repeat", () => {
       assert.match(output, /Do not use Reanimated `withRepeat`/);
     },
   );
+
+  rule.invalid(
+    "reports computed member access and destructuring from Reanimated namespace",
+    `
+      import * as Reanimated from "react-native-reanimated";
+
+      const { withRepeat: loop } = Reanimated;
+      export const value = Reanimated["withRepeat"](Reanimated.withTiming(1), -1) || loop;
+    `,
+    (output) => {
+      assert.match(output, /Do not use Reanimated `withRepeat`/);
+    },
+  );
+
+  rule.invalid(
+    "reports re-export of withRepeat from react-native-reanimated",
+    `
+      export { withRepeat } from "react-native-reanimated";
+    `,
+    (output) => {
+      assert.match(output, /Do not use Reanimated `withRepeat`/);
+    },
+  );
 });

@@ -1,4 +1,7 @@
 import { defineRule } from "@oxlint/plugins";
+import * as Option from "effect/Option";
+
+import { getPropertyName, unwrapExpression } from "../utils.ts";
 
 const MESSAGE =
   "Do not use Reanimated `withRepeat` in mobile UI; continuous worklet loops stall Fabric commits. Use React Native `Animated` with `useNativeDriver: true` or a one-shot transition.";
@@ -16,7 +19,7 @@ export default defineRule({
 
     return {
       ImportDeclaration(node) {
-        if (node.source.value !== "react-native-reanimated") return;
+        if (node.importKind === "type" || node.source.value !== "react-native-reanimated") return;
         for (const specifier of node.specifiers) {
           if (
             specifier.type === "ImportNamespaceSpecifier" ||
@@ -25,7 +28,7 @@ export default defineRule({
             reanimatedNamespaces.add(specifier.local.name);
             continue;
           }
-          if (specifier.type !== "ImportSpecifier") continue;
+          if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
           const imported =
             specifier.imported.type === "Identifier"
               ? specifier.imported.name
@@ -35,15 +38,46 @@ export default defineRule({
           }
         }
       },
+      ExportNamedDeclaration(node) {
+        if (node.exportKind === "type" || node.source?.value !== "react-native-reanimated") return;
+        for (const specifier of node.specifiers) {
+          if (specifier.exportKind === "type") continue;
+          const local =
+            specifier.local.type === "Identifier" ? specifier.local.name : specifier.local.value;
+          if (local === "withRepeat") {
+            context.report({ node: specifier, message: MESSAGE });
+          }
+        }
+      },
       MemberExpression(node) {
+        const object = unwrapExpression(node.object);
+        const property = getPropertyName(node.property);
         if (
-          !node.computed &&
-          node.object.type === "Identifier" &&
-          reanimatedNamespaces.has(node.object.name) &&
-          node.property.type === "Identifier" &&
-          node.property.name === "withRepeat"
+          Option.isSome(object) &&
+          object.value.type === "Identifier" &&
+          reanimatedNamespaces.has(object.value.name) &&
+          Option.isSome(property) &&
+          property.value === "withRepeat"
         ) {
           context.report({ node, message: MESSAGE });
+        }
+      },
+      VariableDeclarator(node) {
+        if (node.id.type !== "ObjectPattern" || !node.init) return;
+        const init = unwrapExpression(node.init);
+        if (
+          Option.isNone(init) ||
+          init.value.type !== "Identifier" ||
+          !reanimatedNamespaces.has(init.value.name)
+        ) {
+          return;
+        }
+        for (const prop of node.id.properties) {
+          if (prop.type !== "Property") continue;
+          const key = getPropertyName(prop.key);
+          if (Option.isSome(key) && key.value === "withRepeat") {
+            context.report({ node: prop, message: MESSAGE });
+          }
         }
       },
     };

@@ -14,6 +14,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import config from "../apps/web/gt.config.json" with { type: "json" };
+import { vitePlusCommand } from "./check-changed-command.ts";
 
 const OVERLAY_DIR = "src/r3/i18n";
 // Only keys exclusive to these sources go into the overlay automatically.
@@ -129,8 +130,10 @@ const formatWrittenCatalogs = Effect.fn("r3I18n.formatWrittenCatalogs")(function
 ) {
   if (files.length === 0) return;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const platform = yield* HostProcess.Platform;
+  const [command, args] = vitePlusCommand(["fmt", ...files], platform);
   const child = yield* spawner.spawn(
-    ChildProcess.make("vp", ["fmt", ...files], {
+    ChildProcess.make(command, args, {
       cwd: repoRoot,
       stderr: "pipe",
     }),

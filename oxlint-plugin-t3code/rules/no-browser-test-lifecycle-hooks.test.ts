@@ -28,4 +28,19 @@ describe("t3code/no-browser-test-lifecycle-hooks", () => {
       },
     );
   }
+
+  rule.invalid(
+    "reports aliased and namespaced lifecycle hooks from vitest",
+    `
+      import { beforeEach as setupHook } from "vite-plus/test";
+      import * as vitest from "vitest";
+
+      setupHook(() => {});
+      vitest.afterEach(() => {});
+    `,
+    (output) => {
+      assert.match(output, /Do not use `beforeEach` in browser tests/);
+      assert.match(output, /Do not use `afterEach` in browser tests/);
+    },
+  );
 });
