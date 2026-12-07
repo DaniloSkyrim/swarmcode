@@ -1233,9 +1233,16 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
+      const effectiveRuntimeMode = yield* agyTurnStartHooks.resolveEffectiveRuntimeMode(
+        projection.thread,
+      );
+      const effectiveThread =
+        effectiveRuntimeMode === projection.thread.runtimeMode
+          ? projection.thread
+          : { ...projection.thread, runtimeMode: effectiveRuntimeMode };
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
-          thread: projection.thread,
+          thread: effectiveThread,
           modelSelection: run.modelSelection,
         })
         .pipe(Effect.result);
@@ -2531,7 +2538,7 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: now,
         startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
+          runtimeMode: effectiveRuntimeMode,
           interactionMode: projection.thread.interactionMode,
         },
       };

@@ -1,0 +1,156 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { BotHandle, BotId, type AgyWorkflowStep, type BotRecord } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+
+import * as BotMemoryService from "../../bots/BotMemoryService.ts";
+import * as BotStore from "../../bots/BotStore.ts";
+import * as AgyDatabase from "../AgyDatabase.ts";
+import * as AgyPlaybookVersionService from "./AgyPlaybookVersionService.ts";
+
+const NOW = "2026-12-07T06:00:00.000Z";
+const BOT_ID = BotId.make("bot:pb-test");
+
+const makeTestLayer = (memoryRoot: string) => {
+  const bot: BotRecord = {
+    id: BOT_ID,
+    name: "Ops Bot",
+    handle: BotHandle.make("ops"),
+    rolePrompt: "Operations assistant",
+    identityHash: "a".repeat(64),
+    avatar: { kind: "monogram", value: "OB", color: "#2563eb" },
+    preferredModelSelection: null,
+    defaultRuntimeMode: "auto",
+    assignedProjectIds: [],
+    skillNames: [],
+    connectedAppIds: [],
+    browserProfileId: null,
+    mainThreadId: null,
+    memoryRoot,
+    createdAt: NOW,
+    updatedAt: NOW,
+    archivedAt: null,
+  };
+
+  const botStoreLayer = Layer.succeed(BotStore.BotStore, {
+    getBot: (id: BotId) => Effect.succeed(id === BOT_ID ? bot : null),
+  } as unknown as BotStore.BotStore["Service"]);
+
+  const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const memoryLayer = BotMemoryService.layer.pipe(
+    Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+  );
+
+  return AgyPlaybookVersionService.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(dbLayer, botStoreLayer, memoryLayer, NodeCrypto.layer)),
+  );
+};
+
+describe("AgyPlaybookVersionService", () => {
+  it.effect(
+    "seeds v1 from existing R3 playbook, saves versions with R3 write-through, and rolls back",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-pbv-" });
+        const testLayer = makeTestLayer(tmpDir);
+
+        yield* Effect.gen(function* () {
+          const memory = yield* BotMemoryService.BotMemoryService;
+          const botStore = yield* BotStore.BotStore;
+          const service = yield* AgyPlaybookVersionService.AgyPlaybookVersionService;
+          const bot = (yield* botStore.getBot(BOT_ID))!;
+
+          // Seed an initial R3 playbook on disk without any rows in agy_playbook_versions.
+          yield* memory.savePlaybook(bot, {
+            slug: "deploy-check",
+            title: "Deploy Checklist",
+            description: "Pre-flight verification",
+            content: "1. Run tests\n2. Check staging",
+          });
+
+          const initial = yield* service.versions({ botId: BOT_ID, playbookSlug: "deploy-check" });
+          expect(initial.latestVersion).toBe(1);
+          expect(initial.versions).toHaveLength(1);
+          expect(initial.versions[0]?.content).toContain("Check staging");
+
+          // Save v2 and confirm write-through to R3 BotMemoryService disk file.
+          const savedV2 = yield* service.saveVersion({
+            botId: BOT_ID,
+            playbookSlug: "deploy-check",
+            title: "Deploy Checklist v2",
+            description: "Updated checklist",
+            content: "1. Run tests\n2. Verify canary\n3. Tag release",
+            changeNote: "Add canary verification",
+            createdBy: "user",
+          });
+          expect(savedV2.version.version).toBe(2);
+
+          const r3AfterV2 = (yield* memory.listPlaybooks(bot)).find(
+            (p) => p.slug === "deploy-check",
+          );
+          expect(r3AfterV2?.title).toBe("Deploy Checklist v2");
+          expect(r3AfterV2?.content).toContain("Verify canary");
+
+          // Rollback to v1 creates monotonic v3 AND writes v1 content back to R3 file!
+          const rolled = yield* service.rollback({
+            botId: BOT_ID,
+            playbookSlug: "deploy-check",
+            targetVersion: 1,
+          });
+          expect(rolled.rolledBackFromVersion).toBe(2);
+          expect(rolled.version.version).toBe(3);
+          expect(rolled.version.content).toContain("Check staging");
+
+          const r3AfterRollback = (yield* memory.listPlaybooks(bot)).find(
+            (p) => p.slug === "deploy-check",
+          );
+          expect(r3AfterRollback?.content).toContain("Check staging");
+          expect(r3AfterRollback?.content).not.toContain("Verify canary");
+
+          // updateSteps persists structured AgyWorkflowStep[] AND renders clean markdown to R3.
+          const steps: ReadonlyArray<AgyWorkflowStep> = [
+            {
+              stepId: "s1",
+              enabled: true,
+              label: "Open dashboard",
+              action: "navigate",
+              url: "https://example.test/{{env}}",
+              timestamp: NOW,
+            },
+            {
+              stepId: "s2",
+              enabled: true,
+              label: "Enter release tag",
+              action: "input",
+              url: "https://example.test/{{env}}",
+              timestamp: NOW,
+              dataTestId: "release-input",
+              parameterName: "releaseTag",
+              value: "v1.0.0",
+              waitAfterMs: 250,
+            },
+          ];
+          const updated = yield* service.updateSteps({
+            botId: BOT_ID,
+            playbookSlug: "deploy-check",
+            steps,
+            title: "Deploy Automation",
+          });
+          expect(updated.version.version).toBe(4);
+          expect(updated.version.steps).toHaveLength(2);
+          expect(updated.version.steps?.[1]?.parameterName).toBe("releaseTag");
+
+          const r3AfterSteps = (yield* memory.listPlaybooks(bot)).find(
+            (p) => p.slug === "deploy-check",
+          );
+          expect(r3AfterSteps?.title).toBe("Deploy Automation");
+          expect(r3AfterSteps?.content).toContain("{{releaseTag}}");
+          expect(r3AfterSteps?.content).toContain('data-testid="release-input"');
+        }).pipe(Effect.provide(testLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

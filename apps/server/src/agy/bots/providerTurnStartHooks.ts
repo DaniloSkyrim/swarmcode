@@ -1,4 +1,9 @@
-import type { ModelSelection, OrchestrationV2ProviderFailure, ThreadId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  OrchestrationV2ProviderFailure,
+  RuntimeMode,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -57,7 +62,25 @@ export const makeAgyTurnStartHooks = Effect.gen(function* () {
     yield* profiles.recordModelCooldown(bot.id, input.modelSelection).pipe(Effect.ignore);
   });
 
-  return { checkPreTurnBudget, recordPreLaunchFailure };
+  const resolveEffectiveRuntimeMode = Effect.fnUntraced(function* (thread: {
+    readonly id: ThreadId;
+    readonly runtimeMode: RuntimeMode;
+  }): Effect.fn.Return<RuntimeMode> {
+    const bots = Option.getOrUndefined(botServiceOpt);
+    const profiles = Option.getOrUndefined(profileServiceOpt);
+    if (bots === undefined || profiles === undefined) return thread.runtimeMode;
+    const bot = yield* bots.threadOwner(thread.id).pipe(Effect.orElseSucceed(() => null));
+    if (bot === null || bot.archivedAt !== null) return thread.runtimeMode;
+    const profile = yield* profiles.getProfile(bot.id).pipe(Effect.orElseSucceed(() => null));
+    if (profile === null) return thread.runtimeMode;
+    const requiresTurnApproval =
+      profile.autonomyPolicy.level === "supervised" ||
+      profile.autonomyPolicy.requireApprovalFor.includes("shell") ||
+      profile.autonomyPolicy.requireApprovalFor.includes("git_push");
+    return requiresTurnApproval ? "approval-required" : thread.runtimeMode;
+  });
+
+  return { checkPreTurnBudget, recordPreLaunchFailure, resolveEffectiveRuntimeMode };
 });
 
 /**

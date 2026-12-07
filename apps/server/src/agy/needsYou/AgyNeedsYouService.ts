@@ -1,0 +1,1756 @@
+import {
+  BrowserProfileId,
+  CommandId,
+  MessageId,
+  PreviewTabId,
+  RuntimeRequestId,
+  type AgyAuthHandoffReason,
+  type AgyNeedsYouAuthHandoff,
+  type AgyNeedsYouDeliverableRef,
+  type AgyNeedsYouDelta,
+  type AgyNeedsYouItem,
+  type AgyNeedsYouItemActionInput,
+  type AgyNeedsYouKind,
+  type AgyNeedsYouMutationResult,
+  type AgyNeedsYouPriority,
+  type AgyNeedsYouQuestionOption,
+  type AgyNeedsYouQuickAction,
+  type AgyNeedsYouResolveInput,
+  type AgyNeedsYouResolveResult,
+  type AgyNeedsYouSnoozeInput,
+  type AgyNeedsYouSource,
+  type AgyNeedsYouStatus,
+  type AgyNeedsYouSubscribeInput,
+  type AgySwarmMemberName,
+  type BotId,
+  type ModelSelection,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2RuntimeRequest,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { modelSelectionCommandType } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as BotService from "../../bots/BotService.ts";
+import * as BotStore from "../../bots/BotStore.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerBrowser from "../../preview/ServerBrowser.ts";
+import { forkParked } from "../../serverActivation.ts";
+import * as AgyDatabase from "../AgyDatabase.ts";
+import * as AgyBotPresenceService from "../bots/AgyBotPresenceService.ts";
+import * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
+import * as AgyBotRunControlService from "../bots/AgyBotRunControlService.ts";
+import * as AgyBudgetStore from "../bots/AgyBudgetStore.ts";
+import * as AgySwarm from "../swarm/AgySwarm.ts";
+
+const DEFAULT_HANDOFF_TTL_MINUTES = 15;
+const DEFAULT_POLL_INTERVAL_MS = 5_000;
+const DEFAULT_DELTA_COALESCE_MS = 40;
+const DEFAULT_HISTORY_LIMIT = 50;
+const encodeJsonUnknown = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+export class AgyNeedsYouError extends Schema.TaggedError<AgyNeedsYouError>()("AgyNeedsYouError", {
+  operation: Schema.String,
+  itemId: Schema.optional(Schema.String),
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+export class AgyNeedsYouNotFoundError extends Schema.TaggedError<AgyNeedsYouNotFoundError>()(
+  "AgyNeedsYouNotFoundError",
+  {
+    itemId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Needs You item "${this.itemId}" was not found.`;
+  }
+}
+
+export interface AgyNeedsYouWorkflowResumeMetadata {
+  readonly botId: BotId;
+  readonly playbookSlug: string;
+  readonly version: number;
+  readonly resumeFromStepId: string;
+  readonly parameters: Readonly<Record<string, string>>;
+  readonly previewTabId: PreviewTabId | null;
+}
+
+export interface AgyNeedsYouUpsertItemInput {
+  readonly id?: string | undefined;
+  readonly kind: AgyNeedsYouKind;
+  readonly source: AgyNeedsYouSource;
+  readonly priority: AgyNeedsYouPriority;
+  readonly status?: AgyNeedsYouStatus | undefined;
+  readonly botId?: BotId | null | undefined;
+  readonly swarmId?: string | null | undefined;
+  readonly memberName?: AgySwarmMemberName | null | undefined;
+  readonly threadId?: ThreadId | null | undefined;
+  readonly providerSessionId?: string | null | undefined;
+  readonly requestId?: string | null | undefined;
+  readonly title: string;
+  readonly summary: string;
+  readonly detail?: string | null | undefined;
+  readonly authHandoff?: AgyNeedsYouAuthHandoff | null | undefined;
+  readonly questionOptions?: ReadonlyArray<AgyNeedsYouQuestionOption> | undefined;
+  readonly deliverableRef?: AgyNeedsYouDeliverableRef | null | undefined;
+  readonly quickActions?: ReadonlyArray<AgyNeedsYouQuickAction> | undefined;
+  readonly snoozedUntil?: string | null | undefined;
+  readonly expiresAt?: string | null | undefined;
+  readonly workflowResume?: AgyNeedsYouWorkflowResumeMetadata | null | undefined;
+}
+
+export interface AgyRequestHumanHandoffInput {
+  readonly botId?: BotId | null | undefined;
+  readonly swarmId?: string | null | undefined;
+  readonly memberName?: AgySwarmMemberName | null | undefined;
+  readonly threadId: ThreadId;
+  readonly previewTabId?: PreviewTabId | null | undefined;
+  readonly browserProfileId?: BrowserProfileId | null | undefined;
+  readonly reason: AgyAuthHandoffReason;
+  readonly url?: string | null | undefined;
+  readonly instructions: string;
+  readonly title?: string | undefined;
+  readonly ttlMinutes?: number | undefined;
+  readonly workflowResume?: AgyNeedsYouWorkflowResumeMetadata | null | undefined;
+}
+
+export interface AgyRequestHumanHandoffResult {
+  readonly status: "paused_waiting_human";
+  readonly handoffId: string;
+  readonly itemId: string;
+  readonly previewTabId: PreviewTabId | null;
+  readonly browserProfileId: BrowserProfileId | null;
+  readonly expiresAt: string;
+}
+
+export interface AgyNeedsYouOptions {
+  readonly pollIntervalMs?: number | undefined;
+  readonly deltaCoalesceMs?: number | undefined;
+}
+
+interface NeedsYouRow {
+  readonly id: string;
+  readonly kind: string;
+  readonly source: string;
+  readonly priority: string;
+  readonly status: string;
+  readonly bot_id: string | null;
+  readonly swarm_id: string | null;
+  readonly member_name: string | null;
+  readonly thread_id: string | null;
+  readonly provider_session_id: string | null;
+  readonly request_id: string | null;
+  readonly payload_json: string;
+  readonly snoozed_until: string | null;
+  readonly expires_at: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+interface StoredPayload {
+  readonly title: string;
+  readonly summary: string;
+  readonly detail: string | null;
+  readonly authHandoff: AgyNeedsYouAuthHandoff | null;
+  readonly questionOptions: ReadonlyArray<AgyNeedsYouQuestionOption>;
+  readonly deliverableRef: AgyNeedsYouDeliverableRef | null;
+  readonly quickActions: ReadonlyArray<AgyNeedsYouQuickAction>;
+  readonly workflowResume?: AgyNeedsYouWorkflowResumeMetadata | null | undefined;
+}
+
+interface DecodedNeedsYouRow {
+  readonly item: AgyNeedsYouItem;
+  readonly workflowResume: AgyNeedsYouWorkflowResumeMetadata | null;
+}
+
+function parseRow(row: NeedsYouRow): DecodedNeedsYouRow {
+  let payload: StoredPayload = {
+    title: "Action required",
+    summary: "",
+    detail: null,
+    authHandoff: null,
+    questionOptions: [],
+    deliverableRef: null,
+    quickActions: [],
+    workflowResume: null,
+  };
+  try {
+    const parsed = JSON.parse(row.payload_json) as Partial<StoredPayload>;
+    payload = {
+      title: typeof parsed.title === "string" ? parsed.title.slice(0, 240) : "Action required",
+      summary: typeof parsed.summary === "string" ? parsed.summary.slice(0, 2000) : "",
+      detail: typeof parsed.detail === "string" ? parsed.detail.slice(0, 32768) : null,
+      authHandoff: parsed.authHandoff ?? null,
+      questionOptions: Array.isArray(parsed.questionOptions) ? parsed.questionOptions : [],
+      deliverableRef: parsed.deliverableRef ?? null,
+      quickActions: Array.isArray(parsed.quickActions) ? parsed.quickActions : [],
+      workflowResume: parsed.workflowResume ?? null,
+    };
+  } catch {
+    // Keep safe defaults if row payload was malformed.
+  }
+
+  return {
+    item: {
+      id: row.id,
+      kind: row.kind as AgyNeedsYouKind,
+      source: row.source as AgyNeedsYouSource,
+      priority: row.priority as AgyNeedsYouPriority,
+      status: row.status as AgyNeedsYouStatus,
+      botId: row.bot_id as BotId | null,
+      swarmId: row.swarm_id,
+      memberName: row.member_name as AgySwarmMemberName | null,
+      threadId: row.thread_id as ThreadId | null,
+      providerSessionId: row.provider_session_id,
+      requestId: row.request_id,
+      title: payload.title,
+      summary: payload.summary,
+      detail: payload.detail,
+      authHandoff: payload.authHandoff,
+      questionOptions: payload.questionOptions,
+      deliverableRef: payload.deliverableRef,
+      quickActions: payload.quickActions,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      snoozedUntil: row.snoozed_until,
+      expiresAt: row.expires_at,
+    },
+    workflowResume: payload.workflowResume ?? null,
+  };
+}
+
+function defaultQuickActionsForKind(kind: AgyNeedsYouKind): ReadonlyArray<AgyNeedsYouQuickAction> {
+  switch (kind) {
+    case "approval":
+      return [
+        { id: "approve", label: "Approve", style: "primary", actionType: "approve" },
+        {
+          id: "approve_session",
+          label: "Approve for session",
+          style: "secondary",
+          actionType: "approve_session",
+        },
+        { id: "deny", label: "Deny", style: "destructive", actionType: "deny" },
+      ];
+    case "question":
+      return [
+        { id: "answer", label: "Answer", style: "primary", actionType: "answer" },
+        { id: "dismiss", label: "Dismiss", style: "secondary", actionType: "dismiss" },
+      ];
+    case "auth_handoff":
+      return [
+        {
+          id: "open_browser_takeover",
+          label: "Take Over Browser",
+          style: "primary",
+          actionType: "open_browser_takeover",
+        },
+        {
+          id: "resume_after_auth",
+          label: "Done, Resume",
+          style: "secondary",
+          actionType: "resume_after_auth",
+        },
+        {
+          id: "cancel_handoff",
+          label: "Cancel",
+          style: "destructive",
+          actionType: "cancel_handoff",
+        },
+      ];
+    case "failure_alert":
+      return [
+        { id: "retry", label: "Retry", style: "primary", actionType: "retry" },
+        {
+          id: "switch_fallback_model",
+          label: "Switch Model",
+          style: "secondary",
+          actionType: "switch_fallback_model",
+        },
+        { id: "dismiss", label: "Dismiss", style: "destructive", actionType: "dismiss" },
+      ];
+    case "deliverable_review":
+      return [{ id: "dismiss", label: "Mark Reviewed", style: "primary", actionType: "dismiss" }];
+  }
+}
+
+interface ProfilePermitQueue {
+  holderHandoffId: string | null;
+  readonly waiters: Array<Deferred.Deferred<void>>;
+}
+
+interface SubscriberState {
+  readonly includeHistory: boolean;
+  readonly dirtyIds: Set<string>;
+  readonly removedIds: Set<string>;
+  readonly wakeQueue: Queue.Queue<void>;
+}
+
+export type WorkflowResumeHandler = (
+  metadata: AgyNeedsYouWorkflowResumeMetadata,
+) => Effect.Effect<void>;
+
+export class AgyNeedsYouService extends Context.Service<
+  AgyNeedsYouService,
+  {
+    readonly listItems: (options?: {
+      readonly includeHistory?: boolean | undefined;
+      readonly historyLimit?: number | undefined;
+    }) => Effect.Effect<ReadonlyArray<AgyNeedsYouItem>, AgyNeedsYouError>;
+    readonly getItem: (itemId: string) => Effect.Effect<AgyNeedsYouItem | null, AgyNeedsYouError>;
+    readonly streamDeltas: (input?: AgyNeedsYouSubscribeInput) => Stream.Stream<AgyNeedsYouDelta>;
+    readonly upsertItem: (
+      input: AgyNeedsYouUpsertItemInput,
+    ) => Effect.Effect<AgyNeedsYouItem, AgyNeedsYouError>;
+    readonly requestHumanHandoff: (
+      input: AgyRequestHumanHandoffInput,
+    ) => Effect.Effect<AgyRequestHumanHandoffResult, AgyNeedsYouError>;
+    readonly resolve: (
+      input: AgyNeedsYouResolveInput,
+    ) => Effect.Effect<AgyNeedsYouResolveResult, AgyNeedsYouError | AgyNeedsYouNotFoundError>;
+    readonly snooze: (
+      input: AgyNeedsYouSnoozeInput,
+    ) => Effect.Effect<AgyNeedsYouMutationResult, AgyNeedsYouError | AgyNeedsYouNotFoundError>;
+    readonly unsnooze: (
+      input: AgyNeedsYouItemActionInput,
+    ) => Effect.Effect<AgyNeedsYouMutationResult, AgyNeedsYouError | AgyNeedsYouNotFoundError>;
+    readonly dismiss: (
+      input: AgyNeedsYouItemActionInput,
+    ) => Effect.Effect<AgyNeedsYouMutationResult, AgyNeedsYouError | AgyNeedsYouNotFoundError>;
+    readonly reopen: (
+      input: AgyNeedsYouItemActionInput,
+    ) => Effect.Effect<AgyNeedsYouMutationResult, AgyNeedsYouError | AgyNeedsYouNotFoundError>;
+    readonly processTimersNow: () => Effect.Effect<void>;
+    readonly withBrowserProfileLock: <A, E, R>(
+      profileId: string | null | undefined,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
+    readonly registerWorkflowResumeHandler: (handler: WorkflowResumeHandler) => Effect.Effect<void>;
+  }
+>()("t3/agy/needsYou/AgyNeedsYouService") {}
+
+const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsYouOptions) {
+  const pollIntervalMs = options?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const deltaCoalesceMs = options?.deltaCoalesceMs ?? DEFAULT_DELTA_COALESCE_MS;
+
+  const db = yield* AgyDatabase.AgyDatabase;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const botStore = yield* BotStore.BotStore;
+  const bots = yield* BotService.BotService;
+  const profiles = yield* AgyBotProfileService.AgyBotProfileService;
+  const budgetsOpt = yield* Effect.serviceOption(AgyBudgetStore.AgyBudgetStore);
+  const browserOpt = yield* Effect.serviceOption(ServerBrowser.ServerBrowser);
+  const presenceOpt = yield* Effect.serviceOption(AgyBotPresenceService.AgyBotPresenceService);
+  const runControlOpt = yield* Effect.serviceOption(
+    AgyBotRunControlService.AgyBotRunControlService,
+  );
+  const swarmOpt = yield* Effect.serviceOption(AgySwarm.AgySwarm);
+  const random = yield* SecureRandom.SecureRandom;
+  const serviceScope = yield* Effect.scope;
+  const nextUuid = () => random.uuidV4().pipe(Effect.orDie);
+
+  const seqRef = yield* Ref.make(0);
+  const subscribersRef = yield* Ref.make<Set<SubscriberState>>(new Set());
+  const workflowResumeHandlerRef = yield* Ref.make<WorkflowResumeHandler | null>(null);
+
+  // Per-browserProfileId async mutex supporting long-lived handoff ownership across returns.
+  const profileQueues = new Map<string, ProfilePermitQueue>();
+  const handoffProfileKey = new Map<string, string>();
+
+  const profileKeyOf = (profileId: string | null | undefined): string =>
+    profileId && profileId.trim().length > 0 ? profileId.trim() : "__default__";
+
+  const acquireProfilePermit = Effect.fn("AgyNeedsYouService.acquireProfilePermit")(function* (
+    profileId: string | null | undefined,
+    holderId: string,
+  ) {
+    const key = profileKeyOf(profileId);
+    const wait = yield* Effect.sync(() => {
+      let state = profileQueues.get(key);
+      if (state === undefined) {
+        state = { holderHandoffId: null, waiters: [] };
+        profileQueues.set(key, state);
+      }
+      if (state.holderHandoffId === null || state.holderHandoffId === holderId) {
+        state.holderHandoffId = holderId;
+        handoffProfileKey.set(holderId, key);
+        return null;
+      }
+      const deferred = Deferred.makeUnsafe<void>();
+      state.waiters.push(deferred);
+      return deferred;
+    });
+    if (wait !== null) {
+      yield* Deferred.await(wait);
+      yield* Effect.sync(() => {
+        const state = profileQueues.get(key);
+        if (state !== undefined) {
+          state.holderHandoffId = holderId;
+          handoffProfileKey.set(holderId, key);
+        }
+      });
+    }
+  });
+
+  const releaseProfilePermit = Effect.fn("AgyNeedsYouService.releaseProfilePermit")(function* (
+    holderId: string,
+  ) {
+    const nextWaiter = yield* Effect.sync(() => {
+      const key = handoffProfileKey.get(holderId);
+      handoffProfileKey.delete(holderId);
+      if (key === undefined) return null;
+      const state = profileQueues.get(key);
+      if (state === undefined || state.holderHandoffId !== holderId) return null;
+      const waiter = state.waiters.shift() ?? null;
+      if (waiter === null) {
+        state.holderHandoffId = null;
+        profileQueues.delete(key);
+        return null;
+      }
+      // Keep holder slot reserved until the woken waiter sets its own holderId.
+      state.holderHandoffId = "__handing_off__";
+      return waiter;
+    });
+    if (nextWaiter !== null) {
+      yield* Deferred.succeed(nextWaiter, undefined).pipe(Effect.ignore);
+    }
+  });
+
+  const withBrowserProfileLock = <A, E, R>(
+    profileId: string | null | undefined,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.flatMap(nextUuid(), (uuid) => {
+      const holderId = `lock:${uuid}`;
+      return Effect.acquireUseRelease(
+        acquireProfilePermit(profileId, holderId),
+        () => effect,
+        () => releaseProfilePermit(holderId),
+      );
+    });
+
+  const refreshPresenceForBot = (botId: BotId | null) =>
+    botId === null
+      ? Effect.void
+      : Option.match(presenceOpt, {
+          onNone: () => Effect.void,
+          onSome: (presence) => presence.refreshBot(botId).pipe(Effect.ignore),
+        });
+
+  const notifyChanged = Effect.fnUntraced(function* (itemId: string, removed = false) {
+    const subs = yield* Ref.get(subscribersRef);
+    for (const sub of subs) {
+      if (removed) {
+        sub.dirtyIds.delete(itemId);
+        sub.removedIds.add(itemId);
+      } else {
+        sub.removedIds.delete(itemId);
+        sub.dirtyIds.add(itemId);
+      }
+      Queue.offerUnsafe(sub.wakeQueue, undefined);
+    }
+  });
+
+  const loadDecodedRow = Effect.fn("AgyNeedsYouService.loadDecodedRow")(function* (itemId: string) {
+    const rows = yield* db.sql<NeedsYouRow>`
+      SELECT * FROM agy_needs_you_items WHERE id = ${itemId} LIMIT 1
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgyNeedsYouError({
+            operation: "loadRow",
+            itemId,
+            message: "Failed to load Needs You item.",
+            cause,
+          }),
+      ),
+    );
+    const row = rows[0];
+    return row === undefined ? null : parseRow(row);
+  });
+
+  const countOpenSummary = Effect.fn("AgyNeedsYouService.countOpenSummary")(function* () {
+    const rows = yield* db.sql<{
+      readonly priority: string;
+      readonly count: number | bigint;
+    }>`
+      SELECT priority, COUNT(*) AS count
+      FROM agy_needs_you_items
+      WHERE status = 'open'
+      GROUP BY priority
+    `.pipe(Effect.orElseSucceed(() => []));
+    let openCount = 0;
+    let criticalCount = 0;
+    for (const row of rows) {
+      const n = Number(row.count);
+      openCount += n;
+      if (row.priority === "critical") criticalCount += n;
+    }
+    return { openCount, criticalCount };
+  });
+
+  const listItems = Effect.fn("AgyNeedsYouService.listItems")(function* (input?: {
+    readonly includeHistory?: boolean | undefined;
+    readonly historyLimit?: number | undefined;
+  }) {
+    const activeRows = yield* db.sql<NeedsYouRow>`
+      SELECT *
+      FROM agy_needs_you_items
+      WHERE status IN ('open', 'snoozed')
+      ORDER BY created_at DESC, id ASC
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgyNeedsYouError({
+            operation: "listItems",
+            message: "Failed to list Needs You items.",
+            cause,
+          }),
+      ),
+    );
+    if (input?.includeHistory !== true) {
+      return activeRows.map((row) => parseRow(row).item);
+    }
+    const historyLimit = Math.max(1, Math.min(200, input.historyLimit ?? DEFAULT_HISTORY_LIMIT));
+    const historyRows = yield* db.sql<NeedsYouRow>`
+      SELECT *
+      FROM agy_needs_you_items
+      WHERE status IN ('resolved', 'dismissed')
+      ORDER BY updated_at DESC, id ASC
+      LIMIT ${historyLimit}
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgyNeedsYouError({
+            operation: "listHistoryItems",
+            message: "Failed to list Needs You history items.",
+            cause,
+          }),
+      ),
+    );
+    return [...activeRows, ...historyRows].map((row) => parseRow(row).item);
+  });
+
+  const getItem = Effect.fn("AgyNeedsYouService.getItem")(function* (itemId: string) {
+    const decoded = yield* loadDecodedRow(itemId);
+    return decoded?.item ?? null;
+  });
+
+  const persistRow = Effect.fn("AgyNeedsYouService.persistRow")(function* (
+    item: AgyNeedsYouItem,
+    workflowResume: AgyNeedsYouWorkflowResumeMetadata | null,
+  ) {
+    const payload: StoredPayload = {
+      title: item.title,
+      summary: item.summary,
+      detail: item.detail,
+      authHandoff: item.authHandoff,
+      questionOptions: item.questionOptions,
+      deliverableRef: item.deliverableRef,
+      quickActions: item.quickActions,
+      ...(workflowResume === null ? {} : { workflowResume }),
+    };
+    const payloadJson = yield* encodeJsonUnknown(payload).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgyNeedsYouError({
+            operation: "persistRowEncode",
+            itemId: item.id,
+            message: "Failed to encode Needs You item payload.",
+            cause,
+          }),
+      ),
+    );
+    const expiresAt = item.expiresAt ?? null;
+    yield* db.sql`
+      INSERT INTO agy_needs_you_items (
+        id, kind, source, priority, status, bot_id, swarm_id, member_name,
+        thread_id, provider_session_id, request_id, payload_json,
+        snoozed_until, expires_at, created_at, updated_at
+      ) VALUES (
+        ${item.id}, ${item.kind}, ${item.source}, ${item.priority}, ${item.status},
+        ${item.botId}, ${item.swarmId}, ${item.memberName},
+        ${item.threadId}, ${item.providerSessionId}, ${item.requestId}, ${payloadJson},
+        ${item.snoozedUntil}, ${expiresAt}, ${item.createdAt}, ${item.updatedAt}
+      )
+      ON CONFLICT(id) DO UPDATE SET
+        kind = excluded.kind,
+        source = excluded.source,
+        priority = excluded.priority,
+        status = excluded.status,
+        bot_id = excluded.bot_id,
+        swarm_id = excluded.swarm_id,
+        member_name = excluded.member_name,
+        thread_id = excluded.thread_id,
+        provider_session_id = excluded.provider_session_id,
+        request_id = excluded.request_id,
+        payload_json = excluded.payload_json,
+        snoozed_until = excluded.snoozed_until,
+        expires_at = excluded.expires_at,
+        updated_at = excluded.updated_at
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgyNeedsYouError({
+            operation: "persistRow",
+            itemId: item.id,
+            message: "Failed to persist Needs You item.",
+            cause,
+          }),
+      ),
+    );
+    yield* notifyChanged(item.id, false);
+    yield* refreshPresenceForBot(item.botId);
+    return item;
+  });
+
+  const upsertItem = Effect.fn("AgyNeedsYouService.upsertItem")(function* (
+    input: AgyNeedsYouUpsertItemInput,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const id = input.id ?? `ny:${yield* nextUuid()}`;
+    const existing = yield* loadDecodedRow(id);
+    const item: AgyNeedsYouItem = {
+      id,
+      kind: input.kind,
+      source: input.source,
+      priority: input.priority,
+      status: input.status ?? existing?.item.status ?? "open",
+      botId: input.botId !== undefined ? input.botId : (existing?.item.botId ?? null),
+      swarmId: input.swarmId !== undefined ? input.swarmId : (existing?.item.swarmId ?? null),
+      memberName:
+        input.memberName !== undefined ? input.memberName : (existing?.item.memberName ?? null),
+      threadId: input.threadId !== undefined ? input.threadId : (existing?.item.threadId ?? null),
+      providerSessionId:
+        input.providerSessionId !== undefined
+          ? input.providerSessionId
+          : (existing?.item.providerSessionId ?? null),
+      requestId:
+        input.requestId !== undefined ? input.requestId : (existing?.item.requestId ?? null),
+      title: input.title.slice(0, 240),
+      summary: input.summary.slice(0, 2000),
+      detail:
+        input.detail !== undefined
+          ? input.detail === null
+            ? null
+            : input.detail.slice(0, 32768)
+          : (existing?.item.detail ?? null),
+      authHandoff:
+        input.authHandoff !== undefined ? input.authHandoff : (existing?.item.authHandoff ?? null),
+      questionOptions: input.questionOptions ?? existing?.item.questionOptions ?? [],
+      deliverableRef:
+        input.deliverableRef !== undefined
+          ? input.deliverableRef
+          : (existing?.item.deliverableRef ?? null),
+      quickActions:
+        input.quickActions ?? existing?.item.quickActions ?? defaultQuickActionsForKind(input.kind),
+      createdAt: existing?.item.createdAt ?? now,
+      updatedAt: now,
+      snoozedUntil:
+        input.snoozedUntil !== undefined
+          ? input.snoozedUntil
+          : (existing?.item.snoozedUntil ?? null),
+      expiresAt:
+        input.expiresAt !== undefined ? input.expiresAt : (existing?.item.expiresAt ?? null),
+    };
+    const workflowResume =
+      input.workflowResume !== undefined
+        ? input.workflowResume
+        : (existing?.workflowResume ?? null);
+    return yield* persistRow(item, workflowResume);
+  });
+
+  const releaseAuthHandoffResources = Effect.fn("AgyNeedsYouService.releaseAuthHandoffResources")(
+    function* (item: AgyNeedsYouItem) {
+      const handoff = item.authHandoff;
+      if (handoff === null) return;
+      const browser = Option.getOrUndefined(browserOpt);
+      if (browser !== undefined && handoff.previewTabId !== null) {
+        if (browser.clearHandoffGate !== undefined) {
+          yield* browser
+            .clearHandoffGate({
+              tabId: handoff.previewTabId,
+              handoffId: handoff.handoffId,
+              threadId: item.threadId ?? undefined,
+            })
+            .pipe(Effect.ignore);
+        }
+        if (browser.forceReleaseControl !== undefined) {
+          yield* browser
+            .forceReleaseControl({
+              tabId: handoff.previewTabId,
+              threadId: item.threadId ?? undefined,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+      yield* releaseProfilePermit(handoff.handoffId);
+    },
+  );
+
+  const requestHumanHandoff = Effect.fn("AgyNeedsYouService.requestHumanHandoff")(function* (
+    input: AgyRequestHumanHandoffInput,
+  ) {
+    const handoffId = `handoff:${yield* nextUuid()}`;
+    const itemId = handoffId;
+    const browser = Option.getOrUndefined(browserOpt);
+
+    let resolvedTabId: PreviewTabId | null = input.previewTabId ?? null;
+    let resolvedProfileId: BrowserProfileId | null = input.browserProfileId ?? null;
+    let resolvedUrl: string | null = input.url ?? null;
+
+    if (browser?.findTab !== undefined && resolvedTabId === null) {
+      const found = yield* browser
+        .findTab({
+          threadId: input.threadId,
+          profileId: resolvedProfileId ?? undefined,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (found !== null) {
+        resolvedTabId = PreviewTabId.make(found.tabId);
+        if (resolvedProfileId === null && found.profileId !== null) {
+          resolvedProfileId = BrowserProfileId.make(found.profileId);
+        }
+        if (resolvedUrl === null && found.url !== null) {
+          resolvedUrl = found.url;
+        }
+      }
+    }
+
+    // Acquire per-browserProfileId semaphore BEFORE activating the tab handoff gate.
+    yield* acquireProfilePermit(resolvedProfileId, handoffId);
+
+    if (browser?.beginHandoffGate !== undefined && resolvedTabId !== null) {
+      const gateResult = yield* browser
+        .beginHandoffGate({
+          tabId: resolvedTabId,
+          handoffId,
+          threadId: input.threadId,
+        })
+        .pipe(
+          Effect.onError(() => releaseProfilePermit(handoffId)),
+          Effect.orElseSucceed(() => null),
+        );
+      if (gateResult !== null) {
+        if (resolvedProfileId === null && gateResult.profileId !== null) {
+          resolvedProfileId = BrowserProfileId.make(gateResult.profileId);
+        }
+        if (resolvedUrl === null && gateResult.url !== null) {
+          resolvedUrl = gateResult.url;
+        }
+      }
+    }
+
+    const nowMs = yield* Clock.currentTimeMillis;
+    const ttlMinutes = Math.max(1, Math.min(240, input.ttlMinutes ?? DEFAULT_HANDOFF_TTL_MINUTES));
+    const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + ttlMinutes * 60_000));
+
+    const authHandoff: AgyNeedsYouAuthHandoff = {
+      handoffId,
+      reason: input.reason,
+      url: resolvedUrl,
+      previewTabId: resolvedTabId,
+      browserProfileId: resolvedProfileId,
+      instructions: input.instructions,
+    };
+
+    const title =
+      input.title ??
+      (input.reason === "2fa"
+        ? "Two-factor authentication required"
+        : input.reason === "captcha"
+          ? "CAPTCHA verification required"
+          : input.reason === "oauth"
+            ? "OAuth sign-in required"
+            : input.reason === "login"
+              ? "Browser login required"
+              : "Manual browser step required");
+
+    yield* upsertItem({
+      id: itemId,
+      kind: "auth_handoff",
+      source: input.swarmId ? "swarm" : "bot",
+      priority: "critical",
+      status: "open",
+      botId: input.botId ?? null,
+      swarmId: input.swarmId ?? null,
+      memberName: input.memberName ?? null,
+      threadId: input.threadId,
+      title,
+      summary: input.instructions,
+      detail: resolvedUrl ? `URL: ${resolvedUrl}\n\n${input.instructions}` : input.instructions,
+      authHandoff,
+      expiresAt,
+      quickActions: defaultQuickActionsForKind("auth_handoff"),
+      workflowResume: input.workflowResume ?? null,
+    }).pipe(Effect.onError(() => releaseProfilePermit(handoffId)));
+
+    return {
+      status: "paused_waiting_human",
+      handoffId,
+      itemId,
+      previewTabId: resolvedTabId,
+      browserProfileId: resolvedProfileId,
+      expiresAt,
+    } satisfies AgyRequestHumanHandoffResult;
+  });
+
+  const requireDecodedItem = Effect.fn("AgyNeedsYouService.requireDecodedItem")(function* (
+    itemId: string,
+  ) {
+    const decoded = yield* loadDecodedRow(itemId);
+    if (decoded === null) {
+      return yield* new AgyNeedsYouNotFoundError({ itemId });
+    }
+    return decoded;
+  });
+
+  const snooze = Effect.fn("AgyNeedsYouService.snooze")(function* (input: AgyNeedsYouSnoozeInput) {
+    const decoded = yield* requireDecodedItem(input.itemId);
+    const nowMs = yield* Clock.currentTimeMillis;
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    const snoozedUntil =
+      input.snoozedUntil ??
+      DateTime.formatIso(
+        DateTime.makeUnsafe(nowMs + Math.max(1, input.durationMinutes ?? 15) * 60_000),
+      );
+    const updated: AgyNeedsYouItem = {
+      ...decoded.item,
+      status: "snoozed",
+      snoozedUntil,
+      updatedAt: nowIso,
+    };
+    yield* persistRow(updated, decoded.workflowResume);
+    return { item: updated } satisfies AgyNeedsYouMutationResult;
+  });
+
+  const unsnooze = Effect.fn("AgyNeedsYouService.unsnooze")(function* (
+    input: AgyNeedsYouItemActionInput,
+  ) {
+    const decoded = yield* requireDecodedItem(input.itemId);
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const updated: AgyNeedsYouItem = {
+      ...decoded.item,
+      status: "open",
+      snoozedUntil: null,
+      updatedAt: nowIso,
+    };
+    yield* persistRow(updated, decoded.workflowResume);
+    return { item: updated } satisfies AgyNeedsYouMutationResult;
+  });
+
+  const dismiss = Effect.fn("AgyNeedsYouService.dismiss")(function* (
+    input: AgyNeedsYouItemActionInput,
+  ) {
+    const decoded = yield* requireDecodedItem(input.itemId);
+    if (decoded.item.kind === "auth_handoff") {
+      yield* releaseAuthHandoffResources(decoded.item);
+    }
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const updated: AgyNeedsYouItem = {
+      ...decoded.item,
+      status: "dismissed",
+      snoozedUntil: null,
+      updatedAt: nowIso,
+    };
+    yield* persistRow(updated, decoded.workflowResume);
+    return { item: updated } satisfies AgyNeedsYouMutationResult;
+  });
+
+  const reopen = Effect.fn("AgyNeedsYouService.reopen")(function* (
+    input: AgyNeedsYouItemActionInput,
+  ) {
+    const decoded = yield* requireDecodedItem(input.itemId);
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const updated: AgyNeedsYouItem = {
+      ...decoded.item,
+      status: "open",
+      snoozedUntil: null,
+      updatedAt: nowIso,
+    };
+    yield* persistRow(updated, decoded.workflowResume);
+    return { item: updated } satisfies AgyNeedsYouMutationResult;
+  });
+
+  const dispatchMessageToThread = Effect.fn("AgyNeedsYouService.dispatchMessageToThread")(
+    function* (threadId: ThreadId, text: string, prefix: string) {
+      const shell = yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      const commandId = CommandId.make(`${prefix}:${yield* nextUuid()}`);
+      const messageId = MessageId.make(`msg:${yield* nextUuid()}`);
+      const dispatchMode =
+        shell !== null && shell.activeRunId !== null
+          ? ({ type: "queue_after_active" } as const)
+          : ({ type: "start_immediately" } as const);
+      yield* threadManagement
+        .dispatch({
+          type: "message.dispatch",
+          commandId,
+          threadId,
+          messageId,
+          text,
+          attachments: [],
+          dispatchMode,
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgyNeedsYouError({
+                operation: prefix,
+                message: "Failed to dispatch continuation message to thread.",
+                cause,
+              }),
+          ),
+        );
+      return commandId;
+    },
+  );
+
+  const resolve = Effect.fn("AgyNeedsYouService.resolve")(function* (
+    input: AgyNeedsYouResolveInput,
+  ) {
+    const decoded = yield* requireDecodedItem(input.itemId);
+    const item = decoded.item;
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+
+    switch (input.actionType) {
+      case "approve":
+      case "approve_session":
+      case "deny":
+      case "answer": {
+        if (item.threadId === null || item.requestId === null) {
+          return yield* new AgyNeedsYouError({
+            operation: input.actionType,
+            itemId: item.id,
+            message: "This item has no pending runtime request to respond to.",
+          });
+        }
+        const decision =
+          input.actionType === "answer"
+            ? input.decision
+            : (input.decision ??
+              (input.actionType === "approve"
+                ? "accept"
+                : input.actionType === "approve_session"
+                  ? "acceptForSession"
+                  : "decline"));
+        const commandId = CommandId.make(`agy-ny-respond:${yield* nextUuid()}`);
+        yield* threadManagement
+          .dispatch({
+            type: "runtime-request.respond",
+            commandId,
+            threadId: item.threadId,
+            requestId: RuntimeRequestId.make(item.requestId),
+            ...(decision === undefined ? {} : { decision }),
+            ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+            ...(input.answers === undefined ? {} : { answers: input.answers }),
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new AgyNeedsYouError({
+                  operation: input.actionType,
+                  itemId: item.id,
+                  message: "Failed to dispatch runtime request response.",
+                  cause,
+                }),
+            ),
+          );
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "resolved",
+          snoozedUntil: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+        return {
+          item: updated,
+          resolved: true,
+          dispatchedCommandId: commandId,
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "open_browser_takeover": {
+        const handoff = item.authHandoff;
+        if (handoff === null) {
+          return yield* new AgyNeedsYouError({
+            operation: "open_browser_takeover",
+            itemId: item.id,
+            message: "This item does not have an associated browser auth handoff.",
+          });
+        }
+        const browser = Option.getOrUndefined(browserOpt);
+        if (browser?.beginHandoffGate !== undefined && handoff.previewTabId !== null) {
+          yield* browser
+            .beginHandoffGate({
+              tabId: handoff.previewTabId,
+              handoffId: handoff.handoffId,
+              threadId: item.threadId ?? undefined,
+            })
+            .pipe(Effect.ignore);
+        }
+        return {
+          item,
+          resolved: false,
+          previewTabId: handoff.previewTabId,
+          message: "Browser takeover gate active. Complete sign-in and click Done, Resume.",
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "resume_after_auth": {
+        yield* releaseAuthHandoffResources(item);
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "resolved",
+          snoozedUntil: null,
+          expiresAt: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+
+        let dispatchedCommandId: CommandId | null = null;
+        const workflowHandler = yield* Ref.get(workflowResumeHandlerRef);
+        if (decoded.workflowResume !== null && workflowHandler !== null) {
+          yield* workflowHandler(decoded.workflowResume).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("AgyNeedsYouService.workflowResume.failed", {
+                itemId: item.id,
+                cause,
+              }),
+            ),
+          );
+        } else if (item.threadId !== null) {
+          const note = input.handoffNote?.trim();
+          const continuationText = note
+            ? `Human browser handoff completed (${note}). Resume your task from where you paused.`
+            : "Human browser handoff completed. Resume your task from where you paused.";
+          dispatchedCommandId = yield* dispatchMessageToThread(
+            item.threadId,
+            continuationText,
+            "agy-handoff-resume",
+          );
+        }
+        return {
+          item: updated,
+          resolved: true,
+          previewTabId: item.authHandoff?.previewTabId ?? null,
+          dispatchedCommandId,
+          message: "Auth handoff completed and execution resumed.",
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "cancel_handoff": {
+        yield* releaseAuthHandoffResources(item);
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "dismissed",
+          snoozedUntil: null,
+          expiresAt: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+        return {
+          item: updated,
+          resolved: true,
+          previewTabId: item.authHandoff?.previewTabId ?? null,
+          message: "Auth handoff cancelled.",
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "retry": {
+        let dispatchedCommandId: CommandId | null = null;
+        if (item.threadId !== null) {
+          dispatchedCommandId = yield* dispatchMessageToThread(
+            item.threadId,
+            input.instruction ?? "Retry the previous operation that failed.",
+            "agy-ny-retry",
+          );
+        }
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "resolved",
+          snoozedUntil: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+        if (item.botId !== null && Option.isSome(presenceOpt)) {
+          yield* presenceOpt.value.setBlockedReason(item.botId, null).pipe(Effect.ignore);
+        }
+        return {
+          item: updated,
+          resolved: true,
+          dispatchedCommandId,
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "switch_fallback_model": {
+        if (item.threadId === null) {
+          return yield* new AgyNeedsYouError({
+            operation: "switch_fallback_model",
+            itemId: item.id,
+            message: "Cannot switch model without an associated thread.",
+          });
+        }
+        const shell = yield* projections
+          .getThreadShell(item.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        let nextSelection: ModelSelection | undefined = input.modelSelection;
+        if (nextSelection === undefined && item.botId !== null) {
+          const profile = yield* profiles
+            .getProfile(item.botId)
+            .pipe(Effect.orElseSucceed(() => null));
+          const currentKey =
+            shell !== null ? AgyBotProfileService.modelSelectionKey(shell.modelSelection) : null;
+          nextSelection = profile?.fallbackModelChain.find(
+            (entry) => AgyBotProfileService.modelSelectionKey(entry.selection) !== currentKey,
+          )?.selection;
+        }
+        if (nextSelection === undefined) {
+          return yield* new AgyNeedsYouError({
+            operation: "switch_fallback_model",
+            itemId: item.id,
+            message: "No fallback model is configured or provided.",
+          });
+        }
+
+        const switchCmdId = CommandId.make(`agy-ny-switch:${yield* nextUuid()}`);
+        const switchType =
+          shell !== null
+            ? modelSelectionCommandType(shell.providerInstanceId, nextSelection)
+            : "thread.model-selection.set";
+        yield* threadManagement
+          .dispatch(
+            switchType === "provider.switch"
+              ? {
+                  type: "provider.switch",
+                  commandId: switchCmdId,
+                  threadId: item.threadId,
+                  modelSelection: nextSelection,
+                }
+              : {
+                  type: "thread.model-selection.set",
+                  commandId: switchCmdId,
+                  threadId: item.threadId,
+                  modelSelection: nextSelection,
+                },
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new AgyNeedsYouError({
+                  operation: "switch_fallback_model",
+                  itemId: item.id,
+                  message: "Failed to switch thread model.",
+                  cause,
+                }),
+            ),
+          );
+        const dispatchedCommandId = yield* dispatchMessageToThread(
+          item.threadId,
+          input.instruction ?? "Model switched to fallback. Continue from the previous failure.",
+          "agy-ny-switch-retry",
+        );
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "resolved",
+          snoozedUntil: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+        if (item.botId !== null && Option.isSome(presenceOpt)) {
+          yield* presenceOpt.value.setBlockedReason(item.botId, null).pipe(Effect.ignore);
+        }
+        return {
+          item: updated,
+          resolved: true,
+          dispatchedCommandId,
+          message: `Switched to ${nextSelection.instanceId}/${nextSelection.model} and retried.`,
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "extend_budget_resume": {
+        if (item.botId === null) {
+          return yield* new AgyNeedsYouError({
+            operation: "extend_budget_resume",
+            itemId: item.id,
+            message: "Cannot extend budget without an owning bot.",
+          });
+        }
+        const profile = yield* profiles.getProfile(item.botId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgyNeedsYouError({
+                operation: "extend_budget_resume",
+                itemId: item.id,
+                message: "Failed to load bot profile for budget extension.",
+                cause,
+              }),
+          ),
+        );
+        const ext = input.budgetExtension;
+        const b = profile.budget;
+        const bump = (current: number | null, delta: number | undefined, fallbackDelta: number) =>
+          current === null
+            ? null
+            : current + (delta ?? Math.max(fallbackDelta, Math.ceil(current * 0.5)));
+        const nextBudget = {
+          ...b,
+          maxTokensPerRun:
+            ext?.addTokensPerRun !== undefined || (ext === undefined && b.maxTokensPerRun !== null)
+              ? bump(b.maxTokensPerRun, ext?.addTokensPerRun, 50_000)
+              : b.maxTokensPerRun,
+          maxTurnsPerRun:
+            ext?.addTurnsPerRun !== undefined || (ext === undefined && b.maxTurnsPerRun !== null)
+              ? bump(b.maxTurnsPerRun, ext?.addTurnsPerRun, 10)
+              : b.maxTurnsPerRun,
+          maxDurationSec:
+            ext?.addDurationSec !== undefined || (ext === undefined && b.maxDurationSec !== null)
+              ? bump(b.maxDurationSec, ext?.addDurationSec, 300)
+              : b.maxDurationSec,
+          maxDailyTokens:
+            ext?.addDailyTokens !== undefined || (ext === undefined && b.maxDailyTokens !== null)
+              ? bump(b.maxDailyTokens, ext?.addDailyTokens, 100_000)
+              : b.maxDailyTokens,
+          maxDailySpendUsd:
+            ext?.addDailySpendUsd !== undefined ||
+            (ext === undefined && b.maxDailySpendUsd !== null)
+              ? b.maxDailySpendUsd === null
+                ? null
+                : Number(
+                    (
+                      b.maxDailySpendUsd +
+                      (ext?.addDailySpendUsd ?? Math.max(5, b.maxDailySpendUsd * 0.5))
+                    ).toFixed(2),
+                  )
+              : b.maxDailySpendUsd,
+        };
+        yield* profiles
+          .updateProfile({
+            botId: item.botId,
+            paused: false,
+            budget: nextBudget,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new AgyNeedsYouError({
+                  operation: "extend_budget_resume",
+                  itemId: item.id,
+                  message: "Failed to persist extended budget.",
+                  cause,
+                }),
+            ),
+          );
+        if (Option.isSome(budgetsOpt)) {
+          yield* budgetsOpt.value.getUsageSnapshot(item.botId).pipe(Effect.ignore);
+        }
+        let dispatchedCommandId: CommandId | null = null;
+        if (item.threadId !== null) {
+          dispatchedCommandId = yield* dispatchMessageToThread(
+            item.threadId,
+            input.instruction ?? "Budget extended by user. Resume your previous task.",
+            "agy-ny-budget-resume",
+          );
+        }
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "resolved",
+          snoozedUntil: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+        if (Option.isSome(presenceOpt)) {
+          yield* presenceOpt.value.setBlockedReason(item.botId, null).pipe(Effect.ignore);
+        }
+        return {
+          item: updated,
+          resolved: true,
+          dispatchedCommandId,
+          message: "Bot budget extended and resumed.",
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "redirect": {
+        if (item.botId === null || input.instruction === undefined) {
+          return yield* new AgyNeedsYouError({
+            operation: "redirect",
+            itemId: item.id,
+            message: "Redirect requires both a botId on the item and an instruction.",
+          });
+        }
+        let dispatchedCommandId: CommandId | null = null;
+        if (Option.isSome(runControlOpt)) {
+          const ctrl = yield* runControlOpt.value
+            .control({
+              botId: item.botId,
+              action: "redirect",
+              instruction: input.instruction,
+              ...(item.threadId === null ? {} : { threadId: item.threadId }),
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AgyNeedsYouError({
+                    operation: "redirect",
+                    itemId: item.id,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            );
+          dispatchedCommandId = ctrl.dispatchedCommandId
+            ? CommandId.make(ctrl.dispatchedCommandId)
+            : null;
+        } else if (item.threadId !== null) {
+          dispatchedCommandId = yield* dispatchMessageToThread(
+            item.threadId,
+            input.instruction,
+            "agy-ny-redirect",
+          );
+        }
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "resolved",
+          snoozedUntil: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+        return {
+          item: updated,
+          resolved: true,
+          dispatchedCommandId,
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "land_worktree": {
+        const swarm = Option.getOrUndefined(swarmOpt);
+        const memberName = item.memberName;
+        if (swarm !== undefined && item.threadId !== null && memberName !== null) {
+          const message = yield* swarm.land(item.threadId, { name: memberName }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AgyNeedsYouError({
+                  operation: "land_worktree",
+                  itemId: item.id,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          );
+          const updated: AgyNeedsYouItem = {
+            ...item,
+            status: "resolved",
+            snoozedUntil: null,
+            updatedAt: nowIso,
+          };
+          yield* persistRow(updated, decoded.workflowResume);
+          return { item: updated, resolved: true, message } satisfies AgyNeedsYouResolveResult;
+        }
+        return yield* new AgyNeedsYouError({
+          operation: "land_worktree",
+          itemId: item.id,
+          message: "Swarm worktree context (threadId and memberName) is required to land worktree.",
+        });
+      }
+
+      case "apply_learnings": {
+        const consolidationId = item.deliverableRef?.consolidationId;
+        if (consolidationId === undefined) {
+          return yield* new AgyNeedsYouError({
+            operation: "apply_learnings",
+            itemId: item.id,
+            message: "No swarm consolidation proposal is linked to this item.",
+          });
+        }
+        const rows = yield* db.sql<{ readonly id: string; readonly status: string }>`
+          SELECT id, status FROM agy_swarm_consolidations WHERE id = ${consolidationId} LIMIT 1
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgyNeedsYouError({
+                operation: "apply_learnings",
+                itemId: item.id,
+                message: "Failed to check swarm consolidation proposal.",
+                cause,
+              }),
+          ),
+        );
+        if (rows[0] === undefined) {
+          return yield* new AgyNeedsYouError({
+            operation: "apply_learnings",
+            itemId: item.id,
+            message: `Swarm consolidation "${consolidationId}" was not found.`,
+          });
+        }
+        yield* db.sql`
+          UPDATE agy_swarm_consolidations
+          SET status = 'applied', applied_at = ${nowIso}
+          WHERE id = ${consolidationId}
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgyNeedsYouError({
+                operation: "apply_learnings",
+                itemId: item.id,
+                message: "Failed to apply swarm consolidation proposal.",
+                cause,
+              }),
+          ),
+        );
+        const updated: AgyNeedsYouItem = {
+          ...item,
+          status: "resolved",
+          snoozedUntil: null,
+          updatedAt: nowIso,
+        };
+        yield* persistRow(updated, decoded.workflowResume);
+        return {
+          item: updated,
+          resolved: true,
+          message: "Swarm learnings applied.",
+        } satisfies AgyNeedsYouResolveResult;
+      }
+
+      case "dismiss": {
+        const result = yield* dismiss({ itemId: item.id });
+        return { item: result.item, resolved: true } satisfies AgyNeedsYouResolveResult;
+      }
+    }
+  });
+
+  const handleRuntimeRequestEvent = Effect.fn("AgyNeedsYouService.handleRuntimeRequestEvent")(
+    function* (threadId: ThreadId, request: OrchestrationV2RuntimeRequest) {
+      const itemId = `req:${request.id}`;
+      if (request.status === "pending") {
+        const [bot, shell, records] = yield* Effect.all([
+          bots.threadOwner(threadId).pipe(Effect.orElseSucceed(() => null)),
+          projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)),
+          projections
+            .getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["approval_request", "user_input_request"],
+            })
+            .pipe(Effect.orElseSucceed(() => null)),
+        ]);
+
+        const isQuestion = request.kind === "user_input";
+        const kind: AgyNeedsYouKind = isQuestion ? "question" : "approval";
+        const source: AgyNeedsYouSource =
+          bot !== null ? "bot" : shell?.lineage?.swarmMember === true ? "swarm" : "bot";
+        const priority: AgyNeedsYouPriority = request.kind === "command" ? "critical" : "high";
+
+        let title = isQuestion
+          ? `Question from ${bot?.name ?? shell?.title ?? "agent"}`
+          : `Approval requested by ${bot?.name ?? shell?.title ?? "agent"}`;
+        let summary = isQuestion
+          ? "The agent is waiting for your input to continue."
+          : `Permission required for ${request.kind}.`;
+        let detail: string | null = null;
+        const questionOptions: Array<AgyNeedsYouQuestionOption> = [];
+
+        if (records !== null) {
+          for (const turnItem of records.turnItems) {
+            if (turnItem.type === "approval_request" && turnItem.requestId === request.id) {
+              if (turnItem.title?.trim()) title = turnItem.title.trim();
+              const body = turnItem.prompt?.trim() || turnItem.reason?.trim() || "";
+              if (body.length > 0) {
+                summary = body.slice(0, 500);
+                detail = body;
+              }
+            } else if (
+              turnItem.type === "user_input_request" &&
+              turnItem.requestId === request.id
+            ) {
+              const firstQ = turnItem.questions[0];
+              if (firstQ !== undefined) {
+                title = firstQ.header.trim() || title;
+                summary = firstQ.question.trim() || summary;
+                for (const opt of firstQ.options) {
+                  questionOptions.push({
+                    id: opt.label,
+                    label: opt.label,
+                    description: opt.description,
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        const providerSessionId =
+          request.responseCapability.type === "live"
+            ? request.responseCapability.providerSessionId
+            : null;
+
+        yield* upsertItem({
+          id: itemId,
+          kind,
+          source,
+          priority,
+          status: "open",
+          botId: bot?.id ?? null,
+          threadId,
+          providerSessionId,
+          requestId: request.id,
+          title,
+          summary,
+          detail,
+          questionOptions,
+          quickActions: defaultQuickActionsForKind(kind),
+        }).pipe(Effect.ignore);
+        return;
+      }
+
+      // Terminal runtime request: automatically resolve or dismiss matching Needs You item.
+      const existing = yield* loadDecodedRow(itemId).pipe(Effect.orElseSucceed(() => null));
+      if (existing === null) return;
+      if (existing.item.status === "open" || existing.item.status === "snoozed") {
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        const nextStatus: AgyNeedsYouStatus =
+          request.status === "resolved" ? "resolved" : "dismissed";
+        yield* persistRow(
+          {
+            ...existing.item,
+            status: nextStatus,
+            snoozedUntil: null,
+            updatedAt: nowIso,
+          },
+          existing.workflowResume,
+        ).pipe(Effect.ignore);
+      }
+    },
+  );
+
+  const processTimersNow = Effect.fn("AgyNeedsYouService.processTimersNow")(function* () {
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+
+    // 1. Auto-reopen expired snoozes.
+    const dueSnoozes = yield* db.sql<NeedsYouRow>`
+      SELECT *
+      FROM agy_needs_you_items
+      WHERE status = 'snoozed' AND snoozed_until IS NOT NULL AND snoozed_until <= ${nowIso}
+    `.pipe(Effect.orElseSucceed(() => []));
+    for (const row of dueSnoozes) {
+      const decoded = parseRow(row);
+      yield* persistRow(
+        {
+          ...decoded.item,
+          status: "open",
+          snoozedUntil: null,
+          updatedAt: nowIso,
+        },
+        decoded.workflowResume,
+      ).pipe(Effect.ignore);
+    }
+
+    // 2. Expire stale auth handoffs past TTL.
+    const expiredHandoffs = yield* db.sql<NeedsYouRow>`
+      SELECT *
+      FROM agy_needs_you_items
+      WHERE kind = 'auth_handoff'
+        AND status IN ('open', 'snoozed')
+        AND expires_at IS NOT NULL
+        AND expires_at <= ${nowIso}
+    `.pipe(Effect.orElseSucceed(() => []));
+    for (const row of expiredHandoffs) {
+      const decoded = parseRow(row);
+      yield* releaseAuthHandoffResources(decoded.item).pipe(Effect.ignore);
+      yield* persistRow(
+        {
+          ...decoded.item,
+          status: "dismissed",
+          snoozedUntil: null,
+          summary: `${decoded.item.summary} (Handoff expired after TTL.)`.slice(0, 2000),
+          updatedAt: nowIso,
+        },
+        decoded.workflowResume,
+      ).pipe(Effect.ignore);
+    }
+  });
+
+  // Restore durable open auth_handoff items on server startup so resume/cancel survives restarts.
+  const restoreDurableHandoffsOnStartup = Effect.fn(
+    "AgyNeedsYouService.restoreDurableHandoffsOnStartup",
+  )(function* () {
+    yield* processTimersNow();
+    const activeHandoffs = yield* db.sql<NeedsYouRow>`
+      SELECT *
+      FROM agy_needs_you_items
+      WHERE kind = 'auth_handoff' AND status IN ('open', 'snoozed')
+    `.pipe(Effect.orElseSucceed(() => []));
+    const browser = Option.getOrUndefined(browserOpt);
+    for (const row of activeHandoffs) {
+      const decoded = parseRow(row);
+      const handoff = decoded.item.authHandoff;
+      if (handoff === null) continue;
+      yield* acquireProfilePermit(handoff.browserProfileId, handoff.handoffId).pipe(Effect.ignore);
+      if (browser?.beginHandoffGate !== undefined && handoff.previewTabId !== null) {
+        yield* browser
+          .beginHandoffGate({
+            tabId: handoff.previewTabId,
+            handoffId: handoff.handoffId,
+            threadId: decoded.item.threadId ?? undefined,
+          })
+          .pipe(Effect.ignore);
+      }
+    }
+  });
+
+  const streamDeltas = (input?: AgyNeedsYouSubscribeInput): Stream.Stream<AgyNeedsYouDelta> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const includeHistory = input?.includeHistory === true;
+        const wakeQueue = yield* Queue.sliding<void>(1);
+        const sub: SubscriberState = {
+          includeHistory,
+          dirtyIds: new Set(),
+          removedIds: new Set(),
+          wakeQueue,
+        };
+        yield* Ref.update(subscribersRef, (current) => {
+          const next = new Set(current);
+          next.add(sub);
+          return next;
+        });
+        yield* Effect.addFinalizer(() =>
+          Ref.update(subscribersRef, (current) => {
+            const next = new Set(current);
+            next.delete(sub);
+            return next;
+          }).pipe(Effect.andThen(Queue.shutdown(wakeQueue))),
+        );
+
+        const initialItems = yield* listItems(input).pipe(Effect.orElseSucceed(() => []));
+        const counts = yield* countOpenSummary();
+        const initialSeq = yield* Ref.updateAndGet(seqRef, (n) => n + 1);
+        const initialFrame: AgyNeedsYouDelta = {
+          seq: initialSeq,
+          fullSnapshot: true,
+          upserts: initialItems,
+          removedIds: [],
+          openCount: counts.openCount,
+          criticalCount: counts.criticalCount,
+        };
+
+        const updates = Stream.unfold(undefined as void, () =>
+          Effect.gen(function* () {
+            for (;;) {
+              yield* Queue.take(wakeQueue);
+              if (deltaCoalesceMs > 0) {
+                yield* Effect.sleep(Duration.millis(deltaCoalesceMs));
+              }
+              yield* Queue.clear(wakeQueue);
+
+              const dirty = [...sub.dirtyIds];
+              const removed = [...sub.removedIds];
+              sub.dirtyIds.clear();
+              sub.removedIds.clear();
+              if (dirty.length === 0 && removed.length === 0) continue;
+
+              const upserts: Array<AgyNeedsYouItem> = [];
+              const finalRemoved = new Set<string>(removed);
+              for (const id of dirty) {
+                const decoded = yield* loadDecodedRow(id).pipe(Effect.orElseSucceed(() => null));
+                if (decoded === null) {
+                  finalRemoved.add(id);
+                  continue;
+                }
+                if (
+                  !includeHistory &&
+                  (decoded.item.status === "resolved" || decoded.item.status === "dismissed")
+                ) {
+                  // Still emit the status transition so subscribed clients can move/remove cleanly.
+                  upserts.push(decoded.item);
+                } else {
+                  upserts.push(decoded.item);
+                }
+              }
+
+              const nextCounts = yield* countOpenSummary();
+              const seq = yield* Ref.updateAndGet(seqRef, (n) => n + 1);
+              const delta: AgyNeedsYouDelta = {
+                seq,
+                fullSnapshot: false,
+                upserts,
+                removedIds: [...finalRemoved],
+                openCount: nextCounts.openCount,
+                criticalCount: nextCounts.criticalCount,
+              };
+              return [delta, undefined] as const;
+            }
+          }),
+        );
+
+        return Stream.concat(Stream.succeed(initialFrame), updates);
+      }),
+    );
+
+  // Restore durable handoffs on startup, then subscribe to live runtime-request events.
+  yield* restoreDurableHandoffsOnStartup();
+
+  yield* forkParked(
+    eventSink.stream({ eventTypes: ["runtime-request.updated"], bounded: false }).pipe(
+      Stream.runForEach((stored) => {
+        const event = stored.event as OrchestrationV2DomainEvent;
+        if (event.type !== "runtime-request.updated") return Effect.void;
+        return handleRuntimeRequestEvent(event.threadId, event.payload).pipe(Effect.ignoreCause);
+      }),
+      Effect.ignoreCause,
+    ),
+  );
+
+  if (pollIntervalMs > 0) {
+    yield* processTimersNow().pipe(
+      Effect.ignoreCause,
+      Effect.repeat(Schedule.spaced(Duration.millis(pollIntervalMs))),
+      Effect.forkIn(serviceScope),
+    );
+  }
+
+  // Ensure botStore is referenced cleanly for future lookups if needed.
+  void botStore;
+
+  const registerWorkflowResumeHandler = Effect.fn(
+    "AgyNeedsYouService.registerWorkflowResumeHandler",
+  )((handler: WorkflowResumeHandler) => Ref.set(workflowResumeHandlerRef, handler));
+
+  return AgyNeedsYouService.of({
+    listItems,
+    getItem,
+    streamDeltas,
+    upsertItem,
+    requestHumanHandoff,
+    resolve,
+    snooze,
+    unsnooze,
+    dismiss,
+    reopen,
+    processTimersNow,
+    withBrowserProfileLock,
+    registerWorkflowResumeHandler,
+  });
+});
+
+export const layer = Layer.effect(AgyNeedsYouService, make());
+export const layerWithOptions = (options: AgyNeedsYouOptions) =>
+  Layer.effect(AgyNeedsYouService, make(options));

@@ -5,8 +5,10 @@ import {
   BotHandle,
   BotId,
   EnvironmentId,
+  PreviewTabId,
   ProjectId,
   ProviderInstanceId,
+  SpaceId,
   ThreadId,
   type BotRecord,
   type ModelSelection,
@@ -21,11 +23,14 @@ import * as Stream from "effect/Stream";
 import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgyLayers from "../../../agy/AgyLayers.ts";
 import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
+import * as AgyNeedsYouService from "../../../agy/needsYou/AgyNeedsYouService.ts";
+import * as AgySpaceService from "../../../agy/spaces/AgySpaceService.ts";
 import * as BotConnectedAppsService from "../../../bots/BotConnectedAppsService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as BotApps from "../bots/apps.ts";
@@ -159,6 +164,17 @@ const makeContextLayer = (input: {
           return { content: [{ type: "text" as const, text: `ran:${tool}` }], isError: false };
         }),
     }),
+    Layer.succeed(AgyNeedsYouService.AgyNeedsYouService, {
+      requestHumanHandoff: (req: AgyNeedsYouService.AgyRequestHumanHandoffInput) =>
+        Effect.succeed({
+          status: "paused_waiting_human" as const,
+          handoffId: "handoff:mcp-test-1",
+          itemId: "handoff:mcp-test-1",
+          previewTabId: req.previewTabId ?? null,
+          browserProfileId: req.browserProfileId ?? null,
+          expiresAt: "2026-12-07T00:45:00.000Z",
+        }),
+    } as unknown as AgyNeedsYouService.AgyNeedsYouService["Service"]),
   );
   return {
     serviceLayer,
@@ -170,7 +186,14 @@ const makeContextLayer = (input: {
 
 const runTool = <A>(
   toolkit: Effect.Success<typeof AgyBotsV2Toolkit>,
-  name: "bot_memory_query" | "bot_memory_upsert" | "bot_memory_pin",
+  name:
+    | "bot_memory_query"
+    | "bot_memory_upsert"
+    | "bot_memory_pin"
+    | "bot_request_human_handoff"
+    | "space_list"
+    | "space_read"
+    | "space_write",
   input: Record<string, unknown>,
 ) =>
   toolkit.handle(name as never, input as never).pipe(
@@ -476,6 +499,94 @@ describe("bots/apps.ts allowedToolScopes enforcement", () => {
           assert.isTrue(Exit.isFailure(callExit));
           assert.deepEqual(calledTools, []);
         }).pipe(Effect.provide(failingProfileLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "exposes bot_request_human_handoff with AsksPerson:true and enforces space membership and readOnly guards",
+    () =>
+      Effect.gen(function* () {
+        // Verify AsksPerson annotation on bot_request_human_handoff.
+        const handoffTool = AgyBotsV2Toolkit.tools.bot_request_human_handoff;
+        const asksPerson = handoffTool.annotations.mapUnsafe.get(McpClientInput.AsksPerson.key);
+        assert.equal(asksPerson, true);
+
+        const { handlerLayer } = makeContextLayer({ callerThread: makeShell(adaThreadId) });
+        yield* Effect.gen(function* () {
+          const toolkit = yield* AgyBotsV2Toolkit;
+          const spaces = yield* AgySpaceService.AgySpaceService;
+          const db = yield* AgyDatabase.AgyDatabase;
+
+          const handoff = yield* runTool<{
+            readonly status: string;
+            readonly handoffId: string;
+            readonly previewTabId: string | null;
+          }>(toolkit, "bot_request_human_handoff", {
+            reason: "2fa",
+            instructions: "Complete 2FA challenge",
+            previewTabId: PreviewTabId.make("tab:1"),
+          });
+          assert.equal(handoff.isFailure, false);
+          assert.equal(handoff.result.status, "paused_waiting_human");
+          assert.equal(handoff.result.previewTabId, "tab:1");
+
+          const memberSpace = yield* spaces.upsert({
+            id: SpaceId.make("space:ada-room"),
+            name: "Ada Room",
+            memberBotIds: [botAdaId],
+          });
+          const foreignSpace = yield* spaces.upsert({
+            id: SpaceId.make("space:other-room"),
+            name: "Other Room",
+            memberBotIds: [botOtherId],
+          });
+
+          const listed = yield* runTool<{
+            readonly spaces: ReadonlyArray<{ readonly id: string }>;
+          }>(toolkit, "space_list", {});
+          assert.equal(listed.isFailure, false);
+          assert.deepEqual(
+            listed.result.spaces.map((s) => s.id),
+            [memberSpace.space.id],
+          );
+
+          const written = yield* runTool<{ readonly created: boolean }>(toolkit, "space_write", {
+            spaceId: memberSpace.space.id,
+            relativePath: "summary.md",
+            content: "Hello from Ada",
+          });
+          assert.equal(written.isFailure, false);
+          assert.equal(written.result.created, true);
+
+          const readBack = yield* runTool<{ readonly content: string }>(toolkit, "space_read", {
+            spaceId: memberSpace.space.id,
+            relativePath: "summary.md",
+          });
+          assert.equal(readBack.isFailure, false);
+          assert.equal(readBack.result.content, "Hello from Ada");
+
+          // Non-member space write is rejected.
+          const deniedWrite = yield* runTool<{ readonly code: string }>(toolkit, "space_write", {
+            spaceId: foreignSpace.space.id,
+            relativePath: "nope.md",
+            content: "Denied",
+          });
+          assert.equal(deniedWrite.isFailure, true);
+          assert.equal(deniedWrite.result.code, "capability_denied");
+
+          // Marking caller thread read_only in agy_swarm_bot_threads blocks space_write!
+          yield* db.sql`
+            INSERT INTO agy_swarm_bot_threads (thread_id, bot_id, swarm_id, member_name, read_only, created_at)
+            VALUES (${adaThreadId}, ${botAdaId}, 'swarm-ro', 'ada', 1, ${NOW})
+          `;
+          const readOnlyWrite = yield* runTool<{ readonly code: string }>(toolkit, "space_write", {
+            spaceId: memberSpace.space.id,
+            relativePath: "blocked.md",
+            content: "Should fail",
+          });
+          assert.equal(readOnlyWrite.isFailure, true);
+          assert.equal(readOnlyWrite.result.code, "capability_denied");
+        }).pipe(Effect.provide(handlerLayer), Effect.scoped);
       }),
   );
 });

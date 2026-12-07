@@ -59,7 +59,12 @@ import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { archivedRoutineBot, archivedRoutineMessage } from "../bots/BotRoutineHold.ts";
+import {
+  archivedRoutineBot,
+  archivedRoutineMessage,
+  pausedRoutineBot,
+  pausedRoutineMessage,
+} from "../bots/BotRoutineHold.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -1172,6 +1177,14 @@ export const layer = Layer.effect(
           if (webhook !== undefined) return yield* new WebhookDeliverySkipped({ reason: message });
           if (trigger !== "scheduled") return yield* taskError(message, { taskId: active.id });
           yield* rescheduleMissedRun(active, startedAt, "bot archived");
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
+        const pausedBy = yield* pausedRoutineBot(botStore, active.threadId);
+        if (pausedBy !== null) {
+          const message = pausedRoutineMessage(pausedBy);
+          if (webhook !== undefined) return yield* new WebhookDeliverySkipped({ reason: message });
+          if (trigger !== "scheduled") return yield* taskError(message, { taskId: active.id });
+          yield* rescheduleMissedRun(active, startedAt, "bot paused");
           return { task: active, threadId: null, dispatchFailed: false };
         }
         // A thread that stays busy would otherwise collect one copy of the

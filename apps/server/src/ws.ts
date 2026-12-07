@@ -169,11 +169,19 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as AgySwarm from "./agy/swarm/AgySwarm.ts";
 import * as AgyBotArchetypeService from "./agy/bots/AgyBotArchetypeService.ts";
+import * as AgyBotAuditService from "./agy/bots/AgyBotAuditService.ts";
 import * as AgyBotPresenceService from "./agy/bots/AgyBotPresenceService.ts";
 import * as AgyBotProfileService from "./agy/bots/AgyBotProfileService.ts";
+import * as AgyBotRunControlService from "./agy/bots/AgyBotRunControlService.ts";
 import * as AgyBotStructuredMemoryService from "./agy/bots/AgyBotStructuredMemoryService.ts";
+import * as AgyBotTriggerEngine from "./agy/bots/AgyBotTriggerEngine.ts";
 import * as AgyBudgetStore from "./agy/bots/AgyBudgetStore.ts";
+import * as AgyPlaybookVersionService from "./agy/bots/AgyPlaybookVersionService.ts";
+import * as AgyWorkflowReplayService from "./agy/bots/AgyWorkflowReplayService.ts";
+import * as AgyNeedsYouService from "./agy/needsYou/AgyNeedsYouService.ts";
+import * as AgySpaceService from "./agy/spaces/AgySpaceService.ts";
 import { makeAgyBotsV2Handlers } from "./agy/ws/agyBotsV2Handlers.ts";
+import { makeAgyNeedsYouSpacesHandlers } from "./agy/ws/agyNeedsYouSpacesHandlers.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotMemoryService from "./bots/BotMemoryService.ts";
 import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
@@ -2204,6 +2212,19 @@ export const layerWsRpc = (
       const agyBotStructuredMemory = yield* Effect.serviceOption(
         AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
       );
+      const agyPlaybookVersions = yield* Effect.serviceOption(
+        AgyPlaybookVersionService.AgyPlaybookVersionService,
+      );
+      const agyBotTriggers = yield* Effect.serviceOption(AgyBotTriggerEngine.AgyBotTriggerEngine);
+      const agyBotAudit = yield* Effect.serviceOption(AgyBotAuditService.AgyBotAuditService);
+      const agyBotRunControl = yield* Effect.serviceOption(
+        AgyBotRunControlService.AgyBotRunControlService,
+      );
+      const agyWorkflowReplay = yield* Effect.serviceOption(
+        AgyWorkflowReplayService.AgyWorkflowReplayService,
+      );
+      const agyNeedsYou = yield* Effect.serviceOption(AgyNeedsYouService.AgyNeedsYouService);
+      const agySpaces = yield* Effect.serviceOption(AgySpaceService.AgySpaceService);
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -2842,10 +2863,21 @@ export const layerWsRpc = (
         archetypes: agyBotArchetypes,
         structuredMemory: agyBotStructuredMemory,
       });
+      const agyNeedsYouSpacesHandlers = makeAgyNeedsYouSpacesHandlers({
+        botStore,
+        playbookVersions: agyPlaybookVersions,
+        triggers: agyBotTriggers,
+        audit: agyBotAudit,
+        runControl: agyBotRunControl,
+        workflowReplay: agyWorkflowReplay,
+        needsYou: agyNeedsYou,
+        spaces: agySpaces,
+      });
 
       const handlers = ServerWsRpcGroup.of({
         ...botsRpcHandlers,
         ...agyBotsV2Handlers,
+        ...agyNeedsYouSpacesHandlers,
         ...(yield* makeR3MoveInRpcHandlers),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -5003,6 +5035,19 @@ export const layer = Layer.unwrap(
     const agyBotStructuredMemory = yield* Effect.serviceOption(
       AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
     );
+    const agyPlaybookVersions = yield* Effect.serviceOption(
+      AgyPlaybookVersionService.AgyPlaybookVersionService,
+    );
+    const agyBotTriggers = yield* Effect.serviceOption(AgyBotTriggerEngine.AgyBotTriggerEngine);
+    const agyBotAudit = yield* Effect.serviceOption(AgyBotAuditService.AgyBotAuditService);
+    const agyBotRunControl = yield* Effect.serviceOption(
+      AgyBotRunControlService.AgyBotRunControlService,
+    );
+    const agyWorkflowReplay = yield* Effect.serviceOption(
+      AgyWorkflowReplayService.AgyWorkflowReplayService,
+    );
+    const agyNeedsYou = yield* Effect.serviceOption(AgyNeedsYouService.AgyNeedsYouService);
+    const agySpaces = yield* Effect.serviceOption(AgySpaceService.AgySpaceService);
     const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const threadMove = yield* ThreadMove.ThreadMove;
@@ -5153,6 +5198,36 @@ export const layer = Layer.unwrap(
                         AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
                         agyBotStructuredMemory.value,
                       )
+                    : Layer.empty,
+                  agyPlaybookVersions._tag === "Some"
+                    ? Layer.succeed(
+                        AgyPlaybookVersionService.AgyPlaybookVersionService,
+                        agyPlaybookVersions.value,
+                      )
+                    : Layer.empty,
+                  agyBotTriggers._tag === "Some"
+                    ? Layer.succeed(AgyBotTriggerEngine.AgyBotTriggerEngine, agyBotTriggers.value)
+                    : Layer.empty,
+                  agyBotAudit._tag === "Some"
+                    ? Layer.succeed(AgyBotAuditService.AgyBotAuditService, agyBotAudit.value)
+                    : Layer.empty,
+                  agyBotRunControl._tag === "Some"
+                    ? Layer.succeed(
+                        AgyBotRunControlService.AgyBotRunControlService,
+                        agyBotRunControl.value,
+                      )
+                    : Layer.empty,
+                  agyWorkflowReplay._tag === "Some"
+                    ? Layer.succeed(
+                        AgyWorkflowReplayService.AgyWorkflowReplayService,
+                        agyWorkflowReplay.value,
+                      )
+                    : Layer.empty,
+                  agyNeedsYou._tag === "Some"
+                    ? Layer.succeed(AgyNeedsYouService.AgyNeedsYouService, agyNeedsYou.value)
+                    : Layer.empty,
+                  agySpaces._tag === "Some"
+                    ? Layer.succeed(AgySpaceService.AgySpaceService, agySpaces.value)
                     : Layer.empty,
                   Layer.succeed(PreviewAutomationBroker.PreviewAutomationBroker, previewAutomation),
                   Layer.succeed(

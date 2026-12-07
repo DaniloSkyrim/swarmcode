@@ -2,23 +2,36 @@ import {
   AGY_BOT_MEMORY_CONTENT_MAX_LENGTH,
   AGY_BOT_MEMORY_TAGS_MAX_COUNT,
   AGY_BOT_MEMORY_TITLE_MAX_LENGTH,
+  AGY_SPACE_ARTIFACT_MAX_BYTES,
+  AgyAuthHandoffReason,
   AgyBotMemoryCategory,
   AgyBotMemoryEntry,
   AgyBotMemorySource,
   AgyBotMemorySourceRef,
+  AgySpace,
+  AgySpaceArtifact,
+  AgySpaceArtifactPath,
   BotId,
+  BrowserProfileId,
+  IsoDateTime,
   NonNegativeInt,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  PreviewTabId,
+  SpaceId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgyBotStructuredMemoryService from "../../../agy/bots/AgyBotStructuredMemoryService.ts";
+import * as AgyNeedsYouService from "../../../agy/needsYou/AgyNeedsYouService.ts";
+import * as AgySpaceService from "../../../agy/spaces/AgySpaceService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -108,8 +121,112 @@ const BotMemoryPinTool = Tool.make("bot_memory_pin", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
 
+const BotRequestHumanHandoffTool = Tool.make("bot_request_human_handoff", {
+  ...shared,
+  dependencies: [...shared.dependencies, AgyNeedsYouService.AgyNeedsYouService],
+  description:
+    "Pause browser automation and ask the human to complete login, 2FA, CAPTCHA, OAuth, or another manual step in the live browser takeover panel. Returns paused_waiting_human immediately so the turn can end cleanly; the user's Done, Resume action automatically continues the thread.",
+  parameters: Schema.Struct({
+    reason: AgyAuthHandoffReason,
+    instructions: TrimmedNonEmptyString.check(Schema.isMaxLength(2_000)),
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(240))),
+    url: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(2_048)))),
+    previewTabId: Schema.optional(Schema.NullOr(PreviewTabId)),
+    browserProfileId: Schema.optional(Schema.NullOr(BrowserProfileId)),
+    ttlMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 240 }))),
+  }),
+  success: Schema.Struct({
+    status: Schema.Literal("paused_waiting_human"),
+    handoffId: TrimmedNonEmptyString,
+    itemId: TrimmedNonEmptyString,
+    previewTabId: Schema.NullOr(PreviewTabId),
+    browserProfileId: Schema.NullOr(BrowserProfileId),
+    expiresAt: IsoDateTime,
+  }),
+})
+  .annotate(Tool.Title, "Request human browser handoff")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpClientInput.AsksPerson, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const spaceDependencies = [
+  ...shared.dependencies,
+  AgySpaceService.AgySpaceService,
+  AgyDatabase.AgyDatabase,
+];
+
+const SpaceListTool = Tool.make("space_list", {
+  ...shared,
+  dependencies: spaceDependencies,
+  description:
+    "List shared multi-bot spaces available to the calling bot or user (including shared context and artifact counts).",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    includeArchived: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    spaces: Schema.Array(AgySpace),
+  }),
+})
+  .annotate(Tool.Title, "List shared spaces")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const SpaceReadTool = Tool.make("space_read", {
+  ...shared,
+  dependencies: spaceDependencies,
+  description:
+    "Read a text artifact from a shared multi-bot space by relative POSIX path. Bots may only read from spaces they are members of.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    spaceId: SpaceId,
+    relativePath: AgySpaceArtifactPath,
+  }),
+  success: Schema.Struct({
+    artifact: AgySpaceArtifact,
+    content: Schema.String,
+  }),
+})
+  .annotate(Tool.Title, "Read shared space artifact")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const SpaceWriteTool = Tool.make("space_write", {
+  ...shared,
+  dependencies: spaceDependencies,
+  description:
+    "Write or update a text artifact in a shared multi-bot space. Bots must be members of the space; read-only swarm workers are rejected.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    spaceId: SpaceId,
+    relativePath: AgySpaceArtifactPath,
+    content: Schema.String.check(Schema.isMaxLength(AGY_SPACE_ARTIFACT_MAX_BYTES)),
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+    mimeType: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+    expectedSha256: Schema.optional(
+      Schema.NullOr(TrimmedNonEmptyString.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+    ),
+  }),
+  success: Schema.Struct({
+    artifact: AgySpaceArtifact,
+    created: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Title, "Write shared space artifact")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+
 export const AgyBotsV2Toolkit = Toolkit.make(
   BotMemoryQueryTool,
   BotMemoryUpsertTool,
   BotMemoryPinTool,
+  BotRequestHumanHandoffTool,
+  SpaceListTool,
+  SpaceReadTool,
+  SpaceWriteTool,
 );

@@ -21,6 +21,7 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
+import * as AgyNeedsYouService from "../needsYou/AgyNeedsYouService.ts";
 import * as AgyBotPresenceService from "./AgyBotPresenceService.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
 import * as AgyBudgetStore from "./AgyBudgetStore.ts";
@@ -77,6 +78,7 @@ const make = Effect.gen(function* () {
   const profiles = yield* AgyBotProfileService.AgyBotProfileService;
   const budgets = yield* AgyBudgetStore.AgyBudgetStore;
   const presenceOption = yield* Effect.serviceOption(AgyBotPresenceService.AgyBotPresenceService);
+  const needsYouOption = yield* Effect.serviceOption(AgyNeedsYouService.AgyNeedsYouService);
 
   const activeRunsRef = yield* Ref.make<Map<RunId, TrackedBotRun>>(new Map());
   const activeRunByThreadRef = yield* Ref.make<Map<ThreadId, RunId>>(new Map());
@@ -164,6 +166,30 @@ const make = Effect.gen(function* () {
 
     if (profile.budget.onExceed === "pause_and_ask") {
       yield* profiles.setPaused(botId, true).pipe(Effect.ignore);
+    }
+
+    if (Option.isSome(needsYouOption)) {
+      yield* needsYouOption.value
+        .upsertItem({
+          id: `budget:${botId}:${runId}`,
+          kind: "failure_alert",
+          source: "bot",
+          priority: "critical",
+          botId,
+          threadId,
+          title: "Operational budget exceeded",
+          summary: reason ?? "Bot paused after reaching its operational budget.",
+          quickActions: [
+            {
+              id: "extend_budget_resume",
+              label: "Extend Budget & Resume",
+              style: "primary",
+              actionType: "extend_budget_resume",
+            },
+            { id: "dismiss", label: "Dismiss", style: "secondary", actionType: "dismiss" },
+          ],
+        })
+        .pipe(Effect.ignore);
     }
 
     yield* setPresenceBlocked(botId, reason ?? "Operational budget exceeded.");

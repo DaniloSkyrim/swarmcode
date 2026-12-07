@@ -34,6 +34,7 @@ export class SessionControl {
   private pending: Promise<void> = Promise.resolve();
   private readonly handoff = new Set<Promise<void>>();
   private owner: string | null = null;
+  private handoffGate: string | null = null;
   private epoch = 0;
   private closed = false;
 
@@ -46,8 +47,47 @@ export class SessionControl {
     return this.owner;
   }
 
+  get activeHandoffGate() {
+    return this.handoffGate;
+  }
+
   get generation() {
     return this.epoch;
+  }
+
+  /** Locks out agent automation while allowing human viewers to freely take/disconnect. */
+  beginHandoffGate(handoffId: string) {
+    this.assertOpen();
+    if (this.handoffGate !== handoffId) {
+      this.handoffGate = handoffId;
+      this.epoch++;
+      this.onGenerationChange();
+    }
+  }
+
+  /** Releases the persistent auth-handoff gate so agent automation can resume. */
+  clearHandoffGate(handoffId?: string): boolean {
+    if (this.handoffGate === null) return false;
+    if (handoffId !== undefined && this.handoffGate !== handoffId) return false;
+    this.handoffGate = null;
+    this.epoch++;
+    this.onGenerationChange();
+    return true;
+  }
+
+  /** Force-releases any currently attached human viewer controller and drains pending handoffs. */
+  async forceReleaseControl(afterDrain: () => Promise<void> = async () => {}) {
+    if (this.closed) {
+      await this.tail;
+      return;
+    }
+    if (this.owner !== null) {
+      this.changeOwner(null);
+    }
+    await this.enqueue(async () => {
+      await Promise.all(this.handoff);
+      await afterDrain();
+    });
   }
 
   private enqueue<A>(run: () => Promise<A>): Promise<A> {
@@ -118,6 +158,13 @@ export class SessionControl {
           reason: "agentMismatch",
         }),
       );
+    if (this.handoffGate !== null)
+      return Promise.reject(
+        new BrowserControlInterrupted({
+          message: "Waiting for human handoff to finish on this browser tab.",
+          reason: "humanControl",
+        }),
+      );
     if (this.owner !== null)
       return Promise.reject(
         new BrowserControlInterrupted({
@@ -125,11 +172,15 @@ export class SessionControl {
           reason: "humanControl",
         }),
       );
-    return this.action(() => this.agentMayAct(agentId) && this.owner === null, run, deadlineMs);
+    return this.action(
+      () => this.agentMayAct(agentId) && this.owner === null && this.handoffGate === null,
+      run,
+      deadlineMs,
+    );
   }
 
   agentCanActNow(agentId: string) {
-    return this.agentMayAct(agentId) && this.owner === null;
+    return this.agentMayAct(agentId) && this.owner === null && this.handoffGate === null;
   }
 
   /** Read without control or queueing so agents can observe without delaying human input. */
@@ -207,6 +258,7 @@ export class SessionControl {
   async close() {
     if (!this.closed) {
       this.closed = true;
+      this.handoffGate = null;
       this.changeOwner(null);
     }
     await this.tail;

@@ -368,6 +368,10 @@
       "types": "./src/agy/botsV2.ts",
       "default": "./src/agy/botsV2.ts"
     },
+    "./state/agy-needs-you": {
+      "types": "./src/agy/needsYou.ts",
+      "default": "./src/agy/needsYou.ts"
+    },
     "./state/device": {
       "types": "./src/state/device.ts",
       "default": "./src/state/device.ts"

@@ -1,9 +1,11 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
+  type AgyAutonomyApprovalGate,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
   PreviewAutomationRecordingTransferError,
@@ -38,8 +40,10 @@ import {
   toSafeThreadAttachmentSegment,
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
+import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -225,6 +229,71 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
   return { ...recording, id: finalId, path: finalPath };
 });
 
+const BROWSER_SUBMIT_TEXT_PATTERN =
+  /\b(submit|send|confirm|save|pay|checkout|publish|post|delete|order|purchase|apply|sign in|log in)\b/i;
+const hashJson = (value: unknown) => Hash.string(JSON.stringify(value));
+
+const isBrowserSubmitAct = (action: string, decoded: Record<string, unknown>): boolean => {
+  if (action === "type") return decoded.submit === true;
+  if (action === "press") {
+    return typeof decoded.key === "string" && decoded.key.trim().toLowerCase() === "enter";
+  }
+  if (action === "click") {
+    const selector = typeof decoded.selector === "string" ? decoded.selector : "";
+    const text = typeof decoded.text === "string" ? decoded.text : "";
+    const label = typeof decoded.label === "string" ? decoded.label : "";
+    const role = typeof decoded.role === "string" ? decoded.role : "";
+    if (/type\s*=\s*["']?submit/i.test(selector) || /submit/i.test(selector)) return true;
+    if (BROWSER_SUBMIT_TEXT_PATTERN.test(text) || BROWSER_SUBMIT_TEXT_PATTERN.test(label)) {
+      return true;
+    }
+    if (role.toLowerCase() === "button" && BROWSER_SUBMIT_TEXT_PATTERN.test(`${text} ${label}`)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const enforceBrowserSubmitApproval = Effect.fn("PreviewToolkit.enforceBrowserSubmitApproval")(
+  function* (action: string, decoded: Record<string, unknown>) {
+    if (!isBrowserSubmitAct(action, decoded)) return;
+    const scopeOpt = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    const threadId = Option.getOrUndefined(scopeOpt)?.thread?.threadId;
+    if (threadId === undefined) return;
+    const botService = Option.getOrUndefined(yield* Effect.serviceOption(BotService.BotService));
+    const profileService = Option.getOrUndefined(
+      yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService),
+    );
+    if (botService === undefined || profileService === undefined) return;
+    const bot = yield* botService.threadOwner(threadId).pipe(Effect.orElseSucceed(() => null));
+    if (bot === null || bot.archivedAt !== null) return;
+    const gates = yield* profileService
+      .getRequireApprovalFor(bot.id)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<AgyAutonomyApprovalGate> => []));
+    if (!gates.includes("browser_submit")) return;
+
+    const state = `${bot.id}:${action}:${hashJson(decoded)}`;
+    const reply = yield* McpClientInput.answered("bot-browser-submit");
+    const answer =
+      reply !== undefined && reply.state === state
+        ? reply.answer
+        : yield* McpClientInput.askApproval({
+            key: "bot-browser-submit",
+            state,
+            message: `@${bot.handle} requires approval before submitting in the browser (${action}). Approve this action?`,
+          });
+    if (answer !== "accepted") {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message:
+          answer === "declined"
+            ? "The user declined this browser submission."
+            : `Browser submission requires user approval (${answer}).`,
+      });
+    }
+  },
+);
+
 const handlers = {
   preview_dialog: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
@@ -305,10 +374,14 @@ const handlers = {
         )
     ).pipe(
       Effect.flatMap((decoded) =>
-        invokeTargeted<object>(
-          action,
-          decoded,
-          "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+        enforceBrowserSubmitApproval(action, decoded as Record<string, unknown>).pipe(
+          Effect.andThen(
+            invokeTargeted<object>(
+              action,
+              decoded,
+              "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+            ),
+          ),
         ),
       ),
     ),

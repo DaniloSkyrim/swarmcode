@@ -15,7 +15,7 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { AGY_WS_METHODS } from "./agy.ts";
-import { AGY_BOTS_V2_WS_METHODS } from "./agyBots.ts";
+import { AGY_BOTS_V2_WS_METHODS, AgyNeedsYouResolveInput } from "./agyBots.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -131,6 +131,30 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [AGY_BOTS_V2_WS_METHODS.memoryPin]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.memoryDelete]: AuthOrchestrationOperateScope,
   [AGY_BOTS_V2_WS_METHODS.memoryBulkCleanup]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.playbooksVersions]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.playbooksSaveVersion]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.playbooksRollback]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.triggersList]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.triggersUpsert]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.triggersDelete]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.triggersRunNow]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.auditList]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.runControl]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.workflowUpdateSteps]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.workflowReplay]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.needsYouSubscribe]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.needsYouResolve]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.needsYouSnooze]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.needsYouDismiss]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.needsYouReopen]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.spacesList]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.spacesGet]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.spacesReadArtifact]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.spacesUpsert]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.spacesDelete]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.spacesWriteArtifact]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.spacesDeleteArtifact]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsGet]: AuthOrchestrationReadScope,
@@ -163,6 +187,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownOption(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownOption(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownOption(PeerLinkLinkPairingInput);
+const decodeNeedsYouResolve = Schema.decodeUnknownOption(AgyNeedsYouResolveInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -199,6 +224,25 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (method === AGY_BOTS_V2_WS_METHODS.needsYouResolve && input !== undefined) {
+    const payload = decodeNeedsYouResolve(input);
+    const actionType = Option.isSome(payload)
+      ? payload.value.actionType
+      : typeof input === "object" && input !== null && "actionType" in input
+        ? (input as { readonly actionType?: unknown }).actionType
+        : undefined;
+    if (
+      actionType === "open_browser_takeover" ||
+      actionType === "resume_after_auth" ||
+      actionType === "cancel_handoff"
+    ) {
+      return [AuthOrchestrationOperateScope, AuthPreviewOperateScope];
+    }
+    if (actionType === "land_worktree") {
+      return [AuthOrchestrationOperateScope, AuthSourceControlWriteScope];
+    }
+    return [AuthOrchestrationOperateScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

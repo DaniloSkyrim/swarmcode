@@ -1,7 +1,17 @@
-import { type BotId, type BotRecord, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  type BotId,
+  type BotRecord,
+  OrchestratorMcpFailure,
+  type SpaceId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as AgyDatabase from "../../../agy/AgyDatabase.ts";
 import * as AgyBotStructuredMemoryService from "../../../agy/bots/AgyBotStructuredMemoryService.ts";
+import * as AgyNeedsYouService from "../../../agy/needsYou/AgyNeedsYouService.ts";
+import * as AgySpaceService from "../../../agy/spaces/AgySpaceService.ts";
 import { createdOverLink } from "../../../bots/BotLinkAccess.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import { assertNotLinked, fencingLinkOrigin } from "../../linkOrigin.ts";
@@ -21,6 +31,33 @@ const requireBot = Effect.fn("mcp.agyBots.requireBot")(function* (botId: BotId) 
   return bot;
 });
 
+const getSwarmThreadBinding = Effect.fn("mcp.agyBots.getSwarmThreadBinding")(function* (
+  threadId: ThreadId,
+) {
+  const dbOpt = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
+  const db = Option.getOrUndefined(dbOpt);
+  if (db === undefined) return null;
+  const rows = yield* db.sql<{
+    readonly bot_id: string | null;
+    readonly swarm_id: string;
+    readonly member_name: string;
+    readonly read_only: number;
+  }>`
+    SELECT bot_id, swarm_id, member_name, read_only
+    FROM agy_swarm_bot_threads
+    WHERE thread_id = ${threadId}
+    LIMIT 1
+  `.pipe(Effect.orElseSucceed(() => []));
+  const row = rows[0];
+  if (row === undefined) return null;
+  return {
+    botId: row.bot_id as BotId | null,
+    swarmId: row.swarm_id,
+    memberName: row.member_name,
+    readOnly: row.read_only === 1,
+  };
+});
+
 const resolveCallerAndTarget = Effect.fn("mcp.agyBots.resolveCallerAndTarget")(function* (input: {
   readonly requestedBotId?: BotId | undefined;
   readonly action: string;
@@ -33,6 +70,13 @@ const resolveCallerAndTarget = Effect.fn("mcp.agyBots.resolveCallerAndTarget")(f
     callerThread === undefined
       ? null
       : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
+
+  if (input.mutate && callerThread !== undefined) {
+    const binding = yield* getSwarmThreadBinding(callerThread.id);
+    if (binding?.readOnly === true) {
+      return yield* denied("Read-only swarm workers cannot mutate bot memory.");
+    }
+  }
 
   // Stateless swarm workers (swarmMember === true without persistent bot ownership) cannot mutate bot memory.
   if (input.mutate && callerThread?.lineage?.swarmMember === true && callerBot === null) {
@@ -66,6 +110,51 @@ const resolveCallerAndTarget = Effect.fn("mcp.agyBots.resolveCallerAndTarget")(f
   }
 
   return { bot, callerThread, callerBot };
+});
+
+const resolveSpaceAccess = Effect.fn("mcp.agyBots.resolveSpaceAccess")(function* (input: {
+  readonly spaceId: SpaceId;
+  readonly mutate: boolean;
+}) {
+  const context = yield* loadCaller();
+  const bots = yield* BotService.BotService;
+  const spaces = yield* AgySpaceService.AgySpaceService;
+  const callerThread = context.caller;
+  const callerBot =
+    callerThread === undefined
+      ? null
+      : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
+  const binding = callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
+
+  if (input.mutate && binding?.readOnly === true) {
+    return yield* denied("Read-only swarm workers cannot write shared space artifacts.");
+  }
+
+  const origin = fencingLinkOrigin(context);
+  if (origin !== undefined) {
+    if (callerBot === null || !createdOverLink(callerBot, origin)) {
+      yield* assertNotLinked(
+        context,
+        input.mutate ? "write shared space artifacts" : "read shared space artifacts",
+      );
+    }
+  }
+
+  if (callerBot !== null) {
+    if (callerBot.archivedAt !== null) {
+      return yield* denied("Archived bots cannot access shared spaces.");
+    }
+    const isMember = yield* spaces
+      .isBotMember(input.spaceId, callerBot.id)
+      .pipe(Effect.mapError(() => unavailable()));
+    if (!isMember) {
+      return yield* denied(
+        `Bot @${callerBot.handle} is not a member of shared space "${input.spaceId}".`,
+      );
+    }
+  }
+
+  return { callerThread, callerBot, binding };
 });
 
 export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
@@ -151,6 +240,122 @@ export const layer = McpToolAccess.toLayer(AgyBotsV2Toolkit, {
             Effect.catchTags({
               AgyBotMemoryNotFoundError: (error) => Effect.fail(invalid(error.message)),
               AgyBotStructuredMemoryError: () => Effect.fail(unavailable()),
+            }),
+          );
+      }),
+    { linkedCallers: "allowed" },
+  ),
+
+  bot_request_human_handoff: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const context = yield* loadCaller();
+      const bots = yield* BotService.BotService;
+      const needsYou = yield* AgyNeedsYouService.AgyNeedsYouService;
+      const callerThread = context.caller;
+      const callerBot =
+        callerThread === undefined
+          ? null
+          : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
+      const targetThreadId = callerThread?.id ?? callerBot?.mainThreadId ?? null;
+      if (targetThreadId === null) {
+        return yield* invalid(
+          "bot_request_human_handoff requires an active thread or a bot with a main thread.",
+        );
+      }
+      const binding =
+        callerThread === undefined ? null : yield* getSwarmThreadBinding(callerThread.id);
+      const browserProfileId =
+        input.browserProfileId !== undefined
+          ? input.browserProfileId
+          : (callerBot?.browserProfileId ?? null);
+
+      return yield* needsYou
+        .requestHumanHandoff({
+          botId: callerBot?.id ?? binding?.botId ?? null,
+          swarmId: binding?.swarmId ?? null,
+          threadId: targetThreadId,
+          previewTabId: input.previewTabId ?? null,
+          browserProfileId,
+          reason: input.reason,
+          url: input.url ?? null,
+          instructions: input.instructions,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.ttlMinutes === undefined ? {} : { ttlMinutes: input.ttlMinutes }),
+        })
+        .pipe(Effect.mapError((error) => invalid(error.message)));
+    }),
+  ),
+
+  space_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const context = yield* loadCaller();
+      const bots = yield* BotService.BotService;
+      const spaces = yield* AgySpaceService.AgySpaceService;
+      const callerThread = context.caller;
+      const callerBot =
+        callerThread === undefined
+          ? null
+          : yield* bots.threadOwner(callerThread.id).pipe(Effect.mapError(() => unavailable()));
+      const origin = fencingLinkOrigin(context);
+      if (origin !== undefined && (callerBot === null || !createdOverLink(callerBot, origin))) {
+        yield* assertNotLinked(context, "list shared spaces");
+      }
+      return yield* spaces
+        .list({
+          ...(input.includeArchived === undefined
+            ? {}
+            : { includeArchived: input.includeArchived }),
+          ...(callerBot === null ? {} : { botId: callerBot.id }),
+        })
+        .pipe(Effect.mapError(() => unavailable()));
+    }),
+  ),
+
+  space_read: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      yield* resolveSpaceAccess({ spaceId: input.spaceId, mutate: false });
+      const spaces = yield* AgySpaceService.AgySpaceService;
+      return yield* spaces
+        .readArtifact({
+          spaceId: input.spaceId,
+          relativePath: input.relativePath,
+        })
+        .pipe(
+          Effect.catchTags({
+            AgySpaceNotFoundError: (error) => Effect.fail(invalid(error.message)),
+            AgySpacePathError: (error) => Effect.fail(invalid(error.message)),
+            AgySpaceError: () => Effect.fail(unavailable()),
+          }),
+        );
+    }),
+  ),
+
+  space_write: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const { callerBot, binding } = yield* resolveSpaceAccess({
+          spaceId: input.spaceId,
+          mutate: true,
+        });
+        const spaces = yield* AgySpaceService.AgySpaceService;
+        return yield* spaces
+          .writeArtifact({
+            spaceId: input.spaceId,
+            relativePath: input.relativePath,
+            content: input.content,
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.mimeType === undefined ? {} : { mimeType: input.mimeType }),
+            ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
+            createdByBotId: callerBot?.id ?? binding?.botId ?? null,
+            createdBySwarmId: binding?.swarmId ?? null,
+          })
+          .pipe(
+            Effect.catchTags({
+              AgySpaceNotFoundError: (error) => Effect.fail(invalid(error.message)),
+              AgySpacePathError: (error) => Effect.fail(invalid(error.message)),
+              AgySpaceConflictError: (error) => Effect.fail(invalid(error.message)),
+              AgySpaceSizeLimitError: (error) => Effect.fail(invalid(error.message)),
+              AgySpaceError: () => Effect.fail(unavailable()),
             }),
           );
       }),

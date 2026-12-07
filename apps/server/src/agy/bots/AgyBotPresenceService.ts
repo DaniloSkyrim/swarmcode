@@ -61,6 +61,8 @@ interface BotRuntimeOverlay {
   readonly failoverActive: boolean;
   readonly failoverModelLabel: string | null;
   readonly blockedReason: string | null;
+  readonly activeRoutineId: string | null;
+  readonly activeRoutineName: string | null;
 }
 
 export interface AgyBotPresenceOptions {
@@ -142,6 +144,10 @@ export class AgyBotPresenceService extends Context.Service<
       activeModelLabel?: string | null,
     ) => Effect.Effect<void>;
     readonly setBlockedReason: (botId: BotId, reason: string | null) => Effect.Effect<void>;
+    readonly setActiveRoutine: (
+      botId: BotId,
+      routine: { readonly id: string; readonly name: string } | null,
+    ) => Effect.Effect<void>;
     readonly refreshBot: (botId: BotId) => Effect.Effect<void>;
     readonly refreshNow: () => Effect.Effect<void>;
   }
@@ -185,24 +191,27 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     if (db === undefined) return undefined;
     const rows = yield* db.sql<{
       readonly kind: string;
-      readonly count: number | bigint;
+      readonly request_id: string | null;
     }>`
-        SELECT kind, COUNT(*) AS count
+        SELECT kind, request_id
         FROM agy_needs_you_items
         WHERE bot_id = ${botId} AND status = 'open'
-        GROUP BY kind
       `.pipe(Effect.orElseSucceed(() => []));
     if (rows.length === 0) return undefined;
     let total = 0;
     let approval = 0;
+    let failureAlert = 0;
+    const requestIds = new Set<string>();
     for (const row of rows) {
-      const n = Number(row.count);
-      total += n;
+      total += 1;
+      if (row.request_id !== null) requestIds.add(row.request_id);
       if (row.kind === "approval" || row.kind === "question" || row.kind === "auth_handoff") {
-        approval += n;
+        approval += 1;
+      } else if (row.kind === "failure_alert") {
+        failureAlert += 1;
       }
     }
-    return { total, approval } as const;
+    return { total, approval, failureAlert, requestIds } as const;
   });
 
   const loadBoundSwarmsForBot = Effect.fnUntraced(function* (botId: BotId) {
@@ -355,7 +364,14 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     ownedThreads: ReadonlyArray<OrchestrationV2ThreadShell>,
     threadActivities: ReadonlyMap<ThreadId, LiveThreadActivity>,
     overlay: BotRuntimeOverlay | undefined,
-    needsYouCount: { readonly total: number; readonly approval: number } | undefined,
+    needsYouCount:
+      | {
+          readonly total: number;
+          readonly approval: number;
+          readonly failureAlert?: number;
+          readonly requestIds?: ReadonlySet<string>;
+        }
+      | undefined,
     swarmsByThread: ReadonlyMap<ThreadId, Set<string>>,
     boundSwarms: ReadonlySet<string> | undefined,
   ) {
@@ -403,7 +419,9 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
       }
 
       if (thread.pendingRuntimeRequest !== null) {
-        pendingRequestCount += 1;
+        if (!needsYouCount?.requestIds?.has(thread.pendingRuntimeRequest.id)) {
+          pendingRequestCount += 1;
+        }
         if (waitingApprovalThread === null) waitingApprovalThread = thread;
       }
 
@@ -437,20 +455,25 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     }
 
     const pendingNeedsYouCount = pendingRequestCount + (needsYouCount?.total ?? 0);
+    const hasFailureAlert = (needsYouCount?.failureAlert ?? 0) > 0;
     const blockedReason =
       overlay?.blockedReason ??
       (budgetBlocks ? (usage?.exceededReason ?? "Operational budget exceeded.") : null) ??
       failedThread?.lastError ??
-      null;
+      (hasFailureAlert ? "Action required in Needs You." : null);
 
     let state: AgyBotPresenceState = "idle";
     let focusThread: OrchestrationV2ThreadShell | null = null;
     if (waitingApprovalThread !== null || (needsYouCount?.approval ?? 0) > 0) {
       state = "waiting_approval";
       focusThread = waitingApprovalThread ?? liveThreads[0] ?? null;
-    } else if (routineThread !== null) {
+    } else if (routineThread !== null || overlay?.activeRoutineId != null) {
       state = "running_routine";
-      focusThread = routineThread;
+      focusThread = routineThread ?? liveThreads[0] ?? null;
+      if (activeRoutineId === null && overlay?.activeRoutineId != null) {
+        activeRoutineId = overlay.activeRoutineId;
+        activeRoutineName = overlay.activeRoutineName;
+      }
     } else if (workingThread !== null) {
       state = "working";
       focusThread = workingThread;
@@ -460,7 +483,12 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     } else if (activeSwarmIds.length > 0 && liveThreads.some((t) => t.activeRunId !== null)) {
       state = "working";
       focusThread = liveThreads.find((t) => t.activeRunId !== null) ?? null;
-    } else if (overlay?.blockedReason != null || budgetBlocks || failedThread !== null) {
+    } else if (
+      overlay?.blockedReason != null ||
+      budgetBlocks ||
+      failedThread !== null ||
+      hasFailureAlert
+    ) {
       state = "blocked";
       focusThread = failedThread ?? liveThreads[0] ?? null;
     }
@@ -937,6 +965,8 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
         failoverActive: false,
         failoverModelLabel: null,
         blockedReason: null,
+        activeRoutineId: null,
+        activeRoutineName: null,
       };
       next.set(botId, {
         ...prev,
@@ -963,8 +993,33 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
         failoverActive: false,
         failoverModelLabel: null,
         blockedReason: null,
+        activeRoutineId: null,
+        activeRoutineName: null,
       };
       next.set(botId, { ...prev, blockedReason: reason });
+      return next;
+    });
+    yield* recomputeBot(botId);
+  });
+
+  const setActiveRoutine = Effect.fn("AgyBotPresenceService.setActiveRoutine")(function* (
+    botId: BotId,
+    routine: { readonly id: string; readonly name: string } | null,
+  ) {
+    yield* Ref.update(overlayRef, (current) => {
+      const next = new Map(current);
+      const prev = next.get(botId) ?? {
+        failoverActive: false,
+        failoverModelLabel: null,
+        blockedReason: null,
+        activeRoutineId: null,
+        activeRoutineName: null,
+      };
+      next.set(botId, {
+        ...prev,
+        activeRoutineId: routine?.id ?? null,
+        activeRoutineName: routine?.name ?? null,
+      });
       return next;
     });
     yield* recomputeBot(botId);
@@ -1043,6 +1098,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     streamDeltas,
     setFailoverActive,
     setBlockedReason,
+    setActiveRoutine,
     refreshBot: recomputeBot,
     refreshNow: recomputeAll,
   });

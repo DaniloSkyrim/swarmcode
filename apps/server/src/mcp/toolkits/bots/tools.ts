@@ -153,6 +153,7 @@ const BotUpdateTool = Tool.make("bot_update", {
   .annotate(Tool.Title, "Update an R3 bot")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
+  .annotate(McpClientInput.AsksPerson, true)
   .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClientsButLinks);
 
 const BotDesignGuideTool = Tool.make("bot_design_guide", {
@@ -376,6 +377,7 @@ const BotAppCallTool = Tool.make("bot_app_call", {
   .annotate(Tool.Title, "Call a connected app's tool")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
+  .annotate(McpClientInput.AsksPerson, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBots);
 
 export const BotsToolkit = Toolkit.make(

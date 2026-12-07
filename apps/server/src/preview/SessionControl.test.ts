@@ -140,4 +140,86 @@ describe("SessionControl", () => {
     await Promise.all([running, queued, disconnected, resumed]);
     expect(events).toEqual(["human finished", "agent resumed"]);
   });
+
+  it("blocks agent automation while handoffGate is active and allows human viewers to take and disconnect without clearing it", async () => {
+    let generations = 0;
+    const control = new SessionControl("agent-1", () => {
+      generations += 1;
+    });
+
+    expect(control.activeHandoffGate).toBeNull();
+    expect(control.agentCanActNow("agent-1")).toBe(true);
+
+    control.beginHandoffGate("handoff-1");
+    expect(control.activeHandoffGate).toBe("handoff-1");
+    expect(control.agentCanActNow("agent-1")).toBe(false);
+    expect(generations).toBe(1);
+
+    await expect(control.agent("agent-1", async () => "blocked")).rejects.toMatchObject({
+      _tag: "BrowserControlInterrupted",
+      reason: "humanControl",
+    });
+
+    await control.take("viewer-a");
+    expect(control.controller).toBe("viewer-a");
+    await expect(control.human("viewer-a", async () => "typed-2fa")).resolves.toBe("typed-2fa");
+
+    await control.disconnect("viewer-a");
+    expect(control.controller).toBeNull();
+    expect(control.activeHandoffGate).toBe("handoff-1");
+    expect(control.agentCanActNow("agent-1")).toBe(false);
+
+    await control.take("viewer-b");
+    expect(control.controller).toBe("viewer-b");
+    await expect(control.agent("agent-1", async () => "still-blocked")).rejects.toThrow(
+      BrowserControlInterrupted,
+    );
+
+    expect(control.clearHandoffGate("other-handoff")).toBe(false);
+    expect(control.activeHandoffGate).toBe("handoff-1");
+
+    expect(control.clearHandoffGate("handoff-1")).toBe(true);
+    expect(control.activeHandoffGate).toBeNull();
+    let drained = false;
+    await control.forceReleaseControl(async () => {
+      drained = true;
+    });
+    expect(drained).toBe(true);
+    expect(control.controller).toBeNull();
+    expect(control.agentCanActNow("agent-1")).toBe(true);
+
+    await expect(control.agent("agent-1", async () => "agent-resumed")).resolves.toBe(
+      "agent-resumed",
+    );
+  });
+
+  it("aborts in-flight queued agent work if handoffGate is activated before it runs", async () => {
+    const control = new SessionControl("agent-1");
+    const started = Promise.withResolvers<void>();
+    const firstDone = Promise.withResolvers<void>();
+
+    const first = control.agent("agent-1", async () => {
+      started.resolve();
+      await firstDone.promise;
+      return "first";
+    });
+    await started.promise;
+    const second = expect(control.agent("agent-1", async () => "second")).rejects.toThrow(
+      BrowserControlInterrupted,
+    );
+
+    control.beginHandoffGate("handoff-queue");
+    firstDone.resolve();
+
+    await expect(first).resolves.toBe("first");
+    await second;
+  });
+
+  it("clears handoffGate on close", async () => {
+    const control = new SessionControl("agent-1");
+    control.beginHandoffGate("handoff-close");
+    await control.close();
+    expect(control.activeHandoffGate).toBeNull();
+    expect(control.controller).toBeNull();
+  });
 });

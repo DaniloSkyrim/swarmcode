@@ -77,6 +77,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof AGY_WS_METHODS.swarmSubscribe
   | typeof AGY_WS_METHODS.swarmActiveSubscribe
   | typeof AGY_BOTS_V2_WS_METHODS.presenceSubscribe
+  | typeof AGY_BOTS_V2_WS_METHODS.needsYouSubscribe
   | typeof WS_METHODS.botsSubscribe
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts

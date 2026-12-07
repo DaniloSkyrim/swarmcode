@@ -10,12 +10,19 @@ import * as BotService from "../bots/BotService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as AgyDatabase from "./AgyDatabase.ts";
 import * as AgyBotArchetypeService from "./bots/AgyBotArchetypeService.ts";
+import * as AgyBotAuditService from "./bots/AgyBotAuditService.ts";
 import * as AgyBotPresenceService from "./bots/AgyBotPresenceService.ts";
 import * as AgyBotProfileService from "./bots/AgyBotProfileService.ts";
+import * as AgyBotRunControlService from "./bots/AgyBotRunControlService.ts";
 import * as AgyBotStructuredMemoryService from "./bots/AgyBotStructuredMemoryService.ts";
+import * as AgyBotTriggerEngine from "./bots/AgyBotTriggerEngine.ts";
 import * as AgyBudgetStore from "./bots/AgyBudgetStore.ts";
 import * as AgyBudgetWatchdog from "./bots/AgyBudgetWatchdog.ts";
 import * as AgyModelFailoverService from "./bots/AgyModelFailoverService.ts";
+import * as AgyPlaybookVersionService from "./bots/AgyPlaybookVersionService.ts";
+import * as AgyWorkflowReplayService from "./bots/AgyWorkflowReplayService.ts";
+import * as AgyNeedsYouService from "./needsYou/AgyNeedsYouService.ts";
+import * as AgySpaceService from "./spaces/AgySpaceService.ts";
 
 /**
  * Tier-1 core data layer wired into `orchestration-v2/runtimeLayer.ts`.
@@ -30,7 +37,16 @@ export const makeAgyCoreDataLayer = <E, R>(
   const layerBudgets = AgyBudgetStore.layer.pipe(
     Layer.provide(Layer.merge(databaseLayer, layerProfiles)),
   );
-  return Layer.mergeAll(databaseLayer, layerProfiles, layerMemory, layerBudgets);
+  const layerSpaces = AgySpaceService.layer.pipe(Layer.provide(databaseLayer));
+  const layerAudit = AgyBotAuditService.layer.pipe(Layer.provide(databaseLayer));
+  return Layer.mergeAll(
+    databaseLayer,
+    layerProfiles,
+    layerMemory,
+    layerBudgets,
+    layerSpaces,
+    layerAudit,
+  );
 };
 
 export const AgyCoreDataLayer = makeAgyCoreDataLayer(AgyDatabase.layerConfig);
@@ -131,14 +147,30 @@ const layerBotLifecycleSync = Layer.effectDiscard(
 );
 
 const layerPresence = AgyBotPresenceService.layer;
+const layerPlaybookVersions = AgyPlaybookVersionService.layer;
+const layerRunControl = AgyBotRunControlService.layer.pipe(Layer.provide(layerPresence));
+const layerNeedsYou = AgyNeedsYouService.layer.pipe(
+  Layer.provide(Layer.merge(layerPresence, layerRunControl)),
+);
+const layerWorkflowReplay = AgyWorkflowReplayService.layer.pipe(
+  Layer.provide(Layer.merge(layerPlaybookVersions, layerNeedsYou)),
+);
+const layerTriggerEngine = AgyBotTriggerEngine.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerPresence, layerNeedsYou, layerPlaybookVersions)),
+);
 
 /**
- * Tier-2 runtime layer wired ABOVE `layerOrchestrationV2Runtime` + `AgySwarm.layer` in `server.ts`.
+ * Tier-2 runtime layer wired ABOVE `layerOrchestrationV2Runtime` + `AgySwarm.layer` + `ServerBrowser` in `server.ts`.
  */
 export const AgyRuntimeLayer = Layer.mergeAll(
   layerPresence,
+  layerPlaybookVersions,
+  layerRunControl,
+  layerNeedsYou,
+  layerWorkflowReplay,
+  layerTriggerEngine,
   AgyBotArchetypeService.layer,
-  AgyModelFailoverService.layer.pipe(Layer.provide(layerPresence)),
-  AgyBudgetWatchdog.layer.pipe(Layer.provide(layerPresence)),
+  AgyModelFailoverService.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),
+  AgyBudgetWatchdog.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),
   layerBotLifecycleSync,
 );

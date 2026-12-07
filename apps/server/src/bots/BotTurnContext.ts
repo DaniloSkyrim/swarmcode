@@ -7,6 +7,7 @@ import * as BotService from "./BotService.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotConnectedAppsService from "./BotConnectedAppsService.ts";
 import * as AgyBotStructuredMemoryService from "../agy/bots/AgyBotStructuredMemoryService.ts";
+import * as AgySpaceService from "../agy/spaces/AgySpaceService.ts";
 
 const quoteJsonString = (value: string): string => JSON.stringify(value);
 
@@ -18,6 +19,7 @@ export const makeBotTurnContext = Effect.gen(function* () {
     structuredMemory: Effect.serviceOption(
       AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
     ),
+    spaces: Effect.serviceOption(AgySpaceService.AgySpaceService),
   });
 
   const mergeAppContext = (
@@ -98,6 +100,19 @@ export const makeBotTurnContext = Effect.gen(function* () {
           key: `bot_structured_memory_${bot.id}`,
           text: structured.text,
           updatedAt: structured.updatedAt,
+        });
+      }
+    }
+    const spaces = Option.getOrUndefined(botServices.spaces);
+    if (spaces !== undefined) {
+      const spacePrompt = yield* spaces
+        .buildPromptSection(bot.id)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
+      if (spacePrompt !== null) {
+        entries.push({
+          key: `bot_shared_space_${bot.id}`,
+          text: spacePrompt.text,
+          updatedAt: spacePrompt.updatedAt,
         });
       }
     }

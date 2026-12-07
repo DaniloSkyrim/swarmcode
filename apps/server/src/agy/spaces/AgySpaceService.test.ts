@@ -1,0 +1,184 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { BotId, ProjectId, SpaceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import * as ServerConfig from "../../config.ts";
+import * as AgyDatabase from "../AgyDatabase.ts";
+import * as AgySpaceService from "./AgySpaceService.ts";
+
+const BOT_A = BotId.make("bot:space-a");
+const BOT_B = BotId.make("bot:space-b");
+const PROJ_1 = ProjectId.make("proj:space-1");
+
+const makeSpaceLayer = (stateDir: string) =>
+  AgySpaceService.layer.pipe(
+    Layer.provideMerge(AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+    Layer.provideMerge(
+      Layer.succeed(ServerConfig.ServerConfig, {
+        stateDir,
+      } as ServerConfig.ServerConfig["Service"]),
+    ),
+    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(NodeCrypto.layer),
+  );
+
+describe("AgySpaceService", () => {
+  it.effect(
+    "manages space CRUD, membership, atomic artifacts, sha256 concurrency, archive/delete, and prompt section",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-spaces-" });
+
+        yield* Effect.gen(function* () {
+          const spaces = yield* AgySpaceService.AgySpaceService;
+
+          const created = yield* spaces.upsert({
+            id: SpaceId.make("space:release-war-room"),
+            name: "Release War Room",
+            description: "Shared coordination for v2 launch",
+            projectIds: [PROJ_1],
+            memberBotIds: [BOT_A, BOT_B],
+            sharedContext: "Freeze merges on Fridays after 16:00 UTC.",
+          });
+          expect(created.created).toBe(true);
+          expect(created.space.memberBotIds).toEqual([BOT_A, BOT_B]);
+          expect(yield* spaces.isBotMember(created.space.id, BOT_A)).toBe(true);
+          expect(yield* spaces.isBotMember(created.space.id, BotId.make("bot:outsider"))).toBe(
+            false,
+          );
+
+          // Write artifact & verify sha256 + byte length + read back.
+          const written = yield* spaces.writeArtifact({
+            spaceId: created.space.id,
+            relativePath: "notes/plan.md",
+            title: "Launch Plan",
+            content: "# Launch\nShip it!",
+            createdByBotId: BOT_A,
+          });
+          expect(written.created).toBe(true);
+          expect(written.artifact.sha256).toMatch(/^[0-9a-f]{64}$/);
+          expect(written.artifact.sizeBytes).toBe(Buffer.byteLength("# Launch\nShip it!", "utf8"));
+          expect(written.artifact.mimeType).toBe("text/markdown");
+
+          const read = yield* spaces.readArtifact({
+            spaceId: created.space.id,
+            relativePath: "notes/plan.md",
+          });
+          expect(read.content).toBe("# Launch\nShip it!");
+          expect(read.artifact.sha256).toBe(written.artifact.sha256);
+
+          // Optimistic lock mismatch fails with AgySpaceConflictError.
+          const conflict = yield* Effect.result(
+            spaces.writeArtifact({
+              spaceId: created.space.id,
+              relativePath: "notes/plan.md",
+              content: "Stale write",
+              expectedSha256: "0".repeat(64),
+            }),
+          );
+          expect(conflict._tag).toBe("Failure");
+          if (conflict._tag === "Failure") {
+            expect(conflict.failure._tag).toBe("AgySpaceConflictError");
+          }
+
+          // Prompt section includes shared context and artifact paths for member bot, null for non-member.
+          const prompt = yield* spaces.buildPromptSection(BOT_A);
+          expect(prompt).not.toBeNull();
+          expect(prompt?.text).toContain("<shared_space");
+          expect(prompt?.text).toContain("Freeze merges on Fridays");
+          expect(prompt?.text).toContain("notes/plan.md");
+          expect(yield* spaces.buildPromptSection(BotId.make("bot:outsider"))).toBeNull();
+
+          // Archive & unarchive lifecycle.
+          const archived = yield* spaces.delete({ spaceId: created.space.id, mode: "archive" });
+          expect(archived.deleted).toBe(false);
+          expect(archived.space?.archivedAt).not.toBeNull();
+          expect((yield* spaces.list({ includeArchived: false })).spaces).toHaveLength(0);
+          expect((yield* spaces.list({ includeArchived: true })).spaces).toHaveLength(1);
+
+          const unarchived = yield* spaces.delete({ spaceId: created.space.id, mode: "unarchive" });
+          expect(unarchived.space?.archivedAt).toBeNull();
+
+          // Delete artifact then permanently delete space.
+          const delArt = yield* spaces.deleteArtifact({
+            spaceId: created.space.id,
+            relativePath: "notes/plan.md",
+            expectedSha256: written.artifact.sha256,
+          });
+          expect(delArt.deleted).toBe(true);
+
+          const deleted = yield* spaces.delete({ spaceId: created.space.id, mode: "delete" });
+          expect(deleted.deleted).toBe(true);
+          expect((yield* spaces.list({ includeArchived: true })).spaces).toHaveLength(0);
+        }).pipe(Effect.provide(makeSpaceLayer(tmpDir)));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects path traversal, absolute paths, and symlink escapes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "agy-spaces-sec-" });
+      const outsideFile = path.join(tmpDir, "outside-secret.txt");
+      yield* fs.writeFileString(outsideFile, "TOP_SECRET");
+
+      yield* Effect.gen(function* () {
+        const spaces = yield* AgySpaceService.AgySpaceService;
+        const { space } = yield* spaces.upsert({
+          id: SpaceId.make("space:sec"),
+          name: "Security Test",
+          memberBotIds: [BOT_A],
+        });
+
+        for (const badPath of ["../escape.txt", "/etc/passwd", "a/../../escape.txt", "a\\b.txt"]) {
+          const res = yield* Effect.result(
+            spaces.writeArtifact({
+              spaceId: space.id,
+              relativePath: badPath,
+              content: "nope",
+            }),
+          );
+          expect(res._tag).toBe("Failure");
+          if (res._tag === "Failure") {
+            expect(res.failure._tag).toBe("AgySpacePathError");
+          }
+        }
+
+        // Plant a symlink inside the space's files directory pointing outside and verify rejection.
+        const filesDir = path.join(
+          tmpDir,
+          "agy",
+          "spaces",
+          AgySpaceService.spaceIdDirSegment(space.id),
+          "files",
+        );
+        const linkPath = path.join(filesDir, "escape-link.txt");
+        yield* fs.makeDirectory(filesDir, { recursive: true });
+        yield* fs.symlink(outsideFile, linkPath).pipe(Effect.ignore);
+        const linkExists = yield* fs.lstat(linkPath).pipe(
+          Effect.map((info) => info.type === "SymbolicLink"),
+          Effect.orElseSucceed(() => false),
+        );
+        if (linkExists) {
+          const symWrite = yield* Effect.result(
+            spaces.writeArtifact({
+              spaceId: space.id,
+              relativePath: "escape-link.txt",
+              content: "overwrite",
+            }),
+          );
+          expect(symWrite._tag).toBe("Failure");
+          if (symWrite._tag === "Failure") {
+            expect(symWrite.failure._tag).toBe("AgySpacePathError");
+          }
+        }
+      }).pipe(Effect.provide(makeSpaceLayer(tmpDir)));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

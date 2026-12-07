@@ -1,4 +1,5 @@
 import {
+  type AgyAutonomyApprovalGate,
   BotFactoryCreateInput,
   type BotFactoryRoutine,
   type BotFactoryUpdateInput,
@@ -17,6 +18,7 @@ import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
 import { hatchRoutineId, hatchRoutines } from "../../../bots/BotHatch.ts";
 import { type BotFactoryCaller, validateFactoryGrants } from "../../../bots/BotFactoryPolicy.ts";
 import * as BotService from "../../../bots/BotService.ts";
@@ -36,6 +38,7 @@ import * as McpClientInput from "../../McpClientInput.ts";
 import { loadCaller, newCommandId, unavailable } from "../../threadAccess.ts";
 
 const BOT_CREATE_APPROVAL = "bot-create";
+const hashJson = (value: unknown) => Hash.string(JSON.stringify(value));
 
 const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
@@ -508,6 +511,35 @@ export const create = Effect.fn("mcp.bots.create")(function* ({
 
 export const update = Effect.fn("mcp.bots.update")(function* (input: BotFactoryUpdateInput) {
   const { caller } = yield* callerGrants(input.assignedProjectIds, input.id);
+  if (caller.botId !== undefined) {
+    const profileService = Option.getOrUndefined(
+      yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService),
+    );
+    if (profileService !== undefined) {
+      const gates = yield* profileService
+        .getRequireApprovalFor(caller.botId)
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<AgyAutonomyApprovalGate> => []));
+      if (gates.includes("bot_factory")) {
+        const state = `${caller.botId}:${input.id}:${hashJson(input)}`;
+        const reply = yield* McpClientInput.answered("bot-factory-update");
+        const answer =
+          reply !== undefined && reply.state === state
+            ? reply.answer
+            : yield* McpClientInput.askApproval({
+                key: "bot-factory-update",
+                state,
+                message: `Approve bot factory update to bot "${input.id}"?`,
+              });
+        if (answer !== "accepted") {
+          return yield* denied(
+            answer === "declined"
+              ? "The user declined updating this bot."
+              : `Updating this bot requires user approval (${answer}).`,
+          );
+        }
+      }
+    }
+  }
   const bots = yield* BotService.BotService;
   const updated = yield* bots.update(input, caller).pipe(Effect.mapError(factoryFailure));
   if (

@@ -2,6 +2,8 @@
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import {
+  type AgyAuthHandoffReason,
+  type AgyWorkflowStep,
   BrowserProfile,
   BrowserProfileId,
   BROWSER_PROFILE_MAX_COUNT,
@@ -443,6 +445,61 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+
+    readonly beginHandoffGate?: (input: {
+      readonly tabId: string;
+      readonly handoffId: string;
+      readonly threadId?: string | undefined;
+    }) => Effect.Effect<{
+      readonly applied: boolean;
+      readonly threadId: string | null;
+      readonly tabId: string;
+      readonly profileId: string | null;
+      readonly url: string | null;
+    }>;
+
+    readonly clearHandoffGate?: (input: {
+      readonly tabId: string;
+      readonly handoffId?: string | undefined;
+      readonly threadId?: string | undefined;
+    }) => Effect.Effect<boolean>;
+
+    readonly forceReleaseControl?: (input: {
+      readonly tabId: string;
+      readonly threadId?: string | undefined;
+    }) => Effect.Effect<boolean>;
+
+    readonly findTab?: (input: {
+      readonly tabId?: string | undefined;
+      readonly threadId?: string | undefined;
+      readonly profileId?: string | undefined;
+    }) => Effect.Effect<{
+      readonly threadId: string;
+      readonly tabId: string;
+      readonly profileId: string | null;
+      readonly url: string | null;
+      readonly activeHandoffGate: string | null;
+    } | null>;
+
+    readonly executeWorkflowStep?: (input: {
+      readonly threadId: string;
+      readonly tabId?: string | undefined;
+      readonly profileId?: string | null | undefined;
+      readonly step: AgyWorkflowStep;
+      readonly resolvedValue?: string | undefined;
+      readonly resolvedUrl?: string | undefined;
+      readonly timeoutMs?: number | undefined;
+    }) => Effect.Effect<
+      | { readonly status: "passed"; readonly tabId: string; readonly url: string }
+      | {
+          readonly status: "auth_barrier";
+          readonly tabId: string;
+          readonly url: string;
+          readonly reason: AgyAuthHandoffReason;
+          readonly instructions: string;
+        }
+      | { readonly status: "failed"; readonly tabId: string | null; readonly error: string }
+    >;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -934,9 +991,11 @@ const make = Effect.gen(function* () {
             ? "you"
             : tab.control.controller !== null
               ? "another-viewer"
-              : tab.control.agentId !== null
-                ? "agent"
-                : "unclaimed",
+              : tab.control.activeHandoffGate !== null
+                ? "unclaimed"
+                : tab.control.agentId !== null
+                  ? "agent"
+                  : "unclaimed",
         generation: tab.control.generation,
         dialog: viewerDialogStatus(tab),
       });
@@ -2135,6 +2194,7 @@ const make = Effect.gen(function* () {
     return [...tabs.values()].filter(
       (tab) =>
         tab.control.agentId !== null &&
+        tab.control.activeHandoffGate === null &&
         !reclaimingTabs.has(tab) &&
         !isVisible(tab) &&
         tab.usedAt < cutoff,
@@ -3299,9 +3359,12 @@ const make = Effect.gen(function* () {
           message: "This tab has no agent owner. Ask the user to close it in the browser panel.",
           reason: "unclaimedTab",
         });
-      if (tab.control.controller !== null)
+      if (tab.control.controller !== null || tab.control.activeHandoffGate !== null)
         throw new BrowserControlInterrupted({
-          message: "A human controls this tab.",
+          message:
+            tab.control.activeHandoffGate !== null
+              ? "Waiting for human handoff to finish on this browser tab."
+              : "A human controls this tab.",
           reason: "humanControl",
         });
       await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
@@ -3310,9 +3373,12 @@ const make = Effect.gen(function* () {
     }
     // Resolve dialogs outside the queue, with ownership checked, to unblock waiting clicks.
     if (request.operation === "dialog") {
-      if (tab.control.controller !== null)
+      if (tab.control.controller !== null || tab.control.activeHandoffGate !== null)
         throw new BrowserControlInterrupted({
-          message: "A human controls this tab.",
+          message:
+            tab.control.activeHandoffGate !== null
+              ? "Waiting for human handoff to finish on this browser tab."
+              : "A human controls this tab.",
           reason: "humanControl",
         });
       const response = input as PreviewAutomationDialogInput;
@@ -4429,12 +4495,341 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
+  const locateTab = (input: {
+    readonly tabId?: string | undefined;
+    readonly threadId?: string | undefined;
+    readonly profileId?: string | undefined;
+  }): ServerTab | undefined => {
+    if (input.threadId !== undefined && input.tabId !== undefined) {
+      const exact = tabs.get(tabKey(input.threadId, input.tabId));
+      if (exact !== undefined) return exact;
+    }
+    if (input.tabId !== undefined) {
+      for (const candidate of tabs.values()) {
+        if (candidate.tabId === input.tabId) return candidate;
+      }
+    }
+    if (input.threadId !== undefined) {
+      const matching = [...tabs.values()]
+        .filter(
+          (candidate) =>
+            candidate.threadId === input.threadId &&
+            (input.profileId === undefined || candidate.profileId === input.profileId),
+        )
+        .sort((left, right) => right.usedAt - left.usedAt);
+      if (matching[0] !== undefined) return matching[0];
+    }
+    if (input.profileId !== undefined) {
+      const matching = [...tabs.values()]
+        .filter((candidate) => candidate.profileId === input.profileId)
+        .sort((left, right) => right.usedAt - left.usedAt);
+      if (matching[0] !== undefined) return matching[0];
+    }
+    return undefined;
+  };
+
+  const beginHandoffGate: NonNullable<ServerBrowser["Service"]["beginHandoffGate"]> = (input) =>
+    Effect.sync(() => {
+      const tab = locateTab({ tabId: input.tabId, threadId: input.threadId });
+      if (tab === undefined) {
+        return {
+          applied: false,
+          threadId: input.threadId ?? null,
+          tabId: input.tabId,
+          profileId: null,
+          url: null,
+        };
+      }
+      tab.control.beginHandoffGate(input.handoffId);
+      broadcastControl(tab);
+      return {
+        applied: true,
+        threadId: tab.threadId,
+        tabId: tab.tabId,
+        profileId: tab.profileId ?? null,
+        url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048) || null,
+      };
+    });
+
+  const clearHandoffGate: NonNullable<ServerBrowser["Service"]["clearHandoffGate"]> = (input) =>
+    Effect.sync(() => {
+      const tab = locateTab({ tabId: input.tabId, threadId: input.threadId });
+      if (tab === undefined) return false;
+      const cleared = tab.control.clearHandoffGate(input.handoffId);
+      if (cleared) {
+        ServerBrowserPage.invalidateRefs(tab.page);
+        broadcastControl(tab);
+      }
+      return cleared;
+    });
+
+  const forceReleaseControl: NonNullable<ServerBrowser["Service"]["forceReleaseControl"]> = (
+    input,
+  ) =>
+    Effect.promise(async () => {
+      const tab = locateTab({ tabId: input.tabId, threadId: input.threadId });
+      if (tab === undefined) return false;
+      await tab.control.forceReleaseControl(async () => {
+        ServerBrowserPage.invalidateRefs(tab.page);
+      });
+      broadcastControl(tab);
+      return true;
+    });
+
+  const findTabSummary: NonNullable<ServerBrowser["Service"]["findTab"]> = (input) =>
+    Effect.sync(() => {
+      const tab = locateTab(input);
+      if (tab === undefined) return null;
+      return {
+        threadId: tab.threadId,
+        tabId: tab.tabId,
+        profileId: tab.profileId ?? null,
+        url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048) || null,
+        activeHandoffGate: tab.control.activeHandoffGate,
+      };
+    });
+
+  const detectWorkflowAuthBarrier = async (
+    tab: ServerTab,
+    expectedUrl?: string,
+  ): Promise<{ readonly reason: AgyAuthHandoffReason; readonly instructions: string } | null> => {
+    if (tab.dialog?.type === "auth") {
+      return {
+        reason: "login",
+        instructions: `HTTP authentication is required on ${tab.page.url()}. Sign in and click Done, Resume.`,
+      };
+    }
+    const currentUrl = ServerBrowserPage.withoutDataPayload(tab.page.url());
+    const probe = (await tab.page
+      .evaluate(
+        `(() => {
+          const hasVisible = (selector) => {
+            const el = document.querySelector(selector);
+            if (!el || typeof el.getBoundingClientRect !== "function") return false;
+            const style = window.getComputedStyle(el);
+            return style.display !== "none" && style.visibility !== "hidden" && el.offsetParent !== null;
+          };
+          const hasCaptcha = Boolean(
+            document.querySelector(
+              'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]',
+            ),
+          );
+          const hasOtp = hasVisible(
+            'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="2fa" i], input[name*="mfa" i], input[name*="totp" i]',
+          );
+          const hasPassword = hasVisible('input[type="password"]');
+          return { hasCaptcha, hasOtp, hasPassword };
+        })()`,
+      )
+      .catch(() => ({ hasCaptcha: false, hasOtp: false, hasPassword: false }))) as {
+      readonly hasCaptcha: boolean;
+      readonly hasOtp: boolean;
+      readonly hasPassword: boolean;
+    };
+
+    if (probe.hasCaptcha) {
+      return {
+        reason: "captcha",
+        instructions: `A CAPTCHA verification gate appeared on ${currentUrl}. Complete it in the browser view, then click Done, Resume.`,
+      };
+    }
+    if (probe.hasOtp) {
+      return {
+        reason: "2fa",
+        instructions: `Two-factor authentication is required on ${currentUrl}. Enter your code in the browser view, then click Done, Resume.`,
+      };
+    }
+    const lowerUrl = currentUrl.toLowerCase();
+    const expectedLower = (expectedUrl ?? "").toLowerCase();
+    const isOAuthHost =
+      /accounts\.google\.com|login\.microsoftonline\.com|\/oauth\/|\/oauth2\/|\/authorize\b/.test(
+        lowerUrl,
+      ) && !/accounts\.google\.com|login\.microsoftonline\.com|\/oauth/.test(expectedLower);
+    if (isOAuthHost) {
+      return {
+        reason: "oauth",
+        instructions: `OAuth sign-in / consent is required on ${currentUrl}. Complete authentication, then click Done, Resume.`,
+      };
+    }
+    const redirectedToLogin =
+      probe.hasPassword &&
+      /\/(login|signin|sign-in|auth)\b/.test(lowerUrl) &&
+      !/\/(login|signin|sign-in|auth)\b/.test(expectedLower);
+    if (redirectedToLogin) {
+      return {
+        reason: "login",
+        instructions: `The page redirected to a login screen (${currentUrl}). Sign in via the browser view, then click Done, Resume.`,
+      };
+    }
+    return null;
+  };
+
+  const resolveStepLocator = (page: Page, step: AgyWorkflowStep) => {
+    if (step.dataTestId !== undefined && step.dataTestId.trim().length > 0) {
+      return page.getByTestId(step.dataTestId.trim()).first();
+    }
+    if (step.role !== undefined && step.role.trim().length > 0) {
+      const name = step.ariaLabel?.trim() || step.text?.trim();
+      return page
+        .getByRole(
+          step.role.trim() as Parameters<Page["getByRole"]>[0],
+          name ? { name } : undefined,
+        )
+        .first();
+    }
+    if (step.ariaLabel !== undefined && step.ariaLabel.trim().length > 0) {
+      return page.getByLabel(step.ariaLabel.trim()).first();
+    }
+    if (step.placeholder !== undefined && step.placeholder.trim().length > 0) {
+      return page.getByPlaceholder(step.placeholder.trim()).first();
+    }
+    if (step.text !== undefined && step.text.trim().length > 0) {
+      return page.getByText(step.text.trim()).first();
+    }
+    if (step.selector !== undefined && step.selector.trim().length > 0) {
+      return page.locator(step.selector.trim()).first();
+    }
+    return null;
+  };
+
+  const executeWorkflowStep: NonNullable<ServerBrowser["Service"]["executeWorkflowStep"]> =
+    Effect.fn("ServerBrowser.executeWorkflowStep")(function* (input) {
+      const timeoutMs = input.timeoutMs ?? NAVIGATION_TIMEOUT_MS;
+      const targetUrl = input.resolvedUrl ?? input.step.url;
+      let tab = locateTab({
+        tabId: input.tabId,
+        threadId: input.threadId,
+        profileId: input.profileId ?? undefined,
+      });
+      if (tab === undefined) {
+        const opened = yield* openTab(
+          {
+            threadId: ThreadId.make(input.threadId),
+            url: input.step.action === "navigate" ? targetUrl : "about:blank",
+            ...(input.profileId ? { profileId: BrowserProfileId.make(input.profileId) } : {}),
+            automationOwner: `workflow:${input.threadId}`,
+          },
+          { reclaimIdleSlot: true },
+        ).pipe(
+          Effect.mapError((cause) =>
+            cause instanceof Error ? cause.message : "Failed to open workflow browser tab.",
+          ),
+          Effect.result,
+        );
+        if (opened._tag === "Failure") {
+          return { status: "failed" as const, tabId: null, error: opened.failure };
+        }
+        tab = opened.success;
+      }
+
+      const activeTab = tab;
+      const agentId = activeTab.control.agentId ?? `workflow:${input.threadId}`;
+      return yield* Effect.promise(async () => {
+        try {
+          return await activeTab.control.agent(agentId, async () => {
+            activeTab.usedAt = Date.now();
+            if (input.step.action === "navigate") {
+              await navigate(activeTab, targetUrl, "load", timeoutMs);
+            } else {
+              const preBarrier = await detectWorkflowAuthBarrier(activeTab, targetUrl);
+              if (preBarrier !== null) {
+                return {
+                  status: "auth_barrier" as const,
+                  tabId: activeTab.tabId,
+                  url: ServerBrowserPage.withoutDataPayload(activeTab.page.url()),
+                  reason: preBarrier.reason,
+                  instructions: preBarrier.instructions,
+                };
+              }
+              const locator = resolveStepLocator(activeTab.page, input.step);
+              if (locator === null) {
+                return {
+                  status: "failed" as const,
+                  tabId: activeTab.tabId,
+                  error: `Workflow step "${input.step.label}" has no usable locator.`,
+                };
+              }
+              if (input.step.action === "click") {
+                await locator.click({ timeout: timeoutMs });
+              } else if (input.step.action === "input") {
+                if (input.step.checked !== undefined) {
+                  await locator.setChecked(input.step.checked, { timeout: timeoutMs });
+                } else {
+                  await locator.fill(input.resolvedValue ?? input.step.value ?? "", {
+                    timeout: timeoutMs,
+                  });
+                }
+              } else if (input.step.action === "submit") {
+                const submitted = await locator
+                  .evaluate((element) => {
+                    const candidate = element as unknown as {
+                      readonly tagName?: string;
+                      readonly requestSubmit?: () => void;
+                      readonly closest?: (
+                        selector: string,
+                      ) => { readonly requestSubmit?: () => void } | null;
+                    };
+                    if (
+                      candidate.tagName === "FORM" &&
+                      typeof candidate.requestSubmit === "function"
+                    ) {
+                      candidate.requestSubmit();
+                      return true;
+                    }
+                    const form = candidate.closest?.("form");
+                    if (
+                      form !== null &&
+                      form !== undefined &&
+                      typeof form.requestSubmit === "function"
+                    ) {
+                      form.requestSubmit();
+                      return true;
+                    }
+                    return false;
+                  })
+                  .catch(() => false);
+                if (!submitted) {
+                  await locator.click({ timeout: timeoutMs });
+                }
+              }
+            }
+            const postBarrier = await detectWorkflowAuthBarrier(activeTab, targetUrl);
+            if (postBarrier !== null) {
+              return {
+                status: "auth_barrier" as const,
+                tabId: activeTab.tabId,
+                url: ServerBrowserPage.withoutDataPayload(activeTab.page.url()),
+                reason: postBarrier.reason,
+                instructions: postBarrier.instructions,
+              };
+            }
+            return {
+              status: "passed" as const,
+              tabId: activeTab.tabId,
+              url: ServerBrowserPage.withoutDataPayload(activeTab.page.url()),
+            };
+          });
+        } catch (cause) {
+          return {
+            status: "failed" as const,
+            tabId: activeTab.tabId,
+            error: cause instanceof Error ? cause.message : String(cause),
+          };
+        }
+      });
+    });
+
   return ServerBrowser.of({
     attachViewer,
     clearProfile,
     profileReporter,
     openDownload,
     answerFileChooser,
+    beginHandoffGate,
+    clearHandoffGate,
+    forceReleaseControl,
+    findTab: findTabSummary,
+    executeWorkflowStep,
   });
 });
 

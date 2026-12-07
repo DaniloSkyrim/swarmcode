@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure, type BotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 
 import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
@@ -8,6 +9,7 @@ import {
   canonicalConnectedAppId,
 } from "../../../bots/BotConnectedAppsService.ts";
 import * as ConnectedAppMcpClient from "../../../bots/ConnectedAppMcpClient.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as BotFactory from "./factory.ts";
 
 const denied = (message: string) =>
@@ -28,6 +30,7 @@ const profilePolicyFailure = () =>
 /** A remote tool is read-only only when its server says so; anything else needs write scope. */
 const isReadOnly = (tool: ConnectedAppMcpClient.RemoteTool) =>
   tool.annotations?.readOnlyHint === true;
+const hashJson = (value: unknown) => Hash.string(JSON.stringify(value));
 
 /** The calling bot's grant for `appId`, its scope, and the endpoint R3 holds for it. */
 const appAccess = Effect.fn("mcp.bots.appAccess")(function* (appId: string) {
@@ -135,14 +138,43 @@ export const callAppTool = Effect.fn("mcp.bots.callAppTool")(function* (input: {
     );
   }
   const client = yield* ConnectedAppMcpClient.ConnectedAppMcpClient;
-  if (grant.scope !== "write") {
-    const tool = (yield* client.listTools(endpoint).pipe(Effect.mapError(appFailure))).find(
-      (candidate) => candidate.name === input.tool,
+  const remoteTool = (yield* client.listTools(endpoint).pipe(Effect.mapError(appFailure))).find(
+    (candidate) => candidate.name === input.tool,
+  );
+  const toolIsReadOnly = remoteTool !== undefined && isReadOnly(remoteTool);
+  if (grant.scope !== "write" && !toolIsReadOnly) {
+    return yield* denied(
+      `${grant.name} is granted read-only, and ${input.tool} is not a read-only tool there.`,
     );
-    if (tool === undefined || !isReadOnly(tool))
-      return yield* denied(
-        `${grant.name} is granted read-only, and ${input.tool} is not a read-only tool there.`,
-      );
+  }
+  if (!toolIsReadOnly) {
+    const profileService = Option.getOrUndefined(
+      yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService),
+    );
+    if (profileService !== undefined) {
+      const gates = yield* profileService
+        .getRequireApprovalFor(bot.id)
+        .pipe(Effect.mapError(profilePolicyFailure));
+      if (gates.includes("external_write")) {
+        const state = `${bot.id}:${grant.id}:${input.tool}:${hashJson(input.arguments)}`;
+        const reply = yield* McpClientInput.answered("bot-external-write");
+        const answer =
+          reply !== undefined && reply.state === state
+            ? reply.answer
+            : yield* McpClientInput.askApproval({
+                key: "bot-external-write",
+                state,
+                message: `@${bot.handle} requires approval before running external write tool "${input.tool}" on ${grant.name}. Approve this call?`,
+              });
+        if (answer !== "accepted") {
+          return yield* denied(
+            answer === "declined"
+              ? `The user declined external write "${input.tool}" on ${grant.name}.`
+              : `External write "${input.tool}" on ${grant.name} requires user approval (${answer}).`,
+          );
+        }
+      }
+    }
   }
   const result = yield* client
     .callTool(endpoint, input.tool, { ...input.arguments })

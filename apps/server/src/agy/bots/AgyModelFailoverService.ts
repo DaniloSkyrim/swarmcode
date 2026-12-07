@@ -10,6 +10,7 @@ import {
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,6 +22,8 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
+import * as AgyNeedsYouService from "../needsYou/AgyNeedsYouService.ts";
+import * as AgyBotAuditService from "./AgyBotAuditService.ts";
 import * as AgyBotPresenceService from "./AgyBotPresenceService.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
 import { classifyFailoverError } from "./failoverClassifier.ts";
@@ -124,6 +127,8 @@ const make = Effect.gen(function* () {
   const bots = yield* BotService.BotService;
   const profiles = yield* AgyBotProfileService.AgyBotProfileService;
   const presenceOption = yield* Effect.serviceOption(AgyBotPresenceService.AgyBotPresenceService);
+  const needsYouOption = yield* Effect.serviceOption(AgyNeedsYouService.AgyNeedsYouService);
+  const auditOption = yield* Effect.serviceOption(AgyBotAuditService.AgyBotAuditService);
 
   const trackingRef = yield* Ref.make<FailoverTrackingState>({
     attemptedByOrigin: new Map(),
@@ -323,6 +328,30 @@ const make = Effect.gen(function* () {
           `No eligible fallback model available for ${trigger} (candidates exhausted or in cooldown).`,
         );
         yield* settleLease("yielded");
+        if (Option.isSome(needsYouOption)) {
+          yield* needsYouOption.value
+            .upsertItem({
+              id: `failover:${run.id}`,
+              kind: "failure_alert",
+              source: "bot",
+              priority: "high",
+              botId: bot.id,
+              threadId: run.threadId,
+              title: `Model failover exhausted (${trigger})`,
+              summary: `All fallback models for @${bot.handle} failed or are cooling down after ${trigger}.`,
+              quickActions: [
+                { id: "retry", label: "Retry", style: "primary", actionType: "retry" },
+                {
+                  id: "switch_fallback_model",
+                  label: "Switch Model",
+                  style: "secondary",
+                  actionType: "switch_fallback_model",
+                },
+                { id: "dismiss", label: "Dismiss", style: "destructive", actionType: "dismiss" },
+              ],
+            })
+            .pipe(Effect.ignore);
+        }
         return {
           status: "exhausted",
           trigger,
@@ -335,6 +364,29 @@ const make = Effect.gen(function* () {
         yield* setPresenceFailover(bot.id, false, null);
         yield* setPresenceBlocked(bot.id, reason);
         yield* settleLease("held");
+        if (Option.isSome(needsYouOption)) {
+          yield* needsYouOption.value
+            .upsertItem({
+              id: `failover-held:${run.id}`,
+              kind: "failure_alert",
+              source: "bot",
+              priority: "high",
+              botId: bot.id,
+              threadId: run.threadId,
+              title: `Supervised failover requires confirmation (${trigger})`,
+              summary: reason,
+              quickActions: [
+                {
+                  id: "switch_fallback_model",
+                  label: "Continue on Fallback",
+                  style: "primary",
+                  actionType: "switch_fallback_model",
+                },
+                { id: "dismiss", label: "Dismiss", style: "destructive", actionType: "dismiss" },
+              ],
+            })
+            .pipe(Effect.ignore);
+        }
         return { status: "blocked", trigger, reason } satisfies AgyFailoverOutcome;
       }
 
@@ -473,6 +525,22 @@ const make = Effect.gen(function* () {
       yield* settleLease("dispatched");
       yield* setPresenceBlocked(bot.id, null);
       yield* setPresenceFailover(bot.id, true, modelLabel(selected));
+
+      if (Option.isSome(auditOption)) {
+        const existingAudit = yield* auditOption.value
+          .findByRunId(run.id)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (existingAudit !== null) {
+          yield* auditOption.value
+            .recordFailover(existingAudit.id, {
+              from: modelLabel(shell.modelSelection),
+              to: modelLabel(selected),
+              reason: trigger,
+              at: DateTime.formatIso(yield* DateTime.now),
+            })
+            .pipe(Effect.ignore);
+        }
+      }
 
       return {
         status: "dispatched",

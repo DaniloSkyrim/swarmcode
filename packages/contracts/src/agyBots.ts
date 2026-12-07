@@ -38,9 +38,11 @@ export const AGY_BOT_MEMORY_TAGS_MAX_COUNT = 12;
 export const SpaceId = TrimmedNonEmptyString.pipe(Schema.brand("SpaceId"));
 export type SpaceId = typeof SpaceId.Type;
 
-const AgyPlaybookSlug = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-_]{0,63}$/));
+export const AgyPlaybookSlug = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-_]{0,63}$/),
+);
 const AgySha256Hex = TrimmedNonEmptyString.check(Schema.isPattern(/^[0-9a-f]{64}$/));
-const AgySpaceArtifactPath = TrimmedNonEmptyString.check(
+export const AgySpaceArtifactPath = TrimmedNonEmptyString.check(
   Schema.isMaxLength(256),
   Schema.makeFilter(
     (value) =>
@@ -914,12 +916,13 @@ export const AgyWorkflowReplayInput = Schema.Struct({
 });
 export type AgyWorkflowReplayInput = typeof AgyWorkflowReplayInput.Type;
 
-const AgyWorkflowStepReplayResult = Schema.Struct({
+export const AgyWorkflowStepReplayResult = Schema.Struct({
   stepId: TrimmedNonEmptyString,
   status: Schema.Literals(["passed", "skipped", "failed", "waiting_human_auth"]),
   durationMs: NonNegativeInt,
   error: Schema.optional(Schema.NullOr(Schema.String)),
 });
+export type AgyWorkflowStepReplayResult = typeof AgyWorkflowStepReplayResult.Type;
 
 export const AgyWorkflowReplayResult = Schema.Struct({
   runId: TrimmedNonEmptyString,
@@ -933,13 +936,15 @@ export const AgyWorkflowReplayResult = Schema.Struct({
 });
 export type AgyWorkflowReplayResult = typeof AgyWorkflowReplayResult.Type;
 
-const AgyBotCronMisfirePolicy = Schema.Literals(["skip", "run_once"]);
-const AgyBotPrEventType = Schema.Literals([
+export const AgyBotCronMisfirePolicy = Schema.Literals(["skip", "run_once"]);
+export type AgyBotCronMisfirePolicy = typeof AgyBotCronMisfirePolicy.Type;
+export const AgyBotPrEventType = Schema.Literals([
   "opened",
   "review_requested",
   "checks_failed",
   "merged",
 ]);
+export type AgyBotPrEventType = typeof AgyBotPrEventType.Type;
 
 export const AgyBotTriggerConfig = Schema.Union([
   Schema.Struct({
@@ -1069,7 +1074,7 @@ export const AgyBotExecutionStatus = Schema.Literals([
 ]);
 export type AgyBotExecutionStatus = typeof AgyBotExecutionStatus.Type;
 
-const AgyBotExecutionTriggerKind = Schema.Literals([
+export const AgyBotExecutionTriggerKind = Schema.Literals([
   "manual",
   "cron",
   "repo_change",
@@ -1078,7 +1083,9 @@ const AgyBotExecutionTriggerKind = Schema.Literals([
   "swarm_completed",
   "swarm",
   "workflow_replay",
+  "redirect",
 ]);
+export type AgyBotExecutionTriggerKind = typeof AgyBotExecutionTriggerKind.Type;
 
 export const AgyBotExecutionFailoverEvent = Schema.Struct({
   from: TrimmedNonEmptyString,
@@ -1161,8 +1168,9 @@ export const AgyBotRunControlResult = Schema.Struct({
 });
 export type AgyBotRunControlResult = typeof AgyBotRunControlResult.Type;
 
-const AGY_SPACE_ARTIFACT_MAX_BYTES = 524_288;
-const AgySpaceDeleteMode = Schema.Literals(["archive", "unarchive", "delete"]);
+export const AGY_SPACE_ARTIFACT_MAX_BYTES = 524_288;
+export const AgySpaceDeleteMode = Schema.Literals(["archive", "unarchive", "delete"]);
+export type AgySpaceDeleteMode = typeof AgySpaceDeleteMode.Type;
 
 export const AgySpace = Schema.Struct({
   id: SpaceId,

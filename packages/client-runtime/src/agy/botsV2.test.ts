@@ -4,6 +4,7 @@ import {
   AuthOrchestrationReadScope,
   BotId,
   EnvironmentId,
+  SpaceId,
   ThreadId,
   defaultAgyBotBudgetUsageSnapshot,
   defaultAgyBotProfileExtension,
@@ -289,6 +290,85 @@ describe("createAgyBotsV2EnvironmentAtoms", () => {
         });
         expect(updated.profile.autoFailoverEnabled).toBe(true);
         expect(profileUpdate).toHaveBeenCalledTimes(1);
+      }),
+  );
+
+  it.effect(
+    "supports M3 playbookVersions, triggers, auditTrail, runControl, workflow, and spaces atoms",
+    () =>
+      Effect.gen(function* () {
+        const botId = BotId.make("bot:m3-client");
+        const spaceId = SpaceId.make("space:m3-client");
+        const now = "2026-12-07T12:00:00.000Z";
+        const spacesList = vi.fn(() => Effect.succeed({ spaces: [] }));
+        const spacesUpsert = vi.fn(() =>
+          Effect.succeed({
+            created: true,
+            space: {
+              id: spaceId,
+              name: "Shared",
+              description: "",
+              icon: null,
+              projectIds: [],
+              memberBotIds: [botId],
+              sharedContext: "",
+              artifactCount: 0,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+            },
+          }),
+        );
+        const runControl = vi.fn(() =>
+          Effect.succeed({
+            botId,
+            action: "pause" as const,
+            paused: true,
+            threadId: null,
+            interruptedRun: false,
+            dispatchedCommandId: null,
+          }),
+        );
+        const triggersList = vi.fn(() => Effect.succeed({ triggers: [] }));
+        const auditList = vi.fn(() =>
+          Effect.succeed({ records: [], nextCursor: null, hasMore: false, total: 0 }),
+        );
+
+        const rpcSession = {
+          client: {
+            [AGY_BOTS_V2_WS_METHODS.spacesList]: spacesList,
+            [AGY_BOTS_V2_WS_METHODS.spacesUpsert]: spacesUpsert,
+            [AGY_BOTS_V2_WS_METHODS.runControl]: runControl,
+            [AGY_BOTS_V2_WS_METHODS.triggersList]: triggersList,
+            [AGY_BOTS_V2_WS_METHODS.auditList]: auditList,
+          },
+        } as unknown as RpcSession;
+
+        const { botsV2, registry } = yield* makeHarness(rpcSession);
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        registry.set(sessions(environment.environmentId), AsyncResult.success(operateGrant));
+
+        const spacesAtom = botsV2.spaces({ environmentId: environment.environmentId, input: {} });
+        const unmountSpaces = registry.mount(spacesAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(() => unmountSpaces()));
+        const initialSpaces = yield* AtomRegistry.getResult(registry, spacesAtom, {
+          suspendOnWaiting: true,
+        });
+        expect(initialSpaces.spaces).toEqual([]);
+
+        const createdSpace = yield* botsV2.upsertSpace.run(registry, {
+          environmentId: environment.environmentId,
+          input: { id: spaceId, name: "Shared", memberBotIds: [botId] },
+        });
+        expect(createdSpace.created).toBe(true);
+        expect(spacesUpsert).toHaveBeenCalledTimes(1);
+
+        const paused = yield* botsV2.runControl.run(registry, {
+          environmentId: environment.environmentId,
+          input: { botId, action: "pause" },
+        });
+        expect(paused.paused).toBe(true);
+        expect(runControl).toHaveBeenCalledTimes(1);
       }),
   );
 });

@@ -79,6 +79,8 @@ import {
   AgyBotArchetypeHatchResult,
   AgyBotArchetypesListInput,
   AgyBotArchetypesListResult,
+  AgyBotAuditListInput,
+  AgyBotAuditListResult,
   AgyBotMemoryBulkCleanupInput,
   AgyBotMemoryBulkCleanupResult,
   AgyBotMemoryDeleteInput,
@@ -95,7 +97,48 @@ import {
   AgyBotProfileGetResult,
   AgyBotProfileUpdateInput,
   AgyBotProfileUpdateResult,
+  AgyBotRunControlInput,
+  AgyBotRunControlResult,
+  AgyBotTriggerDeleteInput,
+  AgyBotTriggerDeleteResult,
+  AgyBotTriggerRunNowInput,
+  AgyBotTriggerRunNowResult,
+  AgyBotTriggerUpsertInput,
+  AgyBotTriggerUpsertResult,
+  AgyBotTriggersListInput,
+  AgyBotTriggersListResult,
   AgyBotV2RequestError,
+  AgyNeedsYouDelta,
+  AgyNeedsYouItemActionInput,
+  AgyNeedsYouMutationResult,
+  AgyNeedsYouResolveInput,
+  AgyNeedsYouResolveResult,
+  AgyNeedsYouSnoozeInput,
+  AgyNeedsYouSubscribeInput,
+  AgyPlaybookRollbackInput,
+  AgyPlaybookRollbackResult,
+  AgyPlaybookSaveVersionInput,
+  AgyPlaybookSaveVersionResult,
+  AgyPlaybookVersionsListInput,
+  AgyPlaybookVersionsListResult,
+  AgySpaceDeleteArtifactInput,
+  AgySpaceDeleteArtifactResult,
+  AgySpaceDeleteInput,
+  AgySpaceDeleteResult,
+  AgySpaceGetInput,
+  AgySpaceGetResult,
+  AgySpaceReadArtifactInput,
+  AgySpaceReadArtifactResult,
+  AgySpaceUpsertInput,
+  AgySpaceUpsertResult,
+  AgySpaceWriteArtifactInput,
+  AgySpaceWriteArtifactResult,
+  AgySpacesListInput,
+  AgySpacesListResult,
+  AgyWorkflowReplayInput,
+  AgyWorkflowReplayResult,
+  AgyWorkflowUpdateStepsInput,
+  AgyWorkflowUpdateStepsResult,
 } from "./agyBots.ts";
 import {
   ProviderAuthCancelInput,
@@ -2782,6 +2825,151 @@ const AgyWsBotsMemoryBulkCleanupRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.memoryBulk
   error: AgyBotV2RpcError,
 });
 
+const AgyWsBotsPlaybooksVersionsRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.playbooksVersions, {
+  payload: AgyPlaybookVersionsListInput,
+  success: AgyPlaybookVersionsListResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsPlaybooksSaveVersionRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.playbooksSaveVersion, {
+  payload: AgyPlaybookSaveVersionInput,
+  success: AgyPlaybookSaveVersionResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsPlaybooksRollbackRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.playbooksRollback, {
+  payload: AgyPlaybookRollbackInput,
+  success: AgyPlaybookRollbackResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsTriggersListRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.triggersList, {
+  payload: AgyBotTriggersListInput,
+  success: AgyBotTriggersListResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsTriggersUpsertRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.triggersUpsert, {
+  payload: AgyBotTriggerUpsertInput,
+  success: AgyBotTriggerUpsertResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsTriggersDeleteRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.triggersDelete, {
+  payload: AgyBotTriggerDeleteInput,
+  success: AgyBotTriggerDeleteResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsTriggersRunNowRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.triggersRunNow, {
+  payload: AgyBotTriggerRunNowInput,
+  success: AgyBotTriggerRunNowResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsAuditListRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.auditList, {
+  payload: AgyBotAuditListInput,
+  success: AgyBotAuditListResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsRunControlRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.runControl, {
+  payload: AgyBotRunControlInput,
+  success: AgyBotRunControlResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsWorkflowUpdateStepsRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.workflowUpdateSteps, {
+  payload: AgyWorkflowUpdateStepsInput,
+  success: AgyWorkflowUpdateStepsResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsWorkflowReplayRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.workflowReplay, {
+  payload: AgyWorkflowReplayInput,
+  success: AgyWorkflowReplayResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsNeedsYouSubscribeRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.needsYouSubscribe, {
+  payload: AgyNeedsYouSubscribeInput,
+  success: AgyNeedsYouDelta,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const AgyWsNeedsYouResolveRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.needsYouResolve, {
+  payload: AgyNeedsYouResolveInput,
+  success: AgyNeedsYouResolveResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsNeedsYouSnoozeRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.needsYouSnooze, {
+  payload: AgyNeedsYouSnoozeInput,
+  success: AgyNeedsYouMutationResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsNeedsYouUnsnoozeRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.needsYouUnsnooze, {
+  payload: AgyNeedsYouItemActionInput,
+  success: AgyNeedsYouMutationResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsNeedsYouDismissRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.needsYouDismiss, {
+  payload: AgyNeedsYouItemActionInput,
+  success: AgyNeedsYouMutationResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsNeedsYouReopenRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.needsYouReopen, {
+  payload: AgyNeedsYouItemActionInput,
+  success: AgyNeedsYouMutationResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsSpacesListRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesList, {
+  payload: AgySpacesListInput,
+  success: AgySpacesListResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsSpacesGetRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesGet, {
+  payload: AgySpaceGetInput,
+  success: AgySpaceGetResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsSpacesReadArtifactRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesReadArtifact, {
+  payload: AgySpaceReadArtifactInput,
+  success: AgySpaceReadArtifactResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsSpacesUpsertRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesUpsert, {
+  payload: AgySpaceUpsertInput,
+  success: AgySpaceUpsertResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsSpacesDeleteRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesDelete, {
+  payload: AgySpaceDeleteInput,
+  success: AgySpaceDeleteResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsSpacesWriteArtifactRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesWriteArtifact, {
+  payload: AgySpaceWriteArtifactInput,
+  success: AgySpaceWriteArtifactResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsSpacesDeleteArtifactRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.spacesDeleteArtifact, {
+  payload: AgySpaceDeleteArtifactInput,
+  success: AgySpaceDeleteArtifactResult,
+  error: AgyBotV2RpcError,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3081,4 +3269,28 @@ export const WsRpcGroup = RpcGroup.make(
   AgyWsBotsMemoryPinRpc,
   AgyWsBotsMemoryDeleteRpc,
   AgyWsBotsMemoryBulkCleanupRpc,
+  AgyWsBotsPlaybooksVersionsRpc,
+  AgyWsBotsPlaybooksSaveVersionRpc,
+  AgyWsBotsPlaybooksRollbackRpc,
+  AgyWsBotsTriggersListRpc,
+  AgyWsBotsTriggersUpsertRpc,
+  AgyWsBotsTriggersDeleteRpc,
+  AgyWsBotsTriggersRunNowRpc,
+  AgyWsBotsAuditListRpc,
+  AgyWsBotsRunControlRpc,
+  AgyWsBotsWorkflowUpdateStepsRpc,
+  AgyWsBotsWorkflowReplayRpc,
+  AgyWsNeedsYouSubscribeRpc,
+  AgyWsNeedsYouResolveRpc,
+  AgyWsNeedsYouSnoozeRpc,
+  AgyWsNeedsYouUnsnoozeRpc,
+  AgyWsNeedsYouDismissRpc,
+  AgyWsNeedsYouReopenRpc,
+  AgyWsSpacesListRpc,
+  AgyWsSpacesGetRpc,
+  AgyWsSpacesReadArtifactRpc,
+  AgyWsSpacesUpsertRpc,
+  AgyWsSpacesDeleteRpc,
+  AgyWsSpacesWriteArtifactRpc,
+  AgyWsSpacesDeleteArtifactRpc,
 ).middleware(RpcScopeAuthorization);
