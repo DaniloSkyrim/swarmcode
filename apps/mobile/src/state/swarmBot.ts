@@ -6,6 +6,8 @@ import { createAgyBotsV2EnvironmentAtoms } from "@t3tools/client-runtime/state/a
 import { createBotEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
 import type {
   AgyBotAuditListInput,
+  AgyBotEscalateToSwarmInput,
+  AgyBotEscalateToSwarmResult,
   AgyBotMemoryQueryInput,
   AgyBotPresenceEntry,
   AgyBotRunControlInput,
@@ -80,6 +82,9 @@ const EMPTY_PRESENCE_BY_ENV: ReadonlyMap<
 const EMPTY_PRESENCE_RESULT_ATOM = Atom.make(
   AsyncResult.initial<ReadonlyMap<BotId, AgyBotPresenceEntry>, never>(false),
 ).pipe(Atom.withLabel("mobile-swarm-bot:presence:empty"));
+const EMPTY_BOT_LIST_RESULT_ATOM = Atom.make(AsyncResult.initial<BotListResult, never>(false)).pipe(
+  Atom.withLabel("mobile-swarm-bot:env-bots:empty"),
+);
 const EMPTY_FALSE_ATOM = Atom.make(false).pipe(Atom.withLabel("mobile-swarm-bot:permission:false"));
 
 const botsAcross = Atom.family((environmentIdsKey: string) => {
@@ -241,6 +246,20 @@ export function useArchivedBots(environmentId: EnvironmentId) {
   );
   return result._tag === "Success"
     ? result.value.bots.filter((bot) => bot.archivedAt !== null)
+    : [];
+}
+
+/** Active (non-archived) persistent bots in a single environment. */
+export function useMobileEnvironmentBots(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<BotSummary> {
+  const result = useAtomValue(
+    environmentId !== null
+      ? swarmBotEnvironment.live({ environmentId, input: { includeArchived: true } })
+      : EMPTY_BOT_LIST_RESULT_ATOM,
+  );
+  return result._tag === "Success"
+    ? result.value.bots.filter((bot) => bot.archivedAt === null)
     : [];
 }
 
@@ -604,4 +623,27 @@ export function useMobileDeleteSpaceArtifact() {
     input: AgySpaceDeleteArtifactInput,
   ): Promise<AgySpaceDeleteArtifactResult | null> =>
     settleSwarmBotCommand(run({ environmentId, input }), gt`Could not delete the artifact`);
+}
+
+/** Escalate a persistent bot chat into a coordinated multi-agent Swarm. */
+export function useMobileEscalateToSwarm(environmentId: EnvironmentId | null) {
+  const gt = useGT();
+  const hasV2 = useHasAgyBotsV2Capability(environmentId);
+  const canEscalate = useAtomValue(
+    environmentId !== null && hasV2
+      ? agyBotsV2Environment.escalateToSwarm.permissionAtom(environmentId)
+      : EMPTY_FALSE_ATOM,
+  );
+  const run = useAtomCommand(agyBotsV2Environment.escalateToSwarm, { reportFailure: false });
+  const escalateToSwarm = (
+    input: AgyBotEscalateToSwarmInput,
+    fallbackMessage?: string,
+  ): Promise<AgyBotEscalateToSwarmResult | null> => {
+    if (environmentId === null) return Promise.resolve(null);
+    return settleSwarmBotCommand(
+      run({ environmentId, input }),
+      fallbackMessage ?? gt`Could not escalate to a swarm`,
+    );
+  };
+  return { escalateToSwarm, canEscalate } as const;
 }

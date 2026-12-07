@@ -3,10 +3,18 @@ import * as Notifications from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
+import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
+import {
+  AGENT_NOTIFICATION_ACTIONS,
+  AGENT_NOTIFICATION_CATEGORIES,
+  buildAgentNotificationCategories,
+  registerAgentNotificationCategories,
+} from "./notificationCategories";
 import { installAgentNotificationNavigation } from "./notificationNavigation";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
 import {
+  extractAgentNotificationAction,
   extractAgentNotificationDeepLink,
   routeAgentNotificationResponseOnce,
 } from "./notificationPayload";
@@ -15,6 +23,7 @@ const readyQueue = vi.hoisted(() => [] as Array<() => void>);
 
 vi.mock("expo-notifications", () => ({
   setNotificationHandler: vi.fn(),
+  setNotificationCategoryAsync: vi.fn(() => Promise.resolve(null)),
   addNotificationResponseReceivedListener: vi.fn(() => ({ remove: vi.fn() })),
   getLastNotificationResponseAsync: vi.fn(),
   clearLastNotificationResponseAsync: vi.fn(),
@@ -216,5 +225,182 @@ describe("installAgentNotificationNavigation", () => {
     expect(readyQueue).toHaveLength(0);
     flushReady();
     expect(consumeLaunchIntent).not.toHaveBeenCalled();
+  });
+
+  it("registers actionable notification categories and resolves inline approve/deny without losing data", async () => {
+    const setCategory = vi.mocked(Notifications.setNotificationCategoryAsync);
+    setCategory.mockClear();
+    const getLastResponse = vi.mocked(Notifications.getLastNotificationResponseAsync);
+    const clearLastResponse = vi.mocked(Notifications.clearLastNotificationResponseAsync);
+    getLastResponse.mockReset().mockResolvedValue(null);
+    clearLastResponse.mockReset().mockResolvedValue();
+
+    const navigate = vi.fn();
+    const resolveNeedsYou = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const dispose = installAgentNotificationNavigation(navigate, { resolveNeedsYou });
+
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(setCategory).toHaveBeenCalledWith(
+        AGENT_NOTIFICATION_CATEGORIES.NEEDS_YOU_APPROVAL,
+        expect.arrayContaining([
+          expect.objectContaining({ identifier: AGENT_NOTIFICATION_ACTIONS.NEEDS_YOU_APPROVE }),
+          expect.objectContaining({ identifier: AGENT_NOTIFICATION_ACTIONS.NEEDS_YOU_DENY }),
+        ]),
+      );
+      expect(setCategory).toHaveBeenCalledWith(
+        AGENT_NOTIFICATION_CATEGORIES.NEEDS_YOU_AUTH,
+        expect.arrayContaining([
+          expect.objectContaining({
+            identifier: AGENT_NOTIFICATION_ACTIONS.NEEDS_YOU_OPEN_HANDOFF,
+          }),
+        ]),
+      );
+      expect(setCategory).toHaveBeenCalledWith(
+        AGENT_NOTIFICATION_CATEGORIES.SWARM_ATTENTION,
+        expect.arrayContaining([
+          expect.objectContaining({ identifier: AGENT_NOTIFICATION_ACTIONS.SWARM_OPEN }),
+        ]),
+      );
+
+      const handleResponse = vi
+        .mocked(Notifications.addNotificationResponseReceivedListener)
+        .mock.calls.at(-1)![0];
+
+      // Inline approve succeeds -> no fallback navigation needed.
+      handleResponse({
+        actionIdentifier: AGENT_NOTIFICATION_ACTIONS.NEEDS_YOU_APPROVE,
+        notification: {
+          request: {
+            identifier: "notif-approve-1",
+            content: {
+              categoryIdentifier: AGENT_NOTIFICATION_CATEGORIES.NEEDS_YOU_APPROVAL,
+              data: {
+                environmentId: "env-1",
+                itemId: "ny-1",
+                requestId: "req-1",
+              },
+            },
+          },
+        },
+      } as unknown as NotificationResponse);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(resolveNeedsYou).toHaveBeenCalledWith({
+        kind: "needs_you_resolve",
+        environmentId: "env-1",
+        itemId: "ny-1",
+        actionType: "approve",
+        requestId: "req-1",
+        fallbackDeepLink: "/needs-you/env-1/ny-1",
+      });
+      expect(navigate).not.toHaveBeenCalled();
+
+      // Inline deny fails -> falls back to navigating to Needs You inbox item so nothing is lost.
+      handleResponse({
+        actionIdentifier: AGENT_NOTIFICATION_ACTIONS.NEEDS_YOU_DENY,
+        notification: {
+          request: {
+            identifier: "notif-deny-2",
+            content: {
+              categoryIdentifier: AGENT_NOTIFICATION_CATEGORIES.NEEDS_YOU_APPROVAL,
+              data: {
+                environmentId: "env-1",
+                itemId: "ny-2",
+              },
+            },
+          },
+        },
+      } as unknown as NotificationResponse);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(resolveNeedsYou).toHaveBeenCalledTimes(2);
+      expect(navigate).toHaveBeenCalledExactlyOnceWith("/needs-you/env-1/ny-2");
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("actionable notification categories and deep links", () => {
+  it("defines the three actionable categories and registers them cleanly", async () => {
+    const categories = buildAgentNotificationCategories();
+    expect(categories.map((entry) => entry.identifier)).toEqual([
+      "NEEDS_YOU_APPROVAL",
+      "NEEDS_YOU_AUTH",
+      "SWARM_ATTENTION",
+    ]);
+    const setCategory = vi.mocked(Notifications.setNotificationCategoryAsync);
+    setCategory.mockClear();
+    await registerAgentNotificationCategories();
+    expect(setCategory).toHaveBeenCalledTimes(3);
+  });
+
+  it("extracts Needs You auth handoff and Swarm deep links from actionable payloads", () => {
+    expect(
+      extractAgentNotificationAction({
+        actionIdentifier: AGENT_NOTIFICATION_ACTIONS.NEEDS_YOU_OPEN_HANDOFF,
+        notification: {
+          request: {
+            identifier: "n-auth",
+            content: {
+              categoryIdentifier: AGENT_NOTIFICATION_CATEGORIES.NEEDS_YOU_AUTH,
+              data: { environmentId: "env-1", itemId: "ny-auth-1", handoffId: "h-1" },
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      kind: "navigate",
+      deepLink: "/needs-you/env-1/ny-auth-1",
+    });
+
+    expect(
+      extractAgentNotificationAction({
+        actionIdentifier: AGENT_NOTIFICATION_ACTIONS.SWARM_OPEN,
+        notification: {
+          request: {
+            identifier: "n-swarm",
+            content: {
+              categoryIdentifier: AGENT_NOTIFICATION_CATEGORIES.SWARM_ATTENTION,
+              data: { environmentId: "env-1", threadId: "thread-coord", swarmId: "swarm-1" },
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      kind: "navigate",
+      deepLink: "/threads/env-1/thread-coord/swarm",
+    });
+
+    expect(
+      extractAgentNotificationDeepLink(responseWithData({ deepLink: "/needs-you/env-1/ny-42" })),
+    ).toBe("/needs-you/env-1/ny-42");
+
+    expect(
+      extractAgentNotificationDeepLink(
+        responseWithData({ deepLink: "/threads/env-1/thread-9/swarm" }),
+      ),
+    ).toBe("/threads/env-1/thread-9/swarm");
+  });
+
+  it("never suppresses foreground Needs You actionable notifications", () => {
+    const behavior = foregroundNotificationBehavior(
+      {
+        request: {
+          identifier: "n-fg",
+          content: {
+            categoryIdentifier: AGENT_NOTIFICATION_CATEGORIES.NEEDS_YOU_APPROVAL,
+            data: { deepLink: "/threads/env-1/thread-1" },
+          },
+        },
+      } as unknown as Notifications.Notification,
+      "/threads/env-1/thread-1",
+    );
+    expect(behavior.shouldShowBanner).toBe(true);
+    expect(behavior.shouldPlaySound).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import { Platform } from "react-native";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { registerAgentNotificationCategories } from "./notificationCategories";
 
 export type NotificationPermissionResult =
   | { readonly type: "unsupported" }
@@ -51,6 +52,8 @@ export const requestAgentNotificationPermission: Effect.Effect<
       catch: (cause) => new NotificationPermissionRequestError({ cause }),
     });
   }
+
+  yield* Effect.promise(() => registerAgentNotificationCategories());
 
   const existing = yield* Effect.tryPromise({
     try: () => Notifications.getPermissionsAsync(),

@@ -1,8 +1,19 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  chooseVoiceDestination,
+  dispatchVoiceTranscript,
+  extractInsertedTranscript,
+  formatVoiceDispatchDestinationLabel,
+  resetVoiceDispatchDestination,
+  selectVoiceDispatchDestination,
+  voiceDispatchDestinationAtom,
+  voiceGrantAtom,
+  voiceRouteAtom,
+  type VoiceDispatchDependencies,
+} from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -229,4 +240,148 @@ it("keeps local as the default and never reuses consent for an offline or resele
     unmount();
     appAtomRegistry.reset();
   }
+});
+
+describe("voice-to-bot and voice-to-swarm dispatch", () => {
+  it("tracks selected dispatch destination and formats labels cleanly", () => {
+    try {
+      resetVoiceDispatchDestination();
+      expect(appAtomRegistry.get(voiceDispatchDestinationAtom)).toEqual({
+        kind: "active_thread",
+      });
+      expect(
+        formatVoiceDispatchDestinationLabel(
+          appAtomRegistry.get(voiceDispatchDestinationAtom),
+          "Draft",
+        ),
+      ).toBe("Draft");
+
+      const botDest = {
+        kind: "bot" as const,
+        environmentId: EnvironmentId.make("env-1"),
+        botId: BotId.make("bot-1"),
+        botName: "ReleaseBee",
+        mainThreadId: ThreadId.make("thread-bot-1"),
+      };
+      selectVoiceDispatchDestination(botDest);
+      expect(appAtomRegistry.get(voiceDispatchDestinationAtom)).toEqual(botDest);
+      expect(formatVoiceDispatchDestinationLabel(botDest, "Draft")).toBe("@ReleaseBee");
+
+      const swarmDest = {
+        kind: "swarm" as const,
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make("thread-swarm-1"),
+        swarmTitle: "Checkout Fix Swarm",
+      };
+      selectVoiceDispatchDestination(swarmDest);
+      expect(formatVoiceDispatchDestinationLabel(swarmDest, "Draft")).toBe("Checkout Fix Swarm");
+
+      expect(extractInsertedTranscript("hello ", "hello deploy now")).toBe("deploy now");
+      expect(extractInsertedTranscript("", "  ship it  ")).toBe("ship it");
+    } finally {
+      resetVoiceDispatchDestination();
+    }
+  });
+
+  it("dispatches transcripts directly to a bot mainThreadId (ensuring one if missing)", async () => {
+    const envId = EnvironmentId.make("env-1");
+    const botId = BotId.make("bot-1");
+    const mainThreadId = ThreadId.make("thread-bot-main");
+    const ensuredThreadId = ThreadId.make("thread-bot-ensured");
+    const deps: VoiceDispatchDependencies = {
+      ensureBotMainThread: vi.fn(async () => ensuredThreadId),
+      sendBotTurn: vi.fn(async () => true),
+      postToSwarm: vi.fn(async () => true),
+    };
+
+    const activeResult = await dispatchVoiceTranscript({
+      destination: { kind: "active_thread" },
+      text: "ignored",
+      deps,
+    });
+    expect(activeResult).toEqual({ dispatched: false, reason: "active_thread" });
+
+    const directBotResult = await dispatchVoiceTranscript({
+      destination: {
+        kind: "bot",
+        environmentId: envId,
+        botId,
+        botName: "OpsBee",
+        mainThreadId,
+      },
+      text: "  Check production latency  ",
+      deps,
+    });
+    expect(directBotResult).toEqual({
+      dispatched: true,
+      target: "bot",
+      environmentId: envId,
+      threadId: mainThreadId,
+    });
+    expect(deps.ensureBotMainThread).not.toHaveBeenCalled();
+    expect(deps.sendBotTurn).toHaveBeenCalledWith({
+      environmentId: envId,
+      threadId: mainThreadId,
+      text: "Check production latency",
+    });
+
+    const ensuredBotResult = await dispatchVoiceTranscript({
+      destination: {
+        kind: "bot",
+        environmentId: envId,
+        botId,
+        botName: "OpsBee",
+        mainThreadId: null,
+      },
+      text: "Run smoke suite",
+      deps,
+    });
+    expect(ensuredBotResult).toEqual({
+      dispatched: true,
+      target: "bot",
+      environmentId: envId,
+      threadId: ensuredThreadId,
+    });
+    expect(deps.ensureBotMainThread).toHaveBeenCalledWith(envId, botId);
+    expect(deps.sendBotTurn).toHaveBeenLastCalledWith({
+      environmentId: envId,
+      threadId: ensuredThreadId,
+      text: "Run smoke suite",
+    });
+  });
+
+  it("dispatches transcripts directly to an active swarm board via postToSwarm", async () => {
+    const envId = EnvironmentId.make("env-1");
+    const swarmThreadId = ThreadId.make("thread-swarm-coord");
+    const deps: VoiceDispatchDependencies = {
+      ensureBotMainThread: vi.fn(async () => null),
+      sendBotTurn: vi.fn(async () => true),
+      postToSwarm: vi.fn(async () => true),
+    };
+
+    const result = await dispatchVoiceTranscript({
+      destination: {
+        kind: "swarm",
+        environmentId: envId,
+        threadId: swarmThreadId,
+        swarmTitle: "Release Swarm",
+        channel: "ops",
+      },
+      text: "@reviewer please verify the migration",
+      deps,
+    });
+
+    expect(result).toEqual({
+      dispatched: true,
+      target: "swarm",
+      environmentId: envId,
+      threadId: swarmThreadId,
+    });
+    expect(deps.postToSwarm).toHaveBeenCalledWith({
+      environmentId: envId,
+      threadId: swarmThreadId,
+      text: "@reviewer please verify the migration",
+      channel: "ops",
+    });
+  });
 });

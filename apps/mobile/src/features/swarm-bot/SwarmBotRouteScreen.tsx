@@ -42,6 +42,7 @@ import {
   useHasAgyBotsV2Capability,
   useMobileBotPresence,
   useMobileBotProfileV2,
+  useMobileEscalateToSwarm,
   useSwarmBot,
 } from "../../state/swarmBot";
 import { threadEnvironment } from "../../state/threads";
@@ -56,6 +57,7 @@ import { AgyBotRunControlBar } from "../agy/bots/AgyBotRunControlBar";
 import { AgyPlaybookVersionsSheet } from "../agy/bots/AgyPlaybookVersionsSheet";
 import { AgyTriggersAuditSection } from "../agy/bots/AgyTriggersAuditSection";
 import { AgyWorkflowReplaySheet } from "../agy/bots/AgyWorkflowReplaySheet";
+import { MobileEscalateToSwarmModal } from "../agy/unification/MobileEscalateToSwarmModal";
 import { BotCell } from "./BotCell";
 import { BudgetUtilizationCard } from "./BotProfileV2Section";
 import { BotStructuredMemorySection } from "./BotStructuredMemorySection";
@@ -122,6 +124,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   const [section, setSection] = useState<Section>("activity");
   const [opening, setOpening] = useState(false);
   const [togglingPaused, setTogglingPaused] = useState(false);
+  const [escalateOpen, setEscalateOpen] = useState(false);
   const ensureMainThread = useAtomCommand(swarmBotEnvironment.ensureMainThread, {
     reportFailure: false,
   });
@@ -138,6 +141,7 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
   const canStartTurn = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const hasV2 = useHasAgyBotsV2Capability(environmentId);
   const canUpdateProfileV2 = useCanUpdateBotProfileV2(environmentId);
+  const { canEscalate } = useMobileEscalateToSwarm(environmentId);
   const serverPresence = useMobileBotPresence(environmentId, botId);
   const profileV2 = useMobileBotProfileV2(environmentId, botId, hasV2);
   const shells = useThreadShells();
@@ -214,6 +218,16 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
     });
 
   const actionItems = [
+    ...(hasV2 && canEscalate && !archived && (bot.mainThreadId !== null || canEnsureMainThread)
+      ? [
+          {
+            id: "escalate-to-swarm",
+            title: gt`Escalate to Swarm`,
+            icon: "flowchart",
+            onPress: () => setEscalateOpen(true),
+          },
+        ]
+      : []),
     ...(hasV2 && canUpdateProfileV2 && !archived
       ? [
           {
@@ -470,6 +484,13 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                   onPress={() => navigation.navigate("SwarmBotTask", { environmentId, botId })}
                 />
               ) : null}
+              {hasV2 && canEscalate && (bot.mainThreadId !== null || canEnsureMainThread) ? (
+                <SwarmBotButton
+                  tone="quiet"
+                  label={gt`Escalate to Swarm`}
+                  onPress={() => setEscalateOpen(true)}
+                />
+              ) : null}
               {hasV2 ? (
                 <AgyBotRunControlBar
                   environmentId={environmentId}
@@ -519,6 +540,24 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
           )}
         </ScrollView>
       </ScreenContent>
+      {hasV2 && !archived ? (
+        <MobileEscalateToSwarmModal
+          visible={escalateOpen}
+          environmentId={environmentId}
+          botId={botId}
+          botName={bot.name}
+          sourceThreadId={bot.mainThreadId}
+          resolveSourceThreadId={mainThread}
+          onClose={() => setEscalateOpen(false)}
+          onEscalated={(result) => {
+            setEscalateOpen(false);
+            openThread({
+              environmentId: String(environmentId),
+              threadId: String(result.coordinatorThreadId),
+            });
+          }}
+        />
+      ) : null}
     </View>
   );
 }

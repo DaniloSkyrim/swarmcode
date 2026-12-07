@@ -24,6 +24,8 @@ import {
   type AgySwarmPost,
   type AgySwarmSnapshot,
   type AgySwarmStrategyMode,
+  type BotId,
+  type BotSummary,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -48,6 +50,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { agySwarmEnvironment, useAgySwarm } from "../../state/agySwarm";
+import { useHasAgyBotsV2Capability, useMobileEnvironmentBots } from "../../state/swarmBot";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { beeFromMap, buildMemberBeeMap, SwarmBeeAvatar, type BeeColors } from "./SwarmBeeAvatar";
@@ -65,6 +68,7 @@ import {
   MobileSwarmHeaderControls,
   MobileSwarmWorkerSurgicalBar,
 } from "../agy/swarm/MobileSwarmSurgicalControls";
+import { MobileConsolidationModal } from "../agy/unification/MobileConsolidationModal";
 
 type SwarmTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type SwarmTab = "overview" | "dag" | "board" | "members";
@@ -257,6 +261,9 @@ function mobileMemberEqualForRow(left: AgySwarmMember, right: AgySwarmMember): b
     left.worktreeUnmergedCommits === right.worktreeUnmergedCommits &&
     left.canManage === right.canManage &&
     left.readOnly === right.readOnly &&
+    left.botId === right.botId &&
+    left.botName === right.botName &&
+    left.botHandle === right.botHandle &&
     left.paused === right.paused &&
     left.failoverCount === right.failoverCount &&
     left.activeFailoverFrom === right.activeFailoverFrom &&
@@ -305,6 +312,34 @@ function mobileOverviewWorkers(
   return [...live, ...retired];
 }
 
+export function suggestRecruitMemberName(
+  handle: string,
+  existingNames: ReadonlySet<string>,
+): string {
+  const sanitized = handle
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/gu, "-")
+    .replace(/^[^a-z0-9]+/u, "")
+    .slice(0, 32);
+  const base = sanitized.length > 0 ? sanitized : "bot";
+  if (!existingNames.has(base)) return base;
+  for (let suffix = 2; suffix < 100; suffix += 1) {
+    const candidate = `${base.slice(0, 36)}-${suffix}`;
+    if (!existingNames.has(candidate)) return candidate;
+  }
+  return `${base.slice(0, 32)}-${Date.now().toString(36).slice(-4)}`;
+}
+
+export function shouldShowConsolidateLearnings(swarm: AgySwarmSnapshot): boolean {
+  if (swarm.doneAt !== null) return true;
+  if (swarm.originBotId != null) return true;
+  if (swarm.latestConsolidationId != null || swarm.pendingConsolidationId !== undefined) {
+    return true;
+  }
+  return swarm.members.some((member) => member.botId != null);
+}
+
 export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const target = route.params;
   const navigation = useNavigation();
@@ -315,11 +350,15 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   const [selectedTab, setSelectedTab] = useState<SwarmTab>("overview");
   const [addingWorker, setAddingWorker] = useState(false);
   const [consolidationOpen, setConsolidationOpen] = useState(false);
+  const [learningConsolidationOpen, setLearningConsolidationOpen] = useState(false);
 
   const canPost = useAtomValue(agySwarmEnvironment.post.permissionAtom(target.environmentId));
   const canRetry = useAtomValue(agySwarmEnvironment.retry.permissionAtom(target.environmentId));
   const canKill = useAtomValue(agySwarmEnvironment.kill.permissionAtom(target.environmentId));
   const canAdd = useAtomValue(agySwarmEnvironment.add.permissionAtom(target.environmentId));
+  const canDistillLearnings = useAtomValue(
+    agySwarmEnvironment.distillLearnings.permissionAtom(target.environmentId),
+  );
   const canRename = useAtomValue(
     agySwarmEnvironment.renameSwarm.permissionAtom(target.environmentId),
   );
@@ -357,6 +396,10 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
 
   const openConsolidation = useStableCallback(() => {
     setConsolidationOpen(true);
+  });
+
+  const openLearningConsolidation = useStableCallback(() => {
+    setLearningConsolidationOpen(true);
   });
 
   const title = swarm?.title.trim() ? swarm.title : gt`Swarm`;
@@ -539,10 +582,12 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
                 target={target}
                 swarm={swarm}
                 currentThreadId={target.threadId}
+                canDistillLearnings={canDistillLearnings}
                 onOpenMember={openMemberThread}
                 onOpenBoard={openBoardTab}
                 onOpenDag={openDagTab}
                 onOpenConsolidate={openConsolidation}
+                onOpenConsolidateLearnings={openLearningConsolidation}
               />
             )}
             <MobileSwarmConsolidationSheet
@@ -550,6 +595,14 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
               target={target}
               swarm={swarm}
               onClose={() => setConsolidationOpen(false)}
+            />
+            <MobileConsolidationModal
+              visible={learningConsolidationOpen}
+              environmentId={target.environmentId}
+              threadId={target.threadId}
+              swarmTitle={title}
+              proposalId={swarm.latestConsolidationId ?? swarm.pendingConsolidationId ?? null}
+              onClose={() => setLearningConsolidationOpen(false)}
             />
           </View>
         )}
@@ -1199,6 +1252,23 @@ const MobileMemberRow = memo(
                 <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
                   @{member.name}
                 </Text>
+                {member.botId != null || member.botName != null || member.botHandle != null ? (
+                  <View
+                    testID={`member-bot-badge-${member.name}`}
+                    className="flex-row items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5"
+                  >
+                    <SymbolView name="hexagon" size={10} tintColorClassName="accent-primary" />
+                    <Text className="text-[11px] font-t3-medium text-primary">
+                      {member.botName
+                        ? member.botHandle
+                          ? `${member.botName} (@${member.botHandle})`
+                          : member.botName
+                        : member.botHandle
+                          ? `@${member.botHandle}`
+                          : gt`Persistent bot`}
+                    </Text>
+                  </View>
+                ) : null}
                 {member.paused ? (
                   <View className="rounded-md bg-warning px-1.5 py-0.5">
                     <Text className="text-[11px] font-t3-medium text-warning-foreground">
@@ -1540,10 +1610,12 @@ function MobileSwarmOverview(props: {
   readonly target: SwarmTarget;
   readonly swarm: AgySwarmSnapshot;
   readonly currentThreadId: ThreadId;
+  readonly canDistillLearnings: boolean;
   readonly onOpenMember: (member: AgySwarmMember) => void;
   readonly onOpenBoard: () => void;
   readonly onOpenDag: () => void;
   readonly onOpenConsolidate: () => void;
+  readonly onOpenConsolidateLearnings: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -1777,6 +1849,30 @@ function MobileSwarmOverview(props: {
             icon="point.topleft.down.curvedto.point.bottomright.up"
             label={gt`Consolidate`}
             onPress={props.onOpenConsolidate}
+          />
+        </View>
+      ) : null}
+
+      {props.canDistillLearnings && shouldShowConsolidateLearnings(props.swarm) ? (
+        <View
+          testID="mobile-swarm-consolidate-learnings-banner"
+          className="flex-row items-center justify-between gap-2 rounded-2xl border border-border bg-subtle/70 px-4 py-3"
+        >
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="text-xs font-t3-bold text-foreground">
+              <T>Closed learning loop</T>
+            </Text>
+            <Text className="text-xs text-foreground-muted">
+              <T>Distill memories and playbooks from this swarm back into persistent bots.</T>
+            </Text>
+          </View>
+          <Button
+            tone="secondary"
+            size="compact"
+            icon="hexagon"
+            label={gt`Consolidate Learnings`}
+            accessibilityLabel={gt`Consolidate Learnings`}
+            onPress={props.onOpenConsolidateLearnings}
           />
         </View>
       ) : null}
@@ -2182,7 +2278,7 @@ function MobileSwarmOverview(props: {
   );
 }
 
-function AddWorkerForm(props: {
+export function AddWorkerForm(props: {
   readonly target: SwarmTarget;
   readonly swarm: AgySwarmSnapshot;
   readonly onDone: () => void;
@@ -2190,6 +2286,10 @@ function AddWorkerForm(props: {
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const hasV2 = useHasAgyBotsV2Capability(props.target.environmentId);
+  const environmentBots = useMobileEnvironmentBots(props.target.environmentId);
+  const [mode, setMode] = useState<"worker" | "recruit">("worker");
+  const [selectedBotId, setSelectedBotId] = useState<BotId | null>(null);
   const [name, setName] = useState("");
   const [brief, setBrief] = useState("");
   const [workspace, setWorkspace] = useState<"inherit" | "worktree">("inherit");
@@ -2208,6 +2308,22 @@ function AddWorkerForm(props: {
   });
 
   const forkableMembers = props.swarm.members.filter((member) => member.state !== "killed");
+  const existingNames = new Set(props.swarm.members.map((member) => member.name));
+  const recruitedBotIds = new Set(
+    props.swarm.members
+      .filter((member) => member.state !== "killed" && member.botId != null)
+      .map((member) => member.botId!),
+  );
+  const selectedBot: BotSummary | null =
+    mode === "recruit" && selectedBotId !== null
+      ? (environmentBots.find((bot) => bot.id === selectedBotId) ?? null)
+      : null;
+
+  const handleSelectRecruitBot = (bot: BotSummary) => {
+    void Haptics.selectionAsync();
+    setSelectedBotId(bot.id);
+    setName(suggestRecruitMemberName(bot.handle, existingNames));
+  };
 
   const normalizedName = name.trim().toLowerCase();
   const nameInvalid = normalizedName.length > 0 && !VALID_MEMBER_NAME.test(normalizedName);
@@ -2215,7 +2331,12 @@ function AddWorkerForm(props: {
     normalizedName.length > 0 &&
     props.swarm.members.some((member) => member.name === normalizedName);
   const canSubmit =
-    !pending && normalizedName.length > 0 && !nameInvalid && !nameTaken && brief.trim().length > 0;
+    !pending &&
+    normalizedName.length > 0 &&
+    !nameInvalid &&
+    !nameTaken &&
+    brief.trim().length > 0 &&
+    (mode === "worker" || selectedBot !== null);
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -2245,6 +2366,7 @@ function AddWorkerForm(props: {
         name: normalizedName,
         brief: brief.trim(),
         workspace: readOnly ? "inherit" : workspace,
+        ...(selectedBot !== null ? { botId: selectedBot.id } : {}),
         ...(readOnly ? { readOnly: true } : {}),
         ...(manager ? { manager: true } : {}),
         ...(trimmedModel ? { model: trimmedModel } : {}),
@@ -2274,6 +2396,88 @@ function AddWorkerForm(props: {
         className="flex-1"
         contentContainerClassName="gap-3.5 pb-6"
       >
+        {hasV2 || environmentBots.length > 0 ? (
+          <View className="gap-2">
+            <SegmentedControl
+              size="compact"
+              selected={mode}
+              onSelect={(next) => {
+                if (pending) return;
+                setMode(next);
+                if (next === "worker") setSelectedBotId(null);
+              }}
+              options={[
+                { value: "worker", label: gt`New worker` },
+                { value: "recruit", label: gt`Recruit Persistent Bot` },
+              ]}
+            />
+            {mode === "recruit" ? (
+              <View testID="recruit-persistent-bot-picker" className="gap-2">
+                <Text className="text-xs font-t3-medium text-foreground-muted">
+                  <T>Choose a persistent bot from this environment</T>
+                </Text>
+                {environmentBots.length === 0 ? (
+                  <Text className="text-xs text-foreground-muted">
+                    <T>No active persistent bots available in this environment.</T>
+                  </Text>
+                ) : (
+                  <View className="gap-1.5">
+                    {environmentBots.map((bot) => {
+                      const isSelected = selectedBotId === bot.id;
+                      const alreadyInSwarm = recruitedBotIds.has(bot.id);
+                      return (
+                        <Pressable
+                          key={bot.id}
+                          testID={`recruit-bot-option-${bot.id}`}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isSelected }}
+                          disabled={pending}
+                          onPress={() => handleSelectRecruitBot(bot)}
+                          className={cn(
+                            "flex-row items-center justify-between gap-2 rounded-xl border px-3 py-2.5 active:opacity-75",
+                            isSelected
+                              ? "border-primary bg-primary/10"
+                              : "border-border bg-subtle/70",
+                          )}
+                        >
+                          <View className="min-w-0 flex-1 gap-0.5">
+                            <View className="flex-row flex-wrap items-center gap-1.5">
+                              <Text className="text-sm font-t3-bold text-foreground">
+                                {bot.name}
+                              </Text>
+                              <Text className="font-mono text-xs text-foreground-muted">
+                                @{bot.handle}
+                              </Text>
+                              {alreadyInSwarm ? (
+                                <View className="rounded-md bg-screen px-1.5 py-0.5">
+                                  <Text className="text-[10px] font-t3-medium text-foreground-muted">
+                                    <T>In swarm</T>
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            {bot.description ? (
+                              <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                                {bot.description}
+                              </Text>
+                            ) : null}
+                          </View>
+                          {isSelected ? (
+                            <SymbolView
+                              name="checkmark"
+                              size={14}
+                              tintColorClassName="accent-primary"
+                            />
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
         <View className="gap-1.5">
           <Text className="text-xs font-t3-medium text-foreground-muted">
             <T>Name</T>
@@ -2440,7 +2644,15 @@ function AddWorkerForm(props: {
           <Button
             tone="primary"
             size="compact"
-            label={pending ? gt`Adding…` : gt`Add worker`}
+            label={
+              pending
+                ? mode === "recruit"
+                  ? gt`Recruiting…`
+                  : gt`Adding…`
+                : mode === "recruit"
+                  ? gt`Recruit bot`
+                  : gt`Add worker`
+            }
             loading={pending}
             disabled={!canSubmit}
             onPress={() => void handleSubmit()}

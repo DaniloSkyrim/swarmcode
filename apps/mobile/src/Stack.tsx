@@ -74,6 +74,7 @@ import { ThreadSwarmSheet } from "./features/threads/ThreadSwarmSheet";
 import { SwarmBotEditorRouteScreen } from "./features/swarm-bot/SwarmBotEditorRouteScreen";
 import { SwarmBotFileRouteScreen } from "./features/swarm-bot/SwarmBotFileRouteScreen";
 import { SwarmBotRouteScreen } from "./features/swarm-bot/SwarmBotRouteScreen";
+import { BotsHiveRouteScreen } from "./features/swarm-bot/SwarmBotScreen";
 import { SwarmBotTaskRouteScreen } from "./features/swarm-bot/SwarmBotSheets";
 import { AgyNeedsYouInboxScreen } from "./features/agy/needs-you/AgyNeedsYouInboxScreen";
 import { AgySpacesScreen } from "./features/agy/spaces/AgySpacesScreen";
@@ -826,6 +827,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadSwarm: createNativeStackScreen({
       screen: ThreadSwarmSheet,
+      linking: `${THREAD_LINKING_PREFIX}/swarm`,
+      options: pageRoute({ header: "solid" }),
+    }),
+    BotsHive: createNativeStackScreen({
+      screen: BotsHiveRouteScreen,
+      linking: "bots",
       options: pageRoute({ header: "solid" }),
     }),
     SwarmBot: createNativeStackScreen({
@@ -846,6 +853,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     NeedsYouInbox: createNativeStackScreen({
       screen: AgyNeedsYouInboxScreen,
+      linking: { path: "needs-you/:environmentId?/:itemId?" },
       options: pageRoute({ header: "solid" }),
     }),
     AgySpaces: createNativeStackScreen({

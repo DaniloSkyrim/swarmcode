@@ -1,6 +1,9 @@
 import type { Notification, NotificationBehavior } from "expo-notifications";
 
-import { extractAgentNotificationDeepLink } from "./notificationPayload";
+import {
+  extractAgentNotificationDeepLink,
+  isActionableNeedsYouNotification,
+} from "./notificationPayload";
 
 const SHOW: NotificationBehavior = {
   shouldShowBanner: true,
@@ -20,6 +23,9 @@ export function foregroundNotificationBehavior(
   notification: Notification,
   deepLinkOnScreen: string | null,
 ): NotificationBehavior {
+  if (isActionableNeedsYouNotification({ notification })) {
+    return SHOW;
+  }
   const target = extractAgentNotificationDeepLink({ notification });
   if (target !== null && target === deepLinkOnScreen) {
     return SUPPRESS;

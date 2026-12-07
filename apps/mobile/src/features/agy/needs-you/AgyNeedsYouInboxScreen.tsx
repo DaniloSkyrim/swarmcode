@@ -16,6 +16,7 @@ import { useSwarmBotEnvironments } from "../../../state/swarmBot";
 import { SwarmBotChip } from "../../swarm-bot/SwarmBotButton";
 import { useSwarmBotPalette } from "../../swarm-bot/swarm-bot-palette";
 import { useOpenLinkedThread } from "../../threads/useOpenLinkedThread";
+import { MobileConsolidationModal } from "../unification/MobileConsolidationModal";
 import { AgyAuthHandoffModal } from "./AgyAuthHandoffModal";
 import { AgyNeedsYouCard } from "./AgyNeedsYouCard";
 import {
@@ -29,6 +30,12 @@ import {
 export interface AgyNeedsYouInboxScreenProps {
   readonly initialTab?: NeedsYouFilterTab;
   readonly onClose?: () => void;
+  readonly route?: {
+    readonly params?: {
+      readonly environmentId?: string;
+      readonly itemId?: string;
+    };
+  };
 }
 
 export function AgyNeedsYouInboxScreen(props: AgyNeedsYouInboxScreenProps = {}) {
@@ -44,6 +51,34 @@ export function AgyNeedsYouInboxScreen(props: AgyNeedsYouInboxScreenProps = {}) 
   const [activeTab, setActiveTab] = useState<NeedsYouFilterTab>(props.initialTab ?? "all");
   const [searchQuery, setSearchQuery] = useState("");
   const [authHandoffItem, setAuthHandoffItem] = useState<ScopedNeedsYouItem | null>(null);
+  const [consolidationItem, setConsolidationItem] = useState<ScopedNeedsYouItem | null>(null);
+  const [dismissedRouteKey, setDismissedRouteKey] = useState<string | null>(null);
+
+  const targetItemId = props.route?.params?.itemId;
+  const targetEnvironmentId = props.route?.params?.environmentId;
+  const routeItemKey = targetItemId ? `${targetEnvironmentId ?? ""}:${targetItemId}` : null;
+  const routeMatchedItem =
+    routeItemKey !== null && dismissedRouteKey !== routeItemKey
+      ? (items.find(
+          (candidate) =>
+            candidate.id === targetItemId &&
+            (!targetEnvironmentId || String(candidate.environmentId) === targetEnvironmentId),
+        ) ?? null)
+      : null;
+
+  const activeAuthHandoffItem =
+    authHandoffItem ??
+    (routeMatchedItem?.kind === "auth_handoff" && routeMatchedItem.status === "open"
+      ? routeMatchedItem
+      : null);
+  const activeConsolidationItem =
+    consolidationItem ??
+    (routeMatchedItem?.kind === "deliverable_review" &&
+    routeMatchedItem.status === "open" &&
+    routeMatchedItem.deliverableRef?.consolidationId &&
+    routeMatchedItem.threadId !== null
+      ? routeMatchedItem
+      : null);
 
   const grouped = groupMobileNeedsYouItems(items);
   const filtered = filterNeedsYouByTab(items, activeTab, searchQuery);
@@ -140,6 +175,9 @@ export function AgyNeedsYouInboxScreen(props: AgyNeedsYouInboxScreenProps = {}) 
                     key={`${item.environmentId}:${item.id}`}
                     item={item}
                     onOpenAuthHandoff={(target) => setAuthHandoffItem(target)}
+                    onOpenConsolidation={(target) => {
+                      if (target.threadId !== null) setConsolidationItem(target);
+                    }}
                     onOpenThread={(environmentId, threadId) => {
                       props.onClose?.();
                       openThread({
@@ -156,10 +194,27 @@ export function AgyNeedsYouInboxScreen(props: AgyNeedsYouInboxScreenProps = {}) 
       </ScreenContent>
 
       <AgyAuthHandoffModal
-        visible={authHandoffItem !== null}
-        item={authHandoffItem}
-        onClose={() => setAuthHandoffItem(null)}
+        visible={activeAuthHandoffItem !== null}
+        item={activeAuthHandoffItem}
+        onClose={() => {
+          setAuthHandoffItem(null);
+          if (routeItemKey !== null) setDismissedRouteKey(routeItemKey);
+        }}
       />
+
+      {activeConsolidationItem !== null && activeConsolidationItem.threadId !== null ? (
+        <MobileConsolidationModal
+          visible
+          environmentId={activeConsolidationItem.environmentId}
+          threadId={activeConsolidationItem.threadId}
+          swarmTitle={activeConsolidationItem.title}
+          proposalId={activeConsolidationItem.deliverableRef?.consolidationId ?? null}
+          onClose={() => {
+            setConsolidationItem(null);
+            if (routeItemKey !== null) setDismissedRouteKey(routeItemKey);
+          }}
+        />
+      ) : null}
     </View>
   );
 }

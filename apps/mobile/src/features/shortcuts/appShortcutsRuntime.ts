@@ -17,6 +17,7 @@ import { environmentThreadShells } from "../../state/threads";
 import {
   activeThreadRef,
   buildShortcutActions,
+  buildStaticShortcutActions,
   shortcutHref,
   withRecentThreadShortcut,
 } from "./appShortcuts";
@@ -178,6 +179,9 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
     }
   });
   if (Platform.OS !== "android") {
+    void QuickActions.setItems(buildStaticShortcutActions()).catch((error: unknown) => {
+      console.warn("[app-shortcuts] failed to publish static quick actions", error);
+    });
     return () => {
       disposed = true;
       subscription.remove();
