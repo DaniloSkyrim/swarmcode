@@ -69,6 +69,34 @@ describe("t3code/no-manual-effect-runtime-in-services", () => {
       assert.match(output, /Do not use ManagedRuntime\.make inside server services/);
     },
   );
+
+  rule.invalid(
+    "reports destructured runners from Effect and ManagedRuntime namespaces",
+    `
+      import * as Effect from "effect/Effect";
+      import * as ManagedRuntime from "effect/ManagedRuntime";
+      import * as Layer from "effect/Layer";
+
+      const { runFork } = Effect;
+      const { make: buildRuntime } = ManagedRuntime;
+      export const run = () => runFork(buildRuntime(Layer.empty) as never);
+    `,
+    (output) => {
+      assert.match(output, /Do not use Effect\.runFork inside server services/);
+      assert.match(output, /Do not use ManagedRuntime\.make inside server services/);
+    },
+  );
+
+  rule.valid(
+    "ignores non-Effect local bindings and type-only imports",
+    `
+      import type { runPromise as exec } from "effect/Effect";
+      import * as ManagedRuntime from "./localRuntime.ts";
+
+      export type Exec = typeof exec;
+      export const runtime = ManagedRuntime.make();
+    `,
+  );
 });
 
 const testFileRule = createOxlintRuleHarness("t3code/no-manual-effect-runtime-in-services", {

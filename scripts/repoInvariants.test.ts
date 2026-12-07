@@ -115,12 +115,17 @@ describe("repository policy invariants", () => {
       NodePath.join(REPO_ROOT, "packages/client-runtime/README.md"),
       ...collectMarkdownUnder("docs"),
       ...collectMarkdownUnder(".agents"),
+      ...collectMarkdownUnder(".github"),
+      ...collectMarkdownUnder(".macroscope"),
+      ...collectMarkdownUnder("skills"),
       ...collectMarkdownUnder("evals"),
       ...collectMarkdownUnder("scripts"),
     ];
 
     for (const file of markdownFiles) {
-      const content = NodeFS.readFileSync(file, "utf8").replace(/```[\s\S]*?```/g, "");
+      const content = NodeFS.readFileSync(file, "utf8")
+        .replace(/```[\s\S]*?```/g, "")
+        .replace(/`[^`\r\n]+`/g, "");
       const dir = NodePath.dirname(file);
       for (const match of content.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
         const rawTarget = match[1]!.trim();
@@ -131,13 +136,36 @@ describe("repository policy invariants", () => {
         ) {
           continue;
         }
-        const [pathPart] = rawTarget.split("#");
+        const cleanedTarget = rawTarget.replace(/^<([^>]+)>$/, "$1").split(/\s+/)[0] ?? "";
+        const [pathPart] = cleanedTarget.split("#");
         if (!pathPart) continue;
         const resolved = NodePath.resolve(dir, pathPart);
         assert.isTrue(
           NodeFS.existsSync(resolved),
           `${NodePath.relative(REPO_ROOT, file)} links to missing path: ${rawTarget}`,
         );
+      }
+    }
+  });
+
+  it("keeps docs/internals/*.md references in code and docs pointing to existing files", () => {
+    const roots = ["apps", "packages", "scripts", "evals", "docs", ".agents", ".macroscope"];
+    const sourcePattern = /\.(?:[cm]?[jt]sx?|md)$/u;
+
+    for (const root of roots) {
+      const dir = NodePath.join(REPO_ROOT, root);
+      if (!NodeFS.existsSync(dir)) continue;
+      const files = walkFiles(dir, (file) => sourcePattern.test(file));
+      for (const file of files) {
+        const content = NodeFS.readFileSync(file, "utf8");
+        if (!content.includes("docs/internals/")) continue;
+        for (const match of content.matchAll(/docs\/internals\/([a-zA-Z0-9._-]+\.md)/g)) {
+          const target = `docs/internals/${match[1]!}`;
+          assert.isTrue(
+            NodeFS.existsSync(NodePath.join(REPO_ROOT, target)),
+            `${NodePath.relative(REPO_ROOT, file)} references missing internal doc: ${target}`,
+          );
+        }
       }
     }
   });

@@ -67,27 +67,67 @@ export default defineRule({
 
     return {
       ImportDeclaration(node) {
+        if (node.importKind === "type") return;
         const source = node.source.value;
-        if (source !== "effect/Effect" && source !== "effect/ManagedRuntime") return;
+        if (typeof source !== "string") return;
+
+        if (
+          source !== "effect" &&
+          source !== "effect/Effect" &&
+          source !== "effect/ManagedRuntime"
+        ) {
+          for (const specifier of node.specifiers) {
+            if (specifier.type === "ImportSpecifier" && specifier.importKind === "type") continue;
+            effectNamespaces.delete(specifier.local.name);
+            managedRuntimeNamespaces.delete(specifier.local.name);
+          }
+          return;
+        }
 
         for (const specifier of node.specifiers) {
           if (specifier.type === "ImportNamespaceSpecifier") {
             if (source === "effect/Effect") {
               effectNamespaces.add(specifier.local.name);
-            } else {
+            } else if (source === "effect/ManagedRuntime") {
               managedRuntimeNamespaces.add(specifier.local.name);
             }
             continue;
           }
-          if (specifier.type !== "ImportSpecifier") continue;
+          if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
           const imported =
             specifier.imported.type === "Identifier"
               ? specifier.imported.name
               : specifier.imported.value;
-          if (source === "effect/Effect" && EFFECT_RUNTIME_METHODS.has(imported)) {
+          if (source === "effect") {
+            if (imported === "Effect") {
+              effectNamespaces.add(specifier.local.name);
+            } else if (imported === "ManagedRuntime") {
+              managedRuntimeNamespaces.add(specifier.local.name);
+            }
+          } else if (source === "effect/Effect" && EFFECT_RUNTIME_METHODS.has(imported)) {
             namedRunners.set(specifier.local.name, `Effect.${imported}`);
           } else if (source === "effect/ManagedRuntime" && imported === "make") {
             namedRunners.set(specifier.local.name, "ManagedRuntime.make");
+          }
+        }
+      },
+      VariableDeclarator(node) {
+        if (node.id.type !== "ObjectPattern" || !node.init) return;
+        const init = unwrapExpression(node.init);
+        if (Option.isNone(init) || init.value.type !== "Identifier") return;
+
+        const isEffectNs = effectNamespaces.has(init.value.name);
+        const isManagedRuntimeNs = managedRuntimeNamespaces.has(init.value.name);
+        if (!isEffectNs && !isManagedRuntimeNs) return;
+
+        for (const prop of node.id.properties) {
+          if (prop.type !== "Property" || prop.value.type !== "Identifier") continue;
+          const key = getPropertyName(prop.key);
+          if (Option.isNone(key)) continue;
+          if (isEffectNs && EFFECT_RUNTIME_METHODS.has(key.value)) {
+            namedRunners.set(prop.value.name, `Effect.${key.value}`);
+          } else if (isManagedRuntimeNs && key.value === "make") {
+            namedRunners.set(prop.value.name, "ManagedRuntime.make");
           }
         }
       },

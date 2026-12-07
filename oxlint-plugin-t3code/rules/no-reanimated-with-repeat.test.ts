@@ -60,4 +60,26 @@ describe("t3code/no-reanimated-with-repeat", () => {
       assert.match(output, /Do not use Reanimated `withRepeat`/);
     },
   );
+
+  rule.invalid(
+    "reports aliased named import and export-all re-export from react-native-reanimated",
+    `
+      import { withRepeat as wr } from "react-native-reanimated";
+      export * from "react-native-reanimated";
+
+      export const value = wr;
+    `,
+    (output) => {
+      assert.match(output, /Do not use Reanimated `withRepeat`/);
+    },
+  );
+
+  rule.valid(
+    "allows type-only withRepeat import from react-native-reanimated",
+    `
+      import type { withRepeat } from "react-native-reanimated";
+
+      export type Repeat = typeof withRepeat;
+    `,
+  );
 });

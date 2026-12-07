@@ -715,7 +715,7 @@ function BotWorkspace({
   const editBot = (input: BotCreateInput | BotUpdateInput) =>
     "id" in input ? commandPromise(updateBot(input)) : Promise.resolve();
 
-  // Handlers that leave this long-lived component; see docs/internals/10_web-ui.md.
+  // Stabilize callbacks that escape this long-lived component so child closures do not retain old renders.
   const onOpenThread = useStableCallback(openThread);
   const onCreateSchedule = useStableCallback(createSchedule);
   const onToggleSchedule = useStableCallback((id: ScheduledTask["id"], enabled: boolean) =>

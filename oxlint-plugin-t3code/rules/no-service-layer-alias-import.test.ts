@@ -64,4 +64,18 @@ describe("t3code/no-service-layer-alias-import", () => {
       assert.match(output, /aliasing `make as makeFoo`/);
     },
   );
+
+  rule.invalid(
+    "reports aliased layer import from web ~/ alias and re-export aliasing",
+    `
+      import { layer as webLayer } from "~/services/Foo.ts";
+      export { make as makeBar } from "./Bar.ts";
+
+      export const live = webLayer;
+    `,
+    (output) => {
+      assert.match(output, /aliasing `layer as webLayer`/);
+      assert.match(output, /aliasing `make as makeBar`/);
+    },
+  );
 });

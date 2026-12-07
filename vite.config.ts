@@ -508,6 +508,7 @@ export default defineConfig({
               patterns: [
                 ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
                 ...RESTRICTED_CLIENT_ANALYTICS_PATTERNS,
+                ...RESTRICTED_UI_VARIANT_PATTERNS,
               ],
             },
           ],
@@ -623,7 +624,7 @@ export default defineConfig({
         rules: { "t3code/no-manual-effect-runtime-in-services": "error" },
       },
       {
-        files: ["packages/provider-*/src/server/**"],
+        files: ["packages/provider-*/src/server/**", "packages/provider-*/src/server.ts"],
         rules: {
           "eslint/no-restricted-imports": [
             "error",
@@ -632,7 +633,7 @@ export default defineConfig({
               patterns: [
                 ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
                 {
-                  group: ["**/apps/server/**"],
+                  group: ["**/apps/server/**", "t3", "t3/*"],
                   message:
                     "Provider packages must not import from apps/server; depend on @t3tools/provider-core instead.",
                 },
@@ -650,18 +651,29 @@ export default defineConfig({
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
                 ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
+                ...RESTRICTED_CLIENT_ANALYTICS_PATTERNS,
                 {
                   group: [
                     "node:*",
+                    "./server",
+                    "./server.ts",
                     "./server/*",
                     "./server/**",
+                    "../server",
+                    "../server.ts",
                     "../server/*",
                     "../server/**",
+                    "../../server",
+                    "../../server.ts",
                     "../../server/*",
                     "../../server/**",
+                    "../../../server",
+                    "../../../server.ts",
                     "../../../server/*",
                     "../../../server/**",
                     "**/apps/server/**",
+                    "t3",
+                    "t3/*",
                   ],
                   message:
                     "Provider client definitions load in browsers and React Native; keep Node and server code out.",
@@ -703,20 +715,28 @@ export default defineConfig({
                 ...RESTRICTED_GLOBAL_IMPORT_PATTERNS,
                 {
                   group: [
+                    "../server",
                     "../server/*",
                     "../server/**",
+                    "../web",
                     "../web/*",
                     "../web/**",
+                    "../mobile",
                     "../mobile/*",
                     "../mobile/**",
+                    "../wire",
                     "../wire/*",
                     "../wire/**",
+                    "../../server",
                     "../../server/*",
                     "../../server/**",
+                    "../../web",
                     "../../web/*",
                     "../../web/**",
+                    "../../mobile",
                     "../../mobile/*",
                     "../../mobile/**",
+                    "../../wire",
                     "../../wire/*",
                     "../../wire/**",
                   ],

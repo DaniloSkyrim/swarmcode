@@ -43,4 +43,28 @@ describe("t3code/no-browser-test-lifecycle-hooks", () => {
       assert.match(output, /Do not use `afterEach` in browser tests/);
     },
   );
+
+  rule.invalid(
+    "reports destructured lifecycle hooks from a vitest namespace",
+    `
+      import * as vitest from "vitest";
+
+      const { beforeAll: initAll } = vitest;
+      initAll(() => {});
+    `,
+    (output) => {
+      assert.match(output, /Do not use `beforeAll` in browser tests/);
+    },
+  );
+
+  rule.valid(
+    "allows local helper functions or non-vitest imports named beforeEach",
+    `
+      import { beforeEach } from "./localSetup.ts";
+
+      function afterEach() {}
+      beforeEach();
+      afterEach();
+    `,
+  );
 });

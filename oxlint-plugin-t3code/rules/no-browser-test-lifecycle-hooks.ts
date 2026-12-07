@@ -17,6 +17,7 @@ export default defineRule({
   create(context) {
     const testNamespaces = new Set<string>();
     const aliasedHooks = new Map<string, string>();
+    const nonTestBindings = new Set<string>();
 
     const reportHook = (node: ESTree.Node, hookName: string) => {
       context.report({
@@ -27,20 +28,59 @@ export default defineRule({
 
     return {
       ImportDeclaration(node) {
+        if (node.importKind === "type") return;
         const source = node.source.value;
-        if (typeof source !== "string" || !TEST_MODULES.has(source)) return;
+        if (typeof source !== "string") return;
+        if (!TEST_MODULES.has(source)) {
+          for (const specifier of node.specifiers) {
+            if (specifier.type === "ImportSpecifier" && specifier.importKind === "type") continue;
+            if (LIFECYCLE_HOOKS.has(specifier.local.name)) {
+              nonTestBindings.add(specifier.local.name);
+            }
+          }
+          return;
+        }
         for (const specifier of node.specifiers) {
           if (specifier.type === "ImportNamespaceSpecifier") {
             testNamespaces.add(specifier.local.name);
             continue;
           }
-          if (specifier.type !== "ImportSpecifier") continue;
+          if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
           const imported =
             specifier.imported.type === "Identifier"
               ? specifier.imported.name
               : specifier.imported.value;
           if (LIFECYCLE_HOOKS.has(imported)) {
             aliasedHooks.set(specifier.local.name, imported);
+            nonTestBindings.delete(specifier.local.name);
+          }
+        }
+      },
+      FunctionDeclaration(node) {
+        if (node.id && LIFECYCLE_HOOKS.has(node.id.name)) {
+          nonTestBindings.add(node.id.name);
+        }
+      },
+      VariableDeclarator(node) {
+        if (node.id.type === "Identifier" && LIFECYCLE_HOOKS.has(node.id.name)) {
+          nonTestBindings.add(node.id.name);
+          return;
+        }
+        if (node.id.type !== "ObjectPattern" || !node.init) return;
+        const init = unwrapExpression(node.init);
+        if (
+          Option.isNone(init) ||
+          init.value.type !== "Identifier" ||
+          !testNamespaces.has(init.value.name)
+        ) {
+          return;
+        }
+        for (const prop of node.id.properties) {
+          if (prop.type !== "Property" || prop.value.type !== "Identifier") continue;
+          const key = getPropertyName(prop.key);
+          if (Option.isSome(key) && LIFECYCLE_HOOKS.has(key.value)) {
+            aliasedHooks.set(prop.value.name, key.value);
+            nonTestBindings.delete(prop.value.name);
           }
         }
       },
@@ -49,9 +89,11 @@ export default defineRule({
         if (Option.isNone(callee)) return;
 
         if (callee.value.type === "Identifier") {
-          const hookName = LIFECYCLE_HOOKS.has(callee.value.name)
-            ? callee.value.name
-            : aliasedHooks.get(callee.value.name);
+          const hookName =
+            aliasedHooks.get(callee.value.name) ??
+            (LIFECYCLE_HOOKS.has(callee.value.name) && !nonTestBindings.has(callee.value.name)
+              ? callee.value.name
+              : undefined);
           if (hookName) {
             reportHook(node.callee, hookName);
           }

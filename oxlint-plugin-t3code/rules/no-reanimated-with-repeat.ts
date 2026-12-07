@@ -49,6 +49,10 @@ export default defineRule({
           }
         }
       },
+      ExportAllDeclaration(node) {
+        if (node.exportKind === "type" || node.source.value !== "react-native-reanimated") return;
+        context.report({ node, message: MESSAGE });
+      },
       MemberExpression(node) {
         const object = unwrapExpression(node.object);
         const property = getPropertyName(node.property);
