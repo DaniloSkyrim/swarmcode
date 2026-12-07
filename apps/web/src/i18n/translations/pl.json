@@ -25272,5 +25272,12 @@
   "2e144f271ca97710": "Swarm title cannot be empty",
   "a8ebb1791c0ea8c2": "Could not rename swarm",
   "7bf3e0e907d59e8a": "Swarm renamed",
-  "cd75c97b2b5377ec": "Rename swarm"
+  "cd75c97b2b5377ec": "Rename swarm",
+  "6c44a6fb7520ca06": "Auto-compacting context…",
+  "1b0e7596e047c5f5": "Auto-compacted at context limit",
+  "5b71b173a4697207": "Max context window",
+  "58ff884e88ce0c4e": "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
+  "661089f0eb0f9470": "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
+  "e9e94123ab5237bf": "Model default",
+  "2dff7f364cca62cb": "Off"
 }

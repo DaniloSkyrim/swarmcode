@@ -256,7 +256,7 @@ describe("SwarmTabs", () => {
 
   it("commits on Enter without double-committing on blur and cancels on Escape in SwarmTitleRenameInput", async () => {
     const onTitleChange = vi.fn();
-    const onCommit = vi.fn();
+    const onCommit = vi.fn(() => true);
     const onCancel = vi.fn();
 
     await using screen = await render(
@@ -295,5 +295,54 @@ describe("SwarmTabs", () => {
     await userEvent.keyboard("{Escape}");
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("guards double-submit while in flight and allows retrying after a failed commit", async () => {
+    const onTitleChange = vi.fn();
+    const onCancel = vi.fn();
+    let resolveFirst!: (committed: boolean) => void;
+    const onCommit = vi
+      .fn<() => Promise<boolean>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    await using screen = await render(
+      <div className="w-[320px] bg-background p-2 text-foreground">
+        <SwarmTitleRenameInput
+          title="Retryable Swarm"
+          pending={false}
+          onTitleChange={onTitleChange}
+          onCommit={onCommit}
+          onCancel={onCancel}
+        />
+      </div>,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Swarm title" });
+    await expect.element(input).toHaveValue("Retryable Swarm");
+
+    // Rapid double Enter / Save click while first commit is in flight must not double-submit.
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Save swarm title" }));
+    expect(onCommit).toHaveBeenCalledTimes(1);
+
+    // First commit fails -> settled flag resets so Save button can retry.
+    resolveFirst(false);
+    await Promise.resolve();
+    await userEvent.click(screen.getByRole("button", { name: "Save swarm title" }));
+    expect(onCommit).toHaveBeenCalledTimes(2);
+
+    // Second commit also fails -> blur can still retry.
+    await Promise.resolve();
+    (input.element() as HTMLInputElement).focus();
+    (input.element() as HTMLInputElement).blur();
+    expect(onCommit).toHaveBeenCalledTimes(3);
   });
 });

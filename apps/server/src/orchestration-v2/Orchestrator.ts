@@ -30,6 +30,7 @@ import {
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
+  idleCompactionOf,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
@@ -7809,10 +7810,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : []),
     ].flatMap((runId) => (runId === undefined ? [] : [runId]));
     // Idle compaction's busy check looks for a delegated result's message under any old run.
+    const serverAutoCompactionReason = idleCompactionOf({ ...command, role: "user" });
+    const isServerAutoCompaction =
+      serverAutoCompactionReason === "beforeCacheExpires" ||
+      serverAutoCompactionReason === "autoCompactWindow";
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
-      command.idleCompaction === undefined
+      command.idleCompaction === undefined && !isServerAutoCompaction
         ? {
             keepRunIds,
             keepMessageId: command.messageId,
@@ -7976,7 +7981,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The service checked idleness before this command; a run or a delegated result that landed
     // since makes the thread busy, and that turn refreshes the cache anyway.
     if (
-      command.idleCompaction === "beforeCacheExpires" &&
+      isServerAutoCompaction &&
       projection.runs.some(
         (run) =>
           run.status === "queued" ||

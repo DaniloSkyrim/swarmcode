@@ -1014,7 +1014,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         description:
           "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
         providerSettingsForm: {
-          placeholder: "550000",
+          placeholder: "Model default",
           clearWhenEmpty: "persist",
         },
       }),
@@ -1026,7 +1026,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         description:
           "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
         providerSettingsForm: {
-          placeholder: "400000",
+          placeholder: "Off",
           clearWhenEmpty: "persist",
         },
       }),

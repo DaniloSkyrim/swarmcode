@@ -11,6 +11,7 @@ import { providerClients } from "./providerDriverMeta";
 import {
   deriveProviderSettingsFields,
   nextProviderConfigWithFieldValue,
+  readProviderConfigString,
   reconcileRowsDraft,
   seedRowsDraft,
 } from "./ProviderSettingsForm";
@@ -68,6 +69,64 @@ describe("ProviderSettingsForm helpers", () => {
     expect(
       nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
+  });
+
+  it("exposes Antigravity context window defaults when absent and distinguishes persisted empty disabled values", () => {
+    const antigravity = providerClients.get(ProviderDriverKind.make("antigravity"));
+    expect(antigravity).toBeDefined();
+    const fields = deriveProviderSettingsFields(antigravity!);
+    const maxContextWindow = fields.find((field) => field.key === "maxContextWindow");
+    const autoCompactWindow = fields.find((field) => field.key === "autoCompactWindow");
+    expect(maxContextWindow).toBeDefined();
+    expect(autoCompactWindow).toBeDefined();
+
+    // (a) Absent keys display their active decoding defaults, with clear disabled placeholders.
+    expect(maxContextWindow?.defaultStringValue).toBe("550000");
+    expect(autoCompactWindow?.defaultStringValue).toBe("400000");
+    expect(maxContextWindow?.placeholder).toBe("Model default");
+    expect(autoCompactWindow?.placeholder).toBe("Off");
+    expect(
+      readProviderConfigString({}, maxContextWindow!.key, maxContextWindow!.defaultStringValue),
+    ).toBe("550000");
+    expect(
+      readProviderConfigString(
+        undefined,
+        autoCompactWindow!.key,
+        autoCompactWindow!.defaultStringValue,
+      ),
+    ).toBe("400000");
+
+    // (b) Clearing commits explicit "" via clearWhenEmpty: "persist".
+    const clearedMax = nextProviderConfigWithFieldValue({}, maxContextWindow!, "");
+    const clearedAuto = nextProviderConfigWithFieldValue({}, autoCompactWindow!, "");
+    expect(clearedMax).toEqual({ maxContextWindow: "" });
+    expect(clearedAuto).toEqual({ autoCompactWindow: "" });
+
+    // (c) Persisted "" renders empty (disabled) rather than falling back to 550000 / 400000.
+    expect(
+      readProviderConfigString(
+        clearedMax,
+        maxContextWindow!.key,
+        maxContextWindow!.defaultStringValue,
+      ),
+    ).toBe("");
+    expect(
+      readProviderConfigString(
+        clearedAuto,
+        autoCompactWindow!.key,
+        autoCompactWindow!.defaultStringValue,
+      ),
+    ).toBe("");
+
+    // Non-persist fields with defaults (e.g. Codex binaryPath) stay empty when absent.
+    const codex = providerClients.get(ProviderDriverKind.make("codex"));
+    const codexBinaryPath = deriveProviderSettingsFields(codex!).find(
+      (field) => field.key === "binaryPath",
+    );
+    expect(codexBinaryPath?.defaultStringValue).toBeUndefined();
+    expect(
+      readProviderConfigString({}, codexBinaryPath!.key, codexBinaryPath!.defaultStringValue),
+    ).toBe("");
   });
 });
 

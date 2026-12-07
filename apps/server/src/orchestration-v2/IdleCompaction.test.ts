@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX,
   DEFAULT_SERVER_SETTINGS,
   EventId,
+  idleCompactionOf,
   MessageId,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   NodeId,
   ProjectId,
@@ -928,7 +931,19 @@ describe("IdleCompactionService Antigravity auto-compact", () => {
             dispatch: (command) =>
               Effect.sync(() => {
                 dispatched.push(command);
-                return { sequence: dispatched.length, storedEvents: [] };
+                const createdRunEvent = {
+                  sequence: dispatched.length,
+                  event: {
+                    id: EventId.make(`evt-created-${dispatched.length}`),
+                    type: "run.created",
+                    threadId,
+                    runId: RunId.make(`compact-run-${dispatched.length}`),
+                    providerInstanceId: agyInstanceId,
+                    occurredAt: at(),
+                    payload: snapshots.get(currentRun)!.runs[0]!,
+                  },
+                } as unknown as OrchestrationV2StoredEvent;
+                return { sequence: dispatched.length, storedEvents: [createdRunEvent] };
               }),
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -1068,4 +1083,180 @@ describe("IdleCompactionService Antigravity auto-compact", () => {
         expect(dispatches).toBe(0);
       }),
   );
+
+  it.effect(
+    "does not arm the 10-minute anti-loop cooldown when Orchestrator drops a busy Antigravity auto-compact",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const run1Busy = RunId.make("agy-busy-run-1");
+        const run2Idle = RunId.make("agy-busy-run-2");
+        const run3Cooldown = RunId.make("agy-busy-run-3");
+
+        const snapshots = new Map<RunId, OrchestrationV2ThreadProjection>([
+          [run1Busy, makeAgyProjection({ runId: run1Busy, ordinal: 1, usedTokens: 410_000 })],
+          [run2Idle, makeAgyProjection({ runId: run2Idle, ordinal: 2, usedTokens: 412_000 })],
+          [
+            run3Cooldown,
+            makeAgyProjection({ runId: run3Cooldown, ordinal: 3, usedTokens: 415_000 }),
+          ],
+        ]);
+        let currentRun = run1Busy;
+        const dispatched: Array<unknown> = [];
+        let spanCounter = 0;
+        const spanGates = new Map<number, Deferred.Deferred<void>>([
+          [1, yield* Deferred.make<void>()],
+          [2, yield* Deferred.make<void>()],
+          [3, yield* Deferred.make<void>()],
+        ]);
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (...args) => {
+              end(...args);
+              if (span.name === "IdleCompactionService.compactWhenDue") {
+                spanCounter += 1;
+                const gate = spanGates.get(spanCounter);
+                if (gate !== undefined) Deferred.doneUnsafe(gate, Effect.void);
+              }
+            };
+            return span;
+          },
+        });
+        const runEvent = (id: RunId) => ({
+          id: EventId.make(`evt-${id}`),
+          type: "run.updated" as const,
+          threadId,
+          runId: id,
+          occurredAt: at(),
+          payload: snapshots.get(id)!.runs[0]!,
+        });
+        const release2 = yield* Deferred.make<void>();
+        const release3 = yield* Deferred.make<void>();
+        const eventStream = Stream.concat(
+          Stream.make(runEvent(run1Busy)),
+          Stream.concat(
+            Stream.fromEffect(Deferred.await(release2).pipe(Effect.as(runEvent(run2Idle)))),
+            Stream.fromEffect(Deferred.await(release3).pipe(Effect.as(runEvent(run3Cooldown)))),
+          ),
+        );
+
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: eventStream,
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                // First dispatch simulates Orchestrator's atomic busy drop (metadata-updated only).
+                if (dispatched.length === 1) {
+                  return {
+                    sequence: 1,
+                    storedEvents: [
+                      {
+                        sequence: 1,
+                        event: {
+                          id: EventId.make("evt-busy-drop"),
+                          type: "thread.metadata-updated",
+                          threadId,
+                          occurredAt: at(),
+                          payload: snapshots.get(currentRun)!.thread,
+                        },
+                      } as unknown as OrchestrationV2StoredEvent,
+                    ],
+                  };
+                }
+                return {
+                  sequence: dispatched.length,
+                  storedEvents: [
+                    {
+                      sequence: dispatched.length,
+                      event: {
+                        id: EventId.make(`evt-run-created-${dispatched.length}`),
+                        type: "run.created",
+                        threadId,
+                        runId: RunId.make(`compact-accepted-${dispatched.length}`),
+                        providerInstanceId: agyInstanceId,
+                        occurredAt: at(),
+                        payload: snapshots.get(currentRun)!.runs[0]!,
+                      },
+                    } as unknown as OrchestrationV2StoredEvent,
+                  ],
+                };
+              }),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThread: () => Effect.succeed(snapshots.get(currentRun)!.thread),
+            getThreadRecords: () => Effect.succeed(snapshots.get(currentRun)!),
+          }),
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: {
+                [agyInstanceId]: {
+                  driver: ProviderDriverKind.make("antigravity"),
+                  enabled: true,
+                  config: {},
+                },
+              },
+            }),
+          }),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* IdleCompactionService.make;
+          yield* service.start();
+          // 1) Busy drop -> dispatch ran, but no run.created so cooldown is NOT armed.
+          yield* Deferred.await(spanGates.get(1)!);
+          expect(dispatched).toHaveLength(1);
+
+          // 2) 1 min later, still above threshold -> retries and creates a compaction run.
+          yield* TestClock.adjust(1 * MINUTE_MS);
+          currentRun = run2Idle;
+          yield* Deferred.succeed(release2, undefined);
+          yield* Deferred.await(spanGates.get(2)!);
+          expect(dispatched).toHaveLength(2);
+
+          // 3) 2 min later, still above threshold -> now cooldown blocks re-dispatch.
+          yield* TestClock.adjust(2 * MINUTE_MS);
+          currentRun = run3Cooldown;
+          yield* Deferred.succeed(release3, undefined);
+          yield* Deferred.await(spanGates.get(3)!);
+          expect(dispatched).toHaveLength(2);
+        }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
+      }),
+  );
+
+  it("classifies Antigravity server auto-compact messages as autoCompactWindow without breaking legacy fallback", () => {
+    expect(
+      idleCompactionOf({
+        id: `${ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX}${threadId}:${runId}`,
+        role: "user",
+        text: "/compact",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+      }),
+    ).toBe("autoCompactWindow");
+    expect(
+      idleCompactionOf({
+        id: `idle-compact:${threadId}:${runId}`,
+        role: "user",
+        text: "/compact",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+      }),
+    ).toBe("beforeCacheExpires");
+    expect(
+      idleCompactionOf({
+        id: `user-compact:${threadId}:${runId}`,
+        role: "user",
+        text: "/compact",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+    ).toBeUndefined();
+  });
 });

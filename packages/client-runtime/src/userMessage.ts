@@ -4,8 +4,8 @@ import {
   type GuestMessageAttribution,
   type OrchestrationMessageContext,
   type OrchestrationV2Actor,
+  type OrchestrationV2CompactionReason,
   type OrchestrationV2CreationSource,
-  type OrchestrationV2IdleCompaction,
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
 } from "@t3tools/contracts";
@@ -22,13 +22,15 @@ import { msg } from "gt-i18n";
 export const IDLE_COMPACTING_LABELS = {
   beforeCacheExpires: msg("Compacting before the cache expires…"),
   onReturn: msg("Compacting…"),
-} satisfies Record<OrchestrationV2IdleCompaction, string>;
+  autoCompactWindow: msg("Auto-compacting context…"),
+} satisfies Record<OrchestrationV2CompactionReason, string>;
 
 /** Leads the finished compaction's token counts, in place of "Context compacted". */
 export const IDLE_COMPACTION_TITLES = {
   beforeCacheExpires: msg("Auto-compacted before cache expiry"),
   onReturn: msg("Context compacted before sending"),
-} satisfies Record<OrchestrationV2IdleCompaction, string>;
+  autoCompactWindow: msg("Auto-compacted at context limit"),
+} satisfies Record<OrchestrationV2CompactionReason, string>;
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;

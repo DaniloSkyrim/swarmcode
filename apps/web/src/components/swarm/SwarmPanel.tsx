@@ -237,22 +237,42 @@ export function SwarmTitleRenameInput(props: {
   readonly title: string;
   readonly pending: boolean;
   readonly onTitleChange: (title: string) => void;
-  readonly onCommit: () => void;
+  readonly onCommit: () => Promise<boolean> | boolean;
   readonly onCancel: () => void;
 }) {
   const settledRef = useRef(false);
   const gt = useGT();
+  const commit = () => {
+    if (settledRef.current || props.pending) return;
+    settledRef.current = true;
+    const result = props.onCommit();
+    if (result instanceof Promise) {
+      void result.then(
+        (committed) => {
+          if (!committed) settledRef.current = false;
+        },
+        () => {
+          settledRef.current = false;
+        },
+      );
+    } else if (!result) {
+      settledRef.current = false;
+    }
+  };
+  const cancel = () => {
+    if (settledRef.current || props.pending) return;
+    settledRef.current = true;
+    props.onCancel();
+  };
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      settledRef.current = true;
-      props.onCommit();
+      commit();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      settledRef.current = true;
-      props.onCancel();
+      cancel();
     }
   };
   return (
@@ -268,9 +288,7 @@ export function SwarmTitleRenameInput(props: {
           onChange={(event) => props.onTitleChange(event.target.value)}
           onFocus={(event) => event.currentTarget.select()}
           onKeyDown={handleKeyDown}
-          onBlur={() => {
-            if (!settledRef.current && !props.pending) props.onCommit();
-          }}
+          onBlur={commit}
         />
       </div>
       <Button
@@ -280,10 +298,7 @@ export function SwarmTitleRenameInput(props: {
         aria-label={gt`Save swarm title`}
         disabled={props.pending}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          settledRef.current = true;
-          props.onCommit();
-        }}
+        onClick={commit}
       >
         <CheckIcon />
       </Button>
@@ -294,10 +309,7 @@ export function SwarmTitleRenameInput(props: {
         aria-label={gt`Cancel rename`}
         disabled={props.pending}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          settledRef.current = true;
-          props.onCancel();
-        }}
+        onClick={cancel}
       >
         <XIcon />
       </Button>
@@ -533,8 +545,8 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
     if (renaming) return;
     setRenameState(null);
   };
-  const handleCommitRename = async () => {
-    if (!canRenameSwarm || renaming || renameState?.swarmId !== swarm.id) return;
+  const handleCommitRename = async (): Promise<boolean> => {
+    if (!canRenameSwarm || renaming || renameState?.swarmId !== swarm.id) return false;
     const nextTitle = renameState.draft.trim().slice(0, AGY_SWARM_TITLE_MAX_LENGTH);
     if (nextTitle.length === 0) {
       toastManager.add({
@@ -542,11 +554,11 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
         title: gt`Swarm title cannot be empty`,
       });
       setRenameState(null);
-      return;
+      return true;
     }
     if (nextTitle === swarm.title) {
       setRenameState(null);
-      return;
+      return true;
     }
     setRenaming(true);
     const result = await renameSwarm({
@@ -555,14 +567,14 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
     });
     setRenaming(false);
     if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
+      if (isAtomCommandInterrupted(result)) return false;
       toastManager.add({
         type: "error",
         title: gt`Could not rename swarm`,
         description:
           thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
       });
-      return;
+      return false;
     }
     setRenameState(null);
     toastManager.add({
@@ -570,6 +582,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
       title: gt`Swarm renamed`,
       description: result.value.title,
     });
+    return true;
   };
 
   const views: ReadonlyArray<{ key: SwarmView; count: string | number | null }> = [
@@ -608,7 +621,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
                 title={renameState.draft}
                 pending={renaming}
                 onTitleChange={(draft) => setRenameState({ swarmId: swarm.id, draft })}
-                onCommit={() => void handleCommitRename()}
+                onCommit={handleCommitRename}
                 onCancel={handleCancelRename}
               />
             ) : (

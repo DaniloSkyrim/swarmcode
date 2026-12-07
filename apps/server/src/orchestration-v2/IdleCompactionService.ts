@@ -1,4 +1,5 @@
 import {
+  ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX,
   CommandId,
   IDLE_COMPACTION_TEXT,
   isListedThreadLineage,
@@ -159,12 +160,14 @@ export const make = Effect.gen(function* () {
           ) {
             return;
           }
-          yield* orchestrator.dispatch({
+          const dispatchResult = yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make(
               `server:antigravity-auto-compact:${threadId}:${decision.runId}`,
             ),
-            messageId: MessageId.make(`antigravity-auto-compact:${threadId}:${decision.runId}`),
+            messageId: MessageId.make(
+              `${ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX}${threadId}:${decision.runId}`,
+            ),
             threadId,
             text: IDLE_COMPACTION_TEXT,
             attachments: [],
@@ -172,10 +175,14 @@ export const make = Effect.gen(function* () {
             creationSource: "server",
             dispatchMode: { type: "start_immediately" },
           });
-          recordAntigravityAutoCompact(decision.providerThreadId, {
-            usedTokens: decision.usedTokens,
-            timestampMs: nowMs,
-          });
+          // Orchestrator drops server auto-compaction atomically if the thread became busy; only
+          // arm the anti-loop cooldown when a compaction run was actually created.
+          if (dispatchResult.storedEvents.some((stored) => stored.event.type === "run.created")) {
+            recordAntigravityAutoCompact(decision.providerThreadId, {
+              usedTokens: decision.usedTokens,
+              timestampMs: nowMs,
+            });
+          }
           return;
         }
         const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)

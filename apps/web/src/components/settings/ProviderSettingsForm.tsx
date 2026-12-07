@@ -44,6 +44,7 @@ export interface ProviderSettingsFieldModel {
   /** Typed `SettingsSecretValue`: may name a secret provider reference instead of a value. */
   readonly acceptsSecretReference?: boolean | undefined;
   readonly defaultBooleanValue?: boolean | undefined;
+  readonly defaultStringValue?: string | undefined;
   /** Whether the field's schema decodes a typed string; one it rejects is never stored. */
   readonly accepts?: ((value: string) => boolean) | undefined;
 
@@ -93,6 +94,20 @@ function readFieldBooleanDefault(
   return Option.isSome(decoded) && typeof decoded.value === "boolean" ? decoded.value : undefined;
 }
 
+function readFieldStringDefault(
+  fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
+): string | undefined {
+  const decodeDefault = Schema.decodeUnknownOption(
+    Schema.Struct({ value: fieldSchema as Schema.Decoder<unknown> }),
+  );
+  const decoded = decodeDefault({});
+  return Option.isSome(decoded) &&
+    typeof decoded.value.value === "string" &&
+    decoded.value.value.length > 0
+    ? decoded.value.value
+    : undefined;
+}
+
 function fieldAcceptsString(
   fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
 ): (value: string) => boolean {
@@ -108,6 +123,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
+  ["Max context window", msg("Max context window")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
   ["Sign-in method", msg("Sign-in method")],
@@ -184,6 +200,18 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Custom ACP executable. Leave empty to select automatically."),
   ],
   [
+    "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
+    msg(
+      "Cap reported context window (10,000 to 9,999,999 tokens). Defaults to 550,000; leave empty to disable.",
+    ),
+  ],
+  [
+    "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
+    msg(
+      "Automatically compact after 10,000 to 9,999,999 tokens. Defaults to 400,000; leave empty to disable.",
+    ),
+  ],
+  [
     "Agent identifier from the official ACP Registry, for example 'devin'.",
     msg("Agent identifier from the official ACP Registry, for example 'devin'."),
   ],
@@ -245,6 +273,8 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["e.g. 300000", msg("e.g. 300000")],
   ["Optional", msg({ context: "placeholder of an optional settings field" })`Optional`],
   ["Automatic", msg({ context: "placeholder, chosen automatically when empty" })`Automatic`],
+  ["Model default", msg("Model default")],
+  ["Off", msg({ context: "placeholder, setting disabled when empty" })`Off`],
   ["Registry default", msg("Registry default")],
   ["When you return", msg("When you return")],
   ["Before the cache expires (beta)", msg("Before the cache expires (beta)")],
@@ -351,6 +381,15 @@ export function deriveProviderSettingsFields(
           ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
           ...(formAnnotation.control === "switch"
             ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
+            : {}),
+          ...((formAnnotation.control === undefined ||
+            formAnnotation.control === "text" ||
+            formAnnotation.control === "textarea") &&
+          formAnnotation.clearWhenEmpty === "persist"
+            ? (() => {
+                const defaultStringValue = readFieldStringDefault(fieldSchema);
+                return defaultStringValue === undefined ? {} : { defaultStringValue };
+              })()
             : {}),
           accepts: fieldAcceptsString(fieldSchema),
           ...(formAnnotation.control === "select" && formAnnotation.options
@@ -501,10 +540,10 @@ function ProviderCommandArguments({
   );
 }
 
-function readProviderConfigString(config: unknown, key: string): string {
-  if (config === null || typeof config !== "object") return "";
+export function readProviderConfigString(config: unknown, key: string, defaultValue = ""): string {
+  if (config === null || typeof config !== "object") return defaultValue;
   const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" ? value : "";
+  return typeof value === "string" ? value : defaultValue;
 }
 
 function readProviderConfigBoolean(config: unknown, key: string, defaultValue = false): boolean {
@@ -666,7 +705,7 @@ function ProviderSettingsTextInput({
   readonly descriptionId: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
-  const persisted = readProviderConfigString(value, field.key);
+  const persisted = readProviderConfigString(value, field.key, field.defaultStringValue);
   const [rejectedState, setRejectedState] = useState<{
     readonly persisted: string;
     readonly value: string;
@@ -776,7 +815,7 @@ function ProviderSettingsFieldRow({
           id={inputId}
           aria-describedby={descriptionId}
           className="w-full max-w-full @min-[32rem]/settings-row:w-[min(24rem,50cqw)]"
-          value={readProviderConfigString(value, field.key)}
+          value={readProviderConfigString(value, field.key, field.defaultStringValue)}
           onChange={(event) =>
             onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
           }
@@ -886,7 +925,7 @@ function ProviderSettingsFieldRow({
           <Textarea
             id={inputId}
             className={cn(variant === "card" && "mt-1.5")}
-            value={readProviderConfigString(value, field.key)}
+            value={readProviderConfigString(value, field.key, field.defaultStringValue)}
             onChange={(event) =>
               onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
             }
@@ -913,7 +952,7 @@ function ProviderSettingsFieldRow({
             className="mt-1.5"
             type={field.secret ? undefined : type}
             autoComplete={!field.secret && field.control === "password" ? "off" : undefined}
-            value={readProviderConfigString(value, field.key)}
+            value={readProviderConfigString(value, field.key, field.defaultStringValue)}
             onCommit={(next) => onChange(nextProviderConfigWithFieldValue(value, field, next))}
             placeholder={field.placeholder}
             spellCheck={false}
@@ -923,7 +962,7 @@ function ProviderSettingsFieldRow({
             id={inputId}
             type={field.secret ? undefined : type}
             autoComplete={!field.secret && field.control === "password" ? "off" : undefined}
-            value={readProviderConfigString(value, field.key)}
+            value={readProviderConfigString(value, field.key, field.defaultStringValue)}
             onChange={(event) =>
               onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
             }

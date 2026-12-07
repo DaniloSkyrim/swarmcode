@@ -700,13 +700,32 @@ export const IDLE_COMPACTION_TEXT = "/compact";
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 
+export const ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX = "antigravity-auto-compact:";
+
 interface CompactionMessageFields {
+  readonly id?: string | undefined;
+  readonly messageId?: string | undefined;
   readonly role: string;
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
   readonly createdBy?: OrchestrationV2Actor | undefined;
   readonly creationSource?: OrchestrationV2CreationSource | undefined;
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
+}
+
+export function isAntigravityAutoCompactMessage(message: {
+  readonly id?: string | undefined;
+  readonly messageId?: string | undefined;
+  readonly createdBy?: OrchestrationV2Actor | undefined;
+  readonly creationSource?: OrchestrationV2CreationSource | undefined;
+}): boolean {
+  const id = message.id ?? message.messageId;
+  return (
+    message.createdBy === "agent" &&
+    message.creationSource === "server" &&
+    typeof id === "string" &&
+    id.startsWith(ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX)
+  );
 }
 
 /** A prompt that only asks the provider to compact, so its turn is the compaction itself. */
@@ -784,9 +803,10 @@ export function parseGoalCommand(message: {
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
-): OrchestrationV2IdleCompaction | undefined {
+): OrchestrationV2CompactionReason | undefined {
   if (!isCompactionCommandMessage(message)) return undefined;
   if (message.idleCompaction !== undefined) return message.idleCompaction;
+  if (isAntigravityAutoCompactMessage(message)) return "autoCompactWindow";
   // Servers before `idleCompaction` marked their own as agent-created.
   return message.createdBy === "agent" && message.creationSource === "server"
     ? "beforeCacheExpires"
@@ -1617,6 +1637,8 @@ export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Typ
 /** Why T3 Code compacted a thread on its own, on the `/compact` it sent. */
 export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
+/** Wire-safe reason union including server-side Antigravity threshold auto-compaction. */
+export type OrchestrationV2CompactionReason = OrchestrationV2IdleCompaction | "autoCompactWindow";
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),

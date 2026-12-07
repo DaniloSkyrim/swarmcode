@@ -2,7 +2,9 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX,
   CommandId,
+  IDLE_COMPACTION_TEXT,
   MessageId,
   EventId,
   NodeId,
@@ -2857,4 +2859,63 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect(
+  "drops Antigravity server auto-compact atomically when a run is already active without queueing /compact",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:agy-auto-compact-busy");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:agy-auto-compact-busy"),
+        threadId,
+        projectId: ProjectId.make("project:agy-auto-compact-busy"),
+        title: "Busy Antigravity thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("active:agy-auto-compact-busy"),
+        threadId,
+        messageId: MessageId.make("msg:active:agy-auto-compact-busy"),
+        text: "Concurrent user prompt",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const compactResult = yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("server:antigravity-auto-compact:busy-race"),
+        threadId,
+        messageId: MessageId.make(
+          `${ANTIGRAVITY_AUTO_COMPACT_MESSAGE_ID_PREFIX}${threadId}:run-prior`,
+        ),
+        text: IDLE_COMPACTION_TEXT,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+
+      assert.isFalse(
+        compactResult.storedEvents.some((stored) => stored.event.type === "run.created"),
+      );
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.lengthOf(projection.runs, 1);
+      assert.deepEqual(
+        projection.messages.filter((message) => message.role === "user").map((m) => m.text),
+        ["Concurrent user prompt"],
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
