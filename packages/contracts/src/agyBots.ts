@@ -1,0 +1,577 @@
+// Fork: Swarmcode Bots v2 wire contracts (presence, profile extensions, budgets,
+// 6-archetype Hatch catalog, and structured memory).
+import * as Schema from "effect/Schema";
+
+import { BotBeePersonality } from "./agy.ts";
+import {
+  BotId,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { BotAvatar, BotRecord } from "./bots.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+
+export const AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH = 5;
+export const AGY_FAILOVER_COOLDOWN_MIN_SEC = 30;
+export const AGY_FAILOVER_COOLDOWN_MAX_SEC = 3600;
+export const AGY_FAILOVER_COOLDOWN_DEFAULT_SEC = 120;
+export const AGY_BUDGET_WARNING_MIN_PCT = 50;
+export const AGY_BUDGET_WARNING_MAX_PCT = 99;
+export const AGY_BUDGET_WARNING_DEFAULT_PCT = 80;
+export const AGY_BOT_MEMORY_TITLE_MAX_LENGTH = 160;
+export const AGY_BOT_MEMORY_CONTENT_MAX_LENGTH = 8_192;
+export const AGY_BOT_MEMORY_TAGS_MAX_COUNT = 12;
+
+const AgyPlaybookSlug = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-_]{0,63}$/));
+
+const NonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0));
+const PercentageInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+
+export const AGY_BOTS_V2_WS_METHODS = {
+  presenceSubscribe: "agy.bots.presenceSubscribe",
+  profileGet: "agy.bots.profile.get",
+  profileUpdate: "agy.bots.profile.update",
+  archetypesList: "agy.bots.archetypes.list",
+  archetypesHatch: "agy.bots.archetypes.hatch",
+  memoryQuery: "agy.bots.memory.query",
+  memoryUpsert: "agy.bots.memory.upsert",
+  memoryPin: "agy.bots.memory.pin",
+  memoryDelete: "agy.bots.memory.delete",
+  memoryBulkCleanup: "agy.bots.memory.bulkCleanup",
+} as const;
+export type AgyBotsV2WsMethod =
+  (typeof AGY_BOTS_V2_WS_METHODS)[keyof typeof AGY_BOTS_V2_WS_METHODS];
+
+export class AgyBotV2RequestError extends Schema.TaggedError<
+  AgyBotV2RequestError,
+  { readonly brand: unique symbol }
+>()("AgyBotV2RequestError", {
+  message: Schema.String,
+  botId: Schema.optional(BotId),
+}) {}
+
+export const AGY_BOT_PRESENCE_STATES = [
+  "working",
+  "thinking",
+  "running_routine",
+  "waiting_approval",
+  "blocked",
+  "idle",
+] as const;
+export const AgyBotPresenceState = Schema.Literals(AGY_BOT_PRESENCE_STATES);
+export type AgyBotPresenceState = typeof AgyBotPresenceState.Type;
+
+export const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
+export const AgyBotBudgetStatus = Schema.Literals(AGY_BOT_BUDGET_STATUSES);
+export type AgyBotBudgetStatus = typeof AgyBotBudgetStatus.Type;
+
+export const AgyBotPresenceEntry = Schema.Struct({
+  botId: BotId,
+  state: AgyBotPresenceState,
+  currentTaskTitle: Schema.NullOr(Schema.String),
+  currentToolLabel: Schema.NullOr(Schema.String),
+  progressPercent: Schema.NullOr(PercentageInt),
+  activeRoutineId: Schema.NullOr(Schema.String),
+  activeRoutineName: Schema.NullOr(Schema.String),
+  activeSwarmIds: Schema.Array(Schema.String),
+  activeThreadId: Schema.NullOr(ThreadId),
+  paused: Schema.Boolean,
+  pendingNeedsYouCount: NonNegativeInt,
+  budgetStatus: AgyBotBudgetStatus,
+  activeModelLabel: Schema.NullOr(Schema.String),
+  failoverActive: Schema.Boolean,
+  blockedReason: Schema.NullOr(Schema.String),
+  lastActivityAt: IsoDateTime,
+});
+export type AgyBotPresenceEntry = typeof AgyBotPresenceEntry.Type;
+
+export const AgyBotPresenceDelta = Schema.Struct({
+  fullSnapshot: Schema.Boolean,
+  entries: Schema.Array(AgyBotPresenceEntry),
+  removedBotIds: Schema.Array(BotId),
+});
+export type AgyBotPresenceDelta = typeof AgyBotPresenceDelta.Type;
+
+export const AgyBotPresenceSubscribeInput = Schema.Struct({});
+export type AgyBotPresenceSubscribeInput = typeof AgyBotPresenceSubscribeInput.Type;
+
+export const AGY_FAILOVER_TRIGGERS = ["usage_limit", "rate_limit", "transient_error"] as const;
+export const AgyFailoverTrigger = Schema.Literals(AGY_FAILOVER_TRIGGERS);
+export type AgyFailoverTrigger = typeof AgyFailoverTrigger.Type;
+
+export const AgyFallbackModelEntry = Schema.Struct({
+  selection: ModelSelection,
+  triggerOn: Schema.Array(AgyFailoverTrigger),
+});
+export type AgyFallbackModelEntry = typeof AgyFallbackModelEntry.Type;
+
+export const AgyBudgetExceedAction = Schema.Literals(["warn", "pause_and_ask", "stop"]);
+export type AgyBudgetExceedAction = typeof AgyBudgetExceedAction.Type;
+
+export const AgyOperationalBudget = Schema.Struct({
+  maxTokensPerRun: Schema.NullOr(PositiveInt),
+  maxTurnsPerRun: Schema.NullOr(PositiveInt),
+  maxDurationSec: Schema.NullOr(PositiveInt),
+  maxDailyTokens: Schema.NullOr(PositiveInt),
+  maxDailySpendUsd: Schema.NullOr(PositiveFinite),
+  warningThresholdPct: Schema.Int.check(
+    Schema.isBetween({
+      minimum: AGY_BUDGET_WARNING_MIN_PCT,
+      maximum: AGY_BUDGET_WARNING_MAX_PCT,
+    }),
+  ),
+  onExceed: AgyBudgetExceedAction,
+});
+export type AgyOperationalBudget = typeof AgyOperationalBudget.Type;
+
+export const AGY_AUTONOMY_APPROVAL_GATES = [
+  "shell",
+  "external_write",
+  "browser_submit",
+  "git_push",
+  "bot_factory",
+] as const;
+export const AgyAutonomyApprovalGate = Schema.Literals(AGY_AUTONOMY_APPROVAL_GATES);
+export type AgyAutonomyApprovalGate = typeof AgyAutonomyApprovalGate.Type;
+
+export const AGY_BOT_AUTONOMY_LEVELS = ["supervised", "balanced", "autonomous"] as const;
+export const AgyBotAutonomyLevel = Schema.Literals(AGY_BOT_AUTONOMY_LEVELS);
+export type AgyBotAutonomyLevel = typeof AgyBotAutonomyLevel.Type;
+
+export const AgyBotAutonomyPolicy = Schema.Struct({
+  level: AgyBotAutonomyLevel,
+  requireApprovalFor: Schema.Array(AgyAutonomyApprovalGate),
+  /** Optional per-app tool allowlist (e.g. { github: ["list_prs"] }). Empty inherits app scope. */
+  allowedToolScopes: Schema.Record(Schema.String, Schema.Array(TrimmedNonEmptyString)),
+});
+export type AgyBotAutonomyPolicy = typeof AgyBotAutonomyPolicy.Type;
+
+export const AGY_BOT_ARCHETYPE_IDS = [
+  "chief_of_staff",
+  "engineer",
+  "reviewer_qa",
+  "researcher",
+  "pr_issue_monitor",
+  "operations",
+] as const;
+export const AgyBotArchetypeId = Schema.Literals(AGY_BOT_ARCHETYPE_IDS);
+export type AgyBotArchetypeId = typeof AgyBotArchetypeId.Type;
+
+export const AgyBotProfileExtension = Schema.Struct({
+  botId: BotId,
+  archetypeId: Schema.NullOr(AgyBotArchetypeId),
+  paused: Schema.optional(Schema.Boolean),
+  fallbackModelChain: Schema.Array(AgyFallbackModelEntry).check(
+    Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
+  ),
+  autoFailoverEnabled: Schema.Boolean,
+  failoverCooldownSec: Schema.Int.check(
+    Schema.isBetween({
+      minimum: AGY_FAILOVER_COOLDOWN_MIN_SEC,
+      maximum: AGY_FAILOVER_COOLDOWN_MAX_SEC,
+    }),
+  ),
+  budget: AgyOperationalBudget,
+  autonomyPolicy: AgyBotAutonomyPolicy,
+  updatedAt: IsoDateTime,
+});
+export type AgyBotProfileExtension = typeof AgyBotProfileExtension.Type;
+
+export const AgyBotBudgetUsageSnapshot = Schema.Struct({
+  botId: BotId,
+  dayKey: TrimmedNonEmptyString,
+  dailyTokensUsed: NonNegativeInt,
+  dailySpendUsd: NonNegativeFinite,
+  dailyRunsCount: NonNegativeInt,
+  activeRunId: Schema.NullOr(TrimmedNonEmptyString),
+  activeRunTokensUsed: NonNegativeInt,
+  activeRunTurnsUsed: NonNegativeInt,
+  activeRunDurationSec: NonNegativeInt,
+  activeRunSpendUsd: NonNegativeFinite,
+  status: AgyBotBudgetStatus,
+  exceededReason: Schema.NullOr(Schema.String),
+  updatedAt: IsoDateTime,
+});
+export type AgyBotBudgetUsageSnapshot = typeof AgyBotBudgetUsageSnapshot.Type;
+
+const EPOCH_ISO: IsoDateTime = "1970-01-01T00:00:00.000Z";
+
+export function defaultAgyOperationalBudget(
+  overrides?: Partial<AgyOperationalBudget>,
+): AgyOperationalBudget {
+  return {
+    maxTokensPerRun: null,
+    maxTurnsPerRun: null,
+    maxDurationSec: null,
+    maxDailyTokens: null,
+    maxDailySpendUsd: null,
+    warningThresholdPct: AGY_BUDGET_WARNING_DEFAULT_PCT,
+    onExceed: "pause_and_ask",
+    ...overrides,
+  };
+}
+
+export function defaultAgyAutonomyPolicy(
+  overrides?: Partial<AgyBotAutonomyPolicy>,
+): AgyBotAutonomyPolicy {
+  return {
+    level: "balanced",
+    requireApprovalFor: ["external_write", "browser_submit", "git_push", "bot_factory"],
+    allowedToolScopes: {},
+    ...overrides,
+  };
+}
+
+export function defaultAgyBotProfileExtension(
+  botId: BotId,
+  updatedAt: IsoDateTime = EPOCH_ISO,
+  overrides?: Partial<Omit<AgyBotProfileExtension, "botId" | "updatedAt">>,
+): AgyBotProfileExtension {
+  return {
+    botId,
+    archetypeId: null,
+    fallbackModelChain: [],
+    autoFailoverEnabled: false,
+    failoverCooldownSec: AGY_FAILOVER_COOLDOWN_DEFAULT_SEC,
+    budget: defaultAgyOperationalBudget(),
+    autonomyPolicy: defaultAgyAutonomyPolicy(),
+    updatedAt,
+    ...overrides,
+  };
+}
+
+export function defaultAgyBotBudgetUsageSnapshot(
+  botId: BotId,
+  dayKey: string,
+  updatedAt: IsoDateTime = EPOCH_ISO,
+): AgyBotBudgetUsageSnapshot {
+  return {
+    botId,
+    dayKey,
+    dailyTokensUsed: 0,
+    dailySpendUsd: 0,
+    dailyRunsCount: 0,
+    activeRunId: null,
+    activeRunTokensUsed: 0,
+    activeRunTurnsUsed: 0,
+    activeRunDurationSec: 0,
+    activeRunSpendUsd: 0,
+    status: "ok",
+    exceededReason: null,
+    updatedAt,
+  };
+}
+
+export const AgyBotProfileGetInput = Schema.Struct({
+  botId: BotId,
+});
+export type AgyBotProfileGetInput = typeof AgyBotProfileGetInput.Type;
+
+export const AgyBotProfileGetResult = Schema.Struct({
+  profile: AgyBotProfileExtension,
+  usage: AgyBotBudgetUsageSnapshot,
+});
+export type AgyBotProfileGetResult = typeof AgyBotProfileGetResult.Type;
+
+export const AgyBotProfileUpdateInput = Schema.Struct({
+  botId: BotId,
+  archetypeId: Schema.optional(Schema.NullOr(AgyBotArchetypeId)),
+  fallbackModelChain: Schema.optional(
+    Schema.Array(AgyFallbackModelEntry).check(
+      Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
+    ),
+  ),
+  autoFailoverEnabled: Schema.optional(Schema.Boolean),
+  failoverCooldownSec: Schema.optional(
+    Schema.Int.check(
+      Schema.isBetween({
+        minimum: AGY_FAILOVER_COOLDOWN_MIN_SEC,
+        maximum: AGY_FAILOVER_COOLDOWN_MAX_SEC,
+      }),
+    ),
+  ),
+  budget: Schema.optional(AgyOperationalBudget),
+  autonomyPolicy: Schema.optional(AgyBotAutonomyPolicy),
+});
+export type AgyBotProfileUpdateInput = typeof AgyBotProfileUpdateInput.Type;
+
+export const AgyBotProfileUpdateResult = Schema.Struct({
+  profile: AgyBotProfileExtension,
+  usage: AgyBotBudgetUsageSnapshot,
+});
+export type AgyBotProfileUpdateResult = typeof AgyBotProfileUpdateResult.Type;
+
+export const AGY_BOT_MEMORY_CATEGORIES = [
+  "learned_fact",
+  "preference",
+  "project_context",
+  "operational_history",
+] as const;
+export const AgyBotMemoryCategory = Schema.Literals(AGY_BOT_MEMORY_CATEGORIES);
+export type AgyBotMemoryCategory = typeof AgyBotMemoryCategory.Type;
+
+export const AGY_BOT_MEMORY_SOURCES = [
+  "user",
+  "bot_run",
+  "swarm_distill",
+  "archetype",
+  "migrated_markdown",
+] as const;
+export const AgyBotMemorySource = Schema.Literals(AGY_BOT_MEMORY_SOURCES);
+export type AgyBotMemorySource = typeof AgyBotMemorySource.Type;
+
+export const AgyBotMemorySourceRef = Schema.Struct({
+  threadId: Schema.optional(ThreadId),
+  swarmId: Schema.optional(Schema.String),
+  runId: Schema.optional(Schema.String),
+});
+export type AgyBotMemorySourceRef = typeof AgyBotMemorySourceRef.Type;
+
+export const AgyBotMemoryEntry = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  botId: BotId,
+  category: AgyBotMemoryCategory,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_BOT_MEMORY_TITLE_MAX_LENGTH)),
+  content: TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_BOT_MEMORY_CONTENT_MAX_LENGTH)),
+  pinned: Schema.Boolean,
+  tags: Schema.Array(TrimmedNonEmptyString).check(
+    Schema.isMaxLength(AGY_BOT_MEMORY_TAGS_MAX_COUNT),
+  ),
+  source: AgyBotMemorySource,
+  sourceRef: Schema.optional(AgyBotMemorySourceRef),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  archivedAt: Schema.NullOr(IsoDateTime),
+});
+export type AgyBotMemoryEntry = typeof AgyBotMemoryEntry.Type;
+
+export const AgyBotMemoryQueryInput = Schema.Struct({
+  botId: BotId,
+  category: Schema.optional(AgyBotMemoryCategory),
+  query: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  pinnedOnly: Schema.optional(Schema.Boolean),
+  includeArchived: Schema.optional(Schema.Boolean),
+  tags: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(AGY_BOT_MEMORY_TAGS_MAX_COUNT)),
+  ),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+  offset: Schema.optional(NonNegativeInt),
+  importMarkdownIfEmpty: Schema.optional(Schema.Boolean),
+});
+export type AgyBotMemoryQueryInput = typeof AgyBotMemoryQueryInput.Type;
+
+export const AgyBotMemoryQueryResult = Schema.Struct({
+  entries: Schema.Array(AgyBotMemoryEntry),
+  total: NonNegativeInt,
+  hasMore: Schema.Boolean,
+  importedMarkdownCount: Schema.optional(NonNegativeInt),
+});
+export type AgyBotMemoryQueryResult = typeof AgyBotMemoryQueryResult.Type;
+
+export const AgyBotMemoryUpsertInput = Schema.Struct({
+  id: Schema.optional(TrimmedNonEmptyString),
+  botId: BotId,
+  category: AgyBotMemoryCategory,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_BOT_MEMORY_TITLE_MAX_LENGTH)),
+  content: TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_BOT_MEMORY_CONTENT_MAX_LENGTH)),
+  pinned: Schema.optional(Schema.Boolean),
+  tags: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(AGY_BOT_MEMORY_TAGS_MAX_COUNT)),
+  ),
+  source: Schema.optional(AgyBotMemorySource),
+  sourceRef: Schema.optional(AgyBotMemorySourceRef),
+});
+export type AgyBotMemoryUpsertInput = typeof AgyBotMemoryUpsertInput.Type;
+
+export const AgyBotMemoryUpsertResult = Schema.Struct({
+  entry: AgyBotMemoryEntry,
+  created: Schema.Boolean,
+});
+export type AgyBotMemoryUpsertResult = typeof AgyBotMemoryUpsertResult.Type;
+
+export const AgyBotMemoryPinInput = Schema.Struct({
+  botId: BotId,
+  id: TrimmedNonEmptyString,
+  pinned: Schema.Boolean,
+});
+export type AgyBotMemoryPinInput = typeof AgyBotMemoryPinInput.Type;
+
+export const AgyBotMemoryPinResult = Schema.Struct({
+  entry: AgyBotMemoryEntry,
+});
+export type AgyBotMemoryPinResult = typeof AgyBotMemoryPinResult.Type;
+
+export const AgyBotMemoryDeleteInput = Schema.Struct({
+  botId: BotId,
+  id: TrimmedNonEmptyString,
+  /** When true, permanently removes the row; otherwise soft-archives it. */
+  hardDelete: Schema.optional(Schema.Boolean),
+});
+export type AgyBotMemoryDeleteInput = typeof AgyBotMemoryDeleteInput.Type;
+
+export const AgyBotMemoryDeleteResult = Schema.Struct({
+  botId: BotId,
+  id: TrimmedNonEmptyString,
+  deleted: Schema.Boolean,
+});
+export type AgyBotMemoryDeleteResult = typeof AgyBotMemoryDeleteResult.Type;
+
+export const AgyBotMemoryBulkCleanupMode = Schema.Literals(["archive", "delete", "restore"]);
+export type AgyBotMemoryBulkCleanupMode = typeof AgyBotMemoryBulkCleanupMode.Type;
+
+export const AgyBotMemoryBulkCleanupInput = Schema.Struct({
+  botId: BotId,
+  mode: AgyBotMemoryBulkCleanupMode,
+  ids: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(200))),
+  category: Schema.optional(AgyBotMemoryCategory),
+  olderThan: Schema.optional(IsoDateTime),
+  /** Defaults to true so pinned rules are never bulk-evicted accidentally. */
+  unpinnedOnly: Schema.optional(Schema.Boolean),
+});
+export type AgyBotMemoryBulkCleanupInput = typeof AgyBotMemoryBulkCleanupInput.Type;
+
+export const AgyBotMemoryBulkCleanupResult = Schema.Struct({
+  botId: BotId,
+  mode: AgyBotMemoryBulkCleanupMode,
+  affectedCount: NonNegativeInt,
+  affectedIds: Schema.Array(TrimmedNonEmptyString),
+});
+export type AgyBotMemoryBulkCleanupResult = typeof AgyBotMemoryBulkCleanupResult.Type;
+
+export const AgyBotStarterMemory = Schema.Struct({
+  category: AgyBotMemoryCategory,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_BOT_MEMORY_TITLE_MAX_LENGTH)),
+  content: TrimmedNonEmptyString.check(Schema.isMaxLength(AGY_BOT_MEMORY_CONTENT_MAX_LENGTH)),
+  pinned: Schema.Boolean,
+  tags: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(AGY_BOT_MEMORY_TAGS_MAX_COUNT)),
+  ),
+});
+export type AgyBotStarterMemory = typeof AgyBotStarterMemory.Type;
+
+export const AgyBotStarterPlaybook = Schema.Struct({
+  slug: AgyPlaybookSlug,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  description: Schema.NullOr(Schema.String),
+  content: Schema.String.check(Schema.isMaxLength(65_536)),
+});
+export type AgyBotStarterPlaybook = typeof AgyBotStarterPlaybook.Type;
+
+export const AgyBotTriggerKind = Schema.Literals([
+  "cron",
+  "repo_change",
+  "pr_event",
+  "bot_handoff",
+  "swarm_completed",
+]);
+export type AgyBotTriggerKind = typeof AgyBotTriggerKind.Type;
+
+export const AgyBotTriggerDraftConfig = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("cron"),
+    expression: TrimmedNonEmptyString,
+    timezone: Schema.optional(TrimmedNonEmptyString),
+    misfire: Schema.optional(Schema.Literals(["skip", "run_once"])),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("repo_change"),
+    projectId: Schema.optional(ProjectId),
+    branchPattern: Schema.optional(TrimmedNonEmptyString),
+    pathGlobs: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    debounceSec: Schema.optional(PositiveInt),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("pr_event"),
+    projectId: Schema.optional(ProjectId),
+    events: Schema.Array(
+      Schema.Literals(["opened", "review_requested", "checks_failed", "merged"]),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("bot_handoff"),
+    fromBotIds: Schema.optional(Schema.Array(BotId)),
+    tagFilter: Schema.optional(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("swarm_completed"),
+    onlyWhenParticipating: Schema.Boolean,
+    originBotOnly: Schema.Boolean,
+  }),
+]);
+export type AgyBotTriggerDraftConfig = typeof AgyBotTriggerDraftConfig.Type;
+
+export const AgyBotStarterTriggerDraft = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  description: Schema.optional(Schema.String),
+  kind: AgyBotTriggerKind,
+  prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+  playbookSlug: Schema.optional(Schema.NullOr(AgyPlaybookSlug)),
+  config: AgyBotTriggerDraftConfig,
+  enabledByDefault: Schema.Boolean,
+});
+export type AgyBotStarterTriggerDraft = typeof AgyBotStarterTriggerDraft.Type;
+
+export const AgyBotArchetypeSpec = Schema.Struct({
+  id: AgyBotArchetypeId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  tagline: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  bee: BotBeePersonality,
+  avatar: Schema.optional(BotAvatar),
+  defaultRuntimeMode: Schema.NullOr(RuntimeMode),
+  rolePrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(32_768)),
+  autonomyPolicy: AgyBotAutonomyPolicy,
+  defaultBudget: AgyOperationalBudget,
+  recommendedAppIds: Schema.Array(TrimmedNonEmptyString),
+  starterMemories: Schema.Array(AgyBotStarterMemory),
+  starterPlaybooks: Schema.Array(AgyBotStarterPlaybook),
+  starterTriggerDrafts: Schema.Array(AgyBotStarterTriggerDraft),
+});
+export type AgyBotArchetypeSpec = typeof AgyBotArchetypeSpec.Type;
+
+export const AgyBotArchetypesListInput = Schema.Struct({});
+export type AgyBotArchetypesListInput = typeof AgyBotArchetypesListInput.Type;
+
+export const AgyBotArchetypesListResult = Schema.Struct({
+  archetypes: Schema.Array(AgyBotArchetypeSpec),
+});
+export type AgyBotArchetypesListResult = typeof AgyBotArchetypesListResult.Type;
+
+export const AgyBotArchetypeHatchInput = Schema.Struct({
+  archetypeId: AgyBotArchetypeId,
+  name: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
+  handle: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
+  tagline: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  avatar: Schema.optional(BotAvatar),
+  bee: Schema.optional(BotBeePersonality),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  fallbackModelChain: Schema.optional(
+    Schema.Array(AgyFallbackModelEntry).check(
+      Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
+    ),
+  ),
+  autoFailoverEnabled: Schema.optional(Schema.Boolean),
+  budget: Schema.optional(AgyOperationalBudget),
+  autonomyPolicy: Schema.optional(AgyBotAutonomyPolicy),
+  projectIds: Schema.optional(Schema.Array(ProjectId)),
+  connectedAppIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  enableStarterTriggers: Schema.optional(Schema.Boolean),
+  extraRoleInstructions: Schema.optional(Schema.String.check(Schema.isMaxLength(8_192))),
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  runtimeMode: Schema.optional(Schema.NullOr(RuntimeMode)),
+});
+export type AgyBotArchetypeHatchInput = typeof AgyBotArchetypeHatchInput.Type;
+
+export const AgyBotArchetypeHatchResult = Schema.Struct({
+  bot: BotRecord,
+  profile: AgyBotProfileExtension,
+  seededMemoryCount: NonNegativeInt,
+  seededPlaybookSlugs: Schema.Array(TrimmedNonEmptyString),
+  seededTriggerCount: NonNegativeInt,
+});
+export type AgyBotArchetypeHatchResult = typeof AgyBotArchetypeHatchResult.Type;

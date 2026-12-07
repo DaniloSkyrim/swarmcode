@@ -244,6 +244,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Server stores and manages bots. */
   bots: Schema.optionalKey(Schema.Boolean),
+  /** Server supports Swarmcode Bots & Swarm v2 contracts and endpoints. */
+  agyBotsSwarmV2: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });

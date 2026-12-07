@@ -60,6 +60,10 @@
       "types": "./src/agyComposerCommands.ts",
       "default": "./src/agyComposerCommands.ts"
     },
+    "./agy/selectors": {
+      "types": "./src/agy/selectors.ts",
+      "default": "./src/agy/selectors.ts"
+    },
     "./antigravity-orchestrator": {
       "types": "./src/antigravityOrchestrator.ts",
       "default": "./src/antigravityOrchestrator.ts"

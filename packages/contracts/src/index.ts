@@ -83,6 +83,7 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./readAloud.ts";
 export * from "./agy.ts";
+export * from "./agyBots.ts";
 export * from "./antigravityOrchestrator.ts";
 export * from "./r3Update.ts";
 export * from "./r3MoveIn.ts";
