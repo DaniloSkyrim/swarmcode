@@ -1,5 +1,4 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -39,6 +38,7 @@ import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationC
 import {
   DEFAULT_VOICE_DISPATCH_DESTINATION,
   formatVoiceDispatchDestinationLabel,
+  parseActiveSwarmKey,
   type VoiceDispatchDestination,
 } from "./voiceDestination";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
@@ -329,7 +329,8 @@ function VoiceDestinationPickerSheet(props: {
   const { withBots } = useSwarmBotEnvironments();
   const botsAcross = useBotsAcross(withBots);
   const shells = useThreadShells();
-  const activeSwarms = useActiveSwarmThreads(environments.map((env) => env.environmentId));
+  const knownEnvironmentIds = environments.map((env) => env.environmentId);
+  const activeSwarms = useActiveSwarmThreads(knownEnvironmentIds);
 
   const persistentBots: Array<Extract<VoiceDispatchDestination, { kind: "bot" }>> = [];
   for (const { environmentId, result } of botsAcross) {
@@ -348,12 +349,9 @@ function VoiceDestinationPickerSheet(props: {
 
   const swarmTargets: Array<Extract<VoiceDispatchDestination, { kind: "swarm" }>> = [];
   for (const key of activeSwarms.keys()) {
-    const colon = key.indexOf(":");
-    if (colon <= 0 || colon >= key.length - 1) continue;
-    const rawEnvId = key.slice(0, colon);
-    const rawThreadId = key.slice(colon + 1);
-    const environmentId = EnvironmentId.make(rawEnvId);
-    const threadId = ThreadId.make(rawThreadId);
+    const parsed = parseActiveSwarmKey(key, knownEnvironmentIds);
+    if (!parsed) continue;
+    const { environmentId, threadId } = parsed;
     const shell = shells.find(
       (candidate) => candidate.environmentId === environmentId && candidate.id === threadId,
     );

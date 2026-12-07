@@ -84,7 +84,11 @@ export function useRecruitBotDialogRequest(): RecruitBotDialogRequest | null {
 }
 
 const MAX_MEMBER_NAME_LENGTH = 24;
-const RESERVED_MEMBER_NAMES = new Set(["all", "coordinator"]);
+const RESERVED_MEMBER_NAMES = new Set(["all", "coordinator", "user"]);
+
+function isReservedSwarmMemberName(name: string): boolean {
+  return RESERVED_MEMBER_NAMES.has(name) || name.startsWith("coordinator-");
+}
 
 /**
  * Sanitizes a bot handle or display name into a valid `AgySwarmMemberName`
@@ -103,20 +107,67 @@ export function sanitizeSwarmMemberName(raw: string, takenNames?: ReadonlySet<st
   if (base.length === 0 || !/^[a-z0-9]/u.test(base)) {
     base = "bot";
   }
-  if (RESERVED_MEMBER_NAMES.has(base) || base.startsWith("coordinator-")) {
+  if (isReservedSwarmMemberName(base)) {
     base = `bot-${base}`.slice(0, MAX_MEMBER_NAME_LENGTH);
   }
 
-  if (!takenNames || !takenNames.has(base)) {
+  if ((!takenNames || !takenNames.has(base)) && !isReservedSwarmMemberName(base)) {
     return base;
   }
 
-  for (let suffix = 2; suffix < 100; suffix += 1) {
+  const maxAttempts = Math.max(100, (takenNames?.size ?? 0) + 10);
+  for (let suffix = 2; suffix <= maxAttempts; suffix += 1) {
     const suffixText = `-${suffix}`;
-    const candidate = `${base.slice(0, MAX_MEMBER_NAME_LENGTH - suffixText.length)}${suffixText}`;
-    if (!takenNames.has(candidate)) {
+    const prefix = base.slice(0, Math.max(1, MAX_MEMBER_NAME_LENGTH - suffixText.length));
+    const candidate = `${prefix}${suffixText}`;
+    if (!takenNames?.has(candidate) && !isReservedSwarmMemberName(candidate)) {
       return candidate;
     }
   }
-  return base;
+  for (let attempt = 0; ; attempt += 1) {
+    const suffixText = `-${(Date.now() + attempt).toString(36).slice(-4)}`;
+    const prefix = base.slice(0, Math.max(1, MAX_MEMBER_NAME_LENGTH - suffixText.length));
+    const candidate = `${prefix}${suffixText}`;
+    if (!takenNames?.has(candidate) && !isReservedSwarmMemberName(candidate)) {
+      return candidate;
+    }
+  }
+}
+
+export interface EscalatableBotCandidate {
+  readonly id: BotId;
+  readonly environmentId: EnvironmentId;
+  readonly mainThreadId: ThreadId | null;
+  readonly archivedAt: string | null;
+}
+
+/**
+ * Resolves the active non-archived bot for global shortcuts and command palette escalation,
+ * matching `AgyEscalateToSwarmButton` (`bot.archivedAt === null`).
+ */
+export function findActiveUnarchivedBot<T extends EscalatableBotCandidate>(
+  bots: ReadonlyArray<T>,
+  input: {
+    readonly botId?: string | undefined;
+    readonly activeThreadRef: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+    } | null;
+  },
+): T | null {
+  if (input.botId !== undefined) {
+    return bots.find((bot) => bot.id === input.botId && bot.archivedAt === null) ?? null;
+  }
+  if (input.activeThreadRef !== null) {
+    const { environmentId, threadId } = input.activeThreadRef;
+    return (
+      bots.find(
+        (bot) =>
+          bot.archivedAt === null &&
+          bot.environmentId === environmentId &&
+          bot.mainThreadId === threadId,
+      ) ?? null
+    );
+  }
+  return null;
 }

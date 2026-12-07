@@ -109,6 +109,8 @@ const SAMPLE_SWARM: AgySwarmSnapshot = {
   head: 0,
 };
 
+let activeSwarmSnapshot: AgySwarmSnapshot = SAMPLE_SWARM;
+
 vi.mock("react-native", () => ({
   Modal: ({ visible, children }: { visible?: boolean; children?: ReactNode }) =>
     visible ? <div data-testid="modal">{children}</div> : null,
@@ -180,7 +182,7 @@ vi.mock("../../state/agySwarm", () => ({
     renameSwarm: { permissionAtom: () => ({}) },
     distillLearnings: { permissionAtom: () => ({}) },
   },
-  useAgySwarm: () => ({ swarm: SAMPLE_SWARM, loaded: true, error: null }),
+  useAgySwarm: () => ({ swarm: activeSwarmSnapshot, loaded: true, error: null }),
 }));
 
 vi.mock("../../state/swarmBot", () => ({
@@ -360,6 +362,7 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
 
 import {
   AddWorkerForm,
+  hasUnmergedSwarmWorktrees,
   shouldShowConsolidateLearnings,
   suggestRecruitMemberName,
   ThreadSwarmSheet,
@@ -373,6 +376,7 @@ function setInputValue(input: HTMLInputElement, nextValue: string) {
 
 describe("ThreadSwarmSheet unification integration", () => {
   beforeEach(() => {
+    activeSwarmSnapshot = SAMPLE_SWARM;
     mockAddWorker.mockReset();
     mockAddWorker.mockResolvedValue({ _tag: "Success", value: { message: "added" } });
   });
@@ -485,6 +489,99 @@ describe("ThreadSwarmSheet unification integration", () => {
     const botBadge = container.querySelector('[data-testid="member-bot-badge-alpha"]');
     expect(botBadge?.textContent).toContain("Alpha (@alpha)");
     expect(container.textContent).toContain("Read-only");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("enforces reserved member-name parity and collision-safe suffix fallback", () => {
+    expect(suggestRecruitMemberName("coordinator", new Set())).toBe("bot-coordinator");
+    expect(suggestRecruitMemberName("all", new Set())).toBe("bot-all");
+    expect(suggestRecruitMemberName("user", new Set())).toBe("bot-user");
+    expect(suggestRecruitMemberName("coordinator-qa", new Set())).toBe("bot-coordinator-qa");
+
+    const taken = new Set<string>(["alpha"]);
+    for (let suffix = 2; suffix <= 105; suffix += 1) {
+      taken.add(`alpha-${suffix}`);
+    }
+    const candidate = suggestRecruitMemberName("alpha", taken);
+    expect(taken.has(candidate)).toBe(false);
+    expect(candidate.length).toBeLessThanOrEqual(24);
+  });
+
+  it("gates worktree consolidation banner on unmerged/dirty worktrees and prefers pendingConsolidationId", async () => {
+    activeSwarmSnapshot = {
+      ...SAMPLE_SWARM,
+      pendingConsolidationId: "prop-pending-1",
+      latestConsolidationId: "prop-latest-0",
+    };
+    expect(hasUnmergedSwarmWorktrees(activeSwarmSnapshot)).toBe(false);
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <ThreadSwarmSheet
+          route={{
+            params: { environmentId: ENV, threadId: COORD_THREAD },
+          }}
+        />,
+      );
+    });
+
+    // Learning pendingConsolidationId must NOT trigger the git worktree consolidation banner.
+    expect(container.textContent).not.toContain("Worktrees ready to consolidate");
+
+    // Opening Consolidate Learnings prefers pendingConsolidationId over latestConsolidationId.
+    const consolidateBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Consolidate Learnings"]',
+    )!;
+    await act(async () => {
+      consolidateBtn.click();
+    });
+    expect(container.querySelector('[data-testid="opened-consolidation-modal"]')?.textContent).toBe(
+      "prop-pending-1",
+    );
+
+    // With an actual unmerged worktree worker, the worktree banner is shown.
+    activeSwarmSnapshot = {
+      ...SAMPLE_SWARM,
+      members: [
+        ...SAMPLE_SWARM.members,
+        {
+          name: "builder",
+          threadId: ThreadId.make("thread-worker-wt"),
+          role: "worker",
+          addedBy: "coordinator",
+          instanceId: "claude",
+          model: "sonnet-4-6",
+          workspace: "worktree",
+          branch: "swarm/builder",
+          worktreeUnmergedCommits: 2,
+          channels: ["main"],
+          brief: "Build feature",
+          createdAt: "2026-12-07T09:02:00.000Z",
+          killedAt: null,
+          lastReadSeq: 0,
+          lastPostSeq: null,
+          state: "waiting",
+          activity: null,
+        },
+      ],
+    };
+    expect(hasUnmergedSwarmWorktrees(activeSwarmSnapshot)).toBe(true);
+
+    await act(async () => {
+      root.render(
+        <ThreadSwarmSheet
+          route={{
+            params: { environmentId: ENV, threadId: COORD_THREAD },
+          }}
+        />,
+      );
+    });
+    expect(container.textContent).toContain("Worktrees ready to consolidate");
 
     await act(async () => {
       root.unmount();

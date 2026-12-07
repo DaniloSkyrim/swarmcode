@@ -17,6 +17,7 @@ import {
   openRecruitBotDialog,
   openSwarmConsolidationModal,
 } from "~/agy/unification";
+import { findActiveUnarchivedBot } from "~/agy/unification/unificationDialogStore";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "~/components/CommandPalette.logic";
 import { Badge } from "~/components/ui/badge";
 import { useShownThreadRouteTarget } from "~/hooks/useShownThreadRouteTarget";
@@ -203,16 +204,10 @@ export function useAgyCommandPaletteItems(): CommandPaletteActionItem[] {
       agySwarmEnvironment.distillLearnings.permissionAtom(activeThreadRef?.environmentId ?? null),
     ) === true;
 
-  const activeBot =
-    params.botId !== undefined
-      ? (bots.find((bot) => bot.id === params.botId) ?? null)
-      : activeThreadRef !== null
-        ? (bots.find(
-            (bot) =>
-              bot.environmentId === activeThreadRef.environmentId &&
-              bot.mainThreadId === activeThreadRef.threadId,
-          ) ?? null)
-        : null;
+  const activeBot = findActiveUnarchivedBot(bots, {
+    botId: params.botId,
+    activeThreadRef,
+  });
   const activeBotSourceThreadId: ThreadId | null =
     activeBot === null
       ? null

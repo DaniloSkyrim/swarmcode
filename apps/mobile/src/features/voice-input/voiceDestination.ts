@@ -11,7 +11,7 @@ import {
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   type EnvironmentId,
-  type ThreadId,
+  ThreadId,
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import {
@@ -428,6 +428,29 @@ async function createDefaultVoiceDispatchDependencies(): Promise<VoiceDispatchDe
       });
       return result._tag === "Success";
     },
+  };
+}
+
+export function parseActiveSwarmKey(
+  key: string,
+  knownEnvironmentIds: ReadonlyArray<EnvironmentId>,
+): { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null {
+  let matchedEnvId: EnvironmentId | null = null;
+  for (const environmentId of knownEnvironmentIds) {
+    const prefix = `${environmentId}:`;
+    if (
+      key.startsWith(prefix) &&
+      (matchedEnvId === null || environmentId.length > matchedEnvId.length)
+    ) {
+      matchedEnvId = environmentId;
+    }
+  }
+  if (matchedEnvId === null) return null;
+  const rawThreadId = key.slice(matchedEnvId.length + 1);
+  if (rawThreadId.length === 0) return null;
+  return {
+    environmentId: matchedEnvId,
+    threadId: ThreadId.make(rawThreadId),
   };
 }
 

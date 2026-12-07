@@ -312,23 +312,63 @@ function mobileOverviewWorkers(
   return [...live, ...retired];
 }
 
+const MAX_RECRUIT_MEMBER_NAME_LENGTH = 24;
+const RESERVED_RECRUIT_MEMBER_NAMES = new Set(["all", "coordinator", "user"]);
+
+function isReservedRecruitMemberName(name: string): boolean {
+  return RESERVED_RECRUIT_MEMBER_NAMES.has(name) || name.startsWith("coordinator-");
+}
+
 export function suggestRecruitMemberName(
   handle: string,
   existingNames: ReadonlySet<string>,
 ): string {
-  const sanitized = handle
+  const cleaned = handle
     .trim()
     .toLowerCase()
+    .replace(/^@+/u, "")
     .replace(/[^a-z0-9_-]+/gu, "-")
-    .replace(/^[^a-z0-9]+/u, "")
-    .slice(0, 32);
-  const base = sanitized.length > 0 ? sanitized : "bot";
-  if (!existingNames.has(base)) return base;
-  for (let suffix = 2; suffix < 100; suffix += 1) {
-    const candidate = `${base.slice(0, 36)}-${suffix}`;
-    if (!existingNames.has(candidate)) return candidate;
+    .replace(/^[-_]+/u, "")
+    .replace(/[-_]+$/u, "");
+
+  let base = cleaned.slice(0, MAX_RECRUIT_MEMBER_NAME_LENGTH);
+  if (base.length === 0 || !/^[a-z0-9]/u.test(base)) {
+    base = "bot";
   }
-  return `${base.slice(0, 32)}-${Date.now().toString(36).slice(-4)}`;
+  if (isReservedRecruitMemberName(base)) {
+    base = `bot-${base}`.slice(0, MAX_RECRUIT_MEMBER_NAME_LENGTH);
+  }
+  if (!existingNames.has(base) && !isReservedRecruitMemberName(base)) {
+    return base;
+  }
+  const maxAttempts = Math.max(100, existingNames.size + 10);
+  for (let suffix = 2; suffix <= maxAttempts; suffix += 1) {
+    const suffixText = `-${suffix}`;
+    const prefix = base.slice(0, Math.max(1, MAX_RECRUIT_MEMBER_NAME_LENGTH - suffixText.length));
+    const candidate = `${prefix}${suffixText}`;
+    if (!existingNames.has(candidate) && !isReservedRecruitMemberName(candidate)) {
+      return candidate;
+    }
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    const suffixText = `-${(Date.now() + attempt).toString(36).slice(-4)}`;
+    const prefix = base.slice(0, Math.max(1, MAX_RECRUIT_MEMBER_NAME_LENGTH - suffixText.length));
+    const candidate = `${prefix}${suffixText}`;
+    if (!existingNames.has(candidate) && !isReservedRecruitMemberName(candidate)) {
+      return candidate;
+    }
+  }
+}
+
+export function hasUnmergedSwarmWorktrees(swarm: AgySwarmSnapshot): boolean {
+  return swarm.members.some(
+    (member) =>
+      member.role !== "coordinator" &&
+      member.state !== "killed" &&
+      member.workspace === "worktree" &&
+      Boolean(member.branch) &&
+      ((member.worktreeUnmergedCommits ?? 0) > 0 || member.worktreeDirty === true),
+  );
 }
 
 export function shouldShowConsolidateLearnings(swarm: AgySwarmSnapshot): boolean {
@@ -601,7 +641,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
               environmentId={target.environmentId}
               threadId={target.threadId}
               swarmTitle={title}
-              proposalId={swarm.latestConsolidationId ?? swarm.pendingConsolidationId ?? null}
+              proposalId={swarm.pendingConsolidationId ?? swarm.latestConsolidationId ?? null}
               onClose={() => setLearningConsolidationOpen(false)}
             />
           </View>
@@ -1833,7 +1873,7 @@ function MobileSwarmOverview(props: {
 
       <MobileSwarmBudgetCard target={props.target} swarm={props.swarm} />
 
-      {props.swarm.pendingConsolidationId ? (
+      {hasUnmergedSwarmWorktrees(props.swarm) ? (
         <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-primary/40 bg-primary/10 px-4 py-3">
           <View className="min-w-0 flex-1 gap-0.5">
             <Text className="text-xs font-t3-bold text-foreground">

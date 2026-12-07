@@ -3,12 +3,15 @@ import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { makeMutable } from "react-native-reanimated";
 
+import * as Dialog from "../../components/ui/Dialog";
+import { m } from "../../i18n/messages";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -30,6 +33,7 @@ import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   dispatchVoiceTranscript,
   extractInsertedTranscript,
+  formatVoiceDispatchDestinationLabel,
   selectVoiceDispatchDestination,
   voiceDispatchDestinationAtom,
   voiceRouteAtom,
@@ -79,6 +83,15 @@ const voiceInputAvailableAtom = Atom.make((get) => {
   const transcriber = get(localVoiceTranscriberAtom);
   return transcriber !== null && transcriber !== "checking";
 });
+
+function reportVoiceDispatchFailure(destination: VoiceDispatchDestination, error?: unknown): void {
+  const detail =
+    error instanceof Error && error.message.trim().length > 0
+      ? error.message
+      : m(msg("Try again."));
+  const targetLabel = formatVoiceDispatchDestinationLabel(destination, "");
+  Dialog.alert(m(msg("Voice destination")), targetLabel ? `${targetLabel}: ${detail}` : detail);
+}
 
 /**
  * The app has one microphone and one dictation at a time, so the session
@@ -175,9 +188,20 @@ export const voiceInputAtom = Atom.make((get) => {
       if (destination.kind === "active_thread") return false;
       const transcript = extractInsertedTranscript(startText, committedText);
       if (transcript.length === 0) return true;
-      void dispatchVoiceTranscript({ destination, text: transcript }).catch((error: unknown) => {
-        console.warn("[voice-input] failed to dispatch transcript to destination", error);
-      });
+      void dispatchVoiceTranscript({ destination, text: transcript })
+        .then((result) => {
+          if (
+            !result.dispatched &&
+            result.reason !== "active_thread" &&
+            result.reason !== "empty"
+          ) {
+            reportVoiceDispatchFailure(destination);
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn("[voice-input] failed to dispatch transcript to destination", error);
+          reportVoiceDispatchFailure(destination, error);
+        });
       return true;
     },
   });

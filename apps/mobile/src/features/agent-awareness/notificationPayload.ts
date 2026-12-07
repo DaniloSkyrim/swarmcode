@@ -290,15 +290,21 @@ export function routeAgentNotificationResponseOnce(input: {
   }
 
   if (intent.kind === "needs_you_resolve" && input.resolveNeedsYou) {
+    if (dedupeKey) {
+      input.handledResponseIds.add(dedupeKey);
+    }
     const finish = (resolved: boolean) => {
       if (!resolved) {
         input.navigate(intent.fallbackDeepLink);
       }
-      if (dedupeKey) {
-        input.handledResponseIds.add(dedupeKey);
-      }
     };
-    const outcome = input.resolveNeedsYou(intent);
+    let outcome: boolean | Promise<boolean>;
+    try {
+      outcome = input.resolveNeedsYou(intent);
+    } catch {
+      finish(false);
+      return;
+    }
     if (outcome instanceof Promise) {
       return outcome.then(
         (resolved) => finish(resolved),

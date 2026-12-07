@@ -37,7 +37,6 @@ async function resolveNeedsYouFromNotification(
       input: {
         itemId: request.itemId,
         actionType: request.actionType,
-        ...(request.requestId ? { requestId: request.requestId } : {}),
       },
     });
     return result._tag === "Success";

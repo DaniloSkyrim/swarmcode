@@ -5,6 +5,7 @@ import { useGT } from "gt-react";
 import { useEffect } from "react";
 
 import { AgyUnificationDialogHost, openEscalateToSwarmDialog } from "~/agy/unification";
+import { findActiveUnarchivedBot } from "~/agy/unification/unificationDialogStore";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { toastManager } from "~/components/ui/toast";
 import { resolveShortcutCommand } from "~/keybindings";
@@ -46,16 +47,10 @@ export function AgyGlobalShortcuts() {
   const threadRouteTarget = resolveThreadRouteTarget(params);
   const activeThreadRef = threadRouteTarget?.kind === "server" ? threadRouteTarget.threadRef : null;
 
-  const activeBot =
-    params.botId !== undefined
-      ? (bots.find((bot) => bot.id === params.botId) ?? null)
-      : activeThreadRef !== null
-        ? (bots.find(
-            (bot) =>
-              bot.environmentId === activeThreadRef.environmentId &&
-              bot.mainThreadId === activeThreadRef.threadId,
-          ) ?? null)
-        : null;
+  const activeBot = findActiveUnarchivedBot(bots, {
+    botId: params.botId,
+    activeThreadRef,
+  });
   const activeBotSourceThreadId: ThreadId | null =
     activeBot === null
       ? null

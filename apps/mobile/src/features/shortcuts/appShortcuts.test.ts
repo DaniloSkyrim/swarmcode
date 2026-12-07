@@ -39,6 +39,25 @@ describe("shortcutHref", () => {
     expect(shortcutHref({ id: "x", title: "x", params: { href: "/settings" } })).toBeNull();
     expect(shortcutHref({ id: "x", title: "x", params: { href: "https://evil.test" } })).toBeNull();
   });
+
+  it("rejects dot-segment path traversal (raw or percent-decoded) and malformed percent-encoding", () => {
+    const invalidHrefs = [
+      "/threads/../settings",
+      "/threads/./settings",
+      "/threads/env-1/.",
+      "/threads/env-1/..",
+      "/threads/..%2F..%2Fevil/t1",
+      "/threads/env-1/..%2F..%2Fsettings",
+      "/threads/%2e/t1",
+      "/threads/%2e%2e/t1",
+      "/threads/%2E%2E%5Cevil/t1",
+      "/threads/env%2/t1",
+      "/threads/%E0%A4%A/t1",
+    ];
+    for (const href of invalidHrefs) {
+      expect(shortcutHref({ id: "x", title: "x", params: { href } })).toBeNull();
+    }
+  });
 });
 
 describe("buildShortcutActions", () => {

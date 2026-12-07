@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/agy/selectors";
 import {
   AGY_SWARM_TITLE_MAX_LENGTH,
+  type AgyBotEscalateToSwarmInput,
   type AgyBotEscalateToSwarmResult,
   type AgySwarmKind,
   type AgySwarmStrategyMode,
@@ -38,6 +39,57 @@ const SWARM_KIND_LABELS = {
   boost: msg({ context: "swarm kind option" })`Boost`,
 } as const satisfies Record<AgySwarmKind, string | Msg>;
 
+type EscalateSubmissionOutcome =
+  | { readonly ok: true; readonly result: AgyBotEscalateToSwarmResult | null }
+  | { readonly ok: false; readonly missingThread: true }
+  | { readonly ok: false; readonly missingThread: false; readonly message: string | null };
+
+async function submitEscalateToSwarmRequest(input: {
+  readonly sourceThreadId: ThreadId | null;
+  readonly resolveSourceThreadId?: (() => Promise<ThreadId | null>) | undefined;
+  readonly escalateToSwarm: (
+    payload: AgyBotEscalateToSwarmInput,
+  ) => Promise<AgyBotEscalateToSwarmResult | null>;
+  readonly botId: BotId;
+  readonly title: string;
+  readonly goal: string;
+  readonly strategy: AgySwarmStrategyMode | null;
+  readonly kind: AgySwarmKind;
+  readonly inheritMemory: boolean;
+  readonly inheritRecentMessages: number;
+  readonly workspace: "inherit" | "worktree";
+  readonly recruitBotIds: ReadonlyArray<BotId>;
+}): Promise<EscalateSubmissionOutcome> {
+  try {
+    const resolvedThreadId =
+      input.sourceThreadId ??
+      (input.resolveSourceThreadId ? await input.resolveSourceThreadId() : null);
+    if (resolvedThreadId === null) {
+      return { ok: false, missingThread: true };
+    }
+
+    const trimmedTitle = input.title.trim().slice(0, AGY_SWARM_TITLE_MAX_LENGTH);
+    const trimmedGoal = input.goal.trim();
+    const result = await input.escalateToSwarm({
+      botId: input.botId,
+      sourceThreadId: resolvedThreadId,
+      ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
+      ...(trimmedGoal.length > 0 ? { goal: trimmedGoal } : {}),
+      ...(input.strategy !== null ? { strategy: input.strategy } : {}),
+      kind: input.kind,
+      inheritMemory: input.inheritMemory,
+      inheritRecentMessages: input.inheritRecentMessages,
+      workspace: input.workspace,
+      ...(input.recruitBotIds.length > 0 ? { recruitBotIds: [...input.recruitBotIds] } : {}),
+    });
+    return { ok: true, result };
+  } catch (cause) {
+    const message =
+      cause instanceof Error && cause.message.trim().length > 0 ? cause.message : null;
+    return { ok: false, missingThread: false, message };
+  }
+}
+
 export interface MobileEscalateToSwarmModalProps {
   readonly visible: boolean;
   readonly environmentId: EnvironmentId;
@@ -65,6 +117,7 @@ export function MobileEscalateToSwarmModal(props: MobileEscalateToSwarmModalProp
   const [workspace, setWorkspace] = useState<"inherit" | "worktree">("inherit");
   const [recruitBotIds, setRecruitBotIds] = useState<ReadonlyArray<BotId>>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const recruitableBots = environmentBots.filter((bot) => bot.id !== props.botId);
 
@@ -84,40 +137,33 @@ export function MobileEscalateToSwarmModal(props: MobileEscalateToSwarmModalProp
   const handleEscalate = async () => {
     if (submitting || !canEscalate) return;
     setSubmitting(true);
-    try {
-      const resolvedThreadId =
-        props.sourceThreadId ??
-        (props.resolveSourceThreadId ? await props.resolveSourceThreadId() : null);
-      if (resolvedThreadId === null) {
-        Dialog.alert(
-          gt`Could not escalate to a swarm`,
-          gt`Open this bot's chat first so there is a thread to escalate.`,
-        );
-        return;
-      }
-
-      const trimmedTitle = title.trim().slice(0, AGY_SWARM_TITLE_MAX_LENGTH);
-      const trimmedGoal = goal.trim();
-
-      const result = await escalateToSwarm({
-        botId: props.botId,
-        sourceThreadId: resolvedThreadId,
-        ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
-        ...(trimmedGoal.length > 0 ? { goal: trimmedGoal } : {}),
-        ...(strategy !== null ? { strategy } : {}),
-        kind,
-        inheritMemory,
-        inheritRecentMessages,
-        workspace,
-        ...(recruitBotIds.length > 0 ? { recruitBotIds: [...recruitBotIds] } : {}),
-      });
-
-      if (result === null) return;
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      props.onEscalated(result);
-    } finally {
-      setSubmitting(false);
+    setErrorMessage(null);
+    const outcome = await submitEscalateToSwarmRequest({
+      sourceThreadId: props.sourceThreadId,
+      resolveSourceThreadId: props.resolveSourceThreadId,
+      escalateToSwarm,
+      botId: props.botId,
+      title,
+      goal,
+      strategy,
+      kind,
+      inheritMemory,
+      inheritRecentMessages,
+      workspace,
+      recruitBotIds,
+    });
+    setSubmitting(false);
+    if (!outcome.ok) {
+      const message = outcome.missingThread
+        ? gt`Open this bot's chat first so there is a thread to escalate.`
+        : (outcome.message ?? gt`Try again.`);
+      setErrorMessage(message);
+      Dialog.alert(gt`Could not escalate to a swarm`, message);
+      return;
     }
+    if (outcome.result === null) return;
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    props.onEscalated(outcome.result);
   };
 
   return (
@@ -328,6 +374,15 @@ export function MobileEscalateToSwarmModal(props: MobileEscalateToSwarmModalProp
                   </View>
                 )}
               </View>
+
+              {errorMessage !== null ? (
+                <View
+                  testID="escalate-error-banner"
+                  className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2"
+                >
+                  <Text className="text-xs text-danger-foreground">{errorMessage}</Text>
+                </View>
+              ) : null}
 
               <View className="flex-row items-center justify-end gap-2 pt-2">
                 <Button

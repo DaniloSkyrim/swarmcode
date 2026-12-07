@@ -7,6 +7,7 @@ import {
   dispatchVoiceTranscript,
   extractInsertedTranscript,
   formatVoiceDispatchDestinationLabel,
+  parseActiveSwarmKey,
   resetVoiceDispatchDestination,
   selectVoiceDispatchDestination,
   voiceDispatchDestinationAtom,
@@ -383,5 +384,26 @@ describe("voice-to-bot and voice-to-swarm dispatch", () => {
       text: "@reviewer please verify the migration",
       channel: "ops",
     });
+  });
+
+  it("parses activeSwarms keys safely when EnvironmentId or ThreadId contain colons", () => {
+    const shortEnv = EnvironmentId.make("remote");
+    const colonEnv = EnvironmentId.make("remote:prod:us-east-1");
+    const known = [shortEnv, colonEnv];
+
+    expect(parseActiveSwarmKey("remote:prod:us-east-1:thread-swarm-1", known)).toEqual({
+      environmentId: colonEnv,
+      threadId: ThreadId.make("thread-swarm-1"),
+    });
+    expect(parseActiveSwarmKey("remote:prod:us-east-1:thread:nested:42", known)).toEqual({
+      environmentId: colonEnv,
+      threadId: ThreadId.make("thread:nested:42"),
+    });
+    expect(parseActiveSwarmKey("remote:thread-2", known)).toEqual({
+      environmentId: shortEnv,
+      threadId: ThreadId.make("thread-2"),
+    });
+    expect(parseActiveSwarmKey("remote:prod:us-east-1:", known)).toBeNull();
+    expect(parseActiveSwarmKey("unknown:thread-1", known)).toBeNull();
   });
 });

@@ -23,7 +23,23 @@ const STATIC_SHORTCUT_HREFS = new Set<string>([
 
 const SHORTCUT_ICON = "shortcut_icon";
 
-const THREAD_SHORTCUT_HREF_PATTERN = /^\/threads\/[^/?#]+\/[^/?#]+$/;
+const THREAD_SHORTCUT_HREF_PATTERN = /^\/threads\/([^/?#]+)\/([^/?#]+)$/;
+
+function isSafeThreadShortcutSegment(rawSegment: string): boolean {
+  if (rawSegment === "." || rawSegment === "..") {
+    return false;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawSegment);
+  } catch {
+    return false;
+  }
+  if (decoded.length === 0 || decoded === "." || decoded === "..") {
+    return false;
+  }
+  return !decoded.split(/[/\\]/u).some((part) => part === "." || part === "..");
+}
 
 function threadShortcutHref(thread: RecentThreadShortcut): string {
   return `/threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
@@ -80,7 +96,27 @@ export function shortcutHref(action: Action): string | null {
     return null;
   }
 
-  return STATIC_SHORTCUT_HREFS.has(href) || THREAD_SHORTCUT_HREF_PATTERN.test(href) ? href : null;
+  if (STATIC_SHORTCUT_HREFS.has(href)) {
+    return href;
+  }
+
+  const match = THREAD_SHORTCUT_HREF_PATTERN.exec(href);
+  if (!match) {
+    return null;
+  }
+
+  const environmentSegment = match[1];
+  const threadSegment = match[2];
+  if (
+    environmentSegment === undefined ||
+    threadSegment === undefined ||
+    !isSafeThreadShortcutSegment(environmentSegment) ||
+    !isSafeThreadShortcutSegment(threadSegment)
+  ) {
+    return null;
+  }
+
+  return href;
 }
 
 export function withRecentThreadShortcut(

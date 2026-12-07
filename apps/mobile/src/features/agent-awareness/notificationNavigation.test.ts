@@ -126,6 +126,62 @@ describe("routeAgentNotificationResponseOnce", () => {
     routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
     expect(navigate).toHaveBeenCalledTimes(2);
   });
+
+  it("deduplicates concurrent cold-start and listener inline Needs You resolutions before awaiting", async () => {
+    const response = {
+      actionIdentifier: AGENT_NOTIFICATION_ACTIONS.NEEDS_YOU_APPROVE,
+      notification: {
+        request: {
+          identifier: "notif-cold-race-1",
+          content: {
+            categoryIdentifier: AGENT_NOTIFICATION_CATEGORIES.NEEDS_YOU_APPROVAL,
+            data: {
+              environmentId: "env-1",
+              itemId: "ny-race-1",
+            },
+          },
+        },
+      },
+    } as unknown as NotificationResponse;
+
+    let settleResolve!: (ok: boolean) => void;
+    const resolveNeedsYou = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          settleResolve = resolve;
+        }),
+    );
+    const getLastResponse = vi.mocked(Notifications.getLastNotificationResponseAsync);
+    const clearLastResponse = vi.mocked(Notifications.clearLastNotificationResponseAsync);
+    getLastResponse.mockReset().mockResolvedValue(response);
+    clearLastResponse.mockReset().mockResolvedValue();
+
+    const navigate = vi.fn();
+    const dispose = installAgentNotificationNavigation(navigate, { resolveNeedsYou });
+    try {
+      // Allow getLastNotificationResponseAsync to start the in-flight resolveNeedsYou call.
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(resolveNeedsYou).toHaveBeenCalledTimes(1);
+
+      // Simulate expo-notifications delivering the same cold-start response via the listener
+      // while the first inline resolveNeedsYou Promise is still pending.
+      const handleListener = vi
+        .mocked(Notifications.addNotificationResponseReceivedListener)
+        .mock.calls.at(-1)![0];
+      handleListener(response);
+      expect(resolveNeedsYou).toHaveBeenCalledTimes(1);
+
+      settleResolve(true);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(resolveNeedsYou).toHaveBeenCalledTimes(1);
+      expect(navigate).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
 });
 
 describe("installAgentNotificationNavigation", () => {

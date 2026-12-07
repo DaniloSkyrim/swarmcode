@@ -31,6 +31,7 @@ import type { EnvironmentBot } from "~/state/bots";
 import { render } from "../../../test/render";
 import { AgyConsolidationModal } from "./AgyConsolidationModal";
 import { AgyEscalateToSwarmDialog } from "./AgyEscalateToSwarmDialog";
+import { findActiveUnarchivedBot, sanitizeSwarmMemberName } from "./unificationDialogStore";
 
 const ENV_ID = EnvironmentId.make("env-unify");
 const PROJECT_ID = ProjectId.make("proj-unify");
@@ -659,5 +660,55 @@ describe("AgyConsolidationModal and SwarmOverview banner", () => {
     await expect.element(screen.getByTestId("swarm-consolidate-learnings-banner")).toBeVisible();
     await userEvent.click(screen.getByTestId("swarm-consolidate-learnings-button"));
     await expect.element(screen.getByTestId("agy-consolidation-modal")).toBeVisible();
+  });
+});
+
+describe("unification member-name parity and archived-bot filtering", () => {
+  it("avoids all reserved member names and never returns a colliding base on suffix exhaustion", () => {
+    expect(sanitizeSwarmMemberName("coordinator")).toBe("bot-coordinator");
+    expect(sanitizeSwarmMemberName("all")).toBe("bot-all");
+    expect(sanitizeSwarmMemberName("user")).toBe("bot-user");
+    expect(sanitizeSwarmMemberName("coordinator-qa")).toBe("bot-coordinator-qa");
+
+    const taken = new Set<string>(["scout"]);
+    for (let suffix = 2; suffix <= 105; suffix += 1) {
+      taken.add(`scout-${suffix}`);
+    }
+    const candidate = sanitizeSwarmMemberName("scout", taken);
+    expect(taken.has(candidate)).toBe(false);
+    expect(candidate.length).toBeLessThanOrEqual(24);
+  });
+
+  it("excludes archived bots from shortcut and command-palette escalation resolution", () => {
+    const activeBot = {
+      id: SOURCE_BOT_ID,
+      environmentId: ENV_ID,
+      mainThreadId: SOURCE_THREAD_ID,
+      archivedAt: null,
+    };
+    const archivedBot = {
+      id: RECRUIT_BOT_ID,
+      environmentId: ENV_ID,
+      mainThreadId: COORD_THREAD_ID,
+      archivedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const bots = [activeBot, archivedBot];
+
+    expect(
+      findActiveUnarchivedBot(bots, { botId: RECRUIT_BOT_ID, activeThreadRef: null }),
+    ).toBeNull();
+    expect(
+      findActiveUnarchivedBot(bots, {
+        activeThreadRef: { environmentId: ENV_ID, threadId: COORD_THREAD_ID },
+      }),
+    ).toBeNull();
+    expect(findActiveUnarchivedBot(bots, { botId: SOURCE_BOT_ID, activeThreadRef: null })).toBe(
+      activeBot,
+    );
+    expect(
+      findActiveUnarchivedBot(bots, {
+        activeThreadRef: { environmentId: ENV_ID, threadId: SOURCE_THREAD_ID },
+      }),
+    ).toBe(activeBot);
   });
 });
