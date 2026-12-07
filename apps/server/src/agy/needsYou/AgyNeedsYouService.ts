@@ -59,6 +59,7 @@ import * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
 import * as AgyBotRunControlService from "../bots/AgyBotRunControlService.ts";
 import * as AgyBudgetStore from "../bots/AgyBudgetStore.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
+import { memberCurrentModelKey, modelSelectionKey } from "../swarm/swarmRecoveryCore.ts";
 
 const DEFAULT_HANDOFF_TTL_MINUTES = 15;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -1506,13 +1507,9 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
         if (nextSelection === undefined && isSwarmMemberItem) {
           const snap = yield* swarm.snapshot(item.threadId).pipe(Effect.orElseSucceed(() => null));
           const member = snap?.members.find((m) => m.name === item.memberName);
-          const currentKey =
-            member !== undefined
-              ? `${member.instanceId ?? ""}/${member.model ?? ""}`.toLowerCase()
-              : null;
+          const currentKey = member !== undefined ? memberCurrentModelKey(member) : null;
           nextSelection = member?.fallbackModels?.find(
-            (entry) =>
-              `${entry.selection.instanceId}/${entry.selection.model}`.toLowerCase() !== currentKey,
+            (entry) => modelSelectionKey(entry.selection) !== currentKey,
           )?.selection;
         }
         if (nextSelection === undefined) {

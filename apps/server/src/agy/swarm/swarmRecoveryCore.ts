@@ -252,7 +252,15 @@ export function modelSelectionKey(selection: Pick<ModelSelection, "instanceId" |
 export function memberCurrentModelKey(
   member: Pick<Board.StoredMember, "instanceId" | "model">,
 ): string {
-  return `${member.instanceId ?? ""}/${member.model ?? ""}`.toLowerCase();
+  const inst = (member.instanceId ?? "").trim();
+  const model = (member.model ?? "").trim();
+  if (inst.length > 0 && model.toLowerCase().startsWith(`${inst.toLowerCase()}/`)) {
+    return model.toLowerCase();
+  }
+  if (inst.length === 0 && model.includes("/")) {
+    return model.toLowerCase();
+  }
+  return `${inst}/${model}`.toLowerCase();
 }
 
 export function selectNextMemberFallback(input: {

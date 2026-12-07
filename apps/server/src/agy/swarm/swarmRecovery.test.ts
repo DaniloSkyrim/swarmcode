@@ -22,6 +22,7 @@ import * as AgyDatabase from "../AgyDatabase.ts";
 import * as AgyNeedsYouService from "../needsYou/AgyNeedsYouService.ts";
 import * as AgySwarm from "./AgySwarm.ts";
 import * as Board from "./swarmBoard.ts";
+import { memberCurrentModelKey } from "./swarmRecoveryCore.ts";
 import {
   AgySwarmRecoveryService,
   buildSwarmCheckpointRecord,
@@ -753,3 +754,44 @@ it.effect(
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
 );
+
+it("normalizes memberCurrentModelKey for real AgySwarm instanceId/model labels without double-prefixing", () => {
+  assert.strictEqual(memberCurrentModelKey({ instanceId: "instB", model: "instB/m2" }), "instb/m2");
+  assert.strictEqual(memberCurrentModelKey({ instanceId: "instB", model: "m2" }), "instb/m2");
+  assert.strictEqual(
+    memberCurrentModelKey({ instanceId: "opencode", model: "opencode/anthropic/claude-4" }),
+    "opencode/anthropic/claude-4",
+  );
+  assert.strictEqual(
+    memberCurrentModelKey({ instanceId: "opencode", model: "anthropic/claude-4" }),
+    "opencode/anthropic/claude-4",
+  );
+  assert.strictEqual(memberCurrentModelKey({ instanceId: null, model: "instB/m2" }), "instb/m2");
+
+  const realMember = {
+    instanceId: "instB",
+    model: "instB/m2",
+    fallbackModels: [
+      {
+        selection: { instanceId: ProviderInstanceId.make("instB"), model: "m2" },
+        triggerOn: ["usage_limit" as const],
+      },
+      {
+        selection: { instanceId: ProviderInstanceId.make("instC"), model: "m3" },
+        triggerOn: ["usage_limit" as const],
+      },
+    ],
+    failoverCount: 0,
+  };
+  const next = selectNextMemberFallback({ member: realMember, trigger: "usage_limit" });
+  assert.strictEqual(next?.selection.instanceId, "instC");
+  assert.strictEqual(next?.selection.model, "m3");
+  assert.isTrue(hasEligibleFallbackCandidate(realMember, "usage_limit"));
+
+  const onlySameFallback = {
+    ...realMember,
+    fallbackModels: [realMember.fallbackModels[0]!],
+  };
+  assert.isNull(selectNextMemberFallback({ member: onlySameFallback, trigger: "usage_limit" }));
+  assert.isFalse(hasEligibleFallbackCandidate(onlySameFallback, "usage_limit"));
+});

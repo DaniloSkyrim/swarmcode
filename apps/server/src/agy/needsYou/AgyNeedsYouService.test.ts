@@ -929,7 +929,7 @@ describe("AgyNeedsYouService", () => {
                   role: "worker" as const,
                   addedBy: "coordinator",
                   instanceId: "claudeAgent",
-                  model: "claude-sonnet-4-6",
+                  model: "claudeAgent/claude-sonnet-4-6",
                   workspace: "worktree" as const,
                   channels: ["main"],
                   brief: "build",
@@ -940,6 +940,13 @@ describe("AgyNeedsYouService", () => {
                   state: "waiting" as const,
                   activity: null,
                   fallbackModels: [
+                    {
+                      selection: {
+                        instanceId: ProviderInstanceId.make("claudeAgent"),
+                        model: "claude-sonnet-4-6",
+                      },
+                      triggerOn: ["usage_limit" as const],
+                    },
                     {
                       selection: {
                         instanceId: ProviderInstanceId.make("codex"),
