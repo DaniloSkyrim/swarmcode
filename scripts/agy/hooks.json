@@ -19,6 +19,11 @@
     "apps/mobile/src/features/agy/spaces/AgySpaceDetailModal.tsx",
     "apps/mobile/src/features/agy/spaces/AgySpacesScreen.test.tsx",
     "apps/mobile/src/features/agy/spaces/AgySpacesScreen.tsx",
+    "apps/mobile/src/features/agy/swarm/MobileSwarmDagTab.tsx",
+    "apps/mobile/src/features/agy/swarm/MobileSwarmStrategyPicker.tsx",
+    "apps/mobile/src/features/agy/swarm/MobileSwarmSummaryWidgets.tsx",
+    "apps/mobile/src/features/agy/swarm/MobileSwarmSurgicalControls.tsx",
+    "apps/mobile/src/features/agy/swarm/MobileSwarmV2.test.tsx",
     "apps/mobile/src/features/settings/AntigravityOrchestratorMobileSection.tsx",
     "apps/mobile/src/features/swarm-bot/BotArchetypeHatchPicker.test.tsx",
     "apps/mobile/src/features/swarm-bot/BotArchetypeHatchPicker.tsx",
@@ -48,6 +53,7 @@
     "apps/mobile/src/features/threads/SwarmcodeBeeIcon.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmBar.tsx",
     "apps/mobile/src/features/threads/ThreadSwarmSheet.tsx",
+    "apps/mobile/src/features/threads/agy-slash-commands.test.ts",
     "apps/mobile/src/features/threads/agy-slash-commands.ts",
     "apps/mobile/src/features/threads/agyThreadSettingsOrchestrator.tsx",
     "apps/mobile/src/lib/agyModelOptions.test.ts",
@@ -98,9 +104,19 @@
     "apps/server/src/agy/swarm/AgySwarm.ts",
     "apps/server/src/agy/swarm/swarmBoard.test.ts",
     "apps/server/src/agy/swarm/swarmBoard.ts",
+    "apps/server/src/agy/swarm/swarmDag.test.ts",
+    "apps/server/src/agy/swarm/swarmDag.ts",
+    "apps/server/src/agy/swarm/swarmModes.test.ts",
+    "apps/server/src/agy/swarm/swarmModes.ts",
+    "apps/server/src/agy/swarm/swarmRecovery.test.ts",
+    "apps/server/src/agy/swarm/swarmRecovery.ts",
+    "apps/server/src/agy/swarm/swarmRecoveryCore.ts",
+    "apps/server/src/agy/swarm/swarmWorktreeConsolidator.test.ts",
+    "apps/server/src/agy/swarm/swarmWorktreeConsolidator.ts",
     "apps/server/src/agy/swarmToolExposure.test.ts",
     "apps/server/src/agy/ws/agyBotsV2Handlers.ts",
     "apps/server/src/agy/ws/agyNeedsYouSpacesHandlers.ts",
+    "apps/server/src/agy/ws/agySwarmV2Handlers.ts",
     "apps/server/src/mcp/toolkits/agyBots/handlers.test.ts",
     "apps/server/src/mcp/toolkits/agyBots/handlers.ts",
     "apps/server/src/mcp/toolkits/agyBots/tools.ts",
@@ -139,6 +155,16 @@
     "apps/web/src/agy/spaces/AgySpaceArtifactsPanel.tsx",
     "apps/web/src/agy/spaces/AgySpacesView.tsx",
     "apps/web/src/agy/spaces/index.ts",
+    "apps/web/src/agy/swarm/SwarmBudgetSection.tsx",
+    "apps/web/src/agy/swarm/SwarmConsolidateWorktreesDrawer.tsx",
+    "apps/web/src/agy/swarm/SwarmDagView.tsx",
+    "apps/web/src/agy/swarm/SwarmExecutiveSummaryCard.tsx",
+    "apps/web/src/agy/swarm/SwarmStrategyPicker.tsx",
+    "apps/web/src/agy/swarm/SwarmTimelineSection.tsx",
+    "apps/web/src/agy/swarm/SwarmV2.browser.test.tsx",
+    "apps/web/src/agy/swarm/SwarmWorktreeDiffDrawer.tsx",
+    "apps/web/src/agy/swarm/index.ts",
+    "apps/web/src/agy/swarm/swarmFormatters.ts",
     "apps/web/src/agy/swarmTokens.css",
     "apps/web/src/agy/useAgyOrchestratorPicker.tsx",
     "apps/web/src/agy/useAgyUiCommands.ts",
@@ -211,7 +237,9 @@
     "packages/client-runtime/src/agyComposerCommands.ts",
     "packages/client-runtime/src/antigravityOrchestrator.test.ts",
     "packages/client-runtime/src/antigravityOrchestrator.ts",
+    "packages/client-runtime/src/state/agySwarm.test.ts",
     "packages/client-runtime/src/state/agySwarm.ts",
+    "packages/contracts/src/agy.test.ts",
     "packages/contracts/src/agy.ts",
     "packages/contracts/src/agyBots.test.ts",
     "packages/contracts/src/agyBots.ts",
@@ -252,6 +280,9 @@
         "  AgyWsSwarmAddRpc,",
         "  AgyWsSwarmRenameRpc,",
         "  AgyWsSwarmLoadPostsRpc,",
+        "  AgyWsSwarmSnapshotRpc,",
+        "  AgyWsSwarmSetModelRpc,",
+        "  AgyWsSwarmMutateDagRpc,",
         "AgyBotArchetypeHatchInput,"
       ]
     },
@@ -263,6 +294,9 @@
         "[AGY_WS_METHODS.swarmRetry]: AuthOrchestrationOperateScope,",
         "[AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,",
         "[AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,",
+        "[AGY_WS_METHODS.swarmSnapshot]: AuthOrchestrationReadScope,",
+        "[AGY_WS_METHODS.swarmSetModel]: AuthOrchestrationOperateScope,",
+        "[AGY_WS_METHODS.swarmLandBatch]: AuthOrchestrationOperateScope,",
         "import { AGY_BOTS_V2_WS_METHODS, AgyNeedsYouResolveInput } from \"./agyBots.ts\";"
       ]
     },
@@ -293,6 +327,8 @@
         "[AGY_WS_METHODS.swarmAdd]",
         "[AGY_WS_METHODS.swarmRename]",
         "[AGY_WS_METHODS.swarmLoadPosts]",
+        "import { makeAgySwarmV2Handlers } from \"./agy/ws/agySwarmV2Handlers.ts\";",
+        "...agySwarmV2Handlers,",
         "Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)",
         "import * as AgyBotPresenceService from \"./agy/bots/AgyBotPresenceService.ts\";",
         "import * as AgyBotProfileService from \"./agy/bots/AgyBotProfileService.ts\";"
@@ -309,6 +345,9 @@
         "[AGY_WS_METHODS.swarmAdd]",
         "[AGY_WS_METHODS.swarmRename]",
         "[AGY_WS_METHODS.swarmLoadPosts]",
+        "[AGY_WS_METHODS.swarmSnapshot]: AuthOrchestrationReadScope,",
+        "[AGY_WS_METHODS.swarmSetModel]: AuthOrchestrationOperateScope,",
+        "[AGY_WS_METHODS.swarmLandBatch]: AuthOrchestrationOperateScope,",
         "[AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: AuthOrchestrationReadScope,",
         "[AGY_BOTS_V2_WS_METHODS.profileUpdate]: AuthOrchestrationOperateScope,",
         "[AGY_BOTS_V2_WS_METHODS.archetypesHatch]: AuthOrchestrationOperateScope,"
@@ -325,6 +364,8 @@
         "[AGY_WS_METHODS.swarmAdd]",
         "[AGY_WS_METHODS.swarmRename]",
         "[AGY_WS_METHODS.swarmLoadPosts]",
+        "[AGY_WS_METHODS.swarmSnapshot]: \"agy\",",
+        "[AGY_WS_METHODS.swarmMutateDag]: \"agy\",",
         "[AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: \"agy\","
       ]
     },
@@ -434,6 +475,7 @@
       "file": "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
       "snippets": [
         "expandAgyMessage(",
+        "detectAgyBoardCommandStrategy(",
         "import { makeAgyTurnStartHooks } from \"../agy/bots/providerTurnStartHooks.ts\";",
         "const agyTurnStartHooks = yield* makeAgyTurnStartHooks;"
       ]
@@ -511,7 +553,7 @@
     },
     {
       "file": "apps/web/src/components/chat/ChatComposer.tsx",
-      "snippets": ["useAgyUiCommands(", "AGY_MENU_ITEM_ID_PREFIX"]
+      "snippets": ["useAgyUiCommands(", "AGY_MENU_ITEM_ID_PREFIX", "<SwarmStrategyPicker"]
     },
     {
       "file": "apps/web/src/components/chat/useComposerSend.ts",
@@ -1056,7 +1098,8 @@
         "\"src/features/swarm-bot/SwarmBotPresence.test.tsx\",",
         "\"src/features/swarm-bot/BotArchetypeHatchPicker.test.tsx\",",
         "\"src/features/swarm-bot/BotProfileV2Section.test.tsx\",",
-        "\"src/features/swarm-bot/BotStructuredMemorySection.test.tsx\","
+        "\"src/features/swarm-bot/BotStructuredMemorySection.test.tsx\",",
+        "\"src/features/agy/swarm/MobileSwarmV2.test.tsx\","
       ]
     },
     {
@@ -1132,6 +1175,14 @@
     {
       "file": "apps/server/src/mcp/toolkits/preview/tools.ts",
       "snippets": [".annotate(McpClientInput.AsksPerson, true)"]
+    },
+    {
+      "file": "apps/server/src/mcp/McpToolAccess.ts",
+      "snippets": ["assertNotReadOnlySwarmMember", "SELECT read_only FROM agy_swarm_bot_threads"]
+    },
+    {
+      "file": "apps/mobile/src/features/threads/ThreadComposer.tsx",
+      "snippets": ["import { MobileSwarmStrategyPicker }", "<MobileSwarmStrategyPicker"]
     }
   ]
 }
