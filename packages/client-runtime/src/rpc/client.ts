@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   type EnvironmentId,
   type ClientGuardedRpcTag,
+  AGY_BOTS_V2_WS_METHODS,
   AGY_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -75,6 +76,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof AGY_WS_METHODS.swarmSubscribe
   | typeof AGY_WS_METHODS.swarmActiveSubscribe
+  | typeof AGY_BOTS_V2_WS_METHODS.presenceSubscribe
   | typeof WS_METHODS.botsSubscribe
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts

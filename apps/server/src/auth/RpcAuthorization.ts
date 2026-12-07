@@ -24,6 +24,7 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   AuthTerminalOperateScope,
+  AGY_BOTS_V2_WS_METHODS,
   AGY_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
@@ -274,6 +275,16 @@ export const RPC_REQUIRED_SCOPES = {
   [AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmLoadPosts]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.profileGet]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.profileUpdate]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.archetypesList]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.archetypesHatch]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryQuery]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryUpsert]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryPin]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryDelete]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryBulkCleanup]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

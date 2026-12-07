@@ -74,6 +74,30 @@ import {
   AgyWsSwarmSubscribeRpc,
 } from "./agy.ts";
 import {
+  AGY_BOTS_V2_WS_METHODS,
+  AgyBotArchetypeHatchInput,
+  AgyBotArchetypeHatchResult,
+  AgyBotArchetypesListInput,
+  AgyBotArchetypesListResult,
+  AgyBotMemoryBulkCleanupInput,
+  AgyBotMemoryBulkCleanupResult,
+  AgyBotMemoryDeleteInput,
+  AgyBotMemoryDeleteResult,
+  AgyBotMemoryPinInput,
+  AgyBotMemoryPinResult,
+  AgyBotMemoryQueryInput,
+  AgyBotMemoryQueryResult,
+  AgyBotMemoryUpsertInput,
+  AgyBotMemoryUpsertResult,
+  AgyBotPresenceDelta,
+  AgyBotPresenceSubscribeInput,
+  AgyBotProfileGetInput,
+  AgyBotProfileGetResult,
+  AgyBotProfileUpdateInput,
+  AgyBotProfileUpdateResult,
+  AgyBotV2RequestError,
+} from "./agyBots.ts";
+import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
   ProviderAuthState,
@@ -2695,6 +2719,69 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const AgyBotV2RpcError = Schema.Union([AgyBotV2RequestError, EnvironmentAuthorizationError]);
+
+const AgyWsBotsPresenceSubscribeRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.presenceSubscribe, {
+  payload: AgyBotPresenceSubscribeInput,
+  success: AgyBotPresenceDelta,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const AgyWsBotsProfileGetRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.profileGet, {
+  payload: AgyBotProfileGetInput,
+  success: AgyBotProfileGetResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsProfileUpdateRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.profileUpdate, {
+  payload: AgyBotProfileUpdateInput,
+  success: AgyBotProfileUpdateResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsArchetypesListRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.archetypesList, {
+  payload: AgyBotArchetypesListInput,
+  success: AgyBotArchetypesListResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsArchetypesHatchRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.archetypesHatch, {
+  payload: AgyBotArchetypeHatchInput,
+  success: AgyBotArchetypeHatchResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsMemoryQueryRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.memoryQuery, {
+  payload: AgyBotMemoryQueryInput,
+  success: AgyBotMemoryQueryResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsMemoryUpsertRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.memoryUpsert, {
+  payload: AgyBotMemoryUpsertInput,
+  success: AgyBotMemoryUpsertResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsMemoryPinRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.memoryPin, {
+  payload: AgyBotMemoryPinInput,
+  success: AgyBotMemoryPinResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsMemoryDeleteRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.memoryDelete, {
+  payload: AgyBotMemoryDeleteInput,
+  success: AgyBotMemoryDeleteResult,
+  error: AgyBotV2RpcError,
+});
+
+const AgyWsBotsMemoryBulkCleanupRpc = Rpc.make(AGY_BOTS_V2_WS_METHODS.memoryBulkCleanup, {
+  payload: AgyBotMemoryBulkCleanupInput,
+  success: AgyBotMemoryBulkCleanupResult,
+  error: AgyBotV2RpcError,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2984,4 +3071,14 @@ export const WsRpcGroup = RpcGroup.make(
   AgyWsSwarmAddRpc,
   AgyWsSwarmRenameRpc,
   AgyWsSwarmLoadPostsRpc,
+  AgyWsBotsPresenceSubscribeRpc,
+  AgyWsBotsProfileGetRpc,
+  AgyWsBotsProfileUpdateRpc,
+  AgyWsBotsArchetypesListRpc,
+  AgyWsBotsArchetypesHatchRpc,
+  AgyWsBotsMemoryQueryRpc,
+  AgyWsBotsMemoryUpsertRpc,
+  AgyWsBotsMemoryPinRpc,
+  AgyWsBotsMemoryDeleteRpc,
+  AgyWsBotsMemoryBulkCleanupRpc,
 ).middleware(RpcScopeAuthorization);

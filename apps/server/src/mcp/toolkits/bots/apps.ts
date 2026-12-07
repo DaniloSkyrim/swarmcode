@@ -1,6 +1,8 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type BotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as AgyBotProfileService from "../../../agy/bots/AgyBotProfileService.ts";
 import {
   BotConnectedAppsService,
   canonicalConnectedAppId,
@@ -46,16 +48,42 @@ const appAccess = Effect.fn("mcp.bots.appAccess")(function* (appId: string) {
   return { bot, grant, endpoint };
 });
 
+/** Optional per-app tool allowlist configured in the bot's autonomy policy. */
+const allowedToolsForApp = Effect.fn("mcp.bots.allowedToolsForApp")(function* (
+  botId: BotId,
+  canonicalId: string,
+  rawAppId: string,
+) {
+  const profileService = Option.getOrUndefined(
+    yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService),
+  );
+  if (profileService === undefined) return null;
+  const scopes = yield* profileService
+    .getAllowedToolScopes(botId)
+    .pipe(Effect.orElseSucceed(() => ({}) as Readonly<Record<string, ReadonlyArray<string>>>));
+  const allowlist = scopes[canonicalId] ?? scopes[rawAppId];
+  return allowlist !== undefined && allowlist.length > 0 ? new Set(allowlist) : null;
+});
+
 export const listAppTools = Effect.fn("mcp.bots.listAppTools")(function* (input: {
   readonly appId: string;
 }) {
-  const { grant, endpoint } = yield* appAccess(input.appId);
+  const { bot, grant, endpoint } = yield* appAccess(input.appId);
+  const allowedTools = yield* allowedToolsForApp(
+    bot.id,
+    canonicalConnectedAppId(grant.id),
+    input.appId,
+  );
   const client = yield* ConnectedAppMcpClient.ConnectedAppMcpClient;
   const tools = yield* client.listTools(endpoint).pipe(Effect.mapError(appFailure));
   return {
     scope: grant.scope,
     tools: tools
-      .filter((tool) => grant.scope === "write" || isReadOnly(tool))
+      .filter(
+        (tool) =>
+          (grant.scope === "write" || isReadOnly(tool)) &&
+          (allowedTools === null || allowedTools.has(tool.name)),
+      )
       .map((tool) => ({
         name: tool.name,
         ...(tool.description === undefined ? {} : { description: tool.description }),
@@ -70,7 +98,17 @@ export const callAppTool = Effect.fn("mcp.bots.callAppTool")(function* (input: {
   readonly tool: string;
   readonly arguments: Readonly<Record<string, unknown>>;
 }) {
-  const { grant, endpoint } = yield* appAccess(input.appId);
+  const { bot, grant, endpoint } = yield* appAccess(input.appId);
+  const allowedTools = yield* allowedToolsForApp(
+    bot.id,
+    canonicalConnectedAppId(grant.id),
+    input.appId,
+  );
+  if (allowedTools !== null && !allowedTools.has(input.tool)) {
+    return yield* denied(
+      `Tool ${input.tool} on ${grant.name} is not in @${bot.handle}'s allowed tool scopes.`,
+    );
+  }
   const client = yield* ConnectedAppMcpClient.ConnectedAppMcpClient;
   if (grant.scope !== "write") {
     const tool = (yield* client.listTools(endpoint).pipe(Effect.mapError(appFailure))).find(

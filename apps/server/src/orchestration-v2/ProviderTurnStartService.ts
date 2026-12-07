@@ -55,6 +55,7 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeMentionContextResolver } from "../bots/BotMentionContext.ts";
 import { makeBotTurnContext } from "../bots/BotTurnContext.ts";
+import { makeAgyTurnStartHooks } from "../agy/bots/providerTurnStartHooks.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -477,6 +478,7 @@ export const layer: Layer.Layer<
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const makeBotContextSession = yield* makeBotTurnContext;
+    const agyTurnStartHooks = yield* makeAgyTurnStartHooks;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -707,6 +709,13 @@ export const layer: Layer.Layer<
             completedAt: now,
             childrenRunning: false,
           });
+          if (status === "failed" && input.item.type === "error") {
+            yield* agyTurnStartHooks.recordPreLaunchFailure({
+              threadId: run.threadId,
+              modelSelection: run.modelSelection,
+              failure: input.item.failure,
+            });
+          }
         }
       },
     );
@@ -732,6 +741,33 @@ export const layer: Layer.Layer<
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      if (rootNode !== undefined && attempt !== undefined) {
+        const preTurnBudget = yield* agyTurnStartHooks.checkPreTurnBudget(threadId);
+        if (!preTurnBudget.allowed) {
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "agy-budget-exceeded",
+            status: "failed",
+            now: yield* DateTime.now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: run.providerThreadId,
+            item: {
+              type: "error",
+              title: "Bot budget limit reached",
+              failure: {
+                class: "permission_error",
+                message: preTurnBudget.reason ?? "Bot operational budget exceeded.",
+                code: "agy_budget_exceeded",
+                retryable: false,
+              },
+            },
+          });
+          return;
+        }
+      }
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );

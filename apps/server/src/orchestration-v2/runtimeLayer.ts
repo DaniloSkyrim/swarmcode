@@ -58,6 +58,7 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as McpThreadApprovals from "../agy/McpThreadApprovals.ts";
+import * as AgyLayers from "../agy/AgyLayers.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -229,6 +230,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerRuntimePolicyProvided,
       TurnItemPositionStore.layer,
       layerThreadWorktreeRestore,
+      AgyLayers.AgyCoreDataLayer,
     ),
   ),
   Layer.provideMerge(layerBotsCore),
@@ -552,6 +554,8 @@ export const layerProduction = Layer.mergeAll(
         ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
+        layerBotsCore,
+        AgyLayers.AgyCoreDataLayer,
       ),
     ),
   ),
@@ -566,6 +570,7 @@ export const layerProduction = Layer.mergeAll(
   // All consumers share the bot service that can update routine and main-thread titles.
   Layer.provideMerge(Layer.merge(layerScheduledTaskProvided, layerThreadManagementProvided)),
   Layer.provideMerge(layerProjectService),
+  Layer.provideMerge(AgyLayers.AgyCoreDataLayer),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
 );

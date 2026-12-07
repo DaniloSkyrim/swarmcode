@@ -102,6 +102,8 @@ import * as R3Handlers from "./toolkits/r3/handlers.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import { SwarmToolkit } from "./toolkits/swarm/tools.ts";
 import * as SwarmHandlers from "./toolkits/swarm/handlers.ts";
+import { AgyBotsV2Toolkit } from "./toolkits/agyBots/tools.ts";
+import * as AgyBotsV2Handlers from "./toolkits/agyBots/handlers.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -2172,11 +2174,16 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-// Fork: the swarm board tools, kept out of layerTools and its budget test.
+// Fork: the swarm board & Bots v2 lazy tools, kept out of layerTools and its budget test.
 const layerSwarmToolkit = toolkitRegistration(SwarmToolkit, SwarmHandlers.layer);
+const layerAgyBotsV2Toolkit = toolkitRegistration(AgyBotsV2Toolkit, AgyBotsV2Handlers.layer);
 
 export const layer = layerMcpTransport(
-  mergeSequential(layerTools, layerToolSearch, layerMilestoneEvents, layerSwarmToolkit).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+  mergeSequential(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerSwarmToolkit,
+    layerAgyBotsV2Toolkit,
+  ).pipe(Layer.provide(ToolFailures.layer)),
 );

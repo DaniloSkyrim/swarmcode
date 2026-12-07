@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as BotService from "./BotService.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotConnectedAppsService from "./BotConnectedAppsService.ts";
+import * as AgyBotStructuredMemoryService from "../agy/bots/AgyBotStructuredMemoryService.ts";
 
 const quoteJsonString = (value: string): string => JSON.stringify(value);
 
@@ -14,6 +15,9 @@ export const makeBotTurnContext = Effect.gen(function* () {
     bots: Effect.serviceOption(BotService.BotService),
     memory: Effect.serviceOption(BotMemoryService.BotMemoryService),
     connectedApps: Effect.serviceOption(BotConnectedAppsService.BotConnectedAppsService),
+    structuredMemory: Effect.serviceOption(
+      AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
+    ),
   });
 
   const mergeAppContext = (
@@ -83,6 +87,19 @@ export const makeBotTurnContext = Effect.gen(function* () {
         text: `<bot_memory id=${quoteJsonString(bot.id)}>\n\n${sections.memory.content}\n\n</bot_memory>`,
         updatedAt: sections.memory.updatedAt,
       });
+    }
+    const structuredMemory = Option.getOrUndefined(botServices.structuredMemory);
+    if (structuredMemory !== undefined) {
+      const structured = yield* structuredMemory
+        .buildPromptSection(bot.id)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
+      if (structured !== null) {
+        entries.push({
+          key: `bot_structured_memory_${bot.id}`,
+          text: structured.text,
+          updatedAt: structured.updatedAt,
+        });
+      }
     }
     if (connected !== null && connected.promptInstructions.trim().length > 0) {
       entries.push({

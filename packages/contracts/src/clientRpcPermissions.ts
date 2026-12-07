@@ -15,6 +15,7 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { AGY_WS_METHODS } from "./agy.ts";
+import { AGY_BOTS_V2_WS_METHODS } from "./agyBots.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -120,6 +121,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [AGY_WS_METHODS.swarmRetry]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmAdd]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmRename]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.presenceSubscribe]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.profileGet]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.profileUpdate]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.archetypesList]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.archetypesHatch]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryQuery]: AuthOrchestrationReadScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryUpsert]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryPin]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryDelete]: AuthOrchestrationOperateScope,
+  [AGY_BOTS_V2_WS_METHODS.memoryBulkCleanup]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsGet]: AuthOrchestrationReadScope,

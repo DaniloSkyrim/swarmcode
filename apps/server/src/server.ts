@@ -110,6 +110,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as AgyLayers from "./agy/AgyLayers.ts";
 import * as AgySwarm from "./agy/swarm/AgySwarm.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
@@ -1007,8 +1008,13 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(ThreadMove.layer),
     // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
     Layer.provide(PeerLinkRequests.layer),
-    // Fork: the swarm board, shared by its MCP tools and the WebSocket subscription.
-    Layer.provide(AgySwarm.layer),
+    // Fork: Tier-2 Bots v2 runtime services layered above OrchestrationV2 + AgySwarm.
+    Layer.provide(
+      AgyLayers.AgyRuntimeLayer.pipe(
+        Layer.provide(RuntimeLayer.layerEventSink),
+        Layer.provideMerge(AgySwarm.layer),
+      ),
+    ),
     // Moving a thread to a linked environment, from Settings, menus and agents,
     // and applying one moved here (t3_thread_import).
     Layer.provide(

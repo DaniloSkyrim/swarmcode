@@ -168,6 +168,12 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as AgySwarm from "./agy/swarm/AgySwarm.ts";
+import * as AgyBotArchetypeService from "./agy/bots/AgyBotArchetypeService.ts";
+import * as AgyBotPresenceService from "./agy/bots/AgyBotPresenceService.ts";
+import * as AgyBotProfileService from "./agy/bots/AgyBotProfileService.ts";
+import * as AgyBotStructuredMemoryService from "./agy/bots/AgyBotStructuredMemoryService.ts";
+import * as AgyBudgetStore from "./agy/bots/AgyBudgetStore.ts";
+import { makeAgyBotsV2Handlers } from "./agy/ws/agyBotsV2Handlers.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotMemoryService from "./bots/BotMemoryService.ts";
 import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
@@ -2187,6 +2193,17 @@ export const layerWsRpc = (
       const workflows = yield* Workflows.Workflows;
       // Optional so test and CLI layers that never run a swarm build without it.
       const agySwarm = yield* Effect.serviceOption(AgySwarm.AgySwarm);
+      const agyBotPresence = yield* Effect.serviceOption(
+        AgyBotPresenceService.AgyBotPresenceService,
+      );
+      const agyBotProfiles = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
+      const agyBotBudgets = yield* Effect.serviceOption(AgyBudgetStore.AgyBudgetStore);
+      const agyBotArchetypes = yield* Effect.serviceOption(
+        AgyBotArchetypeService.AgyBotArchetypeService,
+      );
+      const agyBotStructuredMemory = yield* Effect.serviceOption(
+        AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
+      );
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -2816,8 +2833,19 @@ export const layerWsRpc = (
         },
       );
 
+      const agyBotsV2Handlers = makeAgyBotsV2Handlers({
+        botStore,
+        botMemory,
+        presence: agyBotPresence,
+        profiles: agyBotProfiles,
+        budgets: agyBotBudgets,
+        archetypes: agyBotArchetypes,
+        structuredMemory: agyBotStructuredMemory,
+      });
+
       const handlers = ServerWsRpcGroup.of({
         ...botsRpcHandlers,
+        ...agyBotsV2Handlers,
         ...(yield* makeR3MoveInRpcHandlers),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -4966,6 +4994,15 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const agySwarm = yield* Effect.serviceOption(AgySwarm.AgySwarm);
+    const agyBotPresence = yield* Effect.serviceOption(AgyBotPresenceService.AgyBotPresenceService);
+    const agyBotProfiles = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
+    const agyBotBudgets = yield* Effect.serviceOption(AgyBudgetStore.AgyBudgetStore);
+    const agyBotArchetypes = yield* Effect.serviceOption(
+      AgyBotArchetypeService.AgyBotArchetypeService,
+    );
+    const agyBotStructuredMemory = yield* Effect.serviceOption(
+      AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
+    );
     const previewAutomation = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const threadMove = yield* ThreadMove.ThreadMove;
@@ -5092,6 +5129,30 @@ export const layer = Layer.unwrap(
                   Layer.succeed(ThreadMove.ThreadMove, threadMove),
                   agySwarm._tag === "Some"
                     ? Layer.succeed(AgySwarm.AgySwarm, agySwarm.value)
+                    : Layer.empty,
+                  agyBotPresence._tag === "Some"
+                    ? Layer.succeed(
+                        AgyBotPresenceService.AgyBotPresenceService,
+                        agyBotPresence.value,
+                      )
+                    : Layer.empty,
+                  agyBotProfiles._tag === "Some"
+                    ? Layer.succeed(AgyBotProfileService.AgyBotProfileService, agyBotProfiles.value)
+                    : Layer.empty,
+                  agyBotBudgets._tag === "Some"
+                    ? Layer.succeed(AgyBudgetStore.AgyBudgetStore, agyBotBudgets.value)
+                    : Layer.empty,
+                  agyBotArchetypes._tag === "Some"
+                    ? Layer.succeed(
+                        AgyBotArchetypeService.AgyBotArchetypeService,
+                        agyBotArchetypes.value,
+                      )
+                    : Layer.empty,
+                  agyBotStructuredMemory._tag === "Some"
+                    ? Layer.succeed(
+                        AgyBotStructuredMemoryService.AgyBotStructuredMemoryService,
+                        agyBotStructuredMemory.value,
+                      )
                     : Layer.empty,
                   Layer.succeed(PreviewAutomationBroker.PreviewAutomationBroker, previewAutomation),
                   Layer.succeed(

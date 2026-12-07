@@ -364,6 +364,10 @@
       "types": "./src/state/agySwarm.ts",
       "default": "./src/state/agySwarm.ts"
     },
+    "./state/agy-bots-v2": {
+      "types": "./src/agy/botsV2.ts",
+      "default": "./src/agy/botsV2.ts"
+    },
     "./state/device": {
       "types": "./src/state/device.ts",
       "default": "./src/state/device.ts"

@@ -243,6 +243,7 @@ export const make = Effect.gen(function* () {
       issueLinkedThreads: true,
       issueTrackerAccounts: true,
       bots: true,
+      agyBotsSwarmV2: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,
