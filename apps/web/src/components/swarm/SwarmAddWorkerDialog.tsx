@@ -5,11 +5,23 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { AgySwarmSnapshot, ModelSelection, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AGY_FAILOVER_TRIGGERS,
+  AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
+  type AgyBudgetExceedAction,
+  type AgyFailoverTrigger,
+  type AgyFallbackModelEntry,
+  type AgyOperationalBudget,
+  type AgySwarmSnapshot,
+  type ModelSelection,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useId, useState } from "react";
 
+import { parseOptionalPositiveFloat, parseOptionalPositiveInt } from "~/agy/swarm/swarmFormatters";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor } from "~/providerInstances";
@@ -20,7 +32,9 @@ import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogAction,
@@ -33,17 +47,33 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { MAIN_CHANNEL, parseDelimitedList, visibleChannels } from "./swarmBoard.logic";
 
 const VALID_MEMBER_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/u;
+const FORK_NONE_VALUE = "__none__";
 const REASONING_OPTION_IDS = new Set([
   "reasoningEffort",
   "effort",
   "thought_level",
   "thinkingLevel",
 ]);
+
+const TRIGGER_LABELS: Readonly<Record<AgyFailoverTrigger, string | Msg>> = {
+  usage_limit: msg("Usage limit"),
+  rate_limit: msg("Rate limit"),
+  transient_error: msg("Transient error"),
+};
+
+const EXCEED_ACTIONS: readonly AgyBudgetExceedAction[] = ["warn", "pause_and_ask", "stop"];
+const EXCEED_ACTION_LABELS: Readonly<Record<AgyBudgetExceedAction, string | Msg>> = {
+  warn: msg("Warn only"),
+  pause_and_ask: msg("Pause and ask"),
+  stop: msg("Stop run"),
+};
 
 function extractReasoningEffort(selection: ModelSelection | null): string | undefined {
   const option = selection?.options?.find(
@@ -66,9 +96,23 @@ export function SwarmAddWorkerDialog(props: {
   const [workspace, setWorkspace] = useState<"inherit" | "worktree">("inherit");
   const [readOnly, setReadOnly] = useState(false);
   const [manager, setManager] = useState(false);
+  const [forkSource, setForkSource] = useState<string>(FORK_NONE_VALUE);
   const [customSelection, setCustomSelection] = useState<ModelSelection | null>(null);
+  const [fallbackModels, setFallbackModels] = useState<
+    ReadonlyArray<{ readonly key: string; readonly entry: AgyFallbackModelEntry }>
+  >([]);
+  const [fallbackSeq, setFallbackSeq] = useState(1);
   const [selectedChannels, setSelectedChannels] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedTaskNodeIds, setSelectedTaskNodeIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [ownsRaw, setOwnsRaw] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [maxTokensRaw, setMaxTokensRaw] = useState("");
+  const [maxTurnsRaw, setMaxTurnsRaw] = useState("");
+  const [maxDurationRaw, setMaxDurationRaw] = useState("");
+  const [maxSpendRaw, setMaxSpendRaw] = useState("");
+  const [budgetOnExceed, setBudgetOnExceed] = useState<AgyBudgetExceedAction>("pause_and_ask");
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -99,6 +143,7 @@ export function SwarmAddWorkerDialog(props: {
       ? instanceEntries.find((entry) => entry.instanceId === activeSelection.instanceId)
       : undefined;
   const extraChannels = visibleChannels(props.swarm).filter((ch) => ch !== MAIN_CHANNEL);
+  const dagNodes = props.swarm.plan?.dag?.nodes ?? [];
 
   const addWorker = useOrchestrationCommand(agySwarmEnvironment.add, {
     label: "add swarm worker",
@@ -118,9 +163,17 @@ export function SwarmAddWorkerDialog(props: {
     setWorkspace("inherit");
     setReadOnly(false);
     setManager(false);
+    setForkSource(FORK_NONE_VALUE);
     setCustomSelection(null);
+    setFallbackModels([]);
     setSelectedChannels(new Set());
+    setSelectedTaskNodeIds(new Set());
     setOwnsRaw("");
+    setMaxTokensRaw("");
+    setMaxTurnsRaw("");
+    setMaxDurationRaw("");
+    setMaxSpendRaw("");
+    setBudgetOnExceed("pause_and_ask");
     setSubmitError(null);
   };
 
@@ -131,6 +184,92 @@ export function SwarmAddWorkerDialog(props: {
       else next.add(channel);
       return next;
     });
+  };
+
+  const toggleTaskNode = (nodeId: string) => {
+    setSelectedTaskNodeIds((current) => {
+      const next = new Set(current);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  };
+
+  const handleAddFallback = () => {
+    if (fallbackModels.length >= AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH) return;
+    const seedSelection =
+      activeSelection ??
+      (() => {
+        const entry = instanceEntries.find((candidate) => candidate.models.length > 0);
+        const firstModel = entry?.models[0];
+        return entry && firstModel
+          ? { instanceId: entry.instanceId, model: firstModel.slug }
+          : null;
+      })();
+    if (!seedSelection) return;
+    const key = `fb-${fallbackSeq}`;
+    setFallbackSeq((seq) => seq + 1);
+    setFallbackModels((current) => [
+      ...current,
+      { key, entry: { selection: seedSelection, triggerOn: ["usage_limit", "rate_limit"] } },
+    ]);
+  };
+
+  const updateFallbackSelection = (targetKey: string, nextSelection: ModelSelection) => {
+    setFallbackModels((current) =>
+      current.map((item) =>
+        item.key === targetKey
+          ? { ...item, entry: { ...item.entry, selection: nextSelection } }
+          : item,
+      ),
+    );
+  };
+
+  const toggleFallbackTrigger = (targetKey: string, trigger: AgyFailoverTrigger) => {
+    setFallbackModels((current) =>
+      current.map((item) => {
+        if (item.key !== targetKey) return item;
+        const exists = item.entry.triggerOn.includes(trigger);
+        const nextTriggers = exists
+          ? item.entry.triggerOn.filter((candidate) => candidate !== trigger)
+          : [...item.entry.triggerOn, trigger];
+        return {
+          ...item,
+          entry: {
+            ...item.entry,
+            triggerOn: nextTriggers.length > 0 ? nextTriggers : [trigger],
+          },
+        };
+      }),
+    );
+  };
+
+  const removeFallback = (targetKey: string) => {
+    setFallbackModels((current) => current.filter((item) => item.key !== targetKey));
+  };
+
+  const buildOptionalBudget = (): AgyOperationalBudget | undefined => {
+    const maxTokensPerRun = parseOptionalPositiveInt(maxTokensRaw);
+    const maxTurnsPerRun = parseOptionalPositiveInt(maxTurnsRaw);
+    const maxDurationSec = parseOptionalPositiveInt(maxDurationRaw);
+    const maxDailySpendUsd = parseOptionalPositiveFloat(maxSpendRaw);
+    if (
+      maxTokensPerRun === null &&
+      maxTurnsPerRun === null &&
+      maxDurationSec === null &&
+      maxDailySpendUsd === null
+    ) {
+      return undefined;
+    }
+    return {
+      maxTokensPerRun,
+      maxTurnsPerRun,
+      maxDurationSec,
+      maxDailyTokens: null,
+      maxDailySpendUsd,
+      warningThresholdPct: 80,
+      onExceed: budgetOnExceed,
+    };
   };
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -146,9 +285,13 @@ export function SwarmAddWorkerDialog(props: {
     setSubmitError(null);
     const owns = parseDelimitedList(ownsRaw);
     const chosenChannels = [...selectedChannels].filter((ch) => extraChannels.includes(ch));
+    const chosenTaskNodes = [...selectedTaskNodeIds].filter((id) =>
+      dagNodes.some((node) => node.id === id),
+    );
     const customModel =
       customSelection !== null ? `${customSelection.instanceId}/${customSelection.model}` : "";
     const reasoningEffort = extractReasoningEffort(customSelection);
+    const budget = buildOptionalBudget();
     const result = await addWorker({
       environmentId: props.threadRef.environmentId,
       input: {
@@ -158,9 +301,15 @@ export function SwarmAddWorkerDialog(props: {
         workspace: readOnly ? "inherit" : workspace,
         ...(readOnly ? { readOnly: true } : {}),
         ...(manager ? { manager: true } : {}),
+        ...(forkSource !== FORK_NONE_VALUE ? { fork: forkSource } : {}),
         ...(customModel ? { model: customModel } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(fallbackModels.length > 0
+          ? { fallbackModels: fallbackModels.map((item) => item.entry) }
+          : {}),
+        ...(budget ? { budget } : {}),
         ...(chosenChannels.length > 0 ? { channels: chosenChannels } : {}),
+        ...(chosenTaskNodes.length > 0 ? { taskNodeIds: chosenTaskNodes } : {}),
         ...(owns.length > 0 ? { owns } : {}),
       },
     });
@@ -296,6 +445,32 @@ export function SwarmAddWorkerDialog(props: {
               ) : null}
             </div>
             <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${idBase}-fork`}>
+                <T>Fork conversation from (optional)</T>
+              </Label>
+              <Select
+                value={forkSource}
+                disabled={pending}
+                onValueChange={(value) => {
+                  if (value !== null) setForkSource(value);
+                }}
+              >
+                <SelectTrigger id={`${idBase}-fork`} size="sm" data-testid="add-worker-fork-select">
+                  <SelectValue>
+                    {forkSource === FORK_NONE_VALUE ? gt`Start fresh` : `@${forkSource}`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value={FORK_NONE_VALUE}>{gt`Start fresh`}</SelectItem>
+                  {props.swarm.members.map((member) => (
+                    <SelectItem key={member.name} value={member.name}>
+                      @{member.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-foreground">
                   <T>Model</T>
@@ -365,6 +540,35 @@ export function SwarmAddWorkerDialog(props: {
                 </p>
               )}
             </div>
+            {dagNodes.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-foreground">
+                  <T>Assign DAG tasks (optional)</T>
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {dagNodes.map((node) => {
+                    const active = selectedTaskNodeIds.has(node.id);
+                    return (
+                      <Button
+                        key={node.id}
+                        type="button"
+                        size="xs"
+                        variant={active ? "default" : "outline"}
+                        aria-pressed={active}
+                        disabled={pending}
+                        data-testid={`add-worker-dag-task-${node.id}`}
+                        onClick={() => toggleTaskNode(node.id)}
+                      >
+                        <span>{node.id}</span>
+                        <Badge variant="outline" size="sm">
+                          {node.title}
+                        </Badge>
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             {extraChannels.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-medium text-foreground">
@@ -403,6 +607,203 @@ export function SwarmAddWorkerDialog(props: {
                 onChange={(event) => setOwnsRaw(event.currentTarget.value)}
               />
             </div>
+
+            <div className="flex flex-col gap-2">
+              <Button
+                type="button"
+                variant="ghost-muted"
+                size="micro"
+                className="self-start"
+                aria-expanded={showAdvanced}
+                data-testid="add-worker-advanced-toggle"
+                onClick={() => setShowAdvanced((current) => !current)}
+              >
+                {showAdvanced ? (
+                  <T>Hide failover & budget options</T>
+                ) : (
+                  <T>Failover chain & per-worker budget (optional)</T>
+                )}
+              </Button>
+              {showAdvanced ? (
+                <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground">
+                        <T>
+                          Fallback model chain (<Var>{fallbackModels.length}</Var>/
+                          <Var>{AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH}</Var>)
+                        </T>
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="micro"
+                        disabled={
+                          pending ||
+                          fallbackModels.length >= AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH ||
+                          instanceEntries.length === 0
+                        }
+                        onClick={handleAddFallback}
+                      >
+                        <PlusIcon />
+                        <T>Add fallback</T>
+                      </Button>
+                    </div>
+                    {fallbackModels.map(({ key, entry }) => {
+                      const entryOptions = getCustomModelOptionsByInstance(
+                        settings,
+                        providers,
+                        entry.selection.instanceId,
+                        entry.selection.model,
+                      );
+                      return (
+                        <div
+                          key={key}
+                          className="flex flex-col gap-1.5 rounded-md border border-border/55 bg-background/60 p-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <ProviderModelPicker
+                              environmentId={props.threadRef.environmentId}
+                              activeInstanceId={entry.selection.instanceId}
+                              model={entry.selection.model}
+                              activeModelOptions={entry.selection.options ?? null}
+                              lockedProvider={null}
+                              instanceEntries={instanceEntries}
+                              modelOptionsByInstance={entryOptions}
+                              size="xs"
+                              disabled={pending}
+                              onInstanceModelChange={(instanceId, nextModel, nextOpts) =>
+                                updateFallbackSelection(
+                                  key,
+                                  nextOpts !== undefined
+                                    ? createModelSelection(instanceId, nextModel, nextOpts)
+                                    : pickModelSelection(entry.selection, instanceId, nextModel),
+                                )
+                              }
+                            />
+                            <Button
+                              type="button"
+                              variant="ghost-destructive"
+                              size="icon-micro"
+                              aria-label={gt`Remove fallback`}
+                              disabled={pending}
+                              onClick={() => removeFallback(key)}
+                            >
+                              <Trash2Icon />
+                            </Button>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {AGY_FAILOVER_TRIGGERS.map((trigger) => (
+                              <label
+                                key={trigger}
+                                className="flex items-center gap-1 text-2xs text-muted-foreground"
+                              >
+                                <Checkbox
+                                  checked={entry.triggerOn.includes(trigger)}
+                                  disabled={pending}
+                                  onCheckedChange={() => toggleFallbackTrigger(key, trigger)}
+                                />
+                                <span>{m(TRIGGER_LABELS[trigger])}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      <T>Per-worker budget caps</T>
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor={`${idBase}-budget-tokens`}>
+                          <T>Max tokens</T>
+                        </Label>
+                        <Input
+                          id={`${idBase}-budget-tokens`}
+                          size="sm"
+                          inputMode="numeric"
+                          value={maxTokensRaw}
+                          disabled={pending}
+                          placeholder={gt`Default`}
+                          onChange={(event) => setMaxTokensRaw(event.currentTarget.value)}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor={`${idBase}-budget-turns`}>
+                          <T>Max turns</T>
+                        </Label>
+                        <Input
+                          id={`${idBase}-budget-turns`}
+                          size="sm"
+                          inputMode="numeric"
+                          value={maxTurnsRaw}
+                          disabled={pending}
+                          placeholder={gt`Default`}
+                          onChange={(event) => setMaxTurnsRaw(event.currentTarget.value)}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor={`${idBase}-budget-duration`}>
+                          <T>Max duration (sec)</T>
+                        </Label>
+                        <Input
+                          id={`${idBase}-budget-duration`}
+                          size="sm"
+                          inputMode="numeric"
+                          value={maxDurationRaw}
+                          disabled={pending}
+                          placeholder={gt`Default`}
+                          onChange={(event) => setMaxDurationRaw(event.currentTarget.value)}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor={`${idBase}-budget-spend`}>
+                          <T>Max spend (USD)</T>
+                        </Label>
+                        <Input
+                          id={`${idBase}-budget-spend`}
+                          size="sm"
+                          inputMode="decimal"
+                          value={maxSpendRaw}
+                          disabled={pending}
+                          placeholder={gt`Default`}
+                          onChange={(event) => setMaxSpendRaw(event.currentTarget.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Label htmlFor={`${idBase}-budget-action`}>
+                        <T>On exceed</T>
+                      </Label>
+                      <Select
+                        value={budgetOnExceed}
+                        disabled={pending}
+                        onValueChange={(value) => {
+                          if (value === "warn" || value === "pause_and_ask" || value === "stop") {
+                            setBudgetOnExceed(value);
+                          }
+                        }}
+                      >
+                        <SelectTrigger id={`${idBase}-budget-action`} size="sm">
+                          <SelectValue>{m(EXCEED_ACTION_LABELS[budgetOnExceed])}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {EXCEED_ACTIONS.map((action) => (
+                            <SelectItem key={action} value={action}>
+                              {m(EXCEED_ACTION_LABELS[action])}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
             {submitError ? (
               <p role="alert" className="text-xs text-destructive-foreground">
                 {submitError}

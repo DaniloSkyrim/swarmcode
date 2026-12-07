@@ -1,7 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  computeSwarmProgress,
+  getSwarmStrategyPreset,
+} from "@t3tools/client-runtime/agy/selectors";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadOpenIntentOf } from "@t3tools/client-runtime/side-thread";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type AgySwarmBoostRoundStatus,
   type AgySwarmGateStatus,
@@ -29,6 +38,7 @@ import {
   MessageSquareIcon,
   NetworkIcon,
   OctagonXIcon,
+  PauseIcon,
   PlayIcon,
   RotateCwIcon,
   TriangleAlertIcon,
@@ -39,6 +49,12 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import {
+  SwarmBudgetSection,
+  SwarmConsolidateWorktreesDrawer,
+  SwarmExecutiveSummaryCard,
+  SwarmTimelineSection,
+} from "~/agy/swarm";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { agySwarmEnvironment } from "~/state/agySwarm";
@@ -51,6 +67,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Spinner } from "../ui/spinner";
+import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   type BeeColors,
@@ -376,9 +393,17 @@ function GoalCard(props: {
   subtitle: string;
   plan: AgySwarmPlan | null;
   done: boolean;
+  canPauseOrResume: boolean;
+  anyPaused: boolean;
+  hasLiveWorkers: boolean;
+  pausePending: boolean;
+  onTogglePause: () => void;
+  unmergedWorktreeCount: number;
+  onOpenConsolidate: () => void;
 }) {
   const resolve = useMessages();
   const { plan } = props;
+  const strategyPreset = plan?.strategy ? getSwarmStrategyPreset(plan.strategy) : null;
   return (
     <section
       className={cn(
@@ -392,6 +417,11 @@ function GoalCard(props: {
           <span className="text-3xs font-semibold tracking-wider uppercase text-muted-foreground/80">
             <T>Goal</T>
           </span>
+          {strategyPreset ? (
+            <Badge variant="info" size="sm" data-testid="swarm-overview-strategy-badge">
+              {resolve(strategyPreset.label)}
+            </Badge>
+          ) : null}
           {plan?.mode ? (
             <Badge variant="outline" size="sm">
               {plan.mode}
@@ -403,7 +433,36 @@ function GoalCard(props: {
             </Badge>
           ) : null}
         </div>
-        {plan?.projectDir ? <CopyPathButton path={plan.projectDir} tooltipPath /> : null}
+        <div className="flex shrink-0 items-center gap-1">
+          {!props.done && props.hasLiveWorkers && props.canPauseOrResume ? (
+            <Button
+              type="button"
+              variant={props.anyPaused ? "default" : "outline"}
+              size="micro"
+              disabled={props.pausePending}
+              data-testid="swarm-overview-pause-resume"
+              onClick={props.onTogglePause}
+            >
+              {props.anyPaused ? <PlayIcon /> : <PauseIcon />}
+              {props.anyPaused ? <T>Resume Swarm</T> : <T>Pause Swarm</T>}
+            </Button>
+          ) : null}
+          {props.unmergedWorktreeCount > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="micro"
+              data-testid="swarm-overview-consolidate-button"
+              onClick={props.onOpenConsolidate}
+            >
+              <GitBranchIcon />
+              <T>
+                Consolidate (<Var>{props.unmergedWorktreeCount}</Var>)
+              </T>
+            </Button>
+          ) : null}
+          {plan?.projectDir ? <CopyPathButton path={plan.projectDir} tooltipPath /> : null}
+        </div>
       </div>
 
       <h2 className="text-sm font-semibold leading-snug tracking-tight text-foreground">
@@ -1247,6 +1306,21 @@ export function SwarmOverview(props: {
     swarmId: swarm.id,
     overrides: {},
   });
+  const [pausePending, setPausePending] = useState(false);
+  const [consolidateOpen, setConsolidateOpen] = useState(false);
+
+  const canPauseSwarm = useAtomValue(
+    agySwarmEnvironment.pause.permissionAtom(props.threadRef.environmentId),
+  );
+  const canResumeSwarm = useAtomValue(
+    agySwarmEnvironment.resume.permissionAtom(props.threadRef.environmentId),
+  );
+  const pauseSwarm = useOrchestrationCommand(agySwarmEnvironment.pause, {
+    label: "pause swarm",
+  });
+  const resumeSwarm = useOrchestrationCommand(agySwarmEnvironment.resume, {
+    label: "resume swarm",
+  });
 
   const coordinator = swarm.members.find((member) => member.role === "coordinator");
   const workers = overviewWorkers(swarm.members);
@@ -1297,10 +1371,55 @@ export function SwarmOverview(props: {
 
   const showStartingHero = plan === null && workers.length === 0;
   const coordinatorFallbackSubtitle = coordinator ? memberSnippet(coordinator, swarm.posts) : "";
-  const donePct = summary.total > 0 ? Math.round((summary.done / summary.total) * 100) : 0;
+  const dagProgress = computeSwarmProgress(swarm);
+  const isDagBacked = dagProgress.source === "dag" && dagProgress.totalNodes > 0;
+  const donePct = isDagBacked
+    ? dagProgress.percent
+    : summary.total > 0
+      ? Math.round((summary.done / summary.total) * 100)
+      : dagProgress.percent;
   const runningNeedsInputCount = visibleRunning.filter(
     (entry) => entry.state === "needs-input",
   ).length;
+  const liveWorkers = workers.filter((worker) => worker.state !== "killed");
+  const anyPaused = liveWorkers.some((worker) => worker.paused === true);
+  const unmergedWorktrees = liveWorkers.filter(
+    (worker) =>
+      worker.workspace === "worktree" &&
+      Boolean(worker.branch) &&
+      ((worker.worktreeUnmergedCommits ?? 0) > 0 || worker.worktreeDirty === true),
+  );
+  const timelineEvents = plan?.timeline ?? [];
+
+  const handleToggleSwarmPause = async () => {
+    if (pausePending) return;
+    setPausePending(true);
+    const result = anyPaused
+      ? await resumeSwarm({
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId },
+        })
+      : await pauseSwarm({
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId },
+        });
+    setPausePending(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: anyPaused ? gt`Could not resume swarm` : gt`Could not pause swarm`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), resolve) ?? gt`Try again.`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: anyPaused ? gt`Resumed swarm` : gt`Paused swarm`,
+      description: result.value.message,
+    });
+  };
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -1318,8 +1437,19 @@ export function SwarmOverview(props: {
             subtitle={plan?.goal.line || coordinatorFallbackSubtitle}
             plan={plan}
             done={swarm.doneAt !== null}
+            canPauseOrResume={anyPaused ? canResumeSwarm : canPauseSwarm}
+            anyPaused={anyPaused}
+            hasLiveWorkers={liveWorkers.length > 0}
+            pausePending={pausePending}
+            onTogglePause={() => void handleToggleSwarmPause()}
+            unmergedWorktreeCount={unmergedWorktrees.length}
+            onOpenConsolidate={() => setConsolidateOpen(true)}
           />
         )}
+
+        {plan?.executiveSummary ? (
+          <SwarmExecutiveSummaryCard summary={plan.executiveSummary} />
+        ) : null}
 
         {visibleRunning.length > 0 ? (
           <section className="flex flex-col gap-2" data-testid="swarm-overview-running">
@@ -1356,14 +1486,14 @@ export function SwarmOverview(props: {
           </section>
         ) : null}
 
-        {!showStartingHero && summary.total > 0 ? (
+        {!showStartingHero && (isDagBacked || summary.total > 0) ? (
           <section className="flex flex-col gap-2" data-testid="swarm-overview-progress">
             <div
               role="progressbar"
               aria-label={gt`Task completion`}
               aria-valuemin={0}
-              aria-valuemax={summary.total}
-              aria-valuenow={summary.done}
+              aria-valuemax={isDagBacked ? 100 : summary.total}
+              aria-valuenow={isDagBacked ? dagProgress.percent : summary.done}
               className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
             >
               {donePct > 0 ? (
@@ -1375,37 +1505,83 @@ export function SwarmOverview(props: {
             </div>
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                <span>
-                  {gt`${{ done: summary.done }} of ${{ total: summary.total }} tasks done`}
-                </span>
-                {summary.running > 0 ? (
+                {isDagBacked ? (
                   <>
-                    <span aria-hidden>·</span>
-                    <span className="text-info-foreground">
-                      {gt`${{ count: summary.running }} running`}
+                    <span className="font-mono font-semibold text-foreground">
+                      {dagProgress.percent}%
                     </span>
-                  </>
-                ) : null}
-                {summary.needsInput > 0 ? (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span className="text-warning-foreground">
-                      {gt`${plural({ count: summary.needsInput }, { one: part`${{ count: summary.needsInput }} needs input`, other: part`${{ count: summary.needsInput }} need input` })}`}
-                    </span>
-                  </>
-                ) : null}
-                {summary.totalThreads > 0 ? (
-                  <>
                     <span aria-hidden>·</span>
                     <span>
-                      {summary.openThreads > 0
-                        ? gt`${plural({ count: summary.openThreads }, { one: part`${{ count: summary.openThreads }} workstream open`, other: part`${{ count: summary.openThreads }} workstreams open` })}`
-                        : gt`All workstreams done`}
+                      {gt`${{ done: dagProgress.doneNodes }} of ${{ total: dagProgress.activeNodes }} DAG tasks done`}
                     </span>
+                    {dagProgress.inProgressNodes > 0 ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="text-info-foreground">
+                          {gt`${{ count: dagProgress.inProgressNodes }} active`}
+                        </span>
+                      </>
+                    ) : null}
+                    {dagProgress.reviewNodes > 0 ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="text-info-foreground">
+                          {gt`${{ count: dagProgress.reviewNodes }} review`}
+                        </span>
+                      </>
+                    ) : null}
+                    {dagProgress.blockedNodes > 0 ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="text-warning-foreground">
+                          {gt`${{ count: dagProgress.blockedNodes }} blocked`}
+                        </span>
+                      </>
+                    ) : null}
+                    {dagProgress.failedNodes > 0 ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="text-destructive-foreground">
+                          {gt`${{ count: dagProgress.failedNodes }} failed`}
+                        </span>
+                      </>
+                    ) : null}
                   </>
-                ) : null}
+                ) : (
+                  <>
+                    <span>
+                      {gt`${{ done: summary.done }} of ${{ total: summary.total }} tasks done`}
+                    </span>
+                    {summary.running > 0 ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="text-info-foreground">
+                          {gt`${{ count: summary.running }} running`}
+                        </span>
+                      </>
+                    ) : null}
+                    {summary.needsInput > 0 ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span className="text-warning-foreground">
+                          {gt`${plural({ count: summary.needsInput }, { one: part`${{ count: summary.needsInput }} needs input`, other: part`${{ count: summary.needsInput }} need input` })}`}
+                        </span>
+                      </>
+                    ) : null}
+                    {summary.totalThreads > 0 ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span>
+                          {summary.openThreads > 0
+                            ? gt`${plural({ count: summary.openThreads }, { one: part`${{ count: summary.openThreads }} workstream open`, other: part`${{ count: summary.openThreads }} workstreams open` })}`
+                            : gt`All workstreams done`}
+                        </span>
+                      </>
+                    ) : null}
+                  </>
+                )}
               </div>
-              {props.onNavigateToGraph && swarm.members.length > 1 ? (
+              {props.onNavigateToGraph && (swarm.members.length > 1 || isDagBacked) ? (
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -1418,13 +1594,19 @@ export function SwarmOverview(props: {
                     }
                   >
                     <NetworkIcon />
-                    <T>Graph</T>
+                    {isDagBacked ? <T>DAG & Graph</T> : <T>Graph</T>}
                   </TooltipTrigger>
-                  <TooltipPopup>{gt`Open mention graph`}</TooltipPopup>
+                  <TooltipPopup>
+                    {isDagBacked ? gt`Open Task DAG and mention graph` : gt`Open mention graph`}
+                  </TooltipPopup>
                 </Tooltip>
               ) : null}
             </div>
           </section>
+        ) : null}
+
+        {!showStartingHero ? (
+          <SwarmBudgetSection swarm={swarm} threadRef={props.threadRef} />
         ) : null}
 
         <SwarmTeamSection
@@ -1808,6 +1990,16 @@ export function SwarmOverview(props: {
               </section>
             ) : null}
 
+            {timelineEvents.length > 0 ? (
+              <SwarmTimelineSection
+                events={timelineEvents}
+                onSelectMember={(name) => {
+                  if (props.onNavigateToMember) props.onNavigateToMember(name);
+                  else setSelectedWorker(name);
+                }}
+              />
+            ) : null}
+
             {artifacts.length > 0 ? (
               <section className="flex flex-col gap-2" data-testid="swarm-overview-artifacts">
                 <SectionTitle count={artifacts.length}>
@@ -1849,6 +2041,12 @@ export function SwarmOverview(props: {
           </>
         ) : null}
       </div>
+      <SwarmConsolidateWorktreesDrawer
+        open={consolidateOpen}
+        onOpenChange={setConsolidateOpen}
+        swarm={swarm}
+        threadRef={props.threadRef}
+      />
     </div>
   );
 }

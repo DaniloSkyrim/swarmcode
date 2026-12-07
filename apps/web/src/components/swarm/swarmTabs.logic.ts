@@ -746,6 +746,13 @@ export function areSwarmMembersEqualForCard(left: AgySwarmMember, right: AgySwar
     left.brief === right.brief &&
     left.addedBy === right.addedBy &&
     left.killedAt === right.killedAt &&
+    left.paused === right.paused &&
+    left.failoverCount === right.failoverCount &&
+    left.activeFailoverFrom === right.activeFailoverFrom &&
+    left.budgetStatus === right.budgetStatus &&
+    left.estimatedCostUsd === right.estimatedCostUsd &&
+    left.reasoningEffort === right.reasoningEffort &&
+    left.budget === right.budget &&
     stringArraysEqual(left.owns, right.owns) &&
     stringArraysEqual(left.channels, right.channels) &&
     areSwarmMetricsEqual(left.metrics, right.metrics)

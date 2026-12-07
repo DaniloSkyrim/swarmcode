@@ -848,6 +848,7 @@ export function SwarmPanel(props: { threadRef: ScopedThreadRef; environmentId: E
           <SwarmGraph
             key={swarm.id}
             swarm={swarm}
+            threadRef={props.threadRef}
             focusedMember={focusedMember}
             onNavigateToMember={navigateToMember}
             onNavigateToBoardMember={navigateToBoardMember}

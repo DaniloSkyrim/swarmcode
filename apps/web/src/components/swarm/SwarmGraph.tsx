@@ -1,11 +1,18 @@
-import type { AgySwarmMember, AgySwarmPost, AgySwarmSnapshot } from "@t3tools/contracts";
+import type {
+  AgySwarmMember,
+  AgySwarmPost,
+  AgySwarmSnapshot,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   ArrowRightIcon,
   ChevronFirstIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  GitForkIcon,
   MessageSquareIcon,
+  NetworkIcon,
   PauseIcon,
   PlayIcon,
   UserIcon,
@@ -14,6 +21,7 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type KeyboardEvent, type ReactNode, memo, useEffect, useId, useState } from "react";
 
+import { SwarmDagView } from "~/agy/swarm";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
@@ -1031,12 +1039,18 @@ const SwarmGraphStage = memo(
 
 function SwarmGraphView(props: {
   swarm: AgySwarmSnapshot;
+  threadRef?: ScopedThreadRef | undefined;
   focusedMember?: string | null;
   onNavigateToMember?: (name: string) => void;
   onNavigateToBoardMember?: (name: string) => void;
   onNavigateToBoardSeq?: (seq: number, channel?: string) => void;
   onClearFocus?: () => void;
 }) {
+  const gt = useGT();
+  const dagNodesCount = props.swarm.plan?.dag?.nodes.length ?? 0;
+  const [graphModeOverride, setGraphModeOverride] = useState<"dag" | "comm" | null>(null);
+  const graphMode: "dag" | "comm" = graphModeOverride ?? (dagNodesCount > 0 ? "dag" : "comm");
+
   // Null follows the board live; a number replays the first `position` posts.
   const [position, setPosition] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -1128,36 +1142,95 @@ function SwarmGraphView(props: {
   });
 
   return (
-    <SwarmGraphStage
-      members={props.swarm.members}
-      posts={props.swarm.posts}
-      shown={shown}
-      total={total}
-      live={live}
-      playing={playing}
-      speed={speed}
-      hideInactive={hideInactive}
-      expandAll={expandAll}
-      showDelegation={showDelegation}
-      openedSeq={openedSeq}
-      focusedMember={props.focusedMember}
-      localSelection={localSelection}
-      dismissedFocusMember={dismissedFocusMember}
-      selectedMemberActivity={selectedMemberActivity}
-      onSeek={seek}
-      onPlay={play}
-      onToggleSpeed={toggleSpeed}
-      onGoLive={goLive}
-      onSetHideInactive={setHideInactive}
-      onSetExpandAll={setExpandAll}
-      onSetShowDelegation={setShowDelegation}
-      onClearSelection={clearSelection}
-      onToggleNodeSelection={toggleNodeSelection}
-      onToggleEdgeSelection={toggleEdgeSelection}
-      onNavigateToMember={props.onNavigateToMember}
-      onNavigateToBoardMember={props.onNavigateToBoardMember}
-      onNavigateToBoardSeq={props.onNavigateToBoardSeq}
-    />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-1.5"
+        data-testid="swarm-graph-mode-switcher"
+      >
+        <div
+          role="tablist"
+          aria-label={gt`Graph view mode`}
+          className="inline-flex items-center rounded-lg border border-border/65 bg-muted/40 p-0.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={graphMode === "dag"}
+            data-testid="swarm-graph-mode-dag"
+            onClick={() => setGraphModeOverride("dag")}
+            className={cn(
+              "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              graphMode === "dag"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <GitForkIcon aria-hidden className="size-3" />
+            <T>Task DAG</T>
+            {dagNodesCount > 0 ? (
+              <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                {dagNodesCount}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={graphMode === "comm"}
+            data-testid="swarm-graph-mode-comm"
+            onClick={() => setGraphModeOverride("comm")}
+            className={cn(
+              "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              graphMode === "comm"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <NetworkIcon aria-hidden className="size-3" />
+            <T>Communication Graph</T>
+          </button>
+        </div>
+      </div>
+
+      {graphMode === "dag" ? (
+        <SwarmDagView
+          swarm={props.swarm}
+          threadRef={props.threadRef}
+          onNavigateToMember={props.onNavigateToMember}
+        />
+      ) : (
+        <SwarmGraphStage
+          members={props.swarm.members}
+          posts={props.swarm.posts}
+          shown={shown}
+          total={total}
+          live={live}
+          playing={playing}
+          speed={speed}
+          hideInactive={hideInactive}
+          expandAll={expandAll}
+          showDelegation={showDelegation}
+          openedSeq={openedSeq}
+          focusedMember={props.focusedMember}
+          localSelection={localSelection}
+          dismissedFocusMember={dismissedFocusMember}
+          selectedMemberActivity={selectedMemberActivity}
+          onSeek={seek}
+          onPlay={play}
+          onToggleSpeed={toggleSpeed}
+          onGoLive={goLive}
+          onSetHideInactive={setHideInactive}
+          onSetExpandAll={setExpandAll}
+          onSetShowDelegation={setShowDelegation}
+          onClearSelection={clearSelection}
+          onToggleNodeSelection={toggleNodeSelection}
+          onToggleEdgeSelection={toggleEdgeSelection}
+          onNavigateToMember={props.onNavigateToMember}
+          onNavigateToBoardMember={props.onNavigateToBoardMember}
+          onNavigateToBoardSeq={props.onNavigateToBoardSeq}
+        />
+      )}
+    </div>
   );
 }
 
@@ -1183,6 +1256,9 @@ export const SwarmGraph = memo(
       next.swarm.posts,
     ) &&
     membersActivitiesEqual(previous.swarm.members, next.swarm.members) &&
+    previous.swarm.plan?.dag === next.swarm.plan?.dag &&
+    previous.threadRef?.environmentId === next.threadRef?.environmentId &&
+    previous.threadRef?.threadId === next.threadRef?.threadId &&
     previous.focusedMember === next.focusedMember &&
     previous.onNavigateToMember === next.onNavigateToMember &&
     previous.onNavigateToBoardMember === next.onNavigateToBoardMember &&
