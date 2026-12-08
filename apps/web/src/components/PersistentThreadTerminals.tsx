@@ -12,6 +12,7 @@ import { useMessages } from "gt-react";
 import { lazy, memo, Suspense, useEffect, useState } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { preloadChunk, trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { cn } from "~/lib/utils";
@@ -27,7 +28,13 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
 
-const LazyThreadTerminalDrawer = lazy(() => import("./ThreadTerminalDrawer"));
+const loadThreadTerminalDrawer = () => import("./ThreadTerminalDrawer");
+
+const ThreadTerminalDrawer = lazy(() => trackRequiredChunkLoad(loadThreadTerminalDrawer));
+
+export function preloadThreadTerminalDrawer(): void {
+  preloadChunk(loadThreadTerminalDrawer);
+}
 
 /** Where a drawer or panel opens new terminals when a script run overrides the thread's own. */
 export type PersistentTerminalLaunchContext = {
@@ -204,18 +211,18 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   }
 
   return (
-    <div
-      className={cn(
-        "grid shrink-0 overflow-clip",
-        active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
-        active &&
-          "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
-      )}
-    >
-      <div className="min-h-0 overflow-clip">
-        <Suspense fallback={null}>
-          <LazyThreadTerminalDrawer
+    <Suspense fallback={null}>
+      <div
+        className={cn(
+          "grid shrink-0 overflow-clip",
+          active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
+          active &&
+            "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
+          active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
+        )}
+      >
+        <div className="min-h-0 overflow-clip">
+          <ThreadTerminalDrawer
             threadRef={threadRef}
             threadId={threadId}
             cwd={cwd}
@@ -246,9 +253,9 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             terminalLabelsById={terminalLabelsById}
             terminalLaunchLocationsById={terminalLaunchLocationsById}
           />
-        </Suspense>
+        </div>
       </div>
-    </div>
+    </Suspense>
   );
 });
 
@@ -349,7 +356,7 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
 
   return (
     <Suspense fallback={null}>
-      <LazyThreadTerminalDrawer
+      <ThreadTerminalDrawer
         mode="panel"
         visible={visible}
         threadRef={threadRef}

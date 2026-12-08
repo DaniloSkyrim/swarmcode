@@ -49,6 +49,7 @@ import {
   skillInstructionsOpener,
   skillPopoverDescription,
 } from "./SkillInlineText";
+import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -58,12 +59,16 @@ const LazyUserMessageElementDetails = lazy(() =>
     default: module.UserMessageElementDetails,
   })),
 );
+
+const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
+
 const LazyUserMessageReviewCommentCard = lazy(() =>
-  import("./UserMessageContextPopoverDetails").then((module) => ({
-    default: module.UserMessageReviewCommentCard,
-  })),
+  trackRequiredChunkLoad(loadUserMessageReviewCommentCard),
 );
 
+function preloadUserMessageReviewCommentCard(): void {
+  preloadChunk(loadUserMessageReviewCommentCard);
+}
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
   copyMarkdown: string;
@@ -466,6 +471,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
+            onPreload={preloadUserMessageReviewCommentCard}
           >
             <Suspense fallback={null}>
               <LazyUserMessageReviewCommentCard

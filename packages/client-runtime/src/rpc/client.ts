@@ -1,3 +1,4 @@
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import {
   MarkedText,
@@ -227,7 +228,9 @@ export type EnvironmentRpcStreamFailure<TTag extends EnvironmentStreamRpcTag> =
     ? E
     : never;
 
-export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(function* () {
+export const currentSession = Effect.fn("EnvironmentRpc.currentSession", {
+  attributes: routineSpan,
+})(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   return yield* SubscriptionRef.get(supervisor.session).pipe(
     Effect.flatMap(
@@ -278,48 +281,52 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   yield* guard.authorize(supervisor.target.environmentId, method, input);
 });
 
-export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
-  TTag extends EnvironmentUnaryRpcTag,
->(session: RpcSession, tag: TTag, input: EnvironmentRpcInput<TTag>) {
-  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  yield* Effect.annotateCurrentSpan({
-    "environment.id": supervisor.target.environmentId,
-    "rpc.method": tag,
-  });
-  yield* authorizeRequest(tag, input);
-  const observer = yield* EnvironmentRpcRequestObserver;
-  const method = session.client[tag] as (
+export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
+  function* <TTag extends EnvironmentUnaryRpcTag>(
+    session: RpcSession,
+    tag: TTag,
     input: EnvironmentRpcInput<TTag>,
-  ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
-  const timeout = unaryRpcTimeout(tag);
-  const runRequest =
-    timeout === undefined
-      ? method(input)
-      : method(input).pipe(
-          Effect.timeoutOrElse({
-            duration: timeout,
-            orElse: () =>
-              Effect.fail(
-                new RpcClientError.RpcClientError({
-                  reason: new RpcClientError.RpcClientDefect({
-                    message: `RPC request '${tag}' timed out after ${Math.round(Duration.toMillis(timeout) / 1000)}s.`,
-                    cause: undefined,
-                  }),
-                }) as EnvironmentRpcFailure<TTag>,
-              ),
-          }),
-        );
-  // Acquire/release guarantees the observation clears even if interrupted before method(input) starts.
-  return yield* Effect.acquireUseRelease(
-    observer.observe({
-      environmentId: supervisor.target.environmentId,
-      environmentLabel: supervisor.target.label,
-      method: tag,
-    }),
-    () => runRequest,
-    (completeObservation) => completeObservation,
-  );
-});
+  ) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    yield* Effect.annotateCurrentSpan({
+      "environment.id": supervisor.target.environmentId,
+      "rpc.method": tag,
+    });
+    yield* authorizeRequest(tag, input);
+    const observer = yield* EnvironmentRpcRequestObserver;
+    const method = session.client[tag] as (
+      input: EnvironmentRpcInput<TTag>,
+    ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
+    const timeout = unaryRpcTimeout(tag);
+    const runRequest =
+      timeout === undefined
+        ? method(input)
+        : method(input).pipe(
+            Effect.timeoutOrElse({
+              duration: timeout,
+              orElse: () =>
+                Effect.fail(
+                  new RpcClientError.RpcClientError({
+                    reason: new RpcClientError.RpcClientDefect({
+                      message: `RPC request '${tag}' timed out after ${Math.round(Duration.toMillis(timeout) / 1000)}s.`,
+                      cause: undefined,
+                    }),
+                  }) as EnvironmentRpcFailure<TTag>,
+                ),
+            }),
+          );
+    // Acquire/release guarantees the observation clears even if interrupted before method(input) starts.
+    return yield* Effect.acquireUseRelease(
+      observer.observe({
+        environmentId: supervisor.target.environmentId,
+        environmentLabel: supervisor.target.label,
+        method: tag,
+      }),
+      () => runRequest,
+      (completeObservation) => completeObservation,
+    );
+  },
+);
 
 // The session-bound request owns the existing EnvironmentRpc.request span.
 export const requestGuarded = Effect.fnUntraced(function* <TTag extends EnvironmentUnaryRpcTag>(

@@ -17,40 +17,28 @@ import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
+import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import type { PersistentThreadTerminalPanelProps } from "../PersistentThreadTerminals";
+import {
+  PersistentThreadTerminalPanel,
+  type PersistentThreadTerminalPanelProps,
+} from "../PersistentThreadTerminals";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { Button } from "../ui/button";
-
-const PersistentThreadTerminalPanel = lazy(() =>
-  import("../PersistentThreadTerminals").then((module) => ({
-    default: module.PersistentThreadTerminalPanel,
-  })),
-);
-const PullRequestDetailPanel = lazy(() =>
-  import("../pullRequest/PullRequestDetailPanel").then((module) => ({
-    default: module.PullRequestDetailPanel,
-  })),
-);
-const IssueDetailPanel = lazy(() =>
-  import("../issue/IssueDetailPanel").then((module) => ({
-    default: module.IssueDetailPanel,
-  })),
-);
-const ThreadPullRequestsPanel = lazy(() =>
-  import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
-    default: module.ThreadPullRequestsPanel,
-  })),
-);
+import {
+  loadIssueDetailPanel,
+  loadPullRequestDetailPanel,
+  loadThreadPullRequestsPanel,
+} from "./rightPanelSurfacePreload";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -63,6 +51,9 @@ const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const SwarmPanel = lazy(() =>
   import("../swarm/SwarmPanel").then((module) => ({ default: module.SwarmPanel })),
 );
+const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
+const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
+const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -208,7 +199,7 @@ function RightPanelSurfaceBody(
         );
       }
       return (
-        <Suspense fallback={<PullRequestDetailGhost />}>
+        <Suspense fallback={null}>
           <PullRequestDetailPanel
             getShortcutContext={props.getShortcutContext}
             shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
@@ -270,7 +261,7 @@ function RightPanelSurfaceBody(
         );
       }
       return (
-        <Suspense fallback={<PullRequestDetailGhost />}>
+        <Suspense fallback={null}>
           <IssueDetailPanel
             key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
             environmentId={
