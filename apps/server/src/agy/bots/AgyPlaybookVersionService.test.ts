@@ -221,6 +221,37 @@ describe("AgyPlaybookVersionService", () => {
           expect(legacyList.versions).toHaveLength(2);
           expect(legacyList.versions.every((v) => v.createdBy === "bot")).toBe(true);
           expect(yield* encodeList(legacyList)).toBeDefined();
+
+          // CHAL-NB3 regression: corrupt steps_json entries are filtered out and oversized titles
+          // are clamped to 160 chars so RPC encoding never throws SchemaError.
+          const overlongTitle = `Oversized Playbook Title ${"X".repeat(220)}`;
+          const validStep: AgyWorkflowStep = {
+            stepId: "step-valid-1",
+            action: "navigate",
+            url: "https://example.com/status",
+            timestamp: NOW,
+            enabled: true,
+            label: "Open status page",
+          };
+          yield* db.sql`
+            INSERT INTO agy_playbook_versions (
+              id, bot_id, playbook_slug, version, title, description, content,
+              steps_json, change_note, created_by, created_at
+            ) VALUES (
+              'pbv:corrupt-steps', ${BOT_ID}, 'corrupt-steps-playbook', 1,
+              ${overlongTitle}, NULL, '# Corrupt steps',
+              ${JSON.stringify([{ bad: true }, validStep, "not-an-object"])},
+              NULL, 'bot', ${NOW}
+            )
+          `;
+          const corruptList = yield* service.versions({
+            botId: BOT_ID,
+            playbookSlug: "corrupt-steps-playbook",
+          });
+          expect(corruptList.versions).toHaveLength(1);
+          expect(corruptList.versions[0]?.title.length).toBe(160);
+          expect(corruptList.versions[0]?.steps).toEqual([validStep]);
+          expect(yield* encodeList(corruptList)).toBeDefined();
         }).pipe(Effect.provide(testLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

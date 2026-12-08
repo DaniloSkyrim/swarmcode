@@ -80,19 +80,21 @@ export function NitroBotPlaybooksSection(props: NitroBotPlaybooksSectionProps) {
   const [contentDraft, setContentDraft] = useState("");
   const [changeNoteDraft, setChangeNoteDraft] = useState("");
   const [diffVersionId, setDiffVersionId] = useState<string | null>(null);
-  const [stepsDraft, setStepsDraft] = useState<ReadonlyArray<AgyWorkflowStep> | null>(null);
+  const [stepsDraft, setStepsDraft] = useState<ReadonlyArray<AgyWorkflowStep>>([]);
   const [stepsVersionKey, setStepsVersionKey] = useState<string | null>(null);
   const [lastReplay, setLastReplay] = useState<AgyWorkflowReplayResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
 
-  if (
-    latestVersion !== null &&
-    latestVersion.steps !== null &&
-    stepsVersionKey !== `${latestVersion.id}:${latestVersion.version}`
-  ) {
-    setStepsVersionKey(`${latestVersion.id}:${latestVersion.version}`);
-    setStepsDraft(latestVersion.steps);
+  const nextStepsVersionKey =
+    activePlaybook === null
+      ? null
+      : latestVersion !== null
+        ? `${activePlaybook.slug}:${latestVersion.id}:${latestVersion.version}`
+        : `${activePlaybook.slug}:empty`;
+  if (stepsVersionKey !== nextStepsVersionKey) {
+    setStepsVersionKey(nextStepsVersionKey);
+    setStepsDraft(latestVersion?.steps ?? []);
   }
 
   const openEditor = (playbook: BotPlaybook | null) => {
@@ -210,7 +212,7 @@ export function NitroBotPlaybooksSection(props: NitroBotPlaybooksSectionProps) {
   };
 
   const handleSaveSteps = async () => {
-    if (!activePlaybook || !stepsDraft || !versionPermissions.canUpdateSteps || busy) return;
+    if (!activePlaybook || !versionPermissions.canUpdateSteps || busy) return;
     setBusy(true);
     setBanner(null);
     const result = await updateSteps.run({
@@ -227,13 +229,35 @@ export function NitroBotPlaybooksSection(props: NitroBotPlaybooksSectionProps) {
     if (err !== null) setBanner(err);
   };
 
+  const handleAddStep = async () => {
+    const nextIndex = stepsDraft.length + 1;
+    const defaultLabel = m(msg`Step ${{ stepNumber: nextIndex }}`);
+    const label = await prompt({
+      title: m(msg("Add workflow step")),
+      initialValue: defaultLabel,
+      confirmText: m(msg("Add")),
+    });
+    if (label === undefined) return;
+    const trimmedLabel = label.trim() || defaultLabel;
+    const lastUrl = stepsDraft.at(-1)?.url?.trim();
+    const nextStep: AgyWorkflowStep = {
+      stepId: `step-${Date.now()}-${nextIndex}`,
+      action: "navigate",
+      url: lastUrl && lastUrl.length > 0 ? lastUrl : "https://example.com",
+      timestamp: new Date().toISOString(),
+      enabled: true,
+      label: trimmedLabel.slice(0, 200),
+    };
+    setStepsDraft([...stepsDraft, nextStep]);
+  };
+
   const handleEditStepLabel = async (step: AgyWorkflowStep) => {
     const nextLabel = await prompt({
       title: m(msg("Edit step label")),
       initialValue: step.label,
       confirmText: m(msg("Update")),
     });
-    if (nextLabel === undefined || !stepsDraft) return;
+    if (nextLabel === undefined) return;
     setStepsDraft(updateWorkflowStepLabel(stepsDraft, step.stepId, nextLabel));
   };
 
@@ -392,77 +416,103 @@ export function NitroBotPlaybooksSection(props: NitroBotPlaybooksSectionProps) {
             </Text>
           </SectionCard>
 
-          {hasV2 && stepsDraft !== null && stepsDraft.length > 0 ? (
+          {hasV2 ? (
             <SectionCard
               title={m(msg`Show Me workflow steps (${{ count: stepsDraft.length }})`)}
-              subtitle={m(msg("Reorder, toggle, rename, or replay recorded browser steps."))}
+              subtitle={m(msg("Add, reorder, toggle, rename, or replay browser workflow steps."))}
               trailing={
-                <ActionChip
-                  label={busy ? m(msg("Running...")) : m(msg("Replay"))}
-                  icon="play.fill"
-                  tone="primary"
-                  disabled={busy || !versionPermissions.canReplay}
-                  onPress={() => void handleReplay()}
-                />
+                <View layout={{ flexDirection: "row", gap: 6 }}>
+                  <ActionChip
+                    label={m(msg("Add step"))}
+                    icon="plus"
+                    disabled={busy || !versionPermissions.canUpdateSteps}
+                    onPress={() => void handleAddStep()}
+                  />
+                  <ActionChip
+                    label={busy ? m(msg("Running...")) : m(msg("Replay"))}
+                    icon="play.fill"
+                    tone="primary"
+                    disabled={busy || !versionPermissions.canReplay || stepsDraft.length === 0}
+                    onPress={() => void handleReplay()}
+                  />
+                </View>
               }
             >
-              {stepsDraft.map((step, index) => (
-                <View
-                  key={step.stepId}
-                  layout={{
-                    gap: 6,
-                    paddingLeft: 12,
-                    paddingRight: 12,
-                    paddingTop: 8,
-                    paddingBottom: 8,
-                    borderWidth: 1,
-                  }}
-                  style={{
-                    background: theme.card,
-                    borderColor: theme.borderSubtle,
-                    cornerRadius: 12,
-                    opacity: step.enabled ? 1 : 0.55,
-                  }}
-                >
-                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Text
-                      fontSize={14}
-                      fontWeight="medium"
-                      color={theme.foreground}
-                      layout={{ flex: 1 }}
-                    >
-                      {`${index + 1}. ${step.label}`}
-                    </Text>
-                    <StatusPill label={step.action} />
+              {stepsDraft.length === 0 ? (
+                <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                  {m(
+                    msg("No workflow steps yet. Add a step to start authoring Show Me automation."),
+                  )}
+                </Text>
+              ) : (
+                stepsDraft.map((step, index) => (
+                  <View
+                    key={step.stepId}
+                    layout={{
+                      gap: 6,
+                      paddingLeft: 12,
+                      paddingRight: 12,
+                      paddingTop: 8,
+                      paddingBottom: 8,
+                      borderWidth: 1,
+                    }}
+                    style={{
+                      background: theme.card,
+                      borderColor: theme.borderSubtle,
+                      cornerRadius: 12,
+                      opacity: step.enabled ? 1 : 0.55,
+                    }}
+                  >
+                    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Text
+                        fontSize={14}
+                        fontWeight="medium"
+                        color={theme.foreground}
+                        layout={{ flex: 1 }}
+                      >
+                        {`${index + 1}. ${step.label}`}
+                      </Text>
+                      <StatusPill label={step.action} />
+                    </View>
+                    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      <ActionChip
+                        label={step.enabled ? m(msg("Enabled")) : m(msg("Skipped"))}
+                        icon={step.enabled ? "checkmark.circle" : "slash.circle"}
+                        onPress={() =>
+                          setStepsDraft(toggleWorkflowStepEnabled(stepsDraft, step.stepId))
+                        }
+                      />
+                      <ActionChip
+                        label={m(msg("Rename"))}
+                        icon="pencil"
+                        onPress={() => void handleEditStepLabel(step)}
+                      />
+                      <ActionChip
+                        label={m(msg("Up"))}
+                        icon="arrow.up"
+                        disabled={index === 0}
+                        onPress={() => setStepsDraft(reorderWorkflowSteps(stepsDraft, index, -1))}
+                      />
+                      <ActionChip
+                        label={m(msg("Down"))}
+                        icon="arrow.down"
+                        disabled={index === stepsDraft.length - 1}
+                        onPress={() => setStepsDraft(reorderWorkflowSteps(stepsDraft, index, 1))}
+                      />
+                      <ActionChip
+                        label={m(msg("Remove"))}
+                        icon="trash"
+                        tone="danger"
+                        onPress={() =>
+                          setStepsDraft(
+                            stepsDraft.filter((candidate) => candidate.stepId !== step.stepId),
+                          )
+                        }
+                      />
+                    </View>
                   </View>
-                  <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                    <ActionChip
-                      label={step.enabled ? m(msg("Enabled")) : m(msg("Skipped"))}
-                      icon={step.enabled ? "checkmark.circle" : "slash.circle"}
-                      onPress={() =>
-                        setStepsDraft(toggleWorkflowStepEnabled(stepsDraft, step.stepId))
-                      }
-                    />
-                    <ActionChip
-                      label={m(msg("Rename"))}
-                      icon="pencil"
-                      onPress={() => void handleEditStepLabel(step)}
-                    />
-                    <ActionChip
-                      label={m(msg("Up"))}
-                      icon="arrow.up"
-                      disabled={index === 0}
-                      onPress={() => setStepsDraft(reorderWorkflowSteps(stepsDraft, index, -1))}
-                    />
-                    <ActionChip
-                      label={m(msg("Down"))}
-                      icon="arrow.down"
-                      disabled={index === stepsDraft.length - 1}
-                      onPress={() => setStepsDraft(reorderWorkflowSteps(stepsDraft, index, 1))}
-                    />
-                  </View>
-                </View>
-              ))}
+                ))
+              )}
               <Button
                 label={busy ? m(msg("Saving steps...")) : m(msg("Save workflow steps"))}
                 tone="secondary"

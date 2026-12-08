@@ -109,9 +109,9 @@ export function NitroConsolidationReviewScreen(props: NitroConsolidationReviewSc
     }
     setProposal(result.value.proposal);
     setTargets(cloneConsolidationTargets(result.value.proposal.targets));
-    if (result.value.needsYouItemId && !resolvedNeedsYouId) {
-      setResolvedNeedsYouId(result.value.needsYouItemId);
-    }
+    setResolvedNeedsYouId(
+      result.value.needsYouItemId ?? (forceRegenerate ? null : resolvedNeedsYouId),
+    );
     setEditVersion((v) => v + 1);
   };
 
@@ -151,9 +151,7 @@ export function NitroConsolidationReviewScreen(props: NitroConsolidationReviewSc
       }
       setProposal(result.value.proposal);
       setTargets(cloneConsolidationTargets(result.value.proposal.targets));
-      if (result.value.needsYouItemId) {
-        setResolvedNeedsYouId((current) => current ?? result.value.needsYouItemId);
-      }
+      setResolvedNeedsYouId((current) => result.value.needsYouItemId ?? current);
       setEditVersion((v) => v + 1);
     });
     return () => {
@@ -170,6 +168,8 @@ export function NitroConsolidationReviewScreen(props: NitroConsolidationReviewSc
     canResolveNeedsYou: resolveNeedsYouCmd.allowed,
   });
   const isBusy = loading || submitting !== null;
+  const canDismissProposal =
+    applyCmd.allowed || (resolvedNeedsYouId !== null && resolveNeedsYouCmd.allowed);
 
   const handleApply = async () => {
     if (!proposal || isBusy || selection.totalSelected === 0 || applyRoute === "none") return;
@@ -213,7 +213,7 @@ export function NitroConsolidationReviewScreen(props: NitroConsolidationReviewSc
   };
 
   const handleDismiss = async () => {
-    if (!proposal || isBusy) return;
+    if (!proposal || isBusy || !canDismissProposal) return;
     const confirmed = await confirmAlert({
       title: m(msg("Dismiss learning proposal?")),
       message: m(msg("No memories or playbooks will be written to participating bots.")),
@@ -304,7 +304,7 @@ export function NitroConsolidationReviewScreen(props: NitroConsolidationReviewSc
             trailing={
               distillCmd.allowed ? (
                 <SwarmChip
-                  icon="arrow.triangle.2.circlepath"
+                  icon="arrow.clockwise"
                   label={loading ? m(msg("Distilling…")) : m(msg("Regenerate"))}
                   disabled={isBusy}
                   onPress={() => void loadProposal(true)}
@@ -605,6 +605,11 @@ export function NitroConsolidationReviewScreen(props: NitroConsolidationReviewSc
         {/* Footer Actions */}
         {proposal ? (
           <View key="actions" layout={{ gap: 10 }}>
+            {applyRoute === "none" && hasEdits && !applyCmd.allowed ? (
+              <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+                {m(msg("Applying custom edits requires swarm apply learnings permission."))}
+              </Text>
+            ) : null}
             <Button
               label={
                 submitting === "apply"
@@ -621,7 +626,7 @@ export function NitroConsolidationReviewScreen(props: NitroConsolidationReviewSc
               label={submitting === "dismiss" ? m(msg("Dismissing…")) : m(msg("Dismiss proposal"))}
               tone="secondary"
               fullWidth
-              disabled={isBusy || (!applyCmd.allowed && !resolveNeedsYouCmd.allowed)}
+              disabled={isBusy || !canDismissProposal}
               onPress={() => void handleDismiss()}
             />
           </View>

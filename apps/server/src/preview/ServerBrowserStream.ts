@@ -85,8 +85,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   const canOperate =
     session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
   const paused = params.get("paused") === "true";
-  const threadId = params.get("threadId") ?? "";
-  const tabId = params.get("tabId") ?? "";
+  const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);
   if (threadId.length === 0 || tabId.length === 0) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
@@ -292,15 +291,32 @@ const closeReason = (setup: PreviewStreamHostSetup) => {
     : encodeHostSetup({ need: setup.need, command: "sudo npx t3 browser setup" });
 };
 
+const resolveStreamThreadId = Effect.fnUntraced(function* (
+  browser: ServerBrowser.ServerBrowser["Service"],
+  params: URLSearchParams,
+) {
+  const rawThreadId = params.get("threadId")?.trim() ?? "";
+  const tabId = params.get("tabId")?.trim() ?? "";
+  if (rawThreadId.length > 0 || tabId.length === 0 || browser.findTab === undefined) {
+    return { threadId: rawThreadId, tabId };
+  }
+  const found = yield* browser.findTab({ tabId }).pipe(Effect.orElseSucceed(() => null));
+  return {
+    threadId: found?.threadId?.trim() ?? "",
+    tabId,
+  };
+});
+
 // The request span already covers this download route.
 const serveDownload = Effect.fnUntraced(function* (
   browser: ServerBrowser.ServerBrowser["Service"],
   params: URLSearchParams,
 ) {
   yield* authenticateMediaRequest(AuthOrchestrationReadScope);
+  const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);
   const download = yield* browser.openDownload({
-    threadId: params.get("threadId") ?? "",
-    tabId: params.get("tabId") ?? "",
+    threadId,
+    tabId,
     downloadId: params.get("id") ?? "",
   });
   if (Option.isNone(download)) return HttpServerResponse.text("Not Found", { status: 404 });
@@ -345,9 +361,10 @@ const receiveUpload = Effect.fnUntraced(
           })),
         ),
     );
+    const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);
     const answered = yield* browser.answerFileChooser({
-      threadId: params.get("threadId") ?? "",
-      tabId: params.get("tabId") ?? "",
+      threadId,
+      tabId,
       chooserId: params.get("chooser") ?? "",
       files,
     });

@@ -202,7 +202,6 @@ export function NitroSpacesRoute() {
           navigation.push("NitroEscalateToSwarm", {
             environmentId: params.environmentId,
             botId: leadBotId,
-            botName: params.spaceName,
             sourceThreadId: null,
           });
           return;

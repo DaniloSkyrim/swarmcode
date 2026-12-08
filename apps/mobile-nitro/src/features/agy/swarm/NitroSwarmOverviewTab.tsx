@@ -82,7 +82,7 @@ function timelineIcon(kind: AgySwarmTimelineEventKind): string {
     case "failover":
       return "bolt.circle";
     case "recovery":
-      return "arrow.triangle.2.circlepath";
+      return "arrow.left.arrow.right";
   }
 }
 

@@ -44,8 +44,10 @@ import type {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { m } from "../i18n/messages.ts";
 import {
   filterV2EnvironmentIds,
   unavailableAgyCommandResult,
@@ -371,12 +373,16 @@ function useGuardedNeedsYouCommand<W, A, E>(
     run: (input: W) => {
       if (environmentId === null || !hasV2) {
         return unavailableAgyCommandResult<A>(
-          "Needs You inbox is not available on the target environment.",
+          m(msg("Needs You inbox is not available on the target environment.")),
         ) as Promise<AtomCommandResult<A, E>>;
       }
       if (!permitted) {
         return unavailableAgyCommandResult<A>(
-          "You do not have permission to perform this Needs You action on the target environment.",
+          m(
+            msg(
+              "You do not have permission to perform this Needs You action on the target environment.",
+            ),
+          ),
         ) as Promise<AtomCommandResult<A, E>>;
       }
       return runAtomCommand(

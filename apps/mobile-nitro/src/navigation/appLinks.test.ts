@@ -149,6 +149,9 @@ describe("parseAppLink", () => {
       tab: "auth_handoff",
     });
     expect(parseAppLink("t3nitro://needs-you?tab=invalid")).toEqual({ kind: "needs-you" });
+    expect(parseAppLink("t3nitro://needs-you/%ZZ")).toBeNull();
+    expect(parseAppLink("t3nitro://needs-you/env-1/%ZZ")).toBeNull();
+    expect(parseAppLink("t3nitro://needs-you//ny-1")).toBeNull();
     expect(parseAppLink("t3nitro://spaces")).toEqual({ kind: "spaces" });
     expect(parseAppLink("t3nitro://spaces/env-1")).toEqual({
       kind: "spaces",
@@ -229,6 +232,19 @@ describe("notificationLinkFromBody", () => {
       kind: "needs-you",
       environmentId: "env-1",
     });
+    expect(notificationLinkFromBody('{"deepLink":"/needs-you/env-1?tab=auth_handoff"}')).toEqual({
+      kind: "needs-you",
+      environmentId: "env-1",
+      tab: "auth_handoff",
+    });
+    expect(notificationLinkFromBody('{"deepLink":"/needs-you?tab=approval"}')).toEqual({
+      kind: "needs-you",
+      tab: "approval",
+    });
+    expect(
+      notificationLinkFromBody('{"deepLink":"/needs-you/env-1?tab=auth_handoff#frag"}'),
+    ).toBeNull();
+    expect(notificationLinkFromBody('{"deepLink":"/threads/e/t?prompt=injected"}')).toBeNull();
     expect(notificationLinkFromBody('{"deepLink":"/bots/env-1/bot-9"}')).toEqual({
       kind: "bot",
       environmentId: "env-1",

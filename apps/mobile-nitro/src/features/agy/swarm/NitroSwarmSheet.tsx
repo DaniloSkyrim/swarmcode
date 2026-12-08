@@ -80,7 +80,7 @@ export function NitroSwarmSheet(props: NitroSwarmSheetProps) {
                 {
                   id: "refresh",
                   title: m(msg("Refresh")),
-                  systemImage: "arrow.triangle.2.circlepath",
+                  systemImage: "arrow.clockwise",
                 },
               ],
           onSelect: (id) => {

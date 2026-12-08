@@ -236,7 +236,7 @@ export function NitroSwarmWorktreesTab(props: NitroSwarmWorktreesTabProps) {
           subtitle={m(msg("Dry-run merge preview across worker branches"))}
           trailing={
             <SwarmChip
-              icon="arrow.triangle.2.circlepath"
+              icon="arrow.clockwise"
               label={loadingPreview ? m(msg("Checking…")) : m(msg("Refresh"))}
               disabled={loadingPreview || !permissions.canInspectWorktree}
               onPress={() => void runPreview(strategy)}

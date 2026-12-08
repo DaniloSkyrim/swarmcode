@@ -253,11 +253,38 @@ describe("bots.logic", () => {
       expect(cronPayload.payload.config.kind).toBe("cron");
     }
 
-    const missingProj = buildTriggerUpsertPayload(botId, {
+    // Archetype-hatched PR/repo triggers may omit projectId and still save cleanly.
+    const unscopedPr = buildTriggerUpsertPayload(botId, {
       ...cronDraft,
       kind: "pr_event",
       projectId: "",
     });
-    expect(missingProj.ok).toBe(false);
+    expect(unscopedPr.ok).toBe(true);
+    if (unscopedPr.ok && unscopedPr.payload.config.kind === "pr_event") {
+      expect(unscopedPr.payload.config.projectId).toBeUndefined();
+      expect(unscopedPr.payload.config.events).toEqual(["opened", "checks_failed"]);
+    }
+
+    const unscopedRepo = buildTriggerUpsertPayload(botId, {
+      ...cronDraft,
+      kind: "repo_change",
+      projectId: "   ",
+      pathGlobsText: "apps/**, packages/**",
+    });
+    expect(unscopedRepo.ok).toBe(true);
+    if (unscopedRepo.ok && unscopedRepo.payload.config.kind === "repo_change") {
+      expect(unscopedRepo.payload.config.projectId).toBeUndefined();
+      expect(unscopedRepo.payload.config.pathGlobs).toEqual(["apps/**", "packages/**"]);
+    }
+
+    const scopedPr = buildTriggerUpsertPayload(botId, {
+      ...cronDraft,
+      kind: "pr_event",
+      projectId: "proj-42",
+    });
+    expect(scopedPr.ok).toBe(true);
+    if (scopedPr.ok && scopedPr.payload.config.kind === "pr_event") {
+      expect(scopedPr.payload.config.projectId).toBe("proj-42");
+    }
   });
 });

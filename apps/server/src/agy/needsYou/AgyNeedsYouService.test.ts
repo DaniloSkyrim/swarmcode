@@ -1375,4 +1375,213 @@ describe("AgyNeedsYouService", () => {
         }).pipe(Effect.provide(nyLayer), Effect.scoped);
       }),
   );
+
+  it.effect(
+    "backfills threadId from findTab on tab-only auth handoffs and respects edited/deselected targets on apply_learnings",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer));
+        const botStoreLayer = Layer.succeed(BotStore.BotStore, {
+          getBot: (id: BotId) => Effect.succeed(id === BOT_ID ? botRecord : null),
+          listBots: () => Effect.succeed([botRecord]),
+          upsertBot: () => Effect.succeed(botRecord),
+        } as unknown as BotStore.BotStore["Service"]);
+        const botServiceLayer = Layer.succeed(BotService.BotService, {
+          get: ({ id }: { id: BotId }) => Effect.succeed(id === BOT_ID ? botRecord : null),
+          threadOwner: () => Effect.succeed(botRecord),
+          list: () => Effect.succeed([botRecord]),
+          listActive: () => Effect.succeed([botRecord]),
+        } as unknown as BotService.BotService["Service"]);
+        const botMemoryLayer = Layer.succeed(BotMemoryService.BotMemoryService, {
+          listPlaybooks: () => Effect.succeed([]),
+          savePlaybook: () => Effect.void,
+        } as unknown as BotMemoryService.BotMemoryService["Service"]);
+        const structuredMemoryLayer = AgyBotStructuredMemoryService.layer.pipe(
+          Layer.provide(Layer.mergeAll(dbLayer, botStoreLayer, NodeCrypto.layer)),
+        );
+        const playbookVersionsLayer = AgyPlaybookVersionService.layer.pipe(
+          Layer.provide(Layer.mergeAll(dbLayer, botStoreLayer, botMemoryLayer, NodeCrypto.layer)),
+        );
+        const baseDeps = Layer.mergeAll(
+          NodeCrypto.layer,
+          dbLayer,
+          botStoreLayer,
+          botServiceLayer,
+          structuredMemoryLayer,
+          playbookVersionsLayer,
+          Layer.succeed(AgyBotAuditService.AgyBotAuditService, {
+            record: () => Effect.void,
+          } as unknown as AgyBotAuditService.AgyBotAuditService["Service"]),
+          Layer.succeed(AgyBotProfileService.AgyBotProfileService, {
+            get: () => Effect.succeed(null),
+          } as unknown as AgyBotProfileService.AgyBotProfileService["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadShell: () => Effect.succeed(null),
+            getThreadRecords: () => Effect.succeed(null),
+            getRuntimeRequests: () => Effect.succeed([]),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            dispatch: () => Effect.void,
+          } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+          Layer.succeed(EventSink.EventSinkV2, {
+            stream: () => Stream.empty,
+          } as unknown as EventSink.EventSinkV2["Service"]),
+          Layer.succeed(ServerBrowser.ServerBrowser, {
+            findTab: (input: { readonly tabId?: string | undefined }) =>
+              Effect.succeed(
+                input.tabId === TAB_ID
+                  ? {
+                      threadId: THREAD_ID,
+                      tabId: TAB_ID,
+                      profileId: PROFILE_ID,
+                      url: "https://accounts.example.com/2fa",
+                      activeHandoffGate: null,
+                    }
+                  : null,
+              ),
+            beginHandoffGate: () =>
+              Effect.succeed({
+                applied: true,
+                profileId: PROFILE_ID,
+                url: "https://accounts.example.com/2fa",
+              }),
+            clearHandoffGate: () => Effect.succeed(true),
+            forceReleaseControl: () => Effect.succeed(true),
+          } as unknown as ServerBrowser.ServerBrowser["Service"]),
+        );
+        const rcLayer = AgyBotRunControlService.layer.pipe(Layer.provide(baseDeps));
+        const nyLayer = AgyNeedsYouService.layerWithOptions({
+          pollIntervalMs: 60_000,
+          deltaCoalesceMs: 10,
+        }).pipe(Layer.provideMerge(Layer.mergeAll(baseDeps, rcLayer)));
+
+        yield* Effect.gen(function* () {
+          const db = yield* AgyDatabase.AgyDatabase;
+          const ny = yield* AgyNeedsYouService.AgyNeedsYouService;
+          const structuredMemory =
+            yield* AgyBotStructuredMemoryService.AgyBotStructuredMemoryService;
+
+          // 1. Tab-only auth handoff (threadId: null) backfills resolvedThreadId from findTab.
+          const handoff = yield* ny.requestHumanHandoff({
+            botId: BOT_ID,
+            threadId: null,
+            previewTabId: TAB_ID,
+            reason: "2fa",
+            instructions: "Complete 2FA challenge",
+          });
+          const listed = yield* ny.listItems();
+          const createdHandoff = listed.find((entry) => entry.id === handoff.itemId);
+          expect(createdHandoff?.threadId).toBe(THREAD_ID);
+          expect(createdHandoff?.authHandoff?.previewTabId).toBe(TAB_ID);
+
+          // 2. apply_learnings honors payload.targets and NEVER writes unchecked "DO NOT WRITE ME".
+          const proposal: AgySwarmConsolidationProposal = {
+            id: "consol-ny-targets-1",
+            swarmId: "swarm-ny-targets-1",
+            swarmTitle: "Selective consolidation",
+            status: "pending",
+            generatedAt: NOW,
+            appliedAt: null,
+            targets: [
+              {
+                botId: BOT_ID,
+                botName: botRecord.name,
+                proposedMemories: [
+                  {
+                    tempId: "mem-forbidden",
+                    category: "learned_fact",
+                    title: "DO NOT WRITE ME",
+                    content: "Must never be persisted once unchecked.",
+                    pinned: false,
+                    tags: ["blocked"],
+                    selected: true,
+                  },
+                  {
+                    tempId: "mem-keep",
+                    category: "learned_fact",
+                    title: "Original keep title",
+                    content: "Original keep content",
+                    pinned: false,
+                    tags: ["keep"],
+                    selected: true,
+                  },
+                ],
+                proposedPlaybooks: [],
+                artifactPaths: [],
+              },
+            ],
+          };
+          yield* saveConsolidationProposal(db, proposal);
+
+          const reviewCard = yield* ny.upsertItem({
+            id: "swarm-consolidation:consol-ny-targets-1",
+            kind: "deliverable_review",
+            source: "swarm",
+            priority: "normal",
+            botId: BOT_ID,
+            swarmId: "swarm-ny-targets-1",
+            title: "Apply learnings from Selective consolidation",
+            summary: "2 memories proposed",
+            deliverableRef: {
+              consolidationId: "consol-ny-targets-1",
+            },
+          });
+
+          // Mismatched proposalId in payload is rejected instead of applying a stale proposal.
+          const mismatch = yield* Effect.result(
+            ny.resolve({
+              itemId: reviewCard.id,
+              actionType: "apply_learnings",
+              payload: { proposalId: "consol-other-stale" },
+            }),
+          );
+          expect(mismatch._tag).toBe("Failure");
+
+          // Edited targets uncheck "DO NOT WRITE ME" and customize "mem-keep".
+          const resolved = yield* ny.resolve({
+            itemId: reviewCard.id,
+            actionType: "apply_learnings",
+            payload: {
+              proposalId: "consol-ny-targets-1",
+              targets: [
+                {
+                  botId: BOT_ID,
+                  memories: [
+                    {
+                      tempId: "mem-forbidden",
+                      category: "learned_fact",
+                      title: "DO NOT WRITE ME",
+                      content: "Must never be persisted once unchecked.",
+                      pinned: false,
+                      tags: ["blocked"],
+                      selected: false,
+                    },
+                    {
+                      tempId: "mem-keep",
+                      category: "learned_fact",
+                      title: "Edited keep title",
+                      content: "Edited keep content",
+                      pinned: true,
+                      tags: ["keep"],
+                      selected: true,
+                    },
+                  ],
+                  playbooks: [],
+                },
+              ],
+            },
+          });
+          expect(resolved.resolved).toBe(true);
+          expect(resolved.item.status).toBe("resolved");
+
+          const storedMemories = yield* structuredMemory.query({ botId: BOT_ID });
+          expect(storedMemories.entries.map((entry) => entry.title)).toEqual(["Edited keep title"]);
+          expect(storedMemories.entries.some((entry) => entry.title === "DO NOT WRITE ME")).toBe(
+            false,
+          );
+          expect(storedMemories.entries[0]?.pinned).toBe(true);
+        }).pipe(Effect.provide(nyLayer), Effect.scoped);
+      }),
+  );
 });

@@ -157,7 +157,9 @@ export function NitroBotDetailScreen(props: NitroBotDetailScreenProps = {}) {
   };
 
   const handleEscalateToSwarm = async () => {
-    if (environmentId === null || bot === null || busyAction !== null) return;
+    if (environmentId === null || bot === null || busyAction !== null || !escalateCmd.allowed) {
+      return;
+    }
     setBusyAction("escalate");
     setBanner(null);
     const sourceThreadId = presence?.activeThreadId ?? (await ensureMainThreadId());
@@ -337,9 +339,7 @@ export function NitroBotDetailScreen(props: NitroBotDetailScreenProps = {}) {
                       : m(msg("Escalate to Swarm"))
                   }
                   icon="flowchart"
-                  disabled={
-                    busyAction !== null || (!props.onOpenEscalateToSwarm && !escalateCmd.allowed)
-                  }
+                  disabled={busyAction !== null || !escalateCmd.allowed}
                   onPress={() => void handleEscalateToSwarm()}
                 />
               </View>

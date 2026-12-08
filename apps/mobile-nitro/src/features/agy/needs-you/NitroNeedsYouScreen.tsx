@@ -191,11 +191,9 @@ function NeedsYouItemCard(props: {
 
   const handleStartBrowserTakeover = async (fullscreen: boolean) => {
     if (busy || !perms.canResolve || !perms.canOperatePreview) return;
-    let tabId = authTarget.previewTabId;
-    if (tabId === null) {
-      const result = await runAction("open_browser_takeover");
-      tabId = result?.previewTabId ?? null;
-    }
+    const result = await runAction("open_browser_takeover");
+    if (!result) return;
+    const tabId = result.previewTabId ?? authTarget.previewTabId;
     if (tabId === null) {
       alert(
         m(msg("Browser tab unavailable")),
@@ -203,10 +201,11 @@ function NeedsYouItemCard(props: {
       );
       return;
     }
+    const resolvedThreadId = result.item.threadId ?? authTarget.threadId;
     if (fullscreen) {
       props.onOpenFullscreenTakeover({
         environmentId: item.environmentId,
-        threadId: authTarget.threadId,
+        threadId: resolvedThreadId,
         previewTabId: tabId,
         ...(authTarget.safeExternalUrl ? { initialUrl: authTarget.safeExternalUrl } : {}),
       });
@@ -570,9 +569,17 @@ export function NitroNeedsYouScreen(props: NitroNeedsYouScreenProps = {}) {
   const { withBotsV2 } = useAgyBotEnvironments();
 
   const scopedEnvId = props.environmentId ?? routeParams?.environmentId;
-  const [activeTab, setActiveTab] = useState<AgyNeedsYouFilterTab>(
-    props.initialTab ?? routeParams?.initialTab ?? "all",
+  const requestedTab = props.initialTab ?? routeParams?.initialTab;
+  const [lastRequestedTab, setLastRequestedTab] = useState<AgyNeedsYouFilterTab | undefined>(
+    requestedTab,
   );
+  const [activeTab, setActiveTab] = useState<AgyNeedsYouFilterTab>(requestedTab ?? "all");
+  if (requestedTab !== lastRequestedTab) {
+    setLastRequestedTab(requestedTab);
+    if (requestedTab !== undefined) {
+      setActiveTab(requestedTab);
+    }
+  }
   const [searchQuery, setSearchQuery] = useState("");
   const [fullscreenTakeover, setFullscreenTakeover] = useState<FullscreenTakeoverState | null>(
     null,

@@ -239,6 +239,9 @@ export function parseAppLink(href: string): AppLink | null {
     case "needs-you": {
       if (segments.length > 3) return null;
       const environmentId = decode(segments[1]) ?? undefined;
+      const itemId = decode(segments[2]) ?? undefined;
+      if (segments.length >= 2 && environmentId === undefined) return null;
+      if (segments.length === 3 && itemId === undefined) return null;
       const rawTab = query.get("tab")?.trim();
       const tab = NEEDS_YOU_LINK_TABS.find((candidate) => candidate === rawTab);
       return {

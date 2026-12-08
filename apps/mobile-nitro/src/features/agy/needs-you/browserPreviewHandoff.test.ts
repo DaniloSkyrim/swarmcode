@@ -79,4 +79,37 @@ describe("BrowserPreview Auth Handoff standalone tab resolution", () => {
       initialUrl: "",
     });
   });
+
+  it("drops non-HTTP(S) schemes from initialUrl and returns null standaloneTabId when blank", () => {
+    for (const unsafeUrl of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,<script>alert(1)</script>",
+      "not a valid url",
+    ]) {
+      const resolved = resolveBrowserPreviewParams(
+        {
+          environmentId: envId,
+          threadId: null,
+          previewTabId: "   ",
+          initialUrl: unsafeUrl,
+        },
+        undefined,
+      );
+      expect(resolved.standaloneTabId).toBeNull();
+      expect(resolved.initialTabId).toBeNull();
+      expect(resolved.initialUrl).toBe("");
+    }
+
+    const httpResolved = resolveBrowserPreviewParams(
+      {
+        environmentId: envId,
+        threadId: null,
+        previewTabId: "tab-http",
+        initialUrl: "http://localhost:3000/login",
+      },
+      undefined,
+    );
+    expect(httpResolved.initialUrl).toBe("http://localhost:3000/login");
+  });
 });

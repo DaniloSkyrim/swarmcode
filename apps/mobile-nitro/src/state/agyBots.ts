@@ -431,12 +431,14 @@ function useGuardedR3BotCommand<W, A, E>(
     run: (input: W) => {
       if (environmentId === null || !hasBots) {
         return unavailableAgyCommandResult<A>(
-          "Bots are not available on the target environment.",
+          m(msg("Bots are not available on the target environment.")),
         ) as Promise<AtomCommandResult<A, E>>;
       }
       if (!permitted) {
         return unavailableAgyCommandResult<A>(
-          "You do not have permission to perform this bot action on the target environment.",
+          m(
+            msg("You do not have permission to perform this bot action on the target environment."),
+          ),
         ) as Promise<AtomCommandResult<A, E>>;
       }
       return runAtomCommand(
@@ -465,12 +467,16 @@ function useGuardedV2BotCommand<W, A, E>(
     run: (input: W) => {
       if (environmentId === null || !hasV2) {
         return unavailableAgyCommandResult<A>(
-          "Bots v2 is not available on the target environment.",
+          m(msg("Bots v2 is not available on the target environment.")),
         ) as Promise<AtomCommandResult<A, E>>;
       }
       if (!permitted) {
         return unavailableAgyCommandResult<A>(
-          "You do not have permission to perform this Bots v2 action on the target environment.",
+          m(
+            msg(
+              "You do not have permission to perform this Bots v2 action on the target environment.",
+            ),
+          ),
         ) as Promise<AtomCommandResult<A, E>>;
       }
       return runAtomCommand(
@@ -540,8 +546,9 @@ export function useEnvironmentBots(
   environmentId: EnvironmentId | null,
   options?: { readonly includeArchived?: boolean | undefined },
 ): ReadonlyArray<BotSummary> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   const result = useAtomValue(
-    environmentId !== null
+    environmentId !== null && hasBots
       ? agyBotsR3Environment.live({ environmentId, input: { includeArchived: true } })
       : EMPTY_BOT_LIST_RESULT_ATOM,
   );
@@ -553,8 +560,9 @@ export function useEnvironmentBots(
 
 /** Archived persistent bots for a single environment. */
 export function useArchivedBots(environmentId: EnvironmentId | null): ReadonlyArray<BotSummary> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   const result = useAtomValue(
-    environmentId !== null
+    environmentId !== null && hasBots
       ? agyBotsR3Environment.live({ environmentId, input: { includeArchived: true } })
       : EMPTY_BOT_LIST_RESULT_ATOM,
   );
@@ -569,8 +577,9 @@ export function useBotDetail(
   botId: BotId | null,
   enabled = true,
 ): AgyQueryView<BotGetResult> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   return useAgyQueryAtom(
-    enabled && environmentId !== null && botId !== null
+    enabled && hasBots && environmentId !== null && botId !== null
       ? agyBotsR3Environment.get({ environmentId, input: { id: botId } })
       : null,
   );
@@ -581,8 +590,9 @@ export function useBotSettings(
   environmentId: EnvironmentId | null,
   enabled = true,
 ): AgyQueryView<BotSettingsResult> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   return useAgyQueryAtom(
-    enabled && environmentId !== null
+    enabled && hasBots && environmentId !== null
       ? agyBotsR3Environment.settings({ environmentId, input: {} })
       : null,
   );
@@ -594,8 +604,9 @@ export function useBotMemoryFiles(
   botId: BotId | null,
   enabled = true,
 ): AgyQueryView<BotMemoryListResult> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   return useAgyQueryAtom(
-    enabled && environmentId !== null && botId !== null
+    enabled && hasBots && environmentId !== null && botId !== null
       ? agyBotsR3Environment.memory({ environmentId, input: { botId } })
       : null,
   );
@@ -608,8 +619,9 @@ export function useBotMemoryFile(
   relativePath: string | null,
   enabled = true,
 ): AgyQueryView<BotMemoryReadResult> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   return useAgyQueryAtom(
-    enabled && environmentId !== null && botId !== null && relativePath !== null
+    enabled && hasBots && environmentId !== null && botId !== null && relativePath !== null
       ? agyBotsR3Environment.memoryFile({ environmentId, input: { botId, relativePath } })
       : null,
   );
@@ -621,8 +633,9 @@ export function useBotPlaybooks(
   botId: BotId | null,
   enabled = true,
 ): AgyQueryView<BotPlaybookListResult> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   return useAgyQueryAtom(
-    enabled && environmentId !== null && botId !== null
+    enabled && hasBots && environmentId !== null && botId !== null
       ? agyBotsR3Environment.playbooks({ environmentId, input: { botId } })
       : null,
   );
@@ -633,8 +646,9 @@ export function useBotConnectedAppsCatalog(
   environmentId: EnvironmentId | null,
   enabled = true,
 ): AgyQueryView<BotConnectedAppCatalogResult> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   return useAgyQueryAtom(
-    enabled && environmentId !== null
+    enabled && hasBots && environmentId !== null
       ? agyBotsR3Environment.connectedAppsCatalog({ environmentId, input: {} })
       : null,
   );
@@ -646,8 +660,9 @@ export function useBotConnectedAppSetupRecipe(
   appId: string | null,
   enabled = true,
 ): AgyQueryView<BotConnectedAppSetupRecipeResult> {
+  const hasBots = useHasAgyBotsCapability(environmentId);
   return useAgyQueryAtom(
-    enabled && environmentId !== null && appId !== null
+    enabled && hasBots && environmentId !== null && appId !== null
       ? agyBotsR3Environment.connectedAppSetupRecipe({ environmentId, input: { appId } })
       : null,
   );

@@ -185,6 +185,55 @@ describe("unification.logic", () => {
       }),
     ).toBe("apply_learnings_rpc");
 
+    // Custom edits WITHOUT applyLearnings permission MUST refuse needs_you_resolve fallback
+    expect(
+      chooseConsolidationApplyRoute({
+        needsYouItemId: "ny-1",
+        hasCustomEdits: true,
+        canApplyLearnings: false,
+        canResolveNeedsYou: true,
+      }),
+    ).toBe("none");
+
+    // Unchecking "DO NOT WRITE ME" registers as a custom edit and marks selected: false everywhere
+    const baseProposal = makeProposal();
+    const proposalWithForbidden: AgySwarmConsolidationProposal = {
+      ...baseProposal,
+      targets: baseProposal.targets.map((target) => ({
+        ...target,
+        proposedMemories: [
+          {
+            tempId: "mem-forbidden",
+            category: "learned_fact",
+            title: "DO NOT WRITE ME",
+            content: "Must never be written once unchecked.",
+            pinned: false,
+            tags: ["blocked"],
+            selected: true,
+          },
+          ...target.proposedMemories,
+        ],
+      })),
+    };
+    const editedTargets = toggleConsolidationMemory(
+      cloneConsolidationTargets(proposalWithForbidden.targets),
+      botA,
+      "mem-forbidden",
+    );
+    expect(hasConsolidationCustomEdits(proposalWithForbidden, editedTargets)).toBe(true);
+    expect(
+      chooseConsolidationApplyRoute({
+        needsYouItemId: "ny-1",
+        hasCustomEdits: hasConsolidationCustomEdits(proposalWithForbidden, editedTargets),
+        canApplyLearnings: false,
+        canResolveNeedsYou: true,
+      }),
+    ).toBe("none");
+    const applySelection = buildApplyLearningsSelectionPayload(editedTargets);
+    expect(
+      applySelection[0]?.memories.find((mem) => mem.title === "DO NOT WRITE ME")?.selected,
+    ).toBe(false);
+
     // No permissions -> none
     expect(
       chooseConsolidationApplyRoute({

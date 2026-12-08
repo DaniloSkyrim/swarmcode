@@ -28,6 +28,18 @@ function normalizeNonEmptyId(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function sanitizeInitialPreviewUrl(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return "";
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? trimmed : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Resolves thread-backed or standalone auth-handoff server browser stream identifiers. */
 export function resolvePreviewStreamTarget(input: {
   readonly threadId: string | null | undefined;
@@ -55,7 +67,7 @@ export function resolveBrowserPreviewParams(
       ? (normalizeNonEmptyId(inspector.tabId) ?? normalizeNonEmptyId(inspector.previewTabId))
       : (normalizeNonEmptyId(routeParams?.tabId) ?? normalizeNonEmptyId(routeParams?.previewTabId));
   const standaloneTabId = threadId === null ? initialTabId : null;
-  const initialUrl = (inspector?.initialUrl ?? routeParams?.initialUrl ?? "").trim();
+  const initialUrl = sanitizeInitialPreviewUrl(inspector?.initialUrl ?? routeParams?.initialUrl);
   return {
     environmentId,
     threadId,

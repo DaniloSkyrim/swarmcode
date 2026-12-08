@@ -318,8 +318,9 @@ export function buildConsolidationNeedsYouResolveInput(input: {
 export type ConsolidationApplyRoute = "apply_learnings_rpc" | "needs_you_resolve" | "none";
 
 /**
- * Selects the apply route: Needs You resolve when unedited and permitted, else `applyLearnings`
- * RPC (which also auto-resolves any linked Needs You item on the server).
+ * Selects the apply route: custom edits ALWAYS require `applyLearnings` RPC (refusing fallback
+ * routes that could drop edits on older/restricted servers); unedited proposals prefer Needs You
+ * resolve when linked and permitted.
  */
 export function chooseConsolidationApplyRoute(input: {
   readonly needsYouItemId: string | null | undefined;
@@ -328,14 +329,14 @@ export function chooseConsolidationApplyRoute(input: {
   readonly canResolveNeedsYou: boolean;
 }): ConsolidationApplyRoute {
   const hasNeedsYou = Boolean(input.needsYouItemId && input.needsYouItemId.trim().length > 0);
-  if (hasNeedsYou && !input.hasCustomEdits && input.canResolveNeedsYou) {
+  if (input.hasCustomEdits) {
+    return input.canApplyLearnings ? "apply_learnings_rpc" : "none";
+  }
+  if (hasNeedsYou && input.canResolveNeedsYou) {
     return "needs_you_resolve";
   }
   if (input.canApplyLearnings) {
     return "apply_learnings_rpc";
-  }
-  if (hasNeedsYou && input.canResolveNeedsYou) {
-    return "needs_you_resolve";
   }
   return "none";
 }

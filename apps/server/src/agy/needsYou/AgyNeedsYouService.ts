@@ -1,9 +1,11 @@
 import {
+  AgySwarmApplyLearningsTargetSelection,
   BrowserProfileId,
   CommandId,
   MessageId,
   PreviewTabId,
   RuntimeRequestId,
+  ThreadId,
   type AgyAuthHandoffReason,
   type AgyNeedsYouAuthHandoff,
   type AgyNeedsYouDeliverableRef,
@@ -27,7 +29,6 @@ import {
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
@@ -63,6 +64,10 @@ import * as AgyPlaybookVersionService from "../bots/AgyPlaybookVersionService.ts
 import * as AgySwarm from "../swarm/AgySwarm.ts";
 import { applyConsolidationProposal } from "../swarm/swarmConsolidationCore.ts";
 import { memberCurrentModelKey, modelSelectionKey } from "../swarm/swarmRecoveryCore.ts";
+
+const decodeApplyLearningsTargets = Schema.decodeUnknownEffect(
+  Schema.Array(AgySwarmApplyLearningsTargetSelection),
+);
 
 const DEFAULT_HANDOFF_TTL_MINUTES = 15;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -127,7 +132,7 @@ export interface AgyRequestHumanHandoffInput {
   readonly botId?: BotId | null | undefined;
   readonly swarmId?: string | null | undefined;
   readonly memberName?: AgySwarmMemberName | null | undefined;
-  readonly threadId: ThreadId;
+  readonly threadId?: ThreadId | null | undefined;
   readonly previewTabId?: PreviewTabId | null | undefined;
   readonly browserProfileId?: BrowserProfileId | null | undefined;
   readonly reason: AgyAuthHandoffReason;
@@ -865,18 +870,28 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     let resolvedTabId: PreviewTabId | null = input.previewTabId ?? null;
     let resolvedProfileId: BrowserProfileId | null = input.browserProfileId ?? null;
     let resolvedUrl: string | null = input.url ?? null;
+    let resolvedThreadId: ThreadId | null =
+      typeof input.threadId === "string" && input.threadId.trim().length > 0
+        ? input.threadId
+        : null;
 
-    if (browser?.findTab !== undefined && (resolvedTabId === null || resolvedProfileId === null)) {
+    if (
+      browser?.findTab !== undefined &&
+      (resolvedTabId === null || resolvedProfileId === null || resolvedThreadId === null)
+    ) {
       const found = yield* browser
         .findTab({
           tabId: resolvedTabId ?? undefined,
-          threadId: input.threadId,
+          threadId: resolvedThreadId ?? undefined,
           profileId: resolvedProfileId ?? undefined,
         })
         .pipe(Effect.orElseSucceed(() => null));
       if (found !== null) {
         if (resolvedTabId === null) {
           resolvedTabId = PreviewTabId.make(found.tabId);
+        }
+        if (resolvedThreadId === null && found.threadId.trim().length > 0) {
+          resolvedThreadId = ThreadId.make(found.threadId);
         }
         if (resolvedProfileId === null && found.profileId !== null) {
           resolvedProfileId = BrowserProfileId.make(found.profileId);
@@ -894,7 +909,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           .clearHandoffGate({
             tabId: gateAppliedTabId,
             handoffId,
-            threadId: input.threadId,
+            threadId: resolvedThreadId ?? undefined,
           })
           .pipe(Effect.ignore);
       }
@@ -913,7 +928,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
                 .beginHandoffGate({
                   tabId: resolvedTabId,
                   handoffId,
-                  threadId: input.threadId,
+                  threadId: resolvedThreadId ?? undefined,
                 })
                 .pipe(
                   Effect.mapError(
@@ -978,7 +993,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
               botId: input.botId ?? null,
               swarmId: input.swarmId ?? null,
               memberName: input.memberName ?? null,
-              threadId: input.threadId,
+              threadId: resolvedThreadId,
               title,
               summary: input.instructions,
               detail: resolvedUrl
@@ -1996,6 +2011,34 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
               "Bot structured memory or playbook version service is unavailable to apply swarm learnings.",
           });
         }
+        const payload = input.payload;
+        if (
+          payload !== undefined &&
+          typeof payload.proposalId === "string" &&
+          payload.proposalId.trim().length > 0 &&
+          payload.proposalId.trim() !== consolidationId
+        ) {
+          return yield* new AgyNeedsYouError({
+            operation: "apply_learnings",
+            itemId: item.id,
+            message: `Consolidation proposal mismatch: expected "${consolidationId}" but received "${payload.proposalId.trim()}".`,
+          });
+        }
+        const payloadTargets =
+          payload !== undefined && payload.targets !== undefined
+            ? yield* decodeApplyLearningsTargets(payload.targets).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AgyNeedsYouError({
+                      operation: "apply_learnings",
+                      itemId: item.id,
+                      message: "Invalid consolidation target selection payload.",
+                      cause,
+                    }),
+                ),
+              )
+            : undefined;
+        const payloadDismiss = payload?.dismiss === true;
         const applied = yield* applyConsolidationProposal(
           {
             db,
@@ -2003,7 +2046,11 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
             structuredMemory: structuredMemoryOpt.value,
             playbookVersions: playbookVersionsOpt.value,
           },
-          { proposalId: consolidationId },
+          {
+            proposalId: consolidationId,
+            ...(payloadTargets !== undefined ? { targets: payloadTargets } : {}),
+            ...(payloadDismiss ? { dismiss: true } : {}),
+          },
         ).pipe(
           Effect.mapError(
             (cause) =>
@@ -2022,13 +2069,13 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           yield* swarmOpt.value
             .setConsolidationStateBySwarmId(applied.proposal.swarmId, {
               pendingConsolidationId: null,
-              latestConsolidationId: applied.proposal.id,
+              ...(payloadDismiss ? {} : { latestConsolidationId: applied.proposal.id }),
             })
             .pipe(Effect.ignore);
         }
         const updated: AgyNeedsYouItem = {
           ...item,
-          status: "resolved",
+          status: payloadDismiss ? "dismissed" : "resolved",
           snoozedUntil: null,
           updatedAt: nowIso,
         };
@@ -2036,11 +2083,55 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
         return {
           item: updated,
           resolved: true,
-          message: `Applied ${applied.appliedMemoriesCount} memory entr${applied.appliedMemoriesCount === 1 ? "y" : "ies"} and ${applied.appliedPlaybooksCount} playbook${applied.appliedPlaybooksCount === 1 ? "" : "s"} to ${applied.updatedBotIds.length} bot${applied.updatedBotIds.length === 1 ? "" : "s"}.`,
+          message: payloadDismiss
+            ? "Dismissed swarm learning proposal."
+            : `Applied ${applied.appliedMemoriesCount} memory entr${applied.appliedMemoriesCount === 1 ? "y" : "ies"} and ${applied.appliedPlaybooksCount} playbook${applied.appliedPlaybooksCount === 1 ? "" : "s"} to ${applied.updatedBotIds.length} bot${applied.updatedBotIds.length === 1 ? "" : "s"}.`,
         } satisfies AgyNeedsYouResolveResult;
       }
 
       case "dismiss": {
+        const consolidationId = item.deliverableRef?.consolidationId;
+        if (
+          consolidationId !== undefined &&
+          input.payload?.dismiss === true &&
+          Option.isSome(structuredMemoryOpt) &&
+          Option.isSome(playbookVersionsOpt)
+        ) {
+          const dismissedProposal = yield* applyConsolidationProposal(
+            {
+              db,
+              bots,
+              structuredMemory: structuredMemoryOpt.value,
+              playbookVersions: playbookVersionsOpt.value,
+            },
+            { proposalId: consolidationId, dismiss: true },
+          ).pipe(
+            Effect.catchIf(
+              (err) => err.code === "invalid_state" || err.code === "not_found",
+              () => Effect.succeed(null),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new AgyNeedsYouError({
+                  operation: "dismiss",
+                  itemId: item.id,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          );
+          if (
+            dismissedProposal !== null &&
+            Option.isSome(swarmOpt) &&
+            swarmOpt.value.setConsolidationStateBySwarmId !== undefined
+          ) {
+            yield* swarmOpt.value
+              .setConsolidationStateBySwarmId(dismissedProposal.proposal.swarmId, {
+                pendingConsolidationId: null,
+              })
+              .pipe(Effect.ignore);
+          }
+        }
         const result = yield* dismiss({ itemId: item.id });
         return { item: result.item, resolved: true } satisfies AgyNeedsYouResolveResult;
       }

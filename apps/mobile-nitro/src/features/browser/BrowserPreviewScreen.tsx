@@ -4,13 +4,14 @@ import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
@@ -213,6 +214,25 @@ export function BrowserPreviewScreen(props?: {
         ) : (
           <View layout={{ flex: 1 }} />
         )
+      ) : !hasEnvironment || (threadId === null && standaloneTabId === null) ? (
+        <View
+          layout={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            paddingLeft: 24,
+            paddingRight: 24,
+            gap: 12,
+          }}
+        >
+          <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
+            {m(msg("Browser tab unavailable"))}
+          </Text>
+          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+            {m(msg("No live browser tab is attached to this preview."))}
+          </Text>
+          <Button label={m(msg("Close"))} tone="secondary" compact onPress={onClose} />
+        </View>
       ) : (
         <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           {focused && foreground ? <ActivityIndicator /> : null}

@@ -230,13 +230,17 @@ function useGuardedSwarmCommand<W, A, E>(
     allowed,
     run: (input: W) => {
       if (environmentId === null) {
-        return unavailableSwarmResult<A>("Swarm actions require an active environment.") as Promise<
-          AtomCommandResult<A, E>
-        >;
+        return unavailableSwarmResult<A>(
+          m(msg("Swarm actions require an active environment.")),
+        ) as Promise<AtomCommandResult<A, E>>;
       }
       if (!permitted) {
         return unavailableSwarmResult<A>(
-          "You do not have permission to perform this swarm action on the target environment.",
+          m(
+            msg(
+              "You do not have permission to perform this swarm action on the target environment.",
+            ),
+          ),
         ) as Promise<AtomCommandResult<A, E>>;
       }
       return runAtomCommand(

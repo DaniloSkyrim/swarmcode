@@ -1,22 +1,23 @@
-import type {
-  AgyPlaybookRollbackInput,
-  AgyPlaybookRollbackResult,
-  AgyPlaybookSaveVersionInput,
-  AgyPlaybookSaveVersionResult,
-  AgyPlaybookVersion,
-  AgyPlaybookVersionCreatedBy,
-  AgyPlaybookVersionsListInput,
-  AgyPlaybookVersionsListResult,
+import {
   AgyWorkflowStep,
-  AgyWorkflowUpdateStepsInput,
-  AgyWorkflowUpdateStepsResult,
-  BotId,
+  type AgyPlaybookRollbackInput,
+  type AgyPlaybookRollbackResult,
+  type AgyPlaybookSaveVersionInput,
+  type AgyPlaybookSaveVersionResult,
+  type AgyPlaybookVersion,
+  type AgyPlaybookVersionCreatedBy,
+  type AgyPlaybookVersionsListInput,
+  type AgyPlaybookVersionsListResult,
+  type AgyWorkflowUpdateStepsInput,
+  type AgyWorkflowUpdateStepsResult,
+  type BotId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -70,11 +71,21 @@ interface PlaybookVersionRow {
   readonly created_at: string;
 }
 
+const decodeWorkflowStepOption = Schema.decodeUnknownOption(AgyWorkflowStep);
+
 function parseStepsJson(json: string | null): ReadonlyArray<AgyWorkflowStep> | null {
   if (json === null) return null;
   try {
     const parsed = JSON.parse(json) as unknown;
-    return Array.isArray(parsed) ? (parsed as ReadonlyArray<AgyWorkflowStep>) : null;
+    if (!Array.isArray(parsed)) return null;
+    const validSteps: Array<AgyWorkflowStep> = [];
+    for (const entry of parsed) {
+      const decoded = decodeWorkflowStepOption(entry);
+      if (Option.isSome(decoded)) {
+        validSteps.push(decoded.value);
+      }
+    }
+    return validSteps;
   } catch {
     return null;
   }
@@ -88,12 +99,14 @@ function normalizeCreatedBy(raw: string | null | undefined): AgyPlaybookVersionC
 }
 
 function rowToVersion(row: PlaybookVersionRow): AgyPlaybookVersion {
+  const rawTitle = row.title.trim() || row.playbook_slug.trim() || "Untitled playbook";
+  const clampedTitle = rawTitle.slice(0, 160).trim() || "Untitled playbook";
   return {
     id: row.id,
     botId: row.bot_id as BotId,
     playbookSlug: row.playbook_slug,
     version: Math.max(1, Math.trunc(Number(row.version) || 1)),
-    title: row.title.trim() || row.playbook_slug,
+    title: clampedTitle,
     description: row.description,
     content: row.content,
     steps: parseStepsJson(row.steps_json),

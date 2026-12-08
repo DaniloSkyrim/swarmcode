@@ -602,7 +602,7 @@ export function NitroSwarmMembersTab(props: NitroSwarmMembersTabProps) {
                   permissions.canRetry &&
                   (isMemberStalled(member, props.swarm) || member.state === "stopped") ? (
                     <SwarmChip
-                      icon="arrow.triangle.2.circlepath"
+                      icon="arrow.clockwise"
                       tone="warning"
                       label={m(msg("Retry"))}
                       disabled={busyKey !== null}

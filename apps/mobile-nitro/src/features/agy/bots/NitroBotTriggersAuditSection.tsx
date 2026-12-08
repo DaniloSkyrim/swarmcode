@@ -411,7 +411,7 @@ export function NitroBotTriggersAuditSection(props: NitroBotTriggersAuditSection
               ) : null}
               {draft.kind === "repo_change" || draft.kind === "pr_event" ? (
                 <InlineField
-                  label={m(msg("Project ID"))}
+                  label={m(msg("Project ID (optional)"))}
                   valueKey={`tr-proj:${draft.id ?? "new"}`}
                   defaultValue={draft.projectId}
                   placeholder="project-id"

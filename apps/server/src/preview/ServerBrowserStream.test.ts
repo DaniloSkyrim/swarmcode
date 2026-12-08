@@ -662,3 +662,170 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
     expect(pausedCalls).toEqual([false, true]);
   }),
 );
+
+it.effect(
+  "resolves standalone tabId streams, downloads, and uploads via findTab when threadId is empty",
+  () =>
+    Effect.gen(function* () {
+      const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+      const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] =
+        [];
+      const downloadCalls: Parameters<ServerBrowser.ServerBrowser["Service"]["openDownload"]>[0][] =
+        [];
+      const uploadCalls: Parameters<
+        ServerBrowser.ServerBrowser["Service"]["answerFileChooser"]
+      >[0][] = [];
+      const findTabCalls: Array<{ readonly tabId?: string | undefined }> = [];
+      const frame = new Uint8Array([255, 216, 42, 255, 217]);
+      yield* Queue.offer(output, { _tag: "frame", data: frame, ack: Effect.void });
+
+      const browser = ServerBrowser.ServerBrowser.of({
+        clearProfile: () => Effect.void,
+        profileReporter: Effect.succeed(() => Effect.void),
+        findTab: (input) =>
+          Effect.sync(() => {
+            findTabCalls.push({ tabId: input.tabId });
+            if (input.tabId === "tab-standalone-1") {
+              return {
+                threadId: "thread-resolved-1",
+                tabId: "tab-standalone-1",
+                profileId: "profile-auth",
+                url: "https://accounts.example.com/login",
+                activeHandoffGate: "handoff-1",
+              };
+            }
+            return null;
+          }),
+        openDownload: (input) =>
+          Effect.sync(() => {
+            downloadCalls.push(input);
+            return Option.none();
+          }),
+        answerFileChooser: (input) =>
+          Effect.sync(() => {
+            uploadCalls.push(input);
+            return true;
+          }),
+        attachViewer: (input) =>
+          Effect.sync(() => {
+            attachments.push(input);
+            return {
+              output,
+              setPaused: () => Effect.void,
+              input: () => Effect.void,
+            };
+          }),
+      });
+
+      const services = yield* Layer.build(
+        HttpRouter.serve(
+          routeLayer.pipe(
+            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+            Layer.provide(platformLayer),
+          ),
+          { disableListenLog: true },
+        ).pipe(
+          Layer.provideMerge(NodeHttpServer.layerTest),
+          Layer.provide(makeAuth([AuthOrchestrationReadScope, AuthPreviewOperateScope]).layer),
+        ),
+      );
+      const server = Context.get(services, HttpServer.HttpServer);
+      const httpOrigin = HttpServer.formatAddress(server.address);
+      const wsOrigin = httpOrigin.replace(/^http/, "ws");
+      const webHandler = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            routeLayer.pipe(
+              Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+              Layer.provide(platformLayer),
+              Layer.provideMerge(
+                makeAuth([AuthOrchestrationReadScope, AuthPreviewOperateScope]).layer,
+              ),
+            ),
+            { disableLogger: true },
+          ),
+        ),
+        ({ dispose }) => Effect.promise(dispose),
+      );
+
+      // 1. Standalone WS with empty threadId resolves via findTab and streams frames cleanly.
+      const received = Promise.withResolvers<Uint8Array>();
+      const opened = Promise.withResolvers<void>();
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${wsOrigin}/api/preview-stream/ws?threadId=&tabId=tab-standalone-1&interactive=true`,
+            ),
+        ),
+        (ws) => Effect.sync(() => ws.close()),
+      );
+      socket.binaryType = "arraybuffer";
+      socket.addEventListener("open", () => opened.resolve(), { once: true });
+      socket.addEventListener("message", (event) => {
+        if (event.data instanceof ArrayBuffer) {
+          const data = new Uint8Array(event.data);
+          socket.send(JSON.stringify({ type: "ack" }));
+          if (data.byteLength > 0) {
+            received.resolve(data);
+          }
+        }
+      });
+
+      yield* Effect.promise(() => opened.promise);
+      const bytes = yield* Effect.promise(() => received.promise);
+      expect(Array.from(bytes)).toEqual(Array.from(frame));
+      expect(attachments).toEqual([
+        {
+          threadId: "thread-resolved-1",
+          tabId: "tab-standalone-1",
+          maxWidth: 1280,
+          maxHeight: 800,
+          quality: 70,
+          canOperate: true,
+        },
+      ]);
+
+      // 2. Missing tabId or unknown tab still returns 404.
+      const missingTabRes = yield* Effect.promise(() =>
+        webHandler.handler(
+          new Request(`${httpOrigin}/api/preview-stream/ws?threadId=&tabId=missing-tab`, {
+            headers: { upgrade: "websocket" },
+          }),
+        ),
+      );
+      expect(missingTabRes.status).toBe(404);
+
+      // 3. Standalone download & upload resolve owning threadId via findTab.
+      yield* Effect.promise(() =>
+        webHandler.handler(
+          new Request(
+            `${httpOrigin}/api/preview-stream/download?threadId=&tabId=tab-standalone-1&id=dl-1`,
+          ),
+        ),
+      );
+      expect(downloadCalls).toEqual([
+        {
+          threadId: "thread-resolved-1",
+          tabId: "tab-standalone-1",
+          downloadId: "dl-1",
+        },
+      ]);
+
+      const form = new FormData();
+      form.append("file", new Blob(["hello"], { type: "text/plain" }), "note.txt");
+      const uploadRes = yield* Effect.promise(() =>
+        webHandler.handler(
+          new Request(
+            `${httpOrigin}/api/preview-stream/upload?threadId=&tabId=tab-standalone-1&chooser=ch-1`,
+            { method: "POST", body: form },
+          ),
+        ),
+      );
+      expect(uploadRes.status).toBe(204);
+      expect(uploadCalls[0]?.threadId).toBe("thread-resolved-1");
+      expect(uploadCalls[0]?.tabId).toBe("tab-standalone-1");
+      expect(uploadCalls[0]?.chooserId).toBe("ch-1");
+      expect(findTabCalls.length).toBeGreaterThanOrEqual(4);
+    }),
+);

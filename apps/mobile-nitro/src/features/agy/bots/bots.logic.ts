@@ -628,16 +628,13 @@ export function buildTriggerUpsertPayload(
     }
     case "repo_change": {
       const projectId = draft.projectId.trim();
-      if (projectId.length === 0) {
-        return { ok: false, error: m(msg("Project ID is required for repo change triggers.")) };
-      }
       const globs = draft.pathGlobsText
         .split(",")
         .map((part) => part.trim())
         .filter((part) => part.length > 0);
       config = {
         kind: "repo_change",
-        projectId: projectId as ProjectId,
+        ...(projectId.length > 0 ? { projectId: projectId as ProjectId } : {}),
         ...(draft.branchPattern.trim().length > 0
           ? { branchPattern: draft.branchPattern.trim() }
           : {}),
@@ -648,14 +645,11 @@ export function buildTriggerUpsertPayload(
     }
     case "pr_event": {
       const projectId = draft.projectId.trim();
-      if (projectId.length === 0) {
-        return { ok: false, error: m(msg("Project ID is required for PR event triggers.")) };
-      }
       const events =
         draft.prEvents.length > 0 ? [...draft.prEvents] : (["opened"] as AgyBotPrEventType[]);
       config = {
         kind: "pr_event",
-        projectId: projectId as ProjectId,
+        ...(projectId.length > 0 ? { projectId: projectId as ProjectId } : {}),
         events,
       };
       break;

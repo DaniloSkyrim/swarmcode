@@ -1322,7 +1322,8 @@
       "file": "apps/mobile-nitro/src/features/browser/BrowserPreviewScreen.tsx",
       "snippets": [
         "resolveBrowserPreviewParams,",
-        "} from \"../agy/needs-you/browserPreviewHandoff.logic.ts\";"
+        "} from \"../agy/needs-you/browserPreviewHandoff.logic.ts\";",
+        "threadId === null && standaloneTabId === null"
       ]
     },
     {
@@ -1414,7 +1415,10 @@
     },
     {
       "file": "apps/mobile-nitro/src/navigation/notificationLinks.ts",
-      "snippets": ["link.kind === \"thread-swarm\" ||"]
+      "snippets": [
+        "function isAllowedNotificationDeepLink(deepLink: string): boolean {",
+        "link.kind === \"thread-swarm\" ||"
+      ]
     },
     {
       "file": "apps/mobile-nitro/src/navigation/rootNavigation.ts",
@@ -1431,6 +1435,15 @@
       "file": "apps/mobile-nitro/src/navigation/splitView.test.ts",
       "snippets": [
         "reportTabSplitLayout(\"BotsTab\", { isCollapsed: false, displayMode: \"sidebarBesideDetail\" });"
+      ]
+    },
+    {
+      "file": "apps/server/src/preview/ServerBrowserStream.ts",
+      "snippets": [
+        "const resolveStreamThreadId = Effect.fnUntraced(function* (",
+        "const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);",
+        "const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);",
+        "const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);"
       ]
     }
   ]
