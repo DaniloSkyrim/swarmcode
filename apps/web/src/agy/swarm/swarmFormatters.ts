@@ -1,3 +1,4 @@
+import { AGY_SWARM_BUDGET_PRESETS } from "@t3tools/client-runtime/agy/selectors";
 import type { AgyBotBudgetStatus, AgyOperationalBudget } from "@t3tools/contracts";
 
 export function formatCompactTokens(tokens: number): string {
@@ -58,40 +59,7 @@ export interface SwarmBudgetPresetOption {
 
 export const SWARM_BUDGET_PRESETS: ReadonlyArray<SwarmBudgetPresetOption> = [
   { id: "none", budget: null },
-  {
-    id: "compact",
-    budget: {
-      maxTokensPerRun: 200_000,
-      maxTurnsPerRun: 20,
-      maxDurationSec: 900,
-      maxDailyTokens: null,
-      maxDailySpendUsd: 3,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    },
-  },
-  {
-    id: "standard",
-    budget: {
-      maxTokensPerRun: 1_000_000,
-      maxTurnsPerRun: 60,
-      maxDurationSec: 3600,
-      maxDailyTokens: null,
-      maxDailySpendUsd: 12,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    },
-  },
-  {
-    id: "extended",
-    budget: {
-      maxTokensPerRun: 3_000_000,
-      maxTurnsPerRun: 150,
-      maxDurationSec: 10_800,
-      maxDailyTokens: null,
-      maxDailySpendUsd: 35,
-      warningThresholdPct: 85,
-      onExceed: "warn",
-    },
-  },
+  { id: "compact", budget: AGY_SWARM_BUDGET_PRESETS.light },
+  { id: "standard", budget: AGY_SWARM_BUDGET_PRESETS.standard },
+  { id: "extended", budget: AGY_SWARM_BUDGET_PRESETS.deep },
 ];

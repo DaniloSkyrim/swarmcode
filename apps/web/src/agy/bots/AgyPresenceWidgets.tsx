@@ -155,6 +155,7 @@ export interface AgyBotLiveStatusStripProps {
   readonly presence: AgyBotPresenceEntry | null;
   readonly compact?: boolean | undefined;
   readonly showBudgetOk?: boolean | undefined;
+  readonly hideIdleBadge?: boolean | undefined;
   readonly onResumeBot?: (() => void) | undefined;
   readonly onPauseBot?: (() => void) | undefined;
   readonly pauseActionDisabled?: boolean | undefined;
@@ -166,6 +167,7 @@ export function AgyBotLiveStatusStrip({
   presence,
   compact = false,
   showBudgetOk = true,
+  hideIdleBadge = false,
   onResumeBot,
   onPauseBot,
   pauseActionDisabled = false,
@@ -187,6 +189,13 @@ export function AgyBotLiveStatusStrip({
     presence.currentToolLabel !== null ||
     clampedProgress !== null;
 
+  const showPresenceBadge = !(
+    hideIdleBadge &&
+    presence.state === "idle" &&
+    !presence.paused &&
+    presence.pendingNeedsYouCount === 0
+  );
+
   return (
     <div
       data-testid="agy-bot-live-status-strip"
@@ -198,12 +207,14 @@ export function AgyBotLiveStatusStrip({
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <AgyBotPresenceBadge
-          state={presence.state}
-          paused={presence.paused}
-          pendingNeedsYouCount={presence.pendingNeedsYouCount}
-          size="sm"
-        />
+        {showPresenceBadge ? (
+          <AgyBotPresenceBadge
+            state={presence.state}
+            paused={presence.paused}
+            pendingNeedsYouCount={presence.pendingNeedsYouCount}
+            size="sm"
+          />
+        ) : null}
 
         <div className="flex flex-wrap items-center gap-1">
           {presence.activeRoutineName !== null ? (
@@ -364,6 +375,7 @@ export interface ConnectedAgyBotLiveStatusStripProps {
   readonly botId: BotId | null;
   readonly compact?: boolean | undefined;
   readonly showBudgetOk?: boolean | undefined;
+  readonly hideIdleBadge?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -372,6 +384,7 @@ export function ConnectedAgyBotLiveStatusStrip({
   botId,
   compact,
   showBudgetOk,
+  hideIdleBadge,
   className,
 }: ConnectedAgyBotLiveStatusStripProps) {
   const presence = useAgyBotPresence(environmentId, botId);
@@ -390,6 +403,7 @@ export function ConnectedAgyBotLiveStatusStrip({
       presence={presence}
       compact={compact}
       showBudgetOk={showBudgetOk}
+      hideIdleBadge={hideIdleBadge}
       onResumeBot={
         botId !== null && updateProfile.allowed ? () => void handleSetPaused(false) : undefined
       }

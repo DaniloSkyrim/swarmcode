@@ -40,7 +40,7 @@ import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import {
   useAgyNeedsYouActionPermissions,
   useDismissAgyNeedsYou,
@@ -158,7 +158,6 @@ export function AgyNeedsYouItemCard({
   const [questionText, setQuestionText] = useState("");
   const [redirectOpen, setRedirectOpen] = useState(false);
   const [redirectInstruction, setRedirectInstruction] = useState("");
-  const [snoozeOpen, setSnoozeOpen] = useState(false);
 
   const runResolve = async (
     input: AgyNeedsYouResolveInput,
@@ -180,7 +179,6 @@ export function AgyNeedsYouItemCard({
   };
 
   const runSnooze = async (durationMinutes: number) => {
-    setSnoozeOpen(false);
     setBusy(true);
     setFeedbackError(null);
     const result = await snoozeAction.run({ itemId: item.id, durationMinutes });
@@ -662,8 +660,8 @@ export function AgyNeedsYouItemCard({
         <div className="flex flex-wrap items-center gap-1.5">
           {isOpen ? (
             <>
-              <Popover open={snoozeOpen} onOpenChange={setSnoozeOpen}>
-                <PopoverTrigger
+              <Menu>
+                <MenuTrigger
                   render={
                     <Button size="xs" variant="ghost-muted" disabled={busy || !canSnoozeItem}>
                       <AlarmClockIcon aria-hidden />
@@ -671,27 +669,19 @@ export function AgyNeedsYouItemCard({
                     </Button>
                   }
                 />
-                <PopoverPopup side="top" align="end">
-                  <div className="flex flex-col gap-1 p-1">
-                    {SNOOZE_PRESETS_MINUTES.map((minutes) => (
-                      <Button
-                        key={minutes}
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => {
-                          void runSnooze(minutes);
-                        }}
-                      >
-                        {minutes === 15
-                          ? gt`15 minutes`
-                          : minutes === 60
-                            ? gt`1 hour`
-                            : gt`4 hours`}
-                      </Button>
-                    ))}
-                  </div>
-                </PopoverPopup>
-              </Popover>
+                <MenuPopup side="top" align="end">
+                  {SNOOZE_PRESETS_MINUTES.map((minutes) => (
+                    <MenuItem
+                      key={minutes}
+                      onClick={() => {
+                        void runSnooze(minutes);
+                      }}
+                    >
+                      {minutes === 15 ? gt`15 minutes` : minutes === 60 ? gt`1 hour` : gt`4 hours`}
+                    </MenuItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
 
               <Button
                 size="xs"

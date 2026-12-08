@@ -189,6 +189,7 @@ export function BotWorkspaceHeaderActions({
       <AgyBotRunControlBar
         botId={bot.id}
         environmentId={environmentId ?? null}
+        showStatusBadge={false}
         threadId={threadId ?? null}
       />
       <AgyEscalateToSwarmButton

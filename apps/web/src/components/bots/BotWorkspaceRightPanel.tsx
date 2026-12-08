@@ -335,6 +335,7 @@ export function BotWorkspaceRightPanel(props: BotWorkspaceRightPanelProps) {
           <ConnectedAgyBotLiveStatusStrip
             environmentId={props.environmentId}
             botId={props.bot.id}
+            hideIdleBadge
             className="pt-1"
           />
         </div>

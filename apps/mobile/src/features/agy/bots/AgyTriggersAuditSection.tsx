@@ -186,13 +186,13 @@ function TriggersPanel(props: { readonly environmentId: EnvironmentId; readonly 
         setCronMisfire(trigger.config.misfire);
         break;
       case "repo_change":
-        setProjectIdInput(String(trigger.config.projectId));
+        setProjectIdInput(trigger.config.projectId ? String(trigger.config.projectId) : "");
         setBranchPattern(trigger.config.branchPattern ?? "");
         setPathGlobs(trigger.config.pathGlobs.join(", "));
         setDebounceSec(String(trigger.config.debounceSec));
         break;
       case "pr_event":
-        setProjectIdInput(String(trigger.config.projectId));
+        setProjectIdInput(trigger.config.projectId ? String(trigger.config.projectId) : "");
         setPrEvents(trigger.config.events);
         break;
       case "bot_handoff":

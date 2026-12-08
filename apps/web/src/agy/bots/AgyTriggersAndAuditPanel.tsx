@@ -179,7 +179,7 @@ function draftFromTrigger(trigger: AgyBotTrigger, defaultProjectId: string): Tri
     case "repo_change":
       return {
         ...common,
-        projectId: trigger.config.projectId,
+        projectId: trigger.config.projectId ?? defaultProjectId,
         branchPattern: trigger.config.branchPattern ?? "",
         pathGlobsText: trigger.config.pathGlobs.join(", "),
         debounceSec: trigger.config.debounceSec,
@@ -187,7 +187,7 @@ function draftFromTrigger(trigger: AgyBotTrigger, defaultProjectId: string): Tri
     case "pr_event":
       return {
         ...common,
-        projectId: trigger.config.projectId,
+        projectId: trigger.config.projectId ?? defaultProjectId,
         prEvents: trigger.config.events,
       };
     case "bot_handoff":
@@ -1090,6 +1090,7 @@ export function AgyTriggersAndAuditPanel({
                 keyExtractor={(record) => record.id}
                 estimatedItemSize={104}
                 recycleItems
+                style={{ height: 384, width: "100%" }}
                 renderItem={({ item }) => <div className="pb-2">{renderAuditRow(item)}</div>}
               />
             </div>

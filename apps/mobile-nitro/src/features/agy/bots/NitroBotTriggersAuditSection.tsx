@@ -83,14 +83,14 @@ function triggerToDraft(trigger: AgyBotTrigger): BotTriggerDraft {
       : {}),
     ...(trigger.config.kind === "repo_change"
       ? {
-          projectId: String(trigger.config.projectId),
+          projectId: trigger.config.projectId ? String(trigger.config.projectId) : "",
           branchPattern: trigger.config.branchPattern ?? "",
           pathGlobsText: trigger.config.pathGlobs.join(", "),
         }
       : {}),
     ...(trigger.config.kind === "pr_event"
       ? {
-          projectId: String(trigger.config.projectId),
+          projectId: trigger.config.projectId ? String(trigger.config.projectId) : "",
           prEvents: trigger.config.events,
         }
       : {}),

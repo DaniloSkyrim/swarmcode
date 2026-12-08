@@ -142,6 +142,10 @@ export function AgyWorkflowStepsEditor({
   const replayWorkflow = useReplayAgyWorkflow(environmentId);
 
   const [stepsOverride, setStepsOverride] = useState<readonly AgyWorkflowStep[] | null>(null);
+  const [savedState, setSavedState] = useState<{
+    readonly steps: readonly AgyWorkflowStep[];
+    readonly version: number;
+  } | null>(null);
   const [changeNote, setChangeNote] = useState("");
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -154,7 +158,11 @@ export function AgyWorkflowStepsEditor({
 
   if (!available || environmentId === null || botId === null) return null;
 
-  const steps = stepsOverride ?? initialSteps;
+  const activeSavedSteps =
+    savedState !== null && (version === undefined || version <= savedState.version)
+      ? savedState.steps
+      : null;
+  const steps = stepsOverride ?? activeSavedSteps ?? initialSteps;
   const dirty = stepsOverride !== null;
 
   const parameterNames: string[] = [];
@@ -230,9 +238,14 @@ export function AgyWorkflowStepsEditor({
       });
       return;
     }
+    const persistedSteps =
+      result._tag === "Success" ? (result.value.version.steps ?? [...steps]) : [...steps];
+    const persistedVersion =
+      result._tag === "Success" ? result.value.version.version : (version ?? 1);
+    setSavedState({ steps: persistedSteps, version: persistedVersion });
     setStepsOverride(null);
     setChangeNote("");
-    onStepsSaved?.(steps);
+    onStepsSaved?.(persistedSteps);
     setFeedback({ tone: "info", message: gt`Workflow steps saved as a new playbook version.` });
   };
 
@@ -570,9 +583,6 @@ export function ConnectedAgyWorkflowStepsEditor({
   const versions = versionsQuery.data?.versions ?? [];
   const latestVersion = versions[0] ?? null;
   const fetchedSteps = latestVersion?.steps ?? [];
-  const stepsSignature = fetchedSteps
-    .map((step) => `${step.stepId}:${step.label}:${step.enabled ? "1" : "0"}`)
-    .join("|");
 
   return (
     <div
@@ -610,7 +620,7 @@ export function ConnectedAgyWorkflowStepsEditor({
         <p className="text-xs text-muted-foreground">{gt`Loading saved workflow steps...`}</p>
       ) : (
         <AgyWorkflowStepsEditor
-          key={`${activePlaybook.slug}:${latestVersion?.version ?? 0}:${stepsSignature}`}
+          key={activePlaybook.slug}
           environmentId={environmentId}
           botId={botId}
           playbookSlug={activePlaybook.slug}

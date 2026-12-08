@@ -4,6 +4,9 @@ import {
   type AgyBotArchetypeHatchInput,
   type AgyBotArchetypeHatchResult,
   type AgyBotArchetypeId,
+  type AgyBotTriggerConfig,
+  type AgyBotTriggerDraftConfig,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -44,6 +47,55 @@ export class AgyBotArchetypeNotFoundError extends Schema.TaggedError<AgyBotArche
 
 const decodeArchetypeSpec = Schema.decodeUnknownSync(AgyBotArchetypeSpec);
 const encodeJsonUnknown = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+function materializeStarterTriggerConfig(
+  draftConfig: AgyBotTriggerDraftConfig,
+  defaultProjectId?: ProjectId,
+): AgyBotTriggerConfig {
+  switch (draftConfig.kind) {
+    case "cron":
+      return {
+        kind: "cron",
+        expression: draftConfig.expression,
+        timezone: draftConfig.timezone ?? "UTC",
+        misfire: draftConfig.misfire ?? "skip",
+      };
+    case "repo_change": {
+      const projectId = draftConfig.projectId ?? defaultProjectId;
+      return {
+        kind: "repo_change",
+        ...(projectId === undefined ? {} : { projectId }),
+        ...(draftConfig.branchPattern === undefined
+          ? {}
+          : { branchPattern: draftConfig.branchPattern }),
+        pathGlobs: draftConfig.pathGlobs ? [...draftConfig.pathGlobs] : [],
+        debounceSec: Math.max(1, Math.min(3_600, Math.round(draftConfig.debounceSec ?? 60))),
+      };
+    }
+    case "pr_event": {
+      const projectId = draftConfig.projectId ?? defaultProjectId;
+      return {
+        kind: "pr_event",
+        ...(projectId === undefined ? {} : { projectId }),
+        events: draftConfig.events.length > 0 ? [...draftConfig.events] : ["opened"],
+      };
+    }
+    case "bot_handoff":
+      return {
+        kind: "bot_handoff",
+        ...(draftConfig.fromBotIds === undefined
+          ? {}
+          : { fromBotIds: [...draftConfig.fromBotIds] }),
+        ...(draftConfig.tagFilter === undefined ? {} : { tagFilter: draftConfig.tagFilter }),
+      };
+    case "swarm_completed":
+      return {
+        kind: "swarm_completed",
+        onlyWhenParticipating: draftConfig.onlyWhenParticipating,
+        originBotOnly: draftConfig.originBotOnly,
+      };
+  }
+}
 
 const CURATED_ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
   decodeArchetypeSpec({
@@ -614,7 +666,7 @@ const make = Effect.gen(function* () {
           ) VALUES (
             ${playbookVersionId}, ${bot.id}, ${playbook.slug}, 1,
             ${playbook.title}, ${playbook.description}, ${playbook.content},
-            ${null}, ${`Seeded from archetype ${spec.id}`}, 'archetype', ${now}
+            ${null}, ${`Seeded from archetype ${spec.id}`}, 'bot', ${now}
           )
         `.pipe(
           Effect.mapError(
@@ -630,9 +682,11 @@ const make = Effect.gen(function* () {
       }
 
       let seededTriggerCount = 0;
+      const defaultProjectId = input.projectIds?.[0];
       for (const draft of spec.starterTriggerDrafts) {
         const enabled = input.enableStarterTriggers === true || draft.enabledByDefault ? 1 : 0;
-        const configJson = yield* encodeJsonUnknown(draft.config).pipe(
+        const materializedConfig = materializeStarterTriggerConfig(draft.config, defaultProjectId);
+        const configJson = yield* encodeJsonUnknown(materializedConfig).pipe(
           Effect.mapError(
             (cause) =>
               new AgyBotArchetypeError({
@@ -647,12 +701,12 @@ const make = Effect.gen(function* () {
           INSERT INTO agy_bot_triggers (
             id, bot_id, name, kind, enabled, paused_by_archive, config_json,
             prompt, playbook_slug, last_triggered_at, next_run_at, run_count,
-            last_status, last_error, updated_at
+            last_status, last_error, created_at, updated_at
           ) VALUES (
             ${triggerId}, ${bot.id}, ${draft.name}, ${draft.kind},
             ${enabled}, 0, ${configJson},
             ${draft.prompt}, ${draft.playbookSlug ?? null}, ${null}, ${null}, 0,
-            ${null}, ${null}, ${now}
+            ${null}, ${null}, ${now}, ${now}
           )
         `.pipe(
           Effect.mapError(

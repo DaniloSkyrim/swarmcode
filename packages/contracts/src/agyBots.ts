@@ -972,7 +972,7 @@ export const AgyBotTriggerConfig = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("repo_change"),
-    projectId: ProjectId,
+    projectId: Schema.optional(ProjectId),
     branchPattern: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
     pathGlobs: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
       Schema.isMaxLength(32),
@@ -981,7 +981,7 @@ export const AgyBotTriggerConfig = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("pr_event"),
-    projectId: ProjectId,
+    projectId: Schema.optional(ProjectId),
     events: Schema.Array(AgyBotPrEventType).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
   }),
   Schema.Struct({

@@ -80,18 +80,25 @@ function parseStepsJson(json: string | null): ReadonlyArray<AgyWorkflowStep> | n
   }
 }
 
+function normalizeCreatedBy(raw: string | null | undefined): AgyPlaybookVersionCreatedBy {
+  if (raw === "user" || raw === "bot" || raw === "swarm_distill") {
+    return raw;
+  }
+  return "bot";
+}
+
 function rowToVersion(row: PlaybookVersionRow): AgyPlaybookVersion {
   return {
     id: row.id,
     botId: row.bot_id as BotId,
     playbookSlug: row.playbook_slug,
-    version: Number(row.version),
-    title: row.title,
+    version: Math.max(1, Math.trunc(Number(row.version) || 1)),
+    title: row.title.trim() || row.playbook_slug,
     description: row.description,
     content: row.content,
     steps: parseStepsJson(row.steps_json),
     changeNote: row.change_note,
-    createdBy: row.created_by as AgyPlaybookVersionCreatedBy,
+    createdBy: normalizeCreatedBy(row.created_by),
     createdAt: row.created_at,
   };
 }

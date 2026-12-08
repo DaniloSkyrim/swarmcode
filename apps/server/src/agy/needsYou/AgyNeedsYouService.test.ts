@@ -1114,6 +1114,36 @@ describe("AgyNeedsYouService", () => {
             },
           ]);
 
+          // 3b. switch_fallback_model extracts reasoningEffort from array-form ProviderOptionSelections
+          const arrayEffortItem = yield* ny.upsertItem({
+            id: "swarm-failover:swarm-ny-1:builder:array_effort",
+            kind: "failure_alert",
+            source: "swarm",
+            priority: "high",
+            swarmId: "swarm-ny-1",
+            memberName,
+            threadId: workerThreadId,
+            title: "Swarm @builder hit usage limit with effort",
+            summary: "Quota exceeded",
+          });
+          const switchedWithEffort = yield* ny.resolve({
+            itemId: arrayEffortItem.id,
+            actionType: "switch_fallback_model",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5.4",
+              options: [{ id: "reasoningEffort", value: "high" }],
+            },
+          });
+          expect(switchedWithEffort.resolved).toBe(true);
+          expect(modelSwitched.at(-1)).toEqual({
+            name: "builder",
+            model: "codex/gpt-5.4",
+            reasoningEffort: "high",
+            stopIfWorking: true,
+            resume: true,
+          });
+
           // 4. [R5-NB1] Dismissing an already-terminal auth_handoff skips releaseAuthHandoffResources
           const handoff = yield* ny.requestHumanHandoff({
             botId: null,

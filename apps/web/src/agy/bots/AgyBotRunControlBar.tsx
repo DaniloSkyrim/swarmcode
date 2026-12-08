@@ -21,6 +21,7 @@ export interface AgyBotRunControlBarProps {
   readonly botId: BotId | null;
   readonly threadId?: ThreadId | null | undefined;
   readonly initialPaused?: boolean | undefined;
+  readonly showStatusBadge?: boolean | undefined;
 }
 
 export function AgyBotRunControlBar({
@@ -28,6 +29,7 @@ export function AgyBotRunControlBar({
   botId,
   threadId = null,
   initialPaused = false,
+  showStatusBadge = true,
 }: AgyBotRunControlBarProps) {
   const gt = useGT();
   const available = useAgyBotsV2Available(environmentId);
@@ -100,9 +102,11 @@ export function AgyBotRunControlBar({
 
   return (
     <div data-slot="bot-run-control-bar" className="flex flex-wrap items-center gap-1.5">
-      <Badge size="sm" variant={isPaused ? "warning" : isRunning ? "info" : "secondary"}>
-        {isPaused ? gt`Paused` : isRunning ? gt`Active` : gt`Idle`}
-      </Badge>
+      {showStatusBadge || isPaused ? (
+        <Badge size="sm" variant={isPaused ? "warning" : isRunning ? "info" : "secondary"}>
+          {isPaused ? gt`Paused` : isRunning ? gt`Active` : gt`Idle`}
+        </Badge>
+      ) : null}
 
       <Button
         size="xs"

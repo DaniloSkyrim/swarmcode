@@ -306,9 +306,9 @@ function parseLeadingSwarmDirectives(tail: string): ParsedLeadingSwarmDirectives
     }
 
     const roleModelMatch = SWARM_ROLE_MODEL_TOKEN_PATTERN.exec(slice);
-    const role = roleModelMatch?.[1];
+    const role = roleModelMatch?.[1]?.replace(/^@+/u, "");
     const model = roleModelMatch?.[2];
-    if (roleModelMatch !== null && role !== undefined && model !== undefined) {
+    if (roleModelMatch !== null && role !== undefined && role.length > 0 && model !== undefined) {
       roleModels[role] = model;
       matchedAny = true;
       cursor += roleModelMatch[0].length;
@@ -377,7 +377,7 @@ function formatSwarmDirectiveTokens(directives: SwarmDirectivesState): string[] 
     tokens.push(`--budget=${directives.budget}`);
   }
   for (const [rawRole, rawModel] of Object.entries(directives.roleModels)) {
-    const role = sanitizeRoleModelToken(rawRole);
+    const role = sanitizeRoleModelToken(rawRole).replace(/^@+/u, "");
     const model = sanitizeRoleModelToken(rawModel);
     if (role.length > 0 && model.length > 0) {
       tokens.push(`--role-model=${role}=${model}`);

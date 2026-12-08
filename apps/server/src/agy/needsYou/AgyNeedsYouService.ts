@@ -321,6 +321,43 @@ function defaultQuickActionsForKind(kind: AgyNeedsYouKind): ReadonlyArray<AgyNee
   }
 }
 
+const REASONING_EFFORT_OPTION_KEYS = [
+  "reasoningEffort",
+  "effort",
+  "thought_level",
+  "thinkingLevel",
+] as const;
+const REASONING_EFFORT_OPTION_KEY_SET = new Set<string>(REASONING_EFFORT_OPTION_KEYS);
+
+function extractReasoningEffortFromOptions(options: unknown): string | undefined {
+  if (options === undefined || options === null) return undefined;
+  if (Array.isArray(options)) {
+    for (const entry of options) {
+      if (entry === null || typeof entry !== "object") continue;
+      const record = entry as { readonly id?: unknown; readonly value?: unknown };
+      if (
+        typeof record.id === "string" &&
+        REASONING_EFFORT_OPTION_KEY_SET.has(record.id) &&
+        typeof record.value === "string" &&
+        record.value.trim().length > 0
+      ) {
+        return record.value.trim();
+      }
+    }
+    return undefined;
+  }
+  if (typeof options === "object") {
+    const record = options as Record<string, unknown>;
+    for (const key of REASONING_EFFORT_OPTION_KEYS) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim().length > 0) {
+        return value.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
 interface ProfilePermitWaiter {
   readonly holderId: string;
   readonly deferred: Deferred.Deferred<void>;
@@ -1532,16 +1569,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
 
         let dispatchedCommandId: CommandId | null = null;
         if (isSwarmMemberItem) {
-          const rawEffort =
-            nextSelection.options !== undefined &&
-            typeof nextSelection.options === "object" &&
-            nextSelection.options !== null
-              ? (nextSelection.options as { readonly reasoningEffort?: unknown }).reasoningEffort
-              : undefined;
-          const reasoningEffort =
-            typeof rawEffort === "string" && rawEffort.trim().length > 0
-              ? rawEffort.trim()
-              : undefined;
+          const reasoningEffort = extractReasoningEffortFromOptions(nextSelection.options);
           yield* swarm
             .userSetModel(item.threadId, {
               name: item.memberName,

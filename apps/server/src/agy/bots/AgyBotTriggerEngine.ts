@@ -123,15 +123,109 @@ interface TriggerRow {
   readonly updated_at: string;
 }
 
+const VALID_PR_EVENTS = new Set<AgyBotPrEventType>([
+  "opened",
+  "review_requested",
+  "checks_failed",
+  "merged",
+]);
+
+function trimOptionalString(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  return trimmed.slice(0, maxLength);
+}
+
+function normalizeTriggerConfig(kind: AgyBotTriggerKind, rawConfig: unknown): AgyBotTriggerConfig {
+  const raw =
+    rawConfig !== null && typeof rawConfig === "object"
+      ? (rawConfig as Record<string, unknown>)
+      : {};
+  switch (kind) {
+    case "cron":
+      return {
+        kind: "cron",
+        expression: trimOptionalString(raw.expression, 120) ?? "0 9 * * 1-5",
+        timezone: trimOptionalString(raw.timezone, 100) ?? "UTC",
+        misfire: raw.misfire === "run_once" ? "run_once" : "skip",
+      };
+    case "repo_change": {
+      const projectId = trimOptionalString(raw.projectId, 200) as ProjectId | undefined;
+      const branchPattern = trimOptionalString(raw.branchPattern, 128);
+      const pathGlobs = Array.isArray(raw.pathGlobs)
+        ? raw.pathGlobs
+            .map((entry) => trimOptionalString(entry, 200))
+            .filter((entry): entry is string => entry !== undefined)
+            .slice(0, 32)
+        : [];
+      const rawDebounce = Number(raw.debounceSec);
+      const debounceSec = Number.isFinite(rawDebounce)
+        ? Math.max(1, Math.min(3_600, Math.round(rawDebounce)))
+        : 60;
+      return {
+        kind: "repo_change",
+        ...(projectId === undefined ? {} : { projectId }),
+        ...(branchPattern === undefined ? {} : { branchPattern }),
+        pathGlobs,
+        debounceSec,
+      };
+    }
+    case "pr_event": {
+      const projectId = trimOptionalString(raw.projectId, 200) as ProjectId | undefined;
+      const rawEvents = Array.isArray(raw.events) ? raw.events : [];
+      const events = rawEvents
+        .filter(
+          (entry): entry is AgyBotPrEventType =>
+            typeof entry === "string" && VALID_PR_EVENTS.has(entry as AgyBotPrEventType),
+        )
+        .slice(0, 8);
+      return {
+        kind: "pr_event",
+        ...(projectId === undefined ? {} : { projectId }),
+        events: events.length > 0 ? events : ["opened"],
+      };
+    }
+    case "bot_handoff": {
+      const fromBotIds = Array.isArray(raw.fromBotIds)
+        ? raw.fromBotIds
+            .map((entry) => trimOptionalString(entry, 200))
+            .filter((entry): entry is string => entry !== undefined)
+            .slice(0, 50)
+            .map((entry) => entry as BotId)
+        : undefined;
+      const tagFilter = trimOptionalString(raw.tagFilter, 100);
+      return {
+        kind: "bot_handoff",
+        ...(fromBotIds === undefined ? {} : { fromBotIds }),
+        ...(tagFilter === undefined ? {} : { tagFilter }),
+      };
+    }
+    case "swarm_completed":
+      return {
+        kind: "swarm_completed",
+        onlyWhenParticipating: Boolean(raw.onlyWhenParticipating),
+        originBotOnly: Boolean(raw.originBotOnly),
+      };
+  }
+}
+
 function rowToTrigger(row: TriggerRow): AgyBotTrigger {
-  const config = JSON.parse(row.config_json) as AgyBotTriggerConfig;
+  const kind = row.kind as AgyBotTriggerKind;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(row.config_json) as unknown;
+  } catch {
+    parsed = null;
+  }
+  const config = normalizeTriggerConfig(kind, parsed);
   return {
     id: row.id,
     botId: row.bot_id as BotId,
     name: row.name,
     enabled: row.enabled === 1,
     pausedByArchive: row.paused_by_archive === 1,
-    kind: row.kind as AgyBotTriggerKind,
+    kind,
     prompt: row.prompt,
     playbookSlug: row.playbook_slug,
     config,
@@ -826,7 +920,7 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
     const byProject = new Map<ProjectId, Array<AgyBotTrigger>>();
     for (const row of rows) {
       const trigger = rowToTrigger(row);
-      if (trigger.config.kind !== "repo_change") continue;
+      if (trigger.config.kind !== "repo_change" || trigger.config.projectId === undefined) continue;
       const listForProj = byProject.get(trigger.config.projectId) ?? [];
       listForProj.push(trigger);
       byProject.set(trigger.config.projectId, listForProj);
@@ -917,7 +1011,7 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
     const byProject = new Map<ProjectId, Array<AgyBotTrigger>>();
     for (const row of rows) {
       const trigger = rowToTrigger(row);
-      if (trigger.config.kind !== "pr_event") continue;
+      if (trigger.config.kind !== "pr_event" || trigger.config.projectId === undefined) continue;
       const listForProj = byProject.get(trigger.config.projectId) ?? [];
       listForProj.push(trigger);
       byProject.set(trigger.config.projectId, listForProj);

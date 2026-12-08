@@ -479,33 +479,35 @@ vi.mock("~/state/agyBotsV2", () => ({
   ) => {
     const slug = input?.playbookSlug ?? "release-flow";
     const versions =
-      slug === "triage-check"
-        ? [
-            {
-              id: "pbv-triage-1",
-              botId: BOT_ID,
-              playbookSlug: "triage-check",
-              version: 1,
-              title: "Triage Check",
-              description: "Daily triage playbook",
-              content: "1. Inspect alerts",
-              steps: [
-                {
-                  stepId: "triage-step-1",
-                  action: "navigate" as const,
-                  label: "Open Alerts Board",
-                  enabled: true,
-                  url: "https://alerts.example.com",
-                  timestamp: NOW,
-                  dataTestId: "alerts-grid",
-                },
-              ],
-              changeNote: "Triage v1 snapshot",
-              createdBy: "user" as const,
-              createdAt: NOW,
-            },
-          ]
-        : SAMPLE_PLAYBOOK_VERSIONS;
+      slug === "brand-new-playbook"
+        ? []
+        : slug === "triage-check"
+          ? [
+              {
+                id: "pbv-triage-1",
+                botId: BOT_ID,
+                playbookSlug: "triage-check",
+                version: 1,
+                title: "Triage Check",
+                description: "Daily triage playbook",
+                content: "1. Inspect alerts",
+                steps: [
+                  {
+                    stepId: "triage-step-1",
+                    action: "navigate" as const,
+                    label: "Open Alerts Board",
+                    enabled: true,
+                    url: "https://alerts.example.com",
+                    timestamp: NOW,
+                    dataTestId: "alerts-grid",
+                  },
+                ],
+                changeNote: "Triage v1 snapshot",
+                createdBy: "user" as const,
+                createdAt: NOW,
+              },
+            ]
+          : SAMPLE_PLAYBOOK_VERSIONS;
     return {
       data:
         input === null
@@ -629,6 +631,16 @@ describe("M3 Web Autonomy & Inbox UI", () => {
         decision: "accept",
       }),
     );
+
+    // Snooze menu opens [role="menuitem"] presets and triggers snooze RPC cleanly (E2E-B3)
+    await userEvent.click(screen.getByRole("button", { name: "Snooze" }).first());
+    const snoozePreset = page.getByRole("menuitem", { name: "15 minutes" });
+    await expect.element(snoozePreset).toBeVisible();
+    await userEvent.click(snoozePreset);
+    expect(mocks.snoozeRun).toHaveBeenCalledWith({
+      itemId: "ny-auth-1",
+      durationMinutes: 15,
+    });
 
     // 1-click structured question answer uses exact questionId key
     await userEvent.click(screen.getByRole("button", { name: "Canary 10%" }));
@@ -920,6 +932,38 @@ describe("M3 Web Autonomy & Inbox UI", () => {
         version: 1,
       }),
     );
+  });
+
+  it("ConnectedAgyWorkflowStepsEditor adds and saves steps even when a playbook has no saved versions yet (E2E-B3)", async () => {
+    setupMocks();
+    const playbooks = [{ slug: "brand-new-playbook", title: "Brand New Playbook" }];
+    await using screen = await render(
+      <ConnectedAgyWorkflowStepsEditor
+        environmentId={ENV_PRIMARY}
+        botId={BOT_ID}
+        playbooks={playbooks}
+      />,
+    );
+
+    await expect
+      .element(screen.getByText("No recorded browser workflow steps on this playbook version."))
+      .toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add Step" }));
+    await expect.element(screen.getByText("#1")).toBeVisible();
+    await expect.element(screen.getByLabelText("Step label")).toHaveValue("Step 1");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Steps" }));
+    expect(mocks.updateStepsRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: BOT_ID,
+        playbookSlug: "brand-new-playbook",
+        steps: [expect.objectContaining({ action: "navigate", label: "Step 1", enabled: true })],
+      }),
+    );
+    await expect
+      .element(screen.getByText("Workflow steps saved as a new playbook version."))
+      .toBeVisible();
   });
 
   it("convertRecordedWorkflowSteps preserves all semantic Playwright locators and redaction flags", () => {

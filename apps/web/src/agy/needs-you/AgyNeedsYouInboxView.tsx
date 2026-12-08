@@ -266,12 +266,13 @@ export function AgyNeedsYouInboxView({
           </Empty>
         </div>
       ) : visibleItems.length > 25 ? (
-        <div className="min-h-0 flex-1">
+        <div className="flex min-h-72 flex-1 flex-col overflow-hidden">
           <LegendList
             data={visibleItems}
             keyExtractor={(item) => `${item.environmentId}:${item.id}`}
             estimatedItemSize={190}
             recycleItems
+            style={{ height: "100%", minHeight: 288, width: "100%" }}
             renderItem={({ item }) => <div className="pb-3">{renderCard(item)}</div>}
           />
         </div>

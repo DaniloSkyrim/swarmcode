@@ -315,6 +315,21 @@ describe("Swarm v2 composer strategy helpers", () => {
     expect(extractSwarmBudgetPresetFromComposerText(reordered)).toBe("standard");
     expect(extractSwarmRoleModelsFromComposerText(reordered)).toEqual({ builder: "gpt-5.4" });
 
+    // Strips leading "@" from role names when extracting or serializing role-model directives.
+    expect(
+      extractSwarmRoleModelsFromComposerText(
+        "/swarm --role-model=@backend=codex/gpt-5.4 --role-model=@@critic=claude/opus Ship",
+      ),
+    ).toEqual({
+      backend: "codex/gpt-5.4",
+      critic: "claude/opus",
+    });
+    expect(
+      applySwarmRoleModelsToComposerText("/swarm Ship", {
+        "@backend": "codex/gpt-5.4",
+      }),
+    ).toBe("/swarm --role-model=backend=codex/gpt-5.4 Ship");
+
     // Ignores directives on non-board prompts.
     expect(extractSwarmBudgetPresetFromComposerText("/plan --budget=deep Build auth")).toBeNull();
     expect(extractSwarmRoleModelsFromComposerText("plain text --role-model=a=b")).toEqual({});

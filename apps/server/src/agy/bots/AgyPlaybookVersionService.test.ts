@@ -1,10 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { BotHandle, BotId, type AgyWorkflowStep, type BotRecord } from "@t3tools/contracts";
+import {
+  AgyPlaybookRollbackResult,
+  AgyPlaybookSaveVersionResult,
+  AgyPlaybookVersionsListResult,
+  BotHandle,
+  BotId,
+  type AgyWorkflowStep,
+  type BotRecord,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as BotMemoryService from "../../bots/BotMemoryService.ts";
 import * as BotStore from "../../bots/BotStore.ts";
@@ -173,6 +182,45 @@ describe("AgyPlaybookVersionService", () => {
           });
           expect(clearedSteps.version.version).toBe(6);
           expect(clearedSteps.version.steps).toBeNull();
+
+          // E2E-B1 regression: RPC response schemas MUST encode snapshots, rollbacks,
+          // and legacy SQLite rows containing invalid created_by values like 'archetype'/'system'.
+          const db = yield* AgyDatabase.AgyDatabase;
+          yield* db.sql`
+            INSERT INTO agy_playbook_versions (
+              id, bot_id, playbook_slug, version, title, description, content,
+              steps_json, change_note, created_by, created_at
+            ) VALUES (
+              'pbv:legacy-archetype', ${BOT_ID}, 'legacy-playbook', 1,
+              'Legacy Archetype Playbook', NULL, '# Legacy',
+              NULL, 'Seeded from archetype', 'archetype', ${NOW}
+            ), (
+              'pbv:legacy-system', ${BOT_ID}, 'legacy-playbook', 2,
+              'Legacy System Playbook', NULL, '# Legacy v2',
+              NULL, 'Legacy sync', 'system', ${NOW}
+            )
+          `;
+
+          const encodeList = Schema.encodeEffect(AgyPlaybookVersionsListResult);
+          const encodeSave = Schema.encodeEffect(AgyPlaybookSaveVersionResult);
+          const encodeRollback = Schema.encodeEffect(AgyPlaybookRollbackResult);
+
+          expect(yield* encodeSave(savedV2)).toBeDefined();
+          expect(yield* encodeRollback(rolled)).toBeDefined();
+
+          const deployList = yield* service.versions({
+            botId: BOT_ID,
+            playbookSlug: "deploy-check",
+          });
+          expect(yield* encodeList(deployList)).toBeDefined();
+
+          const legacyList = yield* service.versions({
+            botId: BOT_ID,
+            playbookSlug: "legacy-playbook",
+          });
+          expect(legacyList.versions).toHaveLength(2);
+          expect(legacyList.versions.every((v) => v.createdBy === "bot")).toBe(true);
+          expect(yield* encodeList(legacyList)).toBeDefined();
         }).pipe(Effect.provide(testLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

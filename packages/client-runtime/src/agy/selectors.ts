@@ -1218,6 +1218,38 @@ const SWARM_STRATEGY_PRESET_BY_MODE: Readonly<
   adversarial: SWARM_STRATEGY_PRESETS[3]!,
 };
 
+export const AGY_SWARM_BUDGET_PRESETS: Readonly<
+  Record<"light" | "standard" | "deep", AgyOperationalBudget>
+> = {
+  light: {
+    maxTokensPerRun: 200_000,
+    maxTurnsPerRun: 20,
+    maxDurationSec: 900,
+    maxDailyTokens: null,
+    maxDailySpendUsd: 3,
+    warningThresholdPct: 80,
+    onExceed: "pause_and_ask",
+  },
+  standard: {
+    maxTokensPerRun: 1_000_000,
+    maxTurnsPerRun: 60,
+    maxDurationSec: 3_600,
+    maxDailyTokens: null,
+    maxDailySpendUsd: 12,
+    warningThresholdPct: 80,
+    onExceed: "pause_and_ask",
+  },
+  deep: {
+    maxTokensPerRun: 3_000_000,
+    maxTurnsPerRun: 150,
+    maxDurationSec: 10_800,
+    maxDailyTokens: null,
+    maxDailySpendUsd: 35,
+    warningThresholdPct: 85,
+    onExceed: "warn",
+  },
+};
+
 export function getSwarmStrategyPreset(mode: AgySwarmStrategyMode): AgySwarmStrategyPreset {
   return SWARM_STRATEGY_PRESET_BY_MODE[mode];
 }

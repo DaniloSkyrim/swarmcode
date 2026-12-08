@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   AGY_BOT_ARCHETYPE_IDS,
+  AgyBotTriggerConfig,
+  AgyPlaybookVersionCreatedBy,
   BotHandle,
   BotId,
   ProviderInstanceId,
@@ -18,6 +20,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as BotMemoryService from "../../bots/BotMemoryService.ts";
@@ -30,6 +33,9 @@ import * as AgyBotStructuredMemoryService from "./AgyBotStructuredMemoryService.
 import * as AgyBudgetStore from "./AgyBudgetStore.ts";
 
 const NOW = "2026-12-07T00:30:00.000Z";
+const decodePlaybookCreatedBy = Schema.decodeUnknownEffect(AgyPlaybookVersionCreatedBy);
+const decodeTriggerConfig = Schema.decodeUnknownEffect(AgyBotTriggerConfig);
+const encodeTriggerConfig = Schema.encodeEffect(AgyBotTriggerConfig);
 const botId = (suffix: string) => BotId.make(`bot:${suffix}`);
 const threadId = (suffix: string) => ThreadId.make(`thread:${suffix}`);
 const runId = (suffix: string) => RunId.make(`run:${suffix}`);
@@ -683,10 +689,26 @@ describe("AgyBotArchetypeService & Cross-DB lifecycle cleanup", () => {
           const triggerRows = yield* agyDb.sql<{
             readonly enabled: number;
             readonly paused_by_archive: number;
+            readonly config_json: string;
           }>`
-          SELECT enabled, paused_by_archive FROM agy_bot_triggers WHERE bot_id = ${hatched.bot.id}
+          SELECT enabled, paused_by_archive, config_json FROM agy_bot_triggers WHERE bot_id = ${hatched.bot.id}
         `;
           assert.equal(triggerRows[0]?.enabled, 1);
+
+          // E2E-B1 & E2E-B2 regression: hatched playbook versions & trigger configs must strictly decode/encode.
+          const pbRows = yield* agyDb.sql<{ readonly created_by: string }>`
+          SELECT created_by FROM agy_playbook_versions WHERE bot_id = ${hatched.bot.id}
+        `;
+          assert.isAbove(pbRows.length, 0);
+          for (const row of pbRows) {
+            const createdBy = yield* decodePlaybookCreatedBy(row.created_by);
+            assert.equal(createdBy, "bot");
+          }
+          for (const row of triggerRows) {
+            const parsed = yield* decodeTriggerConfig(JSON.parse(row.config_json));
+            const encoded = yield* encodeTriggerConfig(parsed);
+            assert.isDefined(encoded);
+          }
 
           // Cross-DB lifecycle reconcile: archive pauses triggers, unarchive restores, delete wipes agy data.
           const archivedRef = yield* Ref.make<Map<BotId, boolean>>(new Map());

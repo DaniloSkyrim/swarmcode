@@ -848,7 +848,7 @@ export function AgyStructuredMemoryPanel({
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
-          ) : (
+          ) : entries.length > 25 ? (
             <div
               data-testid="agy-memory-list-container"
               className="h-96 min-h-72 flex-1 overflow-hidden"
@@ -859,8 +859,14 @@ export function AgyStructuredMemoryPanel({
                 estimatedItemSize={120}
                 renderItem={renderMemoryRow}
                 recycleItems
-                style={{ height: "100%", width: "100%" }}
+                style={{ height: 384, width: "100%" }}
               />
+            </div>
+          ) : (
+            <div data-testid="agy-memory-list-container" className="flex flex-col overflow-y-auto">
+              {entries.map((entry) => (
+                <div key={entry.id}>{renderMemoryRow({ item: entry })}</div>
+              ))}
             </div>
           )}
 

@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AgyBotTriggerUpsertResult,
+  AgyBotTriggersListResult,
   BotHandle,
   BotId,
   EventId,
@@ -26,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -604,6 +607,171 @@ describe("AgyBotTriggerEngine", () => {
 
           const afterRealDone = yield* engine.list({ botId: BOT_A });
           expect(afterRealDone.triggers.find((t) => t.id === trig.trigger.id)?.runCount).toBe(1);
+        }).pipe(Effect.provide(engineLayer));
+      }),
+  );
+
+  it.effect(
+    "encodes agy.bots.triggers.list and agy.bots.triggers.upsert cleanly across all 5 trigger kinds and legacy archetype drafts (E2E-B2)",
+    () =>
+      Effect.gen(function* () {
+        const basePlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+        const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer));
+        const botList = [makeBot(BOT_A, "alpha", THREAD_A)];
+        const eventPubSub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+
+        const depsLayer = Layer.mergeAll(
+          basePlatform,
+          dbLayer,
+          AgyBotProfileService.layer.pipe(Layer.provide(dbLayer)),
+          AgyBotAuditService.layer.pipe(Layer.provide(Layer.mergeAll(basePlatform, dbLayer))),
+          Layer.succeed(BotService.BotService, {
+            get: ({ id }: { readonly id: BotId }) =>
+              Effect.succeed(botList.find((b) => b.id === id) ?? null),
+            list: () => Effect.succeed(botList),
+            threadOwner: (tid: ThreadId) =>
+              Effect.succeed(botList.find((b) => b.mainThreadId === tid) ?? null),
+          } as unknown as BotService.BotService["Service"]),
+          Layer.succeed(BotStore.BotStore, {
+            getBot: (id: BotId) => Effect.succeed(botList.find((b) => b.id === id) ?? null),
+            listBots: () => Effect.succeed(botList),
+          } as unknown as BotStore.BotStore["Service"]),
+          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            dispatch: () => Effect.succeed({ sequence: 1 } as never),
+          } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadShell: () => Effect.succeed(null),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(EventSink.EventSinkV2, {
+            stream: () =>
+              Stream.unwrap(Effect.map(PubSub.subscribe(eventPubSub), Stream.fromSubscription)),
+          } as unknown as EventSink.EventSinkV2["Service"]),
+          Layer.succeed(ProjectService.ProjectService, {
+            getById: () => Effect.succeedNone,
+          } as unknown as ProjectService.ProjectService["Service"]),
+          Layer.succeed(PullRequestService.PullRequestService, {
+            listPullRequests: () => Effect.succeed([]),
+          } as unknown as PullRequestService.PullRequestService["Service"]),
+        );
+
+        const engineLayer = AgyBotTriggerEngine.layer.pipe(Layer.provideMerge(depsLayer));
+        yield* Effect.gen(function* () {
+          const engine = yield* AgyBotTriggerEngine.AgyBotTriggerEngine;
+          const db = yield* AgyDatabase.AgyDatabase;
+          const encodeUpsert = Schema.encodeEffect(AgyBotTriggerUpsertResult);
+          const encodeList = Schema.encodeEffect(AgyBotTriggersListResult);
+          const decodeList = Schema.decodeUnknownEffect(AgyBotTriggersListResult);
+
+          const upserts = [
+            yield* engine.upsert({
+              botId: BOT_A,
+              name: "Cron Trigger",
+              kind: "cron",
+              prompt: "Run cron",
+              config: {
+                kind: "cron",
+                expression: "0 9 * * 1-5",
+                timezone: "UTC",
+                misfire: "skip",
+              },
+            }),
+            yield* engine.upsert({
+              botId: BOT_A,
+              name: "Repo Change Scoped",
+              kind: "repo_change",
+              prompt: "Watch repo",
+              config: {
+                kind: "repo_change",
+                projectId: ProjectId.make("project-1"),
+                branchPattern: "main",
+                pathGlobs: ["apps/**"],
+                debounceSec: 30,
+              },
+            }),
+            yield* engine.upsert({
+              botId: BOT_A,
+              name: "PR Event Unscoped",
+              kind: "pr_event",
+              prompt: "Watch PRs",
+              enabled: false,
+              config: {
+                kind: "pr_event",
+                events: ["opened", "checks_failed"],
+              },
+            }),
+            yield* engine.upsert({
+              botId: BOT_A,
+              name: "Bot Handoff",
+              kind: "bot_handoff",
+              prompt: "Handle handoff",
+              config: {
+                kind: "bot_handoff",
+                fromBotIds: [BOT_B],
+                tagFilter: "review",
+              },
+            }),
+            yield* engine.upsert({
+              botId: BOT_A,
+              name: "Swarm Completed",
+              kind: "swarm_completed",
+              prompt: "Distill learnings",
+              config: {
+                kind: "swarm_completed",
+                onlyWhenParticipating: true,
+                originBotOnly: false,
+              },
+            }),
+          ];
+
+          for (const result of upserts) {
+            expect(yield* encodeUpsert(result)).toBeDefined();
+          }
+
+          // Simulate legacy archetype-seeded rows missing cron timezone and pr_event/repo_change projectId.
+          yield* db.sql`
+            INSERT INTO agy_bot_triggers (
+              id, bot_id, name, kind, enabled, paused_by_archive, config_json,
+              prompt, playbook_slug, last_triggered_at, next_run_at, run_count,
+              last_status, last_error, updated_at
+            ) VALUES (
+              'trig:legacy-cron', ${BOT_A}, 'Legacy Cron', 'cron', 0, 0,
+              '{"kind":"cron","expression":"0 9 * * 1-5","misfire":"skip"}',
+              'Legacy cron prompt', NULL, NULL, NULL, 0, NULL, NULL, ${NOW}
+            ), (
+              'trig:legacy-pr', ${BOT_A}, 'Legacy PR', 'pr_event', 0, 0,
+              '{"kind":"pr_event","events":["checks_failed"]}',
+              'Legacy PR prompt', NULL, NULL, NULL, 0, NULL, NULL, ${NOW}
+            ), (
+              'trig:legacy-repo', ${BOT_A}, 'Legacy Repo', 'repo_change', 0, 0,
+              '{"kind":"repo_change"}',
+              'Legacy Repo prompt', NULL, NULL, NULL, 0, NULL, NULL, ${NOW}
+            )
+          `;
+
+          const listed = yield* engine.list({ botId: BOT_A });
+          expect(listed.triggers).toHaveLength(8);
+          const encoded = yield* encodeList(listed);
+          const roundTripped = yield* decodeList(encoded);
+          expect(roundTripped.triggers).toHaveLength(8);
+
+          const legacyCron = roundTripped.triggers.find((t) => t.id === "trig:legacy-cron");
+          expect(legacyCron?.config).toEqual({
+            kind: "cron",
+            expression: "0 9 * * 1-5",
+            timezone: "UTC",
+            misfire: "skip",
+          });
+          const legacyPr = roundTripped.triggers.find((t) => t.id === "trig:legacy-pr");
+          expect(legacyPr?.config).toEqual({
+            kind: "pr_event",
+            events: ["checks_failed"],
+          });
+          const legacyRepo = roundTripped.triggers.find((t) => t.id === "trig:legacy-repo");
+          expect(legacyRepo?.config).toEqual({
+            kind: "repo_change",
+            pathGlobs: [],
+            debounceSec: 60,
+          });
         }).pipe(Effect.provide(engineLayer));
       }),
   );
