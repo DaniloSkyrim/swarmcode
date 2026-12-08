@@ -23,28 +23,52 @@ import {
   PreviewStream,
   type PreviewStreamRef,
 } from "./PreviewStream.tsx";
+import {
+  resolveBrowserPreviewParams,
+  type ResolvedBrowserPreviewTarget,
+} from "../agy/needs-you/browserPreviewHandoff.logic.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 
 const NO_PICTURE_IN_PICTURE: PreviewPictureInPictureState = { supported: false, active: false };
 
 export interface BrowserPreviewInspectorProps {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadId: ThreadId | null;
   readonly tabId?: string | undefined;
+  /** Optional standalone server browser tab ID for auth handoff when `threadId === null`. */
+  readonly previewTabId?: string | undefined;
+  readonly initialUrl?: string | undefined;
   readonly onClose: () => void;
-  readonly onMaximize: (tabId: string | null) => void;
+  readonly onMaximize?: ((tabId: string | null) => void) | undefined;
 }
 
-/** apps/mobile's BrowserPreviewRouteScreen: watch and control the thread's server browser tabs. */
+export type BrowserPreviewRouteParams =
+  | DetailRoutes["ThreadBrowserPreview"]
+  | {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId | null;
+      readonly tabId?: string | undefined;
+      readonly previewTabId?: string | undefined;
+      readonly initialUrl?: string | undefined;
+    };
+
+export { resolveBrowserPreviewParams, type ResolvedBrowserPreviewTarget };
+
+const PLACEHOLDER_THREAD_ID = "" as ThreadId;
+const PLACEHOLDER_ENVIRONMENT_ID = "" as EnvironmentId;
+
+/** apps/mobile's BrowserPreviewRouteScreen: watch and control thread or standalone server browser tabs. */
 export function BrowserPreviewScreen(props?: {
   readonly inspector?: BrowserPreviewInspectorProps;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const routeParams = useRoute().params as DetailRoutes["ThreadBrowserPreview"];
+  const routeParams = useRoute().params as BrowserPreviewRouteParams | undefined;
   const inspector = props?.inspector;
-  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
-  const threadId = inspector?.threadId ?? routeParams.threadId;
-  const initialTabId = inspector !== undefined ? inspector.tabId : routeParams.tabId;
+  const resolved = resolveBrowserPreviewParams(inspector, routeParams);
+  const environmentId = resolved.environmentId ?? PLACEHOLDER_ENVIRONMENT_ID;
+  const hasEnvironment = resolved.environmentId !== null;
+  const threadId = resolved.threadId;
+  const standaloneTabId = resolved.standaloneTabId;
   const onClose = () => (inspector !== undefined ? inspector.onClose() : navigation.goBack());
   const m = useMessages();
   const theme = useTheme();
@@ -52,27 +76,34 @@ export function BrowserPreviewScreen(props?: {
   const httpBaseUrl = prepared._tag === "Some" ? prepared.value.httpBaseUrl : null;
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const [selectedTabId, setSelectedTabId] = useState(initialTabId ?? null);
+  const [selectedTabId, setSelectedTabId] = useState(resolved.initialTabId);
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
-  const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
-  const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
+  const { tabs, loaded } = useThreadServerBrowserTabs({
+    environmentId,
+    threadId: threadId ?? PLACEHOLDER_THREAD_ID,
+    enabled: hasEnvironment && threadId !== null,
+  });
+  const tab =
+    threadId !== null
+      ? (tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs))
+      : null;
   const pdfUri =
     tab?.navStatus._tag === "Success" ? previewPdfAssetUrl(tab.navStatus.url, httpBaseUrl) : null;
-  const tabId = tab?.tabId ?? null;
-  if (tabId !== null && tabId !== selectedTabId) {
+  const activeTabId = tab?.tabId ?? standaloneTabId;
+  if (activeTabId !== null && activeTabId !== selectedTabId) {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
-    setSelectedTabId(tabId);
+    setSelectedTabId(activeTabId);
   }
-  // Closes the focused route through the navigator once the thread has no browser tabs left.
+  // Closes the focused route through the navigator once a thread-backed view has no browser tabs left.
   useEffect(() => {
-    if (focused && loaded && tabs.length === 0) {
+    if (threadId !== null && focused && loaded && tabs.length === 0) {
       if (inspector !== undefined) inspector.onClose();
       else navigation.goBack();
     }
-  }, [focused, loaded, tabs.length, navigation, inspector]);
+  }, [threadId, focused, loaded, tabs.length, navigation, inspector]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
     if (detail) alert(resolveNow(msg("Picture in picture is unavailable")), detail);
@@ -87,14 +118,15 @@ export function BrowserPreviewScreen(props?: {
   const showPictureInPicture =
     pictureInPicture.supported && (pictureInPicture.active || pdfUri === null);
   const { ink, scheme } = browserInk(theme.sheet);
+  const addressUrl = tab ? browserTabUrl(tab) : resolved.initialUrl;
 
   return (
     <BrowserChrome
-      key={tab ? `address:${tab.tabId}` : "address"}
+      key={activeTabId ? `address:${activeTabId}` : "address"}
       bar={{
-        url: tab ? browserTabUrl(tab) : "",
+        url: addressUrl,
         editable: ready,
-        canGoBack: ready && (tab?.canGoBack ?? false),
+        canGoBack: ready && (tab?.canGoBack ?? threadId === null),
         onClose,
         onBack: () => command({ type: "history", delta: -1 }),
         onReload: () => command({ type: "reload" }),
@@ -109,12 +141,12 @@ export function BrowserPreviewScreen(props?: {
         },
         trailing: (
           <>
-            {inspector !== undefined ? (
+            {inspector?.onMaximize !== undefined ? (
               <RoundButton
                 icon="arrow.up.left.and.arrow.down.right"
                 ink={ink}
                 scheme={scheme}
-                onPress={() => inspector.onMaximize(tabId)}
+                onPress={() => inspector.onMaximize?.(activeTabId)}
               />
             ) : null}
             {showPictureInPicture ? (
@@ -134,13 +166,13 @@ export function BrowserPreviewScreen(props?: {
                     title: browserTabTitle(entry, m),
                     subtitle: browserTabUrl(entry),
                     group: "",
-                    on: entry.tabId === tabId,
+                    on: entry.tabId === activeTabId,
                   }))}
                   onSelect={selectTab}
                 />
               </RoundButton>
             ) : null}
-            {tab ? (
+            {tab !== null && threadId !== null ? (
               <BrowserTabMenu
                 environmentId={environmentId}
                 tab={tab}
@@ -162,13 +194,14 @@ export function BrowserPreviewScreen(props?: {
         ),
       }}
     >
-      {tab ? (
+      {hasEnvironment && activeTabId !== null ? (
         live ? (
           <PreviewStream
-            key={`stream:${tab.tabId}`}
+            key={`stream:${activeTabId}`}
             environmentId={environmentId}
             threadId={threadId}
-            tabId={tab.tabId}
+            tabId={activeTabId}
+            {...(standaloneTabId !== null ? { previewTabId: standaloneTabId } : {})}
             pdfUri={pdfUri}
             ref={streamRef}
             interactive

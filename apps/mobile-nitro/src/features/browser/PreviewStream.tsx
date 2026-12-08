@@ -26,6 +26,10 @@ import {
   previewStreamMessage,
   type PreviewStreamConfiguration,
 } from "./previewStreamDocument.ts";
+import {
+  resolvePreviewStreamTarget,
+  type ResolvedPreviewStreamTarget,
+} from "../agy/needs-you/browserPreviewHandoff.logic.ts";
 import { previewPromptText } from "./previewPromptText.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
@@ -56,14 +60,20 @@ type StreamBridge = {
   readonly pdfUri?: string | null;
 };
 
-type StreamProps = StreamBridge & {
+export type PreviewStreamProps = StreamBridge & {
   readonly environmentId: EnvironmentId;
-  readonly threadId: string;
-  readonly tabId: string;
+  readonly threadId: string | null;
+  readonly tabId?: string | null;
+  /** Optional standalone server browser tab ID for auth handoff when `threadId === null`. */
+  readonly previewTabId?: string | null;
   readonly interactive: boolean;
   readonly background: string;
   readonly paused?: boolean;
 };
+
+type StreamProps = PreviewStreamProps;
+
+export { resolvePreviewStreamTarget, type ResolvedPreviewStreamTarget };
 
 const MAX_REFUSALS = 3;
 
@@ -96,16 +106,27 @@ export function PreviewStream(props: StreamProps) {
   const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
   const theme = useTheme();
   const m = useMessages();
-  if (access && !props.paused) {
+  const target = resolvePreviewStreamTarget({
+    threadId: props.threadId,
+    tabId: props.tabId,
+    previewTabId: props.previewTabId,
+  });
+  if (access && !props.paused && target.tabId !== null) {
     return (
       <AuthorizedPreviewStream
         {...props}
+        resolvedThreadId={target.threadId ?? ""}
+        resolvedTabId={target.tabId}
         access={access}
         onUnauthorized={refresh}
         onRefused={retryAfter}
       />
     );
   }
+  const waitingCopy =
+    target.tabId === null
+      ? m(msg("Waiting for browser tab..."))
+      : error || m(msg("Connecting to browser..."));
   return (
     <View
       layout={{
@@ -121,10 +142,10 @@ export function PreviewStream(props: StreamProps) {
       {props.compact || !error ? <ActivityIndicator /> : null}
       {props.compact ? null : (
         <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
-          {error || m(msg("Connecting to browser..."))}
+          {waitingCopy}
         </Text>
       )}
-      {!props.compact && error ? (
+      {!props.compact && error && target.tabId !== null ? (
         <Button label={m(msg("Retry"))} tone="secondary" onPress={refresh} />
       ) : null}
     </View>
@@ -133,6 +154,8 @@ export function PreviewStream(props: StreamProps) {
 
 function AuthorizedPreviewStream(
   props: StreamProps & {
+    readonly resolvedThreadId: string;
+    readonly resolvedTabId: string;
     readonly access: PreviewStreamConfiguration["access"];
     readonly onUnauthorized: () => void;
     readonly onRefused: (delayMs: number) => void;
@@ -150,8 +173,8 @@ function AuthorizedPreviewStream(
   const unauthorized = useRef(0);
   const configuration = JSON.stringify({
     access: props.access,
-    threadId: props.threadId,
-    tabId: props.tabId,
+    threadId: props.resolvedThreadId,
+    tabId: props.resolvedTabId,
     interactive: props.interactive,
     background: props.background,
     labels: {
