@@ -3,6 +3,54 @@
     ".github/README.md",
     ".github/workflows/agy-release.yml",
     ".github/workflows/agy-sync.yml",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotAppsSpacesSection.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotDetailScreen.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotHatchEditorScreen.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotMemorySection.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotPlaybooksSection.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotTriggersAuditSection.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotsHubScreen.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/NitroBotsUi.tsx",
+    "apps/mobile-nitro/src/features/agy/bots/bots.logic.test.ts",
+    "apps/mobile-nitro/src/features/agy/bots/bots.logic.ts",
+    "apps/mobile-nitro/src/features/agy/navigation/NitroAgyDetailScreens.tsx",
+    "apps/mobile-nitro/src/features/agy/navigation/NitroAgyRouteScreens.tsx",
+    "apps/mobile-nitro/src/features/agy/navigation/NitroBotsTab.tsx",
+    "apps/mobile-nitro/src/features/agy/navigation/agyComposerSlashCommands.ts",
+    "apps/mobile-nitro/src/features/agy/navigation/agyDetailRoutes.test.ts",
+    "apps/mobile-nitro/src/features/agy/navigation/agyDetailRoutes.ts",
+    "apps/mobile-nitro/src/features/agy/needs-you/NitroNeedsYouScreen.tsx",
+    "apps/mobile-nitro/src/features/agy/needs-you/browserPreviewHandoff.logic.ts",
+    "apps/mobile-nitro/src/features/agy/needs-you/browserPreviewHandoff.test.ts",
+    "apps/mobile-nitro/src/features/agy/needs-you/needsYou.logic.test.ts",
+    "apps/mobile-nitro/src/features/agy/needs-you/needsYou.logic.ts",
+    "apps/mobile-nitro/src/features/agy/spaces/NitroSpacesScreen.tsx",
+    "apps/mobile-nitro/src/features/agy/spaces/spaces.logic.test.ts",
+    "apps/mobile-nitro/src/features/agy/spaces/spaces.logic.ts",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroRecruitBotPanel.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmBar.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmBoardTab.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmDagTab.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmMembersTab.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmOverviewTab.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmPrimitives.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmSheet.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmStrategyPicker.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/NitroSwarmWorktreesTab.tsx",
+    "apps/mobile-nitro/src/features/agy/swarm/strategyPicker.logic.test.ts",
+    "apps/mobile-nitro/src/features/agy/swarm/strategyPicker.logic.ts",
+    "apps/mobile-nitro/src/features/agy/swarm/swarm.logic.test.ts",
+    "apps/mobile-nitro/src/features/agy/swarm/swarm.logic.ts",
+    "apps/mobile-nitro/src/features/agy/unification/NitroConsolidationReviewScreen.tsx",
+    "apps/mobile-nitro/src/features/agy/unification/NitroEscalateToSwarmScreen.tsx",
+    "apps/mobile-nitro/src/features/agy/unification/unification.logic.test.ts",
+    "apps/mobile-nitro/src/features/agy/unification/unification.logic.ts",
+    "apps/mobile-nitro/src/features/thread/composerLocalCommands.test.ts",
+    "apps/mobile-nitro/src/state/agyBots.test.ts",
+    "apps/mobile-nitro/src/state/agyBots.ts",
+    "apps/mobile-nitro/src/state/agyNeedsYou.test.ts",
+    "apps/mobile-nitro/src/state/agyNeedsYou.ts",
+    "apps/mobile-nitro/src/state/agySwarm.test.ts",
     "apps/mobile-nitro/src/state/agySwarm.ts",
     "apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/t3_bots.xml",
     "apps/mobile/src/features/agent-awareness/notificationCategories.ts",
@@ -1254,6 +1302,136 @@
     {
       "file": "apps/mobile/src/features/voice-input/voiceInputSession.ts",
       "snippets": ["Optional interceptor to redirect committed transcripts"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/App.tsx",
+      "snippets": [
+        "import { BotsTab, useBotsTabBadge } from \"./features/agy/navigation/NitroBotsTab.tsx\";",
+        "bots: \"BotsTab\",",
+        "const botsTabBadge = useBotsTabBadge();"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/routes.ts",
+      "snippets": [
+        "import type { AgyDetailRoutes } from \"./features/agy/navigation/agyDetailRoutes.ts\";",
+        "readonly previewTabId?: string;"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/browser/BrowserPreviewScreen.tsx",
+      "snippets": [
+        "resolveBrowserPreviewParams,",
+        "} from \"../agy/needs-you/browserPreviewHandoff.logic.ts\";"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/browser/PreviewStream.tsx",
+      "snippets": [
+        "resolvePreviewStreamTarget,",
+        "} from \"../agy/needs-you/browserPreviewHandoff.logic.ts\";"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/settings/NavigationTabsScreen.tsx",
+      "snippets": ["bots: \"cpu\","]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/settings/SettingsScreen.tsx",
+      "snippets": [
+        "import { useBotsTabBadge } from \"../agy/navigation/NitroBotsTab.tsx\";",
+        "case \"OverflowBots\":"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/settings/SettingsTab.tsx",
+      "snippets": [
+        "import { OverflowBotsRoute } from \"../agy/navigation/NitroAgyRouteScreens.tsx\";",
+        "name=\"OverflowBots\""
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/thread/Composer.tsx",
+      "snippets": [
+        "import { NitroSwarmStrategyPicker } from \"../agy/swarm/NitroSwarmStrategyPicker.tsx\";",
+        "isNitroSwarmBoardCommand,"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx",
+      "snippets": ["agySwarmSlashMenuItems,", "keepsProviderCommandInNitroMenu,"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/thread/ThreadScreen.tsx",
+      "snippets": [
+        "import { NitroSwarmBar } from \"../agy/swarm/NitroSwarmBar.tsx\";",
+        "<NitroSwarmBar"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/features/thread/composerLocalCommands.ts",
+      "snippets": [
+        "import { isThreadInActiveSwarm, useActiveSwarmThreads } from \"../../state/agySwarm.ts\";",
+        "AGY_SWARM_SLASH_COMMANDS,"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/SplitEmptyDetail.tsx",
+      "snippets": [
+        "export type SplitEmptyDetailKind = \"chats\" | \"bots\" | \"forge\" | \"issues\" | \"settings\";",
+        "if (props.kind === \"bots\") {"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/appLinks.ts",
+      "snippets": [
+        "import type { AgyNeedsYouFilterTab } from \"../state/agyNeedsYou.ts\";",
+        "const NEEDS_YOU_LINK_TABS = ["
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/appLinks.test.ts",
+      "snippets": ["expect(parseAppLink(\"t3nitro://threads/env-1/thread-1/swarm\")).toEqual({"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/detailScreens.tsx",
+      "snippets": [
+        "import { agyDetailScreens } from \"../features/agy/navigation/NitroAgyDetailScreens.tsx\";",
+        "{agyDetailScreens(m)}"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/navigationTabs.ts",
+      "snippets": [
+        "export const NAVIGATION_TAB_ORDER = [\"threads\", \"bots\", \"pullRequests\", \"usage\", \"issues\"] as const;"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/navigationTabs.test.ts",
+      "snippets": [
+        "it(\"defaults to Chats, Bots, PRs in the bar and Usage, Issues in Settings overflow\", () => {"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/notificationLinks.ts",
+      "snippets": ["link.kind === \"thread-swarm\" ||"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/rootNavigation.ts",
+      "snippets": ["if (hasTab(\"BotsTab\")) {"]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/routePresentations.ts",
+      "snippets": [
+        "import { AGY_ROUTE_PRESENTATIONS } from \"../features/agy/navigation/agyDetailRoutes.ts\";",
+        "...AGY_ROUTE_PRESENTATIONS,"
+      ]
+    },
+    {
+      "file": "apps/mobile-nitro/src/navigation/splitView.test.ts",
+      "snippets": [
+        "reportTabSplitLayout(\"BotsTab\", { isCollapsed: false, displayMode: \"sidebarBesideDetail\" });"
+      ]
     }
   ]
 }

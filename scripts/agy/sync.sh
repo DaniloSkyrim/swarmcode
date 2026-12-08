@@ -140,6 +140,9 @@ check_typecheck() {
   if [[ -n "$(find apps/mobile/src -iname '*agy*' -o -iname '*swarm*' 2>/dev/null | head -n 1)" ]]; then
     packages+=(@t3tools/mobile)
   fi
+  if [[ -n "$(find apps/mobile-nitro/src -iname '*agy*' -o -iname '*swarm*' 2>/dev/null | head -n 1)" ]]; then
+    packages+=(@t3tools/mobile-nitro)
+  fi
   local raw="$LOG_DIR/typecheck-raw.log" failed=()
   : > "$raw"
   # One package at a time so a failure in one still reports every other package's errors.
