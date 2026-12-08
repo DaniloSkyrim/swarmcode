@@ -425,9 +425,17 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const startAfterSequence = yield* Effect.suspend(() =>
+    typeof eventSink.latestSequence === "function" ? eventSink.latestSequence() : Effect.undefined,
+  ).pipe(Effect.catchCause(() => Effect.undefined));
+
   yield* forkParked(
     Stream.runForEach(
-      eventSink.stream({ eventTypes: WATCHDOG_EVENT_TYPES, bounded: false }),
+      eventSink.stream({
+        eventTypes: WATCHDOG_EVENT_TYPES,
+        bounded: false,
+        ...(startAfterSequence === undefined ? {} : { afterSequence: startAfterSequence }),
+      }),
       (stored) => handleDomainEvent(stored.event).pipe(Effect.ignoreCause),
     ).pipe(Effect.ignoreCause),
   );

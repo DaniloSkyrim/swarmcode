@@ -199,6 +199,18 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
     );
     if (memberInfo === null || memberInfo.role === "coordinator") return null;
 
+    const snap =
+      typeof swarmOpt.value.snapshot === "function"
+        ? yield* swarmOpt.value.snapshot(input.threadId).pipe(Effect.orElseSucceed(() => null))
+        : null;
+    if (snap !== null) {
+      if (snap.doneAt !== null) return null;
+      const member = snap.members.find((m) => m.threadId === input.threadId);
+      if (member === undefined || member.role === "coordinator" || member.killedAt !== null) {
+        return null;
+      }
+    }
+
     const nowMs = yield* Clock.currentTimeMillis;
     const samples = toolFailuresByThread.get(input.threadId) ?? [];
     samples.push({
@@ -495,9 +507,18 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
   });
 
   if (Option.isSome(eventSinkOpt) && Option.isSome(swarmOpt)) {
+    const startAfterSequence = yield* Effect.suspend(() =>
+      typeof eventSinkOpt.value.latestSequence === "function"
+        ? eventSinkOpt.value.latestSequence()
+        : Effect.undefined,
+    ).pipe(Effect.catchCause(() => Effect.undefined));
     yield* forkParked(
       eventSinkOpt.value
-        .stream({ eventTypes: ["turn-item.updated", "run.updated"], bounded: false })
+        .stream({
+          eventTypes: ["turn-item.updated", "run.updated"],
+          bounded: false,
+          ...(startAfterSequence === undefined ? {} : { afterSequence: startAfterSequence }),
+        })
         .pipe(
           Stream.catchCause(() => Stream.empty),
           Stream.runForEach((envelope) =>

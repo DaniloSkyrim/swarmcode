@@ -795,3 +795,149 @@ it("normalizes memberCurrentModelKey for real AgySwarm instanceId/model labels w
   assert.isNull(selectNextMemberFallback({ member: onlySameFallback, trigger: "usage_limit" }));
   assert.isFalse(hasEligibleFallbackCandidate(onlySameFallback, "usage_limit"));
 });
+
+it.effect(
+  "recordToolOutcome ignores completed swarms and killed members, and startup stream skips historical events via afterSequence",
+  () =>
+    Effect.gen(function* () {
+      const doneWorkerThread = ThreadId.make("worker-done-swarm");
+      const killedWorkerThread = ThreadId.make("worker-killed-member");
+      const recoveryEvents: Array<string> = [];
+      const needsYouAlerts: Array<string> = [];
+      let capturedAfterSequence: number | undefined;
+
+      const makeMember = (
+        name: string,
+        threadId: ThreadId,
+        killedAt: string | null,
+      ): AgySwarmSnapshot["members"][number] => ({
+        name,
+        threadId,
+        role: "worker",
+        addedBy: "coordinator",
+        instanceId: "instA",
+        model: "instA/m1",
+        workspace: "inherit",
+        channels: ["main"],
+        brief: null,
+        createdAt: NOW,
+        killedAt,
+        lastReadSeq: 0,
+        lastPostSeq: null,
+        state: killedAt === null ? "working" : "killed",
+        activity: null,
+      });
+
+      const doneSnap: AgySwarmSnapshot = {
+        id: "swarm-done",
+        kind: "teamwork",
+        title: "Done swarm",
+        coordinatorThreadId: ThreadId.make("coord-done"),
+        createdAt: NOW,
+        doneAt: NOW,
+        plan: null,
+        channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
+        members: [makeMember("m3-done", doneWorkerThread, null)],
+        posts: [],
+        head: 1,
+      };
+
+      const activeWithKilledSnap: AgySwarmSnapshot = {
+        id: "swarm-active",
+        kind: "teamwork",
+        title: "Active swarm",
+        coordinatorThreadId: ThreadId.make("coord-active"),
+        createdAt: NOW,
+        doneAt: null,
+        plan: null,
+        channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
+        members: [makeMember("m3-killed", killedWorkerThread, NOW)],
+        posts: [],
+        head: 1,
+      };
+
+      const fakeSwarm = {
+        snapshot: (tid: ThreadId) =>
+          Effect.succeed(
+            tid === doneWorkerThread
+              ? doneSnap
+              : tid === killedWorkerThread
+                ? activeWithKilledSnap
+                : null,
+          ),
+        memberForThread: (tid: ThreadId) =>
+          tid === doneWorkerThread
+            ? Effect.succeed({
+                swarmId: doneSnap.id,
+                memberName: "m3-done",
+                role: "worker" as const,
+                readOnly: false,
+                coordinatorThreadId: doneSnap.coordinatorThreadId,
+              })
+            : tid === killedWorkerThread
+              ? Effect.succeed({
+                  swarmId: activeWithKilledSnap.id,
+                  memberName: "m3-killed",
+                  role: "worker" as const,
+                  readOnly: false,
+                  coordinatorThreadId: activeWithKilledSnap.coordinatorThreadId,
+                })
+              : Effect.succeed(null),
+        recordRecoveryEvent: (_tid: ThreadId, input: { readonly title: string }) => {
+          recoveryEvents.push(input.title);
+          return Effect.void;
+        },
+      } as unknown as AgySwarm.AgySwarmShape;
+
+      const fakeNeedsYou = {
+        upsertItem: (input: { readonly title: string }) => {
+          needsYouAlerts.push(input.title);
+          return Effect.succeed({} as never);
+        },
+      } as unknown as AgyNeedsYouService.AgyNeedsYouService["Service"];
+
+      const fakeEventSink = {
+        latestSequence: () => Effect.succeed(4242),
+        stream: (input?: { readonly afterSequence?: number }) => {
+          capturedAfterSequence = input?.afterSequence;
+          return Stream.empty;
+        },
+      } as unknown as EventSink.EventSinkV2["Service"];
+
+      const layer = makeSwarmRecoveryLayer().pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(AgySwarm.AgySwarm, fakeSwarm),
+            Layer.succeed(AgyNeedsYouService.AgyNeedsYouService, fakeNeedsYou),
+            Layer.succeed(EventSink.EventSinkV2, fakeEventSink),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const svc = yield* AgySwarmRecoveryService;
+        yield* Effect.yieldNow;
+        assert.strictEqual(capturedAfterSequence, 4242);
+
+        for (let i = 0; i < 4; i++) {
+          const r1 = yield* svc.recordToolOutcome({
+            threadId: doneWorkerThread,
+            toolName: "Read",
+            failed: true,
+            errorSignature: "file does not exist",
+          });
+          const r2 = yield* svc.recordToolOutcome({
+            threadId: killedWorkerThread,
+            toolName: "Read",
+            failed: true,
+            errorSignature: "file does not exist",
+          });
+          assert.isNull(r1);
+          assert.isNull(r2);
+        }
+
+        assert.deepStrictEqual(recoveryEvents, []);
+        assert.deepStrictEqual(needsYouAlerts, []);
+      }).pipe(Effect.provide(layer));
+    }),
+);

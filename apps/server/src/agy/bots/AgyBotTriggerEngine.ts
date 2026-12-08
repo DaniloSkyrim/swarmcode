@@ -1281,12 +1281,16 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
     }
   });
 
-  // Subscribe to EventSinkV2 for audit tracking.
+  // Subscribe to EventSinkV2 for live audit tracking (skip historical replay on startup).
+  const startAfterSequence = yield* Effect.suspend(() =>
+    typeof eventSink.latestSequence === "function" ? eventSink.latestSequence() : Effect.undefined,
+  ).pipe(Effect.catchCause(() => Effect.undefined));
   yield* forkParked(
     eventSink
       .stream({
         eventTypes: ["run.created", "run.updated", "turn-item.updated", "provider-turn.updated"],
         bounded: false,
+        ...(startAfterSequence === undefined ? {} : { afterSequence: startAfterSequence }),
       })
       .pipe(
         Stream.runForEach((stored) =>

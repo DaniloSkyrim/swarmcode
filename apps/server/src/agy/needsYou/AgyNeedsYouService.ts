@@ -2503,15 +2503,25 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
   // Restore durable handoffs on startup, then subscribe to live runtime-request events.
   yield* restoreDurableHandoffsOnStartup();
 
+  const startAfterSequence = yield* Effect.suspend(() =>
+    typeof eventSink.latestSequence === "function" ? eventSink.latestSequence() : Effect.undefined,
+  ).pipe(Effect.catchCause(() => Effect.undefined));
+
   yield* forkParked(
-    eventSink.stream({ eventTypes: ["runtime-request.updated"], bounded: false }).pipe(
-      Stream.runForEach((stored) => {
-        const event = stored.event as OrchestrationV2DomainEvent;
-        if (event.type !== "runtime-request.updated") return Effect.void;
-        return handleRuntimeRequestEvent(event.threadId, event.payload).pipe(Effect.ignoreCause);
-      }),
-      Effect.ignoreCause,
-    ),
+    eventSink
+      .stream({
+        eventTypes: ["runtime-request.updated"],
+        bounded: false,
+        ...(startAfterSequence === undefined ? {} : { afterSequence: startAfterSequence }),
+      })
+      .pipe(
+        Stream.runForEach((stored) => {
+          const event = stored.event as OrchestrationV2DomainEvent;
+          if (event.type !== "runtime-request.updated") return Effect.void;
+          return handleRuntimeRequestEvent(event.threadId, event.payload).pipe(Effect.ignoreCause);
+        }),
+        Effect.ignoreCause,
+      ),
   );
 
   if (pollIntervalMs > 0) {

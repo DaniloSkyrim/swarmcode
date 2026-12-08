@@ -585,9 +585,17 @@ const make = Effect.gen(function* () {
     return set === undefined ? [] : [...set];
   });
 
+  const startAfterSequence = yield* Effect.suspend(() =>
+    typeof eventSink.latestSequence === "function" ? eventSink.latestSequence() : Effect.undefined,
+  ).pipe(Effect.catchCause(() => Effect.undefined));
+
   yield* forkParked(
     Stream.runForEach(
-      eventSink.stream({ eventTypes: ["run.updated"], bounded: false }),
+      eventSink.stream({
+        eventTypes: ["run.updated"],
+        bounded: false,
+        ...(startAfterSequence === undefined ? {} : { afterSequence: startAfterSequence }),
+      }),
       (stored) => {
         if (stored.event.type !== "run.updated") return Effect.void;
         const run = stored.event.payload;
