@@ -69,7 +69,6 @@ const { commandHarness, mockSwarmEnv } = vi.hoisted(() => {
       worktreePreview: makeTaggedCommand("worktreePreview"),
       worktreeDiff: makeTaggedCommand("worktreeDiff"),
       mutateDag: makeTaggedCommand("mutateDag"),
-      updateBudgets: makeTaggedCommand("updateBudgets"),
       channel: makeTaggedCommand("channel"),
     },
     commandHarness: {
@@ -360,7 +359,7 @@ function makePlanWithV2(): AgySwarmPlan {
   return {
     goal: {
       title: "Ship Swarm v2 UI",
-      line: "Live DAG, budgets, surgical controls, and guided worktree consolidation.",
+      line: "Live DAG, surgical controls, and guided worktree consolidation.",
     },
     strategy: "staged_pipeline",
     mode: "teamwork",
@@ -410,17 +409,6 @@ function makePlanWithV2(): AgySwarmPlan {
         },
       ],
     },
-    budgets: {
-      swarm: {
-        maxTokensPerRun: 100_000,
-        maxTurnsPerRun: 20,
-        maxDurationSec: 3600,
-        maxDailyTokens: null,
-        maxDailySpendUsd: 5,
-        warningThresholdPct: 80,
-        onExceed: "pause_and_ask",
-      },
-    },
     timeline: [
       {
         id: "ev-1",
@@ -467,8 +455,6 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
       worktreeUnmergedCommits: 2,
       failoverCount: 1,
       activeFailoverFrom: "anthropic/claude-opus-4-6",
-      budgetStatus: "warning",
-      estimatedCostUsd: 4.2,
       metrics: {
         turns: 8,
         inputTokens: 60_000,
@@ -523,19 +509,14 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
 }
 
 describe("Swarm v2 Web UI", () => {
-  it("SwarmStrategyPicker updates composer text for strategies, budget presets, and role model hints, supports clear, and hides on /swarm board (including stacked)", async () => {
+  it("SwarmStrategyPicker updates composer text for strategies and role model hints, supports clear, and hides on /swarm board (including stacked)", async () => {
     resetHarness();
-    const onBudgetChange = vi.fn();
 
     function PickerHarness() {
       const [text, setText] = useState("Build the billing dashboard");
       return (
         <div>
-          <SwarmStrategyPicker
-            composerText={text}
-            onComposerTextChange={setText}
-            onBudgetPresetChange={onBudgetChange}
-          />
+          <SwarmStrategyPicker composerText={text} onComposerTextChange={setText} />
           <output data-testid="composer-text-preview">{text}</output>
         </div>
       );
@@ -557,17 +538,6 @@ describe("Swarm v2 Web UI", () => {
         .element(page.getByTestId("composer-text-preview"))
         .toHaveTextContent("/teamwork --strategy=staged_pipeline Build the billing dashboard");
 
-      await userEvent.click(page.getByTestId("swarm-strategy-budget-compact"));
-      expect(onBudgetChange).toHaveBeenCalledWith(
-        "compact",
-        expect.objectContaining({ maxTokensPerRun: 200_000 }),
-      );
-      await expect
-        .element(page.getByTestId("composer-text-preview"))
-        .toHaveTextContent(
-          "/teamwork --strategy=staged_pipeline --budget=light Build the billing dashboard",
-        );
-
       await userEvent.click(page.getByTestId("swarm-strategy-role-hints-toggle"));
       const explorerInput = page.getByTestId("swarm-strategy-role-hint-explorer");
       await expect.element(explorerInput).toBeVisible();
@@ -575,17 +545,10 @@ describe("Swarm v2 Web UI", () => {
       await expect
         .element(page.getByTestId("composer-text-preview"))
         .toHaveTextContent(
-          "/teamwork --strategy=staged_pipeline --budget=light --role-model=explorer=claude-opus-4-6 Build the billing dashboard",
-        );
-
-      // Clearing budget and role model hint strips the directives cleanly.
-      await userEvent.click(page.getByTestId("swarm-strategy-budget-none"));
-      await expect
-        .element(page.getByTestId("composer-text-preview"))
-        .toHaveTextContent(
           "/teamwork --strategy=staged_pipeline --role-model=explorer=claude-opus-4-6 Build the billing dashboard",
         );
 
+      // Clearing role model hint strips the directive cleanly.
       await userEvent.clear(explorerInput);
       await expect
         .element(page.getByTestId("composer-text-preview"))
@@ -611,11 +574,10 @@ describe("Swarm v2 Web UI", () => {
     {
       await using unwiredScreen = await render(<UnwiredPickerHarness />);
       await userEvent.click(unwiredScreen.getByTestId("swarm-strategy-picker-trigger"));
-      await expect.element(page.getByTestId("swarm-strategy-budget-extended")).toBeVisible();
-      await userEvent.click(page.getByTestId("swarm-strategy-budget-extended"));
+      await userEvent.click(page.getByTestId("swarm-strategy-option-fanout_fanin"));
       await expect
         .element(page.getByTestId("unwired-composer-preview"))
-        .toHaveTextContent("/swarm --strategy=staged_pipeline --budget=deep Ship release");
+        .toHaveTextContent("/swarm --strategy=fanout_fanin Ship release");
     }
 
     {
@@ -637,7 +599,7 @@ describe("Swarm v2 Web UI", () => {
     }
   });
 
-  it("SwarmOverview renders strategy badge, DAG progress, budget burn modal, timeline preview, executive summary, and pause/resume", async () => {
+  it("SwarmOverview renders strategy badge, DAG progress, timeline preview, executive summary, and pause/resume", async () => {
     resetHarness();
     const swarm = makeSnapshot();
 
@@ -661,15 +623,6 @@ describe("Swarm v2 Web UI", () => {
     await expect
       .element(screen.getByTestId("swarm-overview-progress").getByText("1 of 3 DAG tasks done"))
       .toBeVisible();
-
-    const budgetSection = screen.getByTestId("swarm-overview-budget");
-    await expect.element(budgetSection).toBeVisible();
-    expect(budgetSection.element().getAttribute("data-budget-status")).toBe("warning");
-
-    // Edit budgets modal -> updateBudgets RPC
-    await userEvent.click(screen.getByTestId("swarm-budget-edit-button"));
-    await userEvent.click(page.getByTestId("swarm-budget-save-button"));
-    expect(commandHarness.calls.some((call) => call.command === "updateBudgets")).toBe(true);
 
     // Pause/Resume Swarm button -> resume (since beta is paused)
     await userEvent.click(screen.getByTestId("swarm-overview-pause-resume"));
@@ -752,7 +705,6 @@ describe("Swarm v2 Web UI", () => {
 
     await expect.element(screen.getByTestId("member-paused-badge-beta")).toBeVisible();
     await expect.element(screen.getByTestId("member-failover-badge-alpha")).toBeVisible();
-    await expect.element(screen.getByTestId("member-budget-badge-alpha")).toBeVisible();
 
     // Pause alpha
     await userEvent.click(screen.getByTestId("member-pause-resume-alpha"));
@@ -826,13 +778,11 @@ describe("Swarm v2 Web UI", () => {
           memberState="working"
           failoverCount={2}
           activeFailoverFrom="anthropic/claude-opus-4-6"
-          budgetStatus="exceeded"
         />
       </div>,
     );
 
     await expect.element(screen.getByTestId("member-failover-badge-alpha")).toBeVisible();
-    await expect.element(screen.getByTestId("member-budget-badge-alpha")).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Model for alpha" }));
     const search = page.getByPlaceholder("Search models...");

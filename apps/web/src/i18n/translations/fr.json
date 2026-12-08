@@ -25037,5 +25037,10 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "a1bf6d612ebc74ab": "Exécuter la commande",
+  "c22840fcaec91277": ["Exécuter ", ["program"]],
+  "58eff6b194c7d0cc": "Les chaînes de modèles de secours et les portées granulaires d’outils MCP nécessitent un serveur Bots v2.",
+  "15747bbcb29fa7bf": "Masquer les options de basculement",
+  "5a1ae0b992d1b0a6": "Chaîne de basculement (facultatif)"
 }

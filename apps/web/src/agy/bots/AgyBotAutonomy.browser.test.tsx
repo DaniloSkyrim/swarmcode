@@ -315,7 +315,18 @@ const SAMPLE_AUDIT_RECORDS: readonly AgyBotExecutionRecord[] = [
         at: NOW,
       },
     ],
-    toolsInvoked: [{ name: "github.list_prs", count: 3, errorCount: 0 }],
+    toolsInvoked: [
+      { name: "github.list_prs", count: 3, errorCount: 0 },
+      { name: "t3-code.tool_search", count: 2, errorCount: 0 },
+      { name: "Read", count: 2, errorCount: 0 },
+      { name: "t3-code.bot_list", count: 2, errorCount: 0 },
+      { name: "t3-code.bot_memory_read", count: 4, errorCount: 0 },
+      {
+        name: "t3-code.t3_thread_read_with_an_extremely_long_mcp_tool_identifier_for_narrow_cards",
+        count: 1,
+        errorCount: 1,
+      },
+    ],
     tokensIn: 1200,
     tokensOut: 450,
     cachedTokens: 300,
@@ -779,6 +790,28 @@ describe("M3 Web Autonomy & Inbox UI", () => {
     await expect.element(screen.getByText("claude-sonnet-4-6")).toBeVisible();
     await expect.element(screen.getByText(/1 failover/i)).toBeVisible();
     await expect.element(screen.getByText(/github\.list_prs/i)).toBeVisible();
+  });
+
+  it("AgyTriggersAndAuditPanel wraps audit tool chips inside narrow cards without horizontal overflow", async () => {
+    setupMocks();
+    await using screen = await render(
+      <div className="w-[300px]">
+        <AgyTriggersAndAuditPanel environmentId={ENV_PRIMARY} botId={BOT_ID} initialTab="audit" />
+      </div>,
+    );
+
+    await expect.element(screen.getByText(/t3-code\.bot_memory_read/i)).toBeVisible();
+    const card = document.querySelector<HTMLElement>('[data-audit-id="exec-1"]');
+    expect(card).not.toBeNull();
+    if (card !== null) {
+      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+      const cardRect = card.getBoundingClientRect();
+      const badges = card.querySelectorAll<HTMLElement>('[data-slot="badge"]');
+      expect(badges.length).toBeGreaterThanOrEqual(6);
+      for (const badge of badges) {
+        expect(badge.getBoundingClientRect().right).toBeLessThanOrEqual(cardRect.right + 1);
+      }
+    }
   });
 
   it("AgyWorkflowStepsEditor reorders steps, saves steps, and replays with auth handoff banner", async () => {

@@ -7,7 +7,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  type AgyBotBudgetStatus,
   type AgySwarmMemberFailureClass,
   type AgySwarmMemberState,
   AuthOrchestrationOperateScope,
@@ -20,7 +19,7 @@ import {
   pickModelSelection,
 } from "@t3tools/shared/model";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { AlertTriangleIcon, ZapIcon } from "lucide-react";
+import { ZapIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "~/hooks/useSettings";
@@ -77,7 +76,6 @@ export function SwarmMemberModelControls(props: {
   readonly swarmThreadRef?: ScopedThreadRef | undefined;
   readonly failoverCount?: number | undefined;
   readonly activeFailoverFrom?: string | null | undefined;
-  readonly budgetStatus?: AgyBotBudgetStatus | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -109,46 +107,31 @@ export function SwarmMemberModelControls(props: {
 
   const failoverCount = props.failoverCount ?? 0;
   const showFailoverBadge = failoverCount > 0 || Boolean(props.activeFailoverFrom);
-  const showBudgetBadge = props.budgetStatus === "warning" || props.budgetStatus === "exceeded";
 
-  const statusBadges = (
-    <>
-      {showFailoverBadge ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Badge
-                variant="warning"
-                size="sm"
-                data-testid={`member-failover-badge-${props.memberName}`}
-              />
-            }
-          >
-            <ZapIcon />
-            {failoverCount > 0 ? gt`Failover ×${{ count: failoverCount }}` : <T>Failover</T>}
-          </TooltipTrigger>
-          <TooltipPopup>
-            {props.activeFailoverFrom
-              ? gt`Failed over from ${{ model: props.activeFailoverFrom }}`
-              : gt`Automatic model failover triggered ${{ count: failoverCount }} time(s).`}
-          </TooltipPopup>
-        </Tooltip>
-      ) : null}
-      {showBudgetBadge ? (
-        <Badge
-          variant={props.budgetStatus === "exceeded" ? "error" : "warning"}
-          size="sm"
-          data-testid={`member-budget-badge-${props.memberName}`}
-        >
-          <AlertTriangleIcon />
-          {props.budgetStatus === "exceeded" ? <T>Budget exceeded</T> : <T>Budget warning</T>}
-        </Badge>
-      ) : null}
-    </>
-  );
+  const statusBadges = showFailoverBadge ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Badge
+            variant="warning"
+            size="sm"
+            data-testid={`member-failover-badge-${props.memberName}`}
+          />
+        }
+      >
+        <ZapIcon />
+        {failoverCount > 0 ? gt`Failover ×${{ count: failoverCount }}` : <T>Failover</T>}
+      </TooltipTrigger>
+      <TooltipPopup>
+        {props.activeFailoverFrom
+          ? gt`Failed over from ${{ model: props.activeFailoverFrom }}`
+          : gt`Automatic model failover triggered ${{ count: failoverCount }} time(s).`}
+      </TooltipPopup>
+    </Tooltip>
+  ) : null;
 
   if (shell === null) {
-    return props.fallbackModel || showFailoverBadge || showBudgetBadge ? (
+    return props.fallbackModel || showFailoverBadge ? (
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         {props.fallbackModel ? (
           <span className="block max-w-[9.5rem] truncate font-mono text-2xs text-muted-foreground">

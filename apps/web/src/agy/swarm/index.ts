@@ -1,4 +1,3 @@
-export { SwarmBudgetSection } from "./SwarmBudgetSection";
 export { SwarmConsolidateWorktreesDrawer } from "./SwarmConsolidateWorktreesDrawer";
 export { SwarmDagView } from "./SwarmDagView";
 export { SwarmExecutiveSummaryCard } from "./SwarmExecutiveSummaryCard";

@@ -25012,5 +25012,10 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "a1bf6d612ebc74ab": "Befehl ausführen",
+  "c22840fcaec91277": [["program"], " ausführen"],
+  "58eff6b194c7d0cc": "Fallback-Modellketten und granulare MCP-Tool-Bereiche erfordern einen Bots-v2-Server.",
+  "15747bbcb29fa7bf": "Failover-Optionen ausblenden",
+  "5a1ae0b992d1b0a6": "Failover-Kette (optional)"
 }

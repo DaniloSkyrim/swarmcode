@@ -9,10 +9,8 @@ import {
 import {
   AGY_FAILOVER_TRIGGERS,
   AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
-  type AgyBudgetExceedAction,
   type AgyFailoverTrigger,
   type AgyFallbackModelEntry,
-  type AgyOperationalBudget,
   type AgySwarmSnapshot,
   type BotId,
   type ModelSelection,
@@ -23,7 +21,6 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { HexagonIcon, PlusIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { useId, useState } from "react";
 
-import { parseOptionalPositiveFloat, parseOptionalPositiveInt } from "~/agy/swarm/swarmFormatters";
 import { sanitizeSwarmMemberName } from "~/agy/unification";
 import { BotBeeAvatar } from "~/components/bots/bee/BotBeeAvatar";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
@@ -74,13 +71,6 @@ const TRIGGER_LABELS: Readonly<Record<AgyFailoverTrigger, string | Msg>> = {
   transient_error: msg("Transient error"),
 };
 
-const EXCEED_ACTIONS: readonly AgyBudgetExceedAction[] = ["warn", "pause_and_ask", "stop"];
-const EXCEED_ACTION_LABELS: Readonly<Record<AgyBudgetExceedAction, string | Msg>> = {
-  warn: msg("Warn only"),
-  pause_and_ask: msg("Pause and ask"),
-  stop: msg("Stop run"),
-};
-
 function extractReasoningEffort(selection: ModelSelection | null): string | undefined {
   const option = selection?.options?.find(
     (entry) => typeof entry.value === "string" && REASONING_OPTION_IDS.has(entry.id),
@@ -119,11 +109,6 @@ export function SwarmAddWorkerDialog(props: {
   );
   const [ownsRaw, setOwnsRaw] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [maxTokensRaw, setMaxTokensRaw] = useState("");
-  const [maxTurnsRaw, setMaxTurnsRaw] = useState("");
-  const [maxDurationRaw, setMaxDurationRaw] = useState("");
-  const [maxSpendRaw, setMaxSpendRaw] = useState("");
-  const [budgetOnExceed, setBudgetOnExceed] = useState<AgyBudgetExceedAction>("pause_and_ask");
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -201,11 +186,6 @@ export function SwarmAddWorkerDialog(props: {
     setSelectedChannels(new Set());
     setSelectedTaskNodeIds(new Set());
     setOwnsRaw("");
-    setMaxTokensRaw("");
-    setMaxTurnsRaw("");
-    setMaxDurationRaw("");
-    setMaxSpendRaw("");
-    setBudgetOnExceed("pause_and_ask");
     setSubmitError(null);
   };
 
@@ -280,30 +260,6 @@ export function SwarmAddWorkerDialog(props: {
     setFallbackModels((current) => current.filter((item) => item.key !== targetKey));
   };
 
-  const buildOptionalBudget = (): AgyOperationalBudget | undefined => {
-    const maxTokensPerRun = parseOptionalPositiveInt(maxTokensRaw);
-    const maxTurnsPerRun = parseOptionalPositiveInt(maxTurnsRaw);
-    const maxDurationSec = parseOptionalPositiveInt(maxDurationRaw);
-    const maxDailySpendUsd = parseOptionalPositiveFloat(maxSpendRaw);
-    if (
-      maxTokensPerRun === null &&
-      maxTurnsPerRun === null &&
-      maxDurationSec === null &&
-      maxDailySpendUsd === null
-    ) {
-      return undefined;
-    }
-    return {
-      maxTokensPerRun,
-      maxTurnsPerRun,
-      maxDurationSec,
-      maxDailyTokens: null,
-      maxDailySpendUsd,
-      warningThresholdPct: 80,
-      onExceed: budgetOnExceed,
-    };
-  };
-
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && !pending) {
       setSubmitError(null);
@@ -326,7 +282,6 @@ export function SwarmAddWorkerDialog(props: {
         : "";
     const reasoningEffort =
       activeTab === "specialist" ? extractReasoningEffort(customSelection) : undefined;
-    const budget = activeTab === "specialist" ? buildOptionalBudget() : undefined;
     const result = await addWorker({
       environmentId: props.threadRef.environmentId,
       input: {
@@ -345,7 +300,6 @@ export function SwarmAddWorkerDialog(props: {
         ...(activeTab === "specialist" && fallbackModels.length > 0
           ? { fallbackModels: fallbackModels.map((item) => item.entry) }
           : {}),
-        ...(budget ? { budget } : {}),
         ...(activeTab === "specialist" && chosenChannels.length > 0
           ? { channels: chosenChannels }
           : {}),
@@ -793,11 +747,7 @@ export function SwarmAddWorkerDialog(props: {
                     data-testid="add-worker-advanced-toggle"
                     onClick={() => setShowAdvanced((current) => !current)}
                   >
-                    {showAdvanced ? (
-                      <T>Hide failover & budget options</T>
-                    ) : (
-                      <T>Failover chain & per-worker budget (optional)</T>
-                    )}
+                    {showAdvanced ? <T>Hide failover options</T> : <T>Failover chain (optional)</T>}
                   </Button>
                   {showAdvanced ? (
                     <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
@@ -889,99 +839,6 @@ export function SwarmAddWorkerDialog(props: {
                             </div>
                           );
                         })}
-                      </div>
-
-                      <div className="flex flex-col gap-2">
-                        <span className="text-xs font-medium text-foreground">
-                          <T>Per-worker budget caps</T>
-                        </span>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div className="flex flex-col gap-1">
-                            <Label htmlFor={`${idBase}-budget-tokens`}>
-                              <T>Max tokens</T>
-                            </Label>
-                            <Input
-                              id={`${idBase}-budget-tokens`}
-                              size="sm"
-                              inputMode="numeric"
-                              value={maxTokensRaw}
-                              disabled={pending}
-                              placeholder={gt`Default`}
-                              onChange={(event) => setMaxTokensRaw(event.currentTarget.value)}
-                            />
-                          </div>
-                          <div className="flex flex-col gap-1">
-                            <Label htmlFor={`${idBase}-budget-turns`}>
-                              <T>Max turns</T>
-                            </Label>
-                            <Input
-                              id={`${idBase}-budget-turns`}
-                              size="sm"
-                              inputMode="numeric"
-                              value={maxTurnsRaw}
-                              disabled={pending}
-                              placeholder={gt`Default`}
-                              onChange={(event) => setMaxTurnsRaw(event.currentTarget.value)}
-                            />
-                          </div>
-                          <div className="flex flex-col gap-1">
-                            <Label htmlFor={`${idBase}-budget-duration`}>
-                              <T>Max duration (sec)</T>
-                            </Label>
-                            <Input
-                              id={`${idBase}-budget-duration`}
-                              size="sm"
-                              inputMode="numeric"
-                              value={maxDurationRaw}
-                              disabled={pending}
-                              placeholder={gt`Default`}
-                              onChange={(event) => setMaxDurationRaw(event.currentTarget.value)}
-                            />
-                          </div>
-                          <div className="flex flex-col gap-1">
-                            <Label htmlFor={`${idBase}-budget-spend`}>
-                              <T>Max spend (USD)</T>
-                            </Label>
-                            <Input
-                              id={`${idBase}-budget-spend`}
-                              size="sm"
-                              inputMode="decimal"
-                              value={maxSpendRaw}
-                              disabled={pending}
-                              placeholder={gt`Default`}
-                              onChange={(event) => setMaxSpendRaw(event.currentTarget.value)}
-                            />
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Label htmlFor={`${idBase}-budget-action`}>
-                            <T>On exceed</T>
-                          </Label>
-                          <Select
-                            value={budgetOnExceed}
-                            disabled={pending}
-                            onValueChange={(value) => {
-                              if (
-                                value === "warn" ||
-                                value === "pause_and_ask" ||
-                                value === "stop"
-                              ) {
-                                setBudgetOnExceed(value);
-                              }
-                            }}
-                          >
-                            <SelectTrigger id={`${idBase}-budget-action`} size="sm">
-                              <SelectValue>{m(EXCEED_ACTION_LABELS[budgetOnExceed])}</SelectValue>
-                            </SelectTrigger>
-                            <SelectPopup>
-                              {EXCEED_ACTIONS.map((action) => (
-                                <SelectItem key={action} value={action}>
-                                  {m(EXCEED_ACTION_LABELS[action])}
-                                </SelectItem>
-                              ))}
-                            </SelectPopup>
-                          </Select>
-                        </div>
                       </div>
                     </div>
                   ) : null}

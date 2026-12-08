@@ -26591,5 +26591,10 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "a1bf6d612ebc74ab": "Uruchom polecenie",
+  "c22840fcaec91277": ["Uruchom ", ["program"]],
+  "58eff6b194c7d0cc": "Łańcuchy modeli zapasowych i szczegółowe zakresy narzędzi MCP wymagają serwera Bots v2.",
+  "15747bbcb29fa7bf": "Ukryj opcje przełączania awaryjnego",
+  "5a1ae0b992d1b0a6": "Łańcuch przełączania awaryjnego (opcjonalnie)"
 }

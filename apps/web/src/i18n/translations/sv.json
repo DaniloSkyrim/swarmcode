@@ -24775,5 +24775,10 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "a1bf6d612ebc74ab": "Kör kommando",
+  "c22840fcaec91277": ["Kör ", ["program"]],
+  "58eff6b194c7d0cc": "Reservmodellkedjor och detaljerade MCP-verktygsomfång kräver en Bots v2-server.",
+  "15747bbcb29fa7bf": "Dölj failover-alternativ",
+  "5a1ae0b992d1b0a6": "Failover-kedja (valfritt)"
 }

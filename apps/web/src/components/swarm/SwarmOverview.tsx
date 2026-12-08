@@ -51,7 +51,6 @@ import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-reac
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
-  SwarmBudgetSection,
   SwarmConsolidateWorktreesDrawer,
   SwarmExecutiveSummaryCard,
   SwarmTimelineSection,
@@ -1649,10 +1648,6 @@ export function SwarmOverview(props: {
               ) : null}
             </div>
           </section>
-        ) : null}
-
-        {!showStartingHero ? (
-          <SwarmBudgetSection swarm={swarm} threadRef={props.threadRef} />
         ) : null}
 
         <SwarmTeamSection

@@ -24942,5 +24942,10 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "a1bf6d612ebc74ab": "Executar comando",
+  "c22840fcaec91277": ["Executar ", ["program"]],
+  "58eff6b194c7d0cc": "Cadeias de modelos de fallback e escopos granulares de ferramentas MCP exigem um servidor Bots v2.",
+  "15747bbcb29fa7bf": "Ocultar opções de failover",
+  "5a1ae0b992d1b0a6": "Cadeia de failover (opcional)"
 }

@@ -24926,5 +24926,10 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "a1bf6d612ebc74ab": "Ejecutar comando",
+  "c22840fcaec91277": ["Ejecutar ", ["program"]],
+  "58eff6b194c7d0cc": "Las cadenas de modelos de respaldo y los ámbitos granulares de herramientas MCP requieren un servidor Bots v2.",
+  "15747bbcb29fa7bf": "Ocultar opciones de conmutación por error",
+  "5a1ae0b992d1b0a6": "Cadena de conmutación por error (opcional)"
 }

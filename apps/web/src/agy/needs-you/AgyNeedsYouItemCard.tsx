@@ -13,7 +13,6 @@ import type {
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
-  AlertTriangleIcon,
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowUpRightIcon,
@@ -106,13 +105,7 @@ function defaultHandledActionsForKind(
     return new Set(["open_browser_takeover", "resume_after_auth", "cancel_handoff"]);
   }
   if (kind === "failure_alert") {
-    return new Set([
-      "retry",
-      "switch_fallback_model",
-      "extend_budget_resume",
-      "redirect",
-      "dismiss",
-    ]);
+    return new Set(["retry", "switch_fallback_model", "redirect", "dismiss"]);
   }
   return new Set(["dismiss"]);
 }
@@ -484,17 +477,6 @@ export function AgyNeedsYouItemCard({
             >
               <RepeatIcon aria-hidden />
               {gt`Switch Fallback Model`}
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy || !resolveAction.allowed}
-              onClick={() => {
-                void runResolve({ itemId: item.id, actionType: "extend_budget_resume" });
-              }}
-            >
-              <AlertTriangleIcon aria-hidden />
-              {gt`Extend Budget & Resume`}
             </Button>
             <Button
               size="xs"

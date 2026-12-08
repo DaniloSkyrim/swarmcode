@@ -69,7 +69,6 @@ const { harness, mockSwarmEnv } = vi.hoisted(() => {
       worktreePreview: makeTaggedCommand("worktreePreview"),
       worktreeDiff: makeTaggedCommand("worktreeDiff"),
       mutateDag: makeTaggedCommand("mutateDag"),
-      updateBudgets: makeTaggedCommand("updateBudgets"),
       channel: makeTaggedCommand("channel"),
       distillLearnings: makeTaggedCommand("distillLearnings"),
       applyLearnings: makeTaggedCommand("applyLearnings"),

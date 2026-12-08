@@ -3,9 +3,7 @@ import {
   BotId,
   EnvironmentId,
   ProviderInstanceId,
-  defaultAgyBotBudgetUsageSnapshot,
   defaultAgyBotProfileExtension,
-  defaultAgyOperationalBudget,
   type AgyBotArchetypeHatchInput,
   type AgyBotArchetypeHatchResult,
   type AgyBotArchetypeId,
@@ -54,12 +52,6 @@ function makeArchetype(id: AgyBotArchetypeId, name: string, tagline: string): Ag
       level: "balanced",
       requireApprovalFor: ["git_push"],
       allowedToolScopes: {},
-    },
-    defaultBudget: {
-      ...defaultAgyOperationalBudget(),
-      maxTokensPerRun: 250_000,
-      maxTurnsPerRun: 25,
-      maxDailySpendUsd: 8,
     },
     recommendedAppIds: ["github"],
     starterMemories: [
@@ -149,15 +141,6 @@ const SAMPLE_PROFILE_RESULT: AgyBotProfileGetResult = {
         triggerOn: ["transient_error"],
       },
     ],
-    budget: {
-      maxTokensPerRun: 200_000,
-      maxTurnsPerRun: 20,
-      maxDurationSec: 600,
-      maxDailyTokens: 1_000_000,
-      maxDailySpendUsd: 10,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    },
     autonomyPolicy: {
       level: "balanced",
       requireApprovalFor: ["git_push"],
@@ -165,15 +148,6 @@ const SAMPLE_PROFILE_RESULT: AgyBotProfileGetResult = {
         github: ["list_prs"],
       },
     },
-  },
-  usage: {
-    ...defaultAgyBotBudgetUsageSnapshot(BOT_ID, NOW),
-    dailySpendUsd: 8.5,
-    dailyTokensUsed: 500_000,
-    activeRunTokensUsed: 50_000,
-    activeRunTurnsUsed: 5,
-    activeRunDurationSec: 120,
-    status: "warning",
   },
 };
 
@@ -379,7 +353,6 @@ function makePresenceEntry(overrides: Partial<AgyBotPresenceEntry>): AgyBotPrese
     activeThreadId: null,
     paused: false,
     pendingNeedsYouCount: 0,
-    budgetStatus: "ok",
     activeModelLabel: "claude-sonnet-4-6",
     failoverActive: false,
     blockedReason: null,
@@ -389,7 +362,7 @@ function makePresenceEntry(overrides: Partial<AgyBotPresenceEntry>): AgyBotPrese
 }
 
 describe("AgyPresenceWidgets", () => {
-  it("renders all 6 presence states, live progress, failover, blocked reason, and budget pills", async () => {
+  it("renders all 6 presence states, live progress, failover, and blocked reason", async () => {
     setupMockState();
     const onSelectState = vi.fn();
     const onSelectEnv = vi.fn();
@@ -406,7 +379,6 @@ describe("AgyPresenceWidgets", () => {
           presence={makePresenceEntry({
             state: "working",
             failoverActive: true,
-            budgetStatus: "warning",
           })}
         />
 
@@ -418,8 +390,7 @@ describe("AgyPresenceWidgets", () => {
             currentToolLabel: null,
             activeRoutineName: null,
             activeSwarmIds: [],
-            budgetStatus: "exceeded",
-            blockedReason: "Daily spend limit reached",
+            blockedReason: "Provider rate limit reached",
             progressPercent: null,
           })}
         />
@@ -428,7 +399,6 @@ describe("AgyPresenceWidgets", () => {
           presence={makePresenceEntry({
             botId: BotId.make("bot:ok"),
             state: "idle",
-            budgetStatus: "ok",
             activeRoutineName: null,
             activeSwarmIds: [],
             currentTaskTitle: null,
@@ -475,17 +445,7 @@ describe("AgyPresenceWidgets", () => {
       .toHaveTextContent("Failover: claude-sonnet-4-6");
     await expect
       .element(page.getByTestId("agy-bot-blocked-reason"))
-      .toHaveTextContent("Blocked: Daily spend limit reached");
-
-    expect(
-      document.querySelector('[data-testid="agy-bot-budget-pill"][data-budget-status="ok"]'),
-    ).not.toBeNull();
-    expect(
-      document.querySelector('[data-testid="agy-bot-budget-pill"][data-budget-status="warning"]'),
-    ).not.toBeNull();
-    expect(
-      document.querySelector('[data-testid="agy-bot-budget-pill"][data-budget-status="exceeded"]'),
-    ).not.toBeNull();
+      .toHaveTextContent("Blocked: Provider rate limit reached");
 
     await expect.element(page.getByTestId("agy-overview-total")).toHaveTextContent("3 bots");
     await userEvent.click(page.getByTestId("agy-overview-state-working"));
@@ -736,7 +696,7 @@ describe("AgyStructuredMemoryPanel", () => {
 });
 
 describe("AgyBotProfileV2Section", () => {
-  it("edits fallback chain, operational budgets, autonomy gates, and allowedToolScopes then saves", async () => {
+  it("edits fallback chain, autonomy gates, and allowedToolScopes then saves", async () => {
     setupMockState();
 
     await using _screen = await render(
@@ -747,9 +707,6 @@ describe("AgyBotProfileV2Section", () => {
       />,
     );
 
-    await expect
-      .element(page.getByTestId("agy-profile-budget-status"))
-      .toHaveTextContent("Warning");
     await expect.element(page.getByTestId("agy-fallback-entry-0")).toBeVisible();
     await expect.element(page.getByTestId("agy-fallback-entry-1")).toBeVisible();
 
@@ -757,11 +714,6 @@ describe("AgyBotProfileV2Section", () => {
     await userEvent.click(page.getByTestId("agy-fallback-up-1"));
     await userEvent.click(page.getByTestId("agy-profile-add-fallback-btn"));
     await expect.element(page.getByTestId("agy-fallback-entry-2")).toBeVisible();
-
-    // Update budget cap
-    const maxTurnsInput = page.getByLabelText("Max turns per run");
-    await userEvent.clear(maxTurnsInput);
-    await userEvent.type(maxTurnsInput, "35");
 
     // Toggle shell approval gate
     await userEvent.click(page.getByTestId("agy-approval-gate-shell"));
@@ -786,9 +738,6 @@ describe("AgyBotProfileV2Section", () => {
             selection: expect.objectContaining({ model: "claude-sonnet-4-6" }),
           }),
         ]),
-        budget: expect.objectContaining({
-          maxTurnsPerRun: 35,
-        }),
         autonomyPolicy: expect.objectContaining({
           requireApprovalFor: expect.arrayContaining(["git_push", "shell"]),
           allowedToolScopes: {

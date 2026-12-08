@@ -1,7 +1,3 @@
-import {
-  computeBudgetUtilization,
-  type AgyBudgetDimension,
-} from "@t3tools/client-runtime/agy/selectors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AGY_AUTONOMY_APPROVAL_GATES,
@@ -10,17 +6,14 @@ import {
   AGY_FAILOVER_COOLDOWN_MIN_SEC,
   AGY_FAILOVER_TRIGGERS,
   AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
-  defaultAgyBotBudgetUsageSnapshot,
   defaultAgyBotProfileExtension,
   ProviderInstanceId,
   type AgyAutonomyApprovalGate,
   type AgyBotAutonomyLevel,
   type AgyBotAutonomyPolicy,
   type AgyBotProfileExtension,
-  type AgyBudgetExceedAction,
   type AgyFailoverTrigger,
   type AgyFallbackModelEntry,
-  type AgyOperationalBudget,
   type BotId,
   type EnvironmentId,
   type ModelSelection,
@@ -32,7 +25,6 @@ import {
   ArrowLeftRightIcon,
   ArrowUpIcon,
   CheckIcon,
-  GaugeIcon,
   PauseIcon,
   PlayIcon,
   PlugIcon,
@@ -64,7 +56,6 @@ import { cn } from "~/lib/utils";
 import { useAgyBotProfile, useAgyBotsV2Available, useUpdateAgyBotProfile } from "~/state/agyBotsV2";
 import { useEnvironmentProviders } from "~/state/environments";
 import { AgyModelSelectionPicker, firstAvailableModelSelection } from "./AgyModelSelectionPicker";
-import { agyBudgetStatusBadgeVariant } from "./AgyPresenceWidgets";
 
 const FAILOVER_TRIGGER_LABELS: Readonly<Record<AgyFailoverTrigger, string | Msg>> = {
   usage_limit: msg({ context: "model failover trigger" })`Usage limit`,
@@ -86,30 +77,6 @@ const APPROVAL_GATE_LABELS: Readonly<Record<AgyAutonomyApprovalGate, string | Ms
   bot_factory: msg({ context: "bot approval gate" })`Bot creation / edits`,
 };
 
-const BUDGET_EXCEED_ACTIONS: readonly AgyBudgetExceedAction[] = ["warn", "pause_and_ask", "stop"];
-
-const EXCEED_ACTION_LABELS: Readonly<Record<AgyBudgetExceedAction, string | Msg>> = {
-  warn: msg({ context: "budget exceed action" })`Warn only`,
-  pause_and_ask: msg({ context: "budget exceed action" })`Pause and ask`,
-  stop: msg({ context: "budget exceed action" })`Stop run`,
-};
-
-const BUDGET_DIMENSION_LABELS: Readonly<Record<AgyBudgetDimension, string | Msg>> = {
-  dailySpendUsd: msg({ context: "budget dimension" })`Daily spend`,
-  dailyTokens: msg({ context: "budget dimension" })`Daily tokens`,
-  runTokens: msg({ context: "budget dimension" })`Run tokens`,
-  runTurns: msg({ context: "budget dimension" })`Run turns`,
-  runDurationSec: msg({ context: "budget dimension" })`Run duration`,
-};
-
-const BUDGET_DIMENSIONS: readonly AgyBudgetDimension[] = [
-  "dailySpendUsd",
-  "dailyTokens",
-  "runTokens",
-  "runTurns",
-  "runDurationSec",
-];
-
 interface KeyedFallbackEntry {
   readonly key: string;
   readonly entry: AgyFallbackModelEntry;
@@ -120,7 +87,6 @@ interface ProfileDraftState {
   readonly fallbackEntries: readonly KeyedFallbackEntry[];
   readonly autoFailoverEnabled: boolean;
   readonly failoverCooldownSec: number;
-  readonly budget: AgyOperationalBudget;
   readonly autonomyPolicy: AgyBotAutonomyPolicy;
 }
 
@@ -165,7 +131,6 @@ function draftFromProfile(key: string, profile: AgyBotProfileExtension): Profile
     })),
     autoFailoverEnabled: profile.autoFailoverEnabled,
     failoverCooldownSec: profile.failoverCooldownSec,
-    budget: profile.budget,
     autonomyPolicy: {
       ...profile.autonomyPolicy,
       allowedToolScopes: normalizeAllowedToolScopes(profile.autonomyPolicy.allowedToolScopes),
@@ -173,35 +138,10 @@ function draftFromProfile(key: string, profile: AgyBotProfileExtension): Profile
   };
 }
 
-function parseOptionalPositiveInt(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const parsed = Number.parseInt(trimmed, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function parseOptionalPositiveFloat(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const parsed = Number.parseFloat(trimmed);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
 function clampInt(raw: string, min: number, max: number, fallback: number): number {
   const parsed = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, parsed));
-}
-
-function formatDimensionValue(dimension: AgyBudgetDimension, value: number): string {
-  switch (dimension) {
-    case "dailySpendUsd":
-      return `$${value.toFixed(2)}`;
-    case "runDurationSec":
-      return `${Math.round(value)}s`;
-    default:
-      return Math.round(value).toLocaleString();
-  }
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -235,10 +175,7 @@ export function AgyBotProfileV2Section(props: AgyBotProfileV2SectionProps) {
           <T>Profile v2 unavailable</T>
         </AlertTitle>
         <AlertDescription>
-          <T>
-            Fallback model chains, operational budgets, and granular MCP tool scopes require a Bots
-            v2 server.
-          </T>
+          <T>Fallback model chains and granular MCP tool scopes require a Bots v2 server.</T>
         </AlertDescription>
       </Alert>
     );
@@ -276,8 +213,6 @@ function AgyBotProfileV2SectionContent({
 
   const fallbackProfile = defaultAgyBotProfileExtension(botId, "1970-01-01T00:00:00.000Z");
   const serverProfile = profileQuery.data?.profile ?? fallbackProfile;
-  const usageSnapshot =
-    profileQuery.data?.usage ?? defaultAgyBotBudgetUsageSnapshot(botId, "1970-01-01T00:00:00.000Z");
 
   const activeDraft =
     draft !== null && draft.key === entityKey ? draft : draftFromProfile(entityKey, serverProfile);
@@ -289,7 +224,6 @@ function AgyBotProfileV2SectionContent({
   };
 
   const envProviders = environmentId === null ? [] : (providersByEnv.get(environmentId) ?? []);
-  const utilization = computeBudgetUtilization(activeDraft.budget, usageSnapshot);
 
   const addFallbackEntry = () => {
     if (activeDraft.fallbackEntries.length >= AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH) return;
@@ -357,16 +291,6 @@ function AgyBotProfileV2SectionContent({
     mutateDraft((current) => ({
       ...current,
       fallbackEntries: current.fallbackEntries.filter((_, idx) => idx !== index),
-    }));
-  };
-
-  const updateBudget = <K extends keyof AgyOperationalBudget>(
-    field: K,
-    value: AgyOperationalBudget[K],
-  ) => {
-    mutateDraft((current) => ({
-      ...current,
-      budget: { ...current.budget, [field]: value },
     }));
   };
 
@@ -494,7 +418,6 @@ function AgyBotProfileV2SectionContent({
       fallbackModelChain: activeDraft.fallbackEntries.map((item) => item.entry),
       autoFailoverEnabled: activeDraft.autoFailoverEnabled,
       failoverCooldownSec: activeDraft.failoverCooldownSec,
-      budget: activeDraft.budget,
       autonomyPolicy: {
         ...activeDraft.autonomyPolicy,
         allowedToolScopes: normalizeAllowedToolScopes(activeDraft.autonomyPolicy.allowedToolScopes),
@@ -797,209 +720,6 @@ function AgyBotProfileV2SectionContent({
             ))}
           </div>
         )}
-      </div>
-
-      {/* Operational Budgets */}
-      <div
-        data-testid="agy-profile-budget-section"
-        className="flex flex-col gap-3 rounded-xl border border-border/75 bg-card/70 p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <GaugeIcon aria-hidden className="size-4 text-primary" />
-            <h3 className="text-sm font-semibold text-foreground">
-              <T>Operational Budgets</T>
-            </h3>
-          </div>
-          <Badge
-            size="sm"
-            variant={agyBudgetStatusBadgeVariant(utilization.status)}
-            data-testid="agy-profile-budget-status"
-            data-budget-status={utilization.status}
-          >
-            {utilization.status === "exceeded" ? (
-              <T>Exceeded</T>
-            ) : utilization.status === "warning" ? (
-              <T>Warning</T>
-            ) : (
-              <T>Within limits</T>
-            )}
-          </Badge>
-        </div>
-
-        {utilization.hasConfiguredLimit ? (
-          <div
-            data-testid="agy-profile-budget-bars"
-            className="grid grid-cols-1 gap-2 rounded-lg border border-border/60 bg-muted/20 p-3 sm:grid-cols-2"
-          >
-            {BUDGET_DIMENSIONS.map((dimension) => {
-              const info = utilization.dimensions[dimension];
-              if (info.limit === null || info.clampedPercent === null) return null;
-              return (
-                <div key={dimension} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-muted-foreground">
-                      {m(BUDGET_DIMENSION_LABELS[dimension])}
-                    </span>
-                    <span className="font-mono tabular-nums text-foreground">
-                      {formatDimensionValue(dimension, info.used)} /{" "}
-                      {formatDimensionValue(dimension, info.limit)} ({Math.round(info.percent ?? 0)}
-                      %)
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={cn(
-                        "h-full rounded-full transition-[width] duration-200",
-                        info.status === "exceeded"
-                          ? "bg-destructive"
-                          : info.status === "warning"
-                            ? "bg-warning"
-                            : "bg-primary",
-                      )}
-                      style={{ width: `${info.clampedPercent}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="agy-budget-max-tokens-run">
-              <T>Max tokens per run</T>
-            </Label>
-            <Input
-              id="agy-budget-max-tokens-run"
-              size="sm"
-              type="number"
-              min={1}
-              disabled={!updateProfile.allowed}
-              value={activeDraft.budget.maxTokensPerRun ?? ""}
-              onChange={(event) =>
-                updateBudget("maxTokensPerRun", parseOptionalPositiveInt(event.target.value))
-              }
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="agy-budget-max-turns-run">
-              <T>Max turns per run</T>
-            </Label>
-            <Input
-              id="agy-budget-max-turns-run"
-              size="sm"
-              type="number"
-              min={1}
-              disabled={!updateProfile.allowed}
-              value={activeDraft.budget.maxTurnsPerRun ?? ""}
-              onChange={(event) =>
-                updateBudget("maxTurnsPerRun", parseOptionalPositiveInt(event.target.value))
-              }
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="agy-budget-max-duration-sec">
-              <T>Max duration (seconds)</T>
-            </Label>
-            <Input
-              id="agy-budget-max-duration-sec"
-              size="sm"
-              type="number"
-              min={1}
-              disabled={!updateProfile.allowed}
-              value={activeDraft.budget.maxDurationSec ?? ""}
-              onChange={(event) =>
-                updateBudget("maxDurationSec", parseOptionalPositiveInt(event.target.value))
-              }
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="agy-budget-max-daily-tokens">
-              <T>Max daily tokens</T>
-            </Label>
-            <Input
-              id="agy-budget-max-daily-tokens"
-              size="sm"
-              type="number"
-              min={1}
-              disabled={!updateProfile.allowed}
-              value={activeDraft.budget.maxDailyTokens ?? ""}
-              onChange={(event) =>
-                updateBudget("maxDailyTokens", parseOptionalPositiveInt(event.target.value))
-              }
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="agy-budget-max-daily-usd">
-              <T>Max daily spend (USD)</T>
-            </Label>
-            <Input
-              id="agy-budget-max-daily-usd"
-              size="sm"
-              type="number"
-              min={0.01}
-              step={0.5}
-              disabled={!updateProfile.allowed}
-              value={activeDraft.budget.maxDailySpendUsd ?? ""}
-              onChange={(event) =>
-                updateBudget("maxDailySpendUsd", parseOptionalPositiveFloat(event.target.value))
-              }
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="agy-budget-warning-pct">
-              <T>Warning threshold (%)</T>
-            </Label>
-            <Input
-              id="agy-budget-warning-pct"
-              size="sm"
-              type="number"
-              min={50}
-              max={99}
-              disabled={!updateProfile.allowed}
-              value={activeDraft.budget.warningThresholdPct}
-              onChange={(event) =>
-                updateBudget(
-                  "warningThresholdPct",
-                  clampInt(event.target.value, 50, 99, activeDraft.budget.warningThresholdPct),
-                )
-              }
-            />
-          </div>
-        </div>
-
-        <div className="flex w-56 flex-col gap-1">
-          <Label htmlFor="agy-budget-on-exceed">
-            <T>When budget is exceeded</T>
-          </Label>
-          <Select
-            value={activeDraft.budget.onExceed}
-            disabled={!updateProfile.allowed}
-            onValueChange={(nextValue) => {
-              if (nextValue) {
-                updateBudget("onExceed", nextValue as AgyBudgetExceedAction);
-              }
-            }}
-          >
-            <SelectTrigger id="agy-budget-on-exceed" size="sm">
-              <SelectValue>{m(EXCEED_ACTION_LABELS[activeDraft.budget.onExceed])}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {BUDGET_EXCEED_ACTIONS.map((action) => (
-                <SelectItem key={action} value={action}>
-                  {m(EXCEED_ACTION_LABELS[action])}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
       </div>
 
       {/* Autonomy Policy & Granular MCP Tool Scopes */}

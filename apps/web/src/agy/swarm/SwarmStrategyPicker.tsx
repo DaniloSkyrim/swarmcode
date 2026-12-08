@@ -3,18 +3,15 @@ import {
   SWARM_STRATEGY_PRESETS,
 } from "@t3tools/client-runtime/agy/selectors";
 import {
-  applySwarmBudgetPresetToComposerText,
   applySwarmRoleModelsToComposerText,
   applySwarmStrategyToComposerText,
-  extractSwarmBudgetPresetFromComposerText,
   extractSwarmRoleModelsFromComposerText,
   extractSwarmStrategyFromComposerText,
   isSwarmBoardComposerText,
   isSwarmBoardUiComposerText,
-  type AgySwarmBudgetPreset,
 } from "@t3tools/client-runtime/agyComposerCommands";
-import type { AgyOperationalBudget, AgySwarmKind, AgySwarmStrategyMode } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import type { AgySwarmKind, AgySwarmStrategyMode } from "@t3tools/contracts";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -32,31 +29,6 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { cn } from "~/lib/utils";
-import { SWARM_BUDGET_PRESETS, type SwarmBudgetPresetOption } from "./swarmFormatters";
-
-const BUDGET_PRESET_LABELS: Readonly<Record<SwarmBudgetPresetOption["id"], string | Msg>> = {
-  none: msg("No cap"),
-  compact: msg("Compact ($3 / 200k)"),
-  standard: msg("Standard ($12 / 1M)"),
-  extended: msg("Extended ($35 / 3M)"),
-};
-
-const BUDGET_PRESET_ID_TO_DIRECTIVE: Readonly<
-  Record<SwarmBudgetPresetOption["id"], AgySwarmBudgetPreset | null>
-> = {
-  none: null,
-  compact: "light",
-  standard: "standard",
-  extended: "deep",
-};
-
-const DIRECTIVE_TO_BUDGET_PRESET_ID: Readonly<
-  Record<AgySwarmBudgetPreset, SwarmBudgetPresetOption["id"]>
-> = {
-  light: "compact",
-  standard: "standard",
-  deep: "extended",
-};
 
 function StrategyIcon(props: { readonly mode: AgySwarmStrategyMode }) {
   if (props.mode === "fanout_fanin") return <GitForkIcon className="size-3.5 shrink-0" />;
@@ -70,10 +42,6 @@ export interface SwarmStrategyPickerProps {
   readonly onComposerTextChange: (nextText: string) => void;
   readonly defaultCommand?: AgySwarmKind | undefined;
   readonly disabled?: boolean | undefined;
-  readonly budgetPresetId?: SwarmBudgetPresetOption["id"] | undefined;
-  readonly onBudgetPresetChange?:
-    | ((presetId: SwarmBudgetPresetOption["id"], budget: AgyOperationalBudget | null) => void)
-    | undefined;
   readonly roleModelHints?: Readonly<Record<string, string>> | undefined;
   readonly onRoleModelHintsChange?: ((hints: Readonly<Record<string, string>>) => void) | undefined;
 }
@@ -87,10 +55,6 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
   const isBoardCommand = isSwarmBoardUiComposerText(props.composerText);
   const activeStrategy = extractSwarmStrategyFromComposerText(props.composerText);
   const activePreset = activeStrategy ? getSwarmStrategyPreset(activeStrategy) : null;
-  const parsedBudgetDirective = extractSwarmBudgetPresetFromComposerText(props.composerText);
-  const activeBudgetPresetId: SwarmBudgetPresetOption["id"] =
-    props.budgetPresetId ??
-    (parsedBudgetDirective ? DIRECTIVE_TO_BUDGET_PRESET_ID[parsedBudgetDirective] : "none");
   const activeRoleHints =
     props.roleModelHints ?? extractSwarmRoleModelsFromComposerText(props.composerText);
   const hasBoardPrefix = isSwarmBoardComposerText(props.composerText);
@@ -107,17 +71,6 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
     if (mode === null) {
       setOpen(false);
     }
-  };
-
-  const handleBudgetPresetSelect = (preset: SwarmBudgetPresetOption) => {
-    const directivePreset = BUDGET_PRESET_ID_TO_DIRECTIVE[preset.id];
-    const nextText = applySwarmBudgetPresetToComposerText(
-      props.composerText,
-      directivePreset,
-      resolvedDefaultCommand,
-    );
-    props.onComposerTextChange(nextText);
-    props.onBudgetPresetChange?.(preset.id, preset.budget);
   };
 
   const handleRoleHintChange = (roleName: string, value: string) => {
@@ -257,27 +210,6 @@ export function SwarmStrategyPicker(props: SwarmStrategyPickerProps) {
                 <p className="text-2xs leading-4 text-foreground/85">
                   {resolve(activePreset.providerDiversityHint)}
                 </p>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <span className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  <T>Budget cap preset (optional)</T>
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {SWARM_BUDGET_PRESETS.map((preset) => (
-                    <Button
-                      key={preset.id}
-                      type="button"
-                      size="micro"
-                      variant={activeBudgetPresetId === preset.id ? "default" : "outline"}
-                      aria-pressed={activeBudgetPresetId === preset.id}
-                      data-testid={`swarm-strategy-budget-${preset.id}`}
-                      onClick={() => handleBudgetPresetSelect(preset)}
-                    >
-                      {resolve(BUDGET_PRESET_LABELS[preset.id])}
-                    </Button>
-                  ))}
-                </div>
               </div>
 
               <div className="flex flex-col gap-1.5">

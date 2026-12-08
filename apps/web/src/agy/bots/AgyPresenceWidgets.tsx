@@ -4,7 +4,6 @@ import {
 } from "@t3tools/client-runtime/agy/selectors";
 import {
   AGY_BOT_PRESENCE_STATES,
-  type AgyBotBudgetStatus,
   type AgyBotPresenceEntry,
   type AgyBotPresenceState,
   type BotId,
@@ -17,7 +16,6 @@ import {
   BrainIcon,
   CircleDotIcon,
   Clock3Icon,
-  GaugeIcon,
   HexagonIcon,
   PauseIcon,
   PlayIcon,
@@ -72,23 +70,6 @@ function agyBotPresenceBadgeVariant(state: AgyBotPresenceState): AgyBadgeVariant
       return "outline";
   }
 }
-
-export function agyBudgetStatusBadgeVariant(status: AgyBotBudgetStatus): AgyBadgeVariant {
-  switch (status) {
-    case "ok":
-      return "success";
-    case "warning":
-      return "warning";
-    case "exceeded":
-      return "error";
-  }
-}
-
-const BUDGET_STATUS_LABELS: Readonly<Record<AgyBotBudgetStatus, string | Msg>> = {
-  ok: msg({ context: "bot budget status pill" })`Budget OK`,
-  warning: msg({ context: "bot budget status pill" })`Budget warning`,
-  exceeded: msg({ context: "bot budget status pill" })`Budget exceeded`,
-};
 
 function PresenceStateIcon({ state }: { readonly state: AgyBotPresenceState }) {
   switch (state) {
@@ -154,7 +135,6 @@ export function AgyBotPresenceBadge({
 export interface AgyBotLiveStatusStripProps {
   readonly presence: AgyBotPresenceEntry | null;
   readonly compact?: boolean | undefined;
-  readonly showBudgetOk?: boolean | undefined;
   readonly hideIdleBadge?: boolean | undefined;
   readonly onResumeBot?: (() => void) | undefined;
   readonly onPauseBot?: (() => void) | undefined;
@@ -166,7 +146,6 @@ export interface AgyBotLiveStatusStripProps {
 export function AgyBotLiveStatusStrip({
   presence,
   compact = false,
-  showBudgetOk = true,
   hideIdleBadge = false,
   onResumeBot,
   onPauseBot,
@@ -175,7 +154,6 @@ export function AgyBotLiveStatusStrip({
   className,
 }: AgyBotLiveStatusStripProps) {
   const gt = useGT();
-  const m = useMessages();
 
   if (presence === null) return null;
 
@@ -183,7 +161,6 @@ export function AgyBotLiveStatusStrip({
     presence.progressPercent === null
       ? null
       : Math.min(100, Math.max(0, Math.round(presence.progressPercent)));
-  const showBudgetPill = showBudgetOk || presence.budgetStatus !== "ok";
   const hasProgressRow =
     presence.currentTaskTitle !== null ||
     presence.currentToolLabel !== null ||
@@ -241,18 +218,6 @@ export function AgyBotLiveStatusStrip({
           ) : presence.activeModelLabel !== null && !compact ? (
             <Badge size="sm" variant="secondary" data-testid="agy-bot-active-model-badge">
               {presence.activeModelLabel}
-            </Badge>
-          ) : null}
-
-          {showBudgetPill ? (
-            <Badge
-              size="sm"
-              variant={agyBudgetStatusBadgeVariant(presence.budgetStatus)}
-              data-testid="agy-bot-budget-pill"
-              data-budget-status={presence.budgetStatus}
-            >
-              <GaugeIcon aria-hidden />
-              {m(BUDGET_STATUS_LABELS[presence.budgetStatus])}
             </Badge>
           ) : null}
 
@@ -374,7 +339,6 @@ export interface ConnectedAgyBotLiveStatusStripProps {
   readonly environmentId: EnvironmentId | null;
   readonly botId: BotId | null;
   readonly compact?: boolean | undefined;
-  readonly showBudgetOk?: boolean | undefined;
   readonly hideIdleBadge?: boolean | undefined;
   readonly className?: string | undefined;
 }
@@ -383,7 +347,6 @@ export function ConnectedAgyBotLiveStatusStrip({
   environmentId,
   botId,
   compact,
-  showBudgetOk,
   hideIdleBadge,
   className,
 }: ConnectedAgyBotLiveStatusStripProps) {
@@ -402,7 +365,6 @@ export function ConnectedAgyBotLiveStatusStrip({
     <AgyBotLiveStatusStrip
       presence={presence}
       compact={compact}
-      showBudgetOk={showBudgetOk}
       hideIdleBadge={hideIdleBadge}
       onResumeBot={
         botId !== null && updateProfile.allowed ? () => void handleSetPaused(false) : undefined

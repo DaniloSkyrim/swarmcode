@@ -90,7 +90,6 @@ const AUDIT_STATUS_OPTIONS: readonly (AgyBotExecutionStatus | "all")[] = [
   "completed",
   "failed",
   "cancelled",
-  "budget_stopped",
 ];
 
 const AUDIT_TRIGGER_KIND_OPTIONS: readonly (AgyBotExecutionTriggerKind | "all")[] = [
@@ -283,7 +282,7 @@ function describeCronExpression(expression: string, resolve: MessageResolver): s
 
 function executionStatusBadgeVariant(status: AgyBotExecutionStatus) {
   if (status === "completed") return "success" as const;
-  if (status === "failed" || status === "budget_stopped") return "destructive" as const;
+  if (status === "failed") return "destructive" as const;
   if (status === "running") return "info" as const;
   if (status === "paused") return "warning" as const;
   return "secondary" as const;
@@ -470,24 +469,29 @@ export function AgyTriggersAndAuditPanel({
       <div
         key={record.id}
         data-audit-id={record.id}
-        className="space-y-2 rounded-lg border border-border bg-card p-3"
+        className="min-w-0 space-y-2 overflow-hidden rounded-lg border border-border bg-card p-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             <Badge variant={executionStatusBadgeVariant(record.status)} size="sm">
               {record.status}
             </Badge>
             <Badge variant="outline" size="sm">
               {record.triggerKind}
             </Badge>
-            <span className="text-xs font-medium text-foreground">{record.triggerLabel}</span>
+            <span className="min-w-0 max-w-full wrap-anywhere text-xs font-medium text-foreground">
+              {record.triggerLabel}
+            </span>
           </div>
-          <div className="flex items-center gap-2 text-2xs text-muted-foreground">
-            <span>{formatDurationMs(record.durationMs)}</span>
-            <span>{new Date(record.startedAt).toLocaleString()}</span>
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+            <span className="shrink-0">{formatDurationMs(record.durationMs)}</span>
+            <span className="min-w-0 wrap-anywhere">
+              {new Date(record.startedAt).toLocaleString()}
+            </span>
             <Button
               size="icon-xs"
               variant="ghost"
+              className="shrink-0"
               aria-label={expanded ? gt`Collapse audit entry` : gt`Expand audit entry`}
               onClick={() => setExpandedAuditId(expanded ? null : record.id)}
             >
@@ -496,54 +500,68 @@ export function AgyTriggersAndAuditPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-2xs text-muted-foreground">
           {record.modelUsed ? (
-            <Badge variant="secondary" size="sm">
-              {record.modelUsed}
+            <Badge
+              variant="secondary"
+              size="sm"
+              title={record.modelUsed}
+              className="min-w-0 max-w-full shrink overflow-hidden sm:min-w-0"
+            >
+              <span className="min-w-0 truncate">{record.modelUsed}</span>
             </Badge>
           ) : null}
           {record.failoverEvents.length > 0 ? (
-            <Badge variant="warning" size="sm">
+            <Badge variant="warning" size="sm" className="max-w-full">
               <RefreshCwIcon aria-hidden />
               <T>
                 <Var>{record.failoverEvents.length}</Var> failover
               </T>
             </Badge>
           ) : null}
-          <span>
+          <span className="shrink-0">
             <T>
               <Var>{totalTokens.toLocaleString()}</Var> tokens
             </T>
           </span>
           {record.estimatedCostUsd !== null ? (
-            <span>${record.estimatedCostUsd.toFixed(4)}</span>
+            <span className="shrink-0">${record.estimatedCostUsd.toFixed(4)}</span>
           ) : null}
-          {record.toolsInvoked.length > 0 ? (
-            <span className="inline-flex items-center gap-1">
-              <WrenchIcon aria-hidden className="size-3" />
-              {record.toolsInvoked.map((tool) => (
+        </div>
+
+        {record.toolsInvoked.length > 0 ? (
+          <div
+            data-slot="audit-tools-row"
+            className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-2xs text-muted-foreground"
+          >
+            <WrenchIcon aria-hidden className="size-3 shrink-0" />
+            {record.toolsInvoked.map((tool) => {
+              const countLabel = `×${tool.count}${tool.errorCount > 0 ? ` (${tool.errorCount}!)` : ""}`;
+              return (
                 <Badge
                   key={tool.name}
                   variant={tool.errorCount > 0 ? "error" : "outline"}
                   size="sm"
+                  title={`${tool.name} ${countLabel}`}
+                  className="min-w-0 max-w-full shrink overflow-hidden sm:min-w-0"
                 >
-                  {tool.name} ×{tool.count}
-                  {tool.errorCount > 0 ? ` (${tool.errorCount}!)` : ""}
+                  <span className="min-w-0 truncate">{tool.name}</span>
+                  <span className="shrink-0">{countLabel}</span>
                 </Badge>
-              ))}
-            </span>
-          ) : null}
-        </div>
+              );
+            })}
+          </div>
+        ) : null}
 
         {expanded ? (
-          <div className="space-y-2 border-t border-border/60 pt-2 text-xs">
+          <div className="min-w-0 space-y-2 border-t border-border/60 pt-2 text-xs">
             {record.failoverEvents.length > 0 ? (
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <p className="font-medium text-foreground">{gt`Failover Chain`}</p>
                 {record.failoverEvents.map((ev) => (
                   <p
                     key={`${ev.at}:${ev.from}:${ev.to}`}
-                    className="font-mono text-2xs text-muted-foreground"
+                    className="min-w-0 wrap-anywhere font-mono text-2xs text-muted-foreground"
                   >
                     {ev.from} → {ev.to} ({ev.reason})
                   </p>
@@ -551,12 +569,14 @@ export function AgyTriggersAndAuditPanel({
               </div>
             ) : null}
             {record.summary ? (
-              <p className="whitespace-pre-wrap text-foreground">{record.summary}</p>
+              <p className="min-w-0 wrap-anywhere whitespace-pre-wrap text-foreground">
+                {record.summary}
+              </p>
             ) : null}
             {record.error ? (
-              <p className="flex items-start gap-1.5 text-destructive-foreground">
+              <p className="flex min-w-0 items-start gap-1.5 text-destructive-foreground">
                 <AlertTriangleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-                <span>{record.error}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">{record.error}</span>
               </p>
             ) : null}
           </div>
@@ -566,7 +586,7 @@ export function AgyTriggersAndAuditPanel({
   };
 
   return (
-    <section className="space-y-3" data-slot="triggers-audit-panel">
+    <section className="min-w-0 space-y-3" data-slot="triggers-audit-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5" role="tablist">
           <Button
@@ -1032,7 +1052,7 @@ export function AgyTriggersAndAuditPanel({
           )}
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Select
               value={auditStatusFilter}
@@ -1084,18 +1104,20 @@ export function AgyTriggersAndAuditPanel({
               {gt`No execution audit entries match the selected filters.`}
             </p>
           ) : combinedAuditRecords.length > 20 ? (
-            <div className="h-96">
+            <div className="h-96 min-w-0">
               <LegendList
                 data={combinedAuditRecords}
                 keyExtractor={(record) => record.id}
                 estimatedItemSize={104}
                 recycleItems
                 style={{ height: 384, width: "100%" }}
-                renderItem={({ item }) => <div className="pb-2">{renderAuditRow(item)}</div>}
+                renderItem={({ item }) => (
+                  <div className="min-w-0 pb-2">{renderAuditRow(item)}</div>
+                )}
               />
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               {combinedAuditRecords.map((record) => renderAuditRow(record))}
             </div>
           )}

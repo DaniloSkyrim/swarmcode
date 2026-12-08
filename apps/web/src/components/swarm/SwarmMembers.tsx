@@ -1276,7 +1276,6 @@ function MemberCardView(props: {
                     swarmThreadRef={props.swarmThreadRef}
                     failoverCount={member.failoverCount}
                     activeFailoverFrom={member.activeFailoverFrom}
-                    budgetStatus={member.budgetStatus}
                   />
                 ) : modelLabel ? (
                   <span className="inline-flex max-w-[9.5rem] items-center gap-1 font-mono text-2xs text-muted-foreground/80">

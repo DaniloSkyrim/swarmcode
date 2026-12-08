@@ -3,15 +3,12 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import {
   AGY_BOT_AUTONOMY_LEVELS,
   AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
-  defaultAgyOperationalBudget,
   type AgyBotArchetypeHatchInput,
   type AgyBotArchetypeHatchResult,
   type AgyBotArchetypeId,
   type AgyBotArchetypeSpec,
   type AgyBotAutonomyLevel,
-  type AgyBudgetExceedAction,
   type AgyFallbackModelEntry,
-  type AgyOperationalBudget,
   type BotId,
   type EnvironmentId,
   type ModelSelection,
@@ -77,7 +74,6 @@ import {
 import { AgyModelSelectionPicker, firstAvailableModelSelection } from "./AgyModelSelectionPicker";
 
 type HatchStudioTab = "instant" | "sculpt";
-type BudgetPresetId = "archetype" | "conservative" | "balanced" | "high";
 
 const AUTONOMY_LABELS: Readonly<Record<AgyBotAutonomyLevel, string | Msg>> = {
   supervised: msg({ context: "bot autonomy level" })`Supervised`,
@@ -85,64 +81,11 @@ const AUTONOMY_LABELS: Readonly<Record<AgyBotAutonomyLevel, string | Msg>> = {
   autonomous: msg({ context: "bot autonomy level" })`Autonomous`,
 };
 
-const BUDGET_EXCEED_ACTIONS: readonly AgyBudgetExceedAction[] = ["warn", "pause_and_ask", "stop"];
-
-const EXCEED_ACTION_LABELS: Readonly<Record<AgyBudgetExceedAction, string | Msg>> = {
-  warn: msg({ context: "budget exceed action" })`Warn only`,
-  pause_and_ask: msg({ context: "budget exceed action" })`Pause and ask`,
-  stop: msg({ context: "budget exceed action" })`Stop run`,
-};
-
-const BUDGET_PRESETS: Readonly<Record<Exclude<BudgetPresetId, "archetype">, AgyOperationalBudget>> =
-  {
-    conservative: {
-      maxTokensPerRun: 120_000,
-      maxTurnsPerRun: 12,
-      maxDurationSec: 300,
-      maxDailyTokens: 500_000,
-      maxDailySpendUsd: 2.5,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    },
-    balanced: {
-      maxTokensPerRun: 300_000,
-      maxTurnsPerRun: 30,
-      maxDurationSec: 900,
-      maxDailyTokens: 2_000_000,
-      maxDailySpendUsd: 10,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    },
-    high: {
-      maxTokensPerRun: 1_000_000,
-      maxTurnsPerRun: 60,
-      maxDurationSec: 1_800,
-      maxDailyTokens: 8_000_000,
-      maxDailySpendUsd: 35,
-      warningThresholdPct: 85,
-      onExceed: "warn",
-    },
-  };
-
 const DEFAULT_FAILOVER_TRIGGERS: AgyFallbackModelEntry["triggerOn"] = [
   "usage_limit",
   "rate_limit",
   "transient_error",
 ];
-
-function parseOptionalPositiveInt(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const parsed = Number.parseInt(trimmed, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function parseOptionalPositiveFloat(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const parsed = Number.parseFloat(trimmed);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
 
 function slugifyHandle(name: string): string {
   return name
@@ -310,8 +253,6 @@ function AgyHatchDialogContent({
   const [botNameDraft, setBotNameDraft] = useState<string | null>(null);
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(null);
   const [fallbackModels, setFallbackModels] = useState<readonly DraftFallbackModel[]>([]);
-  const [budgetPreset, setBudgetPreset] = useState<BudgetPresetId>("archetype");
-  const [customBudget, setCustomBudget] = useState<AgyOperationalBudget | null>(null);
   const [autonomyOverride, setAutonomyOverride] = useState<AgyBotAutonomyLevel | null>(null);
   const [enableStarterTriggers, setEnableStarterTriggers] = useState(false);
   const [extraInstructions, setExtraInstructions] = useState("");
@@ -326,35 +267,12 @@ function AgyHatchDialogContent({
   const effectiveBotName = botNameDraft ?? selectedArchetype?.name ?? "";
   const effectiveAutonomyLevel: AgyBotAutonomyLevel =
     autonomyOverride ?? selectedArchetype?.autonomyPolicy.level ?? "balanced";
-  const effectiveBudget: AgyOperationalBudget =
-    customBudget ??
-    (budgetPreset === "archetype"
-      ? (selectedArchetype?.defaultBudget ?? defaultAgyOperationalBudget())
-      : BUDGET_PRESETS[budgetPreset]);
 
   const selectArchetype = (spec: AgyBotArchetypeSpec) => {
     setSelectedArchetypeId(spec.id);
     setBotNameDraft(spec.name);
     setAutonomyOverride(spec.autonomyPolicy.level);
-    setBudgetPreset("archetype");
-    setCustomBudget(null);
     setSubmitError(null);
-  };
-
-  const applyBudgetPreset = (preset: BudgetPresetId) => {
-    setBudgetPreset(preset);
-    if (preset === "archetype") {
-      setCustomBudget(null);
-    } else {
-      setCustomBudget(BUDGET_PRESETS[preset]);
-    }
-  };
-
-  const updateBudgetField = <K extends keyof AgyOperationalBudget>(
-    key: K,
-    value: AgyOperationalBudget[K],
-  ) => {
-    setCustomBudget({ ...effectiveBudget, [key]: value });
   };
 
   const addFallbackModel = () => {
@@ -400,7 +318,6 @@ function AgyHatchDialogContent({
             autoFailoverEnabled: true,
           }
         : {}),
-      budget: effectiveBudget,
       autonomyPolicy: {
         ...selectedArchetype.autonomyPolicy,
         level: effectiveAutonomyLevel,
@@ -792,118 +709,6 @@ function AgyHatchDialogContent({
                           </T>
                         </p>
                       )}
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <Label>
-                          <T>Operational budget</T>
-                        </Label>
-                        <div className="flex flex-wrap items-center gap-1">
-                          {(
-                            [
-                              ["archetype", gt`Archetype default`],
-                              ["conservative", gt`Conservative`],
-                              ["balanced", gt`Balanced`],
-                              ["high", gt`High capacity`],
-                            ] as const
-                          ).map(([presetId, presetLabel]) => (
-                            <Button
-                              key={presetId}
-                              type="button"
-                              size="micro"
-                              variant={budgetPreset === presetId ? "default" : "outline"}
-                              onClick={() => applyBudgetPreset(presetId)}
-                            >
-                              {presetLabel}
-                            </Button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <div className="flex flex-col gap-1">
-                          <Label htmlFor="agy-hatch-max-tokens">
-                            <T>Max tokens / run</T>
-                          </Label>
-                          <Input
-                            id="agy-hatch-max-tokens"
-                            size="sm"
-                            type="number"
-                            min={1}
-                            value={effectiveBudget.maxTokensPerRun ?? ""}
-                            onChange={(event) =>
-                              updateBudgetField(
-                                "maxTokensPerRun",
-                                parseOptionalPositiveInt(event.target.value),
-                              )
-                            }
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1">
-                          <Label htmlFor="agy-hatch-max-turns">
-                            <T>Max turns / run</T>
-                          </Label>
-                          <Input
-                            id="agy-hatch-max-turns"
-                            size="sm"
-                            type="number"
-                            min={1}
-                            value={effectiveBudget.maxTurnsPerRun ?? ""}
-                            onChange={(event) =>
-                              updateBudgetField(
-                                "maxTurnsPerRun",
-                                parseOptionalPositiveInt(event.target.value),
-                              )
-                            }
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1">
-                          <Label htmlFor="agy-hatch-daily-usd">
-                            <T>Daily spend ($)</T>
-                          </Label>
-                          <Input
-                            id="agy-hatch-daily-usd"
-                            size="sm"
-                            type="number"
-                            min={0.01}
-                            step={0.5}
-                            value={effectiveBudget.maxDailySpendUsd ?? ""}
-                            onChange={(event) =>
-                              updateBudgetField(
-                                "maxDailySpendUsd",
-                                parseOptionalPositiveFloat(event.target.value),
-                              )
-                            }
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1">
-                          <Label htmlFor="agy-hatch-on-exceed">
-                            <T>On exceed</T>
-                          </Label>
-                          <Select
-                            value={effectiveBudget.onExceed}
-                            onValueChange={(nextValue) => {
-                              if (nextValue) {
-                                updateBudgetField("onExceed", nextValue as AgyBudgetExceedAction);
-                              }
-                            }}
-                          >
-                            <SelectTrigger id="agy-hatch-on-exceed" size="sm">
-                              <SelectValue>
-                                {m(EXCEED_ACTION_LABELS[effectiveBudget.onExceed])}
-                              </SelectValue>
-                            </SelectTrigger>
-                            <SelectPopup>
-                              {BUDGET_EXCEED_ACTIONS.map((action) => (
-                                <SelectItem key={action} value={action}>
-                                  {m(EXCEED_ACTION_LABELS[action])}
-                                </SelectItem>
-                              ))}
-                            </SelectPopup>
-                          </Select>
-                        </div>
-                      </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-card/60 px-3 py-2">

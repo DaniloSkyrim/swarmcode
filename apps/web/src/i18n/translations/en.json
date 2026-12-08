@@ -24640,5 +24640,10 @@
       "v": "v"
     },
     " working"
-  ]
+  ],
+  "a1bf6d612ebc74ab": "Run command",
+  "c22840fcaec91277": ["Run ", ["program"]],
+  "58eff6b194c7d0cc": "Fallback model chains and granular MCP tool scopes require a Bots v2 server.",
+  "15747bbcb29fa7bf": "Hide failover options",
+  "5a1ae0b992d1b0a6": "Failover chain (optional)"
 }
