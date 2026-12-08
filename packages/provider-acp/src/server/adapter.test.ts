@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -270,22 +271,30 @@ describe("makeAcpAdapterV2 context usage normalization", () => {
             NodeCrypto.layer,
             IdAllocator.layer,
             McpProviderSessions.layer,
-            Layer.mock(ProviderHost.ProviderHost)({
-              paths: {
-                cwd: process.cwd(),
-                baseDir: process.cwd(),
-                stateDir: process.cwd(),
-                providerStatusCacheDir: process.cwd(),
-                attachmentsDir: process.cwd(),
-              },
-              settings: {
-                get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-                withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
-                changes: Stream.empty,
-                subscribe: Effect.succeed(Stream.empty),
-              },
-              resolveAttachmentPath: () => null,
-            }),
+            Layer.unwrap(
+              Effect.gen(function* () {
+                const fileSystem = yield* FileSystem.FileSystem;
+                const stateDir = yield* fileSystem.makeTempDirectoryScoped({
+                  prefix: "acp-adapter-test-",
+                });
+                return Layer.mock(ProviderHost.ProviderHost)({
+                  paths: {
+                    cwd: process.cwd(),
+                    baseDir: stateDir,
+                    stateDir,
+                    providerStatusCacheDir: stateDir,
+                    attachmentsDir: stateDir,
+                  },
+                  settings: {
+                    get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+                    withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+                    changes: Stream.empty,
+                    subscribe: Effect.succeed(Stream.empty),
+                  },
+                  resolveAttachmentPath: () => null,
+                });
+              }),
+            ).pipe(Layer.provide(NodeServices.layer)),
           ),
         ),
       ),
