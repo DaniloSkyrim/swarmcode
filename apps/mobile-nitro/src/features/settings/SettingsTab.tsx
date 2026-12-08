@@ -10,6 +10,7 @@ import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { OverflowBotsRoute } from "../agy/navigation/NitroAgyRouteScreens.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
@@ -293,6 +294,12 @@ export function SettingsTab() {
         component={HomeScreen}
         getId={() => "OverflowChats"}
         options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowBots"
+        component={OverflowBotsRoute}
+        getId={() => "OverflowBots"}
+        options={{ title: m(msg({ context: "navigation tab, persistent AI bots" })`Bots`) }}
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"

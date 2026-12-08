@@ -124,6 +124,7 @@ import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
+import { NitroSwarmBar } from "../agy/swarm/NitroSwarmBar.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 import {
@@ -1446,6 +1447,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             >
               <ThreadHandoffCard thread={shell} />
               <ChildThreadApprovals threadRef={threadRef} />
+              <NitroSwarmBar
+                environmentId={environmentId}
+                threadId={threadId}
+                onOpenSwarmSheet={(target) => navigation.push("NitroSwarmSheet", target)}
+              />
               <ProviderSubagentBar
                 provider={providerSubagentProvider}
                 modelLabel={
@@ -1511,6 +1517,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     />
                   ) : null}
                   <ChildThreadApprovals threadRef={threadRef} />
+                  <NitroSwarmBar
+                    environmentId={environmentId}
+                    threadId={threadId}
+                    onOpenSwarmSheet={(target) => navigation.push("NitroSwarmSheet", target)}
+                  />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
                   <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />

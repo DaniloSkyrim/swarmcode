@@ -15,7 +15,17 @@ export function notificationLinkFromBody(body: string): AppLink | null {
   const { deepLink, environmentId, threadId } = data as Readonly<Record<string, unknown>>;
   if (typeof deepLink === "string" && !/[?#]/.test(deepLink)) {
     const link = parseAppLink(deepLink);
-    if (link?.kind === "thread") return link;
+    if (
+      link !== null &&
+      (link.kind === "thread" ||
+        link.kind === "thread-swarm" ||
+        link.kind === "bots" ||
+        link.kind === "bot" ||
+        link.kind === "needs-you" ||
+        link.kind === "spaces")
+    ) {
+      return link;
+    }
   }
   if (
     typeof environmentId === "string" &&

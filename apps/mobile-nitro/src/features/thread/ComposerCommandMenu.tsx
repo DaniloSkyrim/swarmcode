@@ -64,6 +64,7 @@ import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
+import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -73,6 +74,7 @@ import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresen
 import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -90,7 +92,11 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { useComposerLocalCommands } from "./composerLocalCommands.ts";
+import {
+  agySwarmSlashMenuItems,
+  keepsProviderCommandInNitroMenu,
+  useComposerLocalCommands,
+} from "./composerLocalCommands.ts";
 
 // apps/mobile's useComposerPathSearch.
 const PATH_SEARCH_DEBOUNCE_MS = 200;
@@ -109,7 +115,15 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "usage";
+      readonly command:
+        | "side"
+        | "btw"
+        | "clear"
+        | "usage"
+        | "swarm"
+        | "teamwork"
+        | "boost"
+        | "swarm board";
       readonly label: string;
       readonly description: string;
     }
@@ -269,7 +283,10 @@ function slashItems(input: {
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-  const local = (command: "side" | "btw" | "clear" | "usage", description: string) => {
+  const local = (
+    command: "side" | "btw" | "clear" | "usage" | "swarm" | "teamwork" | "boost" | "swarm board",
+    description: string,
+  ) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -288,12 +305,33 @@ function slashItems(input: {
   if (input.trigger.rangeStart === 0 && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
+  const providerCommands =
+    input.trigger.rangeStart === 0 && input.provider
+      ? getProviderSlashCommandsForSlashMenu(
+          resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
+          visibleSkills,
+        )
+      : [];
+  if (input.trigger.rangeStart === 0) {
+    const swarmItems = agySwarmSlashMenuItems({
+      query,
+      providerSlashCommands: providerCommands,
+      hasActiveSwarm: input.local.hasActiveSwarm,
+      resolve,
+    });
+    for (const item of swarmItems) {
+      items.push({
+        id: item.id,
+        type: "command",
+        command: item.command,
+        label: item.label,
+        description: item.description,
+      });
+    }
+  }
   if (input.trigger.rangeStart === 0 && input.provider) {
-    const commands = getProviderSlashCommandsForSlashMenu(
-      resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
-      visibleSkills,
-    );
-    for (const command of commands) {
+    for (const command of providerCommands) {
+      if (!keepsProviderCommandInNitroMenu(command)) continue;
       if (!command.name.toLowerCase().includes(query)) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
@@ -427,7 +465,13 @@ function modelItems(
 function replacementFor(item: CommandItem): string {
   switch (item.type) {
     case "command":
-      return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
+      return item.command === "side" ||
+        item.command === "btw" ||
+        item.command === "swarm" ||
+        item.command === "teamwork" ||
+        item.command === "boost"
+        ? `/${item.command} `
+        : "";
     case "thread":
     case "environment":
     case "pull-request":
@@ -582,7 +626,13 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
         : fileIconName(item.path)
       : item.type === "skill"
         ? SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(item.skill)]
-        : "terminal";
+        : item.type === "command" &&
+            (item.command === "swarm" ||
+              item.command === "teamwork" ||
+              item.command === "boost" ||
+              item.command === "swarm board")
+          ? "flowchart"
+          : "terminal";
   return <Icon name={name} size={item.type === "path" ? 16 : 14} color={theme.iconSubtle} />;
 }
 
@@ -678,6 +728,7 @@ function MenuPopover(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { trigger } = props;
   const environmentId = props.threadRef.environmentId;
   const pathEntries = usePathSearch(
@@ -846,6 +897,12 @@ function MenuPopover(props: {
       setFreshSessionPending(props.draftKey, true);
     }
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
+    if (item.type === "command" && item.command === "swarm board") {
+      navigation.push("NitroSwarmSheet", {
+        environmentId: props.threadRef.environmentId,
+        threadId: props.threadRef.threadId,
+      });
+    }
   };
   return (
     <View

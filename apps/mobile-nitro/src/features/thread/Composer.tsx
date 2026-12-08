@@ -118,6 +118,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { NitroSwarmStrategyPicker } from "../agy/swarm/NitroSwarmStrategyPicker.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import {
@@ -132,6 +133,8 @@ import {
   useComposerWorkspace,
 } from "./ComposerCommandMenu.tsx";
 import {
+  isNitroSwarmBoardCommand,
+  isNitroSwarmComposerDraft,
   sendCodexFeedback,
   startSideChat,
   useComposerLocalCommands,
@@ -734,6 +737,14 @@ export function Composer(props: {
         setUsageOpenedAt(Date.now());
         return;
       }
+      if (threadCommand && sending.length === 0 && isNitroSwarmBoardCommand(text)) {
+        clearDraft();
+        navigation.push("NitroSwarmSheet", {
+          environmentId: props.threadRef.environmentId,
+          threadId: props.threadRef.threadId,
+        });
+        return;
+      }
       const sideChat = threadCommand ? parseSideChatCommand(text) : null;
       if (sideChat) {
         if (local.sideChatUnavailableReason !== null) {
@@ -1227,6 +1238,14 @@ export function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
+      {editable && isNitroSwarmComposerDraft(draft) ? (
+        <NitroSwarmStrategyPicker
+          draftText={draft}
+          onChangeDraftText={(nextText) => replaceDraft(nextText)}
+          environmentId={environmentId}
+          disabled={!editable}
+        />
+      ) : null}
       {message === null ? null : (
         <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16, paddingRight: 16 }}>
           {message}

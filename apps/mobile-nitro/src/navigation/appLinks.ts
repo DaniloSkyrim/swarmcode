@@ -1,5 +1,19 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
+import type { AgyNeedsYouFilterTab } from "../state/agyNeedsYou.ts";
+
+const NEEDS_YOU_LINK_TABS = [
+  "all",
+  "approval",
+  "question",
+  "auth_handoff",
+  "failure_alert",
+  "deliverable_review",
+  "bot",
+  "swarm",
+  "snoozed",
+  "history",
+] as const satisfies ReadonlyArray<AgyNeedsYouFilterTab>;
 
 /**
  * Where a link opens. apps/mobile's paths (Stack.tsx), mapped onto Nitro's tabs: threads and
@@ -7,6 +21,18 @@ import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
  */
 export type AppLink =
   | { readonly kind: "chats" }
+  | { readonly kind: "bots" }
+  | { readonly kind: "bot"; readonly environmentId: string; readonly botId: string }
+  | {
+      readonly kind: "needs-you";
+      readonly environmentId?: string;
+      readonly tab?: AgyNeedsYouFilterTab;
+    }
+  | {
+      readonly kind: "spaces";
+      readonly environmentId?: string;
+      readonly spaceId?: string;
+    }
   | { readonly kind: "usage" }
   | { readonly kind: "workflows" }
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
@@ -18,6 +44,7 @@ export type AppLink =
       readonly promptSearch?: string;
     }
   | { readonly kind: "thread-review"; readonly environmentId: string; readonly threadId: string }
+  | { readonly kind: "thread-swarm"; readonly environmentId: string; readonly threadId: string }
   | {
       readonly kind: "thread-device";
       readonly environmentId: string;
@@ -103,6 +130,7 @@ export type SettingsLinkScreen =
         | "Project"
         | "LicenseDetail"
         | "OverflowChats"
+        | "OverflowBots"
         | "OverflowPullRequests"
         | "OverflowIssues"
         | "OverflowUsage"
@@ -201,6 +229,36 @@ export function parseAppLink(href: string): AppLink | null {
   switch (segments[0]) {
     case undefined:
       return { kind: "chats" };
+    case "bots": {
+      if (segments.length === 1) return { kind: "bots" };
+      const environmentId = decode(segments[1]);
+      const botId = decode(segments[2]);
+      if (!environmentId || !botId || segments.length !== 3) return null;
+      return { kind: "bot", environmentId, botId };
+    }
+    case "needs-you": {
+      if (segments.length > 3) return null;
+      const environmentId = decode(segments[1]) ?? undefined;
+      const rawTab = query.get("tab")?.trim();
+      const tab = NEEDS_YOU_LINK_TABS.find((candidate) => candidate === rawTab);
+      return {
+        kind: "needs-you",
+        ...(environmentId !== undefined ? { environmentId } : {}),
+        ...(tab !== undefined ? { tab } : {}),
+      };
+    }
+    case "spaces": {
+      if (segments.length > 3) return null;
+      const environmentId = decode(segments[1]) ?? undefined;
+      const spaceId = decode(segments[2]) ?? undefined;
+      if (segments.length >= 2 && environmentId === undefined) return null;
+      if (segments.length === 3 && spaceId === undefined) return null;
+      return {
+        kind: "spaces",
+        ...(environmentId !== undefined ? { environmentId } : {}),
+        ...(spaceId !== undefined ? { spaceId } : {}),
+      };
+    }
     case "new": {
       if (segments.length !== 1) return null;
       const promptSearch = promptLinkSearchFromQuery(query);
@@ -226,6 +284,9 @@ export function parseAppLink(href: string): AppLink | null {
       }
       if (sub === "review" && segments.length === 4) {
         return { kind: "thread-review", environmentId, threadId };
+      }
+      if (sub === "swarm" && segments.length === 4) {
+        return { kind: "thread-swarm", environmentId, threadId };
       }
       if (sub === "terminal" && segments.length === 4) {
         const terminalId = query.get("terminalId");

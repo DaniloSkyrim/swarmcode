@@ -16,7 +16,7 @@ import { useTheme } from "../ui/theme.ts";
 import { openNewChatWithDraft } from "./rootNavigation.ts";
 import { useOptionalSplitView } from "./splitView.ts";
 
-export type SplitEmptyDetailKind = "chats" | "forge" | "issues" | "settings";
+export type SplitEmptyDetailKind = "chats" | "bots" | "forge" | "issues" | "settings";
 
 /**
  * Empty detail column shown beside a split sidebar when no item is selected, matching
@@ -85,8 +85,18 @@ function ForgeEmptyDetail() {
   );
 }
 
-function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
+function SimpleEmptyDetail(props: { readonly kind: "bots" | "issues" | "settings" }) {
   const m = useMessages();
+  if (props.kind === "bots") {
+    return (
+      <EmptyDetailFrame
+        headerTitle={m(msg({ context: "navigation tab, persistent AI bots" })`Bots`)}
+        icon="cpu"
+        title={m(msg("Select a bot"))}
+        detail={m(msg("Choose a bot, Needs You inbox, or shared space from the sidebar."))}
+      />
+    );
+  }
   if (props.kind === "settings") {
     return (
       <EmptyDetailFrame

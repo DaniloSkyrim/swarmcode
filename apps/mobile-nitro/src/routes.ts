@@ -13,6 +13,8 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 
+import type { AgyDetailRoutes } from "./features/agy/navigation/agyDetailRoutes.ts";
+
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
   Tabs:
@@ -163,11 +165,13 @@ export type DetailRoutes = AddProjectRoutes & {
     /** The app's server, for the title before the call loads. */
     readonly title: string;
   };
-  /** The thread's server browser tabs, streamed; `tabId` picks one, else the latest. */
+  /** The thread's server browser tabs (or standalone auth handoff when `threadId` is null). */
   ThreadBrowserPreview: {
     readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
+    readonly threadId: ThreadId | null;
     readonly tabId?: string;
+    readonly previewTabId?: string;
+    readonly initialUrl?: string;
   };
   /** The thread's interactive iOS Simulator / Android Emulator streams. */
   ThreadDevicePreview: {
@@ -301,7 +305,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly suggestions: readonly string[];
     readonly labelColors: Readonly<Record<string, string>>;
   };
-};
+} & AgyDetailRoutes;
 
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -351,6 +355,7 @@ export type SettingsRoutes = {
   ConnectOnboarding: undefined;
   /** Overflow navigation tabs opened from the top of Settings when not pinned to the tab bar. */
   OverflowChats: undefined;
+  OverflowBots: undefined;
   OverflowPullRequests: undefined;
   OverflowIssues: undefined;
   OverflowUsage: undefined;
@@ -366,15 +371,17 @@ export type UsageRoutes = {
   };
 };
 
-/** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */
+/** The Chats, Bots, PRs, and Issues tabs' stacks: their root screen, then the details they push. */
 export type TabStackRoutes = {
   Chats: undefined;
+  BotsHub: undefined;
   PullRequestList: undefined;
   IssueList: undefined;
 } & DetailRoutes;
 
 export type TabRoutes = {
   Chats: undefined;
+  BotsTab: undefined;
   PullRequests: undefined;
   IssuesTab: undefined;
   UsageTab: undefined;

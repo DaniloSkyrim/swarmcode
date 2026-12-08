@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
+import { agyDetailScreens } from "../features/agy/navigation/NitroAgyDetailScreens.tsx";
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
@@ -379,6 +380,7 @@ export function detailScreens(m: MessageResolver) {
             route.params.kind === "labels" ? m(msg("Filter by label")) : m(msg("Filter by author")),
         })}
       />
+      {agyDetailScreens(m)}
     </>
   );
 }

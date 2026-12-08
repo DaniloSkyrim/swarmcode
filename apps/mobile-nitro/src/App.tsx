@@ -11,6 +11,7 @@ import {
 import { View } from "nitro-ui-renderer";
 
 import pullRequestIcon from "./assets/pull-request.png";
+import { BotsTab, useBotsTabBadge } from "./features/agy/navigation/NitroBotsTab.tsx";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
@@ -143,6 +144,7 @@ function UsageTab() {
 
 const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   threads: "Chats",
+  bots: "BotsTab",
   pullRequests: "PullRequests",
   issues: "IssuesTab",
   usage: "UsageTab",
@@ -229,6 +231,7 @@ function NativeChromeSync(props: { readonly visibleTabs: ReadonlyArray<Navigatio
 
 function TabsScreen() {
   const m = useMessages();
+  const botsTabBadge = useBotsTabBadge();
   const visibleTabsKey = useAtomValue(visibleTabsKeyAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const visibleTabs = (
@@ -284,6 +287,22 @@ function TabsScreen() {
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "text.bubble" },
                       android: androidSymbolIcons["text.bubble"],
+                    }),
+                  }}
+                />
+              );
+            case "bots":
+              return (
+                <Tabs.Screen
+                  key="BotsTab"
+                  name="BotsTab"
+                  component={BotsTab}
+                  options={{
+                    title: m(NAVIGATION_TAB_LABELS.bots),
+                    ...(botsTabBadge === undefined ? {} : { tabBarBadge: botsTabBadge }),
+                    tabBarIcon: Platform.select({
+                      ios: { sfSymbol: "cpu" },
+                      android: androidSymbolIcons.cpu,
                     }),
                   }}
                 />

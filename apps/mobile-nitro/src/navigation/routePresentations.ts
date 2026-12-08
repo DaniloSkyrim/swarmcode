@@ -1,3 +1,4 @@
+import { AGY_ROUTE_PRESENTATIONS } from "../features/agy/navigation/agyDetailRoutes.ts";
 import type { SettingsRoutes, TabStackRoutes } from "../routes.ts";
 import type { SheetStackNavigationOptions } from "./createSheetStackNavigator.tsx";
 
@@ -52,6 +53,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   VoiceModels: sheet(0.75),
   CloudVoice: sheet(0.75),
   Legal: modal,
+  ...AGY_ROUTE_PRESENTATIONS,
 };
 
 const PUSHED: Options = {};

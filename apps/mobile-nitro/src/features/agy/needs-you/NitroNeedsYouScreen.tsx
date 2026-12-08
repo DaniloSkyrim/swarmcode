@@ -86,6 +86,7 @@ export interface NitroNeedsYouScreenProps {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly proposalId?: string;
+    readonly needsYouItemId?: string;
   }) => void;
   readonly onOpenBrowserPreview?: (params: {
     readonly environmentId: EnvironmentId;
@@ -452,6 +453,7 @@ function NeedsYouItemCard(props: {
                 props.onOpenConsolidationReview?.({
                   environmentId: item.environmentId,
                   threadId: item.threadId!,
+                  needsYouItemId: item.id,
                   ...(item.deliverableRef?.consolidationId
                     ? { proposalId: item.deliverableRef.consolidationId }
                     : {}),
@@ -527,6 +529,17 @@ function NeedsYouItemCard(props: {
             icon="person.crop.circle"
             onPress={() =>
               props.onOpenBotDetail?.({ environmentId: item.environmentId, botId: item.botId! })
+            }
+          />
+        ) : null}
+        {(item.source === "swarm" || item.swarmId !== null) &&
+        item.threadId !== null &&
+        props.onOpenSwarm ? (
+          <ActionChip
+            label={m(msg("Open swarm"))}
+            icon="flowchart"
+            onPress={() =>
+              props.onOpenSwarm?.({ environmentId: item.environmentId, threadId: item.threadId! })
             }
           />
         ) : null}

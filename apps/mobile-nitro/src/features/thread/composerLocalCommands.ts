@@ -33,11 +33,23 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { isThreadInActiveSwarm, useActiveSwarmThreads } from "../../state/agySwarm.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads.ts";
+export {
+  AGY_SWARM_SLASH_COMMANDS,
+  activeNitroSwarmStrategy,
+  agySwarmSlashMenuItems,
+  applyNitroSwarmStrategy,
+  isNitroSwarmBoardCommand,
+  isNitroSwarmComposerDraft,
+  keepsProviderCommandInNitroMenu,
+  type AgyComposerSlashItem,
+  type AgySwarmSlashCommand,
+} from "../agy/navigation/agyComposerSlashCommands.ts";
 
 const NO_SHELL = Atom.make(null);
 const SHELL_WAIT_MS = 2_000;
@@ -49,6 +61,7 @@ const SHELL_WAIT_MS = 2_000;
 export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: boolean) {
   const m = useMessages();
   const picks = useThreadPicks(threadRef);
+  const activeSwarms = useActiveSwarmThreads(hasThread ? [threadRef.environmentId] : []);
   const shell = useAtomValue(
     hasThread ? environmentThreadShells.threadShellAtom(threadRef) : NO_SHELL,
   );
@@ -99,6 +112,8 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
     hasCompactableConversation: hasThread && shell?.latestUserMessageAt != null,
     codexFeedback: hasThread && provider?.driver === "codex",
     activeProviderThreadId: shell?.activeProviderThreadId ?? null,
+    hasActiveSwarm:
+      hasThread && isThreadInActiveSwarm(activeSwarms, threadRef.environmentId, threadRef.threadId),
   };
 }
 

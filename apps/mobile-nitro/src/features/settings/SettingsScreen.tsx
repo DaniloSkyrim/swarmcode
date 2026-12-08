@@ -7,6 +7,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import { useBotsTabBadge } from "../agy/navigation/NitroBotsTab.tsx";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
@@ -125,6 +126,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "archive";
     case "OverflowChats":
       return "overflow-threads";
+    case "OverflowBots":
+      return "overflow-bots";
     case "OverflowPullRequests":
       return "overflow-pullRequests";
     case "OverflowIssues":
@@ -139,10 +142,11 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
 const OVERFLOW_ROUTE: Readonly<
   Record<
     NavigationTab,
-    "OverflowChats" | "OverflowPullRequests" | "OverflowIssues" | "OverflowUsage"
+    "OverflowChats" | "OverflowBots" | "OverflowPullRequests" | "OverflowIssues" | "OverflowUsage"
   >
 > = {
   threads: "OverflowChats",
+  bots: "OverflowBots",
   pullRequests: "OverflowPullRequests",
   issues: "OverflowIssues",
   usage: "OverflowUsage",
@@ -151,6 +155,7 @@ const OVERFLOW_ROUTE: Readonly<
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
 function settingsSections(input: {
   readonly overflowTabs: ReadonlyArray<NavigationTab>;
+  readonly botsBadge?: string;
   readonly environmentCount: number;
   readonly accountLabel: string;
   readonly accountLoaded: boolean;
@@ -168,6 +173,9 @@ function settingsSections(input: {
               id: `overflow-${tab}`,
               icon: NAVIGATION_TAB_ICONS[tab],
               title: m(NAVIGATION_TAB_SETTINGS_LABELS[tab]),
+              ...(tab === "bots" && input.botsBadge !== undefined
+                ? { detail: input.botsBadge }
+                : {}),
               open: openPage(OVERFLOW_ROUTE[tab]),
             })),
           },
@@ -516,6 +524,7 @@ export function SettingsScreen() {
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
   const preferences = useAtomValue(preferencesAtom);
   const environmentMenu = useSettingsEnvironmentMenu();
+  const botsBadge = useBotsTabBadge();
   const m = useMessages();
   const [query, setQuery] = useState("");
   const overflowTabs = overflowNavigationTabs(
@@ -525,6 +534,7 @@ export function SettingsScreen() {
   const sections = filterSettingsSections(
     settingsSections({
       overflowTabs,
+      ...(botsBadge === undefined ? {} : { botsBadge }),
       environmentCount: catalog.entries.size,
       accountLabel: !accountLoaded
         ? m(msg("Checking"))

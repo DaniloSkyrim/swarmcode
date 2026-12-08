@@ -127,6 +127,38 @@ describe("parseAppLink", () => {
       environmentId: "env-1",
       threadId: "thread-1",
     });
+    expect(parseAppLink("t3nitro://threads/env-1/thread-1/swarm")).toEqual({
+      kind: "thread-swarm",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
+  });
+
+  it("parses bots, bot detail, needs-you, and spaces deep links", () => {
+    expect(parseAppLink("t3nitro://bots")).toEqual({ kind: "bots" });
+    expect(parseAppLink("t3code://bots/env-1/bot-42")).toEqual({
+      kind: "bot",
+      environmentId: "env-1",
+      botId: "bot-42",
+    });
+    expect(parseAppLink("t3nitro://bots/env-1")).toBeNull();
+    expect(parseAppLink("t3nitro://needs-you")).toEqual({ kind: "needs-you" });
+    expect(parseAppLink("https://app.t3.codes/needs-you/env-1?tab=auth_handoff")).toEqual({
+      kind: "needs-you",
+      environmentId: "env-1",
+      tab: "auth_handoff",
+    });
+    expect(parseAppLink("t3nitro://needs-you?tab=invalid")).toEqual({ kind: "needs-you" });
+    expect(parseAppLink("t3nitro://spaces")).toEqual({ kind: "spaces" });
+    expect(parseAppLink("t3nitro://spaces/env-1")).toEqual({
+      kind: "spaces",
+      environmentId: "env-1",
+    });
+    expect(parseAppLink("t3code://spaces/env-1/space-7")).toEqual({
+      kind: "spaces",
+      environmentId: "env-1",
+      spaceId: "space-7",
+    });
   });
 
   it("parses settings routes including diagnostics, scheduled-tasks/new, and direct language", () => {
@@ -193,5 +225,19 @@ describe("notificationLinkFromBody", () => {
     expect(
       notificationLinkFromBody('{"deepLink":"/settings","environmentId":"e","threadId":"t"}'),
     ).toEqual({ kind: "thread", environmentId: "e", threadId: "t" });
+    expect(notificationLinkFromBody('{"deepLink":"/needs-you/env-1"}')).toEqual({
+      kind: "needs-you",
+      environmentId: "env-1",
+    });
+    expect(notificationLinkFromBody('{"deepLink":"/bots/env-1/bot-9"}')).toEqual({
+      kind: "bot",
+      environmentId: "env-1",
+      botId: "bot-9",
+    });
+    expect(notificationLinkFromBody('{"deepLink":"/threads/e/t/swarm"}')).toEqual({
+      kind: "thread-swarm",
+      environmentId: "e",
+      threadId: "t",
+    });
   });
 });

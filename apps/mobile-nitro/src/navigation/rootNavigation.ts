@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  BotId,
   EnvironmentId,
   ProjectId,
   type ScopedThreadRef,
+  SpaceId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -392,6 +394,66 @@ export function openAppLink(link: AppLink): void {
     case "chats":
       container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
       return;
+    case "bots":
+      if (hasTab("BotsTab")) {
+        container.navigate("Tabs", { screen: "BotsTab" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowBots" },
+          [],
+          (route) => route.name === "OverflowBots",
+        );
+      }
+      return;
+    case "bot": {
+      const params = {
+        environmentId: EnvironmentId.make(link.environmentId),
+        botId: BotId.make(link.botId),
+      };
+      showDetailInTab(
+        hasTab("BotsTab") ? "BotsTab" : "SettingsTab",
+        { name: "NitroBotDetail", params },
+        [],
+        (route) =>
+          route.name === "NitroBotDetail" &&
+          routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).botId === link.botId,
+      );
+      return;
+    }
+    case "needs-you": {
+      const params = {
+        ...(link.environmentId ? { environmentId: EnvironmentId.make(link.environmentId) } : {}),
+        ...(link.tab ? { initialTab: link.tab } : {}),
+      };
+      showDetailInTab(
+        hasTab("BotsTab") ? "BotsTab" : "SettingsTab",
+        { name: "NitroNeedsYou", ...(Object.keys(params).length > 0 ? { params } : {}) },
+        [],
+        (route) =>
+          route.name === "NitroNeedsYou" &&
+          routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).initialTab === link.tab,
+      );
+      return;
+    }
+    case "spaces": {
+      const params = {
+        ...(link.environmentId ? { environmentId: EnvironmentId.make(link.environmentId) } : {}),
+        ...(link.spaceId ? { initialSpaceId: SpaceId.make(link.spaceId) } : {}),
+      };
+      showDetailInTab(
+        hasTab("BotsTab") ? "BotsTab" : "SettingsTab",
+        { name: "NitroSpaces", ...(Object.keys(params).length > 0 ? { params } : {}) },
+        [],
+        (route) =>
+          route.name === "NitroSpaces" &&
+          routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).initialSpaceId === link.spaceId,
+      );
+      return;
+    }
     case "usage":
       container.navigate("Tabs", { screen: hasTab("UsageTab") ? "UsageTab" : "SettingsTab" });
       return;
@@ -430,6 +492,7 @@ export function openAppLink(link: AppLink): void {
       return;
     case "thread":
     case "thread-review":
+    case "thread-swarm":
     case "thread-device":
     case "thread-terminal":
     case "thread-files":
@@ -450,6 +513,8 @@ export function openAppLink(link: AppLink): void {
             return null;
           case "thread-review":
             return { name: "ThreadReview" as const, params: ref };
+          case "thread-swarm":
+            return { name: "NitroSwarmSheet" as const, params: ref };
           case "thread-device":
             return {
               name: "ThreadDevicePreview" as const,

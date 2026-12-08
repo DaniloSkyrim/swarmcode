@@ -104,9 +104,18 @@ describe("tab split layout registry", () => {
       clearTabSplitLayout("Chats");
       expect(listener).toHaveBeenCalledTimes(3);
       expect(getTabSplitLayout("Chats")).toBeNull();
+
+      reportTabSplitLayout("BotsTab", { isCollapsed: false, displayMode: "sidebarBesideDetail" });
+      expect(getTabSplitLayout("BotsTab")).toEqual({
+        isCollapsed: false,
+        displayMode: "sidebarBesideDetail",
+      });
+      clearTabSplitLayout("BotsTab");
+      expect(getTabSplitLayout("BotsTab")).toBeNull();
     } finally {
       unsubscribe();
       clearTabSplitLayout("Chats");
+      clearTabSplitLayout("BotsTab");
     }
   });
 });
