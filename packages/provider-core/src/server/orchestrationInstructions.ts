@@ -13,7 +13,7 @@ Ordinary coding tasks need no T3 tools.
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
+- For follow-up checks or iterations on a completed delegate, pass \`continueTaskId\` to \`delegate_task\` to reuse its warm child session (or pass \`forkFromParent: true\` when the child needs your current warm context on the same provider/model/checkout), never \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
@@ -92,6 +92,8 @@ export interface T3AcpInstructionState {
   readonly hasDeviceTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
   readonly isSwarmMember?: boolean;
+  /** True when the harness connects to T3 MCP natively over HTTP (no stdio/CLI fallback needed). */
+  readonly mcpOverHttp?: boolean;
   /** True when the session's native system prompt already carries static T3 MCP instructions. */
   readonly staticInstructionsInSystemPrompt?: boolean;
 }
@@ -102,9 +104,11 @@ export function t3AcpStaticSystemPrompt(input: {
   readonly hasDeviceTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
   readonly isSwarmMember?: boolean;
+  readonly mcpOverHttp?: boolean;
 }): string | undefined {
   if (!input.hasT3Mcp) return undefined;
   const isProxy = input.toolExposure === "deferred-proxy";
+  const omitFallback = isProxy && input.mcpOverHttp === true;
   const sections =
     input.isSwarmMember === true
       ? [
@@ -118,7 +122,7 @@ export function t3AcpStaticSystemPrompt(input: {
           ...(input.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(isProxy ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS] : []),
-          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+          ...(omitFallback ? [] : [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS]),
         ];
   return sections.join("\n\n");
 }

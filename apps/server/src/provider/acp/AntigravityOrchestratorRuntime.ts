@@ -9,6 +9,7 @@ import {
   type ModelSelection,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -285,7 +286,7 @@ function isMutatingOrFailedToolUpdate(
   return isMutatingToolCall(update);
 }
 
-const ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT = [
+export const ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT = [
   "[Swarmcode Orchestrator: Planning Phase]",
   "You are acting as the Orchestrator Planner. Do NOT edit, create, or delete workspace files during planning or review phases (read-only inspection, web/MCP lookups, and read-only commands are allowed).",
   "- If the user's request is a question, research, explanation, brainstorm, or read-only analysis that requires no workspace file edits: gather what you need and answer directly and completely. Do NOT emit a handoff block.",
@@ -315,16 +316,21 @@ function buildExecutorPhasePrompt(handoffSummary: string, isReplanFix: boolean):
   return `${heading}\nYou are acting as the Orchestrator Executor. ${guidance}${notes}`;
 }
 
-function buildReviewPhasePrompt(): string {
-  return [
-    "[Swarmcode Orchestrator: Review Phase]",
-    "Review the Executor's changes and verification results against the user's original request and your plan.",
-    "- If everything is complete, accurate, and verified: give a concise final summary to the user. Do NOT emit a handoff block.",
-    "- Only if a concrete defect, missing requirement, or failing check remains: explain what must be fixed and end your response with:",
-    '<t3_orchestrator_handoff action="replan">',
-    "Specific fixes required from the Executor.",
-    "</t3_orchestrator_handoff>",
-  ].join("\n");
+function buildReviewPhasePrompt(isolatedExecutorSummary?: string): string {
+  const summaryBlock = isolatedExecutorSummary?.trim()
+    ? `\n\nExecutor summary (ran in isolated workspace session):\n${isolatedExecutorSummary.trim()}`
+    : "";
+  return (
+    [
+      "[Swarmcode Orchestrator: Review Phase]",
+      "Review the Executor's changes and verification results against the user's original request and your plan.",
+      "- If everything is complete, accurate, and verified: give a concise final summary to the user. Do NOT emit a handoff block.",
+      "- Only if a concrete defect, missing requirement, or failing check remains: explain what must be fixed and end your response with:",
+      '<t3_orchestrator_handoff action="replan">',
+      "Specific fixes required from the Executor.",
+      "</t3_orchestrator_handoff>",
+    ].join("\n") + summaryBlock
+  );
 }
 
 export const applyAntigravityModelAndEffort = Effect.fn("applyAntigravityModelAndEffort")(
@@ -336,8 +342,16 @@ export const applyAntigravityModelAndEffort = Effect.fn("applyAntigravityModelAn
     readonly model: string;
     readonly effort: string;
   }): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
-    yield* input.runtime.setModel(input.model);
-    const configOptions = yield* input.runtime.getConfigOptions;
+    const initialConfigOptions = yield* input.runtime.getConfigOptions;
+    const modelConfig = initialConfigOptions.find((option) => option.id === "model");
+    const currentModel = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
+    const modelChanged = currentModel !== input.model;
+    if (modelChanged) {
+      yield* input.runtime.setModel(input.model);
+    }
+    const configOptions = modelChanged
+      ? yield* input.runtime.getConfigOptions
+      : initialConfigOptions;
     const thinking = antigravityThinkingConfig(configOptions);
     if (!thinking) return;
     const advertised = thinking.options.flatMap((entry) =>
@@ -373,14 +387,31 @@ export interface AntigravityOrchestratorController {
   readonly setPair: (pair: AntigravityOrchestratorSettings | null) => void;
   readonly getPair: () => AntigravityOrchestratorSettings | null;
   readonly setPlanOnly: (planOnly: boolean) => void;
+  readonly isPlannerInstructionsDelivered: () => boolean;
+  readonly setPlannerInstructionsDelivered: (delivered: boolean) => void;
+}
+
+export interface WrapAntigravityOrchestratorRuntimeOptions {
+  readonly initialPlanOnly?: boolean;
+  readonly systemPromptCarriesOrchestratorRules?: boolean;
+  readonly initialPlannerInstructionsDelivered?: boolean;
+  readonly onPlannerInstructionsDelivered?: () => void;
+  readonly enforcePlanModeViaInterceptors?: boolean;
+  /**
+   * Optional factory for running cross-model Executor work in an isolated ephemeral ACP session
+   * so the long-lived Planner session stays pinned to `(plannerModel, plannerEffort)` and keeps
+   * its KV prefix cache warm (>=98% hit rate).
+   */
+  readonly createExecutorRuntime?: () => Effect.Effect<
+    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    EffectAcpErrors.AcpError,
+    Scope.Scope
+  >;
 }
 
 export function wrapAntigravityOrchestratorRuntime(
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
-  options?: {
-    readonly initialPlanOnly?: boolean;
-    readonly systemPromptCarriesOrchestratorRules?: boolean;
-  },
+  options?: WrapAntigravityOrchestratorRuntimeOptions,
 ): {
   readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
   readonly controller: AntigravityOrchestratorController;
@@ -399,10 +430,19 @@ export function wrapAntigravityOrchestratorRuntime(
   let visibleCharsAfterDenial = 0;
   let appliedModel: string | undefined;
   let appliedEffort: string | undefined;
-  let plannerInstructionsDelivered = options?.systemPromptCarriesOrchestratorRules === true;
+  let plannerInstructionsDelivered =
+    options?.systemPromptCarriesOrchestratorRules === true ||
+    options?.initialPlannerInstructionsDelivered === true;
   let outerUpdateHandler:
     | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
     | undefined;
+  let outerPermissionHandler:
+    | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleRequestPermission"]>[0]
+    | undefined;
+  let outerWriteHandler:
+    | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleWriteTextFile"]>[0]
+    | undefined;
+  let activeExecutorRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] | undefined;
 
   const controller: AntigravityOrchestratorController = {
     setPair: (pair) => {
@@ -411,6 +451,11 @@ export function wrapAntigravityOrchestratorRuntime(
     getPair: () => activePair,
     setPlanOnly: (next) => {
       planOnly = next;
+    },
+    isPlannerInstructionsDelivered: () => plannerInstructionsDelivered,
+    setPlannerInstructionsDelivered: (delivered) => {
+      plannerInstructionsDelivered =
+        options?.systemPromptCarriesOrchestratorRules === true || delivered;
     },
   };
 
@@ -454,7 +499,9 @@ export function wrapAntigravityOrchestratorRuntime(
             activeSessionId = started.sessionId;
             appliedModel = undefined;
             appliedEffort = undefined;
-            plannerInstructionsDelivered = options?.systemPromptCarriesOrchestratorRules === true;
+            plannerInstructionsDelivered =
+              options?.systemPromptCarriesOrchestratorRules === true ||
+              options?.initialPlannerInstructionsDelivered === true;
           }),
         ),
       ),
@@ -489,21 +536,61 @@ export function wrapAntigravityOrchestratorRuntime(
         ),
       ),
     setModel: (model) =>
-      runtime.setModel(model).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
+      runtime.getConfigOptions.pipe(
+        Effect.flatMap((configOptions) => {
+          const modelConfig = configOptions.find((option) => option.id === "model");
+          const currentModel =
+            modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
+          if (currentModel === model) {
             appliedModel = model;
-            appliedEffort = undefined;
-          }),
-        ),
+            return Effect.void;
+          }
+          return runtime.setModel(model).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                appliedModel = model;
+                appliedEffort = undefined;
+              }),
+            ),
+          );
+        }),
       ),
     setConfigOption: (configId, value, opts) =>
-      runtime.setConfigOption(configId, value, opts).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            appliedEffort = undefined;
-          }),
-        ),
+      runtime.getConfigOptions.pipe(
+        Effect.flatMap((configOptions) => {
+          const thinking = antigravityThinkingConfig(configOptions);
+          const isThinkingConfig =
+            thinking !== undefined && configId === thinking.id && typeof value === "string";
+          const currentOption = configOptions.find((option) => option.id === configId);
+          if (currentOption?.type === "select" && currentOption.currentValue === value) {
+            if (configId === "model" && typeof value === "string") {
+              appliedModel = value;
+            }
+            if (isThinkingConfig) {
+              appliedEffort = value;
+            }
+            return Effect.succeed({ configOptions });
+          }
+          return runtime.setConfigOption(configId, value, opts).pipe(
+            Effect.tap((response) =>
+              Effect.sync(() => {
+                if (configId === "model" && typeof value === "string") {
+                  appliedModel = value;
+                  appliedEffort = undefined;
+                } else if (isThinkingConfig) {
+                  appliedEffort = value;
+                } else {
+                  const updatedThinking = response?.configOptions
+                    ? antigravityThinkingConfig(response.configOptions)
+                    : undefined;
+                  if (updatedThinking !== undefined) {
+                    appliedEffort = updatedThinking.currentValue;
+                  }
+                }
+              }),
+            ),
+          );
+        }),
       ),
     setMode: (modeId) =>
       runtime.setMode(modeId).pipe(
@@ -519,13 +606,18 @@ export function wrapAntigravityOrchestratorRuntime(
           }),
         ),
       ),
-    cancel: Effect.sync(() => {
+    cancel: Effect.suspend(() => {
       cancelled = true;
-    }).pipe(Effect.andThen(runtime.cancel)),
-    handleRequestPermission: (handler) =>
-      runtime.handleRequestPermission((request, context) => {
+      const executor = activeExecutorRuntime;
+      return executor !== undefined
+        ? executor.cancel.pipe(Effect.ignore, Effect.andThen(runtime.cancel))
+        : runtime.cancel;
+    }),
+    handleRequestPermission: (handler) => {
+      outerPermissionHandler = handler;
+      return runtime.handleRequestPermission((request, context) => {
         if (
-          (phase === "planner" || phase === "review") &&
+          (phase === "planner" || phase === "review" || planOnly) &&
           isWorkspaceFileMutationToolCall(request.toolCall)
         ) {
           phaseDeniedMutations.push(
@@ -542,10 +634,12 @@ export function wrapAntigravityOrchestratorRuntime(
           );
         }
         return handler(request, context);
-      }),
-    handleWriteTextFile: (handler) =>
-      runtime.handleWriteTextFile((request, context) => {
-        if (phase === "planner" || phase === "review") {
+      });
+    },
+    handleWriteTextFile: (handler) => {
+      outerWriteHandler = handler;
+      return runtime.handleWriteTextFile((request, context) => {
+        if (phase === "planner" || phase === "review" || planOnly) {
           return Effect.fail(
             EffectAcpErrors.AcpRequestError.invalidParams(
               "Workspace file writes are disabled during Orchestrator planning/review phase.",
@@ -553,7 +647,8 @@ export function wrapAntigravityOrchestratorRuntime(
           );
         }
         return handler(request, context);
-      }),
+      });
+    },
     handleSessionUpdate: (handler) => {
       outerUpdateHandler = handler;
       return runtime.handleSessionUpdate((notification) => {
@@ -627,7 +722,7 @@ export function wrapAntigravityOrchestratorRuntime(
               };
             }
             yield* ensureModelAndEffort(pair.plannerModel, pair.plannerEffort);
-            if (planOnly) {
+            if (planOnly && options?.enforcePlanModeViaInterceptors !== true) {
               yield* applySessionModeIfSupported(runtime, "plan");
             }
             if (cancelled) {
@@ -702,23 +797,100 @@ export function wrapAntigravityOrchestratorRuntime(
         const runExecutor = Effect.fn("AntigravityOrchestratorRuntime.runExecutor")(function* (
           handoffSummary: string,
           isReplanFix: boolean,
-        ) {
+        ): Effect.fn.Return<
+          {
+            readonly response: EffectAcpSchema.PromptResponse;
+            readonly isolatedSummary?: string;
+          },
+          EffectAcpErrors.AcpError
+        > {
           if (cancelled) {
-            return { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse;
+            return {
+              response: { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse,
+            };
           }
+          const sameModel = pair.plannerModel === pair.executorModel;
+          // When Planner and Executor share a model, pin the session's effort level so
+          // mid-turn thinking-level switches never invalidate the model's KV prefix cache.
+          const effectiveExecutorEffort = sameModel ? pair.plannerEffort : pair.executorEffort;
           const executorName = MODEL_LABELS[pair.executorModel] ?? pair.executorModel;
-          const effortName = EFFORT_LABELS[pair.executorEffort] ?? pair.executorEffort;
+          const effortName = EFFORT_LABELS[effectiveExecutorEffort] ?? effectiveExecutorEffort;
           yield* emitThought(
             isReplanFix
               ? `\n\nSwitching to Executor (${executorName}, ${effortName}) to apply review fixes…\n`
               : `\n\nSwitching to Executor (${executorName}, ${effortName}) to carry out the plan…\n`,
           );
-          yield* ensureModelAndEffort(pair.executorModel, pair.executorEffort);
+
+          // When Planner and Executor use different models and an isolated executor factory
+          // is available, run Executor in an ephemeral scoped runtime so the warm Planner
+          // session never mutates its model or effort in place.
+          if (!sameModel && options?.createExecutorRuntime !== undefined) {
+            const createExecutorRuntime = options.createExecutorRuntime;
+            hadEditsOrErrors = false;
+            phase = "executor";
+            const summaryChunks: Array<string> = [];
+            const response = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const executorRuntime = yield* createExecutorRuntime();
+                activeExecutorRuntime = executorRuntime;
+                if (outerPermissionHandler) {
+                  yield* executorRuntime.handleRequestPermission(outerPermissionHandler);
+                }
+                if (outerWriteHandler) {
+                  yield* executorRuntime.handleWriteTextFile(outerWriteHandler);
+                }
+                yield* executorRuntime.handleSessionUpdate((notification) => {
+                  if (isMutatingOrFailedToolUpdate(notification.update)) {
+                    hadEditsOrErrors = true;
+                  }
+                  if (
+                    notification.update.sessionUpdate === "agent_message_chunk" &&
+                    notification.update.content.type === "text"
+                  ) {
+                    summaryChunks.push(notification.update.content.text);
+                  }
+                  return outerUpdateHandler
+                    ? outerUpdateHandler({ ...notification, sessionId: activeSessionId })
+                    : Effect.void;
+                });
+                yield* executorRuntime.start();
+                yield* applyAntigravityModelAndEffort({
+                  runtime: executorRuntime,
+                  model: pair.executorModel,
+                  effort: effectiveExecutorEffort,
+                });
+                if (!planOnly) {
+                  yield* applySessionModeIfSupported(executorRuntime, desiredSessionMode);
+                }
+                if (cancelled) {
+                  return { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse;
+                }
+                return yield* executorRuntime.prompt({
+                  prompt: [
+                    { type: "text", text: buildExecutorPhasePrompt(handoffSummary, isReplanFix) },
+                  ],
+                });
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    activeExecutorRuntime = undefined;
+                    phase = "idle";
+                  }),
+                ),
+              ),
+            );
+            totalUsage = mergeAcpPromptUsage(totalUsage, response.usage);
+            return { response, isolatedSummary: summaryChunks.join("") };
+          }
+
+          yield* ensureModelAndEffort(pair.executorModel, effectiveExecutorEffort);
           if (!planOnly) {
             yield* applySessionModeIfSupported(runtime, desiredSessionMode);
           }
           if (cancelled) {
-            return { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse;
+            return {
+              response: { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse,
+            };
           }
           hadEditsOrErrors = false;
           phase = "executor";
@@ -736,7 +908,7 @@ export function wrapAntigravityOrchestratorRuntime(
               ),
             );
           totalUsage = mergeAcpPromptUsage(totalUsage, response.usage);
-          return response;
+          return { response };
         });
 
         // Phase 1: Planning (read-only enforced via permission/tool interceptors, no native Plan-mode flip)
@@ -748,6 +920,7 @@ export function wrapAntigravityOrchestratorRuntime(
         );
         if (sendingInstructions && !cancelled && phase1.response.stopReason === "end_turn") {
           plannerInstructionsDelivered = true;
+          options?.onPlannerInstructionsDelivered?.();
         }
         if (
           cancelled ||
@@ -759,7 +932,8 @@ export function wrapAntigravityOrchestratorRuntime(
         }
 
         // Phase 2: Execution
-        let lastResponse = yield* runExecutor(phase1.handoff.summary, false);
+        let lastExec = yield* runExecutor(phase1.handoff.summary, false);
+        let lastResponse = lastExec.response;
         if (cancelled || lastResponse.stopReason !== "end_turn" || !hadEditsOrErrors) {
           return totalUsage ? { ...lastResponse, usage: totalUsage } : lastResponse;
         }
@@ -773,7 +947,7 @@ export function wrapAntigravityOrchestratorRuntime(
             `\n\nSwitching back to Orchestrator (${plannerName}, ${effortName}) to review the changes…\n`,
           );
           const review = yield* runPlannerOrReview("review", [
-            { type: "text", text: buildReviewPhasePrompt() },
+            { type: "text", text: buildReviewPhasePrompt(lastExec.isolatedSummary) },
           ]);
           lastResponse = review.response;
           if (
@@ -784,7 +958,8 @@ export function wrapAntigravityOrchestratorRuntime(
           ) {
             break;
           }
-          lastResponse = yield* runExecutor(review.handoff.summary, true);
+          lastExec = yield* runExecutor(review.handoff.summary, true);
+          lastResponse = lastExec.response;
           if (cancelled || lastResponse.stopReason !== "end_turn") {
             break;
           }

@@ -481,12 +481,19 @@ describe("AcpSessionRuntime", () => {
         const created = requestEvents.find(
           (event) => event.method === "session/new" && event.status === "started",
         );
-        const names = (
-          (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
-            ?.mcpServers ?? []
-        ).map((server) => server.name);
-        expect(names).toEqual(
+        const sentServers =
+          (
+            created?.payload as
+              | { mcpServers?: ReadonlyArray<{ name: string; type?: string }> }
+              | undefined
+          )?.mcpServers ?? [];
+        expect(sentServers.map((server) => server.name)).toEqual(
           acceptsUnadvertisedHttpMcp ? ["t3-code", "better-auth"] : ["t3-code"],
+        );
+        // RC-6: when acceptsUnadvertisedHttpMcp is true, select httpMcpServers (type: "http")
+        // for t3-code rather than falling back to the stdio acp-mcp-bridge.
+        expect(sentServers.find((server) => server.name === "t3-code")?.type).toBe(
+          acceptsUnadvertisedHttpMcp ? "http" : undefined,
         );
       }).pipe(
         Effect.provide(
@@ -525,6 +532,50 @@ describe("AcpSessionRuntime", () => {
       );
     },
   );
+
+  it.effect("deep-merges sessionMeta with caller _meta in forkSession (RC-5)", () => {
+    const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+    return Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+      const started = yield* runtime.start();
+      yield* runtime.forkSession(started.sessionId, undefined, {
+        antigravity: { forkFromTurn: 2 },
+        customFlag: true,
+      });
+      const forkedReq = requestEvents.find(
+        (event) => event.method === "session/fork" && event.status === "started",
+      );
+      const sentMeta = (forkedReq?.payload as { _meta?: Record<string, unknown> } | undefined)
+        ?._meta;
+      expect(sentMeta).toEqual({
+        antigravity: {
+          systemPrompt: { append: "STATIC_T3_SYSTEM_PROMPT" },
+          forkFromTurn: 2,
+        },
+        customFlag: true,
+      });
+    }).pipe(
+      Effect.provide(
+        AcpSessionRuntime.layer({
+          spawn: { command: mockAgentCommand, args: mockAgentArgs },
+          cwd: process.cwd(),
+          clientInfo: { name: "t3-test", version: "0.0.0" },
+          authMethodId: "test",
+          sessionMeta: () => ({
+            antigravity: {
+              systemPrompt: { append: "STATIC_T3_SYSTEM_PROMPT" },
+            },
+          }),
+          requestLogger: (event) =>
+            Effect.sync(() => {
+              requestEvents.push(event);
+            }),
+        }),
+      ),
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+  });
 
   it.effect("supports v2 session deletion and secret-safe provider management", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];

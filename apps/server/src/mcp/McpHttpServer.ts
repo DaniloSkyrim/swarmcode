@@ -22,6 +22,7 @@ import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
+  type AgentFeedbackMode,
   AuthSessionId,
   DeviceToolError,
   OrchestratorMcpFailure,
@@ -529,6 +530,31 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
   };
   const lookupScope = yield* Effect.scope;
+  const MAX_PINNED_VISIBILITY_SESSIONS = 2048;
+  interface PinnedVisibilityFlags {
+    readonly linkedEnvironments: boolean;
+    readonly agentFeedback: AgentFeedbackMode;
+    readonly workflows: boolean;
+    readonly threadGroups: boolean;
+    readonly forge: boolean | undefined;
+  }
+  const pinnedVisibilityBySession = new Map<string, PinnedVisibilityFlags>();
+  const getPinnedVisibility = (providerSessionId: string): PinnedVisibilityFlags | undefined => {
+    const pinned = pinnedVisibilityBySession.get(providerSessionId);
+    if (pinned !== undefined) {
+      pinnedVisibilityBySession.delete(providerSessionId);
+      pinnedVisibilityBySession.set(providerSessionId, pinned);
+    }
+    return pinned;
+  };
+  const setPinnedVisibility = (providerSessionId: string, flags: PinnedVisibilityFlags): void => {
+    pinnedVisibilityBySession.delete(providerSessionId);
+    pinnedVisibilityBySession.set(providerSessionId, flags);
+    for (const oldest of pinnedVisibilityBySession.keys()) {
+      if (pinnedVisibilityBySession.size <= MAX_PINNED_VISIBILITY_SESSIONS) break;
+      pinnedVisibilityBySession.delete(oldest);
+    }
+  };
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
@@ -578,21 +604,47 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows, threadGroups } = yield* settingsFlags;
-    if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
-    // A hung forge CLI must not hold the request past the client's connect timeout, and an
-    // abandoned wait must not interrupt the lookup, or every retry starts it over.
-    const forge =
-      limited.thread === undefined
-        ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
-            Effect.forkIn(lookupScope),
-            Effect.flatMap(Fiber.join),
-            Effect.timeoutOption(FORGE_LOOKUP_WAIT),
-            Effect.map(Option.getOrUndefined),
-          );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const pinVisibility =
+      limited.thread !== undefined &&
+      (toolExposure !== undefined || limited.thread.pinVisibilityFlags === true);
+    const existingPinned =
+      pinVisibility && limited.thread !== undefined
+        ? getPinnedVisibility(limited.thread.providerSessionId)
+        : undefined;
+    let linkedEnvironments: boolean;
+    let agentFeedback: AgentFeedbackMode;
+    let workflows: boolean;
+    let threadGroups: boolean;
+    let forge: boolean | undefined;
+    if (existingPinned !== undefined) {
+      ({ linkedEnvironments, agentFeedback, workflows, threadGroups, forge } = existingPinned);
+    } else {
+      ({ linkedEnvironments, agentFeedback, workflows, threadGroups } = yield* settingsFlags);
+      if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
+      // A hung forge CLI must not hold the request past the client's connect timeout, and an
+      // abandoned wait must not interrupt the lookup, or every retry starts it over.
+      forge =
+        limited.thread === undefined
+          ? undefined
+          : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
+              Effect.forkIn(lookupScope),
+              Effect.flatMap(Fiber.join),
+              Effect.timeoutOption(FORGE_LOOKUP_WAIT),
+              Effect.map(Option.getOrUndefined),
+            );
+      if (pinVisibility && limited.thread !== undefined) {
+        setPinnedVisibility(limited.thread.providerSessionId, {
+          linkedEnvironments,
+          agentFeedback,
+          workflows,
+          threadGroups,
+          forge,
+        });
+      }
+    }
+    if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     return {
       ...limited,
       linkedEnvironments,
@@ -2091,19 +2143,27 @@ const layerDeferredListing = McpServer.visibility(
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
+      const pinnedIncludeSwarmTools =
+        thread?.includeSwarmTools ?? thread?.sessionPrefixProfile?.includeSwarmTools;
       const includeSwarmTools =
-        serverConfig !== undefined &&
-        thread !== undefined &&
-        AgySwarm.isSwarmThreadOrPending(serverConfig.stateDir, thread.threadId);
+        pinnedIncludeSwarmTools !== undefined
+          ? pinnedIncludeSwarmTools
+          : serverConfig !== undefined &&
+            thread !== undefined &&
+            AgySwarm.isSwarmThreadOrPending(serverConfig.stateDir, thread.threadId);
       if (
-        mode === "deferred" &&
+        (mode === "deferred" || mode === "deferred-proxy") &&
         thread !== undefined &&
         !includeSwarmTools &&
-        !exposure.hasStickySwarmTools(providerSessionId)
+        !exposure.hasStickySwarmTools(thread.threadId)
       ) {
-        exposure.trackDeferredThread(thread.threadId);
+        exposure.trackDeferredThread(thread.threadId, mode);
       }
-      return exposure.isListed(providerSessionId, target, mode, { includeSwarmTools });
+      return exposure.isListed(providerSessionId, target, mode, {
+        includeSwarmTools,
+        ...(pinnedIncludeSwarmTools === undefined ? {} : { pinnedIncludeSwarmTools }),
+        ...(thread === undefined ? {} : { threadId: thread.threadId }),
+      });
     });
   }),
   { global: true },

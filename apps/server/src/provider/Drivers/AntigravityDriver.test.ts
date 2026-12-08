@@ -1662,6 +1662,91 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
+it.live(
+  "AntigravityDriver claims and refills warm standby for real T3 MCP threads with McpProviderSessions credentials (RC-4)",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        spawnDirectMock: true,
+        disableRequestLog: true,
+        environment: [{ name: "T3_ANTIGRAVITY_WARM_STANDBY", value: "1" }],
+      });
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const agentLaunches = () => h.launches.filter((launch) => launch.agent);
+      const modelSelection = {
+        instanceId: h.instance.instanceId,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+      };
+      const workspace1 = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-mcp-standby-ws1-" });
+      const workspace2 = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-mcp-standby-ws2-" });
+
+      const thread1 = ThreadId.make("thread-mcp-standby-1");
+      const thread2 = ThreadId.make("thread-mcp-standby-2");
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-mcp-standby"),
+        threadId: thread1,
+        providerSessionId: "mcp-session-standby-1",
+        providerInstanceId: h.instance.instanceId,
+        endpoint: "http://127.0.0.1:43131/mcp",
+        authorizationHeader: "Bearer standby-thread-1-token",
+        browserToolsAvailable: false,
+      });
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-mcp-standby"),
+        threadId: thread2,
+        providerSessionId: "mcp-session-standby-2",
+        providerInstanceId: h.instance.instanceId,
+        endpoint: "http://127.0.0.1:43131/mcp",
+        authorizationHeader: "Bearer standby-thread-2-token",
+        browserToolsAvailable: false,
+      });
+
+      // Thread 1 (with real MCP credential) cold-spawns and triggers standby refill.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: workspace1,
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId: thread1,
+            providerSessionId: ProviderSessionId.make("provider-session-mcp-standby-1"),
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId: thread1, modelSelection, runtimePolicy });
+          expect(agentLaunches().length).toBe(1);
+          // Warm standby refill spawns launch #2 in profileDirectory despite active MCP session.
+          yield* h.waitForAgentLaunches(2);
+          expect(agentLaunches()[1]?.cwd).toBe(h.profileDirectory);
+        }),
+      );
+
+      // Thread 2 (with its own real MCP credential) claims warm standby #2 without cold-spawning,
+      // then refills launch #3 in the background.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: workspace2,
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId: thread2,
+            providerSessionId: ProviderSessionId.make("provider-session-mcp-standby-2"),
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId: thread2, modelSelection, runtimePolicy });
+          expect(agentLaunches().length).toBe(2);
+          yield* h.waitForAgentLaunches(3);
+          expect(agentLaunches()[2]?.cwd).toBe(h.profileDirectory);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
 const decodeAntigravityDriverConfig = Schema.decodeSync(AntigravityDriver.configSchema);
 
 it("defaults AntigravityDriver maxContextWindow to 550000 and autoCompactWindow to 400000 while preserving empty disable", () => {

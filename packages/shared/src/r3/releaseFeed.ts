@@ -4,22 +4,7 @@ import * as Schema from "effect/Schema";
 
 const R3_RELEASE_OWNER = "rohit3a";
 const R3_RELEASE_REPO = "r3-code-releases";
-export const R3_RELEASE_REPOSITORY = `${R3_RELEASE_OWNER}/${R3_RELEASE_REPO}`;
-export const R3_RELEASE_TEAM = "BHAM5T9649";
 const R3_UPDATER_CACHE = "r3code-updater";
-
-export function r3ReleaseFeed(channel: "latest" | "nightly") {
-  return {
-    provider: "github",
-    owner: R3_RELEASE_OWNER,
-    repo: R3_RELEASE_REPO,
-    channel,
-    releaseType: channel === "nightly" ? "prerelease" : "release",
-    // electron-builder derives `t3code-updater` from the package name, which is T3 Code's own
-    // download cache. A shared cache lets either app clear the other's pending update.
-    updaterCacheDirName: R3_UPDATER_CACHE,
-  } as const;
-}
 
 /**
  * Platforms R3's source-checkout updater (`scripts/r3-update`) runs on. Release builds on every

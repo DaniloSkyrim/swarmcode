@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  ANTIGRAVITY_ORCHESTRATOR_MODEL,
   CommandId,
   EnvironmentId,
   EventId,
@@ -1366,4 +1367,215 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(error.reason).toBe("superseded");
     expect(killed).toBe(false);
   }),
+);
+
+it.effect(
+  "trySteerActiveTurn steers non-destructively only when active run and live capabilities allow it",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:thread-management:steer");
+      const threadId = ThreadId.make("thread:thread-management:steer");
+      const runId = RunId.make("run:thread-management:steer");
+      const providerThreadId = ProviderThreadId.make("provider-thread:steer");
+      const providerSessionId = ProviderSessionId.make("provider-session:steer");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const userMessageId = MessageId.make("message:initial");
+
+      const makeLayer = (config: {
+        readonly runStatus?: OrchestrationV2Run["status"];
+        readonly providerTurnRunning?: boolean;
+        readonly initialMessageText?: string;
+        readonly model?: string;
+        readonly hasSession?: boolean;
+        readonly supportsActiveSteering?: boolean;
+        readonly activeSteeringInterruptsTools?: boolean;
+        readonly rejectDispatch?: boolean;
+      }) => {
+        const dispatched: Array<unknown> = [];
+        const layer = ThreadManagementService.layer.pipe(
+          Layer.provide(
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              get: (sessionId) =>
+                Effect.succeed(
+                  config.hasSession === false || sessionId !== providerSessionId
+                    ? Option.none()
+                    : Option.some({
+                        providerSession: {
+                          id: providerSessionId,
+                          capabilities: {
+                            turns: {
+                              supportsActiveSteering: config.supportsActiveSteering ?? true,
+                              activeSteeringInterruptsTools:
+                                config.activeSteeringInterruptsTools ?? false,
+                              supportsSteeringByInterruptRestart: true,
+                              supportsInterrupt: true,
+                              supportsQueuedMessages: true,
+                            },
+                          },
+                        },
+                      } as never),
+                ),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              getThreadRecords: () =>
+                Effect.succeed({
+                  thread: {
+                    id: threadId,
+                    projectId,
+                    archivedAt: null,
+                    deletedAt: null,
+                    modelSelection: {
+                      instanceId: providerInstanceId,
+                      model: config.model ?? "gemini-2.5-pro",
+                    },
+                  },
+                  runs: [
+                    {
+                      id: runId,
+                      ordinal: 1,
+                      status: config.runStatus ?? "running",
+                      activeAttemptId: "attempt:1",
+                      providerThreadId,
+                      providerInstanceId,
+                      userMessageId,
+                      modelSelection: {
+                        instanceId: providerInstanceId,
+                        model: config.model ?? "gemini-2.5-pro",
+                      },
+                    },
+                  ],
+                  providerThreads: [
+                    {
+                      id: providerThreadId,
+                      providerSessionId,
+                    },
+                  ],
+                  providerTurns: [
+                    {
+                      id: "provider-turn:1",
+                      providerThreadId,
+                      runAttemptId: "attempt:1",
+                      status: config.providerTurnRunning === false ? "completed" : "running",
+                    },
+                  ],
+                  messages: [
+                    {
+                      id: userMessageId,
+                      text: config.initialMessageText ?? "work on task",
+                      attachments: [],
+                    },
+                  ],
+                } as unknown as OrchestrationV2ThreadProjection),
+              dispatch: (command) => {
+                dispatched.push(command);
+                if (config.rejectDispatch === true) {
+                  return Effect.fail(
+                    new Orchestrator.OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      cause: "Target run is stopping and cannot be steered.",
+                    }),
+                  );
+                }
+                return Effect.succeed({ sequence: 42, storedEvents: [] } as never);
+              },
+            }),
+          ),
+          Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(layerReceiptsTest),
+        );
+        return { layer, dispatched };
+      };
+
+      const callTrySteer = (layer: ReturnType<typeof makeLayer>["layer"], suffix: string) =>
+        Effect.gen(function* () {
+          const service = yield* ThreadManagementService.ThreadManagementService;
+          return yield* service.trySteerActiveTurn!({
+            projectId,
+            commandId: CommandId.make(`cmd:steer:${suffix}`),
+            threadId,
+            messageId: MessageId.make(`msg:steer:${suffix}`),
+            text: "[swarm steer] update",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "server",
+          });
+        }).pipe(Effect.provide(layer));
+
+      // 1. Safe live session (supportsActiveSteering: true, activeSteeringInterruptsTools: false)
+      const okCase = makeLayer({});
+      const okResult = yield* callTrySteer(okCase.layer, "ok");
+      expect(okResult.steered).toBe(true);
+      if (okResult.steered) {
+        expect(okResult.runId).toBe(runId);
+      }
+      expect(okCase.dispatched).toMatchObject([
+        {
+          type: "message.dispatch",
+          dispatchMode: { type: "steer_active", targetRunId: runId },
+          disallowInterruptRestart: true,
+        },
+      ]);
+
+      // 2. agy < 1.5.0 / generic ACP (supportsActiveSteering: false) -> never falls back to interrupt_restart
+      const noSteerCase = makeLayer({ supportsActiveSteering: false });
+      expect(yield* callTrySteer(noSteerCase.layer, "no-steer")).toEqual({
+        steered: false,
+        reason: "unsupported_capabilities",
+      });
+      expect(noSteerCase.dispatched).toHaveLength(0);
+
+      // 3. Cursor (activeSteeringInterruptsTools: true) -> never interrupts tools
+      const cursorCase = makeLayer({
+        supportsActiveSteering: true,
+        activeSteeringInterruptsTools: true,
+      });
+      expect(yield* callTrySteer(cursorCase.layer, "cursor")).toEqual({
+        steered: false,
+        reason: "unsupported_capabilities",
+      });
+      expect(cursorCase.dispatched).toHaveLength(0);
+
+      // 4. Non-running / preparing / no running provider turn -> never queues
+      const preparingCase = makeLayer({ runStatus: "preparing" });
+      expect(yield* callTrySteer(preparingCase.layer, "preparing")).toEqual({
+        steered: false,
+        reason: "no_steerable_run",
+      });
+      expect(preparingCase.dispatched).toHaveLength(0);
+
+      const noTurnCase = makeLayer({ providerTurnRunning: false });
+      expect(yield* callTrySteer(noTurnCase.layer, "no-turn")).toEqual({
+        steered: false,
+        reason: "no_steerable_run",
+      });
+      expect(noTurnCase.dispatched).toHaveLength(0);
+
+      // 5. Maintenance command (/compact) -> rejected cleanly
+      const compactCase = makeLayer({ initialMessageText: "/compact" });
+      expect(yield* callTrySteer(compactCase.layer, "compact")).toEqual({
+        steered: false,
+        reason: "maintenance_command",
+      });
+      expect(compactCase.dispatched).toHaveLength(0);
+
+      // 6. antigravity-orchestrator model -> skipped cleanly
+      const orchCase = makeLayer({ model: ANTIGRAVITY_ORCHESTRATOR_MODEL });
+      expect(yield* callTrySteer(orchCase.layer, "orchestrator")).toEqual({
+        steered: false,
+        reason: "orchestrator_model",
+      });
+      expect(orchCase.dispatched).toHaveLength(0);
+
+      // 7. Race where Orchestrator rejects under lock -> clean { steered: false, reason: "dispatch_rejected" }
+      const rejectCase = makeLayer({ rejectDispatch: true });
+      expect(yield* callTrySteer(rejectCase.layer, "rejected")).toEqual({
+        steered: false,
+        reason: "dispatch_rejected",
+      });
+      expect(rejectCase.dispatched).toHaveLength(1);
+    }),
 );

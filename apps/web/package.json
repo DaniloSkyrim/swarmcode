@@ -8,7 +8,7 @@
     "dev": "vp dev",
     "dev:built": "vp build --watch",
     "build": "vp build",
-    "i18n:generate": "node ../../scripts/r3-i18n.ts",
+    "i18n:generate": "gt generate",
     "preview": "vp preview",
     "test": "vp test run --passWithNoTests --project unit --project browser",
     "i18n:translate": "gt translate"
@@ -41,7 +41,6 @@
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/secret-provider-definitions": "workspace:*",
-    "@t3tools/secret-provider-onepassword": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@tanstack/react-pacer": "^0.19.4",
     "@tanstack/react-router": "^1.160.2",

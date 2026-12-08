@@ -9,7 +9,6 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Context from "effect/Context";
@@ -68,7 +67,6 @@ const make = Effect.gen(function* () {
   const projectService = yield* ProjectService.ProjectService;
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-  const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -268,7 +266,7 @@ const make = Effect.gen(function* () {
         ),
       );
     return { threadId: launchedThreadId, imported: true } as const;
-  }, coordinator.withSessionMutation);
+  });
 
   return AcpRegistrySessions.of({ project, sessionManager, findOwner, importSession });
 });

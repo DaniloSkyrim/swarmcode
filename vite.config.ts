@@ -1,9 +1,37 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
+
+function remoteCacheUrl(root: string, env = process.env, home = NodeOS.homedir()) {
+  if (env.VP_REMOTE_CACHE_URL) return env.VP_REMOTE_CACHE_URL;
+  try {
+    const { endpoint } = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(root, ".task-cache.json"), "utf8"),
+    );
+    const credentials = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(home, ".config/t3-task-cache/credentials.json"), "utf8"),
+    );
+    const credential = credentials[endpoint];
+    if (
+      typeof endpoint !== "string" ||
+      typeof credential?.name !== "string" ||
+      typeof credential.token !== "string"
+    )
+      return;
+    const url = new URL(endpoint);
+    url.username = credential.name;
+    url.password = credential.token;
+    return url.href;
+  } catch {
+    return;
+  }
+}
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -36,7 +64,6 @@ const ownedTestProjects = await (async () => {
   const files = isRepoRootTestRun ? await cliTestFiles() : undefined;
   if (!files) return undefined;
   const owner = (file: string) => {
-    if (file.startsWith("native/kde-snap-shot/")) return "apps/desktop";
     return TEST_CONFIG_PACKAGES.find((dir) => file.startsWith(`${dir}/`)) ?? "root";
   };
   return new Set(files.map(owner));

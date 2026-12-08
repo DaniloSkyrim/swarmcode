@@ -35,6 +35,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -185,6 +186,7 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const orchestratorOption = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -1211,7 +1213,13 @@ const make = Effect.gen(function* () {
           (shell) => settle(shell.id),
           { discard: true },
         );
-        yield* threads.streamDomainEvents.pipe(
+        const domainEvents =
+          Option.isSome(orchestratorOption) &&
+          Object.hasOwn(orchestratorOption.value, "streamDomainEventsByTypes") &&
+          typeof orchestratorOption.value.streamDomainEventsByTypes === "function"
+            ? orchestratorOption.value.streamDomainEventsByTypes(["run.updated"])
+            : threads.streamDomainEvents;
+        yield* domainEvents.pipe(
           Stream.filter(
             (event) =>
               event.type === "run.updated" &&

@@ -929,12 +929,7 @@ function WorkRowDetail(props: {
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   if (reasoning) {
     return (
-      <ReasoningRowDetail
-        row={row}
-        item={reasoning}
-        fetched={fetched}
-        fetchedItem={fetchedItem}
-      />
+      <ReasoningRowDetail row={row} item={reasoning} fetched={fetched} fetchedItem={fetchedItem} />
     );
   }
   const isRead = toolGroupAction(row.workEntry) === "read";

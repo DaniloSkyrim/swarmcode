@@ -601,7 +601,54 @@ export const make = Effect.gen(function* () {
   const start: ThreadPullRequestServiceV2["Service"]["start"] = Effect.fn(
     "ThreadPullRequestServiceV2.start",
   )(function* () {
-    yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, processEvent));
+    const domainEvents =
+      Object.hasOwn(orchestrator, "streamDomainEventsByTypes") &&
+      typeof orchestrator.streamDomainEventsByTypes === "function"
+        ? orchestrator.streamDomainEventsByTypes([
+            "thread.created",
+            "thread.archived",
+            "thread.unarchived",
+            "thread.deleted",
+            "thread.settled",
+            "thread.unsettled",
+            "thread.snoozed",
+            "thread.unsnoozed",
+            "thread.pinned",
+            "thread.auto-settle-set",
+            "thread.unpinned",
+            "thread.pin-reordered",
+            "thread.active-reordered",
+            "thread.tags-updated",
+            "thread.tool-overrides-updated",
+            "thread.visited",
+            "thread.marked-unread",
+            "thread.metadata-updated",
+            "thread.pull-request-synced",
+            "thread.issue-synced",
+            "thread.runtime-mode-updated",
+            "thread.interaction-mode-updated",
+            "thread.model-selection-updated",
+            "thread.provider-switched",
+            "thread.guest-share-updated",
+            "run.created",
+            "run.updated",
+            "run.background-work-cancelled",
+            "run.output-submitted",
+            "subagent.updated",
+            "provider-thread.updated",
+            "provider-turn.updated",
+            "runtime-request.updated",
+            "message.updated",
+            "plan.updated",
+            "checkpoint-scope.created",
+            "checkpoint.captured",
+            "checkpoint.rollback-requested",
+            "context-handoff.updated",
+            "context-transfer.created",
+            "context-transfer.updated",
+          ])
+        : orchestrator.streamDomainEvents;
+    yield* forkParked(Stream.runForEach(domainEvents, processEvent));
     yield* forkParked(
       Queue.take(linkedThreadReorders).pipe(
         Effect.andThen(pullRequests.notifyLinkedThreadsChanged),

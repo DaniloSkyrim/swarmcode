@@ -173,7 +173,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
+const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
 
 // Grok summaries can trail hydrated tools by over two seconds; shorter waits split the wake.
 const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
@@ -439,7 +439,7 @@ export function acpPerTurnPromptUsage(
     return { usageScope: "main_agent", usageStatus: "unavailable", hasSubagents };
   }
   const inputTokens = geminiUsage
-    ? usage.inputTokens + (usage.cachedReadTokens ?? 0)
+    ? usage.inputTokens + (usage.cachedReadTokens ?? 0) + (usage.cachedWriteTokens ?? 0)
     : usage.inputTokens;
   const outputTokens = usage.outputTokens;
   // TurnTokenUsage contract: input includes cache read + write and reasoning
@@ -464,6 +464,75 @@ export function acpPerTurnPromptUsage(
     ...(cacheCreationTokens === undefined ? {} : { cacheCreationTokens }),
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
   };
+}
+
+/**
+ * Merges a settled turn's per-turn token usage into the thread's ThreadTokenUsageSnapshot
+ * so live HUD consumers see cumulative and last-turn cache telemetry (`cachedInputTokens`,
+ * `lastCachedInputTokens`, etc.) alongside `usedTokens`/`maxTokens` from `usage_update`.
+ */
+export function mergeTurnTokenUsageIntoContextUsage(
+  previous: ThreadTokenUsageSnapshot | null | undefined,
+  turnUsage: TurnTokenUsage | undefined,
+): ThreadTokenUsageSnapshot | null {
+  if (
+    turnUsage === undefined ||
+    turnUsage.usageStatus === "unavailable" ||
+    turnUsage.inputTokens === undefined
+  ) {
+    return previous ?? null;
+  }
+  const lastInputTokens = turnUsage.inputTokens;
+  const lastOutputTokens = turnUsage.outputTokens ?? 0;
+  const lastCachedInputTokens = turnUsage.cachedInputTokens;
+  const lastReasoningOutputTokens = turnUsage.reasoningTokens;
+  const lastUsedTokens = lastInputTokens + lastOutputTokens;
+  const inputTokens = (previous?.inputTokens ?? 0) + lastInputTokens;
+  const outputTokens = (previous?.outputTokens ?? 0) + lastOutputTokens;
+  const cachedInputTokens =
+    lastCachedInputTokens === undefined
+      ? previous?.cachedInputTokens
+      : (previous?.cachedInputTokens ?? 0) + lastCachedInputTokens;
+  const reasoningOutputTokens =
+    lastReasoningOutputTokens === undefined
+      ? previous?.reasoningOutputTokens
+      : (previous?.reasoningOutputTokens ?? 0) + lastReasoningOutputTokens;
+  return {
+    ...previous,
+    usedTokens: previous?.usedTokens ?? lastInputTokens,
+    inputTokens,
+    outputTokens,
+    ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+    ...(reasoningOutputTokens === undefined ? {} : { reasoningOutputTokens }),
+    lastUsedTokens,
+    lastInputTokens,
+    ...(lastCachedInputTokens === undefined ? {} : { lastCachedInputTokens }),
+    lastOutputTokens,
+    ...(lastReasoningOutputTokens === undefined ? {} : { lastReasoningOutputTokens }),
+  };
+}
+
+const PLAN_MODE_MUTATING_TITLE_RE =
+  /(?:^|[^a-z])(write|edit|patch|replace|create|delete|remove|rename|move|apply_edits)(?:$|[^a-z])/i;
+
+export function isAcpPlanModeBlockedToolCall(
+  toolCall: EffectAcpSchema.RequestPermissionRequest["toolCall"],
+): boolean {
+  const kind = toolCall.kind;
+  if (kind === "edit" || kind === "delete" || kind === "move" || kind === "execute") {
+    return true;
+  }
+  if (kind === "read" || kind === "search" || kind === "think" || kind === "fetch") {
+    return false;
+  }
+  if (
+    Array.isArray(toolCall.content) &&
+    toolCall.content.some((entry) => unknownRecord(entry)?.type === "diff")
+  ) {
+    return true;
+  }
+  const title = toolCall.title ?? "";
+  return PLAN_MODE_MUTATING_TITLE_RE.test(title);
 }
 
 interface AcpPromptOutcomeFailure {
@@ -514,6 +583,20 @@ export interface AcpAdapterV2Flavor {
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
   readonly mcpOverHttp?: boolean;
+  /**
+   * Agent accepts HTTP MCP servers even when `initialize` omits `mcpCapabilities.http`.
+   * When paired with `mcpOverHttp: true`, `t3-code` connects via HTTP MCP with per-session
+   * headers rather than the stdio bridge, so per-thread `T3_ACP_MCP_*` env vars are omitted
+   * from spawned ACP `processEnvironment` (still passed to client terminals).
+   */
+  readonly acceptsUnadvertisedHttpMcp?: boolean;
+  /**
+   * When true, never call `runtime.setMode("plan")` or mutate mode/collaboration_mode
+   * config options on `interactionMode` toggles (`plan` <-> `default`). Instead, keep the
+   * native ACP session mode pinned to the permission policy and enforce read-only plan mode
+   * inside T3's permission, writeTextFile, and terminal/create interceptors.
+   */
+  readonly enforcePlanModeViaInterceptors?: boolean;
   /**
    * The agent has no tool search of its own, so T3 lists optional tools on demand.
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
@@ -924,7 +1007,7 @@ function acpSupportsImagePrompts(input: {
   return input.flavorSupportsImagePrompts === true || input.negotiatedImage === true;
 }
 
-export function acpScopedNativeId(instanceId: ProviderInstanceId, nativeId: string): string {
+function acpScopedNativeId(instanceId: ProviderInstanceId, nativeId: string): string {
   return `provider-instance:${encodeURIComponent(instanceId)}:${nativeId}`;
 }
 
@@ -1243,6 +1326,7 @@ interface AcpMcpContext {
   readonly hasT3Mcp?: boolean;
   readonly hasDeviceTools?: boolean;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly terminalEnvironment?: NodeJS.ProcessEnv;
   readonly endpoint?: string;
   readonly authorization?: string;
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
@@ -1326,6 +1410,7 @@ export function acpMcpContext(
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
+  acceptsUnadvertisedHttpMcp?: boolean,
 ): AcpMcpContext {
   if (session === undefined) {
     return {
@@ -1366,6 +1451,19 @@ export function acpMcpContext(
       ],
     })),
   ];
+  const threadEnvironment: NodeJS.ProcessEnv = {
+    // The thread id every process the agent starts inherits, so a tool run
+    // from its shell can find its T3 thread. Claude and Codex sessions set
+    // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
+    // because this package cannot reach apps/server).
+    T3CODE_THREAD_ID: session.threadId,
+    T3_ACP_MCP_ENDPOINT: session.endpoint,
+    T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
+    T3_ACP_MCP_NODE: self.command,
+    ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
+    ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
+  };
+  const omitProcessEnvironment = mcpOverHttp === true && acceptsUnadvertisedHttpMcp === true;
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
@@ -1407,18 +1505,8 @@ export function acpMcpContext(
     hasT3Mcp: true,
     hasDeviceTools: session.capabilities?.has("device") === true,
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
-    processEnvironment: {
-      // The thread id every process the agent starts inherits, so a tool run
-      // from its shell can find its T3 thread. Claude and Codex sessions set
-      // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
-      // because this package cannot reach apps/server).
-      T3CODE_THREAD_ID: session.threadId,
-      T3_ACP_MCP_ENDPOINT: session.endpoint,
-      T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
-      T3_ACP_MCP_NODE: self.command,
-      ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
-      ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
-    },
+    terminalEnvironment: threadEnvironment,
+    ...(omitProcessEnvironment ? {} : { processEnvironment: threadEnvironment }),
   };
 }
 
@@ -1456,6 +1544,7 @@ function makeProviderThread(input: {
   readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
   readonly itemIdentityVersion?: 2;
+  readonly nativeMetadata?: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly now: DateTime.Utc;
 }): OrchestrationV2ProviderThread {
   return {
@@ -1482,16 +1571,18 @@ function makeProviderThread(input: {
     forkedFrom: input.forkedFrom ?? null,
     contextUsage: null,
     nativeMetadata:
-      input.itemIdentityVersion === undefined
-        ? null
-        : { itemIdentityVersion: input.itemIdentityVersion },
+      input.nativeMetadata !== undefined
+        ? input.nativeMetadata
+        : input.itemIdentityVersion === undefined
+          ? null
+          : { itemIdentityVersion: input.itemIdentityVersion },
     createdAt: input.now,
     updatedAt: input.now,
   };
 }
 
 /** Stop reasons where the agent ended without finishing. ACP asks clients to show refusals. */
-export function acpUnfinishedStopMessage(
+function acpUnfinishedStopMessage(
   stopReason: EffectAcpSchema.StopReason | null | undefined,
 ): string | undefined {
   switch (stopReason) {
@@ -2259,7 +2350,7 @@ function acpRootSessionUpdateIngestsOutput(
 const acpIsMonitorChatter = (text: string) =>
   /^\s*(?:<monitor-event\s|Monitor\s+["']?[0-9a-f-]{8,}["']?\s+ended)/i.test(text);
 
-export function acpPostSettleWakeEvidence(
+function acpPostSettleWakeEvidence(
   notification: EffectAcpSchema.SessionNotification,
   flavor: Pick<AcpAdapterV2Flavor, "extractBackgroundToolMutation"> = {},
 ): boolean {
@@ -2800,7 +2891,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
+          acpMcpContext(
+            undefined,
+            self,
+            flavor.mcpOverHttp,
+            flavor.deferMcpTools,
+            callLauncher,
+            undefined,
+            flavor.acceptsUnadvertisedHttpMcp,
+          ),
         )
       : Effect.gen(function* () {
           const session = yield* mcpSessions.read(threadId);
@@ -2812,6 +2911,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.deferMcpTools,
             callLauncher,
             (server, command) => commands.get(server) ?? command,
+            flavor.acceptsUnadvertisedHttpMcp,
           );
         });
   const driver = flavor.driver;
@@ -2879,8 +2979,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly claimUnknownSession: boolean;
           readonly sessionId: string | null;
         }
+        const mcpTerminalEnvironment = (mcpContext: AcpMcpContext) =>
+          mcpContext.terminalEnvironment ?? mcpContext.processEnvironment;
         let pendingTerminalEnvironment: PendingTerminalEnvironment | null = {
-          environment: (yield* readMcpContext(input.threadId)).processEnvironment,
+          environment: mcpTerminalEnvironment(yield* readMcpContext(input.threadId)),
           claimUnknownSession: input.initialNativeThreadId === undefined,
           sessionId: input.initialNativeThreadId ?? null,
         };
@@ -2889,14 +2991,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId?: string,
         ): void => {
           pendingTerminalEnvironment = {
-            environment: mcpContext.processEnvironment,
+            environment: mcpTerminalEnvironment(mcpContext),
             claimUnknownSession: false,
             sessionId: sessionId ?? null,
           };
         };
         const prepareClaimableTerminalEnvironment = (mcpContext: AcpMcpContext): void => {
           pendingTerminalEnvironment = {
-            environment: mcpContext.processEnvironment,
+            environment: mcpTerminalEnvironment(mcpContext),
             claimUnknownSession: true,
             sessionId: null,
           };
@@ -2905,7 +3007,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
           mcpContext: AcpMcpContext,
         ): void => {
-          const environment = mcpContext.processEnvironment;
+          const environment = mcpTerminalEnvironment(mcpContext);
           pendingTerminalEnvironment = null;
           if (environment === undefined) {
             terminalEnvironmentBySessionId.delete(sessionId);
@@ -3711,7 +3813,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             new Map(current).set(notification.sessionId, usage),
           );
           const context = yield* Ref.get(activeTurn);
-          if (context?.nativeThreadId === notification.sessionId) context.contextUsage = usage;
+          if (context?.nativeThreadId === notification.sessionId) {
+            context.contextUsage = usage;
+            // Backfill detached-wake promptUsage when no session/prompt RPC ran but the
+            // flavor extracted per-turn token counts from session notifications.
+            if (
+              flavor.reportsPerTurnPromptUsage === true &&
+              !context.finalized &&
+              context.promptSentAt === null &&
+              context.promptUsage === undefined &&
+              (reportedUsage.lastInputTokens !== undefined ||
+                reportedUsage.inputTokens !== undefined)
+            ) {
+              const wakeInput = reportedUsage.lastInputTokens ?? reportedUsage.inputTokens ?? 0;
+              const wakeCachedRead =
+                reportedUsage.lastCachedInputTokens ?? reportedUsage.cachedInputTokens;
+              const wakeOutput = reportedUsage.lastOutputTokens ?? reportedUsage.outputTokens ?? 0;
+              const wakeThought =
+                reportedUsage.lastReasoningOutputTokens ?? reportedUsage.reasoningOutputTokens;
+              const uncachedInput =
+                flavor.geminiPromptUsage === true && wakeCachedRead !== undefined
+                  ? Math.max(0, wakeInput - wakeCachedRead)
+                  : wakeInput;
+              context.promptUsage = {
+                inputTokens: uncachedInput,
+                outputTokens: wakeOutput,
+                totalTokens: wakeInput + wakeOutput,
+                ...(wakeCachedRead === undefined ? {} : { cachedReadTokens: wakeCachedRead }),
+                ...(wakeThought === undefined ? {} : { thoughtTokens: wakeThought }),
+              };
+            }
+          }
           if (live) yield* publishProviderThreadState(notification.sessionId, context);
         });
         let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
@@ -7850,12 +7982,79 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
-              const usage = yield* normalizeContextUsage(notification.sessionId, stateEvent.usage);
+              const previous = (yield* Ref.get(contextUsageBySessionId)).get(
+                notification.sessionId,
+              );
+              const preservedBreakdown =
+                previous === undefined
+                  ? {}
+                  : {
+                      ...(previous.inputTokens === undefined
+                        ? {}
+                        : { inputTokens: previous.inputTokens }),
+                      ...(previous.cachedInputTokens === undefined
+                        ? {}
+                        : { cachedInputTokens: previous.cachedInputTokens }),
+                      ...(previous.outputTokens === undefined
+                        ? {}
+                        : { outputTokens: previous.outputTokens }),
+                      ...(previous.reasoningOutputTokens === undefined
+                        ? {}
+                        : { reasoningOutputTokens: previous.reasoningOutputTokens }),
+                      ...(previous.lastUsedTokens === undefined
+                        ? {}
+                        : { lastUsedTokens: previous.lastUsedTokens }),
+                      ...(previous.lastInputTokens === undefined
+                        ? {}
+                        : { lastInputTokens: previous.lastInputTokens }),
+                      ...(previous.lastCachedInputTokens === undefined
+                        ? {}
+                        : { lastCachedInputTokens: previous.lastCachedInputTokens }),
+                      ...(previous.lastOutputTokens === undefined
+                        ? {}
+                        : { lastOutputTokens: previous.lastOutputTokens }),
+                      ...(previous.lastReasoningOutputTokens === undefined
+                        ? {}
+                        : { lastReasoningOutputTokens: previous.lastReasoningOutputTokens }),
+                    };
+              const usage = yield* normalizeContextUsage(notification.sessionId, {
+                ...preservedBreakdown,
+                ...stateEvent.usage,
+              });
               yield* Ref.update(contextUsageBySessionId, (current) =>
                 new Map(current).set(notification.sessionId, usage),
               );
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = usage;
+                if (
+                  flavor.reportsPerTurnPromptUsage === true &&
+                  !context.finalized &&
+                  context.promptSentAt === null &&
+                  context.promptUsage === undefined &&
+                  (stateEvent.usage.lastInputTokens !== undefined ||
+                    stateEvent.usage.inputTokens !== undefined)
+                ) {
+                  const wakeInput =
+                    stateEvent.usage.lastInputTokens ?? stateEvent.usage.inputTokens ?? 0;
+                  const wakeCachedRead =
+                    stateEvent.usage.lastCachedInputTokens ?? stateEvent.usage.cachedInputTokens;
+                  const wakeOutput =
+                    stateEvent.usage.lastOutputTokens ?? stateEvent.usage.outputTokens ?? 0;
+                  const wakeThought =
+                    stateEvent.usage.lastReasoningOutputTokens ??
+                    stateEvent.usage.reasoningOutputTokens;
+                  const uncachedInput =
+                    flavor.geminiPromptUsage === true && wakeCachedRead !== undefined
+                      ? Math.max(0, wakeInput - wakeCachedRead)
+                      : wakeInput;
+                  context.promptUsage = {
+                    inputTokens: uncachedInput,
+                    outputTokens: wakeOutput,
+                    totalTokens: wakeInput + wakeOutput,
+                    ...(wakeCachedRead === undefined ? {} : { cachedReadTokens: wakeCachedRead }),
+                    ...(wakeThought === undefined ? {} : { thoughtTokens: wakeThought }),
+                  };
+                }
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
@@ -9209,6 +9408,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const guardClientTerminalCreate = clientPolicyContext.pipe(
           Effect.flatMap(({ policy, turnKey }) => {
+            if (
+              flavor.enforcePlanModeViaInterceptors === true &&
+              policy.interactionMode === "plan"
+            ) {
+              return denyClientRequest("terminal/create", "deny");
+            }
             const disposition = acpClientExecuteDisposition(policy);
             if (
               disposition === "allow" ||
@@ -9355,7 +9560,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (writeTextFile !== undefined) {
               yield* targetRuntime.handleWriteTextFile((request) =>
                 clientPolicyContext.pipe(
-                  Effect.flatMap(({ policy }) => writeTextFile(request, policy.cwd)),
+                  Effect.flatMap(({ policy }) =>
+                    flavor.enforcePlanModeViaInterceptors === true &&
+                    policy.interactionMode === "plan"
+                      ? denyClientRequest("fs/write_text_file", "deny")
+                      : writeTextFile(request, policy.cwd),
+                  ),
                 ),
               );
             }
@@ -9419,7 +9629,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) => {
+                if (
+                  flavor.enforcePlanModeViaInterceptors === true &&
+                  policy.interactionMode === "plan" &&
+                  isAcpPlanModeBlockedToolCall(request.toolCall)
+                ) {
+                  return "deny" as const;
+                }
+                return (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              };
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so
@@ -10405,10 +10624,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           const policyMode = flavor.sessionModeForPolicy?.(runtimePolicy);
           const modeLocked = flavor.lockSessionModeToPolicy && policyMode !== undefined;
-          if (policyMode !== undefined) {
+          let modeState = yield* runtime.getModeState;
+          if (policyMode !== undefined && modeState?.currentModeId !== policyMode) {
             yield* runtime.setMode(policyMode);
+            modeState = yield* runtime.getModeState;
           }
-          const modeState = yield* runtime.getModeState;
           if (
             !modeLocked &&
             modeSelection !== undefined &&
@@ -10418,76 +10638,78 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             yield* runtime.setMode(modeSelection.value);
           }
-          const effectiveModeState = yield* runtime.getModeState;
-          const effectiveConfigOptions = yield* runtime.getConfigOptions;
-          const planSensitiveOptions = effectiveConfigOptions.filter(
-            (
-              option,
-            ): option is Extract<
-              EffectAcpSchema.SessionConfigOption,
-              { readonly type: "select" }
-            > =>
-              option.type === "select" &&
-              (option.category === "mode" || option.category === "collaboration_mode"),
-          );
-          if (runtimePolicy.interactionMode === "plan") {
-            if (!nativeBuildConfigurationBySessionId.has(startResult.sessionId)) {
-              nativeBuildConfigurationBySessionId.set(startResult.sessionId, {
-                ...(effectiveModeState === undefined
-                  ? {}
-                  : { modeId: effectiveModeState.currentModeId }),
-                configOptions: planSensitiveOptions.map((option) => ({
-                  id: option.id,
-                  value: option.currentValue,
-                })),
-              });
-            }
-            const planMode = effectiveModeState?.availableModes.find((mode) =>
-              isAcpPlanModeId(mode.id),
+          if (flavor.enforcePlanModeViaInterceptors !== true) {
+            const effectiveModeState = yield* runtime.getModeState;
+            const effectiveConfigOptions = yield* runtime.getConfigOptions;
+            const planSensitiveOptions = effectiveConfigOptions.filter(
+              (
+                option,
+              ): option is Extract<
+                EffectAcpSchema.SessionConfigOption,
+                { readonly type: "select" }
+              > =>
+                option.type === "select" &&
+                (option.category === "mode" || option.category === "collaboration_mode"),
             );
-            if (planMode !== undefined && effectiveModeState?.currentModeId !== planMode.id) {
-              yield* runtime.setMode(planMode.id);
-            }
-            for (const option of planSensitiveOptions) {
-              const choices = option.options.flatMap((entry) =>
-                "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+            if (runtimePolicy.interactionMode === "plan") {
+              if (!nativeBuildConfigurationBySessionId.has(startResult.sessionId)) {
+                nativeBuildConfigurationBySessionId.set(startResult.sessionId, {
+                  ...(effectiveModeState === undefined
+                    ? {}
+                    : { modeId: effectiveModeState.currentModeId }),
+                  configOptions: planSensitiveOptions.map((option) => ({
+                    id: option.id,
+                    value: option.currentValue,
+                  })),
+                });
+              }
+              const planMode = effectiveModeState?.availableModes.find((mode) =>
+                isAcpPlanModeId(mode.id),
               );
-              const requested = choices.find(isAcpPlanModeId);
-              if (requested !== undefined && option.currentValue !== requested) {
-                yield* runtime.setConfigOption(option.id, requested);
+              if (planMode !== undefined && effectiveModeState?.currentModeId !== planMode.id) {
+                yield* runtime.setMode(planMode.id);
               }
-            }
-          } else {
-            const nativeBuild = nativeBuildConfigurationBySessionId.get(startResult.sessionId);
-            if (nativeBuild !== undefined) {
-              if (
-                policyMode === undefined &&
-                nativeBuild.modeId !== undefined &&
-                effectiveModeState?.currentModeId !== nativeBuild.modeId &&
-                effectiveModeState?.availableModes.some(
-                  (mode) => mode.id === nativeBuild.modeId,
-                ) === true
-              ) {
-                yield* runtime.setMode(nativeBuild.modeId);
-              }
-              for (const saved of nativeBuild.configOptions) {
-                const option = effectiveConfigOptions.find(
-                  (candidate) => candidate.type === "select" && candidate.id === saved.id,
-                );
-                if (
-                  option === undefined ||
-                  option.type !== "select" ||
-                  (policyMode !== undefined && option.category === "mode")
-                )
-                  continue;
+              for (const option of planSensitiveOptions) {
                 const choices = option.options.flatMap((entry) =>
                   "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
                 );
-                if (option.currentValue !== saved.value && choices.includes(saved.value)) {
-                  yield* runtime.setConfigOption(option.id, saved.value);
+                const requested = choices.find(isAcpPlanModeId);
+                if (requested !== undefined && option.currentValue !== requested) {
+                  yield* runtime.setConfigOption(option.id, requested);
                 }
               }
-              nativeBuildConfigurationBySessionId.delete(startResult.sessionId);
+            } else {
+              const nativeBuild = nativeBuildConfigurationBySessionId.get(startResult.sessionId);
+              if (nativeBuild !== undefined) {
+                if (
+                  policyMode === undefined &&
+                  nativeBuild.modeId !== undefined &&
+                  effectiveModeState?.currentModeId !== nativeBuild.modeId &&
+                  effectiveModeState?.availableModes.some(
+                    (mode) => mode.id === nativeBuild.modeId,
+                  ) === true
+                ) {
+                  yield* runtime.setMode(nativeBuild.modeId);
+                }
+                for (const saved of nativeBuild.configOptions) {
+                  const option = effectiveConfigOptions.find(
+                    (candidate) => candidate.type === "select" && candidate.id === saved.id,
+                  );
+                  if (
+                    option === undefined ||
+                    option.type !== "select" ||
+                    (policyMode !== undefined && option.category === "mode")
+                  )
+                    continue;
+                  const choices = option.options.flatMap((entry) =>
+                    "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+                  );
+                  if (option.currentValue !== saved.value && choices.includes(saved.value)) {
+                    yield* runtime.setConfigOption(option.id, saved.value);
+                  }
+                }
+                nativeBuildConfigurationBySessionId.delete(startResult.sessionId);
+              }
             }
           }
           yield* validateModelSelection(modelSelection);
@@ -10817,12 +11039,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* markSessionCompacted(context.nativeThreadId);
           }
           const now = yield* DateTime.now;
+          let compactionClearedContextUsage = false;
           if (
             compactsContext &&
             isCompactionMessage(context.input.message) &&
             settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
+            compactionClearedContextUsage = true;
             context.contextUsage = null;
             yield* Ref.update(contextUsageBySessionId, (current) => {
               const updated = new Map(current);
@@ -10859,6 +11083,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? undefined
               : yield* flavor.executedModel(context.nativeThreadId);
           const settledTurn = providerTurnPayload(context, settledStatus, now);
+          if (!compactionClearedContextUsage) {
+            const baseContextUsage =
+              context.contextUsage ??
+              (yield* Ref.get(contextUsageBySessionId)).get(context.nativeThreadId);
+            const mergedContextUsage = mergeTurnTokenUsageIntoContextUsage(
+              baseContextUsage,
+              settledTurn.turnTokenUsage,
+            );
+            if (mergedContextUsage !== null) {
+              const normalizedContextUsage = yield* normalizeContextUsage(
+                context.nativeThreadId,
+                mergedContextUsage,
+              );
+              context.contextUsage = normalizedContextUsage;
+              yield* Ref.update(contextUsageBySessionId, (current) =>
+                new Map(current).set(context.nativeThreadId, normalizedContextUsage),
+              );
+            }
+          }
           const turn: OrchestrationV2ProviderTurn =
             executedModel === undefined
               ? settledTurn
@@ -12831,6 +13074,47 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }
+                  const resumedDeliveredState =
+                    threadInput.providerThread.nativeMetadata?.acpDeliveredState;
+                  if (
+                    resumedDeliveredState !== undefined &&
+                    (yield* Ref.get(compactionMarkers)).get(sessionId) === undefined
+                  ) {
+                    if (resumedDeliveredState.instructionHash !== undefined) {
+                      yield* Ref.update(promptInstructionHashes, (current) =>
+                        current.has(sessionId)
+                          ? current
+                          : new Map(current).set(sessionId, resumedDeliveredState.instructionHash!),
+                      );
+                    }
+                    if (resumedDeliveredState.runtimeHash !== undefined) {
+                      yield* Ref.update(promptRuntimeHashes, (current) =>
+                        current.has(sessionId)
+                          ? current
+                          : new Map(current).set(sessionId, resumedDeliveredState.runtimeHash!),
+                      );
+                    }
+                    if (resumedDeliveredState.appContext !== undefined) {
+                      yield* Ref.update(deliveredAppContext, (current) =>
+                        current.has(sessionId)
+                          ? current
+                          : new Map(current).set(
+                              sessionId,
+                              new Map(Object.entries(resumedDeliveredState.appContext!)),
+                            ),
+                      );
+                    }
+                  }
+                  if (threadInput.providerThread.nativeMetadata != null) {
+                    yield* Ref.update(nativeMetadataBySessionId, (current) =>
+                      current.has(sessionId)
+                        ? current
+                        : new Map(current).set(
+                            sessionId,
+                            threadInput.providerThread.nativeMetadata!,
+                          ),
+                    );
+                  }
                   const now = yield* DateTime.now;
                   return {
                     ...threadInput.providerThread,
@@ -13604,6 +13888,66 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* setActiveSessionSetup(forked);
                   yield* Ref.set(activeSelection, null);
                   yield* Ref.set(activeInteractionMode, null);
+                  // Inherit delivered instruction/runtime/appContext state from the source session
+                  // so Turn 1 of the fork does not redundantly re-inject <t3_code_instructions> or
+                  // appContext (preserving prefix equivalence with the forked native history).
+                  const sourcePersistedDelivered =
+                    forkInput.sourceProviderThread.nativeMetadata?.acpDeliveredState;
+                  const inheritedInstructionHash =
+                    (yield* Ref.get(promptInstructionHashes)).get(sourceSessionId) ??
+                    sourcePersistedDelivered?.instructionHash;
+                  const inheritedRuntimeHash =
+                    (yield* Ref.get(promptRuntimeHashes)).get(sourceSessionId) ??
+                    sourcePersistedDelivered?.runtimeHash;
+                  const sourceAppContextMap = (yield* Ref.get(deliveredAppContext)).get(
+                    sourceSessionId,
+                  );
+                  const inheritedAppContextEntries: ReadonlyArray<readonly [string, string]> =
+                    sourceAppContextMap !== undefined && sourceAppContextMap.size > 0
+                      ? [...sourceAppContextMap.entries()]
+                      : sourcePersistedDelivered?.appContext !== undefined
+                        ? Object.entries(sourcePersistedDelivered.appContext)
+                        : [];
+                  if (inheritedInstructionHash !== undefined) {
+                    yield* Ref.update(promptInstructionHashes, (current) =>
+                      new Map(current).set(forked.sessionId, inheritedInstructionHash),
+                    );
+                  }
+                  if (inheritedRuntimeHash !== undefined) {
+                    yield* Ref.update(promptRuntimeHashes, (current) =>
+                      new Map(current).set(forked.sessionId, inheritedRuntimeHash),
+                    );
+                  }
+                  if (inheritedAppContextEntries.length > 0) {
+                    yield* Ref.update(deliveredAppContext, (current) =>
+                      new Map(current).set(forked.sessionId, new Map(inheritedAppContextEntries)),
+                    );
+                  }
+                  const inheritedAcpDeliveredState =
+                    inheritedInstructionHash === undefined &&
+                    inheritedRuntimeHash === undefined &&
+                    inheritedAppContextEntries.length === 0
+                      ? undefined
+                      : {
+                          ...(inheritedInstructionHash === undefined
+                            ? {}
+                            : { instructionHash: inheritedInstructionHash }),
+                          ...(inheritedRuntimeHash === undefined
+                            ? {}
+                            : { runtimeHash: inheritedRuntimeHash }),
+                          ...(inheritedAppContextEntries.length === 0
+                            ? {}
+                            : { appContext: Object.fromEntries(inheritedAppContextEntries) }),
+                        };
+                  const forkedNativeMetadata: OrchestrationV2ProviderThreadNativeMetadata = {
+                    itemIdentityVersion: 2,
+                    ...(inheritedAcpDeliveredState === undefined
+                      ? {}
+                      : { acpDeliveredState: inheritedAcpDeliveredState }),
+                  };
+                  yield* Ref.update(nativeMetadataBySessionId, (current) =>
+                    new Map(current).set(forked.sessionId, forkedNativeMetadata),
+                  );
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;
                   const providerThread = makeProviderThread({
@@ -13614,6 +13958,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     providerSessionId: input.providerSessionId,
                     nativeThreadId: forked.sessionId,
                     itemIdentityVersion: 2,
+                    nativeMetadata: forkedNativeMetadata,
                     ...(forkInput.ownerNodeId === undefined
                       ? {}
                       : { ownerNodeId: forkInput.ownerNodeId }),

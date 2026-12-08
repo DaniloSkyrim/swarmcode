@@ -442,9 +442,17 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+type MessageDispatchCommand = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "message.dispatch" }
+> & {
+  /** Never fall back to interrupt_restart or queue_after_active; requires non-destructive active steering. */
+  readonly disallowInterruptRestart?: true;
+};
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | RunInterruptCommand
+  | MessageDispatchCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -7038,6 +7046,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
+    readonly disallowInterruptRestart?: boolean | undefined;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
@@ -7135,6 +7144,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const session = sessionOption.value;
+    const turnCapabilities = session.providerSession.capabilities.turns;
+    if (
+      input.disallowInterruptRestart === true &&
+      (input.forceRestart ||
+        turnCapabilities.supportsActiveSteering !== true ||
+        turnCapabilities.activeSteeringInterruptsTools === true)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: "Non-destructive active steering is not supported for this active provider session.",
+      });
+    }
     const now = yield* DateTime.now;
     const emitEvent = emit(input.events, input.command);
     const selectionChanged = !modelSelectionsEqual(targetRun.modelSelection, input.modelSelection);
@@ -7281,6 +7303,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+    if (input.disallowInterruptRestart === true && steeringPolicy !== "active_steering") {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: "Non-destructive steering cannot fall back to interrupt_restart.",
+      });
+    }
+
     if (steeringPolicy === "active_steering") {
       yield* refuseAboveDispatchModeLimit(
         input.command,
@@ -7291,7 +7321,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
       // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
       const steerCarriesSelection =
-        input.delegatedCompletion === undefined && input.notification === undefined;
+        input.delegatedCompletion === undefined &&
+        input.notification === undefined &&
+        input.disallowInterruptRestart !== true;
       if (
         steerCarriesSelection &&
         (instanceChanged ||
@@ -7869,7 +7901,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: MessageDispatchCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -8424,7 +8456,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steer that switches provider needs a new turn. A provider that cannot restart its
     // turn for new input takes it after the turn, like a provider that cannot steer at all.
     // An explicit steer that Stop reached still fails below.
-    if (dispatchMode.type === "steer_active" && command.modelSelection !== undefined) {
+    if (
+      command.disallowInterruptRestart !== true &&
+      dispatchMode.type === "steer_active" &&
+      command.modelSelection !== undefined
+    ) {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       if (
@@ -8592,7 +8628,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
 
     let steerWhenReadyRunId: RunId | undefined;
-    if (dispatchMode.type === "steer_active") {
+    if (command.disallowInterruptRestart !== true && dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       if (
@@ -8626,6 +8662,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    if (command.disallowInterruptRestart === true && dispatchMode.type !== "steer_active") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Non-destructive steering requires an active steerable run.",
+      });
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       yield* dispatchSteerIntoRun({
@@ -8634,7 +8677,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         modelSelection:
-          delegatedCompletion === undefined && notification === undefined
+          delegatedCompletion === undefined &&
+          notification === undefined &&
+          !(command.disallowInterruptRestart === true && command.modelSelection === undefined)
             ? modelSelection
             : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
               modelSelection),
@@ -8654,6 +8699,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         forceRestart: dispatchMode.type === "restart_active",
+        ...(command.disallowInterruptRestart === true ? { disallowInterruptRestart: true } : {}),
       });
       return;
     }
@@ -10785,48 +10831,151 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const taskNodeId = idAllocator.derive.delegatedTaskNode({
         commandId: command.commandId,
       });
-      const childThreadId = idAllocator.derive.delegatedTaskThread({
-        commandId: command.commandId,
-      });
       const childMessageId = idAllocator.derive.delegatedTaskMessage({
         commandId: command.commandId,
       });
       const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
         commandId: command.commandId,
       });
-      const taskTitle = subagentThreadTitle({
-        parentTitle: parentProjection.thread.title,
-        prompt: command.task,
-        ...(command.title === undefined ? {} : { title: command.title }),
-        ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
-      });
-      // A child in another project starts in its folder; the parent's checkout stays behind.
-      const childBase =
-        command.projectId === undefined || command.projectId === parentProjection.thread.projectId
-          ? parentProjection.thread
-          : {
-              ...parentProjection.thread,
-              projectId: command.projectId,
-              branch: null,
-              worktreePath: null,
-            };
-      const childThread: OrchestrationV2AppThread = {
-        ...makeSubagentChildThread({
-          parentThread: childBase,
-          childThreadId,
-          parentNodeId: taskNodeId,
-          activeProviderThreadId: null,
-          providerInstanceId: command.modelSelection.instanceId,
-          modelSelection: command.modelSelection,
-          title: taskTitle,
-          now,
-          createdBy: command.createdBy,
-          creationSource: command.creationSource,
-        }),
-        runtimeMode: command.runtimeMode,
-        interactionMode: command.interactionMode,
-        ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
-      };
+      let childThreadId: ThreadId;
+      let childThread: OrchestrationV2AppThread | undefined;
+      let forkTransfer: OrchestrationV2ContextTransfer | undefined;
+      let taskTitle: string;
+
+      if (command.continueTaskId !== undefined) {
+        const parentSubagents = yield* projectionStore
+          .getThreadRecords(command.parentThreadId, ["subagents"])
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+            ),
+          );
+        const priorTask = parentSubagents.subagents.find(
+          (candidate) =>
+            candidate.id === command.continueTaskId && candidate.origin === "app_owned",
+        );
+        if (priorTask === undefined || priorTask.childThreadId === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Delegated task ${command.continueTaskId} was not found on thread ${command.parentThreadId}.`,
+          });
+        }
+        if (priorTask.status === "running") {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Delegated task ${command.continueTaskId} is still running; wait for it to finish before continuing it.`,
+          });
+        }
+        const existingChild = yield* findThread(priorTask.childThreadId);
+        if (existingChild === null || existingChild.deletedAt !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Child thread ${priorTask.childThreadId} for delegated task ${command.continueTaskId} no longer exists.`,
+          });
+        }
+        childThreadId = existingChild.id;
+        taskTitle = command.title ?? existingChild.title;
+      } else {
+        childThreadId = idAllocator.derive.delegatedTaskThread({
+          commandId: command.commandId,
+        });
+        taskTitle = subagentThreadTitle({
+          parentTitle: parentProjection.thread.title,
+          prompt: command.task,
+          ...(command.title === undefined ? {} : { title: command.title }),
+          ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
+        });
+        // A child in another project starts in its folder; the parent's checkout stays behind.
+        const childBase =
+          command.projectId === undefined || command.projectId === parentProjection.thread.projectId
+            ? parentProjection.thread
+            : {
+                ...parentProjection.thread,
+                projectId: command.projectId,
+                branch: null,
+                worktreePath: null,
+              };
+        let forkedFrom: OrchestrationV2AppThread["forkedFrom"] = null;
+        if (
+          command.forkFromParent === true &&
+          command.workspaceStrategy === undefined &&
+          childBase === parentProjection.thread
+        ) {
+          const parentForkProjection = yield* projectionStore
+            .getThreadRecords(command.parentThreadId, [
+              "runs",
+              "providerThreads",
+              "providerTurns",
+              "attempts",
+              "checkpoints",
+            ])
+            .pipe(Effect.orElseSucceed(() => undefined));
+          const sourceRun =
+            parentForkProjection === undefined
+              ? null
+              : runForSourcePoint(parentForkProjection, { type: "latest_stable" });
+          const sourceProviderThread =
+            parentForkProjection === undefined || sourceRun === null
+              ? undefined
+              : providerThreadForRun(parentForkProjection, sourceRun);
+          if (
+            parentForkProjection !== undefined &&
+            sourceRun !== null &&
+            isForkableSourceRunStatus(sourceRun.status) &&
+            sourceProviderThread !== undefined &&
+            sourceProviderThread.providerInstanceId === command.modelSelection.instanceId
+          ) {
+            const plannedForkTransferId = yield* mapDispatchError(command)(
+              idAllocator.allocate.contextTransfer({
+                sourceThreadId: command.parentThreadId,
+                targetThreadId: childThreadId,
+                type: "fork",
+              }),
+            );
+            const planned = yield* threadForkService
+              .plan({
+                sourceProjection: parentForkProjection,
+                sourceRun,
+                sourceProviderThread,
+                sourceTokenUsage: providerTurnForRun(parentForkProjection, sourceRun)?.tokenUsage,
+                canonicalSourcePoint: contextSourcePointForRun(parentForkProjection, sourceRun),
+                transferId: plannedForkTransferId,
+                targetThreadId: childThreadId,
+                title: taskTitle,
+                createdBy: command.createdBy,
+                creationSource: command.creationSource,
+                createdAt: now,
+              })
+              .pipe(Effect.orElseSucceed(() => undefined));
+            if (planned !== undefined) {
+              forkedFrom = planned.targetThread.forkedFrom;
+              forkTransfer = planned.transfer;
+            }
+          }
+        }
+        childThread = {
+          ...makeSubagentChildThread({
+            parentThread: childBase,
+            childThreadId,
+            parentNodeId: taskNodeId,
+            activeProviderThreadId: null,
+            providerInstanceId: command.modelSelection.instanceId,
+            modelSelection: command.modelSelection,
+            title: taskTitle,
+            now,
+            createdBy: command.createdBy,
+            creationSource: command.creationSource,
+          }),
+          ...(forkedFrom === null ? {} : { forkedFrom }),
+          runtimeMode: command.runtimeMode,
+          interactionMode: command.interactionMode,
+          ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
+        };
+      }
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
         threadId: command.parentThreadId,
@@ -10894,14 +11043,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const emitEvent = emit(events, command);
 
-      yield* emitEvent({
-        type: "thread.created",
-        threadId: childThreadId,
-        driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
-        occurredAt: now,
-        payload: childThread,
-      });
+      if (childThread !== undefined) {
+        yield* emitEvent({
+          type: "thread.created",
+          threadId: childThreadId,
+          driver: targetAdapter.driver,
+          providerInstanceId: command.modelSelection.instanceId,
+          occurredAt: now,
+          payload: childThread,
+        });
+      }
+      if (forkTransfer !== undefined) {
+        yield* emitEvent({
+          type: "context-transfer.created",
+          threadId: childThreadId,
+          providerInstanceId:
+            forkTransfer.sourceProviderInstanceId ?? command.modelSelection.instanceId,
+          occurredAt: now,
+          payload: forkTransfer,
+        });
+      }
       yield* emitEvent({
         type: "node.updated",
         threadId: command.parentThreadId,
@@ -10952,7 +11113,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* dispatchMessage(childMessageCommand, events, effects);
 
       const childProjection = yield* getProjectionWithPendingEvents(childThreadId, events);
-      const childRun = childProjection.runs[0];
+      const pendingRunEvent = (yield* Ref.get(events)).find(
+        (candidate) => candidate.type === "run.created" && candidate.threadId === childThreadId,
+      );
+      const childRun =
+        pendingRunEvent?.type === "run.created"
+          ? pendingRunEvent.payload
+          : childProjection.runs.at(-1);
       if (childRun === undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

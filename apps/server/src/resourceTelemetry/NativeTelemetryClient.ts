@@ -430,6 +430,10 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
   const snapshots = yield* PubSub.sliding<NativeTelemetrySnapshot>(8);
   const healthChanges = yield* PubSub.sliding<NativeTelemetryClientHealth>(4);
   const retryQueue = yield* Queue.sliding<void>(1);
+  const startSignal = yield* Deferred.make<void>();
+  const ensureStarted: Effect.Effect<void> = Deferred.succeed(startSignal, undefined).pipe(
+    Effect.asVoid,
+  );
   const commandMutex = yield* Semaphore.make(1);
   const controlMutex = yield* Semaphore.make(1);
   const currentHealth = Effect.all([Ref.get(state), Ref.get(collectionControl)]).pipe(
@@ -758,6 +762,8 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
   );
 
   yield* Effect.gen(function* () {
+    // Lazy-spawn the native sidecar on first subscriber, memory-pressure probe, or active request.
+    yield* Deferred.await(startSignal);
     let failures: ReadonlyArray<number> = [];
     let restartAttempt = 0;
 
@@ -885,6 +891,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
 
   const liveSnapshots = Stream.unwrap(
     Effect.gen(function* () {
+      yield* ensureStarted;
       const subscription = yield* PubSub.subscribe(snapshots);
       yield* Effect.acquireRelease(changeLiveSubscriberCount(1), () =>
         changeLiveSubscriberCount(-1).pipe(Effect.ignore),
@@ -909,6 +916,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
   const readHistory: NativeTelemetryClient["Service"]["readHistory"] = Effect.fn(
     "NativeTelemetryClient.readHistory",
   )(function* (windowMs) {
+    yield* ensureStarted;
     const current = yield* Ref.get(state);
     if (!canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
       return yield* new NativeTelemetryUnavailable({
@@ -967,6 +975,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
   });
 
   const sampleNow: NativeTelemetryClient["Service"]["sampleNow"] = Effect.gen(function* () {
+    yield* ensureStarted;
     const current = yield* Ref.get(state);
     if (!canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
       return yield* new NativeTelemetryUnavailable({
@@ -1022,6 +1031,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
   });
 
   const processTable = Effect.fnUntraced(function* (identities: boolean) {
+    yield* ensureStarted;
     const current = yield* Ref.get(state);
     if (!canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
       return yield* new NativeTelemetryUnavailable({
@@ -1070,6 +1080,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
 
   const memoryPressureLevel: NativeTelemetryClient["Service"]["memoryPressureLevel"] = Effect.gen(
     function* () {
+      yield* ensureStarted;
       const current = yield* Ref.get(state);
       if (!canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
         return yield* new NativeTelemetryUnavailable({
@@ -1139,7 +1150,8 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     processTable: processTable(false),
     processIdentities: processTable(true),
     memoryPressureLevel,
-    retry: Ref.get(state).pipe(
+    retry: ensureStarted.pipe(
+      Effect.andThen(Ref.get(state)),
       Effect.flatMap((current) =>
         !canRequestNativeTelemetryRetry(current.status, Option.isSome(current.handle))
           ? Effect.succeed(false)

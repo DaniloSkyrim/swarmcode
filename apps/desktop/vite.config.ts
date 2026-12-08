@@ -27,6 +27,16 @@ const publicConfigDefine = {
   ),
 };
 
+const sharedPackOutputOptions = {
+  // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
+  charset: "ascii" as const,
+  keepNames: true,
+};
+const singleChunkPackOutputOptions = {
+  ...sharedPackOutputOptions,
+  codeSplitting: false,
+};
+
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
 
 /**
@@ -93,6 +103,8 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      // V8 keeps every loaded module's source resident.
+      minify: true,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       // Main only uses a small set of schemas; avoid pulling unused client/RPC re-exports at boot.
@@ -107,7 +119,7 @@ export default defineConfig({
           ],
         },
       },
-      outputOptions: { codeSplitting: false },
+      outputOptions: singleChunkPackOutputOptions,
       entry: ["src/main.ts"],
       clean: true,
       deps: {
@@ -122,7 +134,9 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify: true,
       outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: sharedPackOutputOptions,
       define: publicConfigDefine,
       entry: [
         "src/backend/DesktopBackendRecoveryWorker.ts",
@@ -144,11 +158,14 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify: true,
       outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: sharedPackOutputOptions,
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
       deps: {
-        neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
+        neverBundle: (id) =>
+          id === "./main.cjs" || id === "./compileCache.cjs" || isMainProcessExternal(id),
       },
     },
     {
@@ -156,7 +173,9 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify: true,
       outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: singleChunkPackOutputOptions,
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
       deps: {
@@ -169,7 +188,9 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify: true,
       outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: singleChunkPackOutputOptions,
       entry: ["src/preview-pick-preload.ts"],
       plugins: [pageWorldFunction()],
       deps: {
@@ -181,7 +202,9 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify: true,
       outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: singleChunkPackOutputOptions,
       entry: ["src/preview-pip-preload.ts"],
     },
     {
@@ -190,7 +213,9 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify: true,
       outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: singleChunkPackOutputOptions,
       entry: ["src/mac-permission-preload.ts"],
     },
   ],
@@ -206,7 +231,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          include: [...defaultInclude, "../../native/kde-snap-shot/src/*.test.ts"],
+          include: [...defaultInclude],
           exclude: ["**/node_modules/**", ...domTests],
           setupFiles: [
             "../../packages/shared/src/testing/longTempDir.ts",

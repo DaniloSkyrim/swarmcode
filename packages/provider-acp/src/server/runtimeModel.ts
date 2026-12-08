@@ -1881,11 +1881,47 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
     }
     case "usage_update": {
       const currency = upd.cost?.currency.trim().slice(0, 32);
+      const nonNegInt = (value: unknown): number | undefined =>
+        typeof value === "number" && Number.isFinite(value) && value >= 0
+          ? Math.round(value)
+          : undefined;
+      const meta =
+        upd._meta && typeof upd._meta === "object" && !Array.isArray(upd._meta)
+          ? (upd._meta as Record<string, unknown>)
+          : undefined;
+      const metaUsage =
+        meta?.usage && typeof meta.usage === "object" && !Array.isArray(meta.usage)
+          ? (meta.usage as Record<string, unknown>)
+          : meta;
+      const inputTokens = nonNegInt(metaUsage?.inputTokens);
+      const cachedInputTokens = nonNegInt(
+        metaUsage?.cachedInputTokens ?? metaUsage?.cachedReadTokens,
+      );
+      const outputTokens = nonNegInt(metaUsage?.outputTokens);
+      const reasoningOutputTokens = nonNegInt(
+        metaUsage?.reasoningOutputTokens ?? metaUsage?.thoughtTokens,
+      );
+      const lastInputTokens = nonNegInt(metaUsage?.lastInputTokens);
+      const lastCachedInputTokens = nonNegInt(
+        metaUsage?.lastCachedInputTokens ?? metaUsage?.lastCachedReadTokens,
+      );
+      const lastOutputTokens = nonNegInt(metaUsage?.lastOutputTokens);
+      const lastReasoningOutputTokens = nonNegInt(
+        metaUsage?.lastReasoningOutputTokens ?? metaUsage?.lastThoughtTokens,
+      );
       events.push({
         _tag: "UsageUpdated",
         usage: {
           usedTokens: upd.used,
           ...(upd.size > 0 ? { maxTokens: upd.size } : {}),
+          ...(inputTokens === undefined ? {} : { inputTokens }),
+          ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+          ...(outputTokens === undefined ? {} : { outputTokens }),
+          ...(reasoningOutputTokens === undefined ? {} : { reasoningOutputTokens }),
+          ...(lastInputTokens === undefined ? {} : { lastInputTokens }),
+          ...(lastCachedInputTokens === undefined ? {} : { lastCachedInputTokens }),
+          ...(lastOutputTokens === undefined ? {} : { lastOutputTokens }),
+          ...(lastReasoningOutputTokens === undefined ? {} : { lastReasoningOutputTokens }),
           ...(upd.cost && currency ? { cost: { amount: upd.cost.amount, currency } } : {}),
         },
         rawPayload: params,

@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -121,6 +122,103 @@ describe("DesktopTelemetryPublisher", () => {
         yield* Effect.yieldNow;
 
         assert.isDefined(closeFiber.pollUnsafe());
+      }),
+  );
+
+  it.effect(
+    "skips electronApp.getAppMetrics when diagnostics demand is false and polls when demanded",
+    () =>
+      Effect.gen(function* () {
+        let metricsReadCount = 0;
+        let recordedMetricsCount = 0;
+        const initialSampleDone = yield* Deferred.make<void>();
+        const layerPower = Layer.succeed(
+          ElectronPowerMonitor.ElectronPowerMonitor,
+          ElectronPowerMonitor.ElectronPowerMonitor.of({
+            isOnBatteryPower: Effect.succeed(false),
+            getSystemIdleTime: Deferred.succeed(initialSampleDone, undefined).pipe(Effect.as(0)),
+            getSystemIdleState: () => Effect.succeed("active"),
+            getCurrentThermalState: Effect.succeed("nominal"),
+            onSimpleEvent: () => Effect.void,
+            onThermalStateChange: () => Effect.void,
+            onSpeedLimitChange: () => Effect.void,
+          }),
+        );
+        const layerRecordingHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
+          register: () => Effect.void,
+          recordMetrics: () =>
+            Effect.sync(() => {
+              recordedMetricsCount += 1;
+            }),
+          shutdown: Effect.void,
+        });
+        const sampleMetric: Electron.ProcessMetric = {
+          pid: 4242,
+          type: "Tab",
+          creationTime: 1_000,
+          cpu: { percentCPUUsage: 1.5, idleWakeupsPerSecond: 2 },
+          memory: { workingSetSize: 1024, peakWorkingSetSize: 2048 },
+        };
+        const layer = DesktopTelemetryPublisher.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerElectronApp([sampleMetric], () => {
+                metricsReadCount += 1;
+              }),
+              layerPower,
+              layerRecordingHistory,
+              Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
+                installIntoProcess: Effect.succeed(true),
+                awaitDiscovery: Effect.succeed(true),
+                awaitUserShellDiscovery: Effect.succeed(true),
+                discoveryFinished: Effect.succeed(true),
+                updates: Stream.empty,
+              }),
+            ),
+          ),
+        );
+        const scope = yield* Scope.make();
+        try {
+          const context = yield* Layer.buildWithScope(layer, scope);
+          const publisher = Context.get(
+            context,
+            DesktopTelemetryPublisher.DesktopTelemetryPublisher,
+          );
+          // Wait for initial sample with demand=false (encoded replays latest once sampled).
+          yield* Deferred.await(initialSampleDone);
+          const firstSnapshot = yield* publisher.encoded.pipe(
+            Stream.map((bytes) => new TextDecoder().decode(bytes)),
+            Stream.filter((line) => line.includes('"type":"desktopTelemetry"')),
+            Stream.runHead,
+          );
+          assert.isTrue(Option.isSome(firstSnapshot));
+          assert.equal(metricsReadCount, 0);
+          assert.equal(recordedMetricsCount, 0);
+          const latestBeforeDemand = yield* publisher.latest;
+          assert.isTrue(Option.isSome(latestBeforeDemand));
+          if (Option.isSome(latestBeforeDemand)) {
+            assert.deepEqual(latestBeforeDemand.value.electronProcesses, []);
+          }
+
+          // Enable diagnostics demand and verify getAppMetrics + recordMetrics now run.
+          const demandedSnapshotFiber = yield* publisher.changes.pipe(
+            Stream.filter((snapshot) => snapshot.electronProcesses.length > 0),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+          yield* publisher.handleControlForSource("diag-client", {
+            version: 1,
+            type: "setDiagnosticsDemand",
+            enabled: true,
+          });
+          const demandedSnapshot = yield* Fiber.await(demandedSnapshotFiber);
+          assert.isTrue(Exit.isSuccess(demandedSnapshot));
+          assert.isAtLeast(metricsReadCount, 1);
+          assert.isAtLeast(recordedMetricsCount, 1);
+        } finally {
+          yield* Scope.close(scope, Exit.void);
+        }
       }),
   );
 });

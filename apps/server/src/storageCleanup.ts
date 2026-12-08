@@ -2472,7 +2472,11 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("StorageCleanup.start")(function* () {
     const changes = yield* settingsService.subscribeChanges;
-    const events = engine.streamDomainEvents;
+    const events =
+      Object.hasOwn(engine, "streamDomainEventsByTypes") &&
+      typeof engine.streamDomainEventsByTypes === "function"
+        ? engine.streamDomainEventsByTypes(["thread.deleted", "provider-session.updated"])
+        : engine.streamDomainEvents;
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
       requestSweep.pipe(

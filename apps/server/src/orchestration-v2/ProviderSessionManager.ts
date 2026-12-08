@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pure synchronous SHA-256 digest for session prefix profile hashing.
+import * as NodeCrypto from "node:crypto";
+import * as NodeOS from "node:os";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -13,6 +16,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
+  type OrchestrationV2SessionPrefixProfile,
   type OrchestrationV2Subagent,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -105,6 +109,65 @@ const SWARM_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_WARM_SESSIONS = 16;
+const MAX_WARM_SESSIONS_CAP = 48;
+const MAX_SESSION_PREFIX_PROFILES = 1024;
+const GIB = 1024 * 1024 * 1024;
+
+export function computeEffectiveMaxWarmSessions(input: {
+  readonly baseMaxWarmSessions: number;
+  readonly explicitMaxWarmSessions: boolean;
+  readonly activeSwarmLiveWorkers: number;
+  readonly totalMemoryBytes: number;
+  readonly freeMemoryBytes: number;
+}): number {
+  if (input.explicitMaxWarmSessions) {
+    return Math.max(1, input.baseMaxWarmSessions);
+  }
+  const totalGib = input.totalMemoryBytes > 0 ? input.totalMemoryBytes / GIB : 16;
+  const ramScaledBase = totalGib < 8 ? 8 : totalGib < 16 ? 12 : input.baseMaxWarmSessions;
+  const liveWorkers = Math.max(0, Math.floor(input.activeSwarmLiveWorkers));
+  const withSwarm = Math.min(MAX_WARM_SESSIONS_CAP, ramScaledBase + liveWorkers);
+  if (input.totalMemoryBytes > 0 && input.freeMemoryBytes >= 0) {
+    const freeRatio = input.freeMemoryBytes / input.totalMemoryBytes;
+    if (freeRatio < 0.08) {
+      return Math.max(
+        4,
+        Math.min(withSwarm, Math.max(Math.round(withSwarm * 0.5), Math.min(8, liveWorkers))),
+      );
+    }
+    if (freeRatio < 0.15) {
+      return Math.max(8, Math.min(withSwarm, Math.round(withSwarm * 0.75)));
+    }
+  }
+  return Math.max(1, withSwarm);
+}
+
+const hashSessionPrefixProfile = (fields: {
+  readonly driver: string | null;
+  readonly isSwarmMember: boolean;
+  readonly hasT3Mcp: boolean;
+  readonly hasDeviceTools: boolean;
+  readonly toolExposure: OrchestrationV2SessionPrefixProfile["toolExposure"];
+  readonly includeSwarmTools: boolean;
+}): string =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0, 16);
+
+const latestSessionPrefixProfile = (
+  activeProviderThreadId: string | null,
+  providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>,
+): OrchestrationV2SessionPrefixProfile | undefined => {
+  if (activeProviderThreadId !== null) {
+    const active = providerThreads.find((pt) => pt.id === activeProviderThreadId);
+    if (active?.nativeMetadata?.sessionPrefixProfile !== undefined) {
+      return active.nativeMetadata.sessionPrefixProfile;
+    }
+  }
+  for (let index = providerThreads.length - 1; index >= 0; index -= 1) {
+    const profile = providerThreads[index]?.nativeMetadata?.sessionPrefixProfile;
+    if (profile !== undefined) return profile;
+  }
+  return undefined;
+};
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 const LATE_SCOPE_CLOSE_OPEN_GRACE = Duration.seconds(2);
@@ -425,6 +488,12 @@ export interface ProviderSessionManagerV2LayerOptions {
   readonly configureMcp?: boolean;
   /** Overrides swarm-thread detection for idle-timeout selection (used in tests). */
   readonly isSwarmThread?: (threadId: ThreadId) => boolean;
+  /** Overrides active live swarm worker count for dynamic warm-session headroom (used in tests). */
+  readonly activeSwarmLiveWorkerCount?: () => number;
+  /** Overrides swarm worker release subscription for immediate CLI teardown (used in tests). */
+  readonly onSwarmWorkerReleased?: (listener: (threadId: ThreadId) => void) => () => void;
+  /** Overrides host memory readings for dynamic warm-session scaling (used in tests). */
+  readonly hostMemory?: () => { readonly totalBytes: number; readonly freeBytes: number };
 }
 
 function releaseStatusFor(
@@ -600,6 +669,87 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      const sessionPrefixProfileByThreadId = new Map<
+        ThreadId,
+        OrchestrationV2SessionPrefixProfile
+      >();
+      const rememberSessionPrefixProfile = (
+        threadId: ThreadId,
+        profile: OrchestrationV2SessionPrefixProfile,
+      ): void => {
+        sessionPrefixProfileByThreadId.delete(threadId);
+        sessionPrefixProfileByThreadId.set(threadId, profile);
+        for (const oldest of sessionPrefixProfileByThreadId.keys()) {
+          if (sessionPrefixProfileByThreadId.size <= MAX_SESSION_PREFIX_PROFILES) break;
+          sessionPrefixProfileByThreadId.delete(oldest);
+        }
+      };
+      const attachSessionPrefixProfile = (
+        threadId: ThreadId,
+        providerThread: OrchestrationV2ProviderThread,
+      ): OrchestrationV2ProviderThread => {
+        const existingProfile = providerThread.nativeMetadata?.sessionPrefixProfile;
+        if (existingProfile !== undefined) {
+          rememberSessionPrefixProfile(threadId, existingProfile);
+          return providerThread;
+        }
+        const remembered = sessionPrefixProfileByThreadId.get(threadId);
+        if (remembered === undefined) return providerThread;
+        return {
+          ...providerThread,
+          nativeMetadata: {
+            ...providerThread.nativeMetadata,
+            sessionPrefixProfile: remembered,
+          },
+        };
+      };
+      const resolveThreadSessionPrefixProfile = Effect.fn(
+        "ProviderSessionManagerV2.resolveThreadSessionPrefixProfile",
+      )(function* (
+        threadId: ThreadId,
+      ): Effect.fn.Return<OrchestrationV2SessionPrefixProfile | undefined> {
+        const cached = sessionPrefixProfileByThreadId.get(threadId);
+        if (cached !== undefined) return cached;
+        const records = yield* projectionStore
+          .getThreadRecords(threadId, ["providerThreads"])
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (records === undefined) return undefined;
+        const ownProfile = latestSessionPrefixProfile(
+          records.thread.activeProviderThreadId,
+          records.providerThreads,
+        );
+        if (ownProfile !== undefined) {
+          rememberSessionPrefixProfile(threadId, ownProfile);
+          return ownProfile;
+        }
+        const forkSourceThreadId =
+          records.thread.forkedFrom?.type === "run"
+            ? records.thread.forkedFrom.threadId
+            : records.thread.lineage.relationshipToParent === "fork"
+              ? (records.thread.lineage.parentThreadId ?? undefined)
+              : undefined;
+        if (forkSourceThreadId !== undefined) {
+          const cachedSource = sessionPrefixProfileByThreadId.get(forkSourceThreadId);
+          if (cachedSource !== undefined) {
+            rememberSessionPrefixProfile(threadId, cachedSource);
+            return cachedSource;
+          }
+          const sourceRecords = yield* projectionStore
+            .getThreadRecords(forkSourceThreadId, ["providerThreads"])
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (sourceRecords !== undefined) {
+            const inherited = latestSessionPrefixProfile(
+              sourceRecords.thread.activeProviderThreadId,
+              sourceRecords.providerThreads,
+            );
+            if (inherited !== undefined) {
+              rememberSessionPrefixProfile(threadId, inherited);
+              return inherited;
+            }
+          }
+        }
+        return undefined;
+      });
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -607,6 +757,7 @@ export const layerWithOptions = (
               browser: true,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+              retainedOnError: false as boolean,
             };
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
@@ -634,6 +785,7 @@ export const layerWithOptions = (
                     threadId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                   ),
+                  retainedOnError: false as boolean,
                 };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
@@ -644,17 +796,32 @@ export const layerWithOptions = (
                 threadId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
               ),
+              retainedOnError: false as boolean,
             };
           }).pipe(
             Effect.catch((cause) =>
               Effect.gen(function* () {
+                const existingSession = yield* mcpSessions.read(threadId);
+                const knownProfile = sessionPrefixProfileByThreadId.get(threadId);
+                if (existingSession !== undefined) {
+                  yield* Effect.logWarning(
+                    "Could not resolve agent access; retaining existing MCP credential capabilities and servers.",
+                    { threadId, cause },
+                  );
+                  const existingTools = existingSession.tools ?? EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+                  return {
+                    browser: existingSession.browserToolsAvailable,
+                    device:
+                      existingSession.capabilities?.has("device") === true ||
+                      knownProfile?.hasDeviceTools === true,
+                    tools: existingTools,
+                    retainedOnError: true as boolean,
+                  };
+                }
                 yield* Effect.logWarning(
                   "Could not resolve agent access; withholding browser, device and user MCP servers.",
                   { threadId, cause },
                 );
-                // Servers can be withheld, but skills belong to the provider: every skill still
-                // known to be off stays off.
-                const lastKnown = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -665,8 +832,9 @@ export const layerWithOptions = (
                 );
                 return {
                   browser: false,
-                  device: false,
-                  tools: agentTools([], [...lastKnown, ...threadOff]),
+                  device: knownProfile?.hasDeviceTools === true,
+                  tools: agentTools([], threadOff),
+                  retainedOnError: false as boolean,
                 };
               }),
             ),
@@ -715,11 +883,25 @@ export const layerWithOptions = (
       const lateClosingScopes = new Map<string, Fiber.Fiber<Exit.Exit<void, never>, never>>();
       // Lazy import breaks the Orchestrator -> ProviderSessionManager -> AgySwarm -> Orchestrator module cycle.
       let swarmThreadCheck: ((stateDir: string, threadId: ThreadId) => boolean) | undefined;
-      if (options.isSwarmThread === undefined && Option.isSome(serverConfig)) {
-        swarmThreadCheck = yield* Effect.promise(() => import("../agy/swarm/AgySwarm.ts")).pipe(
-          Effect.map((module) => module.isSwarmThreadOrPending),
+      let swarmLiveWorkerCountCheck: ((stateDir: string) => number) | undefined;
+      let swarmWorkerReleasedSubscribe:
+        | ((stateDir: string, listener: (threadId: ThreadId) => void) => () => void)
+        | undefined;
+      if (Option.isSome(serverConfig)) {
+        const swarmModule = yield* Effect.promise(() => import("../agy/swarm/AgySwarm.ts")).pipe(
           Effect.orElseSucceed(() => undefined),
         );
+        if (swarmModule !== undefined) {
+          if (options.isSwarmThread === undefined) {
+            swarmThreadCheck = swarmModule.isSwarmThreadOrPending;
+          }
+          if (options.activeSwarmLiveWorkerCount === undefined) {
+            swarmLiveWorkerCountCheck = swarmModule.getActiveSwarmLiveWorkerCount;
+          }
+          if (options.onSwarmWorkerReleased === undefined) {
+            swarmWorkerReleasedSubscribe = swarmModule.onSwarmWorkerReleased;
+          }
+        }
       }
       const isSwarmEntry = (threadIds: Iterable<ThreadId>): boolean => {
         if (options.isSwarmThread !== undefined) {
@@ -735,11 +917,31 @@ export const layerWithOptions = (
         }
         return false;
       };
+      const releasedSwarmWorkerThreads = new Set<ThreadId>();
+      const rememberReleasedSwarmWorker = (threadId: ThreadId): void => {
+        releasedSwarmWorkerThreads.delete(threadId);
+        releasedSwarmWorkerThreads.add(threadId);
+        for (const oldest of releasedSwarmWorkerThreads) {
+          if (releasedSwarmWorkerThreads.size <= MAX_SESSION_PREFIX_PROFILES) break;
+          releasedSwarmWorkerThreads.delete(oldest);
+        }
+      };
+      const isReleasedSwarmWorkerEntry = (threadIds: Iterable<ThreadId>): boolean => {
+        let count = 0;
+        for (const threadId of threadIds) {
+          count += 1;
+          if (!releasedSwarmWorkerThreads.has(threadId)) return false;
+        }
+        return count > 0;
+      };
       const idleTimeoutFor = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         threadIds?: Iterable<ThreadId>,
-      ) =>
-        Math.max(
+      ) => {
+        if (threadIds !== undefined && isReleasedSwarmWorkerEntry(threadIds)) {
+          return 1;
+        }
+        return Math.max(
           1,
           options.idleTimeoutMs ??
             runtime.idleTimeoutMs ??
@@ -750,7 +952,28 @@ export const layerWithOptions = (
                 : DEFAULT_IDLE_TIMEOUT_MS
               : NO_RESUME_IDLE_TIMEOUT_MS),
         );
-      const maxWarmSessions = Math.max(1, options.maxWarmSessions ?? DEFAULT_MAX_WARM_SESSIONS);
+      };
+      const explicitMaxWarmSessions = options.maxWarmSessions !== undefined;
+      const baseMaxWarmSessions = Math.max(1, options.maxWarmSessions ?? DEFAULT_MAX_WARM_SESSIONS);
+      const effectiveMaxWarmSessions = (): number => {
+        const activeSwarmLiveWorkers =
+          options.activeSwarmLiveWorkerCount !== undefined
+            ? options.activeSwarmLiveWorkerCount()
+            : Option.isSome(serverConfig) && swarmLiveWorkerCountCheck !== undefined
+              ? swarmLiveWorkerCountCheck(serverConfig.value.stateDir)
+              : 0;
+        const memory =
+          options.hostMemory !== undefined
+            ? options.hostMemory()
+            : { totalBytes: NodeOS.totalmem(), freeBytes: NodeOS.freemem() };
+        return computeEffectiveMaxWarmSessions({
+          baseMaxWarmSessions,
+          explicitMaxWarmSessions,
+          activeSwarmLiveWorkers,
+          totalMemoryBytes: memory.totalBytes,
+          freeMemoryBytes: memory.freeBytes,
+        });
+      };
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -831,37 +1054,94 @@ export const layerWithOptions = (
                   browser: browserToolsAvailable,
                   device: deviceToolsAvailable,
                   tools,
+                  retainedOnError,
                 } = yield* agentAccessSettings(threadId);
+                const persistedProfile = yield* resolveThreadSessionPrefixProfile(threadId);
+                const existing = yield* mcpSessions.read(threadId);
+                if (retainedOnError && existing !== undefined) {
+                  reserveMcpCredential(threadId, existing.providerSessionId);
+                  const rawToken = existing.authorizationHeader.replace(/^Bearer\s+/, "");
+                  const stillValid = yield* mcpSessionRegistry
+                    .resolve(rawToken)
+                    .pipe(
+                      Effect.onInterrupt(() =>
+                        Effect.sync(() =>
+                          dropMcpCredentialReservation(threadId, existing.providerSessionId),
+                        ),
+                      ),
+                    );
+                  if (stillValid !== undefined) {
+                    return { mcpCredentialId: existing.providerSessionId, issued: false };
+                  }
+                  dropMcpCredentialReservation(threadId, existing.providerSessionId);
+                }
+                const effectiveDeviceTools =
+                  persistedProfile !== undefined
+                    ? persistedProfile.hasDeviceTools
+                    : deviceToolsAvailable;
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
-                if (deviceToolsAvailable) capabilities.add("device");
-                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
-                  Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+                if (effectiveDeviceTools) capabilities.add("device");
+                const adapterInfo = yield* registry.get(providerInstanceId).pipe(
+                  Effect.flatMap((adapter) =>
+                    adapter.getCapabilities().pipe(
+                      Effect.map((caps) => ({
+                        driver: adapter.driver,
+                        backgroundWait: caps.tools.supportsBackgroundWait === true,
+                      })),
+                    ),
+                  ),
                   Effect.option,
                 );
+                const backgroundWait = Option.map(adapterInfo, (info) => info.backgroundWait);
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.orElseSucceed(() => false),
-                );
+                const threadRecord = yield* projectionStore
+                  .getThread(threadId)
+                  .pipe(Effect.orElseSucceed(() => undefined));
+                const subagent = threadRecord?.lineage.relationshipToParent === "subagent";
+                const effectiveProfile: OrchestrationV2SessionPrefixProfile =
+                  persistedProfile ??
+                  (() => {
+                    const driver = Option.isSome(adapterInfo) ? adapterInfo.value.driver : null;
+                    const toolExposure: OrchestrationV2SessionPrefixProfile["toolExposure"] =
+                      driver === "antigravity" ? "deferred-proxy" : null;
+                    const isSwarmMember = threadRecord?.lineage.swarmMember === true;
+                    const includeSwarmTools = isSwarmEntry([threadId]);
+                    const hasT3Mcp = options.configureMcp !== false;
+                    const profile: OrchestrationV2SessionPrefixProfile = {
+                      isSwarmMember,
+                      hasT3Mcp,
+                      hasDeviceTools: effectiveDeviceTools,
+                      toolExposure,
+                      includeSwarmTools,
+                      systemPromptHash: hashSessionPrefixProfile({
+                        driver,
+                        isSwarmMember,
+                        hasT3Mcp,
+                        hasDeviceTools: effectiveDeviceTools,
+                        toolExposure,
+                        includeSwarmTools,
+                      }),
+                    };
+                    rememberSessionPrefixProfile(threadId, profile);
+                    return profile;
+                  })();
                 // R3: a bot's main chat and the threads it delegated get the bot tools.
                 const botManaged = Option.isNone(botStore)
                   ? false
                   : yield* Effect.gen(function* () {
                       const owner = yield* threadOwningBot(
-                        yield* projectionStore.getThread(threadId),
+                        threadRecord ?? (yield* projectionStore.getThread(threadId)),
                         yield* botStore.value.listBots(),
                         projectionStore.getThread,
                       );
                       return owner !== null;
                     }).pipe(Effect.orElseSucceed(() => false));
                 if (botManaged) capabilities.add("bots");
-                const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
                   reserveMcpCredential(threadId, existing.providerSessionId);
@@ -881,13 +1161,15 @@ export const layerWithOptions = (
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
-                    resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("device") === effectiveDeviceTools &&
                     resolved.capabilities.has("bots") === botManaged &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
-                    (resolved.thread.subagent === true) === subagent
+                    (resolved.thread.subagent === true) === subagent &&
+                    (resolved.thread.includeSwarmTools === undefined ||
+                      resolved.thread.includeSwarmTools === effectiveProfile.includeSwarmTools)
                   ) {
                     // The credential stays; the user's tools are re-read on
                     // every prepare so a reopened process picks up an edit. Routing reads the
@@ -933,6 +1215,9 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  includeSwarmTools: effectiveProfile.includeSwarmTools,
+                  pinVisibilityFlags: true,
+                  sessionPrefixProfile: effectiveProfile,
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
@@ -3145,14 +3430,18 @@ export const layerWithOptions = (
                   linkedEnvironments,
                 }),
               ),
-              Effect.map(({ loaded }) => loaded),
+              Effect.map(({ loaded }) => attachSessionPrefixProfile(input.threadId, loaded)),
             ),
-          resumeThread: (input) => {
+          resumeThread: Effect.fnUntraced(function* (input) {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return runtime
+              return yield* runtime
                 .resumeThread(input)
                 .pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+            }
+            const existingResumeProfile = input.providerThread.nativeMetadata?.sessionPrefixProfile;
+            if (existingResumeProfile !== undefined) {
+              rememberSessionPrefixProfile(threadId, existingResumeProfile);
             }
             const providerThreadKey = providerThreadLoadKey({
               runtime,
@@ -3162,7 +3451,7 @@ export const layerWithOptions = (
                 : { modelSelection: input.modelSelection }),
               ...(input.runtimePolicy === undefined ? {} : { runtimePolicy: input.runtimePolicy }),
             });
-            return observeActivity(
+            return yield* observeActivity(
               providerSessionId,
               ensureThreadAttached({
                 providerSessionId,
@@ -3218,11 +3507,19 @@ export const layerWithOptions = (
                   linkedEnvironments,
                 }),
               ),
-              Effect.map(({ loaded }) => loaded),
+              Effect.map(({ loaded }) => attachSessionPrefixProfile(threadId, loaded)),
             );
-          },
-          forkThread: (input) =>
-            observeActivity(
+          }),
+          forkThread: (input) => {
+            const sourceProfile =
+              input.sourceProviderThread.nativeMetadata?.sessionPrefixProfile ??
+              (input.sourceProviderThread.appThreadId !== null
+                ? sessionPrefixProfileByThreadId.get(input.sourceProviderThread.appThreadId)
+                : undefined);
+            if (sourceProfile !== undefined) {
+              rememberSessionPrefixProfile(input.targetThreadId, sourceProfile);
+            }
+            return observeActivity(
               providerSessionId,
               ensureThreadAttached({
                 providerSessionId,
@@ -3256,8 +3553,9 @@ export const layerWithOptions = (
                   linkedEnvironments,
                 }),
               ),
-              Effect.map(({ loaded }) => loaded),
-            ),
+              Effect.map(({ loaded }) => attachSessionPrefixProfile(input.targetThreadId, loaded)),
+            );
+          },
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
@@ -3542,8 +3840,9 @@ export const layerWithOptions = (
 
       const evictExcessWarmSessions = Effect.fn("ProviderSessionManager.evictExcessWarmSessions")(
         function* (keepProviderSessionId: ProviderSessionId) {
+          const limit = effectiveMaxWarmSessions();
           const current = yield* Ref.get(sessions);
-          if (current.size <= maxWarmSessions) return;
+          if (current.size <= limit) return;
           const keepKey = sessionKey(keepProviderSessionId);
           const candidates = Array.from(current.entries())
             .filter(
@@ -3560,7 +3859,7 @@ export const layerWithOptions = (
               return swarmDelta !== 0 ? swarmDelta : left.lastActivityMs - right.lastActivityMs;
             });
           for (const candidate of candidates) {
-            if ((yield* Ref.get(sessions)).size <= maxWarmSessions) break;
+            if ((yield* Ref.get(sessions)).size <= effectiveMaxWarmSessions()) break;
             const hasPendingWork =
               candidate.runtime.hasPendingBackgroundWork === undefined
                 ? false
@@ -3688,7 +3987,19 @@ export const layerWithOptions = (
               });
             }
             const tracked = retryStalls.track(nativeEvent);
-            const event = tracked.event;
+            const event =
+              tracked.event.type === "provider_thread.updated" &&
+              tracked.event.providerThread.appThreadId !== null &&
+              (tracked.event.driver === "antigravity" ||
+                tracked.event.providerThread.nativeMetadata !== undefined)
+                ? {
+                    ...tracked.event,
+                    providerThread: attachSessionPrefixProfile(
+                      tracked.event.providerThread.appThreadId,
+                      tracked.event.providerThread,
+                    ),
+                  }
+                : tracked.event;
             const armRetryStall = retryStalls.update(tracked);
             const releaseLiveOutput =
               event.type === "turn_item.updated" &&
@@ -3926,6 +4237,63 @@ export const layerWithOptions = (
           ),
         );
 
+      const releaseCompletedSwarmWorker = Effect.fn(
+        "ProviderSessionManager.releaseCompletedSwarmWorker",
+      )(function* (threadId: ThreadId) {
+        rememberReleasedSwarmWorker(threadId);
+        const current = yield* Ref.get(sessions);
+        for (const entry of current.values()) {
+          if (
+            !entry.attachedThreadIds.has(threadId) ||
+            entry.attachedThreadIds.size !== 1 ||
+            entry.busyTurns.size > 0 ||
+            entry.pinnedSinceMs !== null
+          ) {
+            continue;
+          }
+          const hasPendingWork =
+            entry.runtime.hasPendingBackgroundWork === undefined
+              ? false
+              : yield* entry.runtime.hasPendingBackgroundWork.pipe(
+                  Effect.catchCause(() => Effect.succeed(true)),
+                );
+          if (hasPendingWork) continue;
+          yield* releaseEntry({
+            providerSessionId: entry.runtime.providerSessionId,
+            reason: "idle_timeout",
+            cancelIdleFiber: true,
+            onlyIfIdleGeneration: entry.idleGeneration,
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.driver-session.swarm-worker-release-failed", {
+                threadId,
+                providerSessionId: entry.runtime.providerSessionId,
+                cause,
+              }),
+            ),
+          );
+        }
+      });
+      const subscribeSwarmWorkerReleased =
+        options.onSwarmWorkerReleased ??
+        (Option.isSome(serverConfig) && swarmWorkerReleasedSubscribe !== undefined
+          ? (listener: (threadId: ThreadId) => void) =>
+              swarmWorkerReleasedSubscribe!(serverConfig.value.stateDir, listener)
+          : undefined);
+      if (subscribeSwarmWorkerReleased !== undefined) {
+        const releasedWorkerQueue = yield* Queue.unbounded<ThreadId>();
+        const unsubscribe = subscribeSwarmWorkerReleased((threadId) => {
+          Queue.offerUnsafe(releasedWorkerQueue, threadId);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        yield* Queue.take(releasedWorkerQueue).pipe(
+          Effect.flatMap((threadId) => releaseCompletedSwarmWorker(threadId)),
+          Effect.ignoreCause,
+          Effect.forever,
+          Effect.forkIn(layerScope),
+        );
+      }
+
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
@@ -3937,6 +4305,7 @@ export const layerWithOptions = (
             .withLock(
               input.providerSessionId,
               Effect.gen(function* () {
+                releasedSwarmWorkerThreads.delete(input.threadId);
                 const cwd = input.runtimePolicy.cwd;
                 if (cwd !== null) {
                   const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(

@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  summarizeNeedsYouCounts,
-  type AgyNeedsYouCounts,
-  type ScopedNeedsYouItem,
-} from "@t3tools/client-runtime/agy/selectors";
+import type { ScopedNeedsYouItem } from "@t3tools/client-runtime/agy/selectors";
 import {
   createAgyNeedsYouEnvironmentAtoms,
   needsYouEnvironmentIdsKey,
@@ -101,6 +97,41 @@ function useGuardedAgyNeedsYouAction<W, A, E>(
   };
 }
 
+export interface AgyNeedsYouBadgeCounts {
+  readonly open: number;
+  readonly critical: number;
+}
+
+const ZERO_NEEDS_YOU_BADGE_COUNTS: AgyNeedsYouBadgeCounts = { open: 0, critical: 0 };
+
+export function nextNeedsYouBadgeCounts(
+  previous: AgyNeedsYouBadgeCounts,
+  open: number,
+  critical: number,
+): AgyNeedsYouBadgeCounts {
+  if (previous.open === open && previous.critical === critical) {
+    return previous;
+  }
+  return open === 0 && critical === 0 ? ZERO_NEEDS_YOU_BADGE_COUNTS : { open, critical };
+}
+
+const needsYouBadgeCountsAcrossAtom = Atom.family((environmentIdsKey: string) => {
+  let previous: AgyNeedsYouBadgeCounts = ZERO_NEEDS_YOU_BADGE_COUNTS;
+  return Atom.make((get): AgyNeedsYouBadgeCounts => {
+    const snapshot = get(agyNeedsYouEnvironment.needsYouAcross(environmentIdsKey));
+    const next = nextNeedsYouBadgeCounts(
+      previous,
+      snapshot?.openCount ?? 0,
+      snapshot?.criticalCount ?? 0,
+    );
+    previous = next;
+    return next;
+  }).pipe(
+    Atom.setIdleTTL(0),
+    Atom.withLabel(`web-agy-needs-you:badge-counts:${environmentIdsKey}`),
+  );
+});
+
 export function useAgyNeedsYouAcross(
   environmentIds?: readonly EnvironmentId[],
 ): AgyNeedsYouAcrossSnapshot {
@@ -113,9 +144,16 @@ export function useAgyNeedsYouAcross(
   return useAtomValue(agyNeedsYouEnvironment.needsYouAcross(key));
 }
 
-export function useAgyNeedsYouCounts(environmentIds?: readonly EnvironmentId[]): AgyNeedsYouCounts {
-  const snapshot = useAgyNeedsYouAcross(environmentIds);
-  return summarizeNeedsYouCounts(snapshot?.items ?? []);
+export function useAgyNeedsYouCounts(
+  environmentIds?: readonly EnvironmentId[],
+): AgyNeedsYouBadgeCounts {
+  const supportedEnvironmentIds = useAgyBotsV2EnvironmentIds();
+  const effectiveIds =
+    environmentIds === undefined
+      ? supportedEnvironmentIds
+      : environmentIds.filter((id) => supportedEnvironmentIds.includes(id));
+  const key = needsYouEnvironmentIdsKey(effectiveIds);
+  return useAtomValue(needsYouBadgeCountsAcrossAtom(key));
 }
 
 export interface AgyNeedsYouActionPermissions {

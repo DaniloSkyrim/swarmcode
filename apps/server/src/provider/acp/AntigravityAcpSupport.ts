@@ -580,20 +580,63 @@ const decodeAntigravityMcpConfig = Schema.decodeEffect(
     Schema.Struct({
       mcpServers: Schema.Record(
         Schema.String,
-        Schema.Struct({ disabled: Schema.optional(Schema.Boolean) }),
+        Schema.Struct({
+          disabled: Schema.optional(Schema.Boolean),
+          command: Schema.optional(Schema.String),
+        }),
       ),
     }),
   ),
 );
 
 const ANTIGRAVITY_PROFILE_MCP_POLL_INTERVAL = "50 millis";
-const ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT = "1500 millis";
-const UNHEALTHY_PROFILE_MCP_TTL_MS = 120_000;
-const MAX_UNHEALTHY_PROFILE_MCP_ENTRIES = 128;
-const unhealthyProfileMcpServers = new Map<
-  string,
-  { readonly configMtimeMs: number; readonly expiresAt: number }
->();
+const DEFAULT_ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT_MS = 5_000;
+const MIN_ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT_MS = 100;
+const MAX_ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT_MS = 60_000;
+const CONSECUTIVE_TIMEOUT_SKIP_THRESHOLD = 3;
+const REPEATED_TIMEOUT_COOLDOWN_MS = 15_000;
+const MAX_PROFILE_MCP_TRACKED_ENTRIES = 128;
+
+interface ProfileMcpTimeoutState {
+  readonly configMtimeMs: number;
+  readonly consecutiveTimeouts: number;
+  readonly skipUntilMs: number;
+}
+
+const profileMcpTimeoutStates = new Map<string, ProfileMcpTimeoutState>();
+const claimedProfileMcpMtimes = new Map<string, number>();
+
+export interface WaitForAntigravityProfileMcpServersOptions {
+  readonly timeoutMs?: number;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+export function resolveAntigravityProfileMcpWaitTimeoutMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.T3CODE_ANTIGRAVITY_MCP_WAIT_TIMEOUT_MS?.trim();
+  if (!raw) return DEFAULT_ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return DEFAULT_ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT_MS;
+  }
+  return Math.min(
+    MAX_ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT_MS,
+    Math.max(MIN_ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT_MS, Math.round(parsed)),
+  );
+}
+
+function isExplicitBinaryPath(command: string): boolean {
+  return command.includes("/") || command.includes("\\");
+}
+
+function pruneBoundedMap<K, V>(map: Map<K, V>, maxEntries: number): void {
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 /**
  * agy loads `config/mcp_config.json` servers after the session starts, so a prompt sent right away
@@ -601,7 +644,11 @@ const unhealthyProfileMcpServers = new Map<
  * `antigravity-acp/mcp/<server>/` once a server lists its tools; a broken server costs the cap.
  */
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, spawnedAt: number) {
+  function* (
+    profileDirectory: string,
+    spawnedAt: number,
+    options?: WaitForAntigravityProfileMcpServersOptions,
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const configPath = path.join(profileDirectory, "config", "mcp_config.json");
@@ -614,48 +661,94 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
     ]);
     if (Option.isNone(config)) return;
     const now = yield* Clock.currentTimeMillis;
-    const names = Object.entries(config.value.mcpServers)
-      .filter(([name, server]) => {
-        if (server.disabled === true) return false;
-        const cached = unhealthyProfileMcpServers.get(`${profileDirectory}\0${name}`);
-        if (cached === undefined) return true;
-        if (cached.configMtimeMs === configMtimeMs && now < cached.expiresAt) return false;
-        unhealthyProfileMcpServers.delete(`${profileDirectory}\0${name}`);
+    const candidates = Object.entries(config.value.mcpServers).filter(([name, server]) => {
+      if (server.disabled === true) return false;
+      const key = `${profileDirectory}\0${name}`;
+      const state = profileMcpTimeoutStates.get(key);
+      if (state === undefined) return true;
+      if (state.configMtimeMs !== configMtimeMs) {
+        profileMcpTimeoutStates.delete(key);
         return true;
-      })
-      .map(([name]) => name);
+      }
+      if (
+        state.consecutiveTimeouts >= CONSECUTIVE_TIMEOUT_SKIP_THRESHOLD &&
+        now < state.skipUntilMs
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const names: Array<string> = [];
+    for (const [name, server] of candidates) {
+      if (server.command !== undefined && isExplicitBinaryPath(server.command)) {
+        const exists = yield* fs.exists(server.command).pipe(Effect.orElseSucceed(() => true));
+        if (!exists) continue;
+      }
+      names.push(name);
+    }
     if (names.length === 0) return;
-    const loaded = (name: string) =>
-      fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
-        Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
+
+    const timeoutMs =
+      options?.timeoutMs !== undefined &&
+      Number.isFinite(options.timeoutMs) &&
+      options.timeoutMs > 0
+        ? Math.round(options.timeoutMs)
+        : resolveAntigravityProfileMcpWaitTimeoutMs(options?.env);
+
+    // Track per-server readiness for this waiter; an mtime already claimed by a sibling session
+    // cannot satisfy this session (prevents concurrent sibling-session mtime >= spawnedAt races).
+    const readyForThisWaiter = new Set<string>();
+    const checkServerReady = (name: string) => {
+      if (readyForThisWaiter.has(name)) return Effect.succeed(true);
+      const key = `${profileDirectory}\0${name}`;
+      return fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
+        Effect.map((info) => {
+          const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
+          if (mtimeMs === undefined || mtimeMs < spawnedAt) return false;
+          const alreadyClaimed = claimedProfileMcpMtimes.get(key);
+          if (alreadyClaimed !== undefined && mtimeMs <= alreadyClaimed) {
+            return false;
+          }
+          claimedProfileMcpMtimes.delete(key);
+          claimedProfileMcpMtimes.set(key, mtimeMs);
+          pruneBoundedMap(claimedProfileMcpMtimes, MAX_PROFILE_MCP_TRACKED_ENTRIES);
+          readyForThisWaiter.add(name);
+          profileMcpTimeoutStates.delete(key);
+          return true;
+        }),
         Effect.orElseSucceed(() => false),
       );
-    let lastReady: ReadonlyArray<boolean> = [];
-    const completed = yield* Effect.forEach(names, loaded, { concurrency: 8 }).pipe(
-      Effect.tap((ready) =>
-        Effect.sync(() => {
-          lastReady = ready;
-        }),
-      ),
+    };
+
+    const completed = yield* Effect.forEach(names, checkServerReady, { concurrency: 8 }).pipe(
       Effect.repeat({
         schedule: Schedule.spaced(ANTIGRAVITY_PROFILE_MCP_POLL_INTERVAL),
         while: (ready) => !ready.every(Boolean),
       }),
-      Effect.timeoutOption(ANTIGRAVITY_PROFILE_MCP_WAIT_TIMEOUT),
+      Effect.timeoutOption(`${timeoutMs} millis`),
     );
     if (Option.isNone(completed)) {
-      const expiresAt = (yield* Clock.currentTimeMillis) + UNHEALTHY_PROFILE_MCP_TTL_MS;
-      for (let index = 0; index < names.length; index++) {
-        if (lastReady[index] === true) continue;
-        const key = `${profileDirectory}\0${names[index]}`;
-        unhealthyProfileMcpServers.delete(key);
-        unhealthyProfileMcpServers.set(key, { configMtimeMs, expiresAt });
+      const completedAt = yield* Clock.currentTimeMillis;
+      for (const name of names) {
+        if (readyForThisWaiter.has(name)) continue;
+        const key = `${profileDirectory}\0${name}`;
+        const prev = profileMcpTimeoutStates.get(key);
+        const consecutiveTimeouts =
+          prev !== undefined && prev.configMtimeMs === configMtimeMs
+            ? prev.consecutiveTimeouts + 1
+            : 1;
+        const skipUntilMs =
+          consecutiveTimeouts >= CONSECUTIVE_TIMEOUT_SKIP_THRESHOLD
+            ? completedAt + REPEATED_TIMEOUT_COOLDOWN_MS
+            : 0;
+        profileMcpTimeoutStates.delete(key);
+        profileMcpTimeoutStates.set(key, {
+          configMtimeMs,
+          consecutiveTimeouts,
+          skipUntilMs,
+        });
       }
-      while (unhealthyProfileMcpServers.size > MAX_UNHEALTHY_PROFILE_MCP_ENTRIES) {
-        const oldest = unhealthyProfileMcpServers.keys().next().value;
-        if (oldest === undefined) break;
-        unhealthyProfileMcpServers.delete(oldest);
-      }
+      pruneBoundedMap(profileMcpTimeoutStates, MAX_PROFILE_MCP_TRACKED_ENTRIES);
     }
   },
 );

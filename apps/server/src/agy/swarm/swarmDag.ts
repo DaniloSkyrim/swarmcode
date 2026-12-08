@@ -23,6 +23,20 @@ export type DagMutationOutcome =
 function normalizeOwnershipPattern(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return "";
+  if (
+    !trimmed.includes("\\") &&
+    !trimmed.includes("//") &&
+    !trimmed.startsWith("/") &&
+    !trimmed.endsWith("/") &&
+    !trimmed.startsWith("./") &&
+    !trimmed.includes("/./") &&
+    !trimmed.endsWith("/.") &&
+    !trimmed.startsWith("../") &&
+    !trimmed.includes("/../") &&
+    !trimmed.endsWith("/..")
+  ) {
+    return trimmed;
+  }
   const unix = trimmed.replaceAll("\\", "/");
   const resolved: string[] = [];
   for (const seg of unix.split("/")) {
@@ -105,34 +119,39 @@ function expandBraces(pattern: string): string[] {
 
 /** Exact O(|a|*|b|) check whether two single path-segment glob patterns (*, ?) intersect. */
 function segmentPatternsOverlap(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (!a.includes("*") && !a.includes("?") && !b.includes("*") && !b.includes("?")) {
+    return false;
+  }
   const m = a.length;
   const n = b.length;
-  const dp: boolean[][] = Array.from({ length: m + 1 }, () =>
-    Array.from({ length: n + 1 }, () => false),
-  );
-  dp[m]![n] = true;
-  for (let i = m - 1; i >= 0; i--) {
-    if (a[i] === "*") dp[i]![n] = dp[i + 1]![n]!;
-  }
+  let next = new Uint8Array(n + 1);
+  let curr = new Uint8Array(n + 1);
+  next[n] = 1;
   for (let j = n - 1; j >= 0; j--) {
-    if (b[j] === "*") dp[m]![j] = dp[m]![j + 1]!;
+    if (b[j] === "*") next[j] = next[j + 1]!;
   }
   for (let i = m - 1; i >= 0; i--) {
+    const ca = a[i]!;
+    curr.fill(0);
+    if (ca === "*") curr[n] = next[n]!;
     for (let j = n - 1; j >= 0; j--) {
-      const ca = a[i]!;
       const cb = b[j]!;
       if (ca === "*" && cb === "*") {
-        dp[i]![j] = dp[i + 1]![j]! || dp[i]![j + 1]! || dp[i + 1]![j + 1]!;
+        curr[j] = next[j]! | curr[j + 1]! | next[j + 1]!;
       } else if (ca === "*") {
-        dp[i]![j] = dp[i + 1]![j]! || dp[i]![j + 1]!;
+        curr[j] = next[j]! | curr[j + 1]!;
       } else if (cb === "*") {
-        dp[i]![j] = dp[i]![j + 1]! || dp[i + 1]![j]!;
+        curr[j] = curr[j + 1]! | next[j]!;
       } else if (ca === "?" || cb === "?" || ca === cb) {
-        dp[i]![j] = dp[i + 1]![j + 1]!;
+        curr[j] = next[j + 1]!;
       }
     }
+    const tmp = next;
+    next = curr;
+    curr = tmp;
   }
-  return dp[0]![0]!;
+  return next[0] === 1;
 }
 
 /** Segment-level glob intersection where `**` matches zero or more path segments. */
@@ -162,8 +181,8 @@ function segmentSequencesOverlap(
         dp[i]![j] = dp[i + 1]![j]! || dp[i]![j + 1]!;
       } else if (sb === "**") {
         dp[i]![j] = dp[i]![j + 1]! || dp[i + 1]![j]!;
-      } else if (segmentPatternsOverlap(sa, sb)) {
-        dp[i]![j] = dp[i + 1]![j + 1]!;
+      } else if (dp[i + 1]![j + 1]! && segmentPatternsOverlap(sa, sb)) {
+        dp[i]![j] = true;
       }
     }
   }
@@ -224,18 +243,120 @@ export function globPatternsOverlap(patternA: string, patternB: string): boolean
   return false;
 }
 
+interface CompiledOwnershipMatcher {
+  readonly matchAll: boolean;
+  readonly exactPaths: ReadonlySet<string>;
+  readonly dirPrefixes: ReadonlyArray<string>;
+  readonly regexes: ReadonlyArray<RegExp>;
+}
+
+function hasSegmentWildcard(seg: string): boolean {
+  return seg.includes("*") || seg.includes("?");
+}
+
+function escapeGlobSegmentToRegExp(seg: string): string {
+  const compact = seg.replace(/\*+/gu, "*");
+  let out = "";
+  for (let i = 0; i < compact.length; i++) {
+    const ch = compact[i]!;
+    if (ch === "*") {
+      out += "[^/]*";
+    } else if (ch === "?") {
+      out += "[^/]";
+    } else if (/[.+^${}()|[\]\\]/u.test(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function compileSegmentSequenceToRegExp(collapsed: ReadonlyArray<string>): RegExp {
+  let pattern = "^";
+  for (let i = 0; i < collapsed.length; i++) {
+    const seg = collapsed[i]!;
+    if (seg === "**") {
+      if (i === 0) {
+        pattern += "(?:.+/)?";
+      } else if (i === collapsed.length - 1) {
+        pattern += "(?:/.+)?";
+      } else {
+        pattern += "/(?:.+/)?";
+      }
+    } else {
+      if (i > 0 && collapsed[i - 1] !== "**") {
+        pattern += "/";
+      }
+      pattern += escapeGlobSegmentToRegExp(seg);
+    }
+  }
+  pattern += "$";
+  return new RegExp(pattern, "su");
+}
+
+function compileOwnershipPatterns(patterns: ReadonlyArray<string>): CompiledOwnershipMatcher {
+  const exactPaths = new Set<string>();
+  const dirPrefixSet = new Set<string>();
+  const regexes: RegExp[] = [];
+
+  for (const rawPattern of patterns) {
+    const variants = toPatternVariants(rawPattern);
+    for (const segs of variants) {
+      if (segs.length === 0) continue;
+      const collapsed: string[] = [];
+      for (const seg of segs) {
+        if (seg === "**" && collapsed[collapsed.length - 1] === "**") continue;
+        collapsed.push(seg);
+      }
+      if (collapsed.length === 1 && collapsed[0] === "**") {
+        return { matchAll: true, exactPaths, dirPrefixes: [], regexes: [] };
+      }
+      const last = collapsed[collapsed.length - 1]!;
+      if (
+        collapsed.length >= 2 &&
+        last === "**" &&
+        collapsed.slice(0, -1).every((seg) => seg !== "**" && !hasSegmentWildcard(seg))
+      ) {
+        const prefix = collapsed.slice(0, -1).join("/");
+        exactPaths.add(prefix);
+        dirPrefixSet.add(`${prefix}/`);
+        continue;
+      }
+      if (collapsed.every((seg) => seg !== "**" && !hasSegmentWildcard(seg))) {
+        exactPaths.add(collapsed.join("/"));
+        continue;
+      }
+      regexes.push(compileSegmentSequenceToRegExp(collapsed));
+    }
+  }
+
+  return {
+    matchAll: false,
+    exactPaths,
+    dirPrefixes: Array.from(dirPrefixSet),
+    regexes,
+  };
+}
+
+function matchesCompiledOwnership(cleanFile: string, matcher: CompiledOwnershipMatcher): boolean {
+  if (cleanFile.length === 0) return false;
+  if (matcher.matchAll) return true;
+  if (matcher.exactPaths.has(cleanFile)) return true;
+  for (let i = 0; i < matcher.dirPrefixes.length; i++) {
+    if (cleanFile.startsWith(matcher.dirPrefixes[i]!)) return true;
+  }
+  for (let i = 0; i < matcher.regexes.length; i++) {
+    if (matcher.regexes[i]!.test(cleanFile)) return true;
+  }
+  return false;
+}
+
 /** Tests whether a concrete repository-relative file path falls under an ownership pattern. */
 export function matchesOwnershipPattern(filePath: string, pattern: string): boolean {
   const cleanFile = normalizeOwnershipPattern(filePath);
   if (cleanFile.length === 0) return false;
-  const fileSegs = cleanFile.split("/").filter((s) => s.length > 0);
-  const variants = toPatternVariants(pattern);
-  for (const patSegs of variants) {
-    if (segmentSequencesOverlap(fileSegs, patSegs)) {
-      return true;
-    }
-  }
-  return false;
+  return matchesCompiledOwnership(cleanFile, compileOwnershipPatterns([pattern]));
 }
 
 /**
@@ -247,14 +368,15 @@ export function detectOwnershipDrift(
   owns: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
   if (owns.length === 0 || changedFiles.length === 0) return [];
+  const matcher = compileOwnershipPatterns(owns);
+  if (matcher.matchAll) return [];
   const drifted: string[] = [];
   const seen = new Set<string>();
   for (const rawFile of changedFiles) {
     const file = normalizeOwnershipPattern(rawFile);
     if (file.length === 0 || seen.has(file)) continue;
     seen.add(file);
-    const covered = owns.some((pattern) => matchesOwnershipPattern(file, pattern));
-    if (!covered) {
+    if (!matchesCompiledOwnership(file, matcher)) {
       drifted.push(file);
     }
   }

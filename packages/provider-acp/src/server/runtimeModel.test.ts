@@ -811,6 +811,35 @@ describe("AcpRuntimeModel", () => {
         cost: { amount: 0.42, currency: "USD" },
       },
     });
+    const cachedUsage = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "usage_update",
+        used: 10_000,
+        size: 550_000,
+        _meta: {
+          usage: {
+            inputTokens: 10_000,
+            cachedReadTokens: 9_850,
+            outputTokens: 150,
+            lastInputTokens: 10_000,
+            lastCachedReadTokens: 9_850,
+          },
+        },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    expect(cachedUsage.events[0]).toMatchObject({
+      _tag: "UsageUpdated",
+      usage: {
+        usedTokens: 10_000,
+        maxTokens: 550_000,
+        inputTokens: 10_000,
+        cachedInputTokens: 9_850,
+        outputTokens: 150,
+        lastInputTokens: 10_000,
+        lastCachedInputTokens: 9_850,
+      },
+    });
     expect(metadata.events[0]).toMatchObject({
       _tag: "SessionInfoUpdated",
       metadata: {

@@ -598,13 +598,16 @@
     },
     {
       "file": "apps/web/src/components/CommandPalette.tsx",
+      "snippets": ["<LazyBotCreateDialogHost />"]
+    },
+    {
+      "file": "apps/web/src/components/CommandPaletteDialog.tsx",
       "snippets": [
         "openSwarmSurface(threadRef)",
         "jumpToNextNeedsInputMember(threadRef,",
         "SwarmcodeBeeIcon",
         "useCommandPaletteBotItems",
-        "useCommandPaletteSwarmAppearanceItems",
-        "<BotCreateDialogHost />"
+        "useCommandPaletteSwarmAppearanceItems"
       ]
     },
     {
@@ -906,12 +909,6 @@
     },
     {
       "file": "packages/provider-acp/src/server/adapter.ts",
-      "snippets": [
-        "...(turnInput.appThread.lineage.swarmMember === true ? { isSwarmMember: true } : {}),"
-      ]
-    },
-    {
-      "file": "packages/provider-cursor/src/server/adapter.ts",
       "snippets": [
         "...(turnInput.appThread.lineage.swarmMember === true ? { isSwarmMember: true } : {}),"
       ]

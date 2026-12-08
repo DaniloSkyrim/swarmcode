@@ -75,8 +75,13 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.ignoreCause),
   );
 
+  const domainEvents =
+    Object.hasOwn(orchestrator, "streamDomainEventsByTypes") &&
+    typeof orchestrator.streamDomainEventsByTypes === "function"
+      ? orchestrator.streamDomainEventsByTypes(["subagent.updated"])
+      : orchestrator.streamDomainEvents;
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    Stream.runForEach(domainEvents, (event) =>
       event.type === "subagent.updated" ? onSubagent(event) : Effect.void,
     ),
   );

@@ -42,11 +42,61 @@ export interface AgyNeedsYouAcrossSnapshot {
   readonly criticalCount: number;
 }
 
+export interface AgyNeedsYouCountsSummary {
+  readonly open: number;
+  readonly critical: number;
+}
+
+export interface ApplyAgyNeedsYouDeltaOptions {
+  /** When false (default), caps retained terminal (`resolved`/`dismissed`) items to 25 most recent. */
+  readonly includeHistory?: boolean | undefined;
+  readonly maxTerminalItems?: number | undefined;
+}
+
+const MAX_RETAINED_TERMINAL_NEEDS_YOU_ITEMS = 25;
+
 const EMPTY_ACROSS_SNAPSHOT: AgyNeedsYouAcrossSnapshot = {
   items: [],
   openCount: 0,
   criticalCount: 0,
 };
+
+const EMPTY_COUNTS_SUMMARY: AgyNeedsYouCountsSummary = {
+  open: 0,
+  critical: 0,
+};
+
+function isTerminalNeedsYouStatus(status: AgyNeedsYouItem["status"]): boolean {
+  return status === "resolved" || status === "dismissed";
+}
+
+function pruneTerminalNeedsYouItems(
+  items: Map<string, AgyNeedsYouItem>,
+  maxTerminalItems: number,
+): void {
+  const limit = Math.max(0, Math.trunc(maxTerminalItems));
+  let terminalCount = 0;
+  for (const item of items.values()) {
+    if (isTerminalNeedsYouStatus(item.status)) {
+      terminalCount += 1;
+    }
+  }
+  if (terminalCount <= limit) return;
+  const terminalItems: Array<AgyNeedsYouItem> = [];
+  for (const item of items.values()) {
+    if (isTerminalNeedsYouStatus(item.status)) {
+      terminalItems.push(item);
+    }
+  }
+  terminalItems.sort((left, right) => {
+    const byUpdated = right.updatedAt.localeCompare(left.updatedAt);
+    if (byUpdated !== 0) return byUpdated;
+    return right.id.localeCompare(left.id);
+  });
+  for (let i = limit; i < terminalItems.length; i += 1) {
+    items.delete(terminalItems[i]!.id);
+  }
+}
 
 export function needsYouEnvironmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
   const unique = [...new Set(environmentIds)].sort();
@@ -57,11 +107,17 @@ export function needsYouEnvironmentIdsKey(environmentIds: Iterable<EnvironmentId
 export function applyAgyNeedsYouDelta(
   previous: AgyNeedsYouClientState,
   delta: AgyNeedsYouDelta,
+  options?: ApplyAgyNeedsYouDeltaOptions,
 ): AgyNeedsYouClientState {
+  const shouldPruneTerminal = options?.includeHistory !== true;
+  const maxTerminalItems = options?.maxTerminalItems ?? MAX_RETAINED_TERMINAL_NEEDS_YOU_ITEMS;
   if (delta.fullSnapshot) {
     const next = new Map<string, AgyNeedsYouItem>();
     for (const item of delta.upserts) {
       next.set(item.id, item);
+    }
+    if (shouldPruneTerminal) {
+      pruneTerminalNeedsYouItems(next, maxTerminalItems);
     }
     return {
       items: next,
@@ -86,6 +142,9 @@ export function applyAgyNeedsYouDelta(
   for (const item of delta.upserts) {
     next.set(item.id, item);
   }
+  if (shouldPruneTerminal) {
+    pruneTerminalNeedsYouItems(next, maxTerminalItems);
+  }
   return {
     items: next,
     seq: delta.seq,
@@ -96,6 +155,7 @@ export function applyAgyNeedsYouDelta(
 
 function hydrateSessionNeedsYouDeltaStream<E, R>(
   stream: Stream.Stream<readonly [RpcSession, AgyNeedsYouDelta], E, R>,
+  options?: ApplyAgyNeedsYouDeltaOptions,
 ): Stream.Stream<AgyNeedsYouClientState, E, R> {
   return stream.pipe(
     Stream.mapAccum(
@@ -105,7 +165,7 @@ function hydrateSessionNeedsYouDeltaStream<E, R>(
       }),
       (acc, [session, delta]) => {
         const base = acc.session === session ? acc.state : EMPTY_NEEDS_YOU_STATE;
-        const merged = applyAgyNeedsYouDelta(base, delta);
+        const merged = applyAgyNeedsYouDelta(base, delta, options);
         return [{ session, state: merged }, [merged]] as const;
       },
     ),
@@ -170,6 +230,7 @@ export function createAgyNeedsYouEnvironmentAtoms<R, E>(
         subscribeDynamicWithSession(AGY_BOTS_V2_WS_METHODS.needsYouSubscribe, () =>
           Effect.succeed(input),
         ),
+        { includeHistory: input.includeHistory === true },
       ),
   });
 
@@ -231,9 +292,52 @@ export function createAgyNeedsYouEnvironmentAtoms<R, E>(
     );
   });
 
+  const needsYouCountsAcross = Atom.family((environmentIdsKey: string) => {
+    const environmentIds = JSON.parse(environmentIdsKey) as EnvironmentId[];
+    if (environmentIds.length === 0) {
+      return Atom.make(EMPTY_COUNTS_SUMMARY).pipe(
+        Atom.withLabel("environment-data:agy:needs-you:counts-across:empty"),
+      );
+    }
+
+    const sources = environmentIds.map((environmentId) => ({
+      atom: needsYou({ environmentId, input: { includeHistory: true } }),
+      configAtom: options?.serverConfigValueAtom?.(environmentId),
+      connectionAtom: options?.connectionStateAtom?.(environmentId),
+    }));
+
+    let previous: AgyNeedsYouCountsSummary = EMPTY_COUNTS_SUMMARY;
+    return Atom.make((get): AgyNeedsYouCountsSummary => {
+      let open = 0;
+      let critical = 0;
+      for (const { atom, configAtom, connectionAtom } of sources) {
+        if (configAtom !== undefined && connectionAtom !== undefined) {
+          const alwaysOn = get(configAtom)?.environment?.alwaysOn;
+          const phase = get(connectionAtom)?.phase;
+          if (alwaysOn === false && phase !== undefined && phase !== "connected") {
+            continue;
+          }
+        }
+        const state = Option.getOrUndefined(AsyncResult.value(get(atom)));
+        if (state === undefined) continue;
+        open += state.openCount;
+        critical += state.criticalCount;
+      }
+      if (previous.open === open && previous.critical === critical) {
+        return previous;
+      }
+      previous = { open, critical };
+      return previous;
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-data:agy:needs-you:counts-across:${environmentIdsKey}`),
+    );
+  });
+
   return {
     needsYou,
     needsYouAcross,
+    needsYouCountsAcross,
 
     resolve: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:agy:needs-you:resolve",

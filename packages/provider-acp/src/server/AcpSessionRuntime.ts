@@ -2483,10 +2483,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       startOverrides.httpMcpServers ??
       options.httpMcpServers ??
       [];
+    const httpAccepted =
+      mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true;
     const selected =
       mcpCapabilities?.acp === true && acpServers.length > 0
         ? acpServers
-        : mcpCapabilities?.http === true && httpServers.length > 0
+        : httpAccepted && httpServers.length > 0
           ? httpServers
           : (activationOptions?.mcpServers ??
             startOverrides.mcpServers ??
@@ -2494,9 +2496,43 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    return mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true
+    return httpAccepted
       ? selected
       : selected.filter((server) => !("type" in server) || server.type !== "http");
+  };
+
+  const mergeSessionMeta = (
+    base: EffectAcpSchema.ForkSessionRequest["_meta"],
+    override: EffectAcpSchema.ForkSessionRequest["_meta"],
+  ): EffectAcpSchema.ForkSessionRequest["_meta"] => {
+    if (base == null) return override;
+    if (override == null) return base;
+    const mergeRecords = (
+      left: Readonly<Record<string, Schema.Json>>,
+      right: Readonly<Record<string, Schema.Json>>,
+    ): Readonly<Record<string, Schema.Json>> => {
+      const merged: Record<string, Schema.Json> = { ...left };
+      for (const [key, rightValue] of Object.entries(right)) {
+        const leftValue = merged[key];
+        if (
+          typeof leftValue === "object" &&
+          leftValue !== null &&
+          !Array.isArray(leftValue) &&
+          typeof rightValue === "object" &&
+          rightValue !== null &&
+          !Array.isArray(rightValue)
+        ) {
+          merged[key] = mergeRecords(
+            leftValue as Readonly<Record<string, Schema.Json>>,
+            rightValue as Readonly<Record<string, Schema.Json>>,
+          );
+        } else {
+          merged[key] = rightValue;
+        }
+      }
+      return merged;
+    };
+    return mergeRecords(base, override);
   };
 
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
@@ -2910,12 +2946,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       start.pipe(
         Effect.tap(() => cancelLateSessionLoad),
         Effect.flatMap((started) => {
+          const setupFields = sessionSetupFields(started.initializeResult);
+          const mergedMeta = mergeSessionMeta(setupFields._meta, meta);
           const requestPayload = {
             sessionId,
             cwd: startOverrides.cwd ?? options.cwd,
-            ...sessionSetupFields(started.initializeResult),
+            ...setupFields,
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            ...(meta === undefined ? {} : { _meta: meta }),
+            ...(mergedMeta == null ? {} : { _meta: mergedMeta }),
           } satisfies EffectAcpSchema.ForkSessionRequest;
           return runLoggedRequest(
             "session/fork",

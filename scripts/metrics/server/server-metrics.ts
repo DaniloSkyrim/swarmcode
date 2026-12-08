@@ -50,7 +50,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
-import { run } from "../../scenarios/shell.ts";
+import { run } from "../core/shell.ts";
 import { serveFakeGitHub, type FakeGitHub } from "../core/forge.ts";
 import { describeFailure, loadWarnings, round } from "../core/report.ts";
 import {

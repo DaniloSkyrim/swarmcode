@@ -110,15 +110,11 @@ describe("repository policy invariants", () => {
       NodePath.join(REPO_ROOT, "SECURITY.md"),
       NodePath.join(REPO_ROOT, "apps/mobile/README.md"),
       NodePath.join(REPO_ROOT, "apps/mobile-nitro/README.md"),
-      NodePath.join(REPO_ROOT, "infra/relay/README.md"),
-      NodePath.join(REPO_ROOT, "infra/task-cache/README.md"),
       NodePath.join(REPO_ROOT, "packages/client-runtime/README.md"),
       ...collectMarkdownUnder("docs"),
       ...collectMarkdownUnder(".agents"),
       ...collectMarkdownUnder(".github"),
-      ...collectMarkdownUnder(".macroscope"),
       ...collectMarkdownUnder("skills"),
-      ...collectMarkdownUnder("evals"),
       ...collectMarkdownUnder("scripts"),
     ];
 
@@ -152,15 +148,12 @@ describe("repository policy invariants", () => {
     const roots = [
       "apps",
       "packages",
-      "infra",
       "scripts",
-      "evals",
       "docs",
       "skills",
       "oxlint-plugin-t3code",
       ".agents",
       ".github",
-      ".macroscope",
     ];
     const rootFiles = [
       "AGENTS.md",
@@ -204,7 +197,7 @@ describe("repository policy invariants", () => {
       {
         marker: ".agents/skills/",
         pattern:
-          /(?<![/~$}])\.agents\/skills\/((?:contribution-triage|launch-video|test-t3-mobile)\/SKILL\.md)/g,
+          /(?<![/~$}])\.agents\/skills\/((?:contribution-triage|test-t3-mobile)\/SKILL\.md)/g,
         prefix: ".agents/skills/",
       },
     ];

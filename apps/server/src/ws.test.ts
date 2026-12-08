@@ -11,9 +11,7 @@ import {
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  AuthProvidersManageScope,
   AuthSettingsWriteScope,
-  type ManagedPolicySummary,
   type WorkflowRun,
   type WorkflowStep,
   AuthSessionId,
@@ -112,8 +110,6 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -1633,8 +1629,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(TextGenerators.TextGenerators)({}),
   Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
   Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({}),
-  Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
-  Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
   Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
@@ -4600,9 +4594,6 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
         getInstance: () => Effect.succeed(instance),
       }),
-      Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
-        withSessionMutation: (effect) => effect,
-      }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (threadId) =>
           projections
@@ -4826,106 +4817,6 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
-);
-
-/** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
-const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* (
-  calls: Array<string>,
-  options: {
-    readonly nativeSessions?: { readonly canList: boolean };
-    readonly managedPolicy?: ManagedPolicySummary;
-  },
-) {
-  const scopes = [AuthOrchestrationReadScope, AuthProvidersManageScope];
-  const instance = {
-    driverKind: acpDriver,
-    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: options.nativeSessions }) },
-  } as unknown as ProviderInstance;
-  const services = Layer.mergeAll(
-    layerUnusedConfigRpcServices,
-    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-    ServerSettings.layerTest({}, options.managedPolicy),
-    Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-      prepare: ({ agentId }) =>
-        Effect.sync(() => calls.push(`prepare:${agentId}`)).pipe(
-          Effect.as({ agentId, version: "1.0.0", distribution: "npx", prepared: true } as const),
-        ),
-    }),
-    Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({
-      project: () => Effect.succeed({ workspaceRoot: "/workspace/acp" } as never),
-      sessionManager: () =>
-        Effect.succeed({
-          instance,
-          manager: {
-            listSessions: () =>
-              Effect.sync(() => calls.push("listSessions")).pipe(
-                Effect.as({ sessions: [], nextCursor: null }),
-              ),
-          } as unknown as NonNullable<ProviderInstance["acpSessionManagement"]>,
-        }),
-    }),
-  );
-  return yield* RpcTest.makeClient(acpSessionRpcs).pipe(
-    Effect.provide(
-      layerWsRpc(
-        {
-          sessionId: AuthSessionId.make("acp-test"),
-          subject: "acp-test",
-          method: "browser-session-cookie",
-          scopes,
-        },
-        {},
-        yield* ServerBrowser.ServerBrowser,
-        () => Effect.void,
-        { secretReferences: true },
-      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
-    ),
-  );
-});
-
-it.effect("preparing an ACP Registry agent follows the policy's allowed providers", () =>
-  Effect.gen(function* () {
-    const calls: Array<string> = [];
-    const policy = (...allowedDrivers: ReadonlyArray<string>): ManagedPolicySummary => ({
-      organization: "Example Corp",
-      lockedSettings: [],
-      limits: {
-        providers: {
-          allowedDrivers: [
-            ProviderDriverKind.make("codex"),
-            ...allowedDrivers.map((driver) => ProviderDriverKind.make(driver)),
-          ],
-          lockedInstanceFields: {},
-        },
-      },
-    });
-
-    const excluded = yield* makeAcpRegistryClient(calls, { managedPolicy: policy() });
-    const refused = yield* excluded[WS_METHODS.serverPrepareAcpRegistryAgent]({
-      agentId: "example-agent",
-    }).pipe(Effect.flip);
-    assert.strictEqual(
-      refused._tag === "AcpRegistryOperationError" ? refused.message : refused._tag,
-      "Example Corp's policy does not allow the ACP Registry provider.",
-    );
-    assert.deepEqual(calls, []);
-
-    const included = yield* makeAcpRegistryClient(calls, {
-      managedPolicy: policy("acpRegistry"),
-    });
-    yield* included[WS_METHODS.serverPrepareAcpRegistryAgent]({ agentId: "example-agent" });
-    const unmanaged = yield* makeAcpRegistryClient(calls, {});
-    yield* unmanaged[WS_METHODS.serverPrepareAcpRegistryAgent]({ agentId: "example-agent" });
-    assert.deepEqual(calls, ["prepare:example-agent", "prepare:example-agent"]);
-  }).pipe(Effect.provide(layerWorkflowRpcTest)),
 );
 
 it.effect("a session that can only read sees a workflow run but cannot steer it", () =>

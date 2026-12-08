@@ -80,12 +80,17 @@ const bundledDev = bundledDevEnv === "1" || bundledDevEnv === "true";
 // `vp i` or worktree removal elsewhere rebuilds every long-running server and leaks native memory.
 const rolldownWatchExclude = [/[\\/]node_modules[\\/]/];
 
+const isCi = process.env.CI === "true" || process.env.CI === "1";
 const buildSourcemap: boolean | "hidden" =
   sourcemapEnv === "0" || sourcemapEnv === "false"
     ? false
     : sourcemapEnv === "hidden"
       ? "hidden"
-      : true;
+      : sourcemapEnv === "1" || sourcemapEnv === "true"
+        ? true
+        : isCi
+          ? "hidden"
+          : false;
 
 const unitTestProject = {
   extends: true,
@@ -337,6 +342,163 @@ function dropUnreferencedAssetsPlugin(): Plugin {
   };
 }
 
+// @betteroffice/xlsx exposes a full/lean WASM selector (`full = true`), but our spreadsheet
+// worker always opens the full engine. Point the unused lean branch at the full WASM so
+// dropUnreferencedAssetsPlugin reclaims the 5.6 MB lean binary without breaking any caller.
+const XLSX_LEAN_WASM_URL =
+  /new URL\(\s*["']\.\/generated\/xlsx_wasm_lean_bg\.wasm["']\s*,\s*import\.meta\.url\s*\)/g;
+function noLeanXlsxWasmPlugin(): Plugin {
+  return {
+    name: "t3code:no-lean-xlsx-wasm",
+    transform(code, id) {
+      if (!/[/\\]@betteroffice[/\\]xlsx[/\\]dist[/\\]/.test(id)) return;
+      if (!code.includes("xlsx_wasm_lean_bg.wasm")) return;
+      return {
+        code: code.replace(
+          XLSX_LEAN_WASM_URL,
+          'new URL("./generated/xlsx_wasm_bg.wasm", import.meta.url)',
+        ),
+        map: null,
+      };
+    },
+  };
+}
+
+const SHIKI_MODULE_PATH = /[/\\]@shikijs[/\\](?:langs|themes)[/\\]dist[/\\]([^/\\]+)\.mjs$/;
+const ASSET_JS_BASENAME = /^assets\/([a-z0-9_-]+)-[A-Za-z0-9_-]+\.js$/;
+
+function extractShikiExportSignature(source: string): {
+  readonly identity: string;
+  readonly exportsKey: string;
+} | null {
+  const scopeMatch = /"scopeName"\s*:\s*"([^"]+)"/.exec(source);
+  const themeMatch =
+    scopeMatch === null && source.includes('"tokenColors"')
+      ? /"name"\s*:\s*"([^"]+)"/.exec(source)
+      : null;
+  const identity = scopeMatch
+    ? `lang:${scopeMatch[1]}`
+    : themeMatch
+      ? `theme:${themeMatch[1]}`
+      : null;
+  if (identity === null) return null;
+
+  const exportMatch = /export\{([^}]+)\};?(?:\s*\/\/#[^\n]*)?$/.exec(source);
+  if (!exportMatch?.[1]) return null;
+  const entries = exportMatch[1].split(",").map((part) => {
+    const [local, exported] = part.split(/\s+as\s+/);
+    const localName = (local ?? "").trim();
+    const exportedName = (exported ?? localName).trim();
+    const isNamespace = new RegExp(
+      `(?:var|const|let)\\s+${localName}\\s*=[^;]*\\(\\{\\s*default\\s*:`,
+    ).test(source);
+    return `${exportedName}:${isNamespace ? "ns" : "raw"}`;
+  });
+  return { identity, exportsKey: entries.toSorted().join(",") };
+}
+
+// Vite builds `@pierre/diffs/worker/worker.js?worker` in a separate Rolldown graph, emitting a
+// second copy of ~90 `@shikijs/langs` grammar chunks (~4 MB) alongside the main build's identical
+// chunks. Redirect worker asset imports to the main build's pure-JS Shiki chunks and drop duplicates.
+function dedupeWorkerShikiChunksPlugin(): Plugin {
+  return {
+    name: "t3code:dedupe-worker-shiki-chunks",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      const mainShikiByBase = new Map<
+        string,
+        { readonly baseFile: string; readonly identity: string; readonly exportsKey: string }
+      >();
+      for (const file of Object.values(bundle)) {
+        if (file.type !== "chunk") continue;
+        const matchedModule = file.facadeModuleId
+          ? SHIKI_MODULE_PATH.exec(file.facadeModuleId)?.[1]
+          : file.moduleIds.length > 0 &&
+              file.moduleIds.every((id) => SHIKI_MODULE_PATH.test(id) || id.startsWith("\0"))
+            ? ASSET_JS_BASENAME.exec(file.fileName)?.[1]
+            : undefined;
+        if (!matchedModule) continue;
+        const sig = extractShikiExportSignature(file.code);
+        if (!sig) continue;
+        mainShikiByBase.set(matchedModule, {
+          baseFile: file.fileName.slice(file.fileName.lastIndexOf("/") + 1),
+          identity: sig.identity,
+          exportsKey: sig.exportsKey,
+        });
+      }
+      if (mainShikiByBase.size === 0) return;
+
+      const decoder = new TextDecoder();
+      const replacements = new Map<string, string>();
+      for (const file of Object.values(bundle)) {
+        if (file.type !== "asset") continue;
+        const baseMatch = ASSET_JS_BASENAME.exec(file.fileName);
+        if (!baseMatch?.[1]) continue;
+        const mainTarget = mainShikiByBase.get(baseMatch[1]);
+        if (!mainTarget) continue;
+        const workerBaseFile = file.fileName.slice(file.fileName.lastIndexOf("/") + 1);
+        if (workerBaseFile === mainTarget.baseFile) continue;
+        const source = typeof file.source === "string" ? file.source : decoder.decode(file.source);
+        const sig = extractShikiExportSignature(source);
+        if (!sig) continue;
+        if (sig.identity !== mainTarget.identity || sig.exportsKey !== mainTarget.exportsKey) {
+          continue;
+        }
+        replacements.set(workerBaseFile, mainTarget.baseFile);
+      }
+      if (replacements.size === 0) return;
+
+      const escapedNames = Array.from(replacements.keys(), (name) =>
+        name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      );
+      const refPattern = new RegExp(`((?:\\./|/assets/))(${escapedNames.join("|")})`, "g");
+
+      for (const file of Object.values(bundle)) {
+        if (file.type !== "asset" || !file.fileName.endsWith(".js")) continue;
+        const baseFile = file.fileName.slice(file.fileName.lastIndexOf("/") + 1);
+        if (replacements.has(baseFile)) continue;
+        const source = typeof file.source === "string" ? file.source : decoder.decode(file.source);
+        if (!refPattern.test(source)) continue;
+        refPattern.lastIndex = 0;
+        file.source = source.replace(
+          refPattern,
+          (_match, prefix: string, workerFile: string) =>
+            `${prefix}${replacements.get(workerFile) ?? workerFile}`,
+        );
+      }
+
+      for (const workerBaseFile of replacements.keys()) {
+        delete bundle[`assets/${workerBaseFile}`];
+        delete bundle[`assets/${workerBaseFile}.map`];
+      }
+
+      // Keep Vite's manifest free of deleted duplicate worker Shiki asset entries.
+      const manifestAsset = bundle[".vite/manifest.json"];
+      if (manifestAsset?.type === "asset") {
+        const raw =
+          typeof manifestAsset.source === "string"
+            ? manifestAsset.source
+            : decoder.decode(manifestAsset.source);
+        const manifest = JSON.parse(raw) as Record<string, { file?: string }>;
+        let changed = false;
+        for (const [key, entry] of Object.entries(manifest)) {
+          const file = entry?.file;
+          if (!file || !file.startsWith("assets/")) continue;
+          const baseFile = file.slice("assets/".length);
+          if (replacements.has(baseFile)) {
+            delete manifest[key];
+            changed = true;
+          }
+        }
+        if (changed) {
+          manifestAsset.source = JSON.stringify(manifest, null, 2);
+        }
+      }
+    },
+  };
+}
+
 // @betteroffice/fonts-cjk lists each CJK face twice: whole (`<Face>.otf.zst`) and as progressive
 // slices (`<Face>/...`), 27 MB each. Our Office previews hand the engines whole faces through
 // `loadBundledFontBytes` and never a sliced provider, so only the whole files are ever fetched.
@@ -419,7 +581,9 @@ export default defineConfig(({ command, mode }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
+      dedupeWorkerShikiChunksPlugin(),
       dropUnreferencedAssetsPlugin(),
+      noLeanXlsxWasmPlugin(),
       wholeCjkFontsOnlyPlugin(),
       builtDev
         ? undefined
@@ -547,7 +711,7 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: { format: "es", plugins: () => [noLeanXlsxWasmPlugin(), wholeCjkFontsOnlyPlugin()] },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

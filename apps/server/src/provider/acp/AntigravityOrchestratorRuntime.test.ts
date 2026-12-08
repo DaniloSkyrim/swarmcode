@@ -9,6 +9,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  applyAntigravityModelAndEffort,
   HandoffStreamFilter,
   resolveAntigravityOrchestratorRuntimePair,
   wrapAntigravityOrchestratorRuntime,
@@ -78,6 +79,10 @@ function makeMockAcpRuntime(steps: ReadonlyArray<MockStepResult>) {
   ];
 
   const runtime = {
+    start: () => Effect.succeed({ sessionId: "session-1" }),
+    resumeSession: (sessionId: string) => Effect.succeed({ sessionId }),
+    loadSession: (sessionId: string) => Effect.succeed({ sessionId }),
+    forkSession: (sessionId: string) => Effect.succeed({ sessionId: `${sessionId}-fork` }),
     getConfigOptions: Effect.sync(() => configOptions()),
     getModeState: Effect.sync(() => ({
       currentModeId: currentMode,
@@ -709,7 +714,8 @@ describe("AntigravityOrchestratorRuntime", () => {
         expect(readOutcome).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
         expect(delegatedPermissions).toBe(1);
         expect(mock.calls.filter((call) => call.type === "setMode")).toHaveLength(0);
-        expect(mock.calls.filter((call) => call.type === "setModel")).toHaveLength(1);
+        // Current model already matched plannerModel ("gemini-4-neon"), so 0 redundant setModel RPCs.
+        expect(mock.calls.filter((call) => call.type === "setModel")).toHaveLength(0);
         expect((yield* mock.runtime.getModeState)?.currentModeId).toBe("auto");
         const promptCalls = mock.calls.filter((call) => call.type === "prompt");
         expect(promptCalls).toHaveLength(2);
@@ -838,7 +844,8 @@ describe("AntigravityOrchestratorRuntime", () => {
         expect(editOutcome).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
         const promptCalls = mock.calls.filter((call) => call.type === "prompt");
         expect(promptCalls).toHaveLength(5);
-        expect(promptCalls[2]?.detail).toMatchObject({ model: "gemini-4-neon", effort: "low" });
+        // Same-model planner/executor pins effort to plannerEffort ("high") to avoid KV cache reset.
+        expect(promptCalls[2]?.detail).toMatchObject({ model: "gemini-4-neon", effort: "high" });
         expect(visible.join("")).toContain("Fetched X post and analyzed it.");
         expect(visible.join("")).toContain("Executor applied the edit.");
         expect(visible.join("")).toContain("Review summary after recovery.");
@@ -857,7 +864,7 @@ describe("AntigravityOrchestratorRuntime", () => {
       const { runtime, controller } = wrapAntigravityOrchestratorRuntime(slowSetModelRuntime);
       cancelTrigger = runtime.cancel;
       controller.setPair({
-        plannerModel: "gemini-4-neon",
+        plannerModel: "gemini-4-carbon",
         plannerEffort: "high",
         executorModel: "gemini-4-hydrogen",
         executorEffort: "low",
@@ -920,5 +927,184 @@ describe("AntigravityOrchestratorRuntime", () => {
       )?.blocks;
       expect(steerBlocks).toEqual([{ type: "text", text: "Mid-turn steer" }]);
     }),
+  );
+
+  it.effect(
+    "avoids duplicate Turn-1 setModel/setConfigOption RPCs after pre-prompt configuration",
+    () =>
+      Effect.gen(function* () {
+        const mock = makeMockAcpRuntime([{ chunks: ["Direct answer"] }]);
+        const { runtime, controller } = wrapAntigravityOrchestratorRuntime(mock.runtime);
+        controller.setPair({
+          plannerModel: "gemini-4-carbon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-hydrogen",
+          executorEffort: "low",
+        });
+
+        // Simulates AntigravityAdapterV2 configuring model + effort before Turn 1 prompt.
+        yield* applyAntigravityModelAndEffort({
+          runtime,
+          model: "gemini-4-carbon",
+          effort: "high",
+        });
+        yield* runtime.handleSessionUpdate(() => Effect.void);
+        yield* runtime.prompt({ prompt: [{ type: "text", text: "Hello" }] });
+
+        expect(mock.calls.filter((call) => call.type === "setModel")).toHaveLength(1);
+        expect(mock.calls.filter((call) => call.type === "setConfigOption")).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "omits ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT on resume when system prompt or delivered state carries it",
+    () =>
+      Effect.gen(function* () {
+        const mock1 = makeMockAcpRuntime([{ chunks: ["Resumed answer"] }]);
+        const wrappedWithSystemPrompt = wrapAntigravityOrchestratorRuntime(mock1.runtime, {
+          systemPromptCarriesOrchestratorRules: true,
+        });
+        wrappedWithSystemPrompt.controller.setPair({
+          plannerModel: "gemini-4-neon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-neon",
+          executorEffort: "low",
+        });
+        yield* wrappedWithSystemPrompt.runtime.handleSessionUpdate(() => Effect.void);
+        yield* wrappedWithSystemPrompt.runtime.start();
+        yield* wrappedWithSystemPrompt.runtime.prompt({
+          prompt: [{ type: "text", text: "Continue task" }],
+        });
+        const blocks1 = (
+          mock1.calls.find((call) => call.type === "prompt")?.detail as {
+            blocks?: ReadonlyArray<unknown>;
+          }
+        )?.blocks;
+        expect(blocks1).toHaveLength(1);
+
+        let persisted = false;
+        const mock2 = makeMockAcpRuntime([{ chunks: ["First turn"] }]);
+        const firstSession = wrapAntigravityOrchestratorRuntime(mock2.runtime, {
+          onPlannerInstructionsDelivered: () => {
+            persisted = true;
+          },
+        });
+        firstSession.controller.setPair({
+          plannerModel: "gemini-4-neon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-neon",
+          executorEffort: "low",
+        });
+        yield* firstSession.runtime.handleSessionUpdate(() => Effect.void);
+        yield* firstSession.runtime.prompt({ prompt: [{ type: "text", text: "Turn 1" }] });
+        expect(persisted).toBe(true);
+        expect(firstSession.controller.isPlannerInstructionsDelivered()).toBe(true);
+
+        const mock3 = makeMockAcpRuntime([{ chunks: ["Resumed after idle"] }]);
+        const resumedSession = wrapAntigravityOrchestratorRuntime(mock3.runtime, {
+          initialPlannerInstructionsDelivered: persisted,
+        });
+        resumedSession.controller.setPair({
+          plannerModel: "gemini-4-neon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-neon",
+          executorEffort: "low",
+        });
+        yield* resumedSession.runtime.handleSessionUpdate(() => Effect.void);
+        yield* resumedSession.runtime.resumeSession("session-1");
+        yield* resumedSession.runtime.prompt({ prompt: [{ type: "text", text: "Turn 2" }] });
+        const blocks3 = (
+          mock3.calls.find((call) => call.type === "prompt")?.detail as {
+            blocks?: ReadonlyArray<unknown>;
+          }
+        )?.blocks;
+        expect(blocks3).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "isolates cross-model Executor work in ephemeral runtime so warm Planner session sees 0 model/effort switches",
+    () =>
+      Effect.gen(function* () {
+        const plannerMock = makeMockAcpRuntime([
+          {
+            chunks: [
+              'Plan ready.\n<t3_orchestrator_handoff action="execute">Patch index.ts</t3_orchestrator_handoff>',
+            ],
+            usage: {
+              inputTokens: 1000,
+              cachedReadTokens: 980,
+              outputTokens: 50,
+              totalTokens: 1050,
+            },
+          },
+          {
+            chunks: ["Review passed."],
+            usage: {
+              inputTokens: 1200,
+              cachedReadTokens: 1180,
+              outputTokens: 30,
+              totalTokens: 1230,
+            },
+          },
+        ]);
+        const executorMock = makeMockAcpRuntime([
+          {
+            toolUpdates: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "tc-exec",
+                title: "Edit index.ts",
+                kind: "edit",
+                status: "completed",
+              },
+            ],
+            chunks: ["Patched index.ts and tests pass."],
+            usage: { inputTokens: 400, outputTokens: 60, totalTokens: 460 },
+          },
+        ]);
+        const { runtime, controller } = wrapAntigravityOrchestratorRuntime(plannerMock.runtime, {
+          createExecutorRuntime: () => Effect.succeed(executorMock.runtime),
+        });
+        controller.setPair({
+          plannerModel: "gemini-4-neon",
+          plannerEffort: "high",
+          executorModel: "gemini-4-hydrogen",
+          executorEffort: "low",
+        });
+        yield* runtime.handleSessionUpdate(() => Effect.void);
+        yield* applyAntigravityModelAndEffort({
+          runtime,
+          model: "gemini-4-neon",
+          effort: "high",
+        });
+        const setModelBeforeTurn = plannerMock.calls.filter((c) => c.type === "setModel").length;
+        const setConfigBeforeTurn = plannerMock.calls.filter(
+          (c) => c.type === "setConfigOption",
+        ).length;
+
+        const response = yield* runtime.prompt({ prompt: [{ type: "text", text: "Fix bug" }] });
+
+        // Warm Planner session experienced ZERO model or effort switches during execution & review!
+        expect(plannerMock.calls.filter((c) => c.type === "setModel")).toHaveLength(
+          setModelBeforeTurn,
+        );
+        expect(plannerMock.calls.filter((c) => c.type === "setConfigOption")).toHaveLength(
+          setConfigBeforeTurn,
+        );
+        const executorPrompts = executorMock.calls.filter((c) => c.type === "prompt");
+        expect(executorPrompts).toHaveLength(1);
+        expect(executorPrompts[0]?.detail).toMatchObject({
+          model: "gemini-4-hydrogen",
+          effort: "low",
+        });
+        const plannerPrompts = plannerMock.calls.filter((c) => c.type === "prompt");
+        expect(plannerPrompts).toHaveLength(2);
+        const reviewText = (
+          plannerPrompts[1]?.detail as { blocks?: ReadonlyArray<{ text?: string }> }
+        )?.blocks?.[0]?.text;
+        expect(reviewText).toContain("Patched index.ts and tests pass.");
+        expect(response.usage?.inputTokens).toBe(2600);
+      }),
   );
 });

@@ -14,7 +14,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, deriveLatestContextWindowSnapshot } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -198,5 +198,50 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+describe("deriveLatestContextWindowSnapshot cache telemetry", () => {
+  it("surfaces cachedInputTokens and lastCachedInputTokens from providerThread.contextUsage", () => {
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread-agy"),
+      updatedAt: DateTime.makeUnsafe(lastTurnAt),
+      contextUsage: {
+        usedTokens: 50_000,
+        maxTokens: 550_000,
+        inputTokens: 120_000,
+        cachedInputTokens: 117_600,
+        outputTokens: 2_400,
+        lastUsedTokens: 50_200,
+        lastInputTokens: 50_000,
+        lastCachedInputTokens: 49_200,
+        lastOutputTokens: 200,
+        autoCompactThreshold: 400_000,
+      },
+    };
+
+    const fromThread = deriveLatestContextWindowSnapshot([], null, providerThread);
+    expect(fromThread).toMatchObject({
+      usedTokens: 50_000,
+      maxTokens: 550_000,
+      inputTokens: 120_000,
+      cachedInputTokens: 117_600,
+      lastInputTokens: 50_000,
+      lastCachedInputTokens: 49_200,
+      autoCompactThreshold: 400_000,
+    });
+
+    // When liveUsage omits lastCachedInputTokens/cachedInputTokens, fall back to providerThread.contextUsage.
+    const mergedWithLive = deriveLatestContextWindowSnapshot(
+      [],
+      { usedTokens: 52_000, maxTokens: 550_000, updatedAt: lastTurnAt },
+      providerThread,
+    );
+    expect(mergedWithLive).toMatchObject({
+      usedTokens: 52_000,
+      cachedInputTokens: 117_600,
+      lastCachedInputTokens: 49_200,
+      lastInputTokens: 50_000,
+    });
   });
 });

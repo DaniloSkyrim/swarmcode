@@ -37,6 +37,12 @@ export interface SqliteClientConfig {
   readonly readerWorker?: boolean | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
+  /** SQLite page cache size in KiB (`PRAGMA cache_size = -<cacheSizeKb>`). */
+  readonly cacheSizeKb?: number | undefined;
+  /** Maximum concurrent reader worker slots when `readerWorker` is enabled (defaults to 4). */
+  readonly readerPoolSize?: number | undefined;
+  /** Defers spawning the WAL checkpoint worker until the first write statement (defaults to true). */
+  readonly lazyCheckpointWorker?: boolean | undefined;
 }
 
 // SqlClient masks transaction acquisition, so readOnly carries the caller's interruption policy.
@@ -215,7 +221,8 @@ try {
   });
   next.exec("PRAGMA busy_timeout = 5000;");
   next.exec("PRAGMA temp_store = MEMORY;");
-  next.exec("PRAGMA cache_size = " + (workerData.readOnly ? -8192 : -16384) + ";");
+  const cacheSizeKb = workerData.cacheSizeKb ?? (workerData.readOnly ? 8192 : 16384);
+  next.exec("PRAGMA cache_size = " + -Math.abs(Math.trunc(cacheSizeKb)) + ";");
   if (process.platform !== "win32") {
     try {
       next.exec("PRAGMA mmap_size = 268435456;");
@@ -381,7 +388,10 @@ const commitsTransaction = (sql: string) => /^\s*(?:COMMIT|END)\b/i.test(sql);
 const rollsBackTransaction = (sql: string) => /^\s*ROLLBACK\b(?!\s+TO\b)/i.test(sql);
 const isReadOnlyStatement = (sql: string) =>
   /^\s*(?:SELECT|EXPLAIN|SAVEPOINT|RELEASE|ROLLBACK\s+TO)\b/i.test(sql) ||
-  /^\s*PRAGMA\s+[\w.]+\s*;?\s*$/i.test(sql);
+  /^\s*PRAGMA\s+[\w.]+\s*;?\s*$/i.test(sql) ||
+  /^\s*PRAGMA\s+(?:busy_timeout|cache_size|foreign_keys|journal_size_limit|mmap_size|query_only|recursive_triggers|synchronous|temp_store|wal_autocheckpoint)\s*=/i.test(
+    sql,
+  );
 const isIncrementalVacuumStatement = (sql: string) =>
   /^\s*PRAGMA\s+incremental_vacuum\b/i.test(sql);
 
@@ -396,6 +406,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly filename: string;
   readonly role: "reader" | "writer";
   readonly readOnly: boolean;
+  readonly cacheSizeKb?: number | undefined;
   readonly onReply?: () => void;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
@@ -424,6 +435,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         requireWal: options.role === "reader",
         allowExtension: false,
         prepareCacheSize: 200,
+        cacheSizeKb: options.cacheSizeKb,
       },
     });
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
@@ -670,8 +682,17 @@ const startFailure = (error: SqlError) => {
 
 // A reader that cannot start turns off the whole pool, so routing never picks a dead slot, until
 // one background retry starts it again.
-const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavailable: boolean }) {
-  const acquire = yield* makeWorkerConnection({ filename, role: "reader", readOnly: true });
+const makeReader = Effect.fnUntraced(function* (
+  filename: string,
+  pool: { unavailable: boolean },
+  cacheSizeKb: number | undefined,
+) {
+  const acquire = yield* makeWorkerConnection({
+    filename,
+    role: "reader",
+    readOnly: true,
+    cacheSizeKb,
+  });
   const scope = yield* Effect.scope;
   const context = yield* Effect.context<never>();
 
@@ -787,17 +808,20 @@ const run = (force) => {
 parentPort.on("message", () => run(false));
 `;
 
+let cachedSqliteVersion: string | undefined;
 const sqliteVersion = () => {
+  if (cachedSqliteVersion !== undefined) return cachedSqliteVersion;
   const db = new NodeSqlite.DatabaseSync(":memory:");
   try {
-    return String(db.prepare("SELECT sqlite_version() AS version").get()?.version);
+    cachedSqliteVersion = String(db.prepare("SELECT sqlite_version() AS version").get()?.version);
+    return cachedSqliteVersion;
   } finally {
     db.close();
   }
 };
 
 // Returns the writer's per-statement notification, or undefined when the writer checkpoints alone.
-const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
+const startCheckpointWorker = Effect.fnUntraced(function* (filename: string, lazy: boolean) {
   const warn = (reason: string) =>
     Effect.logWarning("SQLite checkpoint worker unavailable; the writer checkpoints its own WAL", {
       reason,
@@ -809,53 +833,70 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     yield* warn(`SQLite ${version} has no NOOP checkpoint`);
     return undefined;
   }
-  const started = Result.try(
-    () =>
-      new NodeWorkerThreads.Worker(checkpointWorkerSource, {
-        eval: true,
-        workerData: {
-          filename,
-          frames: CHECKPOINT_FRAMES,
-          idleMs: CHECKPOINT_IDLE_MS,
-          truncateFrames: CHECKPOINT_TRUNCATE_FRAMES,
-          walSizeLimitBytes: CHECKPOINT_WAL_SIZE_LIMIT_BYTES,
-        },
-      }),
-  );
-  if (Result.isFailure(started)) {
-    yield* warn(String(started.failure));
-    return undefined;
-  }
-  const worker = started.success;
-  worker.unref();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  let worker: NodeWorkerThreads.Worker | undefined;
   let stopped = false;
   const stop = (reason: string) => {
     if (stopped) return;
     stopped = true;
-    void worker.terminate();
+    const active = worker;
+    worker = undefined;
+    if (active !== undefined) void active.terminate();
     runFork(warn(reason));
   };
-  worker.on("message", (message: { readonly type?: unknown; readonly message?: unknown }) => {
-    if (message?.type === "failed") stop(String(message.message));
-  });
-  worker.on("error", (cause) => stop(cause.message));
-  worker.on("exit", (code) => stop(`exited with code ${code}`));
+  const spawn = (): NodeWorkerThreads.Worker | undefined => {
+    if (stopped) return undefined;
+    if (worker !== undefined) return worker;
+    const started = Result.try(
+      () =>
+        new NodeWorkerThreads.Worker(checkpointWorkerSource, {
+          eval: true,
+          workerData: {
+            filename,
+            frames: CHECKPOINT_FRAMES,
+            idleMs: CHECKPOINT_IDLE_MS,
+            truncateFrames: CHECKPOINT_TRUNCATE_FRAMES,
+            walSizeLimitBytes: CHECKPOINT_WAL_SIZE_LIMIT_BYTES,
+          },
+        }),
+    );
+    if (Result.isFailure(started)) {
+      stopped = true;
+      runFork(warn(String(started.failure)));
+      return undefined;
+    }
+    const created = started.success;
+    created.unref();
+    created.on("message", (message: { readonly type?: unknown; readonly message?: unknown }) => {
+      if (message?.type === "failed") stop(String(message.message));
+    });
+    created.on("error", (cause) => stop(cause.message));
+    created.on("exit", (code) => stop(`exited with code ${code}`));
+    worker = created;
+    return created;
+  };
+  if (!lazy) {
+    if (spawn() === undefined) return undefined;
+  }
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => {
       stopped = true;
-      return worker.terminate();
+      const active = worker;
+      worker = undefined;
+      return active !== undefined ? active.terminate() : Promise.resolve(0);
     }),
   );
   let scheduled = false;
   return () => {
     if (stopped || scheduled) return;
+    const active = spawn();
+    if (active === undefined) return;
     scheduled = true;
     // One check per event-loop turn is enough, however many statements finished in it.
     setImmediate(() => {
       scheduled = false;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-      if (!stopped) worker.postMessage(0);
+      if (!stopped && worker === active) active.postMessage(0);
     });
   };
 });
@@ -867,15 +908,26 @@ const make = Effect.fn("makeWithDatabase")(function* (
 
   const compiler = Statement.makeCompilerSqlite();
   const isFileDatabase = options.filename !== ":memory:" && options.filename !== "";
+  const normalizedCacheSizeKb =
+    options.cacheSizeKb !== undefined &&
+    Number.isFinite(options.cacheSizeKb) &&
+    options.cacheSizeKb > 0
+      ? Math.trunc(options.cacheSizeKb)
+      : undefined;
 
   const makeConnection = Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const db = yield* Effect.try({
-      try: () =>
-        new NodeSqlite.DatabaseSync(options.filename, {
+      try: () => {
+        const opened = new NodeSqlite.DatabaseSync(options.filename, {
           readOnly: options.readonly ?? false,
           allowExtension: false,
-        }),
+        });
+        if (normalizedCacheSizeKb !== undefined) {
+          opened.exec(`PRAGMA cache_size = -${normalizedCacheSizeKb};`);
+        }
+        return opened;
+      },
       catch: (cause) =>
         new SqlError({
           reason: classifyError(cause, "Failed to open database", "open"),
@@ -1019,6 +1071,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         filename: options.filename,
         role: "writer",
         readOnly: options.readonly ?? false,
+        cacheSizeKb: normalizedCacheSizeKb,
         onReply: () => checkpointAfterWrite?.(),
       })
     : Effect.succeed(yield* makeConnection);
@@ -1026,21 +1079,34 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const opened = yield* writerConnection;
   // Started after the writer, so it stops first and the writer's close can checkpoint.
   if (writerWorker && options.readonly !== true) {
-    checkpointAfterWrite = yield* startCheckpointWorker(options.filename);
-    if (checkpointAfterWrite !== undefined) {
+    const notifyCheckpoint = yield* startCheckpointWorker(
+      options.filename,
+      options.lazyCheckpointWorker !== false,
+    );
+    if (notifyCheckpoint !== undefined) {
       yield* opened.executeUnprepared(
         `PRAGMA wal_autocheckpoint = ${WRITER_BACKSTOP_FRAMES}`,
         [],
         undefined,
       );
+      checkpointAfterWrite = notifyCheckpoint;
     }
   }
   const readerPool = { unavailable: false };
+  const readerPoolSize =
+    options.readerPoolSize !== undefined &&
+    Number.isFinite(options.readerPoolSize) &&
+    options.readerPoolSize >= 0
+      ? Math.trunc(options.readerPoolSize)
+      : READER_POOL_SIZE;
   const readers =
     options.readerWorker && isFileDatabase
-      ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
+      ? yield* Effect.forEach(Array.from({ length: readerPoolSize }), () =>
           Effect.map(
-            Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
+            Effect.all([
+              makeReader(options.filename, readerPool, normalizedCacheSizeKb),
+              Semaphore.make(1),
+            ]),
             ([acquire, lock]) => ({
               acquire,
               lock,

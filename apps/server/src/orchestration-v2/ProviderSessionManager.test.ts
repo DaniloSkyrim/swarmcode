@@ -527,6 +527,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly runtimeIdleTimeoutMs?: number;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+    readonly forkThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"];
     readonly interruptTurn?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
     readonly unloads?: Queue.Queue<string>;
@@ -699,7 +700,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () => unimplemented("readThreadSnapshot unused in test"),
           rollbackThread: () => unimplemented("rollbackThread unused in test"),
-          forkThread: () => unimplemented("forkThread unused in test"),
+          forkThread: options.forkThread ?? (() => unimplemented("forkThread unused in test")),
         } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
       }),
   });
@@ -710,6 +711,9 @@ function layerTest(input: {
   readonly idleTimeoutMs?: number;
   readonly maxWarmSessions?: number;
   readonly isSwarmThread?: (threadId: ThreadId) => boolean;
+  readonly activeSwarmLiveWorkerCount?: () => number;
+  readonly onSwarmWorkerReleased?: (listener: (threadId: ThreadId) => void) => () => void;
+  readonly hostMemory?: () => { readonly totalBytes: number; readonly freeBytes: number };
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
@@ -739,6 +743,7 @@ function layerTest(input: {
   readonly runtimeIdleTimeoutMs?: number;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+  readonly forkThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"];
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
   readonly unloads?: Queue.Queue<string>;
@@ -809,6 +814,7 @@ function layerTest(input: {
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
+      ...(input.forkThread === undefined ? {} : { forkThread: input.forkThread }),
       ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
       ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
       ...(input.unloads === undefined ? {} : { unloads: input.unloads }),
@@ -865,6 +871,13 @@ function layerTest(input: {
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxWarmSessions === undefined ? {} : { maxWarmSessions: input.maxWarmSessions }),
       ...(input.isSwarmThread === undefined ? {} : { isSwarmThread: input.isSwarmThread }),
+      ...(input.activeSwarmLiveWorkerCount === undefined
+        ? {}
+        : { activeSwarmLiveWorkerCount: input.activeSwarmLiveWorkerCount }),
+      ...(input.onSwarmWorkerReleased === undefined
+        ? {}
+        : { onSwarmWorkerReleased: input.onSwarmWorkerReleased }),
+      ...(input.hostMemory === undefined ? {} : { hostMemory: input.hostMemory }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
       Layer.provide(
@@ -5830,6 +5843,290 @@ it.effect(
             idleTimeoutMs: 60_000,
             unloads,
             portDiscoveryLayer,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it("computeEffectiveMaxWarmSessions scales headroom with active swarm workers and host memory pressure", () => {
+  const gib = 1024 ** 3;
+  // Explicit override wins.
+  assert.equal(
+    ProviderSessionManager.computeEffectiveMaxWarmSessions({
+      baseMaxWarmSessions: 10,
+      explicitMaxWarmSessions: true,
+      activeSwarmLiveWorkers: 20,
+      totalMemoryBytes: 64 * gib,
+      freeMemoryBytes: 32 * gib,
+    }),
+    10,
+  );
+  // Healthy 32GB host: base 16 + activeSwarmLiveWorkers, capped at 48.
+  assert.equal(
+    ProviderSessionManager.computeEffectiveMaxWarmSessions({
+      baseMaxWarmSessions: 16,
+      explicitMaxWarmSessions: false,
+      activeSwarmLiveWorkers: 0,
+      totalMemoryBytes: 32 * gib,
+      freeMemoryBytes: 16 * gib,
+    }),
+    16,
+  );
+  assert.equal(
+    ProviderSessionManager.computeEffectiveMaxWarmSessions({
+      baseMaxWarmSessions: 16,
+      explicitMaxWarmSessions: false,
+      activeSwarmLiveWorkers: 12,
+      totalMemoryBytes: 32 * gib,
+      freeMemoryBytes: 16 * gib,
+    }),
+    28,
+  );
+  assert.equal(
+    ProviderSessionManager.computeEffectiveMaxWarmSessions({
+      baseMaxWarmSessions: 16,
+      explicitMaxWarmSessions: false,
+      activeSwarmLiveWorkers: 60,
+      totalMemoryBytes: 32 * gib,
+      freeMemoryBytes: 16 * gib,
+    }),
+    48,
+  );
+  // Low free RAM (<15% and <8%) throttles cleanly without crashing below floor.
+  assert.equal(
+    ProviderSessionManager.computeEffectiveMaxWarmSessions({
+      baseMaxWarmSessions: 16,
+      explicitMaxWarmSessions: false,
+      activeSwarmLiveWorkers: 12,
+      totalMemoryBytes: 32 * gib,
+      freeMemoryBytes: 3 * gib,
+    }),
+    21,
+  );
+  assert.equal(
+    ProviderSessionManager.computeEffectiveMaxWarmSessions({
+      baseMaxWarmSessions: 16,
+      explicitMaxWarmSessions: false,
+      activeSwarmLiveWorkers: 12,
+      totalMemoryBytes: 32 * gib,
+      freeMemoryBytes: 1 * gib,
+    }),
+    14,
+  );
+});
+
+it.effect(
+  "ProviderSessionManagerV2 retains existing MCP credentials on transient agentAccessSettings read errors",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const failSettings = yield* Ref.make(false);
+      const serverSettingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const base = yield* ServerSettings.ServerSettingsService;
+          return {
+            ...base,
+            getSettings: Effect.gen(function* () {
+              if (yield* Ref.get(failSettings)) {
+                return yield* new ServerSettingsError({
+                  settingsPath: "/tmp/settings.json",
+                  operation: "read-file",
+                  cause: new Error("transient EBUSY"),
+                });
+              }
+              return yield* base.getSettings;
+            }),
+          };
+        }),
+      ).pipe(
+        Layer.provide(
+          ServerSettings.layerTest({
+            enableAgentBrowserAccess: true,
+            enableAgentDeviceAccess: true,
+          }),
+        ),
+      );
+      return yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-transient-settings");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const firstConfig = (yield* Ref.get(mcpConfigs)).at(-1);
+        assert.isDefined(firstConfig);
+
+        // Simulate a transient settings read failure on a subsequent open of the warm session.
+        yield* Ref.set(failSettings, true);
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const secondConfig = (yield* Ref.get(mcpConfigs)).at(-1);
+        // Existing credential and capabilities must be retained rather than revoked/dropped.
+        assert.deepEqual(secondConfig, firstConfig);
+        assert.strictEqual(
+          (yield* Ref.get(state)).openCount,
+          1,
+          "must not reopen/revoke warm session on transient settings error",
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            mcpConfigs,
+            serverSettingsLayer,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 releases completed swarm worker sessions immediately via onSwarmWorkerReleased",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listeners = new Set<(threadId: ThreadId) => void>();
+      const releaseRecorded = yield* Deferred.make<void>();
+      return yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const workerThreadId = ThreadId.make("thread-swarm-worker-release");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: workerThreadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: workerThreadId, now })],
+        });
+        yield* manager.open({
+          threadId: workerThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        // Firing onSwarmWorkerReleased schedules immediate release rather than waiting 15 minutes.
+        for (const listener of listeners) {
+          listener(workerThreadId);
+        }
+        yield* TestClock.adjust("50 millis");
+        yield* Deferred.await(releaseRecorded);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 15 * 60_000,
+            isSwarmThread: () => true,
+            releaseRecorded,
+            onSwarmWorkerReleased: (listener) => {
+              listeners.add(listener);
+              return () => {
+                listeners.delete(listener);
+              };
+            },
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 persists sessionPrefixProfile on ensureThread and inherits it on forkThread",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      return yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const sourceThreadId = ThreadId.make("thread-prefix-source");
+        const forkedThreadId = ThreadId.make("thread-prefix-fork");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: sourceThreadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sourceThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: forkedThreadId, now }),
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId: sourceThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const initialSourceThread = makeProviderThread({
+          idAllocator,
+          threadId: sourceThreadId,
+          providerSessionId,
+          nativeThreadId: "native-prefix-source",
+          now,
+        });
+        const sourceProviderThread = yield* runtime.resumeThread({
+          providerThread: initialSourceThread,
+          threadId: sourceThreadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isDefined(sourceProviderThread.nativeMetadata?.sessionPrefixProfile);
+        assert.strictEqual(
+          sourceProviderThread.nativeMetadata?.sessionPrefixProfile?.includeSwarmTools,
+          true,
+        );
+
+        const forkedProviderThread = yield* runtime.forkThread!({
+          sourceProviderThread,
+          targetThreadId: forkedThreadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(
+          forkedProviderThread.nativeMetadata?.sessionPrefixProfile,
+          sourceProviderThread.nativeMetadata?.sessionPrefixProfile,
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            isSwarmThread: (tid) => tid === ThreadId.make("thread-prefix-source"),
+            forkThread: (forkInput) =>
+              Effect.succeed({
+                ...forkInput.sourceProviderThread,
+                id: `${forkInput.sourceProviderThread.id}:fork` as OrchestrationV2ProviderThread["id"],
+                appThreadId: forkInput.targetThreadId,
+                nativeMetadata: null,
+              }),
           }),
         ),
         Effect.scoped,

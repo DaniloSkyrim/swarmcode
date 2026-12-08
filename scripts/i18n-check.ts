@@ -4,21 +4,10 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
-const GT_APPS = ["apps/mobile", "apps/desktop"];
-const APPS = ["apps/web", ...GT_APPS];
+const GT_APPS = ["apps/web", "apps/mobile", "apps/desktop"];
+const APPS = [...GT_APPS];
 const root = NodePath.resolve(import.meta.dirname, "..");
 let failed = false;
-
-// Web splits fork-owned copy into the R3 overlay catalog, so the stock GT check would
-// either move those strings back into upstream files or report them as stale.
-const web = NodeChildProcess.spawnSync(process.execPath, ["scripts/r3-i18n.ts", "--check"], {
-  cwd: root,
-  encoding: "utf8",
-});
-if (web.status !== 0) {
-  failed = true;
-  console.error(`apps/web: R3 catalog check failed\n${web.stdout}${web.stderr}`);
-}
 
 for (const app of GT_APPS) {
   // The gt CLI runs through Node because the `.bin/gt` shim is a shell script Windows cannot spawn.

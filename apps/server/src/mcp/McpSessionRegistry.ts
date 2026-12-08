@@ -1,4 +1,8 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  type OrchestrationV2SessionPrefixProfile,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -21,6 +25,9 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  readonly includeSwarmTools?: boolean | undefined;
+  readonly pinVisibilityFlags?: boolean | undefined;
+  readonly sessionPrefixProfile?: OrchestrationV2SessionPrefixProfile | undefined;
 }
 
 export interface McpIssuedCredential {
@@ -134,6 +141,13 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
           subagent: request.subagent === true,
+          ...(request.includeSwarmTools === undefined
+            ? {}
+            : { includeSwarmTools: request.includeSwarmTools }),
+          pinVisibilityFlags: request.pinVisibilityFlags ?? true,
+          ...(request.sessionPrefixProfile === undefined
+            ? {}
+            : { sessionPrefixProfile: request.sessionPrefixProfile }),
         },
         client: undefined,
         capabilities: new Set<McpInvocationContext.McpCapability>([

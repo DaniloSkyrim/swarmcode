@@ -30,7 +30,7 @@ export const acpChoiceId = (value: string): string | undefined =>
       : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
 
 /** Mistral Vibe 3.1 sends its reasoning level under `thinking`, a category ACP reserves but never defined. */
-export const isAcpThoughtLevelOption = (option: EffectAcpSchema.SessionConfigOption): boolean =>
+const isAcpThoughtLevelOption = (option: EffectAcpSchema.SessionConfigOption): boolean =>
   option.category === "thought_level" ||
   (option.category === "thinking" && option.type === "select");
 

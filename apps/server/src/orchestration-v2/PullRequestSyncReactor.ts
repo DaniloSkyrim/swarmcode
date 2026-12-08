@@ -282,7 +282,7 @@ type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "comma
  * does, existed before it ran. More URLs than create commands means something else printed
  * some, such as `gh pr list`, so none are taken.
  */
-export function changeRequestsCreatedBy(input: string, output: string) {
+function changeRequestsCreatedBy(input: string, output: string) {
   if (!CREATE_COMMANDS.some(({ command }) => command.test(input))) return [];
   const script = shellScript(input);
   const code = shellCode(script);
@@ -960,7 +960,17 @@ export const make = Effect.gen(function* () {
   const start: PullRequestSyncReactor["Service"]["start"] = Effect.fn(
     "PullRequestSyncReactor.start",
   )(function* () {
-    const events = engine.streamDomainEvents;
+    const events =
+      Object.hasOwn(engine, "streamDomainEventsByTypes") &&
+      typeof engine.streamDomainEventsByTypes === "function"
+        ? engine.streamDomainEventsByTypes([
+            "thread.pull-request-link-updated",
+            "thread.pull-request-synced",
+            "turn-item.updated",
+            "thread.settled",
+            "run.updated",
+          ])
+        : engine.streamDomainEvents;
     // Linking and reopening dispatch under the thread's lock, so a busy thread delays only its
     // own reactions. Refreshes queue with them, so each thread's reactions keep event order.
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();

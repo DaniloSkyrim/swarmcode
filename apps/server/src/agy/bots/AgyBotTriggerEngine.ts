@@ -29,7 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as Schedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -334,8 +334,27 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
   const playbooksOpt = yield* Effect.serviceOption(
     AgyPlaybookVersionService.AgyPlaybookVersionService,
   );
-  const serviceScope = yield* Effect.scope;
   const nextUuid = () => random.uuidV4().pipe(Effect.orDie);
+  const cronWakeQueue = yield* Queue.sliding<void>(1);
+  const repoWakeQueue = yield* Queue.sliding<void>(1);
+  const prWakeQueue = yield* Queue.sliding<void>(1);
+  const signalTriggerKind = (kind: AgyBotTriggerKind): Effect.Effect<void> => {
+    if (kind === "cron" && cronPollMs > 0) {
+      return Queue.offer(cronWakeQueue, undefined).pipe(Effect.asVoid);
+    }
+    if (kind === "repo_change" && repoPollMs > 0) {
+      return Queue.offer(repoWakeQueue, undefined).pipe(Effect.asVoid);
+    }
+    if (kind === "pr_event" && prPollMs > 0) {
+      return Queue.offer(prWakeQueue, undefined).pipe(Effect.asVoid);
+    }
+    return Effect.void;
+  };
+  const signalAllTriggerLoops = (): Effect.Effect<void> =>
+    Effect.all(
+      [signalTriggerKind("cron"), signalTriggerKind("repo_change"), signalTriggerKind("pr_event")],
+      { discard: true },
+    );
 
   const execGitOutput = (
     cwd: string,
@@ -594,6 +613,10 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
         message: "Trigger disappeared after save.",
       });
     }
+    if (existing !== null && existing.kind !== saved.kind) {
+      yield* signalTriggerKind(existing.kind);
+    }
+    yield* signalTriggerKind(saved.kind);
     return { trigger: saved, created } satisfies AgyBotTriggerUpsertResult;
   });
 
@@ -622,6 +645,7 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
           }),
       ),
     );
+    yield* signalTriggerKind(existing.kind);
     return {
       botId: input.botId,
       triggerId: input.triggerId,
@@ -1378,26 +1402,115 @@ const make = Effect.fn("AgyBotTriggerEngine.make")(function* (
     }
   }
 
-  // Background polling loops (disabled when interval <= 0 for deterministic unit tests).
+  const queryNextCronDeadlineMs = Effect.fn("AgyBotTriggerEngine.queryNextCronDeadlineMs")(
+    function* () {
+      const rows = yield* db.sql<{ readonly next_run_at: string | null }>`
+        SELECT MIN(next_run_at) AS next_run_at
+        FROM agy_bot_triggers
+        WHERE enabled = 1
+          AND paused_by_archive = 0
+          AND kind = 'cron'
+          AND next_run_at IS NOT NULL
+      `.pipe(Effect.orElseSucceed(() => []));
+      const nextRunAt = rows[0]?.next_run_at;
+      if (typeof nextRunAt !== "string") return null;
+      const parsed = Date.parse(nextRunAt);
+      return Number.isFinite(parsed) ? parsed : null;
+    },
+  );
+
+  const hasEnabledTriggersOfKind = (kind: "repo_change" | "pr_event") =>
+    db.sql<{ readonly count: number | bigint }>`
+      SELECT COUNT(*) AS count
+      FROM agy_bot_triggers
+      WHERE enabled = 1 AND paused_by_archive = 0 AND kind = ${kind}
+    `.pipe(
+      Effect.map((rows) => Number(rows[0]?.count ?? 0) > 0),
+      Effect.orElseSucceed(() => false),
+    );
+
+  // Wake parked trigger loops when bot archive/unarchive/delete updates paused_by_archive.
+  if (
+    (cronPollMs > 0 || repoPollMs > 0 || prPollMs > 0) &&
+    bots.subscribeBotChanges !== undefined
+  ) {
+    const botChangesSub = yield* bots.subscribeBotChanges;
+    yield* forkParked(
+      Stream.fromSubscription(botChangesSub).pipe(
+        Stream.runForEach(() =>
+          Effect.sleep(Duration.millis(250)).pipe(
+            Effect.andThen(signalAllTriggerLoops()),
+            Effect.ignoreCause,
+          ),
+        ),
+        Effect.ignoreCause,
+      ),
+    );
+  }
+
+  // Deadline/event-driven background loops (disabled when interval <= 0 for deterministic unit tests).
   if (cronPollMs > 0) {
-    yield* tickCronNow().pipe(
-      Effect.ignoreCause,
-      Effect.repeat(Schedule.spaced(Duration.millis(cronPollMs))),
-      Effect.forkIn(serviceScope),
+    yield* forkParked(
+      Effect.forever(
+        Effect.gen(function* () {
+          const nextDeadlineMs = yield* queryNextCronDeadlineMs();
+          if (nextDeadlineMs === null) {
+            yield* Queue.take(cronWakeQueue);
+            return;
+          }
+          const nowMs = yield* Clock.currentTimeMillis;
+          const waitMs = Math.max(0, nextDeadlineMs - nowMs);
+          if (waitMs > 0) {
+            const woken = yield* Effect.raceFirst(
+              Effect.as(Queue.take(cronWakeQueue), true),
+              Effect.as(Effect.sleep(Duration.millis(waitMs)), false),
+            );
+            if (woken) return;
+          }
+          yield* tickCronNow().pipe(Effect.ignoreCause);
+          const afterDeadlineMs = yield* queryNextCronDeadlineMs();
+          if (afterDeadlineMs !== null) {
+            const afterNowMs = yield* Clock.currentTimeMillis;
+            if (afterDeadlineMs <= afterNowMs) {
+              yield* Effect.raceFirst(
+                Queue.take(cronWakeQueue),
+                Effect.sleep(Duration.millis(cronPollMs)),
+              );
+            }
+          }
+        }).pipe(Effect.ignoreCause),
+      ),
     );
   }
-  if (repoPollMs > 0) {
-    yield* pollRepoChangesNow().pipe(
-      Effect.ignoreCause,
-      Effect.repeat(Schedule.spaced(Duration.millis(repoPollMs))),
-      Effect.forkIn(serviceScope),
+  if (repoPollMs > 0 && Option.isSome(projectsOpt)) {
+    yield* forkParked(
+      Effect.forever(
+        Effect.gen(function* () {
+          if (!(yield* hasEnabledTriggersOfKind("repo_change"))) {
+            yield* Queue.take(repoWakeQueue);
+            return;
+          }
+          yield* pollRepoChangesNow().pipe(Effect.ignoreCause);
+          yield* Effect.raceFirst(
+            Queue.take(repoWakeQueue),
+            Effect.sleep(Duration.millis(repoPollMs)),
+          );
+        }).pipe(Effect.ignoreCause),
+      ),
     );
   }
-  if (prPollMs > 0) {
-    yield* pollPrEventsNow().pipe(
-      Effect.ignoreCause,
-      Effect.repeat(Schedule.spaced(Duration.millis(prPollMs))),
-      Effect.forkIn(serviceScope),
+  if (prPollMs > 0 && Option.isSome(prServiceOpt)) {
+    yield* forkParked(
+      Effect.forever(
+        Effect.gen(function* () {
+          if (!(yield* hasEnabledTriggersOfKind("pr_event"))) {
+            yield* Queue.take(prWakeQueue);
+            return;
+          }
+          yield* pollPrEventsNow().pipe(Effect.ignoreCause);
+          yield* Effect.raceFirst(Queue.take(prWakeQueue), Effect.sleep(Duration.millis(prPollMs)));
+        }).pipe(Effect.ignoreCause),
+      ),
     );
   }
 

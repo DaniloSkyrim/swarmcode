@@ -17,12 +17,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as BotService from "../../bots/BotService.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { forkParked } from "../../serverActivation.ts";
+import { forkParked, ServerActivation } from "../../serverActivation.ts";
 import * as AgyDatabase from "../AgyDatabase.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
@@ -876,8 +877,34 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     yield* scheduleBotRecompute(botId);
   });
 
-  // Initial computation before background listeners attach.
-  yield* recomputeAll();
+  const initSemaphore = yield* Semaphore.make(1);
+  let initialized = false;
+  const ensureInitialized: Effect.Effect<void> = Effect.suspend(() =>
+    initialized
+      ? Effect.void
+      : initSemaphore.withPermits(1)(
+          Effect.suspend(() =>
+            initialized
+              ? Effect.void
+              : recomputeAll().pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      initialized = true;
+                    }),
+                  ),
+                ),
+          ),
+        ),
+  );
+
+  // Defer initial presence scan off the boot critical path when ServerActivation is present;
+  // isolated tests without ServerActivation initialize eagerly so immediate assertions see populated state.
+  const activation = yield* ServerActivation;
+  if (activation === undefined) {
+    yield* ensureInitialized;
+  } else {
+    yield* forkParked(ensureInitialized.pipe(Effect.ignoreCause));
+  }
 
   yield* forkParked(drainDirtyRecomputes.pipe(Effect.ignoreCause));
 
@@ -930,11 +957,13 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
   }
 
   const getSnapshot = Effect.fn("AgyBotPresenceService.getSnapshot")(function* () {
+    yield* ensureInitialized;
     const current = yield* Ref.get(snapshotRef);
     return [...current.values()];
   });
 
   const getPresence = Effect.fn("AgyBotPresenceService.getPresence")(function* (botId: BotId) {
+    yield* ensureInitialized;
     const current = yield* Ref.get(snapshotRef);
     return current.get(botId) ?? null;
   });
@@ -1027,6 +1056,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
           }).pipe(Effect.andThen(Queue.shutdown(wakeQueue))),
         );
 
+        yield* ensureInitialized;
         const initialMap = yield* Ref.get(snapshotRef);
         const initialEntries = [...initialMap.values()];
         const initialFrame: AgyBotPresenceDelta = {

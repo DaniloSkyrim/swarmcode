@@ -30,6 +30,7 @@ import {
 import { makeInMemoryStdio } from "./_internal/stdio.ts";
 
 import antigravityInitialize from "../test/fixtures/antigravity-initialize.json" with { type: "json" };
+import antigravityInitializeV2 from "../test/fixtures/antigravity-initialize-v2.json" with { type: "json" };
 
 const InitializeRequest = jsonRpcRequest("initialize", AcpSchema.InitializeRequest);
 const InitializeResponse = jsonRpcResponse(AcpSchema.InitializeResponse);
@@ -1373,6 +1374,42 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           toolUpdate,
         ],
       );
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("preserves capabilities._meta when normalizing ACP v2 initialize responses", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const scope = yield* Scope.make();
+      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
+      const initializeFiber = yield* acp.agent
+        .initialize({
+          protocolVersion: 2,
+          clientInfo: { name: "effect-acp-test", version: "0.0.0" },
+        })
+        .pipe(Effect.forkScoped);
+      const initializeRequest = yield* Queue.take(output).pipe(
+        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(InitializeRequest))),
+      );
+      yield* Queue.offer(
+        input,
+        yield* encodeJsonl(InitializeResponse, {
+          jsonrpc: "2.0",
+          id: initializeRequest.id,
+          result: antigravityInitializeV2 as AcpSchema.InitializeResponse,
+        }),
+      );
+      const initialized = yield* Fiber.join(initializeFiber);
+      assert.equal(initialized.protocolVersion, 2);
+      assert.equal(initialized.agentInfo?.name, "antigravity-acp");
+      assert.deepEqual(initialized.agentCapabilities?._meta, {
+        antigravity: {
+          systemPrompt: {
+            append: true,
+          },
+        },
+      });
       yield* Scope.close(scope, Exit.void);
     }),
   );

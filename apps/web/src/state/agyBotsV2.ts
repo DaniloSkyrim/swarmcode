@@ -95,6 +95,51 @@ const EMPTY_PRESENCE_RESULT_ATOM = Atom.make(
 ).pipe(Atom.withLabel("web-agy-bots-v2:empty-presence"));
 const FALSE_ATOM = Atom.make(false).pipe(Atom.withLabel("web-agy-bots-v2:false"));
 
+const EMPTY_PRESENCE_LIST: readonly AgyBotPresenceEntry[] = [];
+
+function stringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function presenceEntryEqual(left: AgyBotPresenceEntry, right: AgyBotPresenceEntry): boolean {
+  if (left === right) return true;
+  return (
+    left.botId === right.botId &&
+    left.state === right.state &&
+    left.currentTaskTitle === right.currentTaskTitle &&
+    left.currentToolLabel === right.currentToolLabel &&
+    left.progressPercent === right.progressPercent &&
+    left.activeRoutineId === right.activeRoutineId &&
+    left.activeRoutineName === right.activeRoutineName &&
+    left.activeThreadId === right.activeThreadId &&
+    left.paused === right.paused &&
+    left.pendingNeedsYouCount === right.pendingNeedsYouCount &&
+    left.activeModelLabel === right.activeModelLabel &&
+    left.failoverActive === right.failoverActive &&
+    left.blockedReason === right.blockedReason &&
+    left.lastActivityAt === right.lastActivityAt &&
+    stringArraysEqual(left.activeSwarmIds, right.activeSwarmIds)
+  );
+}
+
+export function presenceListsEqual(
+  left: readonly AgyBotPresenceEntry[],
+  right: readonly AgyBotPresenceEntry[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (!presenceEntryEqual(left[i]!, right[i]!)) return false;
+  }
+  return true;
+}
+
+let previousAgyBotsV2EnvIds: readonly EnvironmentId[] = [];
 const agyBotsV2EnvironmentIdsAtom = Atom.make((get): readonly EnvironmentId[] => {
   const primary = get(primaryEnvironmentIdAtom);
   const ids: EnvironmentId[] = [];
@@ -103,7 +148,14 @@ const agyBotsV2EnvironmentIdsAtom = Atom.make((get): readonly EnvironmentId[] =>
       ids.push(environmentId);
     }
   }
-  return ids.toSorted((left, right) => Number(right === primary) - Number(left === primary));
+  const sorted = ids.toSorted(
+    (left, right) => Number(right === primary) - Number(left === primary),
+  );
+  if (stringArraysEqual(previousAgyBotsV2EnvIds, sorted)) {
+    return previousAgyBotsV2EnvIds;
+  }
+  previousAgyBotsV2EnvIds = sorted;
+  return sorted;
 }).pipe(Atom.withLabel("web-agy-bots-v2-environment-ids"));
 
 const agyBotsV2AvailableAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -114,9 +166,10 @@ const agyBotsV2AvailableAtom = Atom.family((environmentId: EnvironmentId) =>
   ).pipe(Atom.withLabel(`web-agy-bots-v2-available:${environmentId}`)),
 );
 
-const presenceAcrossAtomFamily = Atom.family((key: string) =>
-  Atom.make((get): readonly AgyBotPresenceEntry[] => {
-    if (key.length === 0) return [];
+const presenceAcrossAtomFamily = Atom.family((key: string) => {
+  let previous: readonly AgyBotPresenceEntry[] = EMPTY_PRESENCE_LIST;
+  return Atom.make((get): readonly AgyBotPresenceEntry[] => {
+    if (key.length === 0) return EMPTY_PRESENCE_LIST;
     const environmentIds = key.split("\0") as EnvironmentId[];
     const entries: AgyBotPresenceEntry[] = [];
     for (const environmentId of environmentIds) {
@@ -128,9 +181,17 @@ const presenceAcrossAtomFamily = Atom.family((key: string) =>
         }
       }
     }
+    if (entries.length === 0) {
+      previous = EMPTY_PRESENCE_LIST;
+      return EMPTY_PRESENCE_LIST;
+    }
+    if (presenceListsEqual(previous, entries)) {
+      return previous;
+    }
+    previous = entries;
     return entries;
-  }).pipe(Atom.withLabel(`web-agy-bots-v2-presence-across:${key}`)),
-);
+  }).pipe(Atom.withLabel(`web-agy-bots-v2-presence-across:${key}`));
+});
 
 function presenceAcrossKey(environmentIds: readonly EnvironmentId[]): string {
   if (environmentIds.length === 0) return "";

@@ -15,6 +15,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1117,32 +1118,60 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     ),
   );
 
+  const serviceScope = yield* Effect.scope;
+  const retentionMutex = yield* Semaphore.make(1);
+  let pollFiber: Fiber.Fiber<void, never> | undefined;
+
   const pollIfRetained = Ref.get(stateRef).pipe(
     Effect.flatMap((state) => (state.retainCount > 0 ? pollTick() : Effect.void)),
   );
   const scheduledPoll = backgroundPolicy.shouldRunOpportunisticWork.pipe(
     Effect.flatMap((foreground) => (foreground ? pollIfRetained : Effect.void)),
   );
-  yield* Effect.forkScoped(
-    scheduledPoll.pipe(Effect.repeat(Schedule.spaced(POLL_INTERVAL)), withoutParentSpan),
-  );
 
   const acquireRetention = Effect.fn("PortDiscovery.retain")(function* () {
-    const wasIdle = yield* Ref.modify(stateRef, (state) => [
-      state.retainCount === 0,
-      { ...state, retainCount: state.retainCount + 1 },
-    ]);
+    const wasIdle = yield* retentionMutex.withPermits(1)(
+      Effect.gen(function* () {
+        const becameActive = yield* Ref.modify(stateRef, (state) => [
+          state.retainCount === 0,
+          { ...state, retainCount: state.retainCount + 1 },
+        ]);
+        if (becameActive && pollFiber === undefined) {
+          pollFiber = yield* Effect.forkIn(
+            Effect.sleep(POLL_INTERVAL).pipe(
+              Effect.andThen(
+                scheduledPoll.pipe(Effect.repeat(Schedule.spaced(POLL_INTERVAL)), Effect.asVoid),
+              ),
+              withoutParentSpan,
+            ),
+            serviceScope,
+          );
+        }
+        return becameActive;
+      }),
+    );
     if (wasIdle) {
       yield* pollTick();
     }
   });
 
   const releaseRetention = Effect.gen(function* () {
-    const idle = yield* Ref.modify(stateRef, (state) => {
-      const retainCount = Math.max(0, state.retainCount - 1);
-      return [retainCount === 0, { ...state, retainCount }];
-    });
+    const [idle, fiberToStop] = yield* retentionMutex.withPermits(1)(
+      Effect.gen(function* () {
+        const becameIdle = yield* Ref.modify(stateRef, (state) => {
+          const retainCount = Math.max(0, state.retainCount - 1);
+          return [retainCount === 0, { ...state, retainCount }];
+        });
+        if (!becameIdle) return [false, undefined] as const;
+        const active = pollFiber;
+        pollFiber = undefined;
+        return [true, active] as const;
+      }),
+    );
     if (!idle) return;
+    if (fiberToStop !== undefined) {
+      yield* Fiber.interrupt(fiberToStop);
+    }
     yield* scanSemaphore.withPermits(1)(clearOwnerCaches);
   });
 

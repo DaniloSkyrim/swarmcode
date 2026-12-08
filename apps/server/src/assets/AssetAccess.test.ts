@@ -42,7 +42,6 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubDriver from "@t3tools/source-control-github/server/driver";
-import * as TanStackSourceDriver from "@t3tools/source-control-tanstack-source/server/driver";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -1610,9 +1609,7 @@ describe("AssetAccess", () => {
 
       const layerRealDrivers = Layer.effect(
         BuiltInDrivers.SourceControlDrivers,
-        Effect.all([GitHubDriver.driver.make, TanStackSourceDriver.driver.make]).pipe(
-          Effect.map(BuiltInDrivers.fromInstances),
-        ),
+        Effect.all([GitHubDriver.driver.make]).pipe(Effect.map(BuiltInDrivers.fromInstances)),
       ).pipe(
         Layer.provide(
           Layer.mergeAll(

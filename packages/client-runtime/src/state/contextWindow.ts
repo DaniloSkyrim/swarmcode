@@ -156,8 +156,9 @@ export function deriveLatestContextWindowSnapshot(
   }
 
   if (liveUsage != null) {
+    const providerUsage = providerThread?.contextUsage;
     const usedTokens = Math.max(0, liveUsage.usedTokens);
-    const maxTokens = liveUsage.maxTokens ?? null;
+    const maxTokens = liveUsage.maxTokens ?? asFiniteNumber(providerUsage?.maxTokens);
     const usedPercentage =
       maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
     const remainingTokens =
@@ -165,25 +166,28 @@ export function deriveLatestContextWindowSnapshot(
     const remainingPercentage = usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null;
     return {
       usedTokens,
-      totalProcessedTokens: null,
+      totalProcessedTokens: asFiniteNumber(providerUsage?.totalProcessedTokens),
       maxTokens,
       remainingTokens,
       usedPercentage,
       remainingPercentage,
-      inputTokens: liveUsage.inputTokens ?? null,
-      cachedInputTokens: liveUsage.cachedInputTokens ?? null,
-      outputTokens: liveUsage.outputTokens ?? null,
-      reasoningOutputTokens: liveUsage.reasoningOutputTokens ?? null,
-      lastUsedTokens: null,
-      lastInputTokens: null,
-      lastCachedInputTokens: null,
-      lastOutputTokens: null,
-      lastReasoningOutputTokens: null,
-      toolUses: null,
-      durationMs: null,
-      compactsAutomatically: true,
-      autoCompactThreshold: liveUsage.autoCompactThreshold ?? null,
-      cost: null,
+      inputTokens: liveUsage.inputTokens ?? asFiniteNumber(providerUsage?.inputTokens),
+      cachedInputTokens:
+        liveUsage.cachedInputTokens ?? asFiniteNumber(providerUsage?.cachedInputTokens),
+      outputTokens: liveUsage.outputTokens ?? asFiniteNumber(providerUsage?.outputTokens),
+      reasoningOutputTokens:
+        liveUsage.reasoningOutputTokens ?? asFiniteNumber(providerUsage?.reasoningOutputTokens),
+      lastUsedTokens: asFiniteNumber(providerUsage?.lastUsedTokens),
+      lastInputTokens: asFiniteNumber(providerUsage?.lastInputTokens),
+      lastCachedInputTokens: asFiniteNumber(providerUsage?.lastCachedInputTokens),
+      lastOutputTokens: asFiniteNumber(providerUsage?.lastOutputTokens),
+      lastReasoningOutputTokens: asFiniteNumber(providerUsage?.lastReasoningOutputTokens),
+      toolUses: asFiniteNumber(providerUsage?.toolUses),
+      durationMs: asFiniteNumber(providerUsage?.durationMs),
+      compactsAutomatically: providerUsage?.compactsAutomatically ?? true,
+      autoCompactThreshold:
+        liveUsage.autoCompactThreshold ?? asFiniteNumber(providerUsage?.autoCompactThreshold),
+      cost: providerUsage?.cost ?? null,
       updatedAt: liveUsage.updatedAt,
     };
   }

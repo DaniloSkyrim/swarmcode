@@ -91,16 +91,32 @@ export class AgyDatabase extends Context.Service<
 const countOf = (rows: ReadonlyArray<{ readonly count: number | bigint }>): number =>
   Number(rows[0]?.count ?? 0);
 
+const AGY_WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024;
+const AGY_CACHE_SIZE_KB = 4096;
+
 const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
   sql: SqlClient.SqlClient,
 ) {
   yield* sql`PRAGMA busy_timeout = 5000`;
   yield* sql`PRAGMA foreign_keys = ON`;
-  yield* sql`PRAGMA journal_mode = WAL`;
   yield* sql`PRAGMA synchronous = NORMAL`;
   yield* sql`PRAGMA temp_store = MEMORY`;
   // Ensures INSERT OR REPLACE also fires AFTER DELETE triggers so external-content FTS5 never drifts.
   yield* sql`PRAGMA recursive_triggers = ON`;
+  yield* sql.unsafe(`PRAGMA journal_size_limit = ${AGY_WAL_SIZE_LIMIT_BYTES}`);
+
+  const versionRows = yield* sql<{ readonly user_version: number | bigint }>`PRAGMA user_version`;
+  if (Number(versionRows[0]?.user_version ?? 0) >= AGY_SCHEMA_VERSION) {
+    return;
+  }
+
+  const tables = yield* sql<{
+    readonly count: number | bigint;
+  }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+  if (countOf(tables) === 0) {
+    yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+  }
+  yield* sql`PRAGMA journal_mode = WAL`;
 
   yield* sql`
     CREATE TABLE IF NOT EXISTS agy_schema_meta (
@@ -412,6 +428,7 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
       value = excluded.value,
       updated_at = excluded.updated_at
   `;
+  yield* sql.unsafe(`PRAGMA user_version = ${AGY_SCHEMA_VERSION}`);
 });
 
 const make = Effect.fn("AgyDatabase.make")(function* (options: AgyDatabaseOptions) {
@@ -564,6 +581,7 @@ export const layerMemory = Layer.effect(AgyDatabase, make({ filename: ":memory:"
       filename: ":memory:",
       readerWorker: false,
       writerWorker: false,
+      cacheSizeKb: AGY_CACHE_SIZE_KB,
       spanAttributes: {
         "db.name": "agy.sqlite",
         "service.name": "t3code-server",
@@ -586,8 +604,9 @@ export const layer = (options: AgyDatabaseOptions) =>
             Layer.provide(
               NodeSqliteClient.layer({
                 filename: options.filename,
-                readerWorker: options.filename !== "",
-                writerWorker: options.filename !== "",
+                readerWorker: false,
+                writerWorker: false,
+                cacheSizeKb: AGY_CACHE_SIZE_KB,
                 spanAttributes: {
                   "db.name": "agy.sqlite",
                   "service.name": "t3code-server",

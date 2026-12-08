@@ -25,14 +25,31 @@ export class BotDatabase extends Context.Service<BotDatabase, SqlClient.SqlClien
 
 const sqliteString = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
-const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
+const BOT_WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024;
+const BOT_CACHE_SIZE_KB = 4096;
+// user_version 1: legacy rows copied in. 2: legacy statev2 tables dropped. 3: current schema verified.
+const BOT_SCHEMA_VERSION = 3;
+
+const applyConnectionPragmas = Effect.fn("BotDatabase.applyConnectionPragmas")(function* (
   sql: SqlClient.SqlClient,
 ) {
   yield* sql`PRAGMA busy_timeout = 5000`;
   yield* sql`PRAGMA foreign_keys = ON`;
-  yield* sql`PRAGMA journal_mode = WAL`;
   yield* sql`PRAGMA synchronous = NORMAL`;
   yield* sql`PRAGMA temp_store = MEMORY`;
+  yield* sql.unsafe(`PRAGMA journal_size_limit = ${BOT_WAL_SIZE_LIMIT_BYTES}`);
+});
+
+const bootstrapSchema = Effect.fn("BotDatabase.bootstrapSchema")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const tables = yield* sql<{
+    readonly count: number | bigint;
+  }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+  if (Number(tables[0]?.count ?? 0) === 0) {
+    yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+  }
+  yield* sql`PRAGMA journal_mode = WAL`;
 
   yield* sql`
       CREATE TABLE IF NOT EXISTS bots (
@@ -310,27 +327,48 @@ const make = Effect.fn("BotDatabase.make")(function* (options: BotDatabaseOption
     yield* fs.makeDirectory(path.dirname(options.filename), { recursive: true });
   }
   const sql = yield* SqlClient.SqlClient;
+  yield* applyConnectionPragmas(sql);
+
+  const versionRows = yield* sql<{ readonly user_version: number | bigint }>`PRAGMA user_version`;
+  let version = Number(versionRows[0]?.user_version ?? 0);
+  if (version >= BOT_SCHEMA_VERSION) {
+    return sql;
+  }
+
   yield* bootstrapSchema(sql);
 
-  const readVersion = sql<{ readonly user_version: number | bigint }>`PRAGMA user_version`.pipe(
-    Effect.map((rows) => Number(rows[0]?.user_version ?? 0)),
-  );
-  // user_version 1: legacy rows copied in. 2: the legacy statev2 schema is gone.
-  if ((yield* readVersion) === 0) {
+  if (version === 0) {
     yield* copyLegacyRows(sql, options.legacyStateDbPath).pipe(
       Effect.andThen(sql`PRAGMA user_version = 1`),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          version = 1;
+        }),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not copy legacy bot rows into the bots database", { cause }),
       ),
     );
   }
-  if ((yield* readVersion) === 1) {
+  if (version === 1) {
     yield* dropLegacyTables(sql, options.legacyStateDbPath).pipe(
-      Effect.flatMap((done) => (done ? sql`PRAGMA user_version = 2` : Effect.void)),
+      Effect.flatMap((done) =>
+        done
+          ? sql.unsafe(`PRAGMA user_version = ${BOT_SCHEMA_VERSION}`).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  version = BOT_SCHEMA_VERSION;
+                }),
+              ),
+            )
+          : Effect.void,
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not remove legacy bot tables from statev2.sqlite", { cause }),
       ),
     );
+  } else if (version === 2) {
+    yield* sql.unsafe(`PRAGMA user_version = ${BOT_SCHEMA_VERSION}`);
   }
   return sql;
 });
@@ -340,8 +378,9 @@ export const layer = (options: BotDatabaseOptions) =>
     Layer.provide(
       NodeSqliteClient.layer({
         filename: options.filename,
-        readerWorker: options.filename !== ":memory:",
-        writerWorker: options.filename !== ":memory:",
+        readerWorker: false,
+        writerWorker: false,
+        cacheSizeKb: BOT_CACHE_SIZE_KB,
         spanAttributes: {
           "db.name": "bots.sqlite",
           "service.name": "t3code-server",

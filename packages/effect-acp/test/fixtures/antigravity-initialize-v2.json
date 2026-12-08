@@ -1,0 +1,37 @@
+{
+  "protocolVersion": 2,
+  "info": {
+    "name": "antigravity-acp",
+    "title": "Google Antigravity",
+    "version": "agy_acp_server_2.0.0"
+  },
+  "capabilities": {
+    "session": {
+      "prompt": {
+        "image": {},
+        "audio": {},
+        "embeddedContext": {}
+      },
+      "mcp": {
+        "stdio": {},
+        "http": {}
+      },
+      "fork": {}
+    },
+    "_meta": {
+      "antigravity": {
+        "systemPrompt": {
+          "append": true
+        }
+      }
+    }
+  },
+  "authMethods": [
+    {
+      "methodId": "oauth-personal",
+      "name": "Log in with Google",
+      "description": "Log in with your Google account",
+      "type": "agent"
+    }
+  ]
+}

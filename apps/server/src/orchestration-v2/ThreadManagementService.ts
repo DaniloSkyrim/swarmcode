@@ -10,8 +10,10 @@ import type {
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  ANTIGRAVITY_ORCHESTRATOR_MODEL,
   type ChatAttachment,
   CommandId,
+  isAntigravityLegacyOrchestratorModel,
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
@@ -64,6 +66,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -186,6 +189,39 @@ export interface ThreadManagementSendResult {
   readonly turnItem: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> | null;
   readonly delivery: "started" | "queued" | "steered" | "restarted";
 }
+
+export interface ThreadManagementTrySteerActiveTurnInput {
+  readonly projectId: ProjectId;
+  readonly commandId: CommandId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly senderThreadId?: ThreadId;
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly createdBy: OrchestrationV2Actor;
+  readonly creationSource: OrchestrationV2CreationSource;
+}
+
+export type ThreadManagementTrySteerActiveTurnReason =
+  | "thread_unavailable"
+  | "no_steerable_run"
+  | "maintenance_command"
+  | "orchestrator_model"
+  | "no_active_session"
+  | "unsupported_capabilities"
+  | "provider_disabled"
+  | "dispatch_rejected";
+
+export type ThreadManagementTrySteerActiveTurnResult =
+  | {
+      readonly steered: true;
+      readonly runId: RunId;
+      readonly dispatch: Orchestrator.OrchestratorV2DispatchResult;
+    }
+  | {
+      readonly steered: false;
+      readonly reason: ThreadManagementTrySteerActiveTurnReason;
+    };
 
 export interface ThreadManagementWaitInput {
   readonly projectId: ProjectId;
@@ -508,6 +544,13 @@ export interface ThreadManagementServiceShape {
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
+  /**
+   * Non-destructively steers an active running turn only when the live provider session supports
+   * active steering without interrupting tools. Never falls back to interrupt_restart or queuing.
+   */
+  readonly trySteerActiveTurn?: (
+    input: ThreadManagementTrySteerActiveTurnInput,
+  ) => Effect.Effect<ThreadManagementTrySteerActiveTurnResult>;
   /** Stores what the thread's running turn returns, once it fits the schema that turn declared. */
   readonly submitRunOutput: (input: {
     readonly threadId: ThreadId;
@@ -1047,6 +1090,91 @@ const make = Effect.gen(function* () {
             : "steered";
     return { dispatch: dispatched, message, run, turnItem, delivery };
   });
+
+  const trySteerActiveTurn: NonNullable<ThreadManagementServiceShape["trySteerActiveTurn"]> =
+    Effect.fn("ThreadManagementService.trySteerActiveTurn")(function* (input) {
+      const targetResult = yield* getProjectThreadRecords(input, [
+        "runs",
+        "providerThreads",
+        "providerTurns",
+        "messages",
+      ]).pipe(Effect.result);
+      if (Result.isFailure(targetResult)) {
+        return { steered: false, reason: "thread_unavailable" } as const;
+      }
+      const target = targetResult.success;
+      if (target.thread.archivedAt !== null || target.thread.deletedAt !== null) {
+        return { steered: false, reason: "thread_unavailable" } as const;
+      }
+      const steerableRun = latestSteerableRun(target);
+      if (steerableRun === undefined) {
+        return { steered: false, reason: "no_steerable_run" } as const;
+      }
+      const targetMessage = target.messages.find((m) => m.id === steerableRun.userMessageId);
+      if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
+        return { steered: false, reason: "maintenance_command" } as const;
+      }
+      if (
+        steerableRun.modelSelection.model === ANTIGRAVITY_ORCHESTRATOR_MODEL ||
+        isAntigravityLegacyOrchestratorModel(steerableRun.modelSelection.model)
+      ) {
+        return { steered: false, reason: "orchestrator_model" } as const;
+      }
+      const providerThread = target.providerThreads.find(
+        (candidate) => candidate.id === steerableRun.providerThreadId,
+      );
+      if (providerThread === undefined || providerThread.providerSessionId === null) {
+        return { steered: false, reason: "no_active_session" } as const;
+      }
+      const sessionOption = yield* sessions
+        .get(providerThread.providerSessionId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(sessionOption)) {
+        return { steered: false, reason: "no_active_session" } as const;
+      }
+      const turnCapabilities = sessionOption.value.providerSession.capabilities.turns;
+      if (
+        turnCapabilities.supportsActiveSteering !== true ||
+        turnCapabilities.activeSteeringInterruptsTools === true
+      ) {
+        return { steered: false, reason: "unsupported_capabilities" } as const;
+      }
+      const providerEnabled = yield* isProviderInstanceEnabledForProject({
+        projectId: input.projectId,
+        instanceId: steerableRun.providerInstanceId,
+      });
+      if (!providerEnabled) {
+        return { steered: false, reason: "provider_disabled" } as const;
+      }
+      const command = {
+        type: "message.dispatch" as const,
+        commandId: input.commandId,
+        threadId: input.threadId,
+        messageId: input.messageId,
+        ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
+        text: input.text,
+        attachments: input.attachments,
+        dispatchMode: {
+          type: "steer_active" as const,
+          targetRunId: steerableRun.id,
+        },
+        disallowInterruptRestart: true as const,
+        createdBy: input.createdBy,
+        creationSource: input.creationSource,
+      };
+      const dispatched = yield* ensureCommandTranscripts(command).pipe(
+        Effect.andThen(orchestrator.dispatch(command)),
+        Effect.result,
+      );
+      if (Result.isFailure(dispatched)) {
+        return { steered: false, reason: "dispatch_rejected" } as const;
+      }
+      return {
+        steered: true,
+        runId: steerableRun.id,
+        dispatch: dispatched.success,
+      } as const;
+    });
 
   const submitRunOutput: ThreadManagementServiceShape["submitRunOutput"] = Effect.fn(
     "ThreadManagementService.submitRunOutput",
@@ -2139,6 +2267,7 @@ const make = Effect.gen(function* () {
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
     sendToThread,
+    trySteerActiveTurn,
     submitRunOutput,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,

@@ -29,10 +29,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Version output must flush before Electron exits, without acquiring the runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
+import { ChildProcessSpawner } from "effect/process";
 
 import * as Electron from "electron";
 
@@ -87,7 +91,6 @@ import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./updates/DesktopUpdates.ts";
 import * as BrowserImport from "./preview/BrowserImport/BrowserImport.ts";
-import * as LinuxBrowserSecret from "./preview/BrowserImport/LinuxBrowserSecret.ts";
 import * as AppleSpeech from "./speech/AppleSpeech.ts";
 import * as BrowserSession from "./preview/BrowserSession.ts";
 import * as DesktopBrowserHost from "./preview/DesktopBrowserHost.ts";
@@ -186,11 +189,84 @@ const layerDesktopServerExposure = DesktopServerExposure.layer.pipe(
   Layer.provideMerge(layerDesktopFoundation),
 );
 
+// Defer BrowserImport + LinuxBrowserSecret initialization until the first cookie-import request.
+const layerLazyBrowserImport = Layer.effect(
+  BrowserImport.BrowserImport,
+  Effect.gen(function* () {
+    const scope = yield* Scope.Scope;
+    const context = yield* Effect.context<
+      | BrowserSession.BrowserSession
+      | DesktopManagedPolicy.DesktopManagedPolicy
+      | DesktopEnvironment.DesktopEnvironment
+      | FileSystem.FileSystem
+      | Path.Path
+      | ChildProcessSpawner.ChildProcessSpawner
+    >();
+    const resolveService = yield* Effect.cached(
+      Effect.gen(function* () {
+        const [browserImportModule, linuxBrowserSecretModule] = yield* Effect.promise(() =>
+          Promise.all([
+            import("./preview/BrowserImport/BrowserImport.ts"),
+            import("./preview/BrowserImport/LinuxBrowserSecret.ts"),
+          ]),
+        );
+        const built = yield* Layer.buildWithScope(
+          browserImportModule.layer.pipe(Layer.provide(linuxBrowserSecretModule.layer)),
+          scope,
+        ).pipe(Effect.provide(context));
+        return Context.get(built, browserImportModule.BrowserImport);
+      }),
+    );
+    return BrowserImport.BrowserImport.of({
+      listSources: resolveService.pipe(Effect.flatMap((service) => service.listSources)),
+      importCookies: Effect.fnUntraced(function* (input) {
+        const service = yield* resolveService;
+        return yield* service.importCookies(input);
+      }),
+    });
+  }),
+);
+
+// Defer DesktopWslBackend initialization until first reconcile or preflight read after activation.
+const layerLazyDesktopWslBackend = Layer.effect(
+  DesktopWslBackend.DesktopWslBackend,
+  Effect.gen(function* () {
+    const scope = yield* Scope.Scope;
+    const context = yield* Effect.context<
+      | DesktopBackendPool.DesktopBackendPool
+      | DesktopBackendConfiguration.DesktopBackendConfiguration
+      | DesktopServerExposure.DesktopServerExposure
+      | DesktopWslEnvironment.DesktopWslEnvironment
+      | DesktopAppSettings.DesktopAppSettings
+      | NetService.NetService
+    >();
+    let initialized = false;
+    const resolveService = yield* Effect.cached(
+      Effect.gen(function* () {
+        const wslBackendModule = yield* Effect.promise(() => import("./wsl/DesktopWslBackend.ts"));
+        const built = yield* Layer.buildWithScope(wslBackendModule.layer, scope).pipe(
+          Effect.provide(context),
+        );
+        initialized = true;
+        return Context.get(built, wslBackendModule.DesktopWslBackend);
+      }),
+    );
+    return DesktopWslBackend.DesktopWslBackend.of({
+      reconcile: resolveService.pipe(Effect.flatMap((service) => service.reconcile)),
+      lastPreflightError: Effect.suspend(() =>
+        initialized
+          ? resolveService.pipe(Effect.flatMap((service) => service.lastPreflightError))
+          : Effect.succeedNone,
+      ),
+    });
+  }),
+);
+
 const layerDesktopPreview = PreviewManager.layer.pipe(
   Layer.provideMerge(LoopbackTunnel.layer),
   Layer.provideMerge(DesktopBrowserHost.layer),
   // IPC needs both services on the same BrowserSession.
-  Layer.provideMerge(BrowserImport.layer.pipe(Layer.provide(LinuxBrowserSecret.layer))),
+  Layer.provideMerge(layerLazyBrowserImport),
   Layer.provideMerge(BrowserSession.layer),
   Layer.provideMerge(PreviewPasskeys.layer),
   Layer.provideMerge(layerDesktopFoundation),
@@ -219,7 +295,7 @@ const layerDesktopBackend = DesktopBackendPool.layer.pipe(
   Layer.provideMerge(layerDesktopWindow),
 );
 
-const layerDesktopWslBackend = DesktopWslBackend.layer.pipe(
+const layerDesktopWslBackend = layerLazyDesktopWslBackend.pipe(
   Layer.provideMerge(layerDesktopBackend),
 );
 

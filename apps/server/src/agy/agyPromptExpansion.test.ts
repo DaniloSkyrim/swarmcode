@@ -175,3 +175,13 @@ it("parses repeatable --role-model directives, injects coordinator guidance, and
   assert.include(expanded, "<user_request>\nAudit auth flow\n</user_request>");
   assert.notInclude(expanded, "--role-model=");
 });
+
+it("boost and teamwork prompts guide reusing warm workers across rounds and milestones while context is healthy", () => {
+  const boost = expandAgyCommandText("/boost harden cache hit", cursor) ?? "";
+  assert.include(boost, "reuse the warm `challenger`");
+  assert.include(boost, "[near compaction]");
+
+  const teamwork = expandAgyCommandText("/teamwork ship release", cursor) ?? "";
+  assert.include(teamwork, "Reuse the warm `orchestrator` and review-gate workers");
+  assert.include(teamwork, "[near compaction]");
+});

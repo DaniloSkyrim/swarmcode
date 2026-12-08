@@ -200,12 +200,16 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
             powerMonitor.getSystemIdleTime,
             powerMonitor.getSystemIdleState(IDLE_THRESHOLD_SECONDS),
             powerMonitor.isOnBatteryPower,
-            electronApp.getAppMetrics,
+            demand
+              ? electronApp.getAppMetrics
+              : Effect.succeed([] as ReadonlyArray<Electron.ProcessMetric>),
           ],
           { concurrency: "unbounded" },
         );
-        // One Electron sampler preserves the shared CPU measurement interval.
-        yield* rendererHistory.recordMetrics(metrics);
+        // Only walk Electron process metrics and record renderer history when diagnostics are demanded.
+        if (demand) {
+          yield* rendererHistory.recordMetrics(metrics);
+        }
         const polledLocked =
           systemIdleState === "unknown"
             ? currentPower.locked

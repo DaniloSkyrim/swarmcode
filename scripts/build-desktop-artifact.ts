@@ -21,8 +21,18 @@ import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/rela
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
-import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
+
+const gnomeCaptureBundle = {
+  uuid: "snap-shot@t3.codes",
+  files: [
+    "metadata.json",
+    "extension.js",
+    "captureService.js",
+    "captureFeedback.js",
+    "feedbackGeometry.js",
+  ],
+} as const;
 
 import {
   ReleasePackageManifestError,
@@ -44,9 +54,6 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
-import { r3ReleaseFeed, R3_RELEASE_TEAM } from "@t3tools/shared/r3ReleaseFeed";
-import { planR3Release, r3AppImageArtifactName } from "./r3-release/model.ts";
-import { r3WindowsBuildConfig } from "./r3-release/windowsIdentity.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2978,27 +2985,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
-  // Linux and Windows R3 builds are unsigned, so one at an R3 release version is a release build.
-  const r3Release =
-    flavor === "r3" &&
-    ((platform === "mac" && signed) || platform === "linux" || platform === "win")
-      ? planR3Release(`v${version}`)
-      : undefined;
-  if (flavor === "r3" && platform === "mac" && signed && !r3Release) {
-    return yield* new BuildCommandFailedError({
-      command: "configure signed R3 desktop build",
-      exitCode: 1,
-      stderrTail: "A signed R3 desktop build requires an R3 release version.",
-    });
-  }
-  const updateChannel = r3Release?.channel ?? resolveDesktopUpdateChannel(version);
+  const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (r3Release) {
-    buildConfig.publish = [r3ReleaseFeed(r3Release.channel)];
-    // Runs the server compile cache hook too, after electron-builder writes app-update.yml.
-    buildConfig.afterPack = (yield* Path.Path).join(yield* RepoRoot, "scripts/r3-after-pack.cjs");
-  } else if (flavor !== "r3" && !isDesktopPreviewVersion(version)) {
+  if (flavor !== "r3" && !isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -3070,18 +3060,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
               },
             ]),
       ],
-      ...(r3Release
-        ? { identity: `(${R3_RELEASE_TEAM})`, forceCodeSigning: true, notarize: true }
-        : flavor === "r3"
-          ? {
-              identity: "-",
-              hardenedRuntime: false,
-              notarize: false,
-              sign: path.join(repoRoot, "scripts/sign-macos.ts"),
-            }
-          : signed
-            ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
-            : {}),
+      ...(flavor === "r3"
+        ? {
+            identity: "-",
+            hardenedRuntime: false,
+            notarize: false,
+            sign: path.join(repoRoot, "scripts/sign-macos.ts"),
+          }
+        : signed
+          ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
+          : {}),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
@@ -3106,8 +3094,6 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         { x: 474, y: 214, type: "link", path: "/Applications" },
       ],
       iconSize: 120,
-      // The release script staples the DMG after packaging. The updater uses the ZIP's hashes.
-      ...(r3Release ? { sign: true, writeUpdateInfo: false } : {}),
       iconTextSize: 12,
     };
   }
@@ -3145,11 +3131,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     // electron-updater replaces an installed AppImage in place only when its name has no x.y.z version.
     if (buildConfig.publish) {
       buildConfig.appImage = {
-        artifactName: r3Release
-          ? r3AppImageArtifactName(r3Release.channel)
-          : updateChannel === "nightly"
-            ? "T3-Code-Nightly-${arch}.${ext}"
-            : "T3-Code-${arch}.${ext}",
+        artifactName:
+          updateChannel === "nightly" ? "T3-Code-Nightly-${arch}.${ext}" : "T3-Code-${arch}.${ext}",
       };
     }
     buildConfig.deb = {
@@ -3203,8 +3186,6 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       };
     }
     buildConfig.win = winConfig;
-    if (flavor === "r3")
-      Object.assign(buildConfig, r3WindowsBuildConfig(buildConfig.nsis, winConfig));
   }
 
   return buildConfig;

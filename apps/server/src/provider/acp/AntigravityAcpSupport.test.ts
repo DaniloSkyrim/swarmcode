@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -20,6 +22,7 @@ import {
   antigravitySessionMode,
   buildAntigravityPrompt,
   waitForAntigravityProfileMcpServers,
+  resolveAntigravityProfileMcpWaitTimeoutMs,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -587,6 +590,168 @@ it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
       yield* Deferred.await(secondCheck);
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(fiber);
+    }),
+  );
+
+  it.effect("resolves timeout from env with 5000ms default", () =>
+    Effect.sync(() => {
+      expect(resolveAntigravityProfileMcpWaitTimeoutMs({})).toBe(5_000);
+      expect(
+        resolveAntigravityProfileMcpWaitTimeoutMs({
+          T3CODE_ANTIGRAVITY_MCP_WAIT_TIMEOUT_MS: "7500",
+        }),
+      ).toBe(7_500);
+      expect(
+        resolveAntigravityProfileMcpWaitTimeoutMs({
+          T3CODE_ANTIGRAVITY_MCP_WAIT_TIMEOUT_MS: "invalid",
+        }),
+      ).toBe(5_000);
+    }),
+  );
+
+  it.effect(
+    "waits past 1500ms for slow cold MCP startup and does not poison on single timeout",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* writeProfile({ slow: spawnedAt - 1_000 });
+        const mcpDir = path.join(profile, "antigravity-acp", "mcp", "slow");
+        const staleInfo = yield* fs.stat(mcpDir);
+        let currentInfo = staleInfo;
+        let checks = 0;
+        const firstSessionStarted = yield* Deferred.make<void>();
+
+        // Session 1 times out on a single cold start.
+        const firstFiber = yield* Effect.forkChild(
+          waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              stat: (target) =>
+                target === mcpDir
+                  ? Effect.sync(() => {
+                      checks += 1;
+                      return currentInfo;
+                    }).pipe(Effect.tap(() => Deferred.succeed(firstSessionStarted, undefined)))
+                  : fs.stat(target),
+            }),
+          ),
+        );
+        yield* Deferred.await(firstSessionStarted);
+        yield* TestClock.adjust("5100 millis");
+        yield* Fiber.join(firstFiber);
+        expect(checks).toBeGreaterThan(1);
+
+        // Session 2 MUST still wait (no 120s negative-cache poisoning after a single timeout),
+        // and succeed when the server finishes loading at 2.5s (> old 1.5s cap).
+        let session2Checks = 0;
+        const secondSessionStarted = yield* Deferred.make<void>();
+        const readyMtime = DateTime.toDateUtc(DateTime.makeUnsafe(spawnedAt + 2_500));
+        const secondFiber = yield* Effect.forkChild(
+          waitForAntigravityProfileMcpServers(profile, spawnedAt + 100).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              stat: (target) =>
+                target === mcpDir
+                  ? Effect.sync(() => {
+                      session2Checks += 1;
+                      return currentInfo;
+                    }).pipe(Effect.tap(() => Deferred.succeed(secondSessionStarted, undefined)))
+                  : fs.stat(target),
+            }),
+          ),
+        );
+        yield* Deferred.await(secondSessionStarted);
+        yield* TestClock.adjust("2500 millis");
+        expect(session2Checks).toBeGreaterThan(1);
+        currentInfo = { ...staleInfo, mtime: Option.some(readyMtime) };
+        yield* TestClock.adjust("100 millis");
+        yield* Fiber.join(secondFiber);
+      }),
+  );
+
+  it.effect("prevents sibling-session mtime >= spawnedAt false positives", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* writeProfile({ shared: spawnedAt - 1_000 });
+      const mcpDir = path.join(profile, "antigravity-acp", "mcp", "shared");
+      const baseInfo = yield* fs.stat(mcpDir);
+
+      // Session A finishes at spawnedAt + 200 and claims that mtime.
+      const sessionAMtime = DateTime.toDateUtc(DateTime.makeUnsafe(spawnedAt + 200));
+      let currentInfo = { ...baseInfo, mtime: Option.some(sessionAMtime) };
+      yield* waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) => (target === mcpDir ? Effect.succeed(currentInfo) : fs.stat(target)),
+        }),
+      );
+
+      // Sibling Session B spawned at spawnedAt + 50 sees mtime (spawnedAt + 200) >= B.spawnedAt,
+      // but that mtime was already claimed by Session A so Session B must keep polling until its own write.
+      let sessionBChecks = 0;
+      let sessionBDone = false;
+      const sessionBFirstCheck = yield* Deferred.make<void>();
+      const sessionBFiber = yield* Effect.forkChild(
+        waitForAntigravityProfileMcpServers(profile, spawnedAt + 50).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (target) =>
+              target === mcpDir
+                ? Effect.sync(() => {
+                    sessionBChecks += 1;
+                    return currentInfo;
+                  }).pipe(Effect.tap(() => Deferred.succeed(sessionBFirstCheck, undefined)))
+                : fs.stat(target),
+          }),
+          Effect.tap(() => Effect.sync(() => (sessionBDone = true))),
+        ),
+      );
+      yield* Deferred.await(sessionBFirstCheck);
+      yield* TestClock.adjust("200 millis");
+      expect(sessionBChecks).toBeGreaterThan(1);
+      expect(sessionBDone).toBe(false);
+
+      // Now Session B's own agy process rewrites the directory with a newer mtime.
+      currentInfo = {
+        ...baseInfo,
+        mtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(spawnedAt + 400))),
+      };
+      yield* TestClock.adjust("100 millis");
+      yield* Fiber.join(sessionBFiber);
+      expect(sessionBDone).toBe(true);
+    }),
+  );
+
+  it.effect("skips waiting for servers with genuinely missing explicit binary paths", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(profile, "config"));
+      yield* fs.writeFileString(
+        path.join(profile, "config", "mcp_config.json"),
+        JSON.stringify({
+          mcpServers: {
+            broken: { command: path.join(profile, "does-not-exist", "bin") },
+          },
+        }),
+      );
+      let mcpStatCalls = 0;
+      const mcpDir = path.join(profile, "antigravity-acp", "mcp", "broken");
+      yield* waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) =>
+            target === mcpDir
+              ? Effect.sync(() => {
+                  mcpStatCalls += 1;
+                }).pipe(Effect.andThen(fs.stat(target)))
+              : fs.stat(target),
+        }),
+      );
+      expect(mcpStatCalls).toBe(0);
     }),
   );
 });

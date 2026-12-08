@@ -124,7 +124,7 @@ const dataVariables = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XD
  * `systemd-run` arguments that give a unit the caller's graphical session. A caller without a
  * display (an SSH shell) leaves the user manager's own desktop session in place.
  */
-export function systemdSessionArguments(env: Readonly<Record<string, string | undefined>>) {
+function systemdSessionArguments(env: Readonly<Record<string, string | undefined>>) {
   const own = env.DISPLAY || env.WAYLAND_DISPLAY;
   return [
     ...dataVariables.flatMap((name) => (env[name] ? [`--setenv=${name}=${env[name]}`] : [])),
@@ -137,7 +137,7 @@ export function systemdSessionArguments(env: Readonly<Record<string, string | un
 }
 
 /** systemd expands `%` specifiers in unit properties; refuse values it would rewrite. */
-export const isSystemdSafe = (values: ReadonlyArray<string>) =>
+const isSystemdSafe = (values: ReadonlyArray<string>) =>
   values.find((value) => /[%\n\r\0]/.test(value)) === undefined;
 
 /** Runs the updater body as a transient user service, so quitting R3 or a terminal cannot stop it. */

@@ -1,8 +1,6 @@
 packages:
   - apps/*
   - apps/mobile-nitro/Modules/*
-  - evals
-  - infra/*
   - oxlint-plugin-t3code
   - packages/*
   - scripts
@@ -124,7 +122,6 @@ overrides:
   expo-audio: 58.0.12
   expo-network: 58.0.5
   "@clerk/expo-native-components": 1.0.0
-  "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
   "@ff-labs/fff-node": 0.11.0
@@ -255,7 +252,6 @@ patchedDependencies:
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
-  "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
@@ -284,8 +280,6 @@ patchedDependencies:
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
   # before that frame is drawn, instead of a frame later.
   expo-modules-core@58.1.0: patches/expo-modules-core@58.1.0.patch
-  # Observe the owned host exit independently of descendants retaining its stdio.
-  "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
@@ -293,11 +287,6 @@ patchedDependencies:
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
-  # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
-  # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
-  "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
-  # A failed Artifacts.cached effect hangs every later caller: https://github.com/alchemy-run/alchemy/issues/2981
-  alchemy@2.0.0-beta.85: patches/alchemy@2.0.0-beta.85.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
@@ -354,12 +343,6 @@ permissions:
     skills: false
   nitro-ui-cli:
     skills: false
-
-# @cursor/sdk finds its platform package (sandbox helper, rg, tree-sitter) by
-# walking up from the entry script for node_modules/@cursor/sdk-<platform>-<arch>.
-# pnpm keeps optional deps inside the virtual store, so hoist it to the root.
-publicHoistPattern:
-  - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
   - "@legendapp/list@3.9.0"

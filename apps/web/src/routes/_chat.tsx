@@ -1,6 +1,7 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
-import { AgyGlobalShortcuts, AgyNeedsYouDrawer } from "../agy/needs-you";
+import { AgyGlobalShortcuts } from "../agy/needs-you/AgyGlobalShortcuts";
+import { AgyNeedsYouDrawer } from "../agy/needs-you/AgyNeedsYouDrawer";
 import { AgyNotificationCoordinator } from "../agy/notifications";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";

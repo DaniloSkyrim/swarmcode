@@ -4239,15 +4239,14 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
 
   it.effect("does not apply a picked session mode above the thread's runtime mode", () =>
     Effect.gen(function* () {
-      assert.deepEqual(yield* modesSetFor("yolo", { runtimeMode: "approval-required" }), [
-        "default",
-      ]);
+      // Starting in "default" skips redundant set_mode("default") and refuses to elevate to "yolo"/"auto_edit".
+      assert.deepEqual(yield* modesSetFor("yolo", { runtimeMode: "approval-required" }), []);
       assert.deepEqual(
         yield* modesSetFor("auto_edit", {
           runtimeMode: "approval-required",
           maxRuntimeMode: "auto-accept-edits",
         }),
-        ["default"],
+        [],
       );
       // A narrower mode is still the user's to pick.
       assert.deepEqual(yield* modesSetFor("default", { runtimeMode: "auto-accept-edits" }), [
@@ -5019,5 +5018,180 @@ describe("AntigravityAdapterV2 context window cap and auto-compact threshold", (
           compactsAutomatically: true,
         });
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "inherits source sessionPrefixProfile on forked threads so system prompt append matches byte-for-byte and enables interceptor plan mode",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const appends: Array<string | undefined> = [];
+        const stubRuntime = {
+          prompt: () => Effect.succeed({ stopReason: "end_turn" }),
+          cancel: Effect.void,
+        } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-fork-profile-test"),
+          random,
+          fileSystem,
+          path,
+          host: {
+            paths: { attachmentsDir: "/tmp/attachments" },
+          } as unknown as ProviderHost.ProviderHost["Service"],
+          selfInvocation: undefined as never,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              appends.push(input.sessionSystemPromptAppend);
+              return stubRuntime;
+            }),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        assert.isTrue(flavor.enforcePlanModeViaInterceptors);
+        assert.isTrue(flavor.acceptsUnadvertisedHttpMcp);
+
+        const coordinatorThreadId = ThreadId.make("thread-antigravity-fork-coord");
+        const forkedWorkerThreadId = ThreadId.make("thread-antigravity-fork-worker");
+        const coordinatorProfile = {
+          isSwarmMember: false,
+          hasT3Mcp: true,
+          hasDeviceTools: false,
+          toolExposure: "deferred-proxy" as const,
+          includeSwarmTools: true,
+          systemPromptHash: "hash-coord",
+        };
+        const projection = {
+          findThread: (id: ThreadId) =>
+            Effect.succeed(
+              id === coordinatorThreadId
+                ? {
+                    id: coordinatorThreadId,
+                    lineage: {
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                      rootThreadId: coordinatorThreadId,
+                      swarmMember: false,
+                    },
+                  }
+                : {
+                    id: forkedWorkerThreadId,
+                    lineage: {
+                      parentThreadId: coordinatorThreadId,
+                      relationshipToParent: "fork",
+                      rootThreadId: coordinatorThreadId,
+                      swarmMember: true,
+                    },
+                  },
+            ),
+          getThreadRecords: (id: ThreadId) =>
+            Effect.succeed(
+              id === coordinatorThreadId
+                ? {
+                    thread: {
+                      id: coordinatorThreadId,
+                      activeProviderThreadId: "pt-coord",
+                      forkedFrom: null,
+                      lineage: {
+                        parentThreadId: null,
+                        relationshipToParent: null,
+                        rootThreadId: coordinatorThreadId,
+                        swarmMember: false,
+                      },
+                    },
+                    providerThreads: [
+                      {
+                        id: "pt-coord",
+                        nativeMetadata: { sessionPrefixProfile: coordinatorProfile },
+                      },
+                    ],
+                  }
+                : {
+                    thread: {
+                      id: forkedWorkerThreadId,
+                      activeProviderThreadId: null,
+                      forkedFrom: {
+                        type: "run",
+                        threadId: coordinatorThreadId,
+                      },
+                      lineage: {
+                        parentThreadId: coordinatorThreadId,
+                        relationshipToParent: "fork",
+                        rootThreadId: coordinatorThreadId,
+                        swarmMember: true,
+                      },
+                    },
+                    providerThreads: [],
+                  },
+            ),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"];
+
+        yield* flavor
+          .makeRuntime({
+            threadId: coordinatorThreadId,
+            cwd: process.cwd(),
+            hasT3Mcp: true,
+            mcpServers: [],
+          } as unknown as Parameters<typeof flavor.makeRuntime>[0])
+          .pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projection));
+        yield* flavor
+          .makeRuntime({
+            threadId: forkedWorkerThreadId,
+            cwd: process.cwd(),
+            hasT3Mcp: true,
+            mcpServers: [],
+          } as unknown as Parameters<typeof flavor.makeRuntime>[0])
+          .pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projection));
+
+        assert.isDefined(appends[0]);
+        assert.strictEqual(appends[1], appends[0]);
+        assert.notInclude(appends[0]!, "ACP fallback");
+        assert.notInclude(appends[0]!, "[Swarmcode Orchestrator: Planning Phase]");
+
+        // An orchestrator-model thread embeds orchestrator planner rules directly in systemPrompt.append.
+        const orchestratorThreadId = ThreadId.make("thread-antigravity-orchestrator-sysprompt");
+        const orchestratorProjection = {
+          findThread: () =>
+            Effect.succeed({
+              id: orchestratorThreadId,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: orchestratorThreadId,
+                swarmMember: false,
+              },
+            }),
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                id: orchestratorThreadId,
+                activeProviderThreadId: null,
+                forkedFrom: null,
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("antigravity-fork-profile-test"),
+                  model: "antigravity-orchestrator",
+                },
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: orchestratorThreadId,
+                  swarmMember: false,
+                },
+              },
+              providerThreads: [],
+            }),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"];
+        yield* flavor
+          .makeRuntime({
+            threadId: orchestratorThreadId,
+            cwd: process.cwd(),
+            hasT3Mcp: true,
+            mcpServers: [],
+          } as unknown as Parameters<typeof flavor.makeRuntime>[0])
+          .pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, orchestratorProjection));
+        assert.isDefined(appends[2]);
+        assert.include(appends[2]!, "[Swarmcode Orchestrator: Planning Phase]");
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

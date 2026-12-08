@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpServer } from "effect/http";
 
-import { run } from "../../scenarios/shell.ts";
+import { run } from "./shell.ts";
 import { competingBetween, round, type MachineState } from "./report.ts";
 
 export class MetricsError extends Schema.TaggedError<MetricsError>()("MetricsError", {

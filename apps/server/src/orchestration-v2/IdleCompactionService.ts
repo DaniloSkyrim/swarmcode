@@ -375,8 +375,13 @@ export const make = Effect.gen(function* () {
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
+    const domainEvents =
+      Object.hasOwn(orchestrator, "streamDomainEventsByTypes") &&
+      typeof orchestrator.streamDomainEventsByTypes === "function"
+        ? orchestrator.streamDomainEventsByTypes(["run.updated"])
+        : orchestrator.streamDomainEvents;
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+      Stream.runForEach(domainEvents, (event) =>
         event.type === "run.updated" && event.payload.status === "completed"
           ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload.id))
           : Effect.void,

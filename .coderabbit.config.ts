@@ -7,20 +7,13 @@ const DOC_RULES = [
   {
     files: "SECURITY.md",
     applyTo:
-      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/guest,apps/server/src/assets,apps/server/src/peer,apps/server/src/cloud,apps/server/src/policy,infra/relay/src}/**/*.ts",
+      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/guest,apps/server/src/assets,apps/server/src/peer,apps/server/src/cloud,apps/server/src/policy}/**/*.ts",
     instructions:
       "Check security boundary changes against the trust model and real-finding criteria in SECURITY.md.",
   },
   {
-    files: "docs/internals/15_testing.md",
-    applyTo: "{apps,packages,infra}/**/*.{ts,tsx}",
-    path: "**/*.test.*",
-    instructions:
-      "Hold changed tests to the rules in docs/internals/15_testing.md. Request tests only as those rules allow.",
-  },
-  {
     files: "AGENTS.md",
-    applyTo: "docs/internals/**/*.md",
+    applyTo: "docs/**/*.md",
     instructions:
       "Keep internal docs minimal and limited to durable decisions that cannot be expressed in code, types, lints, or tests.",
   },

@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  ANTIGRAVITY_ORCHESTRATOR_MODEL,
   type AgyActiveSwarmsSnapshot,
   type AgySwarmSnapshot,
   EventId,
@@ -138,6 +139,13 @@ const withSwarmHarness = <A, E>(
       readonly commandId?: string;
       readonly messageId?: string;
     }>;
+    readonly steered: Array<{
+      readonly threadId: ThreadId;
+      readonly text: string;
+      readonly commandId: string;
+      readonly messageId: string;
+      readonly senderThreadId?: ThreadId;
+    }>;
     readonly launchedPrompts: Array<{
       readonly threadId: ThreadId;
       readonly text: string;
@@ -199,12 +207,18 @@ const withSwarmHarness = <A, E>(
     readonly domainSubscriptionCount: () => number;
     readonly awaitDomainSubscription: () => Effect.Effect<void>;
     readonly nextWake: () => Effect.Effect<void>;
+    readonly awaitSteers: (count?: number) => Effect.Effect<void>;
     readonly nextLaunch: () => Effect.Effect<void>;
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
   options?: {
     readonly tuning?: AgySwarm.AgySwarmTuning;
     readonly providers?: ReadonlyArray<unknown>;
     readonly onGetThreadShell?: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly enableActiveSteering?: boolean;
+    readonly onTrySteerActiveTurn?: (
+      input: ThreadManagementService.ThreadManagementTrySteerActiveTurnInput,
+      shell: OrchestrationV2ThreadShell | undefined,
+    ) => Effect.Effect<ThreadManagementService.ThreadManagementTrySteerActiveTurnResult>;
   },
 ) =>
   Effect.scoped(
@@ -221,6 +235,13 @@ const withSwarmHarness = <A, E>(
         readonly text: string;
         readonly commandId?: string;
         readonly messageId?: string;
+      }> = [];
+      const steered: Array<{
+        readonly threadId: ThreadId;
+        readonly text: string;
+        readonly commandId: string;
+        readonly messageId: string;
+        readonly senderThreadId?: ThreadId;
       }> = [];
       const launchedPrompts: Array<{
         readonly threadId: ThreadId;
@@ -242,6 +263,7 @@ const withSwarmHarness = <A, E>(
         readonly interactionMode?: string;
       }> = [];
       let wakeSignal = yield* Deferred.make<void>();
+      const steerQueue = yield* Queue.unbounded<void>();
       let launchSignal = yield* Deferred.make<void>();
       const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
       const eventsSubscribed = yield* Deferred.make<void>();
@@ -276,6 +298,60 @@ const withSwarmHarness = <A, E>(
             wakeSignal = yield* Deferred.make<void>();
             return {} as never;
           }),
+        ...(options?.enableActiveSteering === true || options?.onTrySteerActiveTurn !== undefined
+          ? {
+              trySteerActiveTurn: (
+                input: ThreadManagementService.ThreadManagementTrySteerActiveTurnInput,
+              ): Effect.Effect<ThreadManagementService.ThreadManagementTrySteerActiveTurnResult> => {
+                const shell = shells.get(input.threadId);
+                if (options?.onTrySteerActiveTurn !== undefined) {
+                  return options.onTrySteerActiveTurn(input, shell).pipe(
+                    Effect.tap((result) =>
+                      result.steered
+                        ? Effect.sync(() => {
+                            steered.push({
+                              threadId: input.threadId,
+                              text: input.text,
+                              commandId: input.commandId,
+                              messageId: input.messageId,
+                              ...(input.senderThreadId !== undefined
+                                ? { senderThreadId: input.senderThreadId }
+                                : {}),
+                            });
+                          }).pipe(Effect.andThen(Queue.offer(steerQueue, undefined)))
+                        : Effect.void,
+                    ),
+                  );
+                }
+                if (
+                  shell === undefined ||
+                  shell.status !== "running" ||
+                  shell.activeRunId === null
+                ) {
+                  return Effect.succeed({
+                    steered: false,
+                    reason: "no_steerable_run",
+                  } as const);
+                }
+                steered.push({
+                  threadId: input.threadId,
+                  text: input.text,
+                  commandId: input.commandId,
+                  messageId: input.messageId,
+                  ...(input.senderThreadId !== undefined
+                    ? { senderThreadId: input.senderThreadId }
+                    : {}),
+                });
+                return Queue.offer(steerQueue, undefined).pipe(
+                  Effect.as({
+                    steered: true,
+                    runId: shell.activeRunId,
+                    dispatch: { sequence: steered.length, storedEvents: [] },
+                  } as const),
+                );
+              },
+            }
+          : {}),
         dispatch: (command: {
           readonly type?: string;
           readonly commandId?: string;
@@ -441,6 +517,7 @@ const withSwarmHarness = <A, E>(
         workerId,
         stateDir,
         sent,
+        steered,
         launchedPrompts,
         cancelledPreparations,
         removedWorktrees,
@@ -572,6 +649,10 @@ const withSwarmHarness = <A, E>(
         domainSubscriptionCount: () => domainSubscriptions,
         awaitDomainSubscription: () => Deferred.await(eventsSubscribed),
         nextWake: () => Deferred.await(wakeSignal),
+        awaitSteers: (count = 1) =>
+          count <= 0
+            ? Effect.void
+            : Effect.repeat(Queue.take(steerQueue), { times: count - 1 }).pipe(Effect.asVoid),
         nextLaunch: () => Deferred.await(launchSignal),
       });
     }),
@@ -2106,11 +2187,12 @@ it.effect(
 );
 
 it.effect(
-  "caps near-compaction threshold at 140k for large context windows and surfaces pressure in coordinator wakes",
+  "scales near-compaction threshold by autoCompactThreshold (85%) or maxContextTokens (75%) instead of capping at 140k",
   () =>
     withSwarmHarness(
       ({ swarm, coordinatorId, workerId, sent, emitProviderThreadContext, nextWake }) =>
         Effect.gen(function* () {
+          // 150k / 452k (~33%) must NOT trigger [near compaction].
           yield* emitProviderThreadContext(workerId, {
             usedTokens: 150_000,
             maxTokens: 452_144,
@@ -2119,8 +2201,20 @@ it.effect(
           yield* Effect.yieldNow;
           yield* swarm.read(coordinatorId, {});
 
-          const statusText = yield* swarm.status(coordinatorId);
-          assert.include(statusText, "ctx ~150k/452k [near compaction]");
+          const healthyStatus = yield* swarm.status(coordinatorId);
+          assert.include(healthyStatus, "ctx ~150k/452k");
+          assert.notInclude(healthyStatus, "[near compaction]");
+
+          // 340k / 452k (>75%) triggers [near compaction] and surfaces context pressure in coordinator wakes.
+          yield* emitProviderThreadContext(workerId, {
+            usedTokens: 340_000,
+            maxTokens: 452_144,
+          });
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          const pressureStatus = yield* swarm.status(coordinatorId);
+          assert.include(pressureStatus, "ctx ~340k/452k [near compaction]");
 
           const wake = nextWake();
           yield* swarm.post(workerId, { text: "@coordinator finished slice 1" });
@@ -2128,11 +2222,50 @@ it.effect(
           assert.lengthOf(sent, 1);
           assert.include(
             sent[0]!.text,
-            "Context pressure: @worker (ctx ~150k/452k [near compaction])",
+            "Context pressure: @worker (ctx ~340k/452k [near compaction])",
           );
         }),
     ),
 );
+
+it("isNearCompaction uses autoCompactThreshold (85%), maxContextTokens (75%), and 140k fallback only when unknown", () => {
+  const base = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedInputTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    turns: 0,
+  };
+  assert.isFalse(
+    AgySwarm.isNearCompaction({ ...base, lastContextTokens: 140_000, maxContextTokens: 550_000 }),
+  );
+  assert.isFalse(
+    AgySwarm.isNearCompaction({ ...base, lastContextTokens: 380_000, maxContextTokens: 550_000 }),
+  );
+  assert.isTrue(
+    AgySwarm.isNearCompaction({ ...base, lastContextTokens: 413_000, maxContextTokens: 550_000 }),
+  );
+  assert.isFalse(
+    AgySwarm.isNearCompaction({
+      ...base,
+      lastContextTokens: 330_000,
+      maxContextTokens: 550_000,
+      autoCompactThreshold: 400_000,
+    }),
+  );
+  assert.isTrue(
+    AgySwarm.isNearCompaction({
+      ...base,
+      lastContextTokens: 340_000,
+      maxContextTokens: 550_000,
+      autoCompactThreshold: 400_000,
+    }),
+  );
+  assert.isTrue(
+    AgySwarm.isNearCompaction({ ...base, lastContextTokens: 140_000, maxContextTokens: null }),
+  );
+});
 
 it.effect(
   "detects rapid compaction loops on a worker, flags status, and alerts both worker and coordinator wakes",
@@ -5270,4 +5403,692 @@ it.effect(
           assert.lengthOf(quotaPosts, 1);
         }),
     ),
+);
+
+it.effect(
+  "renders top-level sharedBrief identically before <worker_identity> across heterogeneous workers:[...]",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, launchedPrompts }) =>
+      Effect.gen(function* () {
+        const before = launchedPrompts.length;
+        yield* swarm.add(coordinatorId, {
+          sharedBrief: "Shared architecture constraints and test commands.",
+          workers: [
+            { name: "alpha", brief: "Own parser module." },
+            { name: "beta", brief: "Own formatter module." },
+          ],
+        });
+        assert.lengthOf(launchedPrompts, before + 2);
+        const promptA = launchedPrompts[before]!.text;
+        const promptB = launchedPrompts[before + 1]!.text;
+        const identityTag = "<worker_identity>";
+        const prefixA = promptA.slice(0, promptA.indexOf(identityTag));
+        const prefixB = promptB.slice(0, promptB.indexOf(identityTag));
+        assert.include(
+          prefixA,
+          "## Shared brief\nShared architecture constraints and test commands.",
+        );
+        assert.strictEqual(prefixA, prefixB);
+        assert.include(promptA, "## Your part\nOwn parser module.");
+        assert.include(promptB, "## Your part\nOwn formatter module.");
+      }),
+    ),
+);
+
+it.effect(
+  "injects coordinatorHint only on wake 1 or after compaction, not periodically every 5 wakes",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId, sent, setStatus, emitRunStatus }) =>
+      Effect.gen(function* () {
+        for (let round = 1; round <= 6; round += 1) {
+          yield* swarm.post(workerId, { text: `@coordinator update ${round}` });
+          setStatus(coordinatorId, "completed");
+          yield* emitRunStatus(coordinatorId, "completed");
+          yield* Effect.yieldNow;
+        }
+        assert.lengthOf(sent, 6);
+        assert.include(sent[0]!.text, "Coordinator: keep turn short");
+        for (let idx = 1; idx < 6; idx += 1) {
+          assert.notInclude(
+            sent[idx]!.text,
+            "Coordinator: keep turn short",
+            `wake ${idx + 1} must not re-inject coordinatorHint without compaction`,
+          );
+        }
+      }),
+    ),
+);
+
+it.effect(
+  "prunes completed swarm state, fires onSwarmWorkerReleased for non-coordinator workers, and tracks live worker count",
+  () =>
+    withSwarmHarness(({ swarm, coordinatorId, workerId, stateDir }) =>
+      Effect.gen(function* () {
+        assert.strictEqual(AgySwarm.getActiveSwarmLiveWorkerCount(stateDir), 1);
+        const released: Array<ThreadId> = [];
+        const unsubscribe = AgySwarm.onSwarmWorkerReleased(stateDir, (tid) => {
+          released.push(tid);
+        });
+        try {
+          yield* swarm.post(coordinatorId, { text: "[done] shipped cleanly" });
+          assert.strictEqual(AgySwarm.getActiveSwarmLiveWorkerCount(stateDir), 0);
+          assert.deepStrictEqual(released, [workerId]);
+          const snap = yield* swarm.snapshot(coordinatorId);
+          assert.isNotNull(snap?.doneAt);
+        } finally {
+          unsubscribe();
+        }
+      }),
+    ),
+);
+
+it.effect(
+  "auto-steers working workers on direct coordinator/manager/user mentions after debounce with [swarm steer] and skips captureDirtyBaseline",
+  () => {
+    const gitCalls: Array<ReadonlyArray<string>> = [];
+    return withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, steered, setStatus, awaitSteers }) =>
+        Effect.gen(function* () {
+          // Add a delegated manager and an owns-scoped worker (so captureDirtyBaseline would run on ring()).
+          yield* swarm.add(coordinatorId, {
+            workers: [
+              { name: "lead", brief: "manage group", manager: true },
+              { name: "impl-1", brief: "own parser", owns: ["src/parser.ts"] },
+              { name: "impl-2", brief: "own lexer", owns: ["src/lexer.ts"] },
+            ],
+          });
+          const snap = yield* swarm.snapshot(coordinatorId);
+          const leadId = snap!.members.find((m) => m.name === "lead")!.threadId;
+          const impl1Id = snap!.members.find((m) => m.name === "impl-1")!.threadId;
+          const impl2Id = snap!.members.find((m) => m.name === "impl-2")!.threadId;
+          setStatus(workerId, "running");
+          setStatus(impl1Id, "running");
+          setStatus(impl2Id, "running");
+          gitCalls.length = 0;
+
+          // 1. Direct coordinator mention -> debounced 1500ms steer
+          yield* swarm.post(coordinatorId, { text: "@worker switch to strategy B" });
+          assert.lengthOf(steered, 0);
+          assert.lengthOf(sent, 0);
+          yield* TestClock.adjust("1400 millis");
+          assert.lengthOf(steered, 0);
+          yield* TestClock.adjust("200 millis");
+          yield* awaitSteers(1);
+          assert.lengthOf(steered, 1);
+          assert.strictEqual(steered[0]!.threadId, workerId);
+          assert.include(steered[0]!.text, "[swarm steer]");
+          assert.include(steered[0]!.text, "switch to strategy B");
+          assert.lengthOf(sent, 0);
+
+          // 2. Delegated manager @<group> mention -> steers impl-1 and impl-2 without captureDirtyBaseline
+          yield* swarm.post(leadId, { text: "@impl use strict schema validation" });
+          yield* TestClock.adjust("1600 millis");
+          yield* awaitSteers(2);
+          const implSteers = steered.filter(
+            (entry) => entry.threadId === impl1Id || entry.threadId === impl2Id,
+          );
+          assert.lengthOf(implSteers, 2);
+          for (const entry of implSteers) {
+            assert.include(entry.text, "[swarm steer]");
+            assert.include(entry.text, "use strict schema validation");
+          }
+          // captureDirtyBaseline must NOT be invoked for mid-turn steers.
+          assert.strictEqual(
+            gitCalls.some((args) => args.includes("--porcelain")),
+            false,
+            "mid-turn steer must never call captureDirtyBaseline",
+          );
+
+          // 3. Direct user mention -> steers working worker
+          yield* swarm.userPost(coordinatorId, { text: "@worker prioritize test coverage" });
+          yield* TestClock.adjust("1600 millis");
+          yield* awaitSteers(1);
+          assert.lengthOf(steered, 4);
+          assert.strictEqual(steered[3]!.threadId, workerId);
+          assert.include(steered[3]!.text, "prioritize test coverage");
+        }),
+      {
+        enableActiveSteering: true,
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+          gitRunner: (_cwd, args) =>
+            Effect.sync(() => {
+              gitCalls.push(args);
+              return { stdout: "", stderr: "", exitCode: 0 };
+            }),
+        },
+      },
+    );
+  },
+);
+
+it.effect(
+  "does NOT auto-steer on @all, @#channel, or routine peer chatter, but DOES steer on urgent peer @<worker> tag",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, steered, setStatus, emitRunStatus }) =>
+        Effect.gen(function* () {
+          yield* swarm.add(coordinatorId, { name: "peer", brief: "peer worker" });
+          yield* swarm.channel(coordinatorId, { op: "create", channel: "backend", topic: "api" });
+          yield* swarm.channel(coordinatorId, { op: "join", channel: "backend", name: "worker" });
+          yield* swarm.channel(coordinatorId, { op: "join", channel: "backend", name: "peer" });
+          const snap = yield* swarm.snapshot(coordinatorId);
+          const peerId = snap!.members.find((m) => m.name === "peer")!.threadId;
+
+          setStatus(workerId, "running");
+          setStatus(peerId, "running");
+
+          // Broadcast @all from coordinator -> MUST NOT steer
+          yield* swarm.post(coordinatorId, { text: "@all general status FYI" });
+          // Broadcast @#backend from coordinator -> MUST NOT steer
+          yield* swarm.post(coordinatorId, {
+            text: "@#backend channel broadcast",
+            channel: "backend",
+          });
+          // Routine peer mention -> MUST NOT steer
+          yield* swarm.post(peerId, { text: "@worker fyi I finished reading the docs" });
+          // Peer mention with urgent tag inside inline code span -> MUST NOT steer
+          yield* swarm.post(peerId, { text: "@worker check `[stop]` handling in parser" });
+
+          yield* TestClock.adjust("5 seconds");
+          assert.lengthOf(steered, 0);
+          assert.lengthOf(sent, 0);
+
+          // Urgent peer direct @worker mention -> MUST steer!
+          yield* swarm.post(peerId, { text: "@worker [blocked] schema mismatch in shared types" });
+          yield* TestClock.adjust("1600 millis");
+          assert.lengthOf(steered, 1);
+          assert.strictEqual(steered[0]!.threadId, workerId);
+          assert.include(steered[0]!.text, "[swarm steer]");
+          assert.include(steered[0]!.text, "[blocked] schema mismatch");
+
+          // When worker finishes, already-delivered posts are NOT double-delivered via ring().
+          setStatus(workerId, "completed");
+          yield* emitRunStatus(workerId, "completed");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          assert.lengthOf(sent, 0);
+        }),
+      {
+        enableActiveSteering: true,
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+        },
+      },
+    ),
+);
+
+it.effect(
+  "NEVER auto-steers the coordinator even while running (preserving batch_done and wake coalescing)",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, steered, setStatus, emitRunStatus, nextWake }) =>
+        Effect.gen(function* () {
+          setStatus(coordinatorId, "running");
+          yield* swarm.post(workerId, { text: "@coordinator [blocked] need decision now" });
+          yield* swarm.userPost(coordinatorId, { text: "@coordinator [urgent] check this" });
+          yield* TestClock.adjust("5 seconds");
+          assert.lengthOf(steered, 0);
+          assert.lengthOf(sent, 0);
+
+          // Once coordinator finishes its turn, turn-end ring() delivers normally.
+          const wake = nextWake();
+          setStatus(coordinatorId, "completed");
+          yield* emitRunStatus(coordinatorId, "completed");
+          yield* wake;
+          assert.lengthOf(sent, 1);
+          assert.strictEqual(sent[0]!.threadId, coordinatorId);
+          assert.include(sent[0]!.text, "[swarm]");
+          assert.notInclude(sent[0]!.text, "[swarm steer]");
+        }),
+      {
+        enableActiveSteering: true,
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+        },
+      },
+    ),
+);
+
+it.effect(
+  "safely skips mid-turn steering for parked (swarm_wait), paused, antigravity-orchestrator, and unsupported capability sessions, falling back to turn-end ring()",
+  () => {
+    let capabilityRejectReason: ThreadManagementService.ThreadManagementTrySteerActiveTurnReason | null =
+      null;
+    return withSwarmHarness(
+      ({
+        swarm,
+        coordinatorId,
+        workerId,
+        sent,
+        steered,
+        setStatus,
+        setModelSelection,
+        emitRunStatus,
+        nextWake,
+      }) =>
+        Effect.gen(function* () {
+          yield* swarm.add(coordinatorId, {
+            workers: [
+              { name: "paused-w", brief: "paused" },
+              { name: "orch-w", brief: "orchestrator model" },
+              { name: "cap-w", brief: "unsupported capabilities" },
+            ],
+          });
+          const snap = yield* swarm.snapshot(coordinatorId);
+          const pausedId = snap!.members.find((m) => m.name === "paused-w")!.threadId;
+          const orchId = snap!.members.find((m) => m.name === "orch-w")!.threadId;
+          const capId = snap!.members.find((m) => m.name === "cap-w")!.threadId;
+
+          // 1. Parked (swarm_wait) worker: NOT steered.
+          setStatus(workerId, "running");
+          const waitFiber = yield* swarm
+            .wait(workerId, { timeoutSeconds: 30, mentionsOnly: true })
+            .pipe(Effect.forkChild);
+          yield* Effect.yieldNow;
+          yield* swarm.post(coordinatorId, { text: "@worker update while parked" });
+          const waited = yield* Fiber.join(waitFiber);
+          assert.include(waited.posts, "update while parked");
+          yield* TestClock.adjust("2 seconds");
+          assert.lengthOf(steered, 0);
+
+          // 2. Paused worker: NOT steered.
+          yield* swarm.pause(coordinatorId, { name: "paused-w", reason: "hold" });
+          setStatus(pausedId, "running");
+          yield* swarm.post(coordinatorId, { text: "@paused-w mention while paused" });
+          yield* TestClock.adjust("2 seconds");
+          assert.lengthOf(steered, 0);
+
+          // 3. antigravity-orchestrator worker: NOT steered, falls back to turn-end ring().
+          setModelSelection(orchId, {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            model: ANTIGRAVITY_ORCHESTRATOR_MODEL,
+          });
+          setStatus(orchId, "running");
+          yield* swarm.post(coordinatorId, { text: "@orch-w adjust plan" });
+          yield* TestClock.adjust("2 seconds");
+          assert.lengthOf(steered, 0);
+          const orchWake = nextWake();
+          setStatus(orchId, "completed");
+          yield* emitRunStatus(orchId, "completed");
+          yield* orchWake;
+          assert.strictEqual(
+            sent.some((entry) => entry.threadId === orchId && entry.text.includes("adjust plan")),
+            true,
+          );
+
+          // 4. Unsupported capabilities (Cursor activeSteeringInterruptsTools: true / agy < 1.5.0):
+          // rolls back steer cursor delta and falls back cleanly to turn-end ring().
+          capabilityRejectReason = "unsupported_capabilities";
+          setStatus(capId, "running");
+          yield* swarm.post(coordinatorId, { text: "@cap-w fallback after unsupported steer" });
+          yield* TestClock.adjust("2 seconds");
+          assert.lengthOf(steered, 0);
+          const capWake = nextWake();
+          setStatus(capId, "completed");
+          yield* emitRunStatus(capId, "completed");
+          yield* capWake;
+          assert.strictEqual(
+            sent.some(
+              (entry) =>
+                entry.threadId === capId && entry.text.includes("fallback after unsupported steer"),
+            ),
+            true,
+          );
+        }),
+      {
+        onTrySteerActiveTurn: (_input, shell) => {
+          if (capabilityRejectReason !== null) {
+            return Effect.succeed({ steered: false, reason: capabilityRejectReason } as const);
+          }
+          if (shell === undefined || shell.status !== "running" || shell.activeRunId === null) {
+            return Effect.succeed({ steered: false, reason: "no_steerable_run" } as const);
+          }
+          return Effect.succeed({
+            steered: true,
+            runId: shell.activeRunId,
+            dispatch: { sequence: 1, storedEvents: [] },
+          } as const);
+        },
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+        },
+      },
+    );
+  },
+);
+
+it.effect(
+  "coalesces a rapid burst of 4 posts into 1 steer and enforces per-run auto-steer cap of 3",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, steered, setStatus, emitRunStatus, nextWake }) =>
+        Effect.gen(function* () {
+          setStatus(workerId, "running");
+
+          // Burst of 4 rapid posts -> coalesced into 1 steer after 1500ms debounce
+          yield* swarm.post(coordinatorId, { text: "@worker burst 1" });
+          yield* TestClock.adjust("200 millis");
+          yield* swarm.post(coordinatorId, { text: "@worker burst 2" });
+          yield* TestClock.adjust("200 millis");
+          yield* swarm.post(coordinatorId, { text: "@worker burst 3" });
+          yield* TestClock.adjust("200 millis");
+          yield* swarm.post(coordinatorId, { text: "@worker burst 4" });
+          yield* TestClock.adjust("1600 millis");
+
+          assert.lengthOf(steered, 1);
+          assert.include(steered[0]!.text, "burst 1");
+          assert.include(steered[0]!.text, "burst 4");
+
+          // Steers #2 and #3 succeed (reaching cap of 3 for this run)
+          yield* swarm.post(coordinatorId, { text: "@worker steer 2" });
+          yield* TestClock.adjust("1600 millis");
+          assert.lengthOf(steered, 2);
+
+          yield* swarm.post(coordinatorId, { text: "@worker steer 3" });
+          yield* TestClock.adjust("1600 millis");
+          assert.lengthOf(steered, 3);
+
+          // 4th steer in the SAME run is blocked by MAX_AUTO_STEERS_PER_RUN = 3
+          yield* swarm.post(coordinatorId, { text: "@worker steer 4 over cap" });
+          yield* TestClock.adjust("2 seconds");
+          assert.lengthOf(steered, 3);
+          assert.lengthOf(sent, 0);
+
+          // When the run finishes, turn-end ring() delivers the 4th post cleanly (no loss)
+          const wake = nextWake();
+          setStatus(workerId, "completed");
+          yield* emitRunStatus(workerId, "completed");
+          yield* wake;
+          assert.lengthOf(sent, 1);
+          assert.strictEqual(sent[0]!.threadId, workerId);
+          assert.include(sent[0]!.text, "steer 4 over cap");
+        }),
+      {
+        enableActiveSteering: true,
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+        },
+      },
+    ),
+);
+
+it.effect(
+  "cancels pending steer debounce when run ends early and delivers via turn-end ring() with zero double-delivery",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, steered, setStatus, emitRunStatus, nextWake }) =>
+        Effect.gen(function* () {
+          setStatus(workerId, "running");
+          yield* swarm.post(coordinatorId, { text: "@worker race before debounce" });
+          yield* TestClock.adjust("500 millis");
+          assert.lengthOf(steered, 0);
+
+          // Run completes BEFORE the 1500ms debounce expires
+          const wake = nextWake();
+          setStatus(workerId, "completed");
+          yield* emitRunStatus(workerId, "completed");
+          yield* wake;
+
+          // Turn-end ring() delivers once; advancing clock past debounce MUST NOT steer or double-deliver
+          assert.lengthOf(sent, 1);
+          assert.include(sent[0]!.text, "race before debounce");
+          yield* TestClock.adjust("5 seconds");
+          assert.lengthOf(steered, 0);
+          assert.lengthOf(sent, 1);
+        }),
+      {
+        enableActiveSteering: true,
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+        },
+      },
+    ),
+);
+
+it.effect(
+  "preserves original pendingWakeRollback floor across mid-turn steers when run ends in STOPPED_STATUSES",
+  () =>
+    withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, steered, setStatus, emitRunStatus, nextWake }) =>
+        Effect.gen(function* () {
+          // Make worker idle first so an initial wake creates pendingWakeRollback with floor before post #2
+          setStatus(workerId, "completed");
+          const beforeWake = yield* swarm.snapshot(coordinatorId);
+          const initialReadSeq = beforeWake!.members.find((m) => m.name === "worker")!.lastReadSeq;
+
+          // Post initial wake -> ring() delivers it and records pendingWakeRollback with lastReadSeq = initialReadSeq
+          yield* swarm.post(coordinatorId, { text: "@worker task A" });
+          assert.lengthOf(sent, 1);
+          const afterWake = yield* swarm.snapshot(coordinatorId);
+          const wakeReadSeq = afterWake!.members.find((m) => m.name === "worker")!.lastReadSeq;
+          assert.isAbove(wakeReadSeq, initialReadSeq);
+
+          // Worker is now running that turn; mid-turn steer arrives and advances lastReadSeq further
+          setStatus(workerId, "running");
+          yield* swarm.post(coordinatorId, { text: "@worker mid-turn correction B" });
+          yield* TestClock.adjust("1600 millis");
+          assert.lengthOf(steered, 1);
+          const afterSteer = yield* swarm.snapshot(coordinatorId);
+          const steerReadSeq = afterSteer!.members.find((m) => m.name === "worker")!.lastReadSeq;
+          assert.isAbove(steerReadSeq, wakeReadSeq);
+
+          // Run fails (STOPPED_STATUSES) -> rolls back to ORIGINAL pre-turn floor (initialReadSeq), NOT wakeReadSeq!
+          // Coordinator receives the [error] alert inside the same withSwarmLock after rollback completes.
+          const failAlertWake = nextWake();
+          setStatus(workerId, "failed");
+          yield* emitRunStatus(workerId, "failed");
+          yield* failAlertWake;
+          const afterFailure = yield* swarm.snapshot(coordinatorId);
+          const restoredReadSeq = afterFailure!.members.find(
+            (m) => m.name === "worker",
+          )!.lastReadSeq;
+          assert.strictEqual(
+            restoredReadSeq,
+            initialReadSeq,
+            "STOPPED_STATUSES must restore the original pre-turn pendingWakeRollback floor",
+          );
+        }),
+      {
+        enableActiveSteering: true,
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+        },
+      },
+    ),
+);
+
+it.effect(
+  "redirect() tries non-destructive steer first when hard !== true, and falls back to thread.stop + queue when hard: true or unsupported",
+  () => {
+    let allowSteer = true;
+    return withSwarmHarness(
+      ({ swarm, coordinatorId, workerId, sent, steered, dispatched, setStatus }) =>
+        Effect.gen(function* () {
+          setStatus(workerId, "running");
+
+          // 1. Default soft redirect -> non-destructive steer, NO thread.stop, NO queued sendToThread
+          const softRes = yield* swarm.redirect(coordinatorId, {
+            name: "worker",
+            instruction: "switch to module X",
+          });
+          assert.strictEqual(softRes, "Redirected @worker.");
+          assert.lengthOf(steered, 1);
+          assert.include(steered[0]!.text, "[swarm steer]");
+          assert.include(steered[0]!.text, "switch to module X");
+          assert.strictEqual(
+            dispatched.some((cmd) => cmd.type === "thread.stop" && cmd.threadId === workerId),
+            false,
+            "soft redirect must not stop a safely steerable turn",
+          );
+          assert.lengthOf(sent, 0);
+
+          // 2. Explicit hard: true -> stops thread and queues corrective turn
+          const hardRes = yield* swarm.redirect(coordinatorId, {
+            name: "worker",
+            instruction: "abort and restart on Y",
+            hard: true,
+          });
+          assert.strictEqual(hardRes, "Redirected @worker.");
+          assert.lengthOf(steered, 1);
+          assert.strictEqual(
+            dispatched.filter((cmd) => cmd.type === "thread.stop" && cmd.threadId === workerId)
+              .length,
+            1,
+          );
+          assert.lengthOf(sent, 1);
+          assert.include(sent[0]!.text, "abort and restart on Y");
+
+          // 3. Soft redirect when provider lacks safe steering -> falls back to thread.stop + queue
+          allowSteer = false;
+          setStatus(workerId, "running");
+          const fallbackRes = yield* swarm.redirect(coordinatorId, {
+            name: "worker",
+            instruction: "fallback to Z",
+          });
+          assert.strictEqual(fallbackRes, "Redirected @worker.");
+          assert.lengthOf(steered, 1);
+          assert.strictEqual(
+            dispatched.filter((cmd) => cmd.type === "thread.stop" && cmd.threadId === workerId)
+              .length,
+            2,
+          );
+          assert.lengthOf(sent, 2);
+          assert.include(sent[1]!.text, "fallback to Z");
+        }),
+      {
+        onTrySteerActiveTurn: (_input, shell) => {
+          if (!allowSteer) {
+            return Effect.succeed({
+              steered: false,
+              reason: "unsupported_capabilities",
+            } as const);
+          }
+          if (shell === undefined || shell.status !== "running" || shell.activeRunId === null) {
+            return Effect.succeed({ steered: false, reason: "no_steerable_run" } as const);
+          }
+          return Effect.succeed({
+            steered: true,
+            runId: shell.activeRunId,
+            dispatch: { sequence: 1, storedEvents: [] },
+          } as const);
+        },
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          workerSteerDebounceMs: 1_500,
+          workerSteerMaxMs: 4_000,
+        },
+      },
+    );
+  },
+);
+
+it.effect(
+  "auditPostTurnWorkspace skips false-positive sibling-dirty [ownership drift] on shared inherit cwd, while enforcing drift when no live sibling writer shares cwd",
+  () => {
+    let statusOutput = "";
+    return withSwarmHarness(
+      ({ swarm, coordinatorId, setStatus, emitRunStatus, awaitDomainSubscription, nextWake }) =>
+        Effect.gen(function* () {
+          yield* awaitDomainSubscription();
+          // Default harness already has a live non-readOnly inherit sibling (`worker`).
+          // Add an inherit worker with owns[] sharing the exact same `/repo` cwd.
+          yield* swarm.add(coordinatorId, {
+            name: "scoped",
+            brief: "own src/a.ts",
+            owns: ["src/a.ts"],
+          });
+          const snap1 = yield* swarm.snapshot(coordinatorId);
+          const scopedId = snap1!.members.find((m) => m.name === "scoped")!.threadId;
+
+          // Capture baseline via an idle wake, then simulate sibling writing outside owns[].
+          setStatus(scopedId, "completed");
+          statusOutput = "";
+          yield* swarm.post(coordinatorId, { text: "@scoped start task" });
+          // Queue a follow-up mention while running so turn-end ring() acts as a deterministic fence after auditPostTurnWorkspace.
+          setStatus(scopedId, "running");
+          yield* swarm.post(coordinatorId, { text: "@scoped fence 1" });
+          statusOutput = " M src/sibling-file.ts\n";
+          const sharedDone = nextWake();
+          setStatus(scopedId, "completed");
+          yield* emitRunStatus(scopedId, "completed", "run:scoped-shared");
+          yield* sharedDone;
+
+          const snapShared = yield* swarm.snapshot(coordinatorId);
+          assert.lengthOf(
+            (snapShared?.posts ?? []).filter((p) => p.text.includes("[ownership drift]")),
+            0,
+            "shared inherit cwd with another live writer must skip false-positive [ownership drift]",
+          );
+
+          // Kill the sibling writer and add a readOnly observer on inherit + a separate worktree writer.
+          yield* swarm.kill(coordinatorId, "worker");
+          yield* swarm.add(coordinatorId, {
+            workers: [
+              { name: "auditor", brief: "read only", readOnly: true },
+              { name: "isolated", brief: "separate worktree", workspace: "worktree" },
+            ],
+          });
+
+          // Now `scoped` is the ONLY live writer on `/repo` -> drift MUST be reported.
+          setStatus(scopedId, "completed");
+          statusOutput = "";
+          yield* swarm.post(coordinatorId, { text: "@scoped solo check" });
+          setStatus(scopedId, "running");
+          yield* swarm.post(coordinatorId, { text: "@scoped fence 2" });
+          statusOutput = " M src/unauthorized.ts\n";
+          const soloDone = nextWake();
+          setStatus(scopedId, "completed");
+          yield* emitRunStatus(scopedId, "completed", "run:scoped-solo");
+          yield* soloDone;
+
+          const snapSolo = yield* swarm.snapshot(coordinatorId);
+          const driftPosts = (snapSolo?.posts ?? []).filter((p) =>
+            p.text.includes("[ownership drift]"),
+          );
+          assert.lengthOf(driftPosts, 1);
+          assert.include(driftPosts[0]!.text, "@scoped");
+          assert.include(driftPosts[0]!.text, "src/unauthorized.ts");
+        }),
+      {
+        tuning: {
+          wakeCoalesceMs: 0,
+          batchWarmupStaggerMs: 0,
+          activityThrottleMs: 0,
+          gitRunner: (_cwd, args) =>
+            Effect.sync(() => {
+              if (args[0] === "status") {
+                return { stdout: statusOutput, stderr: "", exitCode: 0 };
+              }
+              if (args[0] === "rev-parse") {
+                return { stdout: "abc1234567890\n", stderr: "", exitCode: 0 };
+              }
+              return { stdout: "", stderr: "", exitCode: 0 };
+            }),
+        },
+      },
+    );
+  },
 );

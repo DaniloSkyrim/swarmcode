@@ -639,6 +639,11 @@ describe("withMessageSenderNote", () => {
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
     ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
+    [
+      { createdBy: "agent", creationSource: "mcp", senderThreadId: ThreadId.make("thread-coord") },
+      "<swarm_worker>\nMembers of the swarm...",
+      "<swarm_worker>\nMembers of the swarm...",
+    ],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
   });

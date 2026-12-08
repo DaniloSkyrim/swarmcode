@@ -230,8 +230,18 @@ const make = Effect.gen(function* () {
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
+    const domainEvents =
+      Object.hasOwn(engine, "streamDomainEventsByTypes") &&
+      typeof engine.streamDomainEventsByTypes === "function"
+        ? engine.streamDomainEventsByTypes([
+            "run.updated",
+            "runtime-request.updated",
+            "thread.guest-share-updated",
+            "message.updated",
+          ])
+        : engine.streamDomainEvents;
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, handle).pipe(
+      Stream.runForEach(domainEvents, handle).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
         ),

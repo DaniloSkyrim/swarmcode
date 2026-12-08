@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { AgySwarmMemberName, AgySwarmTaskGraph } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
 
 import {
   applyDagMutation,
@@ -301,3 +303,74 @@ it("supports unblock and remove_node mutations cleanly", () => {
     "ready",
   );
 });
+
+it("preserves exact ownership matching semantics across literals, prefixes, braces, and globs", () => {
+  // Exact file and directory prefix matching
+  assert.isTrue(matchesOwnershipPattern("apps/web/src", "apps/web/src"));
+  assert.isTrue(matchesOwnershipPattern("apps/web/src/index.ts", "apps/web/src"));
+  assert.isTrue(matchesOwnershipPattern("apps/web/src", "apps/web/src/**"));
+  assert.isTrue(matchesOwnershipPattern("apps/web/src/a/b.ts", "apps/web/src/**"));
+  assert.isFalse(matchesOwnershipPattern("apps/web/src-old/a.ts", "apps/web/src"));
+  assert.isFalse(matchesOwnershipPattern("apps/web/src-old/a.ts", "apps/web/src/**"));
+
+  // Mid, leading, and multiple ** globs + ? single-char wildcard
+  assert.isTrue(matchesOwnershipPattern("apps/swarmDag.ts", "apps/**/swarm*.ts"));
+  assert.isTrue(matchesOwnershipPattern("apps/server/src/agy/swarmDag.ts", "apps/**/swarm*.ts"));
+  assert.isFalse(matchesOwnershipPattern("apps-old/swarmDag.ts", "apps/**/swarm*.ts"));
+  assert.isTrue(matchesOwnershipPattern("foo.ts", "*.ts"));
+  assert.isTrue(matchesOwnershipPattern("a/b/foo.ts", "*.ts"));
+  assert.isFalse(matchesOwnershipPattern("a/b/foo.tsx", "*.ts"));
+  assert.isTrue(matchesOwnershipPattern("apps/web/a1.ts", "apps/web/a?.ts"));
+  assert.isFalse(matchesOwnershipPattern("apps/web/a12.ts", "apps/web/a?.ts"));
+  assert.isTrue(matchesOwnershipPattern("a/b/c", "a/**/**/c"));
+  assert.isTrue(matchesOwnershipPattern("a/c", "a/**/**/c"));
+  assert.isTrue(matchesOwnershipPattern("apps/web/src/a.ts", "**/src/**"));
+  assert.isTrue(matchesOwnershipPattern("src", "**/src/**"));
+
+  // Braces, root wildcards, Windows separators, and empty inputs
+  assert.isTrue(matchesOwnershipPattern("apps\\mobile\\src\\App.tsx", "apps/{web,mobile}/src/**"));
+  assert.isTrue(matchesOwnershipPattern("anything/file.ts", "."));
+  assert.isTrue(matchesOwnershipPattern("anything/file.ts", "**"));
+  assert.isTrue(matchesOwnershipPattern("anything/file.ts", "*"));
+  assert.isFalse(matchesOwnershipPattern("", "*"));
+  assert.isFalse(matchesOwnershipPattern("   ", "**"));
+  assert.deepStrictEqual(detectOwnershipDrift(["a.ts", "b/c.ts"], ["."]), []);
+
+  // Segment-level wildcard overlaps via 1D rolling DP
+  assert.isTrue(globPatternsOverlap("apps/server/foo*bar.ts", "apps/server/foo123bar.ts"));
+  assert.isTrue(globPatternsOverlap("apps/server/*bar.ts", "apps/server/foo*.ts"));
+  assert.isFalse(globPatternsOverlap("apps/server/foo?.ts", "apps/server/foo12.ts"));
+});
+
+it.live("audits ownership drift across 25,000+ changed paths in under 100ms", () =>
+  Effect.gen(function* () {
+    const owns = [
+      "apps/server/src/agy/swarm/AgySwarm.ts",
+      "apps/server/src/agy/swarm/**",
+      "apps/{web,desktop}/src/components/swarm/**",
+      "packages/**/swarm*.ts",
+    ];
+    const changedFiles: string[] = [];
+    for (let i = 0; i < 26_000; i++) {
+      if (i % 100 === 0) {
+        changedFiles.push(`apps/server/src/agy/swarm/mod-${i}.ts`);
+      } else if (i % 100 === 1) {
+        changedFiles.push(`packages/contracts/src/nested/swarmTypes${i}.ts`);
+      } else {
+        changedFiles.push(`apps/marketing/public/assets/deep/dir-${i % 50}/file-${i}.woff2`);
+      }
+    }
+
+    const startNs = yield* Clock.currentTimeNanos;
+    const drifted = detectOwnershipDrift(changedFiles, owns);
+    const endNs = yield* Clock.currentTimeNanos;
+    const elapsedMs = Number(endNs - startNs) / 1e6;
+
+    assert.strictEqual(drifted.length, 26_000 - 260 * 2);
+    assert.isBelow(
+      elapsedMs,
+      100,
+      `detectOwnershipDrift over 26,000 paths took ${elapsedMs.toFixed(1)}ms (expected < 100ms)`,
+    );
+  }),
+);

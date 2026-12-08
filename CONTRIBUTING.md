@@ -144,4 +144,4 @@ If you want changes outside our scope, you are welcome to fork the MIT-licensed 
 
 ## Setup
 
-See the [development runbook](docs/operations/00_development.md#first-checkout).
+See [docs/agy-fork.md](docs/agy-fork.md) and [AGENTS.md](AGENTS.md).

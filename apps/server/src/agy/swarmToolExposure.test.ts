@@ -171,4 +171,64 @@ describe("swarm tool exposure", () => {
         }
       }),
   );
+
+  it.effect(
+    "freezes deferred-proxy tool exposure across mid-chat /swarm, session rotation, and post-[done]",
+    () =>
+      Effect.gen(function* () {
+        const targets: Array<McpToolExposure.ListChangedTarget | undefined> = [];
+        const exposure = McpToolExposure.make(
+          () => [],
+          (target) =>
+            Effect.sync(() => {
+              targets.push(target);
+            }),
+        );
+
+        // 1. Mid-chat /swarm on a tracked deferred-proxy thread MUST NOT emit list_changed or flip 5 -> 9.
+        const midChatProxyThread = ThreadId.make("thread:midchat-proxy");
+        exposure.trackDeferredThread(midChatProxyThread, "deferred-proxy");
+        yield* exposure.notifySwarmAvailable(midChatProxyThread);
+        expect(targets).toEqual([]);
+        expect(
+          exposure.isListed("session-proxy-1", "t3_swarm", "deferred-proxy", {
+            threadId: midChatProxyThread,
+            includeSwarmTools: true,
+          }),
+        ).toBe(false);
+
+        // 2. Sticky swarm exposure is keyed by ThreadId so it survives providerSessionId rotation and post-[done].
+        const swarmThread = ThreadId.make("thread:sticky-swarm");
+        expect(
+          exposure.isListed("session-old", "t3_swarm", "deferred-proxy", {
+            threadId: swarmThread,
+            includeSwarmTools: true,
+          }),
+        ).toBe(true);
+        expect(
+          exposure.isListed("session-rotated-after-done", "t3_swarm", "deferred-proxy", {
+            threadId: swarmThread,
+            includeSwarmTools: false,
+          }),
+        ).toBe(true);
+
+        // 3. Explicit pinnedIncludeSwarmTools overrides dynamic flags unconditionally (e.g. from persisted sessionPrefixProfile).
+        const pinnedFalseThread = ThreadId.make("thread:pinned-false");
+        expect(
+          exposure.isListed("session-pinned-false", "t3_swarm", "deferred-proxy", {
+            threadId: pinnedFalseThread,
+            includeSwarmTools: true,
+            pinnedIncludeSwarmTools: false,
+          }),
+        ).toBe(false);
+        const pinnedTrueThread = ThreadId.make("thread:pinned-true");
+        expect(
+          exposure.isListed("session-pinned-true", "t3_swarm", "deferred-proxy", {
+            threadId: pinnedTrueThread,
+            includeSwarmTools: false,
+            pinnedIncludeSwarmTools: true,
+          }),
+        ).toBe(true);
+      }),
+  );
 });

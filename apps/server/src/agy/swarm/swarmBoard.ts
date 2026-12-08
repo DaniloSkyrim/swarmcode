@@ -28,6 +28,7 @@ export interface StoredMemberMetrics {
   totalTokens: number;
   lastContextTokens?: number;
   maxContextTokens?: number | null;
+  autoCompactThreshold?: number | null;
   compactionCount?: number;
 }
 

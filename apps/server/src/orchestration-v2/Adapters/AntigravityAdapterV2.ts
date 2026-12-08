@@ -8,6 +8,8 @@ import {
   ProviderInstanceId,
   type AntigravityOrchestratorSettings,
   type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2SessionPrefixProfile,
   type ProviderSetupError,
   type ThreadId,
   type ThreadTokenUsageSnapshot,
@@ -81,6 +83,7 @@ import {
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import {
+  ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT,
   applyAntigravityModelAndEffort,
   resolveAntigravityOrchestratorRuntimePair,
   wrapAntigravityOrchestratorRuntime,
@@ -270,6 +273,102 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  const latestPrefixProfile = (
+    activeProviderThreadId: string | null,
+    providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>,
+  ): OrchestrationV2SessionPrefixProfile | undefined => {
+    if (activeProviderThreadId !== null) {
+      const active = providerThreads.find((pt) => pt.id === activeProviderThreadId);
+      if (active?.nativeMetadata?.sessionPrefixProfile !== undefined) {
+        return active.nativeMetadata.sessionPrefixProfile;
+      }
+    }
+    for (let index = providerThreads.length - 1; index >= 0; index -= 1) {
+      const profile = providerThreads[index]?.nativeMetadata?.sessionPrefixProfile;
+      if (profile !== undefined) return profile;
+    }
+    return undefined;
+  };
+  const resolveThreadPrefixProfile = Effect.fn("AntigravityAdapterV2.resolveThreadPrefixProfile")(
+    function* (
+      threadId: ThreadId,
+      projectionStore: ProjectionStore.ProjectionStoreV2Shape,
+    ): Effect.fn.Return<{
+      readonly profile: OrchestrationV2SessionPrefixProfile | undefined;
+      readonly fallbackIsSwarmMember: boolean | undefined;
+      readonly isOrchestratorModel: boolean;
+    }> {
+      if (typeof projectionStore.getThreadRecords !== "function") {
+        return {
+          profile: undefined,
+          fallbackIsSwarmMember: undefined,
+          isOrchestratorModel: false,
+        };
+      }
+      const records = yield* projectionStore
+        .getThreadRecords(threadId, ["providerThreads"])
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (records === undefined) {
+        return {
+          profile: undefined,
+          fallbackIsSwarmMember: undefined,
+          isOrchestratorModel: false,
+        };
+      }
+      const threadModel = records.thread.modelSelection?.model;
+      const isOrchestratorModel =
+        threadModel !== undefined &&
+        (isAntigravityOrchestratorModel(threadModel) ||
+          isAntigravityLegacyOrchestratorModel(threadModel));
+      const ownProfile = latestPrefixProfile(
+        records.thread.activeProviderThreadId,
+        records.providerThreads,
+      );
+      if (ownProfile !== undefined) {
+        return {
+          profile: ownProfile,
+          fallbackIsSwarmMember: ownProfile.isSwarmMember,
+          isOrchestratorModel,
+        };
+      }
+      const forkSourceThreadId =
+        records.thread.forkedFrom?.type === "run"
+          ? records.thread.forkedFrom.threadId
+          : records.thread.lineage.relationshipToParent === "fork"
+            ? (records.thread.lineage.parentThreadId ?? undefined)
+            : undefined;
+      if (forkSourceThreadId !== undefined) {
+        const sourceRecords = yield* projectionStore
+          .getThreadRecords(forkSourceThreadId, ["providerThreads"])
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (sourceRecords !== undefined) {
+          const inheritedProfile = latestPrefixProfile(
+            sourceRecords.thread.activeProviderThreadId,
+            sourceRecords.providerThreads,
+          );
+          if (inheritedProfile !== undefined) {
+            return {
+              profile: inheritedProfile,
+              fallbackIsSwarmMember: inheritedProfile.isSwarmMember,
+              isOrchestratorModel,
+            };
+          }
+          // Legacy pre-profile fork source: match the source thread's swarm-member role so
+          // `fork:"coordinator"` never diverges from the coordinator's system prompt.
+          return {
+            profile: undefined,
+            fallbackIsSwarmMember: sourceRecords.thread.lineage.swarmMember === true,
+            isOrchestratorModel,
+          };
+        }
+      }
+      return {
+        profile: undefined,
+        fallbackIsSwarmMember: records.thread.lineage.swarmMember === true,
+        isOrchestratorModel,
+      };
+    },
+  );
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -277,9 +376,20 @@ export function makeAntigravityAcpAdapterFlavor(
       const projectionStore = Option.getOrUndefined(
         yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2),
       );
+      const resolvedPrefix =
+        input.threadId != null && projectionStore !== undefined
+          ? yield* resolveThreadPrefixProfile(input.threadId, projectionStore)
+          : undefined;
+      const inheritedProfile = resolvedPrefix?.profile;
       let isSwarmMember: boolean;
-      if (input.isSwarmMember !== undefined) {
+      if (inheritedProfile !== undefined) {
+        isSwarmMember = inheritedProfile.isSwarmMember;
+        if (input.threadId != null) rememberSwarmMember(input.threadId, isSwarmMember);
+      } else if (input.isSwarmMember !== undefined) {
         isSwarmMember = input.isSwarmMember;
+        if (input.threadId != null) rememberSwarmMember(input.threadId, isSwarmMember);
+      } else if (resolvedPrefix?.fallbackIsSwarmMember !== undefined) {
+        isSwarmMember = resolvedPrefix.fallbackIsSwarmMember;
         if (input.threadId != null) rememberSwarmMember(input.threadId, isSwarmMember);
       } else if (input.threadId != null && projectionStore !== undefined) {
         isSwarmMember = yield* projectionStore.findThread(input.threadId).pipe(
@@ -292,9 +402,16 @@ export function makeAntigravityAcpAdapterFlavor(
       } else {
         isSwarmMember = false;
       }
-      const hasT3Mcp = input.hasT3Mcp === true;
-      const hasDeviceTools = input.hasDeviceTools === true;
-      const toolExposure = input.toolExposure ?? "deferred-proxy";
+      const hasT3Mcp =
+        inheritedProfile !== undefined ? inheritedProfile.hasT3Mcp : input.hasT3Mcp === true;
+      const hasDeviceTools =
+        inheritedProfile !== undefined
+          ? inheritedProfile.hasDeviceTools
+          : input.hasDeviceTools === true;
+      const toolExposure =
+        inheritedProfile !== undefined
+          ? (inheritedProfile.toolExposure ?? "deferred-proxy")
+          : (input.toolExposure ?? "deferred-proxy");
       const staticRuntimeInfo = buildRuntimeInstructions({
         harness: "Antigravity",
         pullRequestLinking: false,
@@ -304,12 +421,17 @@ export function makeAntigravityAcpAdapterFlavor(
         hasDeviceTools,
         toolExposure,
         isSwarmMember,
+        mcpOverHttp: true,
       });
-      const sessionPromptBase = [
+      const executorPromptBase = [
         staticRuntimeInfo,
         ...(isSwarmMember ? [] : [PULL_REQUEST_LINKING_INSTRUCTIONS]),
         ...(staticInstructions === undefined ? [] : [staticInstructions]),
       ].join("\n\n");
+      const systemPromptCarriesOrchestratorRules = resolvedPrefix?.isOrchestratorModel === true;
+      const sessionPromptBase = systemPromptCarriesOrchestratorRules
+        ? `${executorPromptBase}\n\n${ANTIGRAVITY_ORCHESTRATOR_SYSTEM_PROMPT}`
+        : executorPromptBase;
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       let profileMcpWaitFiber: Fiber.Fiber<void> | undefined;
@@ -427,8 +549,25 @@ export function makeAntigravityAcpAdapterFlavor(
             ),
           ),
       } satisfies typeof runtime;
+      const { resumeSessionId: _omitExecutorResumeSessionId, ...executorBaseInput } = input;
       const orchestrated = wrapAntigravityOrchestratorRuntime(baseRuntime, {
         initialPlanOnly: input.runtimePolicy?.interactionMode === "plan",
+        systemPromptCarriesOrchestratorRules,
+        enforcePlanModeViaInterceptors: true,
+        createExecutorRuntime: () =>
+          options
+            .makeRuntime({
+              ...executorBaseInput,
+              clientFileReads: true,
+              sessionSystemPromptAppend: appendAntigravitySessionInstructions(executorPromptBase),
+            })
+            .pipe(
+              Effect.mapError((cause): EffectAcpErrors.AcpError =>
+                cause._tag === "ProviderSetupError"
+                  ? new EffectAcpErrors.AcpTransportError({ detail: cause.detail, cause })
+                  : cause,
+              ),
+            ),
       });
       orchestratorControllers.set(orchestrated.runtime, orchestrated.controller);
       sessionSystemPromptStates.set(orchestrated.runtime, {
@@ -454,8 +593,13 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
+    // Antigravity ACP accepts HTTP MCP servers in session/new even without advertising mcpCapabilities.http,
+    // allowing per-thread T3_ACP_MCP_* env vars to be omitted from spawned processEnvironment for standby reuse.
+    acceptsUnadvertisedHttpMcp: true,
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
+    // Keep native ACP mode pinned across plan <-> default transitions; enforce read-only via interceptors.
+    enforcePlanModeViaInterceptors: true,
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     sessionSystemPromptState: (runtime, initializeResult) => {
       if (!antigravityAppendsSystemPrompt(initializeResult)) return undefined;

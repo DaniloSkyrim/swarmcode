@@ -89,12 +89,14 @@ it("decodes batch workers, workerTasks, and planTasks cleanly", () => {
   const decode = Schema.decodeUnknownSync(SwarmToolkit.tools.t3_swarm.parametersSchema);
   const batch = decode({
     action: "add",
+    sharedBrief: "Repo rules and shared architecture context",
     workers: [
       { name: "api", brief: "implement endpoints", workspace: "worktree" },
       { name: "ui", brief: "wire panel", channels: ["frontend"] },
     ],
   });
   assert.lengthOf(batch.workers ?? [], 2);
+  assert.strictEqual(batch.sharedBrief, "Repo rules and shared architecture context");
 
   const plan = decode({
     action: "plan",

@@ -16,8 +16,56 @@ mkdir -p "$LOG_DIR"
 # Generated files that always take upstream's side in a conflict and are regenerated after.
 CATALOGS=(apps/web/src/i18n/translations apps/mobile/src/i18n/translations apps/desktop/src/i18n/translations)
 
+PRUNED_LIST=".agy-pruned"
+PRUNED_RULES=()
+PRUNED_KEEP=()
+
+load_pruned_rules() {
+  PRUNED_RULES=()
+  PRUNED_KEEP=()
+  [[ -f "$PRUNED_LIST" ]] || return 0
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    if [[ "$line" == \!* ]]; then
+      PRUNED_KEEP+=("${line#!}")
+    else
+      PRUNED_RULES+=("$line")
+    fi
+  done < "$PRUNED_LIST"
+}
+
+is_pruned_path() {
+  local file="$1" keep rule
+  for keep in "${PRUNED_KEEP[@]}"; do
+    [[ "$file" == "$keep" ]] && return 1
+  done
+  for rule in "${PRUNED_RULES[@]}"; do
+    if [[ "$rule" == */ ]]; then
+      [[ "$file" == "$rule"* ]] && return 0
+    else
+      [[ "$file" == "$rule" ]] && return 0
+    fi
+  done
+  return 1
+}
+
+prune_merged_tree() {
+  load_pruned_rules
+  (( ${#PRUNED_RULES[@]} == 0 )) && return 0
+  local file
+  while IFS= read -r file; do
+    if is_pruned_path "$file"; then
+      echo "Re-pruning $file (.agy-pruned)"
+      git rm -rf --ignore-unmatch -- "$file" >/dev/null 2>&1 || true
+    fi
+  done < <(git diff --cached --name-only --diff-filter=A)
+}
+
 merge() {
   local ref="$1" lock_resolved=false conflicts remaining=()
+  load_pruned_rules
   if git merge --no-edit -m "Merge upstream/main into agy" "$ref"; then
     echo "lock_resolved=false"
     return 0
@@ -28,6 +76,11 @@ merge() {
     return 1
   fi
   for file in "${conflicts[@]}"; do
+    if is_pruned_path "$file"; then
+      echo "Re-pruning conflicted $file (.agy-pruned)"
+      git rm -rf --ignore-unmatch -- "$file" >/dev/null 2>&1 || true
+      continue
+    fi
     case "$file" in
       pnpm-lock.yaml | apps/web/src/i18n/translations/* | apps/mobile/src/i18n/translations/* | \
         apps/desktop/src/i18n/translations/*)
@@ -39,6 +92,7 @@ merge() {
       *) remaining+=("$file") ;;
     esac
   done
+  prune_merged_tree
   echo "lock_resolved=$lock_resolved"
   if (( ${#remaining[@]} > 0 )); then
     echo "Unresolved merge conflicts:"
@@ -50,10 +104,11 @@ merge() {
 
 # R3 Code (rohit3a/t3code feat/bots-v1) is T3 Code plus Bots. It is merged after upstream, and
 # never changes the fork's CI, sync tooling or agent instructions (R3's send PRs to R3): those keep agy's side.
-R3_KEEP_OURS=(.github scripts/agy AGENTS.md)
+R3_KEEP_OURS=(.github scripts/agy AGENTS.md .agy-pruned)
 
 merge_r3() {
   local ref="$1" lock_resolved=false conflicts remaining=()
+  load_pruned_rules
   if git merge-base --is-ancestor "$ref" HEAD; then
     echo "agy already has R3 Code $ref."
     echo "lock_resolved=false"
@@ -68,6 +123,11 @@ merge_r3() {
   git checkout HEAD -- "${R3_KEEP_OURS[@]}"
   mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
   for file in "${conflicts[@]}"; do
+    if is_pruned_path "$file"; then
+      echo "Re-pruning conflicted $file (.agy-pruned)"
+      git rm -rf --ignore-unmatch -- "$file" >/dev/null 2>&1 || true
+      continue
+    fi
     case "$file" in
       # Upstream's catalogs and the lockfile are regenerated after; agy has the newer upstream.
       pnpm-lock.yaml | apps/web/src/i18n/translations/* | apps/mobile/src/i18n/translations/* | \
@@ -86,6 +146,7 @@ merge_r3() {
       *) remaining+=("$file") ;;
     esac
   done
+  prune_merged_tree
   echo "lock_resolved=$lock_resolved"
   if (( ${#remaining[@]} > 0 )); then
     echo "Unresolved merge conflicts:"

@@ -1005,6 +1005,23 @@ export const AntigravityDriver: ProviderDriver<
       );
     });
 
+    const T3_HTTP_MCP_THREAD_ENV_KEYS = new Set([
+      "T3CODE_THREAD_ID",
+      "T3_ACP_MCP_ENDPOINT",
+      "T3_ACP_MCP_AUTHORIZATION",
+      "T3_ACP_MCP_NODE",
+      "T3_ACP_MCP_ENTRYPOINT",
+      "T3_ACP_MCP_CALL",
+    ]);
+    const isStandbyCompatibleThreadEnvironment = (
+      threadEnvironment: NodeJS.ProcessEnv | undefined,
+      hasHttpMcp: boolean,
+    ): boolean => {
+      if (threadEnvironment === undefined) return true;
+      if (!hasHttpMcp) return false;
+      return Object.keys(threadEnvironment).every((key) => T3_HTTP_MCP_THREAD_ENV_KEYS.has(key));
+    };
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
     ): Effect.fn.Return<
@@ -1015,17 +1032,20 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      const { executable, spawn } = yield* prepareSpawn(
-        runtimeInput.cwd,
-        threadEnvironment === undefined
-          ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
-      );
+      const hasHttpMcp = (runtimeInput.httpMcpServers?.length ?? 0) > 0;
       const standbyEligible =
         standbyEnabled &&
         runtimeInput.clientFileReads === true &&
         runtimeInput.onAuthorizationUrl === undefined &&
-        threadEnvironment === undefined;
+        isStandbyCompatibleThreadEnvironment(threadEnvironment, hasHttpMcp);
+      const effectiveSpawnEnvironment =
+        standbyEligible || threadEnvironment === undefined
+          ? processEnvironment
+          : { ...processEnvironment, ...threadEnvironment };
+      const { executable, spawn } = yield* prepareSpawn(
+        runtimeInput.cwd,
+        effectiveSpawnEnvironment,
+      );
       const capabilitiesKey = standbyEligible
         ? standbyCapabilitiesKey(runtimeInput.clientCapabilities)
         : undefined;
@@ -1043,7 +1063,8 @@ export const AntigravityDriver: ProviderDriver<
         }).pipe(Effect.provideService(SecureRandom.SecureRandom, random)));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
-        const observeVersion = executable.version === null && threadEnvironment === undefined;
+        const observeVersion =
+          executable.version === null && (threadEnvironment === undefined || standbyEligible);
         const attempt = observeVersion ? ++nextExternalAttempt : 0;
         const identity = observeVersion
           ? yield* externalExecutableIdentity(executable.executablePath)

@@ -239,6 +239,7 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                 strategy: swarmStrategy,
                 wakePolicy: input.wakePolicy,
                 batchWakeTimeoutSec: input.batchWakeTimeoutSec,
+                sharedBrief: input.sharedBrief,
               };
               if (input.workers !== undefined) {
                 if (

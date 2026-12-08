@@ -58,13 +58,17 @@ export class McpToolExposure extends Context.Service<
       providerSessionId: string,
       tool: string,
       mode?: McpToolExposureMode,
-      options?: { readonly includeSwarmTools?: boolean | undefined },
+      options?: {
+        readonly includeSwarmTools?: boolean | undefined;
+        readonly pinnedIncludeSwarmTools?: boolean | undefined;
+        readonly threadId?: string | undefined;
+      },
     ) => boolean;
-    /** True once swarm tools have been listed for this session; keeps `tools/list` prefix stable post-`[done]`. */
-    readonly hasStickySwarmTools: (providerSessionId: string) => boolean;
-    /** Records a thread whose `deferred` session listed tools without swarm tools yet. */
-    readonly trackDeferredThread: (threadId: string) => void;
-    /** Emits `notifications/tools/list_changed` when a tracked `deferred` thread starts a swarm mid-chat. */
+    /** True once swarm tools have been listed for this thread (or session fallback); keeps `tools/list` prefix stable post-`[done]` and across idle resumes. */
+    readonly hasStickySwarmTools: (threadOrSessionId: string) => boolean;
+    /** Records a thread whose deferred session listed tools without swarm tools yet. */
+    readonly trackDeferredThread: (threadId: string, mode?: McpToolExposureMode) => void;
+    /** Emits `notifications/tools/list_changed` only for tracked `deferred` threads (never `deferred-proxy`). */
     readonly notifySwarmAvailable: (threadId: string) => Effect.Effect<void>;
   }
 >()("t3/mcp/McpToolExposure") {}
@@ -97,8 +101,10 @@ export const make = (
   announceListChanged: (target?: ListChangedTarget) => Effect.Effect<void>,
 ) => {
   const loaded = new Map<string, Set<string>>();
-  const stickySwarmSessions = new Set<string>();
-  const deferredThreads = new Set<string>();
+  // Keyed by ThreadId (falling back to providerSessionId when threadId is omitted) so idle
+  // eviction / credential rotation cannot strip swarm tools from a resumed swarm thread.
+  const stickySwarmThreads = new Set<string>();
+  const deferredThreads = new Map<string, McpToolExposureMode>();
   const load = (providerSessionId: string, names: ReadonlyArray<string>) => {
     const listed = loaded.get(providerSessionId) ?? new Set<string>();
     loaded.delete(providerSessionId);
@@ -109,18 +115,18 @@ export const make = (
       loaded.delete(oldest);
     }
   };
-  const rememberStickySwarmSession = (providerSessionId: string) => {
-    stickySwarmSessions.delete(providerSessionId);
-    stickySwarmSessions.add(providerSessionId);
-    for (const oldest of stickySwarmSessions) {
-      if (stickySwarmSessions.size <= MAX_SESSIONS) break;
-      stickySwarmSessions.delete(oldest);
+  const rememberStickySwarmThread = (threadOrSessionId: string) => {
+    stickySwarmThreads.delete(threadOrSessionId);
+    stickySwarmThreads.add(threadOrSessionId);
+    for (const oldest of stickySwarmThreads) {
+      if (stickySwarmThreads.size <= MAX_SESSIONS) break;
+      stickySwarmThreads.delete(oldest);
     }
   };
-  const trackDeferredThread = (threadId: string) => {
+  const trackDeferredThread = (threadId: string, mode: McpToolExposureMode = "deferred") => {
     deferredThreads.delete(threadId);
-    deferredThreads.add(threadId);
-    for (const oldest of deferredThreads) {
+    deferredThreads.set(threadId, mode);
+    for (const oldest of deferredThreads.keys()) {
       if (deferredThreads.size <= MAX_SESSIONS) break;
       deferredThreads.delete(oldest);
     }
@@ -186,25 +192,41 @@ export const make = (
       return found.map(({ name, description }) => ({ name, description }));
     }),
     isListed: (providerSessionId, tool, mode = "deferred", options) => {
-      const hasSticky = stickySwarmSessions.has(providerSessionId);
-      if (options?.includeSwarmTools === true || hasSticky) {
-        rememberStickySwarmSession(providerSessionId);
+      const stickyKey = options?.threadId ?? providerSessionId;
+      let effectiveIncludeSwarm: boolean;
+      if (options?.pinnedIncludeSwarmTools !== undefined) {
+        effectiveIncludeSwarm = options.pinnedIncludeSwarmTools;
+        if (effectiveIncludeSwarm) {
+          rememberStickySwarmThread(stickyKey);
+        }
+      } else if (mode === "deferred-proxy" && deferredThreads.get(stickyKey) === "deferred-proxy") {
+        // A deferred-proxy session that started without swarm tools stays frozen at 5 tools
+        // even if `/swarm` starts mid-chat; the model reaches swarm tools via tool_search/tool_call.
+        effectiveIncludeSwarm = false;
+      } else {
+        const hasSticky = stickySwarmThreads.has(stickyKey);
+        effectiveIncludeSwarm = options?.includeSwarmTools === true || hasSticky;
+        if (effectiveIncludeSwarm) {
+          rememberStickySwarmThread(stickyKey);
+        }
       }
-      if ((options?.includeSwarmTools === true || hasSticky) && SWARM_TOOLS.has(tool)) {
+      if (effectiveIncludeSwarm && SWARM_TOOLS.has(tool)) {
         return true;
       }
       return mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
         : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true;
     },
-    hasStickySwarmTools: (providerSessionId) => {
-      if (!stickySwarmSessions.has(providerSessionId)) return false;
-      rememberStickySwarmSession(providerSessionId);
+    hasStickySwarmTools: (threadOrSessionId) => {
+      if (!stickySwarmThreads.has(threadOrSessionId)) return false;
+      rememberStickySwarmThread(threadOrSessionId);
       return true;
     },
     trackDeferredThread,
     notifySwarmAvailable: Effect.fn("McpToolExposure.notifySwarmAvailable")(function* (threadId) {
-      if (!deferredThreads.delete(threadId)) return;
+      const trackedMode = deferredThreads.get(threadId);
+      if (trackedMode !== "deferred") return;
+      deferredThreads.delete(threadId);
       yield* announceListChanged({ threadId });
     }),
   });

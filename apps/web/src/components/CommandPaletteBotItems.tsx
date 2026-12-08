@@ -4,13 +4,10 @@ import { resolveBotBeePersonality } from "@t3tools/shared/beePersonality";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useMessages, plural, part } from "gt-react";
 import { HexagonIcon, PlusIcon } from "lucide-react";
-import { Suspense, lazy } from "react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   botsListAtom,
-  closeCreateBotDialog,
-  createBotDialogOpenAtom,
   openCreateBotDialog,
   useBotsSupported,
   usePrimaryBotsSupported,
@@ -28,10 +25,6 @@ import {
 } from "./bots/botHive.logic";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import { Badge } from "./ui/badge";
-
-const LazySidebarBotEditor = lazy(() =>
-  import("./sidebar/SidebarBotEditor").then((module) => ({ default: module.SidebarBotEditor })),
-);
 
 export function buildCommandPaletteBotItems(
   input: {
@@ -171,16 +164,5 @@ export function useCommandPaletteBotItems(input: {
       },
     },
     messages,
-  );
-}
-
-/** Mounted once beside the Command Palette so Cmd+K and the Hive Hub share one creator dialog. */
-export function BotCreateDialogHost() {
-  const open = useAtomValue(createBotDialogOpenAtom);
-  if (open !== true) return null;
-  return (
-    <Suspense fallback={null}>
-      <LazySidebarBotEditor open onClose={closeCreateBotDialog} />
-    </Suspense>
   );
 }

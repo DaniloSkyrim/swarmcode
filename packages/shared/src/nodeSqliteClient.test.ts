@@ -771,3 +771,72 @@ it.live("wakes and closes cleanly without Atomics.wait deadlock during multi-bat
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "applies cacheSizeKb, caps readerPoolSize, and lazily spawns the checkpoint worker on first write",
+  () =>
+    Effect.gen(function* () {
+      const { filename } = yield* makeTempDatabase;
+      const workersBefore = startedWorkers.length;
+      const checkpointersBefore = checkpointWorkers.length;
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const writerCache = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`;
+        assert.equal(writerCache[0]?.cache_size, -4096);
+
+        // Session-only PRAGMAs and read-only queries must not spawn the lazy checkpoint worker.
+        yield* sql`PRAGMA foreign_keys = ON`;
+        yield* sql`SELECT value FROM counters WHERE id = 1`;
+        assert.equal(checkpointWorkers.length, checkpointersBefore);
+
+        // Concurrently issue more reads than readerPoolSize=2; at most 2 reader workers spawn.
+        const readerCacheSizes = yield* Effect.all(
+          Array.from({ length: 5 }, () =>
+            sql<{ readonly cache_size: number }>`PRAGMA cache_size`.pipe(SqliteClient.readOnly),
+          ),
+          { concurrency: "unbounded" },
+        );
+        for (const rows of readerCacheSizes) {
+          assert.equal(rows[0]?.cache_size, -4096);
+        }
+        const nonCheckpointersSpawned = startedWorkers
+          .slice(workersBefore)
+          .filter((worker) => !checkpointWorkers.includes(worker));
+        // 1 writer + at most 2 reader workers.
+        assert.isAtMost(nonCheckpointersSpawned.length, 3);
+        assert.equal(checkpointWorkers.length, checkpointersBefore);
+
+        // First write statement spawns the checkpoint worker lazily.
+        yield* sql`UPDATE counters SET value = 1 WHERE id = 1`;
+        assert.equal(checkpointWorkers.length, checkpointersBefore + 1);
+      }).pipe(
+        Effect.provide(
+          SqliteClient.layer({
+            filename,
+            writerWorker: true,
+            readerWorker: true,
+            cacheSizeKb: 4096,
+            readerPoolSize: 2,
+            lazyCheckpointWorker: true,
+          }),
+        ),
+      );
+
+      // Direct (non-worker) connection also applies cacheSizeKb.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const directCache = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`;
+        assert.equal(directCache[0]?.cache_size, -4096);
+      }).pipe(
+        Effect.provide(
+          SqliteClient.layer({
+            filename,
+            writerWorker: false,
+            readerWorker: false,
+            cacheSizeKb: 4096,
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

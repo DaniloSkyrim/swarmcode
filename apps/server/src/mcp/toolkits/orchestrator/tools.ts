@@ -1,4 +1,5 @@
 import {
+  NodeId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -89,10 +90,22 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const DelegateTaskParameters = Schema.Struct({
+  ...OrchestratorMcpDelegateTaskInput.fields,
+  forkFromParent: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "When true on the same provider/model/checkout, fork this thread's warm session prefix instead of cold-starting.",
+  }),
+  continueTaskId: Schema.optional(NodeId).annotate({
+    description:
+      "Send a follow-up task to a completed delegated task's warm child thread instead of spawning a new child.",
+  }),
+});
+
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
-  parameters: OrchestratorMcpDelegateTaskInput,
+    "Start or continue one child agent with `task`. Pass `continueTaskId` to reuse a completed child's warm session, or `forkFromParent:true` to fork your warm context on the same provider/model/checkout. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+  parameters: DelegateTaskParameters,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",

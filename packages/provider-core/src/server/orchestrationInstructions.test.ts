@@ -179,4 +179,24 @@ describe("T3 device instructions", () => {
     assert.notInclude(turnPrompt, "## T3 Code orchestration");
     assert.notInclude(turnPrompt, "tool_call({ name, arguments })");
   });
+
+  it("omits ACP CLI fallback instructions for deferred-proxy HTTP MCP and teaches delegate reuse", () => {
+    const httpProxyStatic = t3AcpStaticSystemPrompt({
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      toolExposure: "deferred-proxy",
+      mcpOverHttp: true,
+    });
+    assert.notInclude(httpProxyStatic, "ACP fallback");
+    assert.include(httpProxyStatic, "continueTaskId");
+    assert.include(httpProxyStatic, "forkFromParent");
+
+    const nonHttpProxyStatic = t3AcpStaticSystemPrompt({
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      toolExposure: "deferred-proxy",
+      mcpOverHttp: false,
+    });
+    assert.include(nonHttpProxyStatic, "ACP fallback");
+  });
 });

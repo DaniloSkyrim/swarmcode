@@ -546,3 +546,44 @@ it.effect("exposes M5 distillLearnings and applyLearnings RPC commands", () =>
     assert.strictEqual(applyCalls, 1);
   }),
 );
+
+it("fast-paths empty/monotonic postsDelta and still deduplicates overlapping or out-of-order seqs", () => {
+  const emptyBase = makeSnapshot({ posts: [], head: 0 });
+  const fromEmpty = mergeDeltaSwarmSnapshotWithStatus(
+    emptyBase,
+    makeSnapshot({
+      posts: [],
+      postsOmitted: true,
+      postsDelta: [makePost(1, "coordinator", "First"), makePost(2, "alpha", "Second")],
+      postsBaseHead: 0,
+      head: 2,
+    }),
+  );
+  assert.isFalse(fromEmpty.needsResync);
+  assert.deepStrictEqual(
+    fromEmpty.snapshot?.posts.map((p) => p.seq),
+    [1, 2],
+  );
+
+  // Overlapping and out-of-order delta falls back to Map + sort deduplication.
+  const overlapping = mergeDeltaSwarmSnapshotWithStatus(
+    fromEmpty.snapshot,
+    makeSnapshot({
+      posts: [],
+      postsOmitted: true,
+      postsDelta: [
+        makePost(4, "beta", "Fourth"),
+        makePost(2, "alpha", "Second updated"),
+        makePost(3, "alpha", "Third"),
+      ],
+      postsBaseHead: 2,
+      head: 4,
+    }),
+  );
+  assert.isFalse(overlapping.needsResync);
+  assert.deepStrictEqual(
+    overlapping.snapshot?.posts.map((p) => p.seq),
+    [1, 2, 3, 4],
+  );
+  assert.strictEqual(overlapping.snapshot?.posts[1]?.text, "Second updated");
+});

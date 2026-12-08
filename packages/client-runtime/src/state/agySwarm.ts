@@ -99,11 +99,25 @@ function rehydrateMembersByName(
   return { members, missingBrief };
 }
 
+function isStrictlyIncreasingPosts(posts: ReadonlyArray<AgySwarmPost>): boolean {
+  for (let i = 1; i < posts.length; i += 1) {
+    if (posts[i]!.seq <= posts[i - 1]!.seq) return false;
+  }
+  return true;
+}
+
 function appendPostsDedup(
   existing: ReadonlyArray<AgySwarmPost>,
   delta: ReadonlyArray<AgySwarmPost>,
 ): ReadonlyArray<AgySwarmPost> {
   if (delta.length === 0) return existing;
+  const lastExisting = existing.at(-1);
+  if (
+    (lastExisting === undefined || delta[0]!.seq > lastExisting.seq) &&
+    isStrictlyIncreasingPosts(delta)
+  ) {
+    return existing.length === 0 ? [...delta] : [...existing, ...delta];
+  }
   const bySeq = new Map<number, AgySwarmPost>();
   for (const post of existing) bySeq.set(post.seq, post);
   for (const post of delta) bySeq.set(post.seq, post);

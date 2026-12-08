@@ -130,14 +130,18 @@ const layerBotLifecycleSync = Layer.effectDiscard(
 
     // Subscribe before startup reconcile so no concurrent change is missed.
     const subscription = yield* bots.subscribeBotChanges;
-    yield* reconcileBotLifecycle(bots, db, archivedByBotRef, profiles);
 
     yield* forkParked(
-      Stream.fromSubscription(subscription).pipe(
-        Stream.runForEach(() =>
-          reconcileBotLifecycle(bots, db, archivedByBotRef, profiles).pipe(Effect.ignoreCause),
-        ),
+      reconcileBotLifecycle(bots, db, archivedByBotRef, profiles).pipe(
         Effect.ignoreCause,
+        Effect.andThen(
+          Stream.fromSubscription(subscription).pipe(
+            Stream.runForEach(() =>
+              reconcileBotLifecycle(bots, db, archivedByBotRef, profiles).pipe(Effect.ignoreCause),
+            ),
+            Effect.ignoreCause,
+          ),
+        ),
       ),
     );
   }),

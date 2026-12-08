@@ -2291,3 +2291,90 @@ it.effect(
       expect(delayedOrder).toEqual(fastOrder);
     }),
 );
+
+it.effect(
+  "pins EnabledWhen tool visibility flags per providerSessionId when pinVisibilityFlags is enabled",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const makeScope = (
+          token: string,
+          providerSessionId: string,
+        ): McpInvocationContext.McpThreadInvocationScope => ({
+          environmentId,
+          requestNamespace: token,
+          thread: {
+            threadId: ThreadId.make(`thread-${token}`),
+            providerSessionId,
+            providerInstanceId: ProviderInstanceId.make("antigravity"),
+            pinVisibilityFlags: true,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        });
+        const scopes = new Map([
+          ["sessionA", makeScope("sessionA", "provider-session-pinned-a")],
+          ["sessionB", makeScope("sessionB", "provider-session-pinned-b")],
+        ]);
+        const settingsContext = yield* Layer.build(ServerSettings.layerTest());
+        const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer),
+        ).pipe(
+          Layer.provide(Layer.succeedContext(settingsContext)),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(Layer.mock(Feedback.FeedbackService)({})),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(scopes.get(token)),
+            }),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const listTools = (token: string) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+            };
+            const init = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const listed = yield* httpClient.post("/mcp", {
+              headers: {
+                ...headers,
+                "mcp-session-id": init.headers["mcp-session-id"]!,
+                "mcp-protocol-version": "2025-06-18",
+              },
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+                "application/json",
+              ),
+            });
+            const body = (yield* listed.json) as {
+              readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+            };
+            return body.result.tools.map((tool) => tool.name);
+          });
+
+        // Session A initializes while agentFeedback is off -> pinned empty.
+        expect(yield* listTools("sessionA")).toEqual([]);
+
+        // Enabling agentFeedback mid-session must NOT mutate session A's pinned tools/list.
+        yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
+        expect(yield* listTools("sessionA")).toEqual([]);
+
+        // A brand-new provider session initialized after the toggle sees the new visibility flag.
+        expect((yield* listTools("sessionB")).length).toBeGreaterThan(0);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

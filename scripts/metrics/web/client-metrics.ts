@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/// <reference lib="dom" />
 // Measures thread switching, right-panel cost and client memory/CPU in the real web app: a
 // production build served by a seeded server, driven by headless Chromium like a person.
 // @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
@@ -60,8 +61,7 @@ import {
   Trace,
   type CallSite,
 } from "./trace.ts";
-import { prepareHome, SCENARIO_MACHINE_ENV } from "../../scenarios/start-app.ts";
-import { run } from "../../scenarios/shell.ts";
+import { prepareHome, run, SCENARIO_MACHINE_ENV } from "../core/shell.ts";
 import { DIFF_FILES, pullRequestDetail, sourceFile } from "../core/fixture.ts";
 import { serveFakeGitHub } from "../core/forge.ts";
 import { describeFailure, Floors, loadWarnings } from "../core/report.ts";

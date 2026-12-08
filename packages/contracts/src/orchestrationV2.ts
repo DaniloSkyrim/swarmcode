@@ -733,7 +733,7 @@ interface CompactionMessageFields {
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
 }
 
-export function isAntigravityAutoCompactMessage(message: {
+function isAntigravityAutoCompactMessage(message: {
   readonly id?: string | undefined;
   readonly messageId?: string | undefined;
   readonly createdBy?: OrchestrationV2Actor | undefined;
@@ -758,6 +758,7 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
 }
 
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
+const LEADING_SWARM_WORKER = /^\s*<swarm_worker\b/u;
 
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a
@@ -785,7 +786,13 @@ export function withMessageSenderNote(
           : agent && message.creationSource === "mcp"
             ? "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
             : undefined;
-  if (note === undefined || LEADING_COMMAND.test(text)) return text;
+  if (
+    note === undefined ||
+    LEADING_COMMAND.test(text) ||
+    (message.linkedSender === undefined && LEADING_SWARM_WORKER.test(text))
+  ) {
+    return text;
+  }
   return text === "" ? note : `${note}\n\n${text}`;
 }
 
@@ -1348,6 +1355,16 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
 );
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
+export const OrchestrationV2SessionPrefixProfile = Schema.Struct({
+  isSwarmMember: Schema.Boolean,
+  hasT3Mcp: Schema.Boolean,
+  hasDeviceTools: Schema.Boolean,
+  toolExposure: Schema.NullOr(Schema.Literals(["deferred", "deferred-proxy"])),
+  includeSwarmTools: Schema.Boolean,
+  systemPromptHash: Schema.String,
+});
+export type OrchestrationV2SessionPrefixProfile = typeof OrchestrationV2SessionPrefixProfile.Type;
+
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   cursorStoreCwd: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
@@ -1368,6 +1385,8 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
       appContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     }),
   ),
+  /** Immutable session prefix profile captured at creation so resumes and forks stay byte-identical. */
+  sessionPrefixProfile: Schema.optional(OrchestrationV2SessionPrefixProfile),
   /** MCP app notes already in the Codex session's history: note key to a digest of its text. */
   codexDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
@@ -4217,6 +4236,10 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    /** When true and compatible, fork the parent's warm session instead of cold-starting a child. */
+    forkFromParent: Schema.optional(Schema.Boolean),
+    /** Follow up on an existing completed delegated task's warm child thread instead of spawning a new one. */
+    continueTaskId: Schema.optional(NodeId),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

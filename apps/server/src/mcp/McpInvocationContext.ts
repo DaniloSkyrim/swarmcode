@@ -8,6 +8,7 @@ import {
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2SessionPrefixProfile,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -36,6 +37,12 @@ export interface McpThreadCaller {
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
+  /** Immutable swarm tool listing decision bound at session creation to prevent 5 <-> 9 tool flips. */
+  readonly includeSwarmTools?: boolean | undefined;
+  /** Pin EnabledWhen visibility flags for the lifetime of this providerSessionId. */
+  readonly pinVisibilityFlags?: boolean | undefined;
+  /** Persisted prefix profile bound to this MCP session credential. */
+  readonly sessionPrefixProfile?: OrchestrationV2SessionPrefixProfile | undefined;
 }
 
 export interface McpClientCaller {

@@ -76,6 +76,7 @@ const SwarmTool = Tool.make("t3_swarm", {
     name: Schema.optional(Schema.String),
     names: Schema.optional(Schema.Array(Schema.String)),
     brief: Schema.optional(Schema.String),
+    sharedBrief: Schema.optional(Schema.String),
     model: Schema.optional(Schema.String),
     reasoningEffort: Schema.optional(Schema.String).annotate({
       description: '"minimal"|"low"|"medium"|"high"|"xhigh"',

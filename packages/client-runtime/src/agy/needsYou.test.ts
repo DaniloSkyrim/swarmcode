@@ -136,6 +136,50 @@ describe("client-runtime Needs You atoms", () => {
     expect(next.openCount).toBe(0);
   });
 
+  it("prunes terminal resolved/dismissed items to the 25 most recent on non-history deltas while preserving open items", () => {
+    const openItem = makeItem("ny-open", {
+      status: "open",
+      updatedAt: "2026-12-07T10:00:00.000Z",
+    });
+    const terminalBatch = Array.from({ length: 30 }, (_, index) =>
+      makeItem(`ny-term-${String(index).padStart(2, "0")}`, {
+        status: index % 2 === 0 ? "resolved" : "dismissed",
+        updatedAt: `2026-12-07T12:${String(index).padStart(2, "0")}:00.000Z`,
+      }),
+    );
+
+    const pruned = applyAgyNeedsYouDelta(EMPTY_NEEDS_YOU_STATE, {
+      seq: 1,
+      fullSnapshot: false,
+      upserts: [openItem, ...terminalBatch],
+      removedIds: [],
+      openCount: 1,
+      criticalCount: 0,
+    });
+    // 1 open item + 25 most recent terminal items = 26 total.
+    expect(pruned.items.size).toBe(26);
+    expect(pruned.items.has("ny-open")).toBe(true);
+    expect(pruned.items.has("ny-term-00")).toBe(false);
+    expect(pruned.items.has("ny-term-04")).toBe(false);
+    expect(pruned.items.has("ny-term-05")).toBe(true);
+    expect(pruned.items.has("ny-term-29")).toBe(true);
+
+    // History subscriptions retain all terminal items.
+    const unpruned = applyAgyNeedsYouDelta(
+      EMPTY_NEEDS_YOU_STATE,
+      {
+        seq: 1,
+        fullSnapshot: false,
+        upserts: [openItem, ...terminalBatch],
+        removedIds: [],
+        openCount: 1,
+        criticalCount: 0,
+      },
+      { includeHistory: true },
+    );
+    expect(unpruned.items.size).toBe(31);
+  });
+
   it.effect(
     "aggregates across environments, skips offline alwaysOn:false machines, and enforces action-scoped permissions",
     () =>

@@ -1,7 +1,7 @@
 export const BRAND_ASSET_PATHS = {
-  developmentIconComposerProject: "assets/dev/app-icon.icon",
-  developmentIosIconPng: "assets/dev/blueprint-ios-1024.png",
-  developmentUniversalIconPng: "assets/dev/blueprint-universal-1024.png",
+  developmentIconComposerProject: "assets/nightly/app-icon.icon",
+  developmentIosIconPng: "assets/nightly/nightly-ios-1024.png",
+  developmentUniversalIconPng: "assets/nightly/nightly-universal-1024.png",
 
   productionIconComposerProject: "assets/prod/app-icon.icon",
   productionIosIconPng: "assets/prod/black-ios-1024.png",
@@ -27,14 +27,14 @@ export const BRAND_ASSET_PATHS = {
   nightlyWebIcon192Png: "assets/nightly/nightly-web-icon-192x192.png",
   nightlyWebIcon512Png: "assets/nightly/nightly-web-icon-512x512.png",
 
-  developmentDesktopIconPng: "assets/dev/blueprint-macos-1024.png",
-  developmentWindowsIconIco: "assets/dev/blueprint-windows.ico",
-  developmentWebFaviconIco: "assets/dev/blueprint-web-favicon.ico",
-  developmentWebFavicon16Png: "assets/dev/blueprint-web-favicon-16x16.png",
-  developmentWebFavicon32Png: "assets/dev/blueprint-web-favicon-32x32.png",
-  developmentWebAppleTouchIconPng: "assets/dev/blueprint-web-apple-touch-180.png",
-  developmentWebIcon192Png: "assets/dev/blueprint-web-icon-192x192.png",
-  developmentWebIcon512Png: "assets/dev/blueprint-web-icon-512x512.png",
+  developmentDesktopIconPng: "assets/nightly/nightly-macos-1024.png",
+  developmentWindowsIconIco: "assets/nightly/nightly-windows.ico",
+  developmentWebFaviconIco: "assets/nightly/nightly-web-favicon.ico",
+  developmentWebFavicon16Png: "assets/nightly/nightly-web-favicon-16x16.png",
+  developmentWebFavicon32Png: "assets/nightly/nightly-web-favicon-32x32.png",
+  developmentWebAppleTouchIconPng: "assets/nightly/nightly-web-apple-touch-180.png",
+  developmentWebIcon192Png: "assets/nightly/nightly-web-icon-192x192.png",
+  developmentWebIcon512Png: "assets/nightly/nightly-web-icon-512x512.png",
 } as const;
 
 export type WebAssetBrand = "development" | "nightly" | "production";

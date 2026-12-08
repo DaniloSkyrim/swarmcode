@@ -42,7 +42,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -461,6 +460,9 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
   const seqRef = yield* Ref.make(0);
   const subscribersRef = yield* Ref.make<Set<SubscriberState>>(new Set());
   const workflowResumeHandlerRef = yield* Ref.make<WorkflowResumeHandler | null>(null);
+  const timerWakeQueue = yield* Queue.sliding<void>(1);
+  const signalTimerWake = (): Effect.Effect<void> =>
+    pollIntervalMs > 0 ? Queue.offer(timerWakeQueue, undefined).pipe(Effect.asVoid) : Effect.void;
 
   // Per-browserProfileId async mutex supporting long-lived handoff ownership across returns.
   const profileQueues = new Map<string, ProfilePermitQueue>();
@@ -769,6 +771,7 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
     );
     yield* notifyChanged(item.id, false);
     yield* refreshPresenceForBot(item.botId);
+    yield* signalTimerWake();
     return item;
   });
 
@@ -2327,11 +2330,59 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
       ),
   );
 
+  const queryNextTimerDeadlineMs = Effect.fn("AgyNeedsYouService.queryNextTimerDeadlineMs")(
+    function* () {
+      const rows = yield* db.sql<{ readonly next_due: string | null }>`
+        SELECT MIN(due_at) AS next_due FROM (
+          SELECT snoozed_until AS due_at
+          FROM agy_needs_you_items
+          WHERE status = 'snoozed' AND snoozed_until IS NOT NULL
+          UNION ALL
+          SELECT expires_at AS due_at
+          FROM agy_needs_you_items
+          WHERE kind = 'auth_handoff' AND status IN ('open', 'snoozed') AND expires_at IS NOT NULL
+        )
+      `.pipe(Effect.orElseSucceed(() => []));
+      const nextDue = rows[0]?.next_due;
+      if (typeof nextDue !== "string") return null;
+      const parsed = Date.parse(nextDue);
+      return Number.isFinite(parsed) ? parsed : null;
+    },
+  );
+
   if (pollIntervalMs > 0) {
-    yield* processTimersNow().pipe(
-      Effect.ignoreCause,
-      Effect.repeat(Schedule.spaced(Duration.millis(pollIntervalMs))),
-      Effect.forkIn(serviceScope),
+    yield* forkParked(
+      Effect.forever(
+        Effect.gen(function* () {
+          const nextDeadlineMs = yield* queryNextTimerDeadlineMs();
+          if (nextDeadlineMs === null) {
+            // Idle: no snoozed items or expiring auth handoffs -> park until persistRow signals.
+            yield* Queue.take(timerWakeQueue);
+            return;
+          }
+          const nowMs = yield* Clock.currentTimeMillis;
+          const waitMs = Math.max(0, nextDeadlineMs - nowMs);
+          if (waitMs > 0) {
+            const woken = yield* Effect.raceFirst(
+              Effect.as(Queue.take(timerWakeQueue), true),
+              Effect.as(Effect.sleep(Duration.millis(waitMs)), false),
+            );
+            if (woken) return;
+          }
+          yield* processTimersNow().pipe(Effect.ignoreCause);
+          // Safety floor if an unprocessable row remains due, preventing a tight retry loop.
+          const afterDeadlineMs = yield* queryNextTimerDeadlineMs();
+          if (afterDeadlineMs !== null) {
+            const afterNowMs = yield* Clock.currentTimeMillis;
+            if (afterDeadlineMs <= afterNowMs) {
+              yield* Effect.raceFirst(
+                Queue.take(timerWakeQueue),
+                Effect.sleep(Duration.millis(pollIntervalMs)),
+              );
+            }
+          }
+        }).pipe(Effect.ignoreCause),
+      ),
     );
   }
 

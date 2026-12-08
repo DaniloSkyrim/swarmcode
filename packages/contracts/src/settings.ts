@@ -831,7 +831,7 @@ export const CodexSettings = makeProviderSettingsSchema(
 export type CodexSettings = typeof CodexSettings.Type;
 
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|[1-9]\d{5}|1000000)$/;
-export const ANTIGRAVITY_TOKEN_WINDOW_PATTERN = /^(?:|[1-9]\d{4,6})$/;
+const ANTIGRAVITY_TOKEN_WINDOW_PATTERN = /^(?:|[1-9]\d{4,6})$/;
 export const DEFAULT_ANTIGRAVITY_MAX_CONTEXT_WINDOW = "550000";
 export const DEFAULT_ANTIGRAVITY_AUTO_COMPACT_WINDOW = "400000";
 

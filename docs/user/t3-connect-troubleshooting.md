@@ -22,7 +22,7 @@ T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code is
 `cloudflared` connects outbound to Cloudflare on **TCP and UDP port 7844** (normal web traffic still works when 7844 is blocked).
 
 - **Tailscale exit node**: Run `tailscale set --exit-node=` on the host or allow outbound 7844 on the exit node.
-- **Work VPN / firewall**: Allow outbound TCP/UDP 7844, or bypass T3 Connect by adding a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
+- **Work VPN / firewall**: Allow outbound TCP/UDP 7844, or bypass T3 Connect by adding a direct Tailscale route.
 
 ## The tunnel works, but T3 Code does not answer
 
@@ -44,7 +44,7 @@ The issue is on the client device's network:
 
 1. Check for captive portals or dead Wi-Fi.
 2. Temporarily disable VPNs, firewalls, ad blockers, or DNS filters (on iPhone, test turning off Wi-Fi **Connectivity Assist**).
-3. Try another network or add a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
+3. Try another network or add a direct Tailscale route.
 
 ## Sign-in, account, or link problems
 
@@ -52,8 +52,8 @@ The issue is on the client device's network:
 - **T3 Connect disabled on host**: Turn on **Settings → Sharing & access → T3 Connect** or run `t3 connect`.
 - **Link not yet applied**: Restart T3 Code on the host (`t3 service restart` or restart desktop app).
 - **Expired session**: Sign out of T3 Connect and sign back in.
-- **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
+- **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host.
+- **Machine limit reached**: Deregister an unused host or link a paid T3 Chat account, then restart the host.
 
 ## The clock is off
 
@@ -61,7 +61,7 @@ T3 Connect uses short-lived signed proofs. Enable automatic date and time on bot
 
 ## The host runs an older T3 Code
 
-Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
+Update T3 Code on the host machine.
 
 ## T3 Connect returned an error
 
@@ -73,7 +73,7 @@ Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
 | HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
 | HTTP 408, 429, or 5xx                            | Temporary—wait a few minutes for automatic retry.                                                                             |
 
-After fixing a permanent error, restart the host (`t3 service restart` or restart `t3 serve`). If T3 Code stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
+After fixing a permanent error, restart the host (`t3 service restart` or restart `t3 serve`). If T3 Code stops when SSH disconnects, run it as a background service (`t3 service install`).
 
 ## Report a problem
 

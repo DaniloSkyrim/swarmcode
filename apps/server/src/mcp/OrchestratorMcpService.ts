@@ -202,6 +202,11 @@ type TerminalTaskStatus = Extract<
   "completed" | "failed" | "cancelled" | "interrupted"
 >;
 
+export type DelegateTaskServiceInput = OrchestratorMcpDelegateTaskInput & {
+  readonly forkFromParent?: boolean | undefined;
+  readonly continueTaskId?: NodeId | undefined;
+};
+
 export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
     scope: McpInvocationScope,
@@ -209,7 +214,7 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpDelegateTaskInput,
+    input: DelegateTaskServiceInput,
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
   readonly taskStatus: (
     scope: McpInvocationScope,
@@ -3113,6 +3118,18 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      if (input.continueTaskId !== undefined && input.forkFromParent === true) {
+        return yield* failure(
+          "invalid_request",
+          "Pass either `continueTaskId` or `forkFromParent`, not both.",
+        );
+      }
+      if (input.continueTaskId !== undefined && input.isolation === "worktree") {
+        return yield* failure(
+          "invalid_request",
+          '`continueTaskId` reuses the existing child thread\'s checkout and cannot be combined with `isolation: "worktree"`.',
+        );
+      }
       const projectId = input.target?.projectId ?? parent.thread.projectId;
       // A child in another project starts in that project's folder, not the parent's checkout.
       const workspace =
@@ -3262,6 +3279,10 @@ const make = Effect.gen(function* () {
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
               completionWake: input.mode === "wait" ? "settled_only" : "always",
+              ...(input.forkFromParent === true ? { forkFromParent: true } : {}),
+              ...(input.continueTaskId === undefined
+                ? {}
+                : { continueTaskId: input.continueTaskId }),
             })
             .pipe(
               Effect.mapError((error) =>

@@ -1,0 +1,206 @@
+# Paths pruned in Swarmcode (agy fork) to keep the repository slim.
+# scripts/agy/sync.sh reads this file during upstream and R3 Code merges to
+# automatically resolve modify/delete conflicts via `git rm -rf`.
+#
+# Syntax:
+#   - Blank lines and `#` comments are ignored.
+#   - Lines ending with `/` match that directory prefix.
+#   - Lines starting with `!` preserve an exact file inside a pruned prefix.
+#   - Other lines match an exact repo-relative path.
+
+# Reference repos
+.repos/
+scripts/sync-reference-repos.ts
+scripts/lib/reference-repos.ts
+
+# Unused apps, evals, skills, packaging, devcontainer, macroscope
+apps/marketing/
+apps/docs/
+evals/
+.agents/skills/launch-video/
+packaging/aur/
+.devcontainer/
+.macroscope/
+
+# Non-agy upstream GitHub workflows (preserve agy-sync.yml & agy-release.yml)
+.github/workflows/agent-context-budget.yml
+.github/workflows/ci.yml
+.github/workflows/deploy-relay.yml
+.github/workflows/desktop-macos-preview-publish.yml
+.github/workflows/desktop-macos-preview.yml
+.github/workflows/issue-labels.yml
+.github/workflows/issue-vouch.yml
+.github/workflows/mobile-android-apk.yml
+.github/workflows/mobile-dev-client.yml
+.github/workflows/mobile-eas-preview-build.yml
+.github/workflows/mobile-eas-preview-fork.yml
+.github/workflows/mobile-eas-preview.yml
+.github/workflows/mobile-eas-production-build.yml
+.github/workflows/mobile-eas-production.yml
+.github/workflows/mobile-fingerprint-check.yml
+.github/workflows/mobile-fingerprint-label.yml
+.github/workflows/mobile-nitro-cd.yml
+.github/workflows/mobile-showcase-screenshots.yml
+.github/workflows/pr-limits.yml
+.github/workflows/pr-size.yml
+.github/workflows/pr-vouch.yml
+.github/workflows/publish-aur.yml
+.github/workflows/relay-preview-cleanup.yml
+.github/workflows/relay-preview.yml
+.github/workflows/release-desktop.yml
+.github/workflows/release.yml
+.github/workflows/stale-needs-more-info.yml
+.github/workflows/thread-transfer-report.yml
+.github/workflows/web-preview.yml
+.github/workflows/windows-tests.yml
+
+# Unused R3 identity/updater scripts & assets (keep apps/server/src/{r3,bots} & apps/web/src/r3)
+scripts/r3-release/
+scripts/r3-update/
+scripts/r3-after-pack.cjs
+scripts/r3-i18n.ts
+scripts/r3-i18n.test.ts
+scripts/r3-linux-install.ts
+scripts/r3-migrate-upstream-sync.ts
+scripts/r3-release-windows.ts
+scripts/r3-release.ts
+scripts/r3-release.test.ts
+scripts/r3-signing-setup.sh
+scripts/r3-update.ts
+scripts/r3-update.test.ts
+scripts/bots-compat.ts
+scripts/bots-compat.test.ts
+assets/r3code/
+
+# Unused scenario & mobile automation scripts (keep scripts/metrics/{core,server,web,wire})
+scripts/scenarios/
+scripts/prove-scenario.ts
+scripts/prove-scenario.test.ts
+scripts/e2e.config.ts
+scripts/mobile-audit/
+scripts/mobile-audit.ts
+scripts/mobile-behavior/
+scripts/mobile-behavior.ts
+scripts/mobile-e2e/
+scripts/mobile-e2e.ts
+scripts/mobile-showcase.ts
+scripts/mobile-showcase-environment.ts
+scripts/mobile-showcase.config.ts
+scripts/metrics/mobile/
+
+# Redundant dev blueprint icons (redirected to assets/nightly)
+assets/dev/
+
+# Upstream docs (preserve docs/agy-fork.md, docs/README.md, docs/user/t3-connect-troubleshooting.md)
+docs/internals/
+docs/operations/
+docs/user/
+!docs/user/t3-connect-troubleshooting.md
+
+# Upstream Cloudflare infra
+infra/relay/
+infra/task-cache/
+
+# Secondary AI providers (keep Antigravity, Claude, Codex, OpenCode)
+packages/provider-cursor/
+packages/provider-pi/
+packages/provider-muse/
+packages/provider-fx/
+packages/provider-kiro/
+packages/provider-acp-registry/
+patches/@cursor__sdk@1.5.5.patch
+patches/@muse-code__sdk@1.4.6.patch
+patches/@alchemy.run__test@2.0.0-beta.85.patch
+patches/alchemy@2.0.0-beta.85.patch
+apps/server/scripts/record-cursor-agent-sdk-replay-fixture.ts
+apps/server/scripts/record-fx-acp-replay-fixture.ts
+apps/server/scripts/record-kiro-acp-replay-fixture.ts
+apps/server/scripts/record-muse-msp-replay-fixture.ts
+apps/server/scripts/record-pi-rpc-replay-fixture.ts
+apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts
+apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts
+apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.testkit.ts
+apps/server/src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts
+apps/server/src/orchestration-v2/Adapters/FxAdapterV2.test.ts
+apps/server/src/orchestration-v2/Adapters/FxAdapterV2.testkit.ts
+apps/server/src/orchestration-v2/Adapters/KiroAdapterV2.test.ts
+apps/server/src/orchestration-v2/Adapters/KiroAdapterV2.testkit.ts
+apps/server/src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts
+apps/server/src/orchestration-v2/Adapters/PiAdapterV2.testkit.ts
+apps/server/src/orchestration-v2/testkit/AcpRegistryReplayFixtures.integration.test.ts
+apps/server/src/orchestration-v2/testkit/CursorReplayFixtures.integration.test.ts
+apps/server/src/orchestration-v2/testkit/FxReplayFixtures.integration.test.ts
+apps/server/src/orchestration-v2/testkit/KiroReplayFixtures.integration.test.ts
+apps/server/src/orchestration-v2/testkit/MuseReplayFixtures.integration.test.ts
+apps/server/src/orchestration-v2/testkit/PiReplayFixtures.integration.test.ts
+apps/server/src/provider/AcpRegistryProbe.test.ts
+apps/server/src/provider/KiroProvider.test.ts
+
+# Secondary source-control hosts (keep GitHub)
+packages/source-control-gitlab/
+packages/source-control-azure-devops/
+packages/source-control-bitbucket/
+packages/source-control-forgejo/
+packages/source-control-gitcafe/
+packages/source-control-cursor-origin/
+packages/source-control-tanstack-source/
+
+# Standalone issue trackers
+packages/issue-tracker-linear/
+packages/issue-tracker-jira/
+
+# Secondary secret provider
+packages/secret-provider-onepassword/
+
+# Non-Windows desktop native crates (keep resource-monitor & libghostty-vt)
+native/apple-speech/
+native/browser-secret/
+native/hyprland-snap-shot/
+native/kde-snap-shot/
+apps/desktop/gnome-extension/
+apps/desktop/scripts/browser-secret-native.test.mjs
+
+# Non-Android-arm64 mobile binaries
+apps/mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework/ios-arm64/libghostty-vt-fat.a
+apps/mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework/ios-arm64-simulator/libghostty-vt-fat.a
+apps/mobile/modules/t3-terminal/android/src/main/jniLibs/armeabi-v7a/
+apps/mobile/modules/t3-terminal/android/src/main/jniLibs/x86/
+apps/mobile/modules/t3-terminal/android/src/main/jniLibs/x86_64/
+
+# Unused locales (keep en and pt-BR)
+apps/desktop/src/i18n/translations/de.json
+apps/desktop/src/i18n/translations/es.json
+apps/desktop/src/i18n/translations/fr.json
+apps/desktop/src/i18n/translations/ja.json
+apps/desktop/src/i18n/translations/ko.json
+apps/desktop/src/i18n/translations/pl.json
+apps/desktop/src/i18n/translations/ru.json
+apps/desktop/src/i18n/translations/sv.json
+apps/desktop/src/i18n/translations/zh.json
+apps/mobile/src/i18n/translations/de.json
+apps/mobile/src/i18n/translations/es.json
+apps/mobile/src/i18n/translations/fr.json
+apps/mobile/src/i18n/translations/ja.json
+apps/mobile/src/i18n/translations/ko.json
+apps/mobile/src/i18n/translations/pl.json
+apps/mobile/src/i18n/translations/ru.json
+apps/mobile/src/i18n/translations/sv.json
+apps/mobile/src/i18n/translations/zh.json
+apps/web/src/i18n/translations/de.json
+apps/web/src/i18n/translations/es.json
+apps/web/src/i18n/translations/fr.json
+apps/web/src/i18n/translations/ja.json
+apps/web/src/i18n/translations/ko.json
+apps/web/src/i18n/translations/pl.json
+apps/web/src/i18n/translations/ru.json
+apps/web/src/i18n/translations/sv.json
+apps/web/src/i18n/translations/zh.json
+apps/web/src/r3/i18n/de.json
+apps/web/src/r3/i18n/es.json
+apps/web/src/r3/i18n/fr.json
+apps/web/src/r3/i18n/ja.json
+apps/web/src/r3/i18n/ko.json
+apps/web/src/r3/i18n/pl.json
+apps/web/src/r3/i18n/ru.json
+apps/web/src/r3/i18n/sv.json
+apps/web/src/r3/i18n/zh.json

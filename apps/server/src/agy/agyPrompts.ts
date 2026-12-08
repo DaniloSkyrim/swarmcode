@@ -56,7 +56,7 @@ mid-swarm, brief a worker right away.
 2. Start the swarm in **one atomic call** combining \`title\`, Overview \`goal\`/\`planTasks\`/\`threads\`,
    \`wakePolicy:"batch_done"\`, and all initial workers named for their job (\`parser\`, \`api-tests\`, \`docs\`, never \`agent-1\`):
    - Distinct workers in parallel (preferred):
-     \`t3_swarm{action:"add", title:"<what the work is>", goal:{title:"<4-8 word goal>", line:"<scope>"}, planTasks:[{worker:"parser", summary:"<piece>"}], threads:[{id, title, goal, tasks:["parser", ...]}], wakePolicy:"batch_done", workers:[{name:"parser", brief:"..."}, {name:"api-tests", brief:"..."}]}\`.
+     \`t3_swarm{action:"add", title:"<what the work is>", goal:{title:"<4-8 word goal>", line:"<scope>"}, planTasks:[{worker:"parser", summary:"<piece>"}], threads:[{id, title, goal, tasks:["parser", ...]}], wakePolicy:"batch_done", sharedBrief:"<shared context/constraints rendered before worker identity>", workers:[{name:"parser", brief:"..."}, {name:"api-tests", brief:"..."}]}\`.
    - One worker: \`t3_swarm{action:"add", title:"...", goal:{title, line}, name:"parser", brief:"..."}\`.
    - Numbered pool: pass \`n\` (copies) or \`workerTasks\` (one slice each): that spawns
      \`<name>-1\`..\`<name>-k\` in parallel; \`@<name>\` addresses the whole group.
@@ -212,11 +212,13 @@ Run the pipeline on the T3 Code swarm board so the user can inspect every round:
    - For \`deep-investigator\`, pass \`readOnly:true\` and instruct \`solver\` to investigate without modifying repository files, cite exact \`file:line\` evidence, and run only non-mutating checks.
    - For \`deep-coder\`, instruct \`solver\` to explore the codebase, implement the solution, run the project's tests and edge-case checks, and post \`@coordinator [done] <summary + concrete test/diff evidence>\`.
    - End your turn after dispatching so you sleep for free and wake automatically when \`@coordinator\` is mentioned (do not loop \`swarm_wait\` across timeouts).
-2. When \`solver\` reports, update \`plan.rounds\` (mark round 0 \`fixed\` or \`clean\` and add round 1 \`running\`) and add \`challenger-1\` (then \`challenger-2\`, \`challenger-3\` as needed):
+2. When \`solver\` reports, update \`plan.rounds\` (mark round 0 \`fixed\` or \`clean\` and add round 1 \`running\`) and dispatch \`challenger\`:
+   - On round 1, add \`challenger\` (when running the same model, prefer \`fork:"solver"\` if you want it to inherit \`solver\`'s warm codebase exploration, or a fresh \`challenger\` when an independent cold audit or distinct cross-model review is requested).
+   - On rounds 2–3, **reuse the warm \`challenger\`** via \`@challenger\` follow-ups on the board instead of spawning cold replacements, unless \`challenger\` reports \`[near compaction]\` (≥75% context window) or the user explicitly asked for a distinct model per round.
    - Brief must include the **verbatim original requirements** plus a pointer to the prior result by post number (\`#seq\`).
    - **If \`deep-coder\`**: challenger independently re-reads every requirement, tries to break the prior work (edge cases, failure paths, regressions, incomplete handling), fixes every flaw it finds, re-runs tests, and posts \`@coordinator [done]\` with concrete evidence (stating clearly if no flaws were found).
    - **If \`deep-investigator\`**: pass \`readOnly:true\`. Challenger independently re-reads the requirements and codebase, tries to falsify the prior hypothesis, checks missed code paths and counter-hypotheses, refines or corrects the diagnosis with exact \`file:line\` evidence (no repo edits), and posts \`@coordinator [done]\`.
-3. Update \`plan.rounds\` after each round (\`fixed\`, \`clean\`, or \`blocked\`). Stop iterating when a challenger finds nothing to fix (\`clean\`), or after three challenge rounds.
+3. Update \`plan.rounds\` after each round (\`fixed\`, \`clean\`, or \`blocked\`). Stop iterating when \`challenger\` finds nothing to fix (\`clean\`), or after three challenge rounds.
 
 ### Models & reasoning effort
 - By default, leave \`model\` off so workers inherit your session model (no unexpected quota/cost).
@@ -286,7 +288,7 @@ You now become the **Sentinel** (coordinator). Keep your turns short so you rema
   - \`critic\` (\`readOnly:true\`): reviews correctness, completeness, robustness, interfaces, and style.
   - \`challenger\`: adversarial stress-testing: edge cases, failure paths, worst-case time/memory inputs (or counterexamples for math proofs).
   - \`auditor\` (\`readOnly:true\`): enforces the selected \`integrityMode\` and verifies every test claim against real command output (zero mocked passes, skipped tests, or facades).
-- **Successor handoff** (\`general\`, \`math-proof\`, \`math-large-team\`): after a milestone passes and its worktrees are merged, update \`progress.md\`, spawn a fresh successor (\`orchestrator-2\`, \`orchestrator-3\`...) with \`manager:true\` pointing to \`progress.md\` and \`plan.md\`, and retire finished workers from the completed milestone via \`kill\`.
+- **Warm reuse & successor handoff** (\`general\`, \`math-proof\`, \`math-large-team\`): after a milestone passes and its worktrees are merged, update \`progress.md\` and \`kill\` finished single-milestone worktree writers so temporary worktrees do not linger. **Reuse the warm \`orchestrator\` and review-gate workers (\`critic\`, \`challenger\`, \`auditor\`) across milestones** while their context stays below 75% (no \`[near compaction]\` / \`[compaction loop]\`); spawn a fresh successor (\`orchestrator-2\`, \`orchestrator-3\`...) with \`manager:true\` pointing to \`progress.md\` and \`plan.md\` (or replace a review-gate worker) **only** when approaching context pressure (≥75% / \`[near compaction]\`) or when cross-model rotation is explicitly requested.
 - **Execution-path adaptations**:
   - \`iterative\`: no multi-track decomposition or orchestrator handoffs; run one focused implementation track + the 3 review gates.
   - \`document-review\`: no implementation workers; run parallel \`readOnly:true\` angle reviewers + final synthesis.

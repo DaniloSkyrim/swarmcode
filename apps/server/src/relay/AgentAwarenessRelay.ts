@@ -53,6 +53,7 @@ import {
 } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -432,6 +433,7 @@ export const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const orchestratorOption = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
@@ -1038,8 +1040,32 @@ export const make = Effect.gen(function* () {
           Effect.andThen(publishActiveThreadsWhenConfigured(startupState !== "enabled")),
         ),
       );
+      const domainEvents =
+        Option.isSome(orchestratorOption) &&
+        Object.hasOwn(orchestratorOption.value, "streamDomainEventsByTypes") &&
+        typeof orchestratorOption.value.streamDomainEventsByTypes === "function"
+          ? orchestratorOption.value.streamDomainEventsByTypes([
+              "thread.created",
+              "thread.archived",
+              "thread.unarchived",
+              "thread.deleted",
+              "thread.metadata-updated",
+              "thread.pull-request-link-updated",
+              "thread.pull-request-synced",
+              "thread.issue-synced",
+              "thread.settled",
+              "thread.model-selection-updated",
+              "thread.provider-switched",
+              "run.created",
+              "run.updated",
+              "runtime-request.updated",
+              "subagent.updated",
+              "provider-thread.updated",
+              "turn-item.updated",
+            ])
+          : threads.streamDomainEvents;
       yield* forkParked(
-        Stream.runForEach(threads.streamDomainEvents, (event) => {
+        Stream.runForEach(domainEvents, (event) => {
           const threadId = eventThreadId(event);
           if (!shouldPublishAgentAwarenessEvent(event)) {
             return Effect.void;
