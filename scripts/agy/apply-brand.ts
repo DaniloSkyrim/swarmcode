@@ -541,8 +541,8 @@ const edits = (
         `microphonePermission: "Allow ${NAME} to use your microphone for voice input.",`,
       ],
       [
-        `cameraPermission: "Allow T3 Code to access your camera so you can scan pairing QR codes.",`,
-        `cameraPermission: "Allow ${NAME} to access your camera so you can scan pairing QR codes.",`,
+        `"Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.",`,
+        `"Allow ${NAME} to use your camera to scan pairing QR codes and take photos to attach.",`,
       ],
     ],
   },

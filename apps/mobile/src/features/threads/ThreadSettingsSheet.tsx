@@ -625,7 +625,7 @@ function ThreadSettingsSessionProvider(
     providers: config?.providers,
     modelOptions: providerGroups.flatMap((group) => group.models),
     messages,
-    displayedDriver: displayedModel?.providerDriver,
+    displayedDriver: (pendingModel ?? appliedModel)?.providerDriver,
     activeSelection: props.selectedModel,
     onSelectModel: props.onSelectModel,
     onUpdateOptionSelections: props.onUpdateOptionSelections,

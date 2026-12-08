@@ -487,6 +487,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const others = yield* userThread(ownMain);
       const layerBots = Layer.mock(BotStore.BotStore)({
         getBot: (id) => Effect.succeed([linkBot, ownBot].find((bot) => bot.id === id) ?? null),
+        getBotByMainThreadId: (threadId) =>
+          Effect.succeed([linkBot, ownBot].find((bot) => bot.mainThreadId === threadId) ?? null),
         listBots: () => Effect.succeed([linkBot, ownBot]),
       });
       const rename = (scope: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
