@@ -224,17 +224,6 @@ export function buildNeedsYouResolveInput(
         ...(extra.payload ? { payload: extra.payload } : {}),
       };
     }
-    case "extend_budget_resume":
-      return {
-        itemId: item.id,
-        actionType,
-        budgetExtension: {
-          addTokensPerRun: 50_000,
-          addTurnsPerRun: 10,
-          addDurationSec: 300,
-        },
-        ...(extra.payload ? { payload: extra.payload } : {}),
-      };
     case "redirect":
       return {
         itemId: item.id,
@@ -267,7 +256,6 @@ export function resolveFallbackQuickActions(
     readonly deny: string;
     readonly retry: string;
     readonly switchFallback: string;
-    readonly extendBudget: string;
     readonly redirect: string;
     readonly landWorktree: string;
     readonly applyLearnings: string;
@@ -294,12 +282,6 @@ export function resolveFallbackQuickActions(
           label: labels.switchFallback,
           style: "secondary",
           actionType: "switch_fallback_model",
-        },
-        {
-          id: "extend_budget_resume",
-          label: labels.extendBudget,
-          style: "secondary",
-          actionType: "extend_budget_resume",
         },
         { id: "redirect", label: labels.redirect, style: "secondary", actionType: "redirect" },
       ];

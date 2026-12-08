@@ -85,7 +85,7 @@ describe("agyNeedsYou filter, grouping, and count helpers", () => {
       status: "open",
       botId: BotId.make("bot-recruited"),
       swarmId: "swarm-42",
-      title: "Worker hit budget ceiling",
+      title: "Worker hit provider rate limit",
       createdAt: "2026-04-02T12:00:00.000Z",
     }),
     makeScopedItem({

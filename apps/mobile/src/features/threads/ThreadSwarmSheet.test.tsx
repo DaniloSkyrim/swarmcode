@@ -209,7 +209,6 @@ vi.mock("../agy/swarm/MobileSwarmDagTab", () => ({
 }));
 
 vi.mock("../agy/swarm/MobileSwarmSummaryWidgets", () => ({
-  MobileSwarmBudgetCard: () => null,
   MobileSwarmExecutiveSummaryCard: () => null,
   MobileSwarmProgressCard: () => null,
   MobileSwarmStrategyBadge: () => null,

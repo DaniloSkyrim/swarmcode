@@ -14,7 +14,6 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mockCommands = {
   mutateDag: vi.fn(),
-  updateBudgets: vi.fn(),
   pause: vi.fn(),
   resume: vi.fn(),
   redirect: vi.fn(),
@@ -125,7 +124,6 @@ vi.mock("../../../state/agySwarm", () => ({
   useAgySwarm: () => ({ swarm: currentSwarmFixture, loaded: true, error: null }),
   agySwarmEnvironment: {
     mutateDag: { __key: "mutateDag", permissionAtom: () => ({ __value: true }) },
-    updateBudgets: { __key: "updateBudgets", permissionAtom: () => ({ __value: true }) },
     pause: { __key: "pause", permissionAtom: () => ({ __value: true }) },
     resume: { __key: "resume", permissionAtom: () => ({ __value: true }) },
     redirect: { __key: "redirect", permissionAtom: () => ({ __value: true }) },
@@ -289,7 +287,6 @@ import { ThreadSwarmBar } from "../../threads/ThreadSwarmBar";
 import { MobileSwarmDagTab } from "./MobileSwarmDagTab";
 import { MobileSwarmStrategyPicker } from "./MobileSwarmStrategyPicker";
 import {
-  MobileSwarmBudgetCard,
   MobileSwarmExecutiveSummaryCard,
   MobileSwarmProgressCard,
   MobileSwarmTimelineSection,
@@ -323,8 +320,6 @@ function makeMember(overrides: Partial<AgySwarmMember> = {}): AgySwarmMember {
     paused: false,
     failoverCount: 1,
     activeFailoverFrom: "codex/gpt-5.4",
-    budgetStatus: "warning",
-    estimatedCostUsd: 0.42,
     metrics: {
       turns: 4,
       inputTokens: 8000,
@@ -398,7 +393,6 @@ function makeSwarmSnapshot(): AgySwarmSnapshot {
         branch: null,
         state: "waiting",
         paused: false,
-        budgetStatus: "ok",
         failoverCount: 0,
         activeFailoverFrom: null,
       }),
@@ -428,17 +422,6 @@ function makeSwarmSnapshot(): AgySwarmSnapshot {
       threads: [],
       strategy: "staged_pipeline",
       dag,
-      budgets: {
-        swarm: {
-          maxTokensPerRun: 100000,
-          maxTurnsPerRun: 20,
-          maxDurationSec: 3600,
-          maxDailyTokens: null,
-          maxDailySpendUsd: 5,
-          warningThresholdPct: 80,
-          onExceed: "pause_and_ask",
-        },
-      },
       timeline: [
         {
           id: "ev-1",
@@ -773,16 +756,12 @@ describe("Mobile Swarm v2 components", () => {
     unmount();
   });
 
-  it("renders Overview progress, budget burn + edit, timeline, executive summary, and upgraded ThreadSwarmBar", async () => {
+  it("renders Overview progress, timeline, executive summary, and upgraded ThreadSwarmBar", async () => {
     const swarm = makeSwarmSnapshot();
     const { container, unmount } = renderIntoDiv(
       <div>
         <ThreadSwarmBar environmentId={ENV} threadId={COORD_THREAD} />
         <MobileSwarmProgressCard swarm={swarm} />
-        <MobileSwarmBudgetCard
-          target={{ environmentId: ENV, threadId: COORD_THREAD }}
-          swarm={swarm}
-        />
         <MobileSwarmTimelineSection timeline={swarm.plan?.timeline ?? []} />
         {swarm.plan?.executiveSummary ? (
           <MobileSwarmExecutiveSummaryCard summary={swarm.plan.executiveSummary} />
@@ -790,44 +769,20 @@ describe("Mobile Swarm v2 components", () => {
       </div>,
     );
 
-    // ThreadSwarmBar shows strategy, paused, budget warning, and real DAG %
+    // ThreadSwarmBar shows strategy, paused, and real DAG %
     expect(
       container.querySelector('[data-testid="thread-swarm-bar-strategy"]')?.textContent,
     ).toContain("Staged Pipeline");
     expect(container.querySelector('[data-testid="thread-swarm-bar-paused"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="thread-swarm-bar-budget"]')).not.toBeNull();
     expect(
       container.querySelector('[data-testid="thread-swarm-bar-status"]')?.textContent,
     ).toContain("%");
 
-    // Overview widgets render timeline + executive summary + budget burn
+    // Overview widgets render timeline + executive summary
     expect(container.textContent).toContain("Landed contracts wave");
     expect(container.textContent).toContain("DAG & surgical controls live on mobile");
     expect(container.textContent).toContain("+420");
     expect(container.textContent).toContain("-35");
-
-    // Edit budgets modal saves via updateBudgets
-    act(() => {
-      findButtonByText(container, "Edit budgets").click();
-    });
-    const maxTokensInput = container.querySelector(
-      'input[aria-label="Swarm max tokens"]',
-    ) as HTMLInputElement;
-    act(() => {
-      setInputValue(maxTokensInput, "250000");
-    });
-    await act(async () => {
-      findButtonByText(container, "Save budgets").click();
-    });
-    expect(mockCommands.updateBudgets).toHaveBeenCalledWith(
-      expect.objectContaining({
-        environmentId: ENV,
-        input: expect.objectContaining({
-          threadId: COORD_THREAD,
-          swarm: expect.objectContaining({ maxTokensPerRun: 250000 }),
-        }),
-      }),
-    );
 
     unmount();
   });

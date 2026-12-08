@@ -1,4 +1,4 @@
-// Fork: Composer Swarm strategy, budget preset, and role-model override picker for Mobile-Nitro.
+// Fork: Composer Swarm strategy and role-model override picker for Mobile-Nitro.
 import { useAtomValue } from "@effect/atom-react";
 import type { AgySwarmKind, AgySwarmStrategyMode, EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -10,7 +10,6 @@ import { useMessages } from "../../../i18n/messages.ts";
 import {
   getSwarmStrategyPreset,
   SWARM_STRATEGY_PRESETS,
-  type AgySwarmBudgetPreset,
   type AgySwarmStrategyPreset,
 } from "../../../state/agySwarm.ts";
 import { serverEnvironment } from "../../../state/server.ts";
@@ -21,13 +20,11 @@ import { useTheme } from "../../../ui/theme.ts";
 import { buildModelOptions } from "../../modelPicker/modelOptions.ts";
 import { SwarmBadge, SwarmCard, SwarmChip, SwarmField } from "./NitroSwarmPrimitives.tsx";
 import {
-  applyComposerBudgetPreset,
   applyComposerStrategy,
   clearAllComposerSwarmDirectives,
   getRoleSuggestionsForStrategy,
   parseComposerSwarmDirectives,
   removeComposerRoleModel,
-  SWARM_BUDGET_PRESET_OPTIONS,
   upsertComposerRoleModel,
 } from "./strategyPicker.logic.ts";
 
@@ -41,20 +38,6 @@ export interface NitroSwarmStrategyPickerProps {
   /** When true, shows even before `/swarm` is typed (e.g. inside command menus). Defaults to false. */
   readonly alwaysShow?: boolean;
   readonly defaultCommand?: AgySwarmKind;
-}
-
-function budgetPresetLabel(
-  preset: AgySwarmBudgetPreset,
-  m: ReturnType<typeof useMessages>,
-): string {
-  switch (preset) {
-    case "light":
-      return m(msg("Light"));
-    case "standard":
-      return m(msg("Standard"));
-    case "deep":
-      return m(msg("Deep"));
-  }
 }
 
 function kindLabel(kind: AgySwarmKind, m: ReturnType<typeof useMessages>): string {
@@ -100,11 +83,6 @@ export function NitroSwarmStrategyPicker(props: NitroSwarmStrategyPickerProps) {
     props.onChangeDraftText(applyComposerStrategy(props.draftText, nextMode, defaultCommand));
   };
 
-  const selectBudget = (nextBudget: AgySwarmBudgetPreset | null) => {
-    if (disabled) return;
-    props.onChangeDraftText(applyComposerBudgetPreset(props.draftText, nextBudget, defaultCommand));
-  };
-
   const addRoleModel = () => {
     if (disabled) return;
     const role = roleDraft.trim();
@@ -147,13 +125,6 @@ export function NitroSwarmStrategyPicker(props: NitroSwarmStrategyPickerProps) {
           }
           onPress={() => setExpanded((open) => !open)}
         />
-        {parsed.budget !== null ? (
-          <SwarmBadge
-            icon="slider.horizontal.3"
-            label={m(msg`Budget: ${{ preset: budgetPresetLabel(parsed.budget, m) }}`)}
-            tone="primary"
-          />
-        ) : null}
         {parsed.roleModelCount > 0 ? (
           <SwarmBadge
             icon="cpu"
@@ -186,7 +157,7 @@ export function NitroSwarmStrategyPicker(props: NitroSwarmStrategyPickerProps) {
                 {m(msg("Swarm strategy & directives"))}
               </Text>
               <Text fontSize={12} color={theme.secondary}>
-                {m(msg("Configure topology, budget preset, and per-role models."))}
+                {m(msg("Configure topology and per-role models."))}
               </Text>
             </View>
             <Pressable
@@ -293,29 +264,6 @@ export function NitroSwarmStrategyPicker(props: NitroSwarmStrategyPickerProps) {
                 </Pressable>
               );
             })}
-          </View>
-
-          <View layout={{ gap: 6 }}>
-            <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
-              {m(msg("Budget preset"))}
-            </Text>
-            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              <SwarmChip
-                label={m(msg("Auto"))}
-                selected={parsed.budget === null}
-                disabled={disabled}
-                onPress={() => selectBudget(null)}
-              />
-              {SWARM_BUDGET_PRESET_OPTIONS.map((preset) => (
-                <SwarmChip
-                  key={preset}
-                  label={budgetPresetLabel(preset, m)}
-                  selected={parsed.budget === preset}
-                  disabled={disabled}
-                  onPress={() => selectBudget(preset)}
-                />
-              ))}
-            </View>
           </View>
 
           <View layout={{ gap: 8 }}>

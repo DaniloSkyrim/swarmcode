@@ -4,7 +4,6 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
   AGY_SWARM_LAND_STRATEGIES,
   AGY_SWARM_TASK_NODE_STATUSES,
-  type AgyOperationalBudget,
   type AgySwarmChannel,
   type AgySwarmLandStrategy,
   type AgySwarmMember,
@@ -12,16 +11,13 @@ import {
   type AgySwarmSnapshot,
   type AgySwarmTaskNode,
   type AgySwarmTaskNodeStatus,
-  type AgySwarmUpdateBudgetsInput,
   type AgySwarmWorktreePreviewItem,
   type AgySwarmWorktreePreviewResult,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 
 import {
   getSwarmStrategyPreset,
-  type AgySwarmBudgetBurnSummary,
   type AgySwarmDagLayout,
   type AgySwarmDagLayoutNode,
   type AgySwarmProgressSummary,
@@ -51,9 +47,6 @@ export interface SwarmHeaderSummary {
   readonly pausedCount: number;
   readonly progressPercent: number;
   readonly showProgressPercent: boolean;
-  readonly budgetStatus: AgySwarmBudgetBurnSummary["overallStatus"];
-  readonly budgetPeakPercent: number | null;
-  readonly showBudgetWarning: boolean;
   readonly strategyPreset: AgySwarmStrategyPreset | null;
 }
 
@@ -66,26 +59,10 @@ export function isMemberStalled(member: AgySwarmMember, swarm: AgySwarmSnapshot)
   return false;
 }
 
-/** Computes highest utilization percentage across swarm-level and per-member budgets. */
-export function computePeakBudgetPercent(budgetBurn: AgySwarmBudgetBurnSummary): number | null {
-  let peak: number | null = null;
-  const consider = (percent: number | null | undefined) => {
-    if (typeof percent !== "number" || !Number.isFinite(percent)) return;
-    const rounded = Math.round(percent);
-    if (peak === null || rounded > peak) peak = rounded;
-  };
-  consider(budgetBurn.swarm?.maxPercent);
-  for (const memberBurn of Object.values(budgetBurn.membersByName)) {
-    consider(memberBurn.utilization?.maxPercent);
-  }
-  return peak;
-}
-
 /** Pure summary powering both NitroSwarmBar and NitroSwarmSheet header. */
 export function summarizeSwarmHeader(
   swarm: AgySwarmSnapshot,
   progress: AgySwarmProgressSummary,
-  budgetBurn: AgySwarmBudgetBurnSummary,
 ): SwarmHeaderSummary {
   let liveCount = 0;
   let workingCount = 0;
@@ -110,9 +87,6 @@ export function summarizeSwarmHeader(
 
   const isDone = swarm.doneAt !== null;
   const strategyPreset = swarm.plan?.strategy ? getSwarmStrategyPreset(swarm.plan.strategy) : null;
-  const budgetPeakPercent = computePeakBudgetPercent(budgetBurn);
-  const showBudgetWarning =
-    budgetBurn.overallStatus !== "ok" || (budgetPeakPercent !== null && budgetPeakPercent >= 80);
   const showProgressPercent =
     !isDone &&
     (progress.source === "dag" || progress.source === "milestones" || progress.percent > 0);
@@ -127,9 +101,6 @@ export function summarizeSwarmHeader(
     pausedCount,
     progressPercent: progress.percent,
     showProgressPercent,
-    budgetStatus: budgetBurn.overallStatus,
-    budgetPeakPercent,
-    showBudgetWarning,
     strategyPreset,
   };
 }
@@ -521,76 +492,11 @@ export function shouldShowConsolidateLearnings(swarm: AgySwarmSnapshot): boolean
   return swarm.members.some((member) => member.botId !== null && member.botId !== undefined);
 }
 
-export function parseBudgetPositiveInt(raw: string): number | undefined {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return undefined;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return Math.floor(parsed);
-}
-
-export function parseBudgetPositiveUsd(raw: string): number | undefined {
-  const trimmed = raw.trim().replace(/^\$/u, "");
-  if (trimmed.length === 0) return undefined;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return Math.round(parsed * 100) / 100;
-}
-
-export interface SwarmBudgetFormDraft {
-  readonly maxTokensPerRun: string;
-  readonly maxTurnsPerRun: string;
-  readonly maxDurationSec: string;
-  readonly maxDailySpendUsd: string;
-  readonly onExceed: NonNullable<AgyOperationalBudget["onExceed"]>;
-  readonly resetExceeded: boolean;
-}
-
-export function buildSwarmBudgetUpdateInput(
-  threadId: ThreadId,
-  draft: SwarmBudgetFormDraft,
-): AgySwarmUpdateBudgetsInput {
-  const maxTokensPerRun = parseBudgetPositiveInt(draft.maxTokensPerRun);
-  const maxTurnsPerRun = parseBudgetPositiveInt(draft.maxTurnsPerRun);
-  const maxDurationSec = parseBudgetPositiveInt(draft.maxDurationSec);
-  const maxDailySpendUsd = parseBudgetPositiveUsd(draft.maxDailySpendUsd);
-
-  const hasAnyLimit =
-    maxTokensPerRun !== undefined ||
-    maxTurnsPerRun !== undefined ||
-    maxDurationSec !== undefined ||
-    maxDailySpendUsd !== undefined;
-
-  const swarmBudget: AgyOperationalBudget | null = hasAnyLimit
-    ? {
-        maxTokensPerRun: maxTokensPerRun ?? null,
-        maxTurnsPerRun: maxTurnsPerRun ?? null,
-        maxDurationSec: maxDurationSec ?? null,
-        maxDailyTokens: null,
-        maxDailySpendUsd: maxDailySpendUsd ?? null,
-        warningThresholdPct: 80,
-        onExceed: draft.onExceed,
-      }
-    : null;
-
-  return {
-    threadId,
-    swarm: swarmBudget,
-    ...(draft.resetExceeded ? { resetExceeded: true } : {}),
-  };
-}
-
 export function formatCompactTokens(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return "0";
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
   return String(Math.round(tokens));
-}
-
-export function formatCostUsd(usd: number): string {
-  if (!Number.isFinite(usd) || usd <= 0) return "$0.00";
-  if (usd < 0.01) return `$${usd.toFixed(4)}`;
-  return `$${usd.toFixed(2)}`;
 }
 
 export function formatDurationCompact(seconds: number): string {

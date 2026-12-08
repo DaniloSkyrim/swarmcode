@@ -76,7 +76,7 @@ function makeProposal(): AgySwarmConsolidationProposal {
 }
 
 describe("unification.logic", () => {
-  it("builds a clean Escalate Bot -> Swarm RPC payload with constraints, budget hint, and deduplicated recruits", () => {
+  it("builds a clean Escalate Bot -> Swarm RPC payload with constraints and deduplicated recruits", () => {
     const payload = buildEscalateToSwarmPayload({
       botId: botA,
       sourceThreadId: thread1,
@@ -89,7 +89,6 @@ describe("unification.logic", () => {
       inheritMemory: true,
       inheritRecentMessages: 75, // clamped to 50
       workspace: "worktree",
-      budgetPreset: "standard",
       recruitBotIds: [botA, botB, botB], // excludes self and dedupes
       projectId: ProjectId.make("proj-1"),
     });
@@ -98,7 +97,7 @@ describe("unification.logic", () => {
       botId: botA,
       sourceThreadId: thread1,
       title: "Atlas Release Swarm",
-      goal: "Ship M6 cleanly\n\nConstraints:\nDo not touch routes.ts\n\nBudget preset: standard",
+      goal: "Ship M6 cleanly\n\nConstraints:\nDo not touch routes.ts",
       strategy: "adversarial",
       kind: "boost",
       inheritMemory: true,

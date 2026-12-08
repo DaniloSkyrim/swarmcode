@@ -17,18 +17,12 @@ vi.mock("../../../connection/runtime.ts", () => ({
   serverConfigOptions: {},
 }));
 
+import { computeDagLayout, computeSwarmProgress } from "../../../state/agySwarm.ts";
 import {
-  computeDagLayout,
-  computeSwarmBudgetBurn,
-  computeSwarmProgress,
-} from "../../../state/agySwarm.ts";
-import {
-  buildSwarmBudgetUpdateInput,
   classifyWorktreePreviewItem,
   evaluateHotSwapModelGuard,
   filterBoardPosts,
   formatCompactTokens,
-  formatCostUsd,
   formatDurationCompact,
   groupDagLayers,
   hasOlderBoardPosts,
@@ -74,7 +68,6 @@ function makeMember(
     activity: null,
     paused: false,
     lastFailureClass: null,
-    estimatedCostUsd: 0.4,
     ...rest,
   } as AgySwarmMember;
 }
@@ -104,17 +97,6 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
       tasks: {},
       threads: [],
       strategy: "staged_pipeline",
-      budgets: {
-        swarm: {
-          maxTokensPerRun: 100_000,
-          maxTurnsPerRun: null,
-          maxDurationSec: null,
-          maxDailyTokens: null,
-          maxDailySpendUsd: null,
-          warningThresholdPct: 80,
-          onExceed: "pause_and_ask",
-        },
-      },
       dag: {
         nodes: [
           makeTaskNode({
@@ -206,11 +188,10 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
 }
 
 describe("swarm.logic", () => {
-  it("summarizes active, waiting, stalled, paused counts and >=80% budget warnings", () => {
+  it("summarizes active, waiting, stalled, and paused counts", () => {
     const snapshot = makeSnapshot();
     const progress = computeSwarmProgress(snapshot);
-    const budgetBurn = computeSwarmBudgetBurn(snapshot);
-    const summary = summarizeSwarmHeader(snapshot, progress, budgetBurn);
+    const summary = summarizeSwarmHeader(snapshot, progress);
 
     expect(summary.title).toBe("Mobile Nitro Upgrade");
     expect(summary.liveCount).toBe(3); // excludes killed
@@ -219,8 +200,6 @@ describe("swarm.logic", () => {
     expect(summary.stalledCount).toBe(1);
     expect(summary.pausedCount).toBe(1);
     expect(summary.strategyPreset?.mode).toBe("staged_pipeline");
-    expect(summary.budgetPeakPercent).toBe(85);
-    expect(summary.showBudgetWarning).toBe(true);
     expect(summary.showProgressPercent).toBe(true);
     expect(summary.progressPercent).toBeGreaterThan(0);
   });
@@ -444,34 +423,10 @@ describe("swarm.logic", () => {
     expect(shouldShowConsolidateLearnings(withBotSnap)).toBe(true);
   });
 
-  it("builds budget update payloads and formats metrics compactly", () => {
-    const payload = buildSwarmBudgetUpdateInput(ThreadId.make("thread-coord"), {
-      maxTokensPerRun: "150000",
-      maxTurnsPerRun: "25",
-      maxDurationSec: "",
-      maxDailySpendUsd: "$4.50",
-      onExceed: "warn",
-      resetExceeded: true,
-    });
-    expect(payload).toEqual({
-      threadId: ThreadId.make("thread-coord"),
-      swarm: {
-        maxTokensPerRun: 150000,
-        maxTurnsPerRun: 25,
-        maxDurationSec: null,
-        maxDailyTokens: null,
-        maxDailySpendUsd: 4.5,
-        warningThresholdPct: 80,
-        onExceed: "warn",
-      },
-      resetExceeded: true,
-    });
-
+  it("formats metrics compactly", () => {
     expect(formatCompactTokens(1_250_000)).toBe("1.3M");
     expect(formatCompactTokens(14_200)).toBe("14.2k");
     expect(formatCompactTokens(420)).toBe("420");
-    expect(formatCostUsd(0.0042)).toBe("$0.0042");
-    expect(formatCostUsd(1.5)).toBe("$1.50");
     expect(formatDurationCompact(125)).toBe("2m 5s");
   });
 });

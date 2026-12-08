@@ -8,7 +8,6 @@ vi.mock("../../../connection/runtime.ts", () => ({
 }));
 
 import {
-  applyComposerBudgetPreset,
   applyComposerStrategy,
   clearAllComposerSwarmDirectives,
   getRoleSuggestionsForStrategy,
@@ -18,27 +17,24 @@ import {
 } from "./strategyPicker.logic.ts";
 
 describe("strategyPicker.logic", () => {
-  it("round-trips strategy, budget preset, and role-model directives on composer text", () => {
+  it("round-trips strategy and role-model directives on composer text", () => {
     let draft = "/swarm Build the mobile dashboard";
     expect(parseComposerSwarmDirectives(draft)).toEqual({
       isSwarmBoard: true,
       isBoardUiCommand: false,
       strategy: null,
-      budget: null,
       roleModels: {},
       roleModelCount: 0,
       hasAnyDirective: false,
     });
 
     draft = applyComposerStrategy(draft, "staged_pipeline");
-    draft = applyComposerBudgetPreset(draft, "deep");
     draft = upsertComposerRoleModel(draft, "architect", "anthropic/claude-opus-4-6");
     draft = upsertComposerRoleModel(draft, "verifier", "openai/gpt-5.4");
 
     const parsed = parseComposerSwarmDirectives(draft);
     expect(parsed.isSwarmBoard).toBe(true);
     expect(parsed.strategy).toBe("staged_pipeline");
-    expect(parsed.budget).toBe("deep");
     expect(parsed.roleModels).toEqual({
       architect: "anthropic/claude-opus-4-6",
       verifier: "openai/gpt-5.4",
@@ -51,7 +47,6 @@ describe("strategyPicker.logic", () => {
     const parsedAfterRemove = parseComposerSwarmDirectives(removedOne);
     expect(parsedAfterRemove.roleModels).toEqual({ verifier: "openai/gpt-5.4" });
     expect(parsedAfterRemove.strategy).toBe("staged_pipeline");
-    expect(parsedAfterRemove.budget).toBe("deep");
 
     const cleared = clearAllComposerSwarmDirectives(removedOne);
     const parsedAfterClear = parseComposerSwarmDirectives(cleared);
@@ -65,13 +60,11 @@ describe("strategyPicker.logic", () => {
       isSwarmBoard: false,
       isBoardUiCommand: true,
       strategy: null,
-      budget: null,
       roleModels: {},
       roleModelCount: 0,
       hasAnyDirective: false,
     });
     expect(applyComposerStrategy(uiCmd, "adversarial")).toBe(uiCmd);
-    expect(applyComposerBudgetPreset(uiCmd, "light")).toBe(uiCmd);
 
     const stacked = "/plan /teamwork Ship v2";
     const updated = applyComposerStrategy(stacked, "fanout_fanin");

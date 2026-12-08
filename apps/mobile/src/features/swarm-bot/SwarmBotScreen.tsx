@@ -35,7 +35,6 @@ import { SwarmBotButton } from "./SwarmBotButton";
 import { WaitingForYou } from "./WaitingForYou";
 import { settleSwarmBotCommand } from "./swarm-bot-commands";
 import {
-  BOT_BUDGET_STATUS_LABELS,
   BOT_PRESENCE_STATE_LABELS,
   botPresencePreviewLine,
   botPresenceStatusLine,
@@ -45,11 +44,7 @@ import {
   type AgyBotPresenceCounts,
   type MobileBotWithPresence,
 } from "./swarm-bot-logic";
-import {
-  swarmBotBudgetColor,
-  swarmBotPresenceColor,
-  useSwarmBotPalette,
-} from "./swarm-bot-palette";
+import { swarmBotPresenceColor, useSwarmBotPalette } from "./swarm-bot-palette";
 
 export function BotsHiveRouteScreen() {
   return <SwarmBotScreen showBackButton />;
@@ -643,7 +638,6 @@ export function BotRow(props: {
           ) : null}
           {presence.activeRoutineName !== null ||
           presence.activeSwarmIds.length > 0 ||
-          presence.budgetStatus !== "ok" ||
           presence.failoverActive ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 2 }}>
               {presence.activeRoutineName !== null ? (
@@ -656,12 +650,6 @@ export function BotRow(props: {
                 <PresenceBadge
                   label={gt`${plural({ count: presence.activeSwarmIds.length }, { one: part`${{ count: presence.activeSwarmIds.length }} swarm`, other: part`${{ count: presence.activeSwarmIds.length }} swarms` })}`}
                   color={palette.wing}
-                />
-              ) : null}
-              {presence.budgetStatus !== "ok" ? (
-                <PresenceBadge
-                  label={m(BOT_BUDGET_STATUS_LABELS[presence.budgetStatus])}
-                  color={swarmBotBudgetColor(presence.budgetStatus, palette)}
                 />
               ) : null}
               {presence.failoverActive ? (

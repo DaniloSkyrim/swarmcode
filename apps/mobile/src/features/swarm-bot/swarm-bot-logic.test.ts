@@ -4,8 +4,6 @@ import {
   ProviderInstanceId,
   ThreadId,
   defaultAgyAutonomyPolicy,
-  defaultAgyBotBudgetUsageSnapshot,
-  defaultAgyOperationalBudget,
   type AgyBotPresenceEntry,
   type BotConnectedAppCatalogEntryContract,
   type ServerConfig,
@@ -17,10 +15,8 @@ import {
   botPresencePreviewLine,
   botPresenceStatusLine,
   botStatusLine,
-  computeBudgetUtilization,
   createProfileV2Draft,
   formatBotRuntimeMode,
-  formatBudgetUtilizationHeadline,
   isValidBotHandle,
   moveListItem,
   orderBotConnectedApps,
@@ -242,7 +238,6 @@ describe("shared Bots v2 selectors and 6-state presence", () => {
     activeThreadId: null,
     paused: false,
     pendingNeedsYouCount: 0,
-    budgetStatus: "ok",
     activeModelLabel: null,
     failoverActive: false,
     blockedReason: null,
@@ -385,23 +380,6 @@ describe("shared Bots v2 selectors and 6-state presence", () => {
     expect(summary.byState.blocked).toBe(1);
     expect(summary.byState.idle).toBe(1);
   });
-
-  it("computes and formats operational budget utilization via shared selector", () => {
-    const budget = defaultAgyOperationalBudget({
-      maxDailySpendUsd: 2,
-      warningThresholdPct: 80,
-    });
-    const usage = {
-      ...defaultAgyBotBudgetUsageSnapshot(botA, "2026-12-01"),
-      dailySpendUsd: 1.64,
-      dailyTokensUsed: 42_500,
-      dailyRunsCount: 3,
-    };
-    const summary = computeBudgetUtilization(budget, usage);
-    expect(summary.status).toBe("warning");
-    expect(summary.limitingDimension).toBe("dailySpendUsd");
-    expect(formatBudgetUtilizationHeadline(summary, usage)).toBe("82% daily spend ($1.64 / $2.00)");
-  });
 });
 
 describe("Profile v2 draft helpers", () => {
@@ -436,12 +414,6 @@ describe("Profile v2 draft helpers", () => {
       ],
       autoFailoverEnabled: true,
       failoverCooldownSec: 180,
-      budget: defaultAgyOperationalBudget({
-        maxTokensPerRun: 50_000,
-        maxDailySpendUsd: 5,
-        warningThresholdPct: 85,
-        onExceed: "stop",
-      }),
       autonomyPolicy: defaultAgyAutonomyPolicy({
         level: "autonomous",
         requireApprovalFor: ["git_push"],
@@ -453,8 +425,6 @@ describe("Profile v2 draft helpers", () => {
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.failoverCooldownSec).toBe(180);
-      expect(parsed.budget.maxTokensPerRun).toBe(50_000);
-      expect(parsed.budget.maxDailySpendUsd).toBe(5);
       expect(parsed.autonomyPolicy.allowedToolScopes).toEqual({
         github: ["list_prs", "create_comment"],
       });
@@ -462,11 +432,5 @@ describe("Profile v2 draft helpers", () => {
 
     const badCooldown = parseProfileV2Draft({ ...draft, failoverCooldownSec: "5" });
     expect(badCooldown.ok).toBe(false);
-
-    const badWarning = parseProfileV2Draft({ ...draft, warningThresholdPct: "40" });
-    expect(badWarning.ok).toBe(false);
-
-    const badBudget = parseProfileV2Draft({ ...draft, maxDailySpendUsd: "-2" });
-    expect(badBudget.ok).toBe(false);
   });
 });

@@ -4,7 +4,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   botThreadOwners,
-  computeBudgetUtilization,
   presenceStateToLegacyActivity,
   resolveUnifiedBotPresence,
   sortHiveBots,
@@ -13,10 +12,6 @@ import {
   threadsOwnedByBot,
   withUnifiedBotPresence,
   type AgyBotPresenceCounts,
-  type AgyBudgetDimension,
-  type AgyBudgetDimensionUtilization,
-  type AgyBudgetUsageMetrics,
-  type AgyBudgetUtilizationSummary,
   type PresenceCountSubject,
   type SortableHiveBot,
   type SortableHiveBotPresence,
@@ -755,7 +750,7 @@ export function useBotPresence(
   return botId === null ? null : (presenceMap.get(botId) ?? null);
 }
 
-/** Bot Profile v2 + operational budget usage, gated on `capabilities.agyBotsSwarmV2`. */
+/** Bot Profile v2 settings, gated on `capabilities.agyBotsSwarmV2`. */
 export function useBotProfileV2(
   environmentId: EnvironmentId | null,
   botId: BotId | null,
@@ -1117,7 +1112,6 @@ export function useEscalateBotToSwarm(
 export {
   applyAgyBotPresenceDelta,
   botThreadOwners,
-  computeBudgetUtilization,
   presenceStateToLegacyActivity,
   resolveUnifiedBotPresence,
   sortHiveBots,
@@ -1129,10 +1123,6 @@ export {
 
 export type {
   AgyBotPresenceCounts,
-  AgyBudgetDimension,
-  AgyBudgetDimensionUtilization,
-  AgyBudgetUsageMetrics,
-  AgyBudgetUtilizationSummary,
   PresenceCountSubject,
   SortableHiveBot,
   SortableHiveBotPresence,

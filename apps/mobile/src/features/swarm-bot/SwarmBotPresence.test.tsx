@@ -112,7 +112,6 @@ vi.mock("./swarm-bot-palette", () => ({
     nectar: "#FF8096",
   }),
   swarmBotPresenceColor: () => "#96C4EB",
-  swarmBotBudgetColor: () => "#FF8096",
 }));
 
 import { BotRow } from "./SwarmBotScreen";
@@ -138,7 +137,6 @@ function makeBot(presenceOverrides: Partial<AgyBotPresenceEntry>): MobileBotWith
       activeThreadId: null,
       paused: false,
       pendingNeedsYouCount: 0,
-      budgetStatus: "ok",
       activeModelLabel: null,
       failoverActive: false,
       blockedReason: null,
@@ -169,7 +167,7 @@ function makeBot(presenceOverrides: Partial<AgyBotPresenceEntry>): MobileBotWith
 }
 
 describe("BotRow 6-state presence", () => {
-  it("renders working task preview, progress bar, routine/swarm chips, budget pill and failover badge", () => {
+  it("renders working task preview, progress bar, routine/swarm chips, and failover badge", () => {
     const bot = makeBot({
       state: "working",
       currentTaskTitle: "Implementing mobile Bots v2",
@@ -177,7 +175,6 @@ describe("BotRow 6-state presence", () => {
       progressPercent: 72,
       activeRoutineName: "CI Sweep",
       activeSwarmIds: ["swarm-1", "swarm-2"],
-      budgetStatus: "warning",
       activeModelLabel: "Claude Sonnet 4.6",
       failoverActive: true,
     });
@@ -194,7 +191,6 @@ describe("BotRow 6-state presence", () => {
     expect(container.textContent).toContain("Editing SwarmBotScreen.tsx · 72%");
     expect(container.textContent).toContain("Routine: CI Sweep");
     expect(container.textContent).toContain("2 swarms");
-    expect(container.textContent).toContain("Budget warning");
     expect(container.textContent).toContain("Failover · Claude Sonnet 4.6");
     expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe(
       "72",
@@ -215,10 +211,9 @@ describe("BotRow 6-state presence", () => {
       {
         overrides: {
           state: "blocked" as const,
-          blockedReason: "Daily budget exceeded",
-          budgetStatus: "exceeded" as const,
+          blockedReason: "Waiting for provider recovery",
         },
-        expected: "Daily budget exceeded",
+        expected: "Waiting for provider recovery",
       },
       { overrides: { state: "idle" as const, paused: true }, expected: "Paused" },
     ];
@@ -238,7 +233,7 @@ describe("BotRow 6-state presence", () => {
   it("exposes a 1-click Resume bot action on paused rows without opening the row", () => {
     const onPress = vi.fn();
     const onResume = vi.fn();
-    const bot = makeBot({ state: "blocked", paused: true, blockedReason: "Budget exceeded" });
+    const bot = makeBot({ state: "blocked", paused: true, blockedReason: "Paused by user" });
 
     const container = document.createElement("div");
     const root = createRoot(container);

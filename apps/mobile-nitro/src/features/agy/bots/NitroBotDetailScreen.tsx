@@ -10,7 +10,6 @@ import {
   resolveUnifiedBotPresence,
   useBotDetail,
   useBotPresence,
-  useBotProfileV2,
   useBotRunControl,
   useEnsureBotMainThread,
   useEscalateBotToSwarm,
@@ -22,11 +21,7 @@ import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { alert, prompt } from "../../../ui/uikit.ts";
-import {
-  BOT_PRESENCE_DESCRIPTORS,
-  formatBudgetSummaryLine,
-  formatPresenceTaskPreview,
-} from "./bots.logic.ts";
+import { BOT_PRESENCE_DESCRIPTORS, formatPresenceTaskPreview } from "./bots.logic.ts";
 import { NitroBotAppsSpacesSection } from "./NitroBotAppsSpacesSection.tsx";
 import { NitroBotMemorySection } from "./NitroBotMemorySection.tsx";
 import { NitroBotPlaybooksSection } from "./NitroBotPlaybooksSection.tsx";
@@ -87,7 +82,6 @@ export function NitroBotDetailScreen(props: NitroBotDetailScreenProps = {}) {
   const hasV2 = useHasAgyBotsV2Capability(environmentId);
   const detailQuery = useBotDetail(environmentId, botId);
   const serverPresence = useBotPresence(environmentId, botId);
-  const profileQuery = useBotProfileV2(environmentId, botId);
   const ensureThread = useEnsureBotMainThread(environmentId);
   const runControl = useBotRunControl(environmentId);
   const escalateCmd = useEscalateBotToSwarm(environmentId);
@@ -214,10 +208,6 @@ export function NitroBotDetailScreen(props: NitroBotDetailScreenProps = {}) {
 
   const descriptor = presence ? BOT_PRESENCE_DESCRIPTORS[presence.state] : null;
   const taskPreview = presence ? formatPresenceTaskPreview(presence) : null;
-  const budgetSummary = formatBudgetSummaryLine(
-    profileQuery.data?.profile ?? null,
-    profileQuery.data?.usage ?? null,
-  );
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -279,25 +269,20 @@ export function NitroBotDetailScreen(props: NitroBotDetailScreenProps = {}) {
                 </Text>
               ) : null}
 
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {presence?.activeModelLabel ? (
-                  <StatusPill label={presence.activeModelLabel} icon="cpu" />
-                ) : null}
-                {presence?.failoverActive ? (
-                  <StatusPill
-                    label={m(msg("Failover active"))}
-                    icon="arrow.left.arrow.right"
-                    tone="warning"
-                  />
-                ) : null}
-                {hasV2 ? (
-                  <StatusPill
-                    label={budgetSummary.headline}
-                    icon="chart.bar.xaxis"
-                    tone={budgetSummary.tone}
-                  />
-                ) : null}
-              </View>
+              {presence?.activeModelLabel || presence?.failoverActive ? (
+                <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {presence?.activeModelLabel ? (
+                    <StatusPill label={presence.activeModelLabel} icon="cpu" />
+                  ) : null}
+                  {presence?.failoverActive ? (
+                    <StatusPill
+                      label={m(msg("Failover active"))}
+                      icon="arrow.left.arrow.right"
+                      tone="warning"
+                    />
+                  ) : null}
+                </View>
+              ) : null}
 
               <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <ActionChip

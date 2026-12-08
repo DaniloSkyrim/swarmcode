@@ -264,7 +264,6 @@ function NeedsYouItemCard(props: {
     deny: m(msg("Deny")),
     retry: m(msg("Retry")),
     switchFallback: m(msg("Switch fallback")),
-    extendBudget: m(msg("Extend budget")),
     redirect: m(msg("Redirect")),
     landWorktree: m(msg("Land worktree")),
     applyLearnings: m(msg("Apply learnings")),

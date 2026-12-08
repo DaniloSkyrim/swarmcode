@@ -1,21 +1,17 @@
-// Fork: Reusable Bot Profile v2 editor (Fallback Model Chain, Operational Budgets + live utilization,
-// and Autonomy Policy + per-app MCP tool allowlist) for mobile Bot Editor and Archetype Hatch.
+// Fork: Reusable Bot Profile v2 editor (Fallback Model Chain and Autonomy Policy +
+// per-app MCP tool allowlist) for mobile Bot Editor and Archetype Hatch.
 import {
   AGY_AUTONOMY_APPROVAL_GATES,
   AGY_BOT_AUTONOMY_LEVELS,
-  AGY_BUDGET_WARNING_MAX_PCT,
-  AGY_BUDGET_WARNING_MIN_PCT,
   AGY_FAILOVER_COOLDOWN_MAX_SEC,
   AGY_FAILOVER_COOLDOWN_MIN_SEC,
   AGY_FAILOVER_TRIGGERS,
   AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
-  type AgyBotBudgetUsageSnapshot,
-  type AgyBudgetExceedAction,
   type AgyFallbackModelEntry,
   type ModelSelection,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { part, plural, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -27,27 +23,15 @@ import {
   BOT_APPROVAL_GATE_LABELS,
   BOT_AUTONOMY_LEVEL_DESCRIPTIONS,
   BOT_AUTONOMY_LEVEL_LABELS,
-  BOT_BUDGET_EXCEED_LABELS,
-  BOT_BUDGET_STATUS_LABELS,
   BOT_FAILOVER_TRIGGER_LABELS,
-  computeBudgetUtilization,
-  formatBudgetUtilizationHeadline,
-  formatCompactTokenCount,
   formatModelSelectionName,
   moveListItem,
   normalizeToolScopeAppKey,
-  parseProfileV2Draft,
   toggleApprovalGate,
   toggleFailoverTrigger,
   type BotProfileV2Draft,
 } from "./swarm-bot-logic";
-import { swarmBotBudgetColor, useSwarmBotPalette } from "./swarm-bot-palette";
-
-const BUDGET_EXCEED_ACTIONS: ReadonlyArray<AgyBudgetExceedAction> = [
-  "warn",
-  "pause_and_ask",
-  "stop",
-];
+import { useSwarmBotPalette } from "./swarm-bot-palette";
 
 function modelKey(selection: ModelSelection): string {
   return `${selection.instanceId}::${selection.model}`;
@@ -58,7 +42,6 @@ export interface BotProfileV2SectionProps {
   readonly onChange: (next: BotProfileV2Draft) => void;
   readonly serverConfig: ServerConfig | null;
   readonly connectedAppIds?: ReadonlyArray<string>;
-  readonly usage?: AgyBotBudgetUsageSnapshot | null;
   readonly paused?: boolean;
   readonly onTogglePaused?: (nextPaused: boolean) => void;
   readonly togglingPaused?: boolean;
@@ -158,12 +141,6 @@ export function BotProfileV2Section(props: BotProfileV2SectionProps) {
     setNewScopeAppId("");
   };
 
-  const parsedDraft = parseProfileV2Draft(draft, m);
-  const utilization =
-    props.usage != null && parsedDraft.ok
-      ? computeBudgetUtilization(parsedDraft.budget, props.usage)
-      : null;
-
   return (
     <View style={{ gap: 16 }}>
       {props.paused !== undefined && props.onTogglePaused !== undefined ? (
@@ -224,10 +201,6 @@ export function BotProfileV2Section(props: BotProfileV2SectionProps) {
             />
           </View>
         )
-      ) : null}
-
-      {props.usage != null && utilization !== null ? (
-        <BudgetUtilizationCard usage={props.usage} utilization={utilization} />
       ) : null}
 
       <SectionCard
@@ -402,72 +375,6 @@ export function BotProfileV2Section(props: BotProfileV2SectionProps) {
       </SectionCard>
 
       <SectionCard
-        title={gt`Operational budgets`}
-        subtitle={gt`Cap run and daily consumption. Leave a field blank for no cap.`}
-      >
-        <CompactNumberField
-          label={gt`Max tokens per run`}
-          value={draft.maxTokensPerRun}
-          placeholder={gt`Unlimited`}
-          disabled={disabled}
-          onChangeText={(maxTokensPerRun) => patch({ maxTokensPerRun })}
-        />
-        <CompactNumberField
-          label={gt`Max turns per run`}
-          value={draft.maxTurnsPerRun}
-          placeholder={gt`Unlimited`}
-          disabled={disabled}
-          onChangeText={(maxTurnsPerRun) => patch({ maxTurnsPerRun })}
-        />
-        <CompactNumberField
-          label={gt`Max duration per run (seconds)`}
-          value={draft.maxDurationSec}
-          placeholder={gt`Unlimited`}
-          disabled={disabled}
-          onChangeText={(maxDurationSec) => patch({ maxDurationSec })}
-        />
-        <CompactNumberField
-          label={gt`Max daily tokens`}
-          value={draft.maxDailyTokens}
-          placeholder={gt`Unlimited`}
-          disabled={disabled}
-          onChangeText={(maxDailyTokens) => patch({ maxDailyTokens })}
-        />
-        <CompactNumberField
-          label={gt`Max daily spend (USD)`}
-          value={draft.maxDailySpendUsd}
-          placeholder={gt`Unlimited`}
-          keyboardType="decimal-pad"
-          disabled={disabled}
-          onChangeText={(maxDailySpendUsd) => patch({ maxDailySpendUsd })}
-        />
-        <CompactNumberField
-          label={gt`Warning threshold (%)`}
-          value={draft.warningThresholdPct}
-          placeholder="80"
-          hint={gt`Warn between ${{ min: AGY_BUDGET_WARNING_MIN_PCT }}% and ${{ max: AGY_BUDGET_WARNING_MAX_PCT }}% of any configured limit.`}
-          disabled={disabled}
-          onChangeText={(warningThresholdPct) => patch({ warningThresholdPct })}
-        />
-        <View style={{ gap: 6 }}>
-          <Text className="font-t3-medium text-xs" style={{ color: palette.ink }}>
-            {gt`When budget is exceeded`}
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {BUDGET_EXCEED_ACTIONS.map((action) => (
-              <SwarmBotChip
-                key={action}
-                label={m(BOT_BUDGET_EXCEED_LABELS[action])}
-                selected={draft.onExceed === action}
-                disabled={disabled}
-                onPress={() => patch({ onExceed: action })}
-              />
-            ))}
-          </View>
-        </View>
-      </SectionCard>
-
-      <SectionCard
         title={gt`Autonomy policy`}
         subtitle={m(BOT_AUTONOMY_LEVEL_DESCRIPTIONS[draft.autonomyLevel])}
       >
@@ -558,78 +465,6 @@ export function BotProfileV2Section(props: BotProfileV2SectionProps) {
       {props.validationError ? (
         <Text className="text-sm" style={{ color: palette.nectar }}>
           {props.validationError}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-export function BudgetUtilizationCard(props: {
-  readonly usage: AgyBotBudgetUsageSnapshot;
-  readonly utilization: ReturnType<typeof computeBudgetUtilization>;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const palette = useSwarmBotPalette();
-  const statusColor = swarmBotBudgetColor(props.utilization.status, palette);
-  const barPercent = props.utilization.clampedMaxPercent ?? 0;
-
-  return (
-    <View
-      style={{
-        gap: 8,
-        padding: 14,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: palette.wax,
-        backgroundColor: palette.cell,
-      }}
-    >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-        }}
-      >
-        <Text className="font-t3-medium text-sm" style={{ color: palette.ink }}>
-          {gt`Live budget usage`}
-        </Text>
-        <Text className="font-t3-bold text-xs" style={{ color: statusColor }}>
-          {m(BOT_BUDGET_STATUS_LABELS[props.utilization.status])}
-        </Text>
-      </View>
-      <Text className="text-sm" style={{ color: palette.ink }}>
-        {formatBudgetUtilizationHeadline(props.utilization, props.usage, m)}
-      </Text>
-      {props.utilization.hasConfiguredLimit ? (
-        <View
-          accessibilityRole="progressbar"
-          accessibilityValue={{ min: 0, max: 100, now: Math.round(barPercent) }}
-          style={{
-            height: 6,
-            borderRadius: 3,
-            backgroundColor: palette.wax,
-            overflow: "hidden",
-          }}
-        >
-          <View
-            style={{
-              height: "100%",
-              width: `${barPercent}%`,
-              borderRadius: 3,
-              backgroundColor: props.utilization.status === "ok" ? palette.wing : statusColor,
-            }}
-          />
-        </View>
-      ) : null}
-      <Text className="text-xs" style={{ color: palette.inkMuted }}>
-        {gt`Today: ${{ tokens: formatCompactTokenCount(props.usage.dailyTokensUsed) }} tokens · $${{ spend: props.usage.dailySpendUsd.toFixed(2) }} · ${plural({ count: props.usage.dailyRunsCount }, { one: part`${{ count: props.usage.dailyRunsCount }} run`, other: part`${{ count: props.usage.dailyRunsCount }} runs` })}`}
-      </Text>
-      {props.usage.exceededReason ? (
-        <Text className="text-xs" style={{ color: palette.nectar }}>
-          {props.usage.exceededReason}
         </Text>
       ) : null}
     </View>

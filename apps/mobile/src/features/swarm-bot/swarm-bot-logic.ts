@@ -1,7 +1,6 @@
-// Fork: Swarm Bot's pure rules, delegating presence/sorting/budget selectors to shared client-runtime.
+// Fork: Swarm Bot's pure rules, delegating presence/sorting selectors to shared client-runtime.
 import {
   botThreadOwners,
-  computeBudgetUtilization,
   presenceStateToLegacyActivity,
   resolveUnifiedBotPresence,
   sortHiveBots,
@@ -10,31 +9,23 @@ import {
   threadsOwnedByBot,
   withUnifiedBotPresence,
   type AgyBotPresenceCounts,
-  type AgyBudgetDimension,
-  type AgyBudgetUtilizationSummary,
   type UnifiedBotFallbackThread,
   type UnifiedBotOwnedThread,
   type UnifiedBotOwner,
   type UnifiedBotPresence,
 } from "@t3tools/client-runtime/agy/selectors";
 import {
-  AGY_BUDGET_WARNING_MAX_PCT,
-  AGY_BUDGET_WARNING_MIN_PCT,
   AGY_FAILOVER_COOLDOWN_MAX_SEC,
   AGY_FAILOVER_COOLDOWN_MIN_SEC,
   BOT_HANDLE_PATTERN,
   type AgyAutonomyApprovalGate,
   type AgyBotAutonomyLevel,
   type AgyBotAutonomyPolicy,
-  type AgyBotBudgetStatus,
-  type AgyBotBudgetUsageSnapshot,
   type AgyBotMemoryCategory,
   type AgyBotMemorySource,
   type AgyBotPresenceState,
-  type AgyBudgetExceedAction,
   type AgyFailoverTrigger,
   type AgyFallbackModelEntry,
-  type AgyOperationalBudget,
   type BotBeeArchetype,
   type BotBeeWingTint,
   type BotConnectedAppCatalogEntryContract,
@@ -54,7 +45,6 @@ import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
 
 export {
   botThreadOwners,
-  computeBudgetUtilization,
   presenceStateToLegacyActivity,
   resolveUnifiedBotPresence,
   sortHiveBots,
@@ -63,8 +53,6 @@ export {
   threadsOwnedByBot,
   withUnifiedBotPresence,
   type AgyBotPresenceCounts,
-  type AgyBudgetDimension,
-  type AgyBudgetUtilizationSummary,
   type UnifiedBotFallbackThread,
   type UnifiedBotOwnedThread,
   type UnifiedBotOwner,
@@ -116,22 +104,10 @@ export const BOT_PRESENCE_STATE_LABELS: Readonly<Record<AgyBotPresenceState, str
   idle: msg({ context: "bot presence state, resting" })`Idle`,
 };
 
-export const BOT_BUDGET_STATUS_LABELS: Readonly<Record<AgyBotBudgetStatus, string | Msg>> = {
-  ok: msg({ context: "bot budget health" })`Budget OK`,
-  warning: msg({ context: "bot budget health" })`Budget warning`,
-  exceeded: msg({ context: "bot budget health" })`Budget exceeded`,
-};
-
 export const BOT_FAILOVER_TRIGGER_LABELS: Readonly<Record<AgyFailoverTrigger, string | Msg>> = {
   usage_limit: msg({ context: "model failover trigger" })`Usage limit`,
   rate_limit: msg({ context: "model failover trigger" })`Rate limit`,
   transient_error: msg({ context: "model failover trigger" })`Transient error`,
-};
-
-export const BOT_BUDGET_EXCEED_LABELS: Readonly<Record<AgyBudgetExceedAction, string | Msg>> = {
-  warn: msg({ context: "budget exceed policy" })`Warn only`,
-  pause_and_ask: msg({ context: "budget exceed policy" })`Pause & ask`,
-  stop: msg({ context: "budget exceed policy" })`Stop run`,
 };
 
 export const BOT_AUTONOMY_LEVEL_LABELS: Readonly<Record<AgyBotAutonomyLevel, string | Msg>> = {
@@ -144,7 +120,7 @@ export const BOT_AUTONOMY_LEVEL_DESCRIPTIONS: Readonly<Record<AgyBotAutonomyLeve
   {
     supervised: msg`Asks before risky actions, writes, and external changes.`,
     balanced: msg`Runs routine work freely while gating external or destructive steps.`,
-    autonomous: msg`Executes end-to-end within configured budgets and approval gates.`,
+    autonomous: msg`Executes end-to-end within configured approval gates.`,
   };
 
 export const BOT_APPROVAL_GATE_LABELS: Readonly<Record<AgyAutonomyApprovalGate, string | Msg>> = {
@@ -489,23 +465,6 @@ export function toggleApprovalGate(
   return [...gates, gate];
 }
 
-export function parseOptionalPositiveInt(raw: string): number | null | "invalid" {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  if (!/^\d+$/.test(trimmed)) return "invalid";
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) return "invalid";
-  return parsed;
-}
-
-export function parseOptionalPositiveNumber(raw: string): number | null | "invalid" {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed <= 0) return "invalid";
-  return parsed;
-}
-
 export function parseBoundedInt(raw: string, min: number, max: number): number | "invalid" {
   const trimmed = raw.trim();
   if (!/^\d+$/.test(trimmed)) return "invalid";
@@ -527,60 +486,10 @@ export function parseCommaList(raw: string, maxItems?: number): Array<string> {
   return unique;
 }
 
-export function formatCompactTokenCount(tokens: number): string {
-  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 100) / 10}k`;
-  return String(Math.round(tokens));
-}
-
-export function formatBudgetUtilizationHeadline(
-  summary: AgyBudgetUtilizationSummary,
-  usage: AgyBotBudgetUsageSnapshot,
-  resolve: MessageResolver = m,
-): string {
-  if (!summary.hasConfiguredLimit || summary.limitingDimension === null) {
-    return resolve(
-      msg`${{ tokens: formatCompactTokenCount(usage.dailyTokensUsed) }} tokens · ${{ runs: usage.dailyRunsCount }} runs today`,
-    );
-  }
-  const pct = Math.round(summary.maxPercent ?? 0);
-  const dim = summary.dimensions[summary.limitingDimension];
-  switch (summary.limitingDimension) {
-    case "dailySpendUsd":
-      return resolve(
-        msg`${{ pct }}% daily spend ($${{ used: dim.used.toFixed(2) }} / $${{ limit: (dim.limit ?? 0).toFixed(2) }})`,
-      );
-    case "dailyTokens":
-      return resolve(
-        msg`${{ pct }}% daily tokens (${{ used: formatCompactTokenCount(dim.used) }} / ${{ limit: formatCompactTokenCount(dim.limit ?? 0) }})`,
-      );
-    case "runTokens":
-      return resolve(
-        msg`${{ pct }}% run tokens (${{ used: formatCompactTokenCount(dim.used) }} / ${{ limit: formatCompactTokenCount(dim.limit ?? 0) }})`,
-      );
-    case "runTurns":
-      return resolve(
-        msg`${{ pct }}% run turns (${{ used: dim.used }} / ${{ limit: dim.limit ?? 0 }})`,
-      );
-    case "runDurationSec":
-      return resolve(
-        msg`${{ pct }}% run duration (${{ used: dim.used }}s / ${{ limit: dim.limit ?? 0 }}s)`,
-      );
-  }
-}
-
 export interface BotProfileV2Draft {
   readonly fallbackModelChain: ReadonlyArray<AgyFallbackModelEntry>;
   readonly autoFailoverEnabled: boolean;
   readonly failoverCooldownSec: string;
-  readonly maxTokensPerRun: string;
-  readonly maxTurnsPerRun: string;
-  readonly maxDurationSec: string;
-  readonly maxDailyTokens: string;
-  readonly maxDailySpendUsd: string;
-  readonly warningThresholdPct: string;
-  readonly onExceed: AgyBudgetExceedAction;
   readonly autonomyLevel: AgyBotAutonomyLevel;
   readonly requireApprovalFor: ReadonlyArray<AgyAutonomyApprovalGate>;
   readonly allowedToolScopesText: Readonly<Record<string, string>>;
@@ -594,7 +503,6 @@ export function createProfileV2Draft(args: {
   readonly fallbackModelChain: ReadonlyArray<AgyFallbackModelEntry>;
   readonly autoFailoverEnabled: boolean;
   readonly failoverCooldownSec: number;
-  readonly budget: AgyOperationalBudget;
   readonly autonomyPolicy: AgyBotAutonomyPolicy;
 }): BotProfileV2Draft {
   const mergedToolsByApp: Record<string, Array<string>> = {};
@@ -618,15 +526,6 @@ export function createProfileV2Draft(args: {
     fallbackModelChain: [...args.fallbackModelChain],
     autoFailoverEnabled: args.autoFailoverEnabled,
     failoverCooldownSec: String(args.failoverCooldownSec),
-    maxTokensPerRun:
-      args.budget.maxTokensPerRun === null ? "" : String(args.budget.maxTokensPerRun),
-    maxTurnsPerRun: args.budget.maxTurnsPerRun === null ? "" : String(args.budget.maxTurnsPerRun),
-    maxDurationSec: args.budget.maxDurationSec === null ? "" : String(args.budget.maxDurationSec),
-    maxDailyTokens: args.budget.maxDailyTokens === null ? "" : String(args.budget.maxDailyTokens),
-    maxDailySpendUsd:
-      args.budget.maxDailySpendUsd === null ? "" : String(args.budget.maxDailySpendUsd),
-    warningThresholdPct: String(args.budget.warningThresholdPct),
-    onExceed: args.budget.onExceed,
     autonomyLevel: args.autonomyPolicy.level,
     requireApprovalFor: [...args.autonomyPolicy.requireApprovalFor],
     allowedToolScopesText,
@@ -639,7 +538,6 @@ export type ParsedProfileV2Draft =
       readonly fallbackModelChain: Array<AgyFallbackModelEntry>;
       readonly autoFailoverEnabled: boolean;
       readonly failoverCooldownSec: number;
-      readonly budget: AgyOperationalBudget;
       readonly autonomyPolicy: AgyBotAutonomyPolicy;
     }
   | { readonly ok: false; readonly error: string };
@@ -659,36 +557,6 @@ export function parseProfileV2Draft(
       error: resolve(
         msg`Failover cooldown must be between ${{ min: AGY_FAILOVER_COOLDOWN_MIN_SEC }} and ${{ max: AGY_FAILOVER_COOLDOWN_MAX_SEC }} seconds.`,
       ),
-    };
-  }
-  const warningPct = parseBoundedInt(
-    draft.warningThresholdPct,
-    AGY_BUDGET_WARNING_MIN_PCT,
-    AGY_BUDGET_WARNING_MAX_PCT,
-  );
-  if (warningPct === "invalid") {
-    return {
-      ok: false,
-      error: resolve(
-        msg`Warning threshold must be between ${{ min: AGY_BUDGET_WARNING_MIN_PCT }}% and ${{ max: AGY_BUDGET_WARNING_MAX_PCT }}%.`,
-      ),
-    };
-  }
-  const maxTokensPerRun = parseOptionalPositiveInt(draft.maxTokensPerRun);
-  const maxTurnsPerRun = parseOptionalPositiveInt(draft.maxTurnsPerRun);
-  const maxDurationSec = parseOptionalPositiveInt(draft.maxDurationSec);
-  const maxDailyTokens = parseOptionalPositiveInt(draft.maxDailyTokens);
-  const maxDailySpendUsd = parseOptionalPositiveNumber(draft.maxDailySpendUsd);
-  if (
-    maxTokensPerRun === "invalid" ||
-    maxTurnsPerRun === "invalid" ||
-    maxDurationSec === "invalid" ||
-    maxDailyTokens === "invalid" ||
-    maxDailySpendUsd === "invalid"
-  ) {
-    return {
-      ok: false,
-      error: resolve(msg`Budget limits must be positive numbers or left blank.`),
     };
   }
 
@@ -711,15 +579,6 @@ export function parseProfileV2Draft(
     fallbackModelChain: [...draft.fallbackModelChain],
     autoFailoverEnabled: draft.autoFailoverEnabled,
     failoverCooldownSec: cooldown,
-    budget: {
-      maxTokensPerRun,
-      maxTurnsPerRun,
-      maxDurationSec,
-      maxDailyTokens,
-      maxDailySpendUsd,
-      warningThresholdPct: warningPct,
-      onExceed: draft.onExceed,
-    },
     autonomyPolicy: {
       level: draft.autonomyLevel,
       requireApprovalFor: [...draft.requireApprovalFor],

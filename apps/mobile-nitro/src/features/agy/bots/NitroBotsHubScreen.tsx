@@ -25,7 +25,6 @@ import { useTheme } from "../../../ui/theme.ts";
 import { alert } from "../../../ui/uikit.ts";
 import {
   BOT_PRESENCE_DESCRIPTORS,
-  budgetStatusTone,
   formatPresenceTaskPreview,
   formatRelativeTimestamp,
   summarizeBotHiveStats,
@@ -258,17 +257,6 @@ function HiveBotCard(props: {
               tone="merged"
             />
           ) : null}
-          {presence.budgetStatus !== "ok" ? (
-            <StatusPill
-              label={
-                presence.budgetStatus === "exceeded"
-                  ? m(msg("Budget exceeded"))
-                  : m(msg("Budget warning"))
-              }
-              icon="chart.bar.xaxis"
-              tone={budgetStatusTone(presence.budgetStatus)}
-            />
-          ) : null}
           {presence.failoverActive ? (
             <StatusPill
               label={m(msg("Failover active"))}
@@ -459,7 +447,7 @@ export function NitroBotsHubScreen(props: NitroBotsHubScreenProps = {}) {
                 title={m(msg("Your hive is ready"))}
                 detail={m(
                   msg(
-                    "Hatch a specialist bot from a curated archetype or build a custom profile with fallback models, budgets, and triggers.",
+                    "Hatch a specialist bot from a curated archetype or build a custom profile with fallback models and triggers.",
                   ),
                 )}
                 action={

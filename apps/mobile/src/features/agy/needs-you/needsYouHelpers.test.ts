@@ -65,7 +65,7 @@ describe("needsYouHelpers", () => {
     expect(filterNeedsYouByTab(items, "history").map((item) => item.id)).toEqual(["resolved-fail"]);
   });
 
-  it("builds typed resolve payloads for approvals, questions, budget extension, redirect, and auth handoff", () => {
+  it("builds typed resolve payloads for approvals, questions, redirect, and auth handoff", () => {
     const item = makeItem({ id: "ny-1", requestId: "q-42" });
 
     expect(buildNeedsYouResolveInput(item, "approve")).toEqual({
@@ -123,15 +123,6 @@ describe("needsYouHelpers", () => {
       answers: { answer: "Custom answer" },
       feedback: "Custom answer",
     });
-    expect(buildNeedsYouResolveInput(item, "extend_budget_resume")).toEqual({
-      itemId: "ny-1",
-      actionType: "extend_budget_resume",
-      budgetExtension: {
-        addTokensPerRun: 50_000,
-        addTurnsPerRun: 10,
-        addDurationSec: 300,
-      },
-    });
     expect(
       buildNeedsYouResolveInput(item, "redirect", { instruction: "Focus on tests first" }),
     ).toEqual({
@@ -157,7 +148,6 @@ describe("needsYouHelpers", () => {
       resumeAfterAuth: "I'm Done, Resume",
       retry: "Retry",
       fallbackModel: "Switch fallback",
-      extendBudget: "Extend budget",
       redirect: "Redirect",
       landWorktree: "Land worktree",
       applyLearnings: "Apply learnings",
@@ -177,6 +167,16 @@ describe("needsYouHelpers", () => {
     expect(authActions.map((action) => action.actionType)).toEqual([
       "open_browser_takeover",
       "resume_after_auth",
+    ]);
+
+    const failureActions = resolveQuickActionsForItem(
+      makeItem({ id: "a3", kind: "failure_alert" }),
+      labels,
+    );
+    expect(failureActions.map((action) => action.actionType)).toEqual([
+      "retry",
+      "switch_fallback_model",
+      "redirect",
     ]);
   });
 

@@ -17,7 +17,6 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import {
-  useAgySwarmBudgetBurn,
   useAgySwarmPermissions,
   useSwarmKillWorker,
   useSwarmLand,
@@ -49,7 +48,6 @@ import {
   evaluateHotSwapModelGuard,
   extractSwarmCommandError,
   formatCompactTokens,
-  formatCostUsd,
   isDirtyWorktreeError,
   isMemberStalled,
   isStopIfWorkingRequiredError,
@@ -89,7 +87,6 @@ export function NitroSwarmMembersTab(props: NitroSwarmMembersTabProps) {
   const theme = useTheme();
   const m = useMessages();
   const permissions = useAgySwarmPermissions(props.environmentId);
-  const budgetBurn = useAgySwarmBudgetBurn(props.swarm);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
 
   const pauseCmd = useSwarmPause(props.environmentId);
@@ -411,7 +408,6 @@ export function NitroSwarmMembersTab(props: NitroSwarmMembersTabProps) {
           const isWorktree = !isCoordinator && member.workspace === "worktree";
           const hasBotIdentity = Boolean(member.botId);
           const hasFailover = (member.failoverCount ?? 0) > 0 || Boolean(member.activeFailoverFrom);
-          const memberBurn = budgetBurn.membersByName[member.name];
           const activePanel = openPanel?.memberName === member.name ? openPanel.panel : null;
           const landResult = landFeedbackByMember[member.name];
           const diffData = diffByMember[member.name];
@@ -421,13 +417,7 @@ export function NitroSwarmMembersTab(props: NitroSwarmMembersTabProps) {
           return (
             <SwarmCard
               key={member.name}
-              tone={
-                memberBurn?.status === "exceeded"
-                  ? "danger"
-                  : statusInfo.tone === "warning"
-                    ? "warning"
-                    : "default"
-              }
+              tone={statusInfo.tone === "warning" ? "warning" : "default"}
               gap={10}
             >
               {/* Member Identity & Status Header */}
@@ -496,7 +486,7 @@ export function NitroSwarmMembersTab(props: NitroSwarmMembersTabProps) {
                 {member.metrics ? (
                   <Text fontSize={11} color={theme.secondary}>
                     {m(
-                      msg`${{ tokens: formatCompactTokens(member.metrics.totalTokens) }} tok · ${{ turns: member.metrics.turns }} turns${{ cost: member.estimatedCostUsd ? ` · ${formatCostUsd(member.estimatedCostUsd)}` : "" }}`,
+                      msg`${{ tokens: formatCompactTokens(member.metrics.totalTokens) }} tok · ${{ turns: member.metrics.turns }} turns`,
                     )}
                   </Text>
                 ) : null}

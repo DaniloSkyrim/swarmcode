@@ -263,7 +263,7 @@ export function useMobileEnvironmentBots(
     : [];
 }
 
-/** Bot Profile v2 + live operational budget usage, gated on `capabilities.agyBotsSwarmV2`. */
+/** Bot Profile v2 settings, gated on `capabilities.agyBotsSwarmV2`. */
 export function useMobileBotProfileV2(environmentId: EnvironmentId, botId: BotId, enabled = true) {
   const hasV2 = useHasAgyBotsV2Capability(environmentId);
   return useEnvironmentQuery(

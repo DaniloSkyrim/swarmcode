@@ -1,5 +1,5 @@
 // Fork: Instant 6-Archetype Hatch picker for mobile (fetched live via `agy.bots.archetypes.list`,
-// customizable name/model/fallback/budget/autonomy/triggers, hatching atomically via `agy.bots.archetypes.hatch`).
+// customizable name/model/fallback/autonomy/triggers, hatching atomically via `agy.bots.archetypes.hatch`).
 import {
   AGY_FAILOVER_COOLDOWN_DEFAULT_SEC,
   type AgyBotArchetypeId,
@@ -32,7 +32,6 @@ import { settleSwarmBotCommand } from "./swarm-bot-commands";
 import {
   BOT_AUTONOMY_LEVEL_LABELS,
   createProfileV2Draft,
-  formatCompactTokenCount,
   formatModelSelectionName,
   isValidBotHandle,
   parseProfileV2Draft,
@@ -64,7 +63,6 @@ function createCustomizationFromArchetype(spec: AgyBotArchetypeSpec): ArchetypeC
       fallbackModelChain: [],
       autoFailoverEnabled: false,
       failoverCooldownSec: AGY_FAILOVER_COOLDOWN_DEFAULT_SEC,
-      budget: spec.defaultBudget,
       autonomyPolicy: spec.autonomyPolicy,
     }),
     enableStarterTriggers: spec.starterTriggerDrafts.some((trigger) => trigger.enabledByDefault),
@@ -172,7 +170,6 @@ export function BotArchetypeHatchPicker(props: {
           modelSelection: activeDraft.modelSelection,
           fallbackModelChain: parsedProfile.fallbackModelChain,
           autoFailoverEnabled: parsedProfile.autoFailoverEnabled,
-          budget: parsedProfile.budget,
           autonomyPolicy: parsedProfile.autonomyPolicy,
           projectIds: [...activeDraft.projectIds],
           enableStarterTriggers: activeDraft.enableStarterTriggers,
@@ -215,7 +212,7 @@ export function BotArchetypeHatchPicker(props: {
           {gt`Choose an archetype`}
         </Text>
         <Text className="text-xs" style={{ color: palette.inkMuted }}>
-          {gt`Each archetype seeds a role prompt, starter memories, playbooks, budget, and autonomy policy in one step.`}
+          {gt`Each archetype seeds a role prompt, starter memories, playbooks, and autonomy policy in one step.`}
         </Text>
 
         {archetypesQuery.isPending && archetypes.length === 0 ? (
@@ -294,14 +291,6 @@ export function BotArchetypeHatchPicker(props: {
                   <Text className="text-xs" style={{ color: palette.honeyInk }}>
                     {gt`${plural({ count: spec.starterMemories.length }, { one: part`${{ count: spec.starterMemories.length }} memory`, other: part`${{ count: spec.starterMemories.length }} memories` })} · ${plural({ count: spec.starterPlaybooks.length }, { one: part`${{ count: spec.starterPlaybooks.length }} playbook`, other: part`${{ count: spec.starterPlaybooks.length }} playbooks` })} · ${plural({ count: spec.starterTriggerDrafts.length }, { one: part`${{ count: spec.starterTriggerDrafts.length }} trigger`, other: part`${{ count: spec.starterTriggerDrafts.length }} triggers` })}`}
                   </Text>
-                  {spec.defaultBudget.maxDailyTokens !== null ||
-                  spec.defaultBudget.maxDailySpendUsd !== null ? (
-                    <Text className="text-xs" style={{ color: palette.inkMuted }}>
-                      {spec.defaultBudget.maxDailySpendUsd !== null
-                        ? gt`Default daily cap: $${{ usd: spec.defaultBudget.maxDailySpendUsd.toFixed(2) }}`
-                        : gt`Default daily cap: ${{ tokens: formatCompactTokenCount(spec.defaultBudget.maxDailyTokens ?? 0) }} tokens`}
-                    </Text>
-                  ) : null}
                 </View>
               </Pressable>
             );
@@ -502,11 +491,7 @@ export function BotArchetypeHatchPicker(props: {
 
           <SwarmBotButton
             tone="quiet"
-            label={
-              showAdvanced
-                ? gt`Hide fallback, budget & autonomy`
-                : gt`Customize fallback, budget & autonomy`
-            }
+            label={showAdvanced ? gt`Hide fallback & autonomy` : gt`Customize fallback & autonomy`}
             onPress={() => setShowAdvanced((open) => !open)}
           />
 

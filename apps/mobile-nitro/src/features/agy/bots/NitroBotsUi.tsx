@@ -43,11 +43,20 @@ export function StatusPill(props: {
         paddingTop: 4,
         paddingBottom: 4,
         alignSelf: "flex-start",
+        maxWidth: "100%",
+        minWidth: 0,
+        flexShrink: 1,
       }}
       style={{ background: colors.bg, cornerRadius: 999 }}
     >
       {props.icon ? <Icon name={props.icon} size={12} color={colors.fg} /> : null}
-      <Text fontSize={12} fontWeight="medium" color={colors.fg} numberOfLines={1}>
+      <Text
+        fontSize={12}
+        fontWeight="medium"
+        color={colors.fg}
+        layout={{ flexShrink: 1 }}
+        numberOfLines={1}
+      >
         {props.label}
       </Text>
     </View>

@@ -4,7 +4,6 @@ import {
   BOT_BEE_ARCHETYPES,
   BOT_BEE_WING_TINTS,
   type AgyBotArchetypeSpec,
-  type AgyBudgetExceedAction,
   type BotBeeArchetype,
   type BotBeeWingTint,
   type BotId,
@@ -48,11 +47,9 @@ import {
   BOT_APPROVAL_GATE_LABELS,
   BOT_APPROVAL_GATES_LIST,
   BOT_AUTONOMY_LEVEL_LABELS,
-  BOT_BUDGET_EXCEED_LABELS,
   BOT_FAILOVER_TRIGGER_LABELS,
   BOT_FAILOVER_TRIGGERS_LIST,
   createProfileV2Draft,
-  formatBudgetSummaryLine,
   formatModelSelectionLabel,
   isValidBotHandle,
   moveChainItem,
@@ -74,11 +71,6 @@ import {
 } from "./NitroBotsUi.tsx";
 
 const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null);
-const BUDGET_EXCEED_ACTIONS: ReadonlyArray<AgyBudgetExceedAction> = [
-  "warn",
-  "pause_and_ask",
-  "stop",
-];
 
 export interface NitroBotHatchEditorScreenProps {
   readonly environmentId?: EnvironmentId;
@@ -482,11 +474,6 @@ export function NitroBotHatchEditorScreen(props: NitroBotHatchEditorScreenProps 
     }));
   };
 
-  const budgetSummary = formatBudgetSummaryLine(
-    profileV2Query.data?.profile ?? null,
-    profileV2Query.data?.usage ?? null,
-  );
-
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -550,7 +537,7 @@ export function NitroBotHatchEditorScreen(props: NitroBotHatchEditorScreenProps 
                   title={m(msg("Choose an archetype"))}
                   subtitle={m(
                     msg(
-                      "Each specialist starts pre-seeded with role prompts, memories, playbooks, and budgets.",
+                      "Each specialist starts pre-seeded with role prompts, memories, and playbooks.",
                     ),
                   )}
                 >
@@ -852,87 +839,6 @@ export function NitroBotHatchEditorScreen(props: NitroBotHatchEditorScreenProps 
                         icon="plus"
                         onPress={() => void handleAddFallbackModel()}
                       />
-                    </SectionCard>
-
-                    <SectionCard
-                      title={m(msg("Operational budgets"))}
-                      subtitle={
-                        editingBotId !== null
-                          ? budgetSummary.headline
-                          : m(msg("Leave blank for unlimited."))
-                      }
-                    >
-                      <InlineField
-                        label={m(msg("Max tokens per run"))}
-                        valueKey={`tok-run:${hydratedProfileKey ?? "new"}`}
-                        defaultValue={v2Draft.maxTokensPerRun}
-                        placeholder={m(msg("Unlimited"))}
-                        onChange={(value) =>
-                          setV2Draft((current) => ({ ...current, maxTokensPerRun: value }))
-                        }
-                      />
-                      <InlineField
-                        label={m(msg("Max turns per run"))}
-                        valueKey={`turns-run:${hydratedProfileKey ?? "new"}`}
-                        defaultValue={v2Draft.maxTurnsPerRun}
-                        placeholder={m(msg("Unlimited"))}
-                        onChange={(value) =>
-                          setV2Draft((current) => ({ ...current, maxTurnsPerRun: value }))
-                        }
-                      />
-                      <InlineField
-                        label={m(msg("Max duration per run (seconds)"))}
-                        valueKey={`dur-run:${hydratedProfileKey ?? "new"}`}
-                        defaultValue={v2Draft.maxDurationSec}
-                        placeholder={m(msg("Unlimited"))}
-                        onChange={(value) =>
-                          setV2Draft((current) => ({ ...current, maxDurationSec: value }))
-                        }
-                      />
-                      <InlineField
-                        label={m(msg("Max daily tokens"))}
-                        valueKey={`tok-day:${hydratedProfileKey ?? "new"}`}
-                        defaultValue={v2Draft.maxDailyTokens}
-                        placeholder={m(msg("Unlimited"))}
-                        onChange={(value) =>
-                          setV2Draft((current) => ({ ...current, maxDailyTokens: value }))
-                        }
-                      />
-                      <InlineField
-                        label={m(msg("Max daily spend (USD)"))}
-                        valueKey={`usd-day:${hydratedProfileKey ?? "new"}`}
-                        defaultValue={v2Draft.maxDailySpendUsd}
-                        placeholder={m(msg("Unlimited"))}
-                        onChange={(value) =>
-                          setV2Draft((current) => ({ ...current, maxDailySpendUsd: value }))
-                        }
-                      />
-                      <InlineField
-                        label={m(msg("Warning threshold (50–99%)"))}
-                        valueKey={`warn-pct:${hydratedProfileKey ?? "new"}`}
-                        defaultValue={v2Draft.warningThresholdPct}
-                        placeholder="80"
-                        onChange={(value) =>
-                          setV2Draft((current) => ({ ...current, warningThresholdPct: value }))
-                        }
-                      />
-                      <View layout={{ gap: 6 }}>
-                        <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
-                          {m(msg("When budget is exceeded"))}
-                        </Text>
-                        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                          {BUDGET_EXCEED_ACTIONS.map((action) => (
-                            <ActionChip
-                              key={action}
-                              label={m(BOT_BUDGET_EXCEED_LABELS[action])}
-                              selected={v2Draft.onExceed === action}
-                              onPress={() =>
-                                setV2Draft((current) => ({ ...current, onExceed: action }))
-                              }
-                            />
-                          ))}
-                        </View>
-                      </View>
                     </SectionCard>
 
                     <SectionCard

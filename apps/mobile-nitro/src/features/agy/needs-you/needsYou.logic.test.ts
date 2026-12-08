@@ -75,8 +75,10 @@ describe("needsYou.logic", () => {
     });
 
     const failure = makeItem({ id: "ny-f", kind: "failure_alert" });
-    const ext = buildNeedsYouResolveInput(failure, "extend_budget_resume");
-    expect(ext.budgetExtension?.addTokensPerRun).toBe(50_000);
+    expect(buildNeedsYouResolveInput(failure, "switch_fallback_model")).toEqual({
+      itemId: "ny-f",
+      actionType: "switch_fallback_model",
+    });
     expect(buildNeedsYouResolveInput(failure, "redirect", { instruction: "Use mock DB" })).toEqual({
       itemId: "ny-f",
       actionType: "redirect",
@@ -163,7 +165,6 @@ describe("needsYou.logic", () => {
       deny: "Deny",
       retry: "Retry",
       switchFallback: "Switch fallback",
-      extendBudget: "Extend budget",
       redirect: "Redirect",
       landWorktree: "Land worktree",
       applyLearnings: "Apply learnings",
@@ -171,7 +172,6 @@ describe("needsYou.logic", () => {
     expect(actions.map((a) => a.actionType)).toEqual([
       "retry",
       "switch_fallback_model",
-      "extend_budget_resume",
       "redirect",
     ]);
     expect(needsYouPriorityTone("critical")).toBe("danger");

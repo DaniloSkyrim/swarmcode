@@ -1,6 +1,5 @@
 import {
   BotId,
-  defaultAgyBotBudgetUsageSnapshot,
   defaultAgyBotProfileExtension,
   ProviderInstanceId,
   type AgyWorkflowStep,
@@ -18,12 +17,10 @@ vi.mock("../../../connection/runtime.ts", () => ({
 import {
   appendFallbackModel,
   BOT_PRESENCE_DESCRIPTORS,
-  budgetStatusTone,
   buildTriggerUpsertPayload,
   computeSimpleLineDiff,
   createDefaultTriggerDraft,
   createProfileV2Draft,
-  formatBudgetSummaryLine,
   formatCompactCount,
   formatDurationMs,
   formatPresenceTaskPreview,
@@ -79,7 +76,6 @@ describe("bots.logic", () => {
         activeThreadId: null,
         paused: false,
         pendingNeedsYouCount: 1,
-        budgetStatus: "ok",
         activeModelLabel: null,
         failoverActive: false,
         blockedReason: "Waiting for 2FA",
@@ -105,7 +101,6 @@ describe("bots.logic", () => {
         activeThreadId: null,
         paused: false,
         pendingNeedsYouCount: 0,
-        budgetStatus: "ok",
         activeModelLabel: null,
         failoverActive: false,
         blockedReason: null,
@@ -150,23 +145,18 @@ describe("bots.logic", () => {
     ]);
   });
 
-  it("parses and validates Bot Profile v2 drafts including budgets and tool scopes", () => {
+  it("parses and validates Bot Profile v2 drafts including tool scopes", () => {
     const base = defaultAgyBotProfileExtension(botId);
     const draft = {
       ...createProfileV2Draft(base),
       autoFailoverEnabled: true,
       failoverCooldownSec: "90",
-      maxTokensPerRun: "100000",
-      maxDailySpendUsd: "12.5",
-      warningThresholdPct: "85",
       allowedToolScopesText: "github: list_prs, get_pr\nlinear: list_issues",
     };
     const parsed = parseProfileV2Draft(draft);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.payload.failoverCooldownSec).toBe(90);
-      expect(parsed.payload.budget?.maxTokensPerRun).toBe(100_000);
-      expect(parsed.payload.budget?.maxDailySpendUsd).toBe(12.5);
       expect(parsed.payload.autonomyPolicy?.allowedToolScopes).toEqual({
         github: ["list_prs", "get_pr"],
         linear: ["list_issues"],
@@ -179,39 +169,12 @@ describe("bots.logic", () => {
 
     const badCooldown = parseProfileV2Draft({ ...draft, failoverCooldownSec: "5" });
     expect(badCooldown.ok).toBe(false);
-    const badBudget = parseProfileV2Draft({ ...draft, maxTokensPerRun: "-10" });
-    expect(badBudget.ok).toBe(false);
-    const badWarn = parseProfileV2Draft({ ...draft, warningThresholdPct: "100" });
-    expect(badWarn.ok).toBe(false);
   });
 
-  it("computes budget tones, utilization headlines, compact counts, and durations", () => {
-    expect(budgetStatusTone("ok", 40)).toBe("done");
-    expect(budgetStatusTone("warning", 82)).toBe("warning");
-    expect(budgetStatusTone("exceeded", 105)).toBe("danger");
+  it("formats compact counts and durations", () => {
     expect(formatCompactCount(1_250_000)).toBe("1.3M");
     expect(formatCompactCount(4_200)).toBe("4.2k");
     expect(formatDurationMs(65_000)).toBe("1m 5s");
-
-    const profile = defaultAgyBotProfileExtension(botId, "2026-12-07T00:00:00.000Z", {
-      budget: {
-        maxTokensPerRun: null,
-        maxTurnsPerRun: null,
-        maxDurationSec: null,
-        maxDailyTokens: 100_000,
-        maxDailySpendUsd: null,
-        warningThresholdPct: 80,
-        onExceed: "pause_and_ask",
-      },
-    });
-    const usage = {
-      ...defaultAgyBotBudgetUsageSnapshot(botId, "2026-12-07"),
-      dailyTokensUsed: 85_000,
-      status: "warning" as const,
-    };
-    const summary = formatBudgetSummaryLine(profile, usage);
-    expect(summary.highestPct).toBe(85);
-    expect(summary.tone).toBe("warning");
   });
 
   it("computes playbook line diffs, workflow step mutations, and trigger payloads", () => {

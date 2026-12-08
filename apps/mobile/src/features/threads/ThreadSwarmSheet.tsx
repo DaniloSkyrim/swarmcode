@@ -1,9 +1,6 @@
 // Fork: interactive mobile swarm screen (Overview, DAG, Board, Members, and Add Worker).
 import { useAtomValue } from "@effect/atom-react";
-import {
-  computeSwarmBudgetBurn,
-  computeSwarmProgress,
-} from "@t3tools/client-runtime/agy/selectors";
+import { computeSwarmProgress } from "@t3tools/client-runtime/agy/selectors";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -11,8 +8,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AGY_SWARM_TITLE_MAX_LENGTH,
-  type AgyBotBudgetStatus,
-  type AgyOperationalBudget,
   type AgySwarmBoostRoundStatus,
   type AgySwarmGateStatus,
   type AgySwarmIntegrityMode,
@@ -57,7 +52,6 @@ import { beeFromMap, buildMemberBeeMap, SwarmBeeAvatar, type BeeColors } from ".
 import { SwarmcodeBeeIcon } from "./SwarmcodeBeeIcon";
 import { MobileSwarmDagTab } from "../agy/swarm/MobileSwarmDagTab";
 import {
-  MobileSwarmBudgetCard,
   MobileSwarmExecutiveSummaryCard,
   MobileSwarmProgressCard,
   MobileSwarmStrategyBadge,
@@ -267,8 +261,6 @@ function mobileMemberEqualForRow(left: AgySwarmMember, right: AgySwarmMember): b
     left.paused === right.paused &&
     left.failoverCount === right.failoverCount &&
     left.activeFailoverFrom === right.activeFailoverFrom &&
-    left.budgetStatus === right.budgetStatus &&
-    left.estimatedCostUsd === right.estimatedCostUsd &&
     mobileStringArraysEqual(left.owns, right.owns) &&
     mobileMetricsEqual(left.metrics, right.metrics)
   );
@@ -475,7 +467,6 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
   }
 
   const progress = computeSwarmProgress(swarm);
-  const budgetBurn = computeSwarmBudgetBurn(swarm);
   const dagNodeCount = swarm?.plan?.dag?.nodes.length ?? 0;
   const dagConflictCount = swarm?.plan?.dag?.ownershipConflicts.length ?? 0;
 
@@ -591,7 +582,6 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmTarget>) {
               metrics={swarm.metrics}
               needsInput={needsInputCount}
               pausedCount={pausedCount}
-              budgetStatus={budgetBurn.overallStatus}
               progressPercent={progress.percent}
             />
             <View className="px-5 pb-2">
@@ -661,11 +651,10 @@ const SwarmHeader = memo(
     readonly metrics: AgySwarmMetrics | undefined;
     readonly needsInput: number;
     readonly pausedCount: number;
-    readonly budgetStatus: AgyBotBudgetStatus;
     readonly progressPercent: number;
   }) {
     const gt = useGT();
-    const { metrics, needsInput, pausedCount, budgetStatus } = props;
+    const { metrics, needsInput, pausedCount } = props;
     const kindLabel =
       props.kind === "boost" ? gt`Boost` : props.kind === "teamwork" ? gt`Teamwork` : null;
     return (
@@ -726,25 +715,6 @@ const SwarmHeader = memo(
                 </Text>
               </View>
             ) : null}
-            {budgetStatus !== "ok" ? (
-              <View
-                className={cn(
-                  "rounded-md px-1.5 py-0.5",
-                  budgetStatus === "exceeded" ? "bg-danger" : "bg-warning",
-                )}
-              >
-                <Text
-                  className={cn(
-                    "text-[11px] font-t3-medium",
-                    budgetStatus === "exceeded"
-                      ? "text-danger-foreground"
-                      : "text-warning-foreground",
-                  )}
-                >
-                  {budgetStatus === "exceeded" ? <T>Budget exceeded</T> : <T>Near budget</T>}
-                </Text>
-              </View>
-            ) : null}
             {needsInput > 0 ? (
               <View className="flex-row items-center gap-1 rounded-md bg-warning px-1.5 py-0.5">
                 <View className="size-1.5 rounded-full bg-warning-foreground" />
@@ -765,7 +735,6 @@ const SwarmHeader = memo(
     previous.done === next.done &&
     previous.needsInput === next.needsInput &&
     previous.pausedCount === next.pausedCount &&
-    previous.budgetStatus === next.budgetStatus &&
     previous.progressPercent === next.progressPercent &&
     mobileMetricsEqual(previous.metrics, next.metrics),
 );
@@ -1329,29 +1298,6 @@ const MobileMemberRow = memo(
                     </Text>
                   </View>
                 ) : null}
-                {member.budgetStatus === "warning" || member.budgetStatus === "exceeded" ? (
-                  <View
-                    className={cn(
-                      "rounded-md px-1.5 py-0.5",
-                      member.budgetStatus === "exceeded" ? "bg-danger" : "bg-warning",
-                    )}
-                  >
-                    <Text
-                      className={cn(
-                        "text-[11px] font-t3-medium",
-                        member.budgetStatus === "exceeded"
-                          ? "text-danger-foreground"
-                          : "text-warning-foreground",
-                      )}
-                    >
-                      {member.budgetStatus === "exceeded" ? (
-                        <T>Budget exceeded</T>
-                      ) : (
-                        <T>Budget warning</T>
-                      )}
-                    </Text>
-                  </View>
-                ) : null}
                 {member.canManage && member.role !== "coordinator" ? (
                   <View className="rounded-md bg-subtle px-1.5 py-0.5">
                     <Text className="text-[11px] font-t3-medium text-foreground">
@@ -1871,8 +1817,6 @@ function MobileSwarmOverview(props: {
 
       <MobileSwarmProgressCard swarm={props.swarm} onOpenDag={props.onOpenDag} />
 
-      <MobileSwarmBudgetCard target={props.target} swarm={props.swarm} />
-
       {hasUnmergedSwarmWorktrees(props.swarm) ? (
         <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-primary/40 bg-primary/10 px-4 py-3">
           <View className="min-w-0 flex-1 gap-0.5">
@@ -2338,8 +2282,6 @@ export function AddWorkerForm(props: {
   const [model, setModel] = useState("");
   const [ownsRaw, setOwnsRaw] = useState("");
   const [forkFrom, setForkFrom] = useState<string | null>(null);
-  const [budgetTokensRaw, setBudgetTokensRaw] = useState("");
-  const [budgetTurnsRaw, setBudgetTurnsRaw] = useState("");
   const [pending, setPending] = useState(false);
 
   const addWorker = useAtomCommand(agySwarmEnvironment.add, {
@@ -2383,22 +2325,6 @@ export function AddWorkerForm(props: {
     setPending(true);
     const owns = parseOwnedPaths(ownsRaw);
     const trimmedModel = model.trim();
-    const parsedMaxTokens = Number.parseInt(budgetTokensRaw.trim(), 10);
-    const parsedMaxTurns = Number.parseInt(budgetTurnsRaw.trim(), 10);
-    const hasTokensCap = Number.isFinite(parsedMaxTokens) && parsedMaxTokens > 0;
-    const hasTurnsCap = Number.isFinite(parsedMaxTurns) && parsedMaxTurns > 0;
-    const budget: AgyOperationalBudget | undefined =
-      hasTokensCap || hasTurnsCap
-        ? {
-            maxTokensPerRun: hasTokensCap ? parsedMaxTokens : null,
-            maxTurnsPerRun: hasTurnsCap ? parsedMaxTurns : null,
-            maxDurationSec: null,
-            maxDailyTokens: null,
-            maxDailySpendUsd: null,
-            warningThresholdPct: 80,
-            onExceed: "pause_and_ask",
-          }
-        : undefined;
     const result = await addWorker({
       environmentId: props.target.environmentId,
       input: {
@@ -2412,7 +2338,6 @@ export function AddWorkerForm(props: {
         ...(trimmedModel ? { model: trimmedModel } : {}),
         ...(owns.length > 0 ? { owns } : {}),
         ...(forkFrom ? { fork: forkFrom } : {}),
-        ...(budget ? { budget } : {}),
       },
     });
     setPending(false);
@@ -2644,33 +2569,6 @@ export function AddWorkerForm(props: {
                 onPress={() => setForkFrom(member.name)}
               />
             ))}
-          </View>
-        </View>
-        <View className="gap-1.5">
-          <Text className="text-xs font-t3-medium text-foreground-muted">
-            <T>Worker budget caps (optional)</T>
-          </Text>
-          <View className="flex-row gap-2">
-            <View className="flex-1">
-              <TextInput
-                keyboardType="number-pad"
-                value={budgetTokensRaw}
-                editable={!pending}
-                placeholder={gt`Max tokens`}
-                accessibilityLabel={gt`Worker max tokens`}
-                onChangeText={setBudgetTokensRaw}
-              />
-            </View>
-            <View className="flex-1">
-              <TextInput
-                keyboardType="number-pad"
-                value={budgetTurnsRaw}
-                editable={!pending}
-                placeholder={gt`Max turns`}
-                accessibilityLabel={gt`Worker max turns`}
-                onChangeText={setBudgetTurnsRaw}
-              />
-            </View>
           </View>
         </View>
         <View className="flex-row items-center justify-end gap-2 pt-2">

@@ -1,5 +1,5 @@
 // Fork: create or edit a bot: 6-archetype Instant Hatch, custom/Hatch sculpting,
-// and Bot Profile v2 (fallback model chain, operational budgets, autonomy & tool scopes).
+// and Bot Profile v2 (fallback model chain, autonomy & tool scopes).
 import { useAtomValue } from "@effect/atom-react";
 import type {
   BotAvatar,
@@ -356,7 +356,6 @@ function BotEditor(props: {
               fallbackModelChain: parsedProfileV2.fallbackModelChain,
               autoFailoverEnabled: parsedProfileV2.autoFailoverEnabled,
               failoverCooldownSec: parsedProfileV2.failoverCooldownSec,
-              budget: parsedProfileV2.budget,
               autonomyPolicy: parsedProfileV2.autonomyPolicy,
             },
           }),
@@ -763,7 +762,7 @@ function BotEditor(props: {
               {initial !== null && hasV2 ? (
                 profileV2Query.isPending && effectiveProfileV2Draft === null ? (
                   <Text className="py-2 text-sm" style={{ color: palette.inkMuted }}>
-                    {gt`Loading fallback chain, budgets & autonomy…`}
+                    {gt`Loading fallback chain & autonomy…`}
                   </Text>
                 ) : profileV2Query.error && effectiveProfileV2Draft === null ? (
                   <Text className="text-sm" style={{ color: palette.nectar }}>
@@ -775,7 +774,6 @@ function BotEditor(props: {
                     onChange={setProfileV2DraftOverride}
                     serverConfig={serverConfig}
                     connectedAppIds={initial.connectedAppIds}
-                    usage={profileV2Query.data?.usage ?? null}
                     paused={profileV2Query.data?.profile.paused ?? false}
                     onTogglePaused={(nextPaused) => void togglePaused(nextPaused)}
                     togglingPaused={togglingPaused}

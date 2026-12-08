@@ -2,7 +2,6 @@ import {
   BotId,
   EnvironmentId,
   defaultAgyAutonomyPolicy,
-  defaultAgyOperationalBudget,
   type AgyBotArchetypeSpec,
 } from "@t3tools/contracts";
 import type { ReactNode } from "react";
@@ -26,7 +25,6 @@ const ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
     defaultRuntimeMode: null,
     rolePrompt: "Coordinate priorities",
     autonomyPolicy: defaultAgyAutonomyPolicy({ level: "balanced" }),
-    defaultBudget: defaultAgyOperationalBudget({ maxDailySpendUsd: 3 }),
     recommendedAppIds: ["github"],
     starterMemories: [
       { category: "preference", title: "Morning brief", content: "Summarize at 9am", pinned: true },
@@ -52,7 +50,6 @@ const ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
     defaultRuntimeMode: "auto-accept-edits",
     rolePrompt: "Build cleanly",
     autonomyPolicy: defaultAgyAutonomyPolicy({ level: "balanced" }),
-    defaultBudget: defaultAgyOperationalBudget({ maxDailyTokens: 200_000 }),
     recommendedAppIds: ["github"],
     starterMemories: [],
     starterPlaybooks: [],
@@ -186,7 +183,6 @@ vi.mock("./swarm-bot-palette", () => ({
     wing: "#96C4EB",
     nectar: "#FF8096",
   }),
-  swarmBotBudgetColor: () => "#FFCE2E",
 }));
 
 import { BotArchetypeHatchPicker } from "./BotArchetypeHatchPicker";

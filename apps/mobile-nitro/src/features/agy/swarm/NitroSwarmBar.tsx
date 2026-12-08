@@ -9,7 +9,6 @@ import {
   isThreadInActiveSwarm,
   useActiveSwarmThreads,
   useAgySwarm,
-  useAgySwarmBudgetBurn,
   useAgySwarmProgress,
 } from "../../../state/agySwarm.ts";
 import { Icon } from "../../../ui/Icon.tsx";
@@ -37,7 +36,6 @@ export function NitroSwarmBar(props: NitroSwarmBarProps) {
   const threadIsActive = isThreadInActiveSwarm(activeSwarms, props.environmentId, props.threadId);
   const { swarm } = useAgySwarm(props.environmentId, props.threadId);
   const progress = useAgySwarmProgress(swarm);
-  const budgetBurn = useAgySwarmBudgetBurn(swarm);
 
   const handleOpen = () => {
     dismissKeyboard();
@@ -86,7 +84,7 @@ export function NitroSwarmBar(props: NitroSwarmBarProps) {
     );
   }
 
-  const summary = summarizeSwarmHeader(swarm, progress, budgetBurn);
+  const summary = summarizeSwarmHeader(swarm, progress);
   const title = summary.title.length > 0 ? summary.title : m(msg("Swarm board"));
   const kindLabel =
     swarm.kind === "boost"
@@ -136,12 +134,7 @@ export function NitroSwarmBar(props: NitroSwarmBarProps) {
         }}
         style={{
           background: theme.groupedCard,
-          borderColor:
-            summary.budgetStatus === "exceeded"
-              ? theme.dangerBorder
-              : summary.stalledCount > 0 || summary.showBudgetWarning
-                ? theme.warningBorder
-                : theme.borderSubtle,
+          borderColor: summary.stalledCount > 0 ? theme.warningBorder : theme.borderSubtle,
           cornerRadius: 16,
         }}
       >
@@ -185,19 +178,6 @@ export function NitroSwarmBar(props: NitroSwarmBarProps) {
             ) : null}
             {summary.pausedCount > 0 && !summary.isDone ? (
               <SwarmBadge label={m(msg("Paused"))} tone="warning" icon="pause" />
-            ) : null}
-            {summary.showBudgetWarning ? (
-              <SwarmBadge
-                label={
-                  summary.budgetStatus === "exceeded"
-                    ? m(msg("Budget cap"))
-                    : summary.budgetPeakPercent !== null
-                      ? m(msg`Budget ${{ percent: summary.budgetPeakPercent }}%`)
-                      : m(msg("Budget >=80%"))
-                }
-                tone={summary.budgetStatus === "exceeded" ? "danger" : "warning"}
-                icon="exclamationmark.triangle"
-              />
             ) : null}
           </View>
         </View>

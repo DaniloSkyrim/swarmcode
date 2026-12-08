@@ -1,6 +1,5 @@
 // Fork: compact swarm status bar above the mobile composer that opens the ThreadSwarm sheet.
 import {
-  computeSwarmBudgetBurn,
   computeSwarmProgress,
   getSwarmStrategyPreset,
 } from "@t3tools/client-runtime/agy/selectors";
@@ -40,7 +39,6 @@ export function ThreadSwarmBar(props: {
   }
 
   const progress = computeSwarmProgress(swarm);
-  const budgetBurn = computeSwarmBudgetBurn(swarm);
   const strategyPreset = swarm.plan?.strategy ? getSwarmStrategyPreset(swarm.plan.strategy) : null;
   const kindLabel =
     swarm.kind === "boost" ? gt`Boost` : swarm.kind === "teamwork" ? gt`Teamwork` : null;
@@ -93,26 +91,6 @@ export function ThreadSwarmBar(props: {
           >
             <Text className="text-[10px] font-t3-medium text-warning-foreground">
               <T>Paused</T>
-            </Text>
-          </View>
-        ) : null}
-        {budgetBurn.overallStatus !== "ok" ? (
-          <View
-            testID="thread-swarm-bar-budget"
-            className={cn(
-              "shrink-0 rounded-md px-1.5 py-0.5",
-              budgetBurn.overallStatus === "exceeded" ? "bg-danger" : "bg-warning",
-            )}
-          >
-            <Text
-              className={cn(
-                "text-[10px] font-t3-medium",
-                budgetBurn.overallStatus === "exceeded"
-                  ? "text-danger-foreground"
-                  : "text-warning-foreground",
-              )}
-            >
-              {budgetBurn.overallStatus === "exceeded" ? <T>Budget cap</T> : <T>Budget</T>}
             </Text>
           </View>
         ) : null}

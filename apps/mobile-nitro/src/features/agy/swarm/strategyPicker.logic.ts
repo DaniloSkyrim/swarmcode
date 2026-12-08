@@ -1,32 +1,22 @@
-// Fork: pure composer Swarm strategy, budget preset, and role-model directive helpers
+// Fork: pure composer Swarm strategy and role-model directive helpers
 // for NitroSwarmStrategyPicker.
 import type { AgySwarmKind, AgySwarmStrategyMode } from "@t3tools/contracts";
 
 import {
-  applySwarmBudgetPresetToComposerText,
   applySwarmRoleModelsToComposerText,
   applySwarmStrategyToComposerText,
-  extractSwarmBudgetPresetFromComposerText,
   extractSwarmRoleModelsFromComposerText,
   extractSwarmStrategyFromComposerText,
   getSwarmStrategyPreset,
   isSwarmBoardComposerText,
   isSwarmBoardUiComposerText,
-  type AgySwarmBudgetPreset,
   type AgySwarmStrategyRoleTemplate,
 } from "../../../state/agySwarm.ts";
-
-export const SWARM_BUDGET_PRESET_OPTIONS: ReadonlyArray<AgySwarmBudgetPreset> = [
-  "light",
-  "standard",
-  "deep",
-] as const;
 
 export interface ParsedComposerSwarmDirectives {
   readonly isSwarmBoard: boolean;
   readonly isBoardUiCommand: boolean;
   readonly strategy: AgySwarmStrategyMode | null;
-  readonly budget: AgySwarmBudgetPreset | null;
   readonly roleModels: Readonly<Record<string, string>>;
   readonly roleModelCount: number;
   readonly hasAnyDirective: boolean;
@@ -41,24 +31,21 @@ export function parseComposerSwarmDirectives(draftText: string): ParsedComposerS
       isSwarmBoard: false,
       isBoardUiCommand,
       strategy: null,
-      budget: null,
       roleModels: {},
       roleModelCount: 0,
       hasAnyDirective: false,
     };
   }
   const strategy = extractSwarmStrategyFromComposerText(draftText);
-  const budget = extractSwarmBudgetPresetFromComposerText(draftText);
   const roleModels = extractSwarmRoleModelsFromComposerText(draftText);
   const roleModelCount = Object.keys(roleModels).length;
   return {
     isSwarmBoard: true,
     isBoardUiCommand: false,
     strategy,
-    budget,
     roleModels,
     roleModelCount,
-    hasAnyDirective: strategy !== null || budget !== null || roleModelCount > 0,
+    hasAnyDirective: strategy !== null || roleModelCount > 0,
   };
 }
 
@@ -69,15 +56,6 @@ export function applyComposerStrategy(
   defaultCommand: AgySwarmKind = "swarm",
 ): string {
   return applySwarmStrategyToComposerText(draftText, mode, defaultCommand);
-}
-
-/** Updates only the `--budget=` directive on the composer draft. */
-export function applyComposerBudgetPreset(
-  draftText: string,
-  preset: AgySwarmBudgetPreset | null,
-  defaultCommand: AgySwarmKind = "swarm",
-): string {
-  return applySwarmBudgetPresetToComposerText(draftText, preset, defaultCommand);
 }
 
 /** Inserts or updates a single `--role-model=<role>=<model>` directive on the composer draft. */
@@ -109,10 +87,9 @@ export function removeComposerRoleModel(draftText: string, role: string): string
   return applySwarmRoleModelsToComposerText(draftText, next);
 }
 
-/** Clears strategy, budget, and all role-model directives from the composer draft. */
+/** Clears strategy and all role-model directives from the composer draft. */
 export function clearAllComposerSwarmDirectives(draftText: string): string {
   let next = applySwarmStrategyToComposerText(draftText, null);
-  next = applySwarmBudgetPresetToComposerText(next, null);
   next = applySwarmRoleModelsToComposerText(next, {});
   return next;
 }

@@ -3,31 +3,25 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   computeDagLayout,
-  computeSwarmBudgetBurn,
   computeSwarmProgress,
   getSwarmStrategyPreset,
   SWARM_STRATEGY_PRESETS,
-  type AgySwarmBudgetBurnSummary,
   type AgySwarmDagLayout,
   type AgySwarmDagLayoutEdge,
   type AgySwarmDagLayoutNode,
   type AgySwarmDagLayoutOptions,
-  type AgySwarmMemberBudgetBurn,
   type AgySwarmProgressSource,
   type AgySwarmProgressSummary,
   type AgySwarmStrategyPreset,
   type AgySwarmStrategyRoleTemplate,
 } from "@t3tools/client-runtime/agy/selectors";
 import {
-  applySwarmBudgetPresetToComposerText,
   applySwarmRoleModelsToComposerText,
   applySwarmStrategyToComposerText,
-  extractSwarmBudgetPresetFromComposerText,
   extractSwarmRoleModelsFromComposerText,
   extractSwarmStrategyFromComposerText,
   isSwarmBoardComposerText,
   isSwarmBoardUiComposerText,
-  type AgySwarmBudgetPreset,
 } from "@t3tools/client-runtime/agyComposerCommands";
 import {
   activeSwarmEnvironmentIdsKey,
@@ -77,7 +71,6 @@ export interface AgySwarmCommand<W, A, E = unknown> {
 
 export interface AgySwarmDerivedState {
   readonly progress: AgySwarmProgressSummary;
-  readonly budgetBurn: AgySwarmBudgetBurnSummary;
   readonly dagLayout: AgySwarmDagLayout;
 }
 
@@ -95,7 +88,6 @@ export interface AgySwarmPermissions {
   readonly canLandBatch: boolean;
   readonly canInspectWorktree: boolean;
   readonly canMutateDag: boolean;
-  readonly canUpdateBudgets: boolean;
   readonly canManageChannels: boolean;
   readonly canDistillLearnings: boolean;
   readonly canApplyLearnings: boolean;
@@ -133,14 +125,13 @@ export function isThreadInActiveSwarm(
   return hasActiveSwarm(activeSwarms, { environmentId, id: threadId });
 }
 
-/** Derives DAG layout, weighted progress, and budget burn in one pure call for Swarm screens. */
+/** Derives DAG layout and weighted progress in one pure call for Swarm screens. */
 export function deriveSwarmState(
   snapshot: AgySwarmSnapshot | null | undefined,
   dagOptions?: AgySwarmDagLayoutOptions,
 ): AgySwarmDerivedState {
   return {
     progress: computeSwarmProgress(snapshot),
-    budgetBurn: computeSwarmBudgetBurn(snapshot),
     dagLayout: computeDagLayout(snapshot?.plan?.dag ?? EMPTY_TASK_GRAPH, dagOptions),
   };
 }
@@ -200,13 +191,6 @@ export function useAgySwarmProgress(
   snapshot: AgySwarmSnapshot | null | undefined,
 ): AgySwarmProgressSummary {
   return computeSwarmProgress(snapshot);
-}
-
-/** Derived per-member and total budget burn summary for a live swarm snapshot. */
-export function useAgySwarmBudgetBurn(
-  snapshot: AgySwarmSnapshot | null | undefined,
-): AgySwarmBudgetBurnSummary {
-  return computeSwarmBudgetBurn(snapshot);
 }
 
 type SwarmScopedCommand<W, A, E> = AtomCommand<
@@ -321,12 +305,6 @@ export function useAgySwarmPermissions(environmentId: EnvironmentId | null): Agy
         ? agySwarmEnvironment.mutateDag.permissionAtom(environmentId)
         : FALSE_ATOM,
     ) === true;
-  const canUpdateBudgets =
-    useAtomValue(
-      environmentId !== null
-        ? agySwarmEnvironment.updateBudgets.permissionAtom(environmentId)
-        : FALSE_ATOM,
-    ) === true;
   const canManageChannels =
     useAtomValue(
       environmentId !== null
@@ -360,7 +338,6 @@ export function useAgySwarmPermissions(environmentId: EnvironmentId | null): Agy
     canLandBatch,
     canInspectWorktree,
     canMutateDag,
-    canUpdateBudgets,
     canManageChannels,
     canDistillLearnings,
     canApplyLearnings,
@@ -432,10 +409,6 @@ export function useSwarmMutateDag(environmentId: EnvironmentId | null) {
   return useGuardedSwarmCommand(agySwarmEnvironment.mutateDag, environmentId);
 }
 
-export function useSwarmUpdateBudgets(environmentId: EnvironmentId | null) {
-  return useGuardedSwarmCommand(agySwarmEnvironment.updateBudgets, environmentId);
-}
-
 export function useSwarmChannel(environmentId: EnvironmentId | null) {
   return useGuardedSwarmCommand(agySwarmEnvironment.channel, environmentId);
 }
@@ -451,14 +424,11 @@ export function useSwarmApplyLearnings(environmentId: EnvironmentId | null) {
 // Re-export pure client-runtime selectors, strategies, and composer directives for Wave B & C1.
 export {
   activeSwarmEnvironmentIdsKey,
-  applySwarmBudgetPresetToComposerText,
   applySwarmRoleModelsToComposerText,
   applySwarmStrategyToComposerText,
   computeDagLayout,
-  computeSwarmBudgetBurn,
   computeSwarmProgress,
   extractActiveSwarmStartedAt,
-  extractSwarmBudgetPresetFromComposerText,
   extractSwarmRoleModelsFromComposerText,
   extractSwarmStrategyFromComposerText,
   getSwarmStrategyPreset,
@@ -470,13 +440,10 @@ export {
 };
 
 export type {
-  AgySwarmBudgetBurnSummary,
-  AgySwarmBudgetPreset,
   AgySwarmDagLayout,
   AgySwarmDagLayoutEdge,
   AgySwarmDagLayoutNode,
   AgySwarmDagLayoutOptions,
-  AgySwarmMemberBudgetBurn,
   AgySwarmProgressSource,
   AgySwarmProgressSummary,
   AgySwarmStrategyPreset,

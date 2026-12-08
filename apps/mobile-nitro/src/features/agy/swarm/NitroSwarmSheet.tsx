@@ -8,7 +8,6 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../../i18n/messages.ts";
 import {
   useAgySwarm,
-  useAgySwarmBudgetBurn,
   useAgySwarmProgress,
   useSwarmSnapshotCommand,
 } from "../../../state/agySwarm.ts";
@@ -43,13 +42,12 @@ export function NitroSwarmSheet(props: NitroSwarmSheetProps) {
   const m = useMessages();
   const { swarm, loaded, isPending, error } = useAgySwarm(props.environmentId, props.threadId);
   const progress = useAgySwarmProgress(swarm);
-  const budgetBurn = useAgySwarmBudgetBurn(swarm);
   const snapshotCmd = useSwarmSnapshotCommand(props.environmentId);
 
   const [activeTab, setActiveTab] = useState<SwarmSheetTab>(props.initialTab ?? "overview");
   const [refreshing, setRefreshing] = useState(false);
 
-  const summary = swarm ? summarizeSwarmHeader(swarm, progress, budgetBurn) : null;
+  const summary = swarm ? summarizeSwarmHeader(swarm, progress) : null;
   const headerTitle = summary && summary.title.length > 0 ? summary.title : m(msg("Swarm board"));
   const headerSubtitle = summary
     ? summary.isDone

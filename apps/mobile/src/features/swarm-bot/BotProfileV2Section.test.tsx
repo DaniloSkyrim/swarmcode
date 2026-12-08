@@ -1,9 +1,6 @@
 import {
-  BotId,
   ProviderInstanceId,
   defaultAgyAutonomyPolicy,
-  defaultAgyBotBudgetUsageSnapshot,
-  defaultAgyOperationalBudget,
   type ServerConfig,
 } from "@t3tools/contracts";
 import type { ReactNode } from "react";
@@ -149,7 +146,6 @@ vi.mock("./swarm-bot-palette", () => ({
     wing: "#96C4EB",
     nectar: "#FF8096",
   }),
-  swarmBotBudgetColor: () => "#FFCE2E",
 }));
 
 import { BotProfileV2Section } from "./BotProfileV2Section";
@@ -180,7 +176,7 @@ describe("BotProfileV2Section", () => {
     settings: { providerInstances: {} },
   } as unknown as ServerConfig;
 
-  it("renders live budget utilization and edits fallback chain, autonomy gates, and per-app tool scopes", () => {
+  it("edits fallback chain, autonomy gates, and per-app tool scopes", () => {
     let latestDraft: BotProfileV2Draft = createProfileV2Draft({
       fallbackModelChain: [
         {
@@ -190,20 +186,12 @@ describe("BotProfileV2Section", () => {
       ],
       autoFailoverEnabled: false,
       failoverCooldownSec: 120,
-      budget: defaultAgyOperationalBudget({ maxDailySpendUsd: 4, warningThresholdPct: 80 }),
       autonomyPolicy: defaultAgyAutonomyPolicy({
         level: "balanced",
         requireApprovalFor: ["git_push"],
         allowedToolScopes: { github: ["list_prs"] },
       }),
     });
-
-    const usage = {
-      ...defaultAgyBotBudgetUsageSnapshot(BotId.make("bot-1"), "2026-12-01"),
-      dailySpendUsd: 3.4,
-      dailyTokensUsed: 55_000,
-      dailyRunsCount: 4,
-    };
 
     function Harness() {
       const [draft, setDraft] = useState(latestDraft);
@@ -216,7 +204,6 @@ describe("BotProfileV2Section", () => {
           }}
           serverConfig={serverConfig}
           connectedAppIds={["github"]}
-          usage={usage}
         />
       );
     }
@@ -226,10 +213,6 @@ describe("BotProfileV2Section", () => {
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
 
     act(() => root.render(<Harness />));
-
-    // Shows live utilization card via shared computeBudgetUtilization
-    expect(container.textContent).toContain("85% daily spend ($3.40 / $4.00)");
-    expect(container.textContent).toContain("Budget warning");
 
     // Toggle auto-failover on
     const failoverToggle = container.querySelector<HTMLInputElement>(
@@ -287,7 +270,6 @@ describe("BotProfileV2Section", () => {
       fallbackModelChain: [],
       autoFailoverEnabled: false,
       failoverCooldownSec: 120,
-      budget: defaultAgyOperationalBudget(),
       autonomyPolicy: defaultAgyAutonomyPolicy({
         allowedToolScopes: {
           "  GitHub  ": ["list_prs"],

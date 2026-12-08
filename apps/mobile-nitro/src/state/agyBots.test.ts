@@ -85,7 +85,6 @@ function makePresence(
     activeThreadId: null,
     paused: false,
     pendingNeedsYouCount: state === "waiting_approval" ? 1 : 0,
-    budgetStatus: "ok",
     activeModelLabel: null,
     failoverActive: false,
     blockedReason: null,

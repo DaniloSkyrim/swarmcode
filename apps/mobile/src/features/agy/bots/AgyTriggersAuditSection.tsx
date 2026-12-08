@@ -63,7 +63,6 @@ const AUDIT_STATUS_LABELS: Record<AgyBotExecutionStatus, string | Msg> = {
   completed: msg({ context: "audit execution status" })`Completed`,
   failed: msg({ context: "audit execution status" })`Failed`,
   cancelled: msg({ context: "audit execution status" })`Cancelled`,
-  budget_stopped: msg({ context: "audit execution status" })`Budget stopped`,
 };
 
 function auditStatusColor(status: AgyBotExecutionStatus, palette: SwarmBotPalette): string {
@@ -74,7 +73,6 @@ function auditStatusColor(status: AgyBotExecutionStatus, palette: SwarmBotPalett
     case "paused":
       return palette.honeyInk;
     case "failed":
-    case "budget_stopped":
       return palette.nectar;
     case "cancelled":
       return palette.inkMuted;
@@ -784,7 +782,7 @@ function AuditTrailPanel(props: { readonly environmentId: EnvironmentId; readonl
           selected={statusFilter === "all"}
           onPress={() => selectStatus("all")}
         />
-        {(["running", "completed", "failed", "paused", "budget_stopped"] as const).map((status) => (
+        {(["running", "completed", "failed", "paused"] as const).map((status) => (
           <SwarmBotChip
             key={status}
             role="tab"
@@ -820,12 +818,14 @@ function AuditTrailPanel(props: { readonly environmentId: EnvironmentId; readonl
                 borderColor: palette.wax,
                 backgroundColor: palette.cell,
                 gap: 6,
+                minWidth: 0,
+                overflow: "hidden",
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
                 <Text
                   className="font-t3-bold text-xs"
-                  style={{ color: auditStatusColor(record.status, palette) }}
+                  style={{ color: auditStatusColor(record.status, palette), flexShrink: 0 }}
                 >
                   {m(AUDIT_STATUS_LABELS[record.status])}
                 </Text>
@@ -836,39 +836,51 @@ function AuditTrailPanel(props: { readonly environmentId: EnvironmentId; readonl
                 >
                   {record.triggerLabel}
                 </Text>
-                <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                <Text className="text-xs" style={{ color: palette.inkMuted, flexShrink: 0 }}>
                   <RelativeTime timestamp={record.startedAt} />
                 </Text>
               </View>
 
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                  minWidth: 0,
+                }}
+              >
                 {record.modelUsed ? (
-                  <Text className="text-xs" style={{ color: palette.wing }}>
+                  <Text
+                    className="text-xs"
+                    style={{ color: palette.wing, flexShrink: 1 }}
+                    numberOfLines={1}
+                  >
                     {record.modelUsed}
                   </Text>
                 ) : null}
-                <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                <Text className="text-xs" style={{ color: palette.inkMuted, flexShrink: 1 }}>
                   {gt`${{ tokens: totalTokens }} tok`}
                 </Text>
                 {record.estimatedCostUsd !== null ? (
-                  <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                  <Text className="text-xs" style={{ color: palette.inkMuted, flexShrink: 1 }}>
                     {`$${record.estimatedCostUsd.toFixed(4)}`}
                   </Text>
                 ) : null}
                 {duration ? (
-                  <Text className="text-xs" style={{ color: palette.inkMuted }}>
+                  <Text className="text-xs" style={{ color: palette.inkMuted, flexShrink: 1 }}>
                     {duration}
                   </Text>
                 ) : null}
               </View>
 
               {record.failoverEvents.length > 0 ? (
-                <View style={{ gap: 2 }}>
+                <View style={{ gap: 2, minWidth: 0 }}>
                   {record.failoverEvents.map((event) => (
                     <Text
                       key={`${record.id}-failover-${event.at}-${event.from}-${event.to}`}
                       className="text-xs"
-                      style={{ color: palette.honeyInk }}
+                      style={{ color: palette.honeyInk, flexShrink: 1 }}
                     >
                       {gt`Failover: ${{ from: event.from }} → ${{ to: event.to }} (${{ reason: event.reason }})`}
                     </Text>
@@ -877,15 +889,44 @@ function AuditTrailPanel(props: { readonly environmentId: EnvironmentId; readonl
               ) : null}
 
               {record.toolsInvoked.length > 0 ? (
-                <Text className="text-xs" style={{ color: palette.inkMuted }} numberOfLines={2}>
-                  {record.toolsInvoked
-                    .map((tool) =>
-                      tool.errorCount > 0
-                        ? `${tool.name} ×${tool.count} (${tool.errorCount} err)`
-                        : `${tool.name} ×${tool.count}`,
-                    )
-                    .join(" · ")}
-                </Text>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: 6,
+                    minWidth: 0,
+                  }}
+                >
+                  {record.toolsInvoked.map((tool) => (
+                    <View
+                      key={`${record.id}-tool-${tool.name}`}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 2,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: tool.errorCount > 0 ? palette.nectar : palette.wax,
+                        backgroundColor: palette.cellPressed,
+                        maxWidth: "100%",
+                        minWidth: 0,
+                        flexShrink: 1,
+                      }}
+                    >
+                      <Text
+                        className="text-xs"
+                        style={{
+                          color: tool.errorCount > 0 ? palette.nectar : palette.inkMuted,
+                          flexShrink: 1,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {tool.errorCount > 0
+                          ? gt`${{ name: tool.name }} ×${{ count: tool.count }} (${{ errors: tool.errorCount }} err)`
+                          : `${tool.name} ×${tool.count}`}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
               ) : null}
 
               {record.summary ? (

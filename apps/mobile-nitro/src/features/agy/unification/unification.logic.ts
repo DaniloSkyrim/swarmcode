@@ -14,8 +14,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
-import type { AgySwarmBudgetPreset } from "../../../state/agySwarm.ts";
-
 export const ESCALATE_RECENT_MESSAGE_PRESETS = [0, 6, 12, 25, 50] as const;
 
 export interface EscalateToSwarmFormDraft {
@@ -30,7 +28,6 @@ export interface EscalateToSwarmFormDraft {
   readonly inheritRecentMessages: number;
   readonly includeConstraints?: boolean;
   readonly workspace: "inherit" | "worktree";
-  readonly budgetPreset?: AgySwarmBudgetPreset | null;
   readonly recruitBotIds: ReadonlyArray<BotId>;
   readonly projectId?: ProjectId | null;
 }
@@ -48,9 +45,6 @@ export function buildEscalateToSwarmPayload(
   const trimmedConstraints = draft.constraints?.trim() ?? "";
   if (draft.includeConstraints !== false && trimmedConstraints.length > 0) {
     goalSections.push(`Constraints:\n${trimmedConstraints}`);
-  }
-  if (draft.budgetPreset !== undefined && draft.budgetPreset !== null) {
-    goalSections.push(`Budget preset: ${draft.budgetPreset}`);
   }
   const combinedGoal = goalSections.join("\n\n").slice(0, 8_192);
 

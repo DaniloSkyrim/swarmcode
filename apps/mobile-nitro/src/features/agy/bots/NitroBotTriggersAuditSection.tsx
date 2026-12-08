@@ -65,7 +65,6 @@ const AUDIT_STATUS_FILTERS: ReadonlyArray<AgyBotExecutionStatus | "all"> = [
   "running",
   "completed",
   "failed",
-  "budget_stopped",
 ];
 
 function triggerToDraft(trigger: AgyBotTrigger): BotTriggerDraft {
@@ -541,6 +540,8 @@ export function NitroBotTriggersAuditSection(props: NitroBotTriggersAuditSection
                   paddingTop: 10,
                   paddingBottom: 10,
                   borderWidth: 1,
+                  minWidth: 0,
+                  overflow: "hidden",
                 }}
                 style={{
                   background: theme.card,
@@ -548,7 +549,7 @@ export function NitroBotTriggersAuditSection(props: NitroBotTriggersAuditSection
                   cornerRadius: 14,
                 }}
               >
-                <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
                   <StatusPill
                     label={m(BOT_EXECUTION_STATUS_LABELS[record.status])}
                     tone={botExecutionStatusTone(record.status)}
@@ -557,43 +558,94 @@ export function NitroBotTriggersAuditSection(props: NitroBotTriggersAuditSection
                     fontSize={13}
                     fontWeight="medium"
                     color={theme.foreground}
-                    layout={{ flex: 1 }}
+                    layout={{ flex: 1, minWidth: 0 }}
                     numberOfLines={1}
                   >
                     {record.triggerLabel || record.triggerKind}
                   </Text>
-                  <Text fontSize={12} color={theme.muted}>
+                  <Text fontSize={12} color={theme.muted} layout={{ flexShrink: 0 }}>
                     {formatDurationMs(record.durationMs)}
                   </Text>
                 </View>
-                <Text fontSize={12} color={theme.secondary}>
-                  {m(
-                    msg`${{ model: record.modelUsed ?? m(msg("Default model")) }} · ${{ tokens: formatCompactCount(record.tokensIn + record.tokensOut) }} tokens`,
-                  )}
-                  {record.estimatedCostUsd !== null
-                    ? ` · $${record.estimatedCostUsd.toFixed(3)}`
-                    : ""}
-                  {` · ${formatRelativeTimestamp(record.startedAt)}`}
-                </Text>
-                {record.failoverEvents.length > 0 ? (
-                  <StatusPill
-                    label={m(
-                      msg`${{ count: record.failoverEvents.length }} failover(s): ${{ last: record.failoverEvents[record.failoverEvents.length - 1]!.to }}`,
+                <View
+                  layout={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 6,
+                    minWidth: 0,
+                  }}
+                >
+                  <Text
+                    fontSize={12}
+                    color={theme.secondary}
+                    layout={{ flexShrink: 1 }}
+                    numberOfLines={1}
+                  >
+                    {record.modelUsed ?? m(msg("Default model"))}
+                  </Text>
+                  <Text fontSize={12} color={theme.secondary} layout={{ flexShrink: 1 }}>
+                    {m(
+                      msg`${{ tokens: formatCompactCount(record.tokensIn + record.tokensOut) }} tokens`,
                     )}
-                    icon="arrow.left.arrow.right"
-                    tone="warning"
-                  />
+                  </Text>
+                  {record.estimatedCostUsd !== null ? (
+                    <Text fontSize={12} color={theme.secondary} layout={{ flexShrink: 1 }}>
+                      {`$${record.estimatedCostUsd.toFixed(3)}`}
+                    </Text>
+                  ) : null}
+                  <Text fontSize={12} color={theme.muted} layout={{ flexShrink: 1 }}>
+                    {formatRelativeTimestamp(record.startedAt)}
+                  </Text>
+                </View>
+                {record.failoverEvents.length > 0 ? (
+                  <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+                    <StatusPill
+                      label={m(
+                        msg`${{ count: record.failoverEvents.length }} failover(s): ${{ last: record.failoverEvents[record.failoverEvents.length - 1]!.to }}`,
+                      )}
+                      icon="arrow.left.arrow.right"
+                      tone="warning"
+                    />
+                  </View>
                 ) : null}
                 {record.toolsInvoked.length > 0 ? (
-                  <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
-                    {record.toolsInvoked
-                      .map((tool) =>
-                        tool.errorCount > 0
-                          ? `${tool.name} ×${tool.count} (${tool.errorCount} err)`
-                          : `${tool.name} ×${tool.count}`,
-                      )
-                      .join(" · ")}
-                  </Text>
+                  <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+                    {record.toolsInvoked.map((tool) => (
+                      <View
+                        key={`${record.id}-tool-${tool.name}`}
+                        layout={{
+                          paddingLeft: 8,
+                          paddingRight: 8,
+                          paddingTop: 2,
+                          paddingBottom: 2,
+                          borderWidth: 1,
+                          maxWidth: "100%",
+                          minWidth: 0,
+                          flexShrink: 1,
+                        }}
+                        style={{
+                          background: tool.errorCount > 0 ? theme.dangerBackground : theme.subtle,
+                          borderColor:
+                            tool.errorCount > 0 ? theme.dangerBorder : theme.borderSubtle,
+                          cornerRadius: 999,
+                        }}
+                      >
+                        <Text
+                          fontSize={11}
+                          color={tool.errorCount > 0 ? theme.danger : theme.secondary}
+                          layout={{ flexShrink: 1 }}
+                          numberOfLines={1}
+                        >
+                          {tool.errorCount > 0
+                            ? m(
+                                msg`${{ name: tool.name }} ×${{ count: tool.count }} (${{ errors: tool.errorCount }} err)`,
+                              )
+                            : `${tool.name} ×${tool.count}`}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
                 ) : null}
                 {record.summary ? (
                   <Text fontSize={13} color={theme.foreground} numberOfLines={3}>

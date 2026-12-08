@@ -20,11 +20,7 @@ import {
   useEnvironmentBots,
   useEscalateBotToSwarm,
 } from "../../../state/agyBots.ts";
-import {
-  SWARM_STRATEGY_PRESETS,
-  type AgySwarmBudgetPreset,
-  type AgySwarmStrategyPreset,
-} from "../../../state/agySwarm.ts";
+import { SWARM_STRATEGY_PRESETS, type AgySwarmStrategyPreset } from "../../../state/agySwarm.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { Icon } from "../../../ui/Icon.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
@@ -41,7 +37,6 @@ import {
   SwarmField,
   SwarmSectionHeader,
 } from "../swarm/NitroSwarmPrimitives.tsx";
-import { SWARM_BUDGET_PRESET_OPTIONS } from "../swarm/strategyPicker.logic.ts";
 import {
   buildEscalateToSwarmPayload,
   ESCALATE_RECENT_MESSAGE_PRESETS,
@@ -82,7 +77,6 @@ export function NitroEscalateToSwarmScreen(props: NitroEscalateToSwarmScreenProp
   const [inheritMemory, setInheritMemory] = useState(true);
   const [inheritRecentMessages, setInheritRecentMessages] = useState<number>(12);
   const [workspace, setWorkspace] = useState<"inherit" | "worktree">("worktree");
-  const [budgetPreset, setBudgetPreset] = useState<AgySwarmBudgetPreset | null>(null);
   const [recruitBotIds, setRecruitBotIds] = useState<ReadonlyArray<BotId>>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -130,7 +124,6 @@ export function NitroEscalateToSwarmScreen(props: NitroEscalateToSwarmScreenProp
       inheritMemory,
       inheritRecentMessages,
       workspace,
-      budgetPreset,
       recruitBotIds,
       projectId: props.projectId ?? null,
     });
@@ -359,9 +352,9 @@ export function NitroEscalateToSwarmScreen(props: NitroEscalateToSwarmScreenProp
           ) : null}
         </SwarmCard>
 
-        {/* Workspace & Budget */}
+        {/* Workspace */}
         <SwarmCard key="workspace" gap={12}>
-          <SwarmSectionHeader title={m(msg("Workspace & budget"))} />
+          <SwarmSectionHeader title={m(msg("Workspace"))} />
           <SegmentedControl<"worktree" | "inherit">
             options={[
               { value: "worktree", label: m(msg("Isolated worktrees")) },
@@ -371,33 +364,6 @@ export function NitroEscalateToSwarmScreen(props: NitroEscalateToSwarmScreenProp
             onSelect={setWorkspace}
             compact
           />
-
-          <View layout={{ gap: 6 }}>
-            <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
-              {m(msg("Budget preset (optional)"))}
-            </Text>
-            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              <SwarmChip
-                label={m(msg("Auto"))}
-                selected={budgetPreset === null}
-                onPress={() => setBudgetPreset(null)}
-              />
-              {SWARM_BUDGET_PRESET_OPTIONS.map((preset) => (
-                <SwarmChip
-                  key={preset}
-                  label={
-                    preset === "light"
-                      ? m(msg("Light"))
-                      : preset === "standard"
-                        ? m(msg("Standard"))
-                        : m(msg("Deep"))
-                  }
-                  selected={budgetPreset === preset}
-                  onPress={() => setBudgetPreset(preset)}
-                />
-              ))}
-            </View>
-          </View>
         </SwarmCard>
 
         {/* Co-recruit Persistent Bots */}

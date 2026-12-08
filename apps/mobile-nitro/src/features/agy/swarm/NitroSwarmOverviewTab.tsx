@@ -1,7 +1,6 @@
-// Fork: Swarm v2 Overview tab — Goal, strategy, DAG progress, budget burn & editor,
+// Fork: Swarm v2 Overview tab — Goal, strategy, DAG progress,
 // Consolidate Learnings CTA, Final Executive Summary, Rich Timeline, Milestones & Rounds.
 import type {
-  AgyOperationalBudget,
   AgySwarmConsolidationProposal,
   AgySwarmSnapshot,
   AgySwarmTimelineEventKind,
@@ -14,38 +13,28 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import {
-  useAgySwarmBudgetBurn,
   useAgySwarmPermissions,
   useAgySwarmProgress,
   useSwarmDistillLearnings,
   useSwarmPause,
   useSwarmRename,
   useSwarmResume,
-  useSwarmUpdateBudgets,
 } from "../../../state/agySwarm.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { Icon } from "../../../ui/Icon.tsx";
-import { SegmentedControl } from "../../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { alert, prompt } from "../../../ui/uikit.ts";
-import { Switch } from "../../settings/controls.tsx";
 import {
   SwarmBadge,
   SwarmCard,
   SwarmChip,
   SwarmEmptyState,
-  SwarmField,
   SwarmProgressBar,
   SwarmSectionHeader,
   type SwarmTone,
 } from "./NitroSwarmPrimitives.tsx";
 import {
-  buildSwarmBudgetUpdateInput,
-  computePeakBudgetPercent,
   extractSwarmCommandError,
-  formatCompactTokens,
-  formatCostUsd,
-  formatDurationCompact,
   shouldShowConsolidateLearnings,
   summarizeSwarmHeader,
 } from "./swarm.logic.ts";
@@ -106,35 +95,14 @@ export function NitroSwarmOverviewTab(props: NitroSwarmOverviewTabProps) {
   const m = useMessages();
   const permissions = useAgySwarmPermissions(props.environmentId);
   const progress = useAgySwarmProgress(props.swarm);
-  const budgetBurn = useAgySwarmBudgetBurn(props.swarm);
-  const summary = summarizeSwarmHeader(props.swarm, progress, budgetBurn);
+  const summary = summarizeSwarmHeader(props.swarm, progress);
 
   const pauseCmd = useSwarmPause(props.environmentId);
   const resumeCmd = useSwarmResume(props.environmentId);
   const renameCmd = useSwarmRename(props.environmentId);
-  const updateBudgetsCmd = useSwarmUpdateBudgets(props.environmentId);
   const distillCmd = useSwarmDistillLearnings(props.environmentId);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [budgetEditOpen, setBudgetEditOpen] = useState(false);
-  const currentSwarmBudget = props.swarm.plan?.budgets?.swarm ?? null;
-  const [maxTokensDraft, setMaxTokensDraft] = useState(
-    currentSwarmBudget?.maxTokensPerRun ? String(currentSwarmBudget.maxTokensPerRun) : "",
-  );
-  const [maxTurnsDraft, setMaxTurnsDraft] = useState(
-    currentSwarmBudget?.maxTurnsPerRun ? String(currentSwarmBudget.maxTurnsPerRun) : "",
-  );
-  const [maxDurationDraft, setMaxDurationDraft] = useState(
-    currentSwarmBudget?.maxDurationSec ? String(currentSwarmBudget.maxDurationSec) : "",
-  );
-  const [maxSpendDraft, setMaxSpendDraft] = useState(
-    currentSwarmBudget?.maxDailySpendUsd ? String(currentSwarmBudget.maxDailySpendUsd) : "",
-  );
-  const [onExceedDraft, setOnExceedDraft] = useState<NonNullable<AgyOperationalBudget["onExceed"]>>(
-    currentSwarmBudget?.onExceed ?? "pause_and_ask",
-  );
-  const [resetExceededDraft, setResetExceededDraft] = useState(false);
-  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [distillMessage, setDistillMessage] = useState<string | null>(null);
 
   const liveMembers = props.swarm.members.filter((member) => member.state !== "killed");
@@ -143,15 +111,6 @@ export function NitroSwarmOverviewTab(props: NitroSwarmOverviewTabProps) {
   const worktreeCount = liveMembers.filter(
     (member) => member.role !== "coordinator" && member.workspace === "worktree",
   ).length;
-  const peakBudgetPercent = computePeakBudgetPercent(budgetBurn);
-  const budgetTone: "primary" | "warning" | "danger" =
-    budgetBurn.overallStatus === "exceeded" ||
-    (peakBudgetPercent !== null && peakBudgetPercent >= 100)
-      ? "danger"
-      : budgetBurn.overallStatus === "warning" ||
-          (peakBudgetPercent !== null && peakBudgetPercent >= 80)
-        ? "warning"
-        : "primary";
 
   const handleRename = async () => {
     if (!permissions.canRename || busyAction !== null) return;
@@ -184,29 +143,6 @@ export function NitroSwarmOverviewTab(props: NitroSwarmOverviewTabProps) {
     setBusyAction(null);
     const err = extractSwarmCommandError(result, m(msg("Could not resume swarm.")));
     if (err) alert(m(msg("Resume failed")), err);
-  };
-
-  const handleSaveBudgets = async () => {
-    if (!permissions.canUpdateBudgets || busyAction !== null) return;
-    setBudgetError(null);
-    setBusyAction("budgets");
-    const payload = buildSwarmBudgetUpdateInput(props.threadId, {
-      maxTokensPerRun: maxTokensDraft,
-      maxTurnsPerRun: maxTurnsDraft,
-      maxDurationSec: maxDurationDraft,
-      maxDailySpendUsd: maxSpendDraft,
-      onExceed: onExceedDraft,
-      resetExceeded: resetExceededDraft,
-    });
-    const result = await updateBudgetsCmd.run(payload);
-    setBusyAction(null);
-    const err = extractSwarmCommandError(result, m(msg("Could not update swarm budgets.")));
-    if (err) {
-      setBudgetError(err);
-      return;
-    }
-    setResetExceededDraft(false);
-    setBudgetEditOpen(false);
   };
 
   const handleConsolidateLearnings = async () => {
@@ -402,121 +338,6 @@ export function NitroSwarmOverviewTab(props: NitroSwarmOverviewTabProps) {
             />
           ) : null}
         </View>
-      </SwarmCard>
-
-      {/* Budget Burn Meter + Inline Editor */}
-      <SwarmCard
-        tone={budgetTone === "danger" ? "danger" : budgetTone === "warning" ? "warning" : "default"}
-        gap={10}
-      >
-        <SwarmSectionHeader
-          title={m(msg("Budget & burn"))}
-          subtitle={m(
-            msg`${{ tokens: formatCompactTokens(budgetBurn.totalTokens) }} tokens · ${{ turns: budgetBurn.totalTurns }} turns · ${{ cost: formatCostUsd(budgetBurn.totalEstimatedCostUsd) }} · ${{ duration: formatDurationCompact(budgetBurn.durationSec) }}`,
-          )}
-          trailing={
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <SwarmBadge
-                label={
-                  budgetTone === "danger"
-                    ? m(msg("Cap reached"))
-                    : budgetTone === "warning"
-                      ? m(msg`Warning ${{ percent: peakBudgetPercent ?? 80 }}%`)
-                      : peakBudgetPercent !== null
-                        ? m(msg`${{ percent: peakBudgetPercent }}%`)
-                        : m(msg("OK"))
-                }
-                tone={
-                  budgetTone === "danger"
-                    ? "danger"
-                    : budgetTone === "warning"
-                      ? "warning"
-                      : "success"
-                }
-              />
-              {permissions.canUpdateBudgets ? (
-                <SwarmChip
-                  icon="slider.horizontal.3"
-                  label={budgetEditOpen ? m(msg("Close")) : m(msg("Edit"))}
-                  onPress={() => setBudgetEditOpen((open) => !open)}
-                />
-              ) : null}
-            </View>
-          }
-        />
-
-        {peakBudgetPercent !== null ? (
-          <SwarmProgressBar percent={Math.min(100, peakBudgetPercent)} tone={budgetTone} />
-        ) : null}
-
-        {budgetEditOpen && permissions.canUpdateBudgets ? (
-          <View layout={{ gap: 10, paddingTop: 4 }}>
-            <SwarmField
-              label={m(msg("Max tokens per run"))}
-              value={maxTokensDraft}
-              onChangeText={setMaxTokensDraft}
-              placeholder={m(msg("e.g. 250000 (blank = unlimited)"))}
-            />
-            <SwarmField
-              label={m(msg("Max turns per run"))}
-              value={maxTurnsDraft}
-              onChangeText={setMaxTurnsDraft}
-              placeholder={m(msg("e.g. 40"))}
-            />
-            <SwarmField
-              label={m(msg("Max duration (seconds)"))}
-              value={maxDurationDraft}
-              onChangeText={setMaxDurationDraft}
-              placeholder={m(msg("e.g. 1800"))}
-            />
-            <SwarmField
-              label={m(msg("Max spend (USD)"))}
-              value={maxSpendDraft}
-              onChangeText={setMaxSpendDraft}
-              placeholder={m(msg("e.g. 5.00"))}
-            />
-            <View layout={{ gap: 6 }}>
-              <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
-                {m(msg("When budget is exceeded"))}
-              </Text>
-              <SegmentedControl<NonNullable<AgyOperationalBudget["onExceed"]>>
-                options={[
-                  { value: "warn", label: m(msg("Warn")) },
-                  { value: "pause_and_ask", label: m(msg("Pause & ask")) },
-                  { value: "stop", label: m(msg("Stop")) },
-                ]}
-                selected={onExceedDraft}
-                onSelect={setOnExceedDraft}
-                compact
-              />
-            </View>
-            <View
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <Text fontSize={13} color={theme.foreground} layout={{ flex: 1 }}>
-                {m(msg("Reset exceeded status & allow resume"))}
-              </Text>
-              <Switch value={resetExceededDraft} onChange={setResetExceededDraft} />
-            </View>
-            {budgetError ? (
-              <Text fontSize={12} color={theme.danger} numberOfLines={0}>
-                {budgetError}
-              </Text>
-            ) : null}
-            <Button
-              label={busyAction === "budgets" ? m(msg("Saving…")) : m(msg("Save budget limits"))}
-              tone="primary"
-              compact
-              disabled={busyAction !== null}
-              onPress={() => void handleSaveBudgets()}
-            />
-          </View>
-        ) : null}
       </SwarmCard>
 
       {/* Consolidate Learnings CTA */}

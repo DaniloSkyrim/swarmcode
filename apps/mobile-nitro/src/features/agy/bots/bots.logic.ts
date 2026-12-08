@@ -1,8 +1,6 @@
 import {
   AGY_AUTONOMY_APPROVAL_GATES,
   AGY_BOT_MEMORY_CATEGORIES,
-  AGY_BUDGET_WARNING_MAX_PCT,
-  AGY_BUDGET_WARNING_MIN_PCT,
   AGY_FAILOVER_COOLDOWN_DEFAULT_SEC,
   AGY_FAILOVER_COOLDOWN_MAX_SEC,
   AGY_FAILOVER_COOLDOWN_MIN_SEC,
@@ -11,8 +9,6 @@ import {
   BOT_HANDLE_PATTERN,
   type AgyAutonomyApprovalGate,
   type AgyBotAutonomyLevel,
-  type AgyBotBudgetStatus,
-  type AgyBotBudgetUsageSnapshot,
   type AgyBotExecutionStatus,
   type AgyBotMemoryCategory,
   type AgyBotPresenceState,
@@ -22,7 +18,6 @@ import {
   type AgyBotTriggerConfig,
   type AgyBotTriggerKind,
   type AgyBotTriggerUpsertInput,
-  type AgyBudgetExceedAction,
   type AgyFailoverTrigger,
   type AgyFallbackModelEntry,
   type AgyWorkflowStep,
@@ -34,7 +29,6 @@ import { msg, type Msg } from "gt-i18n";
 
 import { m } from "../../../i18n/messages.ts";
 import {
-  computeBudgetUtilization,
   summarizePresenceCounts,
   type ProjectedHiveBot,
   type UnifiedBotPresence,
@@ -115,12 +109,6 @@ export const BOT_FAILOVER_TRIGGER_LABELS: Record<AgyFailoverTrigger, string | Ms
   transient_error: msg({ context: "model failover trigger" })`Transient error`,
 };
 
-export const BOT_BUDGET_EXCEED_LABELS: Record<AgyBudgetExceedAction, string | Msg> = {
-  warn: msg({ context: "budget exceed action" })`Warn only`,
-  pause_and_ask: msg({ context: "budget exceed action" })`Pause & ask`,
-  stop: msg({ context: "budget exceed action" })`Stop run`,
-};
-
 export const BOT_TRIGGER_KIND_LABELS: Record<AgyBotTriggerKind, string | Msg> = {
   cron: msg({ context: "bot trigger kind" })`Cron schedule`,
   repo_change: msg({ context: "bot trigger kind" })`Repo change`,
@@ -135,7 +123,6 @@ export const BOT_EXECUTION_STATUS_LABELS: Record<AgyBotExecutionStatus, string |
   completed: msg({ context: "bot audit status" })`Completed`,
   failed: msg({ context: "bot audit status" })`Failed`,
   cancelled: msg({ context: "bot audit status" })`Cancelled`,
-  budget_stopped: msg({ context: "bot audit status" })`Budget stopped`,
 };
 
 export const BOT_MEMORY_CATEGORIES_LIST: ReadonlyArray<AgyBotMemoryCategory> =
@@ -151,22 +138,12 @@ export function botExecutionStatusTone(status: AgyBotExecutionStatus): BotTone {
     case "completed":
       return "done";
     case "paused":
-    case "budget_stopped":
       return "warning";
     case "failed":
       return "danger";
     case "cancelled":
       return "muted";
   }
-}
-
-export function budgetStatusTone(
-  status: AgyBotBudgetStatus,
-  highestPercent?: number | null,
-): BotTone {
-  if (status === "exceeded" || (highestPercent != null && highestPercent >= 100)) return "danger";
-  if (status === "warning" || (highestPercent != null && highestPercent >= 80)) return "warning";
-  return "done";
 }
 
 export function formatPresenceTaskPreview(presence: UnifiedBotPresence): string | null {
@@ -328,37 +305,16 @@ export interface BotProfileV2Draft {
   readonly autoFailoverEnabled: boolean;
   readonly failoverCooldownSec: string;
   readonly fallbackModelChain: ReadonlyArray<AgyFallbackModelEntry>;
-  readonly maxTokensPerRun: string;
-  readonly maxTurnsPerRun: string;
-  readonly maxDurationSec: string;
-  readonly maxDailyTokens: string;
-  readonly maxDailySpendUsd: string;
-  readonly warningThresholdPct: string;
-  readonly onExceed: AgyBudgetExceedAction;
   readonly autonomyLevel: AgyBotAutonomyLevel;
   readonly requireApprovalFor: ReadonlyArray<AgyAutonomyApprovalGate>;
   readonly allowedToolScopesText: string;
 }
-
-export const DEFAULT_BUDGET_WARNING_PCT = 80;
 
 export function createProfileV2Draft(profile: AgyBotProfileExtension | null): BotProfileV2Draft {
   return {
     autoFailoverEnabled: profile?.autoFailoverEnabled ?? false,
     failoverCooldownSec: String(profile?.failoverCooldownSec ?? AGY_FAILOVER_COOLDOWN_DEFAULT_SEC),
     fallbackModelChain: profile?.fallbackModelChain ?? [],
-    maxTokensPerRun:
-      profile?.budget.maxTokensPerRun != null ? String(profile.budget.maxTokensPerRun) : "",
-    maxTurnsPerRun:
-      profile?.budget.maxTurnsPerRun != null ? String(profile.budget.maxTurnsPerRun) : "",
-    maxDurationSec:
-      profile?.budget.maxDurationSec != null ? String(profile.budget.maxDurationSec) : "",
-    maxDailyTokens:
-      profile?.budget.maxDailyTokens != null ? String(profile.budget.maxDailyTokens) : "",
-    maxDailySpendUsd:
-      profile?.budget.maxDailySpendUsd != null ? String(profile.budget.maxDailySpendUsd) : "",
-    warningThresholdPct: String(profile?.budget.warningThresholdPct ?? DEFAULT_BUDGET_WARNING_PCT),
-    onExceed: profile?.budget.onExceed ?? "pause_and_ask",
     autonomyLevel: profile?.autonomyPolicy.level ?? "balanced",
     requireApprovalFor: profile?.autonomyPolicy.requireApprovalFor ?? [
       "external_write",
@@ -368,21 +324,6 @@ export function createProfileV2Draft(profile: AgyBotProfileExtension | null): Bo
     ],
     allowedToolScopesText: formatToolScopesToText(profile?.autonomyPolicy.allowedToolScopes ?? {}),
   };
-}
-
-function parseOptionalPositiveInt(raw: string): number | null | "invalid" {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  if (!/^\d+$/.test(trimmed)) return "invalid";
-  const parsed = Number.parseInt(trimmed, 10);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : "invalid";
-}
-
-function parseOptionalPositiveFloat(raw: string): number | null | "invalid" {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : "invalid";
 }
 
 function parseBoundedInt(
@@ -417,86 +358,18 @@ export function parseProfileV2Draft(draft: BotProfileV2Draft): ParsedProfileV2Re
       ),
     };
   }
-  const maxTokensPerRun = parseOptionalPositiveInt(draft.maxTokensPerRun);
-  const maxTurnsPerRun = parseOptionalPositiveInt(draft.maxTurnsPerRun);
-  const maxDurationSec = parseOptionalPositiveInt(draft.maxDurationSec);
-  const maxDailyTokens = parseOptionalPositiveInt(draft.maxDailyTokens);
-  const maxDailySpendUsd = parseOptionalPositiveFloat(draft.maxDailySpendUsd);
-  if (
-    maxTokensPerRun === "invalid" ||
-    maxTurnsPerRun === "invalid" ||
-    maxDurationSec === "invalid" ||
-    maxDailyTokens === "invalid" ||
-    maxDailySpendUsd === "invalid"
-  ) {
-    return {
-      ok: false,
-      error: m(msg("Budget caps must be positive numbers (or blank for unlimited).")),
-    };
-  }
-  const warningThresholdPct = parseBoundedInt(
-    draft.warningThresholdPct,
-    AGY_BUDGET_WARNING_MIN_PCT,
-    AGY_BUDGET_WARNING_MAX_PCT,
-    DEFAULT_BUDGET_WARNING_PCT,
-  );
-  if (warningThresholdPct === "invalid") {
-    return {
-      ok: false,
-      error: m(
-        msg`Warning threshold must be between ${{ min: AGY_BUDGET_WARNING_MIN_PCT }}% and ${{ max: AGY_BUDGET_WARNING_MAX_PCT }}%.`,
-      ),
-    };
-  }
   return {
     ok: true,
     payload: {
       autoFailoverEnabled: draft.autoFailoverEnabled,
       failoverCooldownSec: cooldown,
       fallbackModelChain: draft.fallbackModelChain.slice(0, AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
-      budget: {
-        maxTokensPerRun,
-        maxTurnsPerRun,
-        maxDurationSec,
-        maxDailyTokens,
-        maxDailySpendUsd,
-        warningThresholdPct,
-        onExceed: draft.onExceed,
-      },
       autonomyPolicy: {
         level: draft.autonomyLevel,
         requireApprovalFor: [...draft.requireApprovalFor],
         allowedToolScopes: parseToolScopesFromText(draft.allowedToolScopesText),
       },
     },
-  };
-}
-
-export function formatBudgetSummaryLine(
-  profile: AgyBotProfileExtension | null,
-  usage: AgyBotBudgetUsageSnapshot | null,
-): { readonly headline: string; readonly tone: BotTone; readonly highestPct: number | null } {
-  if (!profile || !usage) {
-    return { headline: m(msg("No budget limits configured")), tone: "muted", highestPct: null };
-  }
-  const summary = computeBudgetUtilization(profile.budget, usage);
-  const highestPct = summary.maxPercent;
-  const tone = budgetStatusTone(summary.status, highestPct);
-  if (highestPct === null) {
-    return {
-      headline: m(
-        msg`${{ tokens: formatCompactCount(usage.dailyTokensUsed) }} tokens today · $${{ spend: usage.dailySpendUsd.toFixed(2) }}`,
-      ),
-      tone: "muted",
-      highestPct: null,
-    };
-  }
-  return {
-    headline: m(
-      msg`${{ pct: highestPct }}% of limit · ${{ tokens: formatCompactCount(usage.dailyTokensUsed) }} tokens today`,
-    ),
-    tone,
-    highestPct,
   };
 }
 

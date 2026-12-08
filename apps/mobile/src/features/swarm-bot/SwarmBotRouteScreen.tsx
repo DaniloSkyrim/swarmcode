@@ -59,20 +59,17 @@ import { AgyTriggersAuditSection } from "../agy/bots/AgyTriggersAuditSection";
 import { AgyWorkflowReplaySheet } from "../agy/bots/AgyWorkflowReplaySheet";
 import { MobileEscalateToSwarmModal } from "../agy/unification/MobileEscalateToSwarmModal";
 import { BotCell } from "./BotCell";
-import { BudgetUtilizationCard } from "./BotProfileV2Section";
 import { BotStructuredMemorySection } from "./BotStructuredMemorySection";
 import { SwarmBotButton, SwarmBotChip } from "./SwarmBotButton";
 import { settleSwarmBotCommand } from "./swarm-bot-commands";
 import {
   BOT_AUTONOMY_LEVEL_LABELS,
   BOT_BEE_ARCHETYPE_LABELS,
-  BOT_BUDGET_STATUS_LABELS,
   BOT_CONNECTED_APP_SCOPE_LABELS,
   BOT_CONNECTED_APP_STATUS_LABELS,
   BOT_PRESENCE_STATE_LABELS,
   botPresencePreviewLine,
   botPresenceStatusLine,
-  computeBudgetUtilization,
   formatBotRuntimeMode,
   orderBotConnectedApps,
   resolveBotModelSummary,
@@ -80,11 +77,7 @@ import {
   threadsOwnedByBot,
   toggleBotConnectedAppId,
 } from "./swarm-bot-logic";
-import {
-  swarmBotBudgetColor,
-  swarmBotPresenceColor,
-  useSwarmBotPalette,
-} from "./swarm-bot-palette";
+import { swarmBotPresenceColor, useSwarmBotPalette } from "./swarm-bot-palette";
 
 export type SwarmBotTarget = {
   readonly environmentId: EnvironmentId;
@@ -398,12 +391,6 @@ export function SwarmBotRouteScreen({ route }: StaticScreenProps<SwarmBotTarget>
                 label={m(BOT_PRESENCE_STATE_LABELS[livePresence.state])}
                 dotColor={presenceColor}
               />
-              {livePresence.budgetStatus !== "ok" ? (
-                <ContextPill
-                  label={m(BOT_BUDGET_STATUS_LABELS[livePresence.budgetStatus])}
-                  dotColor={swarmBotBudgetColor(livePresence.budgetStatus, palette)}
-                />
-              ) : null}
               {livePresence.failoverActive ? (
                 <ContextPill
                   label={
@@ -1366,17 +1353,10 @@ function BotAccess(
 
       {props.hasV2 ? (
         <View style={{ gap: 10 }}>
-          <Heading>{gt`Failover, budget & autonomy`}</Heading>
+          <Heading>{gt`Failover & autonomy`}</Heading>
           {profileV2.error ? <Quiet>{profileV2.error}</Quiet> : null}
           {profileV2.data !== null ? (
             <>
-              <BudgetUtilizationCard
-                usage={profileV2.data.usage}
-                utilization={computeBudgetUtilization(
-                  profileV2.data.profile.budget,
-                  profileV2.data.usage,
-                )}
-              />
               <Row
                 title={
                   profileV2.data.profile.fallbackModelChain.length === 0
@@ -1398,7 +1378,7 @@ function BotAccess(
           {props.canUpdateProfileV2 ? (
             <SwarmBotButton
               tone="quiet"
-              label={gt`Edit fallback, budget & autonomy`}
+              label={gt`Edit fallback & autonomy`}
               onPress={() =>
                 navigation.navigate("SwarmBotEditor", {
                   environmentId: props.environmentId,

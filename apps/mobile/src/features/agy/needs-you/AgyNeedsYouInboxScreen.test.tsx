@@ -90,9 +90,9 @@ const SAMPLE_ITEMS: ScopedNeedsYouItem[] = [
     threadId: THREAD,
     providerSessionId: null,
     requestId: null,
-    title: "Token budget exceeded",
-    summary: "Run hit 100k token limit.",
-    detail: "Exceeded configured per-run token budget.",
+    title: "Provider rate limit exceeded",
+    summary: "Run hit upstream rate limit.",
+    detail: "Upstream provider returned HTTP 429 rate limit.",
     authHandoff: null,
     questionOptions: [],
     deliverableRef: null,
@@ -264,7 +264,7 @@ describe("AgyNeedsYouInboxScreen", () => {
     mockSnooze.mockResolvedValue({ item: {} });
   });
 
-  it("renders filter tabs, answers structured questions, extends budget, and handles Auth Handoff cancel", async () => {
+  it("renders filter tabs, answers structured questions, switches fallback model, and handles Auth Handoff cancel", async () => {
     const container = document.createElement("div");
     const root = createRoot(container);
 
@@ -300,27 +300,22 @@ describe("AgyNeedsYouInboxScreen", () => {
       feedback: "Staging",
     });
 
-    // Filter to Failures tab and click Extend budget
+    // Filter to Failures tab and click Switch fallback
     const failuresTab = Array.from(container.querySelectorAll("button")).find((btn) =>
       btn.textContent?.startsWith("Failures"),
     );
     await act(async () => {
       failuresTab!.click();
     });
-    const extendButton = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent === "Extend budget",
+    const fallbackButton = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Switch fallback",
     );
     await act(async () => {
-      extendButton!.click();
+      fallbackButton!.click();
     });
     expect(mockResolve).toHaveBeenCalledWith(ENV, {
       itemId: "ny-failure",
-      actionType: "extend_budget_resume",
-      budgetExtension: {
-        addTokensPerRun: 50_000,
-        addTurnsPerRun: 10,
-        addDurationSec: 300,
-      },
+      actionType: "switch_fallback_model",
     });
 
     // Filter to Auth tab, launch modal, verify interactive PreviewStreamWebView, and Cancel handoff

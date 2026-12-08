@@ -18,15 +18,12 @@ import {
   activeSwarmEnvironmentIdsKey,
   activeSwarmKey,
   agySwarmEnvironment,
-  applySwarmBudgetPresetToComposerText,
   applySwarmRoleModelsToComposerText,
   applySwarmStrategyToComposerText,
   computeDagLayout,
-  computeSwarmBudgetBurn,
   computeSwarmProgress,
   deriveSwarmState,
   extractActiveSwarmStartedAt,
-  extractSwarmBudgetPresetFromComposerText,
   extractSwarmRoleModelsFromComposerText,
   extractSwarmStrategyFromComposerText,
   getSwarmStrategyPreset,
@@ -70,7 +67,6 @@ function makeMember(
     activity: null,
     paused: false,
     lastFailureClass: null,
-    estimatedCostUsd: 0,
     ...rest,
   } as AgySwarmMember;
 }
@@ -104,13 +100,11 @@ function makeSnapshot(overrides: Partial<AgySwarmSnapshot> = {}): AgySwarmSnapsh
         name: "worker-a",
         state: "killed",
         metrics: { totalTokens: 12_000, turns: 3 } as AgySwarmMember["metrics"],
-        estimatedCostUsd: 0.42,
       }),
       makeMember({
         name: "worker-b",
         state: "working",
         metrics: { totalTokens: 8_000, turns: 2 } as AgySwarmMember["metrics"],
-        estimatedCostUsd: 0.28,
       }),
     ],
     posts: [],
@@ -177,12 +171,11 @@ describe("agySwarm preserved active swarm helpers", () => {
   });
 });
 
-describe("agySwarm DAG, progress, budget burn, and composer directives", () => {
-  it("derives DAG layout, weighted progress, and budget burn for null and live snapshots", () => {
+describe("agySwarm DAG, progress, and composer directives", () => {
+  it("derives DAG layout and weighted progress for null and live snapshots", () => {
     const empty = deriveSwarmState(null);
     expect(empty.progress.percent).toBe(0);
     expect(empty.dagLayout.nodes).toHaveLength(0);
-    expect(empty.budgetBurn.totalTokens).toBe(0);
 
     const snapshot = makeSnapshot();
     const derived = deriveSwarmState(snapshot);
@@ -199,10 +192,6 @@ describe("agySwarm DAG, progress, budget burn, and composer directives", () => {
     expect(derived.dagLayout.layers).toHaveLength(3);
     expect(derived.dagLayout.edges).toHaveLength(2);
     expect(derived.dagLayout.hasCycle).toBe(false);
-
-    expect(derived.budgetBurn).toEqual(computeSwarmBudgetBurn(snapshot));
-    expect(derived.budgetBurn.totalTokens).toBe(20_000);
-    expect(derived.budgetBurn.totalEstimatedCostUsd).toBeCloseTo(0.7, 5);
   });
 
   it("exposes Swarm strategy presets and round-trips composer directive helpers", () => {
@@ -216,9 +205,6 @@ describe("agySwarm DAG, progress, budget burn, and composer directives", () => {
     text = applySwarmStrategyToComposerText(text, "staged_pipeline");
     expect(extractSwarmStrategyFromComposerText(text)).toBe("staged_pipeline");
 
-    text = applySwarmBudgetPresetToComposerText(text, "deep");
-    expect(extractSwarmBudgetPresetFromComposerText(text)).toBe("deep");
-
     text = applySwarmRoleModelsToComposerText(text, { reviewer: "claude-opus-4-6" });
     expect(extractSwarmRoleModelsFromComposerText(text)).toEqual({
       reviewer: "claude-opus-4-6",
@@ -227,7 +213,7 @@ describe("agySwarm DAG, progress, budget burn, and composer directives", () => {
 });
 
 describe("agySwarm environment atoms and full guarded RPC command surface", () => {
-  it("exposes live atoms and all 20 guarded RPC commands with permissionAtom", () => {
+  it("exposes live atoms and all 19 guarded RPC commands with permissionAtom", () => {
     expect(typeof agySwarmEnvironment.swarm).toBe("function");
     expect(typeof agySwarmEnvironment.activeSwarms).toBe("function");
     expect(typeof agySwarmEnvironment.activeSwarmsAcross).toBe("function");
@@ -255,12 +241,11 @@ describe("agySwarm environment atoms and full guarded RPC command surface", () =
       agySwarmEnvironment.worktreePreview,
       agySwarmEnvironment.worktreeDiff,
       agySwarmEnvironment.mutateDag,
-      agySwarmEnvironment.updateBudgets,
       agySwarmEnvironment.channel,
       agySwarmEnvironment.distillLearnings,
       agySwarmEnvironment.applyLearnings,
     ];
-    expect(commands).toHaveLength(20);
+    expect(commands).toHaveLength(19);
     for (const command of commands) {
       expect(typeof command.run).toBe("function");
       expect(typeof command.permissionAtom).toBe("function");

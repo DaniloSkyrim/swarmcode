@@ -97,7 +97,6 @@ export function AgyNeedsYouCard(props: AgyNeedsYouCardProps) {
     resumeAfterAuth: gt`I'm Done, Resume`,
     retry: gt`Retry`,
     fallbackModel: gt`Switch fallback`,
-    extendBudget: gt`Extend budget`,
     redirect: gt`Redirect`,
     landWorktree: gt`Land worktree`,
     applyLearnings: hasConsolidationProposal ? gt`Apply All` : gt`Apply learnings`,
