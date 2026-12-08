@@ -165,18 +165,24 @@ it("parses --budget and repeatable --role-model directives, injects coordinator 
     task: "Ship billing v2",
   });
 
-  // Exact preset mappings
-  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxTokensPerRun, 150_000);
+  // Exact preset mappings (canonical AGY_SWARM_BUDGET_PRESETS in swarmModes.ts)
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxTokensPerRun, 200_000);
   assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxDurationSec, 900);
-  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxTurnsPerRun, 25);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxTurnsPerRun, 20);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.maxDailySpendUsd, 3);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.warningThresholdPct, 80);
   assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.light.onExceed, "pause_and_ask");
-  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxTokensPerRun, 500_000);
-  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxDurationSec, 2_700);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxTokensPerRun, 1_000_000);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxDurationSec, 3_600);
   assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxTurnsPerRun, 60);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.maxDailySpendUsd, 12);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.warningThresholdPct, 80);
   assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.standard.onExceed, "pause_and_ask");
-  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxTokensPerRun, 1_500_000);
-  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxDurationSec, 7_200);
-  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxTurnsPerRun, 120);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxTokensPerRun, 3_000_000);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxDurationSec, 10_800);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxTurnsPerRun, 150);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.maxDailySpendUsd, 35);
+  assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.warningThresholdPct, 85);
   assert.strictEqual(AGY_SWARM_BUDGET_PRESETS.deep.onExceed, "warn");
 
   const expanded =

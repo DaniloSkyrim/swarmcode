@@ -218,11 +218,13 @@ export function parseAppLink(href: string): AppLink | null {
     return null;
   }
 
-  const queryStart = rest.search(/[?#]/);
-  const path = (queryStart === -1 ? rest : rest.slice(0, queryStart)).replace(/\/+$/, "");
-  const query = new URLSearchParams(
-    queryStart === -1 ? "" : rest.slice(queryStart + 1).replace(/#.*$/, ""),
+  const withoutFragment = rest.replace(/#.*$/, "");
+  const queryStart = withoutFragment.indexOf("?");
+  const path = (queryStart === -1 ? withoutFragment : withoutFragment.slice(0, queryStart)).replace(
+    /\/+$/,
+    "",
   );
+  const query = new URLSearchParams(queryStart === -1 ? "" : withoutFragment.slice(queryStart + 1));
   const segments = path === "" ? [] : path.split("/");
   const host = query.get("host");
 

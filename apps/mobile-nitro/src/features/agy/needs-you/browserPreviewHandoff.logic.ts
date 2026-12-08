@@ -61,7 +61,8 @@ export function resolveBrowserPreviewParams(
   routeParams: BrowserPreviewParamsLike | undefined,
 ): ResolvedBrowserPreviewTarget {
   const environmentId = inspector?.environmentId ?? routeParams?.environmentId ?? null;
-  const threadId = inspector !== undefined ? inspector.threadId : (routeParams?.threadId ?? null);
+  const rawThreadId = inspector !== undefined ? inspector.threadId : routeParams?.threadId;
+  const threadId = normalizeNonEmptyId(rawThreadId) as ThreadId | null;
   const initialTabId =
     inspector !== undefined
       ? (normalizeNonEmptyId(inspector.tabId) ?? normalizeNonEmptyId(inspector.previewTabId))

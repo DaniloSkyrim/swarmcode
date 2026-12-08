@@ -757,12 +757,26 @@ export const applyConsolidationProposal = Effect.fn(
       const validatedBots = new Map<BotId, BotRecord>();
 
       if (input.targets !== undefined) {
+        if (input.targets.length === 0) {
+          return yield* new AgySwarmConsolidationError({
+            code: "invalid_target",
+            proposalId: proposal.id,
+            message: "At least one consolidation target is required.",
+          });
+        }
         for (const override of input.targets) {
           const hasSelected =
             override.memories.some((m) => m.selected) || override.playbooks.some((p) => p.selected);
           const original = originalTargetsByBotId.get(override.botId);
           let botName = original?.botName ?? String(override.botId);
           if (hasSelected) {
+            if (original === undefined) {
+              return yield* new AgySwarmConsolidationError({
+                code: "invalid_target",
+                proposalId: proposal.id,
+                message: `Target bot "${override.botId}" is not part of consolidation proposal "${proposal.id}".`,
+              });
+            }
             const bot = yield* deps.bots.get({ id: override.botId }).pipe(
               Effect.mapError(
                 (cause) =>

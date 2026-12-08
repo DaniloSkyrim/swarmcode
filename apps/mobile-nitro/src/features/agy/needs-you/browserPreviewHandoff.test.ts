@@ -104,12 +104,14 @@ describe("BrowserPreview Auth Handoff standalone tab resolution", () => {
     const httpResolved = resolveBrowserPreviewParams(
       {
         environmentId: envId,
-        threadId: null,
+        threadId: "   " as ThreadId,
         previewTabId: "tab-http",
         initialUrl: "http://localhost:3000/login",
       },
       undefined,
     );
+    expect(httpResolved.threadId).toBeNull();
+    expect(httpResolved.standaloneTabId).toBe("tab-http");
     expect(httpResolved.initialUrl).toBe("http://localhost:3000/login");
   });
 });

@@ -35,10 +35,7 @@ export function NitroSwarmBar(props: NitroSwarmBarProps) {
   const m = useMessages();
   const activeSwarms = useActiveSwarmThreads([props.environmentId]);
   const threadIsActive = isThreadInActiveSwarm(activeSwarms, props.environmentId, props.threadId);
-  const { swarm } = useAgySwarm(
-    threadIsActive ? props.environmentId : null,
-    threadIsActive ? props.threadId : null,
-  );
+  const { swarm } = useAgySwarm(props.environmentId, props.threadId);
   const progress = useAgySwarmProgress(swarm);
   const budgetBurn = useAgySwarmBudgetBurn(swarm);
 

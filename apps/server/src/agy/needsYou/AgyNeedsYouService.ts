@@ -62,7 +62,10 @@ import * as AgyBotStructuredMemoryService from "../bots/AgyBotStructuredMemorySe
 import * as AgyBudgetStore from "../bots/AgyBudgetStore.ts";
 import * as AgyPlaybookVersionService from "../bots/AgyPlaybookVersionService.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
-import { applyConsolidationProposal } from "../swarm/swarmConsolidationCore.ts";
+import {
+  applyConsolidationProposal,
+  loadConsolidationProposalById,
+} from "../swarm/swarmConsolidationCore.ts";
 import { memberCurrentModelKey, modelSelectionKey } from "../swarm/swarmRecoveryCore.ts";
 
 const decodeApplyLearningsTargets = Schema.decodeUnknownEffect(
@@ -2039,6 +2042,43 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
               )
             : undefined;
         const payloadDismiss = payload?.dismiss === true;
+        if (payloadTargets !== undefined && !payloadDismiss) {
+          if (payloadTargets.length === 0) {
+            return yield* new AgyNeedsYouError({
+              operation: "apply_learnings",
+              itemId: item.id,
+              message: "At least one consolidation target is required.",
+            });
+          }
+          const loaded = yield* loadConsolidationProposalById(db, consolidationId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AgyNeedsYouError({
+                  operation: "apply_learnings",
+                  itemId: item.id,
+                  message: `Failed to load consolidation proposal "${consolidationId}".`,
+                  cause,
+                }),
+            ),
+          );
+          if (loaded === null) {
+            return yield* new AgyNeedsYouError({
+              operation: "apply_learnings",
+              itemId: item.id,
+              message: `Consolidation proposal "${consolidationId}" was not found.`,
+            });
+          }
+          const allowedBotIds = new Set(loaded.proposal.targets.map((target) => target.botId));
+          for (const target of payloadTargets) {
+            if (!allowedBotIds.has(target.botId)) {
+              return yield* new AgyNeedsYouError({
+                operation: "apply_learnings",
+                itemId: item.id,
+                message: `Unauthorized consolidation target bot "${target.botId}" is not part of proposal "${consolidationId}".`,
+              });
+            }
+          }
+        }
         const applied = yield* applyConsolidationProposal(
           {
             db,
@@ -2091,6 +2131,19 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
 
       case "dismiss": {
         const consolidationId = item.deliverableRef?.consolidationId;
+        const dismissProposalId =
+          typeof input.payload?.proposalId === "string" ? input.payload.proposalId.trim() : "";
+        if (
+          consolidationId !== undefined &&
+          dismissProposalId.length > 0 &&
+          dismissProposalId !== consolidationId
+        ) {
+          return yield* new AgyNeedsYouError({
+            operation: "dismiss",
+            itemId: item.id,
+            message: `Consolidation proposal mismatch: expected "${consolidationId}" but received "${dismissProposalId}".`,
+          });
+        }
         if (
           consolidationId !== undefined &&
           input.payload?.dismiss === true &&

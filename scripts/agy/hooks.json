@@ -1441,8 +1441,7 @@
       "file": "apps/server/src/preview/ServerBrowserStream.ts",
       "snippets": [
         "const resolveStreamThreadId = Effect.fnUntraced(function* (",
-        "const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);",
-        "const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);",
+        "const found = yield* browser.findTab({ tabId }).pipe(Effect.orElseSucceed(() => null));",
         "const { threadId, tabId } = yield* resolveStreamThreadId(browser, params);"
       ]
     }

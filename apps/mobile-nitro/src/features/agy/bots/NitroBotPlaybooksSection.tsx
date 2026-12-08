@@ -517,7 +517,11 @@ export function NitroBotPlaybooksSection(props: NitroBotPlaybooksSectionProps) {
                 label={busy ? m(msg("Saving steps...")) : m(msg("Save workflow steps"))}
                 tone="secondary"
                 compact
-                disabled={busy || !versionPermissions.canUpdateSteps}
+                disabled={
+                  busy ||
+                  !versionPermissions.canUpdateSteps ||
+                  (stepsDraft.length === 0 && (latestVersion?.steps?.length ?? 0) === 0)
+                }
                 onPress={() => void handleSaveSteps()}
               />
               {lastReplay !== null ? (

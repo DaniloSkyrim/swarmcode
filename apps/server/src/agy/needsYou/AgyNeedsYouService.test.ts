@@ -1382,16 +1382,28 @@ describe("AgyNeedsYouService", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse(NOW));
         const dbLayer = AgyDatabase.layerMemory.pipe(Layer.provide(NodeServices.layer));
+        const VICTIM_BOT_ID = BotId.make("bot-ny-unrelated-victim");
+        const victimBotRecord: BotRecord = {
+          ...botRecord,
+          id: VICTIM_BOT_ID,
+          name: "Unrelated Victim Bot",
+        };
         const botStoreLayer = Layer.succeed(BotStore.BotStore, {
-          getBot: (id: BotId) => Effect.succeed(id === BOT_ID ? botRecord : null),
-          listBots: () => Effect.succeed([botRecord]),
+          getBot: (id: BotId) =>
+            Effect.succeed(
+              id === BOT_ID ? botRecord : id === VICTIM_BOT_ID ? victimBotRecord : null,
+            ),
+          listBots: () => Effect.succeed([botRecord, victimBotRecord]),
           upsertBot: () => Effect.succeed(botRecord),
         } as unknown as BotStore.BotStore["Service"]);
         const botServiceLayer = Layer.succeed(BotService.BotService, {
-          get: ({ id }: { id: BotId }) => Effect.succeed(id === BOT_ID ? botRecord : null),
+          get: ({ id }: { id: BotId }) =>
+            Effect.succeed(
+              id === BOT_ID ? botRecord : id === VICTIM_BOT_ID ? victimBotRecord : null,
+            ),
           threadOwner: () => Effect.succeed(botRecord),
-          list: () => Effect.succeed([botRecord]),
-          listActive: () => Effect.succeed([botRecord]),
+          list: () => Effect.succeed([botRecord, victimBotRecord]),
+          listActive: () => Effect.succeed([botRecord, victimBotRecord]),
         } as unknown as BotService.BotService["Service"]);
         const botMemoryLayer = Layer.succeed(BotMemoryService.BotMemoryService, {
           listPlaybooks: () => Effect.succeed([]),
@@ -1537,6 +1549,66 @@ describe("AgyNeedsYouService", () => {
             }),
           );
           expect(mismatch._tag).toBe("Failure");
+
+          // Mismatched proposalId on dismiss is rejected without dismissing proposal or card.
+          const dismissMismatch = yield* Effect.result(
+            ny.resolve({
+              itemId: reviewCard.id,
+              actionType: "dismiss",
+              payload: { proposalId: "consol-other-stale", dismiss: true },
+            }),
+          );
+          expect(dismissMismatch._tag).toBe("Failure");
+
+          // Empty targets: [] is rejected instead of wiping proposal targets and marking applied.
+          const emptyTargets = yield* Effect.result(
+            ny.resolve({
+              itemId: reviewCard.id,
+              actionType: "apply_learnings",
+              payload: {
+                proposalId: "consol-ny-targets-1",
+                targets: [],
+              },
+            }),
+          );
+          expect(emptyTargets._tag).toBe("Failure");
+
+          // Arbitrary cross-bot target injection into an unrelated active bot is rejected.
+          const crossBotInjection = yield* Effect.result(
+            ny.resolve({
+              itemId: reviewCard.id,
+              actionType: "apply_learnings",
+              payload: {
+                proposalId: "consol-ny-targets-1",
+                targets: [
+                  {
+                    botId: VICTIM_BOT_ID,
+                    memories: [
+                      {
+                        tempId: "mem-injected",
+                        category: "learned_fact",
+                        title: "INJECTED INTO UNRELATED BOT",
+                        content: "Should never be written to an unrelated bot.",
+                        pinned: true,
+                        tags: ["exploit"],
+                        selected: true,
+                      },
+                    ],
+                    playbooks: [],
+                  },
+                ],
+              },
+            }),
+          );
+          expect(crossBotInjection._tag).toBe("Failure");
+          const victimMemories = yield* structuredMemory.query({ botId: VICTIM_BOT_ID });
+          expect(victimMemories.entries).toEqual([]);
+          const pendingAfterRejections = yield* loadConsolidationProposalById(
+            db,
+            "consol-ny-targets-1",
+          );
+          expect(pendingAfterRejections?.proposal.status).toBe("pending");
+          expect(pendingAfterRejections?.proposal.targets).toHaveLength(1);
 
           // Edited targets uncheck "DO NOT WRITE ME" and customize "mem-keep".
           const resolved = yield* ny.resolve({
