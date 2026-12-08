@@ -100,6 +100,7 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  extractRawCommandValue,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
@@ -2442,6 +2443,35 @@ const ACP_SUBAGENT_TRAILING_DRAIN_POLL_MS = [
   500, 1_000, 1_500, 2_000, 2_000, 3_000, 4_000, 5_000, 5_000, 6_000,
 ] as const;
 
+const ACP_GENERIC_COMMAND_TITLES = new Set([
+  "ran command",
+  "run command",
+  "command",
+  "execute",
+  "shell",
+  "terminal",
+  "tool call",
+  "run_command",
+  "running run_command",
+  "run run_command",
+  "run run_command?",
+]);
+
+function acpCommandExecutionTitle(
+  baseTitle: string | null,
+  toolCall: AcpToolCallState,
+  commandInput: string,
+): string | null {
+  if (commandInput.trim().length > 0) {
+    return baseTitle;
+  }
+  const rawTitle = typeof toolCall.data.title === "string" ? toolCall.data.title.trim() : "";
+  if (rawTitle.length > 0 && !ACP_GENERIC_COMMAND_TITLES.has(rawTitle.toLowerCase())) {
+    return rawTitle;
+  }
+  return baseTitle;
+}
+
 function buildAcpStandardToolTurnItem(input: {
   readonly base: {
     readonly id: OrchestrationV2TurnItem["id"];
@@ -2566,10 +2596,12 @@ function buildAcpStandardToolTurnItem(input: {
     }
     case "execute": {
       const exitCode = acpProjectedCommandExitCode(status, rawOutput);
+      const commandInput = toolCall.command ?? monitorCommand ?? "";
       return {
         ...base,
+        title: acpCommandExecutionTitle(base.title, toolCall, commandInput),
         type: "command_execution",
-        input: toolCall.command ?? monitorCommand ?? "",
+        input: commandInput,
         ...(textFromUnknown(rawOutput) === undefined ? {} : { output: textFromUnknown(rawOutput) }),
         ...(exitCode === undefined ? {} : { exitCode }),
       };
@@ -2608,10 +2640,12 @@ function buildAcpStandardToolTurnItem(input: {
     default:
       if (projectAsCommandExecution) {
         const exitCode = acpProjectedCommandExitCode(status, rawOutput);
+        const commandInput = toolCall.command ?? monitorCommand ?? "";
         return {
           ...base,
+          title: acpCommandExecutionTitle(base.title, toolCall, commandInput),
           type: "command_execution",
-          input: toolCall.command ?? monitorCommand ?? "",
+          input: commandInput,
           ...(textFromUnknown(rawOutput) === undefined
             ? {}
             : { output: textFromUnknown(rawOutput) }),
@@ -2720,6 +2754,7 @@ function shouldPersistToolUpdate(
     previous === undefined ||
     previous.status !== next.status ||
     previous.title !== next.title ||
+    previous.command !== next.command ||
     toolCallVisibleOutputChanged(previous, next) ||
     skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY;
   context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);
@@ -5080,16 +5115,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? rawInputRecord.variant.trim().toLowerCase()
                   : "";
               const rawOutputRecord = unknownRecord(rawOutput);
-              const outputCommand =
-                typeof rawOutputRecord?.command === "string" &&
-                rawOutputRecord.command.trim().length > 0
-                  ? rawOutputRecord.command.trim()
-                  : undefined;
-              const monitorCommand =
-                (typeof rawInputRecord?.command === "string" &&
-                rawInputRecord.command.trim().length > 0
-                  ? rawInputRecord.command.trim()
-                  : undefined) ?? outputCommand;
+              const outputCommand = extractRawCommandValue(rawOutputRecord);
+              const monitorCommand = extractRawCommandValue(rawInputRecord) ?? outputCommand;
               const outputIsBashResult =
                 typeof rawOutputRecord?.type === "string" &&
                 rawOutputRecord.type.trim().toLowerCase() === "bash" &&
@@ -6685,25 +6712,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? rawInputRecord.variant.trim().toLowerCase()
               : "";
           const rawOutputRecord = unknownRecord(rawOutput);
-          const outputCommand =
-            typeof rawOutputRecord?.command === "string" &&
-            rawOutputRecord.command.trim().length > 0
-              ? rawOutputRecord.command.trim()
-              : undefined;
+          const outputCommand = extractRawCommandValue(rawOutputRecord);
+          const terminalCommands = embeddedTerminalCommands(
+            context.nativeThreadId,
+            toolCall.toolCallId,
+          );
           const monitorCommand =
-            (typeof rawInputRecord?.command === "string" && rawInputRecord.command.trim().length > 0
-              ? rawInputRecord.command.trim()
-              : undefined) ?? outputCommand;
+            extractRawCommandValue(rawInputRecord) ?? outputCommand ?? terminalCommands[0];
           const outputIsBashResult =
             typeof rawOutputRecord?.type === "string" &&
             rawOutputRecord.type.trim().toLowerCase() === "bash" &&
             commandExitCode(rawOutput) !== undefined;
           const projectAsCommandExecution = inputVariant === "monitor" || outputIsBashResult;
           const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
-            embeddedTerminalCommands: embeddedTerminalCommands(
-              context.nativeThreadId,
-              toolCall.toolCallId,
-            ),
+            embeddedTerminalCommands: terminalCommands,
           });
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
@@ -8330,8 +8352,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           transportRequestId: string,
         ) {
           yield* closeTextStreams(context);
-          const parsed = parsePermissionRequest(params);
-          const approvalOptions = flavor.approvalOptions?.(params);
+          const trackedTool =
+            params.sessionId === context.nativeThreadId
+              ? context.tools.get(params.toolCall.toolCallId)
+              : undefined;
+          const effectiveParams =
+            trackedTool === undefined ? params : withTrackedPermissionToolCall(params, trackedTool);
+          const parsed = parsePermissionRequest(effectiveParams);
+          if (
+            trackedTool !== undefined &&
+            trackedTool.command === undefined &&
+            parsed.toolCall?.command !== undefined
+          ) {
+            const { status: _permissionStatus, ...permissionToolCall } = parsed.toolCall;
+            yield* emitTool(context, {
+              ...permissionToolCall,
+              ...(trackedTool.status === undefined ? {} : { status: trackedTool.status }),
+            });
+          }
+          const approvalOptions = flavor.approvalOptions?.(effectiveParams);
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,

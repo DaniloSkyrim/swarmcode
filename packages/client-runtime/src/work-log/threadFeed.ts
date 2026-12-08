@@ -21,6 +21,7 @@ import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
+  genericCommandStatusLabel,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -299,6 +300,10 @@ function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
+function isActiveToolLifecycleStatus(status: WorkLogToolLifecycleStatus | undefined): boolean {
+  return status === "inProgress" || status === "waiting";
+}
+
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
@@ -306,7 +311,7 @@ export function workEntryRowLabel(
 ): string {
   if (entry.itemType === "fork") return entry.label;
   if (expanded && entry.itemType === "reasoning")
-    return entry.toolLifecycleStatus === "inProgress"
+    return isActiveToolLifecycleStatus(entry.toolLifecycleStatus)
       ? resolve(msg("Thinking"))
       : resolve(msg("Thought"));
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
@@ -344,7 +349,7 @@ export function workEntryRowLabel(
     if (!expanded) return resolve(msg("Read file"));
   }
   const preview =
-    entry.command ??
+    (entry.command?.trim() ? entry.command : null) ??
     (isToolRead || (!expanded && isSearch) ? null : entry.detail) ??
     (entry.changedFiles?.length
       ? entry.changedFiles.length === 1
@@ -540,8 +545,9 @@ function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycl
   switch (item.status) {
     case "pending":
     case "running":
-    case "waiting":
       return "inProgress";
+    case "waiting":
+      return "waiting";
     case "idle":
       return "idle";
     case "completed":
@@ -1160,7 +1166,14 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
   const command = activity.workEntry.command?.trim();
-  return command ? truncate(command, WORK_LOG_LABEL_MAX_LENGTH) : activity.summary;
+  if (command) return truncate(command, WORK_LOG_LABEL_MAX_LENGTH);
+  return (
+    commandlessCommandLabel(
+      activity.workEntry,
+      liveActivityToolStatus(activity.lifecycleStatus, false),
+      resolve,
+    ) ?? activity.summary
+  );
 }
 
 function isEmptyMessage(entry: RawThreadFeedEntry): boolean {
@@ -2613,7 +2626,7 @@ function appendActivityGroupRows(
   const activities = entry.activities.filter(
     (activity) =>
       threadFeedActivityIsVisible(activity) ||
-      (activity.lifecycleStatus === "inProgress" &&
+      (isActiveToolLifecycleStatus(activity.lifecycleStatus) &&
         (failedRun || (isWorking && activity.runId === activeRunId))),
   );
   if (activities.length === 0) {
@@ -2682,7 +2695,9 @@ function appendToolGroupRows(
   const expanded = expandedWorkGroupIds.has(groupId);
   const latestActiveActivity = activities.findLast(
     (activity) =>
-      isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId,
+      isWorking &&
+      isActiveToolLifecycleStatus(activity.lifecycleStatus) &&
+      activity.runId === activeRunId,
   );
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
@@ -2704,7 +2719,7 @@ function appendToolGroupRows(
   const thought = latestThought ? compactWorkEntryText(liveThoughtLine(latestThought)) : "";
   const summary = live
     ? (expanded || thought) && latestActivity.workEntry.itemType === "reasoning"
-      ? latestActivity.lifecycleStatus === "inProgress"
+      ? isActiveToolLifecycleStatus(latestActivity.lifecycleStatus)
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
       : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
@@ -2792,7 +2807,7 @@ function appendToolGroupRows(
       live:
         isWorking &&
         activity.id === latestActivity.id &&
-        activity.lifecycleStatus === "inProgress" &&
+        isActiveToolLifecycleStatus(activity.lifecycleStatus) &&
         activity.runId === activeRunId,
     })),
   });
@@ -2808,7 +2823,7 @@ function liveToolActivitySummary(
   if (activity.workEntry.itemType === "reasoning") {
     return compactWorkEntryText(
       activity.workEntry.detail?.trim() ||
-        (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
+        (isActiveToolLifecycleStatus(status) ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
   }
   const presentation = resolveWorkEntryToolPresentation(
@@ -2821,25 +2836,19 @@ function liveToolActivitySummary(
   if (command) {
     const program = commandProgramName(command, windowsHost);
     if (program === null || program === undefined) {
-      return status === "inProgress"
-        ? resolve(msg("Running command"))
-        : status === "failed"
-          ? resolve(msg("Failed command"))
-          : status === "declined"
-            ? resolve(msg("Declined command"))
-            : status === "stopped"
-              ? resolve(msg("Stopped command"))
-              : resolve(msg("Ran command"));
+      return genericCommandStatusLabel(status, resolve);
     }
-    return status === "inProgress"
-      ? resolve(msg`Running ${{ program }}`)
-      : status === "failed"
-        ? resolve(msg`Failed ${{ program }}`)
-        : status === "declined"
-          ? resolve(msg`Declined ${{ program }}`)
-          : status === "stopped"
-            ? resolve(msg`Stopped ${{ program }}`)
-            : resolve(msg`Ran ${{ program }}`);
+    return status === "waiting"
+      ? resolve(msg`Run ${{ program }}`)
+      : status === "inProgress"
+        ? resolve(msg`Running ${{ program }}`)
+        : status === "failed"
+          ? resolve(msg`Failed ${{ program }}`)
+          : status === "declined"
+            ? resolve(msg`Declined ${{ program }}`)
+            : status === "stopped"
+              ? resolve(msg`Stopped ${{ program }}`)
+              : resolve(msg`Ran ${{ program }}`);
   }
   return (
     commandlessCommandLabel(activity.workEntry, status, resolve) ??

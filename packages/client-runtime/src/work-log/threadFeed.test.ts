@@ -757,6 +757,84 @@ describe("buildThreadFeed", () => {
     });
   });
 
+  it("labels a waiting command without command text as Run command, never Ran command", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("commandless-waiting", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      title: "Ran command",
+      status: "waiting",
+      completedAt: null,
+      runId,
+      input: "",
+    };
+    const feed = buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]);
+    const activity = feed.flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    expect(activity.lifecycleStatus).toBe("waiting");
+    expect(workEntryRowLabel(activity.workEntry)).toBe("Run command");
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "waiting", startedAt: "2026-06-20T00:00:01.000Z", completedAt: null },
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:01.000Z",
+    );
+    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ groupStandIn: { label: "Run command" } }],
+    });
+  });
+
+  it("preserves a non-generic title on a waiting command with empty input", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("commandless-waiting-titled", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      title: "Git status check",
+      status: "waiting",
+      completedAt: null,
+      runId,
+      input: "",
+    };
+    const feed = buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]);
+    const activity = feed.flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    expect(workEntryRowLabel(activity.workEntry)).toBe("Git status check");
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "waiting", startedAt: "2026-06-20T00:00:01.000Z", completedAt: null },
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:01.000Z",
+    );
+    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ groupStandIn: { label: "Git status check" } }],
+    });
+  });
+
+  it("uses non-past-tense Run <program> when a command with text is waiting for approval", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("command-waiting-program", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      title: "Ran command",
+      status: "waiting",
+      completedAt: null,
+      runId,
+      input: "git status",
+    };
+    const feed = buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]);
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "waiting", startedAt: "2026-06-20T00:00:01.000Z", completedAt: null },
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:01.000Z",
+    );
+    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ groupStandIn: { label: "Run git" } }],
+    });
+  });
+
   it("anchors feedback before later committed turns", () => {
     const laterUser = {
       ...userMessage("2026-08-29T00:00:05.000Z"),

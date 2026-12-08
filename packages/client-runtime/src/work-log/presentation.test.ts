@@ -4,6 +4,9 @@ import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/con
 import * as DateTime from "effect/DateTime";
 
 import {
+  commandlessCommandLabel,
+  genericCommandStatusLabel,
+  liveActivityToolStatus,
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
@@ -234,5 +237,51 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+});
+
+describe("waiting command labels", () => {
+  it("preserves waiting status and never labels a waiting command as Ran command", () => {
+    expect(liveActivityToolStatus("waiting", false)).toBe("waiting");
+    expect(liveActivityToolStatus("waiting", true)).toBe("waiting");
+    expect(genericCommandStatusLabel("waiting")).toBe("Run command");
+
+    for (const title of [null, "Ran command", "Run command", "Terminal"]) {
+      const waitingItem = commandItem({ status: "waiting", input: "", title });
+      const entry: WorkLogPresentationEntry = {
+        id: "cmd-wait",
+        createdAt: "2026-12-08T00:00:00.000Z",
+        label: title ?? "Command",
+        tone: "tool",
+        itemType: "command_execution",
+        command: "",
+        toolTitle: title ?? "Command",
+        toolLifecycleStatus: "waiting",
+        structuredPayload: waitingItem,
+      };
+      expect(commandlessCommandLabel(entry, liveActivityToolStatus("waiting", false))).toBe(
+        "Run command",
+      );
+      // Even when a client maps waiting -> inProgress, structuredPayload.status keeps it non-past-tense.
+      expect(commandlessCommandLabel(entry, liveActivityToolStatus("inProgress", false))).toBe(
+        "Run command",
+      );
+    }
+  });
+
+  it("defers to non-generic titles when a waiting command has empty input", () => {
+    const waitingItem = commandItem({ status: "waiting", input: "", title: "Git status check" });
+    const entry: WorkLogPresentationEntry = {
+      id: "cmd-wait-titled",
+      createdAt: "2026-12-08T00:00:00.000Z",
+      label: "Git status check",
+      tone: "tool",
+      itemType: "command_execution",
+      command: "",
+      toolTitle: "Git status check",
+      toolLifecycleStatus: "waiting",
+      structuredPayload: waitingItem,
+    };
+    expect(commandlessCommandLabel(entry, liveActivityToolStatus("waiting", false))).toBeNull();
   });
 });

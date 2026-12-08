@@ -38,7 +38,7 @@ import { mFallback, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
-export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
+export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle" | "waiting";
 
 export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
@@ -255,10 +255,16 @@ function resolveT3McpToolPresentation(
 }
 
 export function liveActivityToolStatus(status: string | undefined, presentTense: boolean) {
-  if (status === "failed" || status === "declined" || status === "stopped" || status === "idle") {
+  if (
+    status === "failed" ||
+    status === "declined" ||
+    status === "stopped" ||
+    status === "idle" ||
+    status === "waiting"
+  ) {
     return status;
   }
-  if (presentTense || status === "inProgress") return "inProgress";
+  if (presentTense || status === "inProgress" || status === "pending") return "inProgress";
   return "completed";
 }
 
@@ -267,19 +273,28 @@ export function genericCommandStatusLabel(
   resolve: M = mFallback,
 ) {
   return resolve(
-    status === "inProgress"
-      ? msg("Running command")
-      : status === "failed"
-        ? msg("Failed command")
-        : status === "declined"
-          ? msg("Declined command")
-          : status === "stopped"
-            ? msg("Stopped command")
-            : msg("Ran command"),
+    status === "waiting"
+      ? msg("Run command")
+      : status === "inProgress"
+        ? msg("Running command")
+        : status === "failed"
+          ? msg("Failed command")
+          : status === "declined"
+            ? msg("Declined command")
+            : status === "stopped"
+              ? msg("Stopped command")
+              : msg("Ran command"),
   );
 }
 
-const GENERIC_COMMAND_TITLES = new Set(["Ran command", "Run command", "Command"]);
+const GENERIC_COMMAND_TITLES = new Set([
+  "Ran command",
+  "Run command",
+  "Command",
+  "Execute",
+  "Shell",
+  "Terminal",
+]);
 
 export function commandlessCommandLabel(
   entry: Pick<
@@ -294,8 +309,15 @@ export function commandlessCommandLabel(
   const title = (
     entry.structuredPayload ? entry.structuredPayload.title : entry.toolTitle || entry.label
   )?.trim();
+  const effectiveStatus =
+    entry.structuredPayload?.status === "waiting" &&
+    status !== "failed" &&
+    status !== "declined" &&
+    status !== "stopped"
+      ? "waiting"
+      : status;
   return !title || GENERIC_COMMAND_TITLES.has(normalizeCompactToolLabel(title))
-    ? genericCommandStatusLabel(status, resolve)
+    ? genericCommandStatusLabel(effectiveStatus, resolve)
     : null;
 }
 
@@ -414,7 +436,11 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
 }
 
 export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
-  return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
+  return (
+    entry.toolLifecycleStatus !== "inProgress" &&
+    entry.toolLifecycleStatus !== "waiting" &&
+    !workEntryDisplayIndicatesToolFailure(entry)
+  );
 }
 
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
@@ -504,7 +530,9 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 
 export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): string | null {
   // The file may not exist until the call runs, and an open row never retries a failed asset URL.
-  return entry.toolLifecycleStatus === "failed" || entry.toolLifecycleStatus === "inProgress"
+  return entry.toolLifecycleStatus === "failed" ||
+    entry.toolLifecycleStatus === "inProgress" ||
+    entry.toolLifecycleStatus === "waiting"
     ? null
     : viewedImagePathOf(entry);
 }
@@ -539,7 +567,8 @@ export function workEntriesViewedImages(
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
-    const pending = entry.toolLifecycleStatus === "inProgress";
+    const pending =
+      entry.toolLifecycleStatus === "inProgress" || entry.toolLifecycleStatus === "waiting";
     pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
   }
   return [...pendingByPath].map(([path, pending]) => ({ path, pending }));

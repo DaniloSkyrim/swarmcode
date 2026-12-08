@@ -352,6 +352,157 @@ describe("AcpRuntimeModel", () => {
     expect(parsePermissionRequest(request)).toMatchObject({ kind: "read", detail: "git status" });
   });
 
+  it.each([
+    { key: "CommandLine", value: "git status --short" },
+    { key: "commandLine", value: "vp test run" },
+    { key: "command_line", value: "ls -la" },
+    { key: "cmd", value: "echo hello" },
+    { key: "script", value: "npm run build" },
+  ] as const)(
+    "extracts execute tool commands and permission details from rawInput.%s",
+    ({ key, value }) => {
+      const updated = parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: `tool-${key}`,
+          title: "Run command",
+          kind: "execute",
+          status: "pending",
+          rawInput: { [key]: value },
+        },
+      } satisfies EffectAcpSchema.SessionNotification);
+
+      expect(updated.events).toMatchObject([
+        {
+          _tag: "ToolCallUpdated",
+          toolCall: {
+            toolCallId: `tool-${key}`,
+            kind: "execute",
+            command: value,
+            detail: value,
+          },
+        },
+      ]);
+
+      const permission = parsePermissionRequest({
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: {
+          toolCallId: `tool-${key}`,
+          title: "Run command",
+          kind: "execute",
+          status: "pending",
+          rawInput: { [key]: `${value}\r` },
+        },
+      });
+
+      expect(permission).toMatchObject({
+        kind: "execute",
+        detail: `${value}\r`,
+        toolCall: {
+          toolCallId: `tool-${key}`,
+          command: value,
+        },
+      });
+    },
+  );
+
+  it("preserves command precedence across rawInput aliases and executable/args", () => {
+    const parseCommand = (rawInput: Record<string, unknown>) =>
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: {
+          toolCallId: "tool-prec",
+          kind: "execute",
+          title: "Run command",
+          rawInput,
+        },
+      }).toolCall?.command;
+
+    expect(parseCommand({ command: "from-command", CommandLine: "from-CommandLine" })).toBe(
+      "from-command",
+    );
+    expect(parseCommand({ CommandLine: "from-CommandLine", commandLine: "from-commandLine" })).toBe(
+      "from-CommandLine",
+    );
+    expect(parseCommand({ commandLine: "from-commandLine", cmd: "from-cmd" })).toBe(
+      "from-commandLine",
+    );
+    expect(parseCommand({ cmd: "from-cmd", script: "from-script" })).toBe("from-cmd");
+    expect(parseCommand({ script: "from-script", executable: "bun", args: ["test"] })).toBe(
+      "from-script",
+    );
+  });
+
+  it("merges tracked CommandLine into execute permission requests when rawInput omits it", () => {
+    const tracked: AcpToolCallState = {
+      toolCallId: "tool-agy",
+      kind: "execute",
+      command: "git status",
+      data: {
+        toolCallId: "tool-agy",
+        title: "Run command",
+        rawInput: { CommandLine: "git status", WaitMsBeforeAsync: 5000 },
+      },
+    };
+
+    for (const rawInput of [undefined, {}, { toolSummary: "Git status check" }]) {
+      const merged = withTrackedPermissionToolCall(
+        {
+          sessionId: "session-1",
+          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+          toolCall: {
+            toolCallId: "tool-agy",
+            kind: "execute",
+            title: "Run command",
+            ...(rawInput === undefined ? {} : { rawInput }),
+          },
+        },
+        tracked,
+      );
+      expect(parsePermissionRequest(merged)).toMatchObject({
+        kind: "execute",
+        detail: "git status",
+        toolCall: { command: "git status" },
+      });
+    }
+
+    // Explicit null rawInput clears tracked input per ACP semantics.
+    const cleared = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "tool-agy", kind: "execute", title: "Run command", rawInput: null },
+      },
+      tracked,
+    );
+    expect(parsePermissionRequest(cleared)).toMatchObject({
+      kind: "execute",
+      detail: "Run command",
+    });
+    expect(parsePermissionRequest(cleared).toolCall?.command).toBeUndefined();
+  });
+
+  it("never labels a commandless execute permission request with past-tense Ran command", () => {
+    const parseDetail = (title?: string) =>
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: {
+          toolCallId: "tool-cmdless",
+          kind: "execute",
+          ...(title === undefined ? {} : { title }),
+        },
+      }).detail;
+
+    expect(parseDetail("node analyze.mjs")).toBe("node analyze.mjs");
+    expect(parseDetail("Run command")).toBe("Run command");
+    expect(parseDetail("Ran command")).toBe("Run command");
+    expect(parseDetail(undefined)).toBe("Run command");
+  });
+
   const trackedToolCall = (
     ...updates: ReadonlyArray<Record<string, unknown>>
   ): AcpToolCallState | undefined => {

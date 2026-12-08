@@ -570,6 +570,28 @@ function extractCommandFromTitle(title: string | undefined, verbatim = false): s
   return verbatim ? command : command.trim();
 }
 
+const RAW_COMMAND_KEYS = [
+  "command",
+  "CommandLine",
+  "commandLine",
+  "command_line",
+  "cmd",
+  "script",
+] as const;
+
+export function extractRawCommandValue(raw: unknown, verbatim = false): string | undefined {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  for (const key of RAW_COMMAND_KEYS) {
+    const directCommand = normalizeCommandValue(raw[key], verbatim);
+    if (directCommand) {
+      return directCommand;
+    }
+  }
+  return undefined;
+}
+
 function extractToolCallCommand(
   rawInput: unknown,
   title: string | undefined,
@@ -577,7 +599,7 @@ function extractToolCallCommand(
   verbatim = false,
 ): string | undefined {
   if (isRecord(rawInput)) {
-    const directCommand = normalizeCommandValue(rawInput.command, verbatim);
+    const directCommand = extractRawCommandValue(rawInput, verbatim);
     if (directCommand) {
       return directCommand;
     }
@@ -980,9 +1002,14 @@ export function mergeToolCallState(
   const kind = next.data.kind === null ? nextKind : (nextKind ?? previous?.kind);
   const title = next.data.title === null ? next.title : (next.title ?? previous?.title);
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
-  const command = next.command ?? previous?.command;
-  const detail = next.detail ?? previous?.detail;
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
+  const command =
+    next.command ??
+    previous?.command ??
+    (kind === "execute"
+      ? extractCommandFromTitle(typeof data.title === "string" ? data.title : undefined)
+      : undefined);
+  const detail = next.detail ?? previous?.detail;
   return {
     toolCallId: next.toolCallId,
     ...(kind ? { kind } : {}),
@@ -1348,6 +1375,32 @@ export function withTrackedPermissionToolCall(
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
   const { title, kind, rawInput } = params.toolCall;
+  const effectiveKind = kind ?? (tracked.kind === "execute" ? "execute" : undefined);
+  let mergedRawInput: unknown = rawInput;
+  if (rawInput === undefined) {
+    if (tracked.data.rawInput !== undefined) {
+      mergedRawInput = tracked.data.rawInput;
+    } else if (tracked.command !== undefined) {
+      mergedRawInput = { command: tracked.command };
+    }
+  } else if (isRecord(rawInput)) {
+    if (
+      Object.keys(rawInput).length === 0 &&
+      isRecord(tracked.data.rawInput) &&
+      Object.keys(tracked.data.rawInput).length > 0
+    ) {
+      mergedRawInput = tracked.data.rawInput;
+    } else if (
+      effectiveKind === "execute" &&
+      extractRawCommandValue(rawInput) === undefined &&
+      !(typeof rawInput.executable === "string" && rawInput.executable.trim().length > 0)
+    ) {
+      const trackedCommand = extractRawCommandValue(tracked.data.rawInput, true) ?? tracked.command;
+      if (trackedCommand !== undefined) {
+        mergedRawInput = { ...rawInput, command: trackedCommand };
+      }
+    }
+  }
   return {
     ...params,
     toolCall: {
@@ -1357,9 +1410,7 @@ export function withTrackedPermissionToolCall(
         : {}),
       // Unrecognised kinds map to command approvals, so only a tracked execute kind may grant execution.
       ...(kind === undefined && tracked.kind === "execute" ? { kind: "execute" as const } : {}),
-      ...(rawInput === undefined && tracked.data.rawInput !== undefined
-        ? { rawInput: tracked.data.rawInput }
-        : {}),
+      ...(mergedRawInput !== rawInput ? { rawInput: mergedRawInput } : {}),
     },
   };
 }
@@ -1482,14 +1533,21 @@ export function parsePermissionRequest(
   // The person approves the command or title as the agent sent it, so the card gets its edges too:
   // a trailing carriage return is part of what would run.
   const sentTitle = params.toolCall.title ?? undefined;
+  const sentTitleTrimmed = sentTitle?.trim();
+  const fallbackTitle =
+    kind === "execute"
+      ? sentTitleTrimmed && sentTitleTrimmed.toLowerCase() !== "ran command"
+        ? sentTitle
+        : (toolCall?.detail ?? "Run command")
+      : toolCall?.title !== undefined && toolCall.title === sentTitleTrimmed
+        ? sentTitle
+        : toolCall?.title;
   const detail =
     (toolCall?.command === undefined
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
-    (toolCall?.title !== undefined && toolCall.title === sentTitle?.trim()
-      ? sentTitle
-      : toolCall?.title) ??
+    fallbackTitle ??
     toolCall?.detail ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
   return {
