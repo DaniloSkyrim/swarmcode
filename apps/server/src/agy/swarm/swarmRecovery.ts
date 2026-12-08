@@ -2,7 +2,6 @@
 // `AgySwarm.layer`, `AgyDatabase`, `AgyNeedsYouService`, and `EventSinkV2`.
 // Re-exports all pure recovery/checkpoint/reconciliation helpers from `swarmRecoveryCore.ts`.
 import {
-  type AgyBotBudgetStatus,
   type AgySwarmMemberName,
   type OrchestrationV2ProviderFailureClass,
   ThreadId,
@@ -25,8 +24,6 @@ import {
   type ToolFailureSample,
   detectMessageRepeatLoop,
   detectToolErrorLoop,
-  estimateSwarmMemberCostUsd,
-  evaluateOperationalBudget,
   memberCurrentModelKey,
   modelSelectionKey,
   selectNextMemberFallback,
@@ -119,7 +116,6 @@ export interface AgySwarmRecoveryServiceShape {
     readonly failed: boolean;
     readonly errorSignature?: string | undefined;
   }) => Effect.Effect<BehavioralLoopAlert | null>;
-  readonly evaluateSwarmBudgets: (threadId: ThreadId) => Effect.Effect<void>;
   readonly checkMessageRepeatLoop: (
     threadId: ThreadId,
   ) => Effect.Effect<BehavioralLoopAlert | null>;
@@ -143,7 +139,6 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
   const alertedLoopKeys = new Set<string>();
   const attemptedModelsByThread = new Map<string, Set<string>>();
   const cooldownUntilByThreadAndModel = new Map<string, Map<string, number>>();
-  const alertedBudgetKeys = new Set<string>();
 
   const raiseNeedsYouAlert = Effect.fn("AgySwarmRecoveryService.raiseNeedsYouAlert")(
     function* (input: {
@@ -159,12 +154,7 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
         readonly id: string;
         readonly label: string;
         readonly style: "primary" | "secondary" | "destructive";
-        readonly actionType:
-          | "retry"
-          | "switch_fallback_model"
-          | "extend_budget_resume"
-          | "redirect"
-          | "dismiss";
+        readonly actionType: "retry" | "switch_fallback_model" | "redirect" | "dismiss";
       }>;
     }) {
       if (Option.isNone(needsYouOpt)) return;
@@ -399,113 +389,6 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
     return { action: "alerted" as const };
   });
 
-  const evaluateSwarmBudgets: AgySwarmRecoveryServiceShape["evaluateSwarmBudgets"] = Effect.fn(
-    "AgySwarmRecoveryService.evaluateSwarmBudgets",
-  )(function* (threadId) {
-    if (Option.isNone(swarmOpt)) return;
-    const swarmService = swarmOpt.value;
-    const snap = yield* swarmService.snapshot(threadId);
-    if (snap === null || snap.doneAt !== null) return;
-
-    const member = snap.members.find((m) => m.threadId === threadId);
-    if (member === undefined || member.killedAt !== null) return;
-
-    const nowMs = yield* Clock.currentTimeMillis;
-    const memberDurationSec = Math.max(
-      0,
-      Math.floor((nowMs - Date.parse(member.createdAt)) / 1000),
-    );
-    const memberCostUsd = estimateSwarmMemberCostUsd(member.metrics);
-    const effectiveMemberBudget = member.budget ?? snap.plan?.budgets?.defaultWorker ?? null;
-    const memberEval = evaluateOperationalBudget(effectiveMemberBudget, {
-      tokens: member.metrics?.totalTokens ?? 0,
-      turns: member.metrics?.turns ?? 0,
-      durationSec: memberDurationSec,
-      spendUsd: memberCostUsd,
-    });
-
-    const swarmBudget = snap.plan?.budgets?.swarm ?? null;
-    const swarmDurationSec = Math.max(0, Math.floor((nowMs - Date.parse(snap.createdAt)) / 1000));
-    const swarmCostUsd = estimateSwarmMemberCostUsd(snap.metrics);
-    const swarmEval = evaluateOperationalBudget(swarmBudget, {
-      tokens: snap.metrics?.totalTokens ?? 0,
-      turns: snap.metrics?.turns ?? 0,
-      durationSec: swarmDurationSec,
-      spendUsd: swarmCostUsd,
-    });
-
-    const effectiveStatus: AgyBotBudgetStatus =
-      memberEval.status === "exceeded" || swarmEval.status === "exceeded"
-        ? "exceeded"
-        : memberEval.status === "warning" || swarmEval.status === "warning"
-          ? "warning"
-          : "ok";
-
-    yield* (
-      swarmService.updateMemberBudgetState?.(threadId, {
-        name: member.name,
-        budgetStatus: effectiveStatus,
-        estimatedCostUsd: memberCostUsd,
-      }) ?? Effect.void
-    ).pipe(Effect.ignore);
-
-    const exceededBudget =
-      memberEval.status === "exceeded"
-        ? { budget: effectiveMemberBudget!, reason: memberEval.reason!, scope: member.name }
-        : swarmEval.status === "exceeded"
-          ? { budget: swarmBudget!, reason: swarmEval.reason!, scope: "swarm" }
-          : null;
-
-    if (exceededBudget === null) return;
-    const alertKey = `budget:${snap.id}:${exceededBudget.scope}:${exceededBudget.reason}`;
-    if (alertedBudgetKeys.has(alertKey)) return;
-    alertedBudgetKeys.add(alertKey);
-
-    if (exceededBudget.budget.onExceed === "pause_and_ask") {
-      yield* swarmService
-        .pause(snap.coordinatorThreadId, {
-          name: exceededBudget.scope === "swarm" ? undefined : member.name,
-          reason: `Budget exceeded: ${exceededBudget.reason}`,
-        })
-        .pipe(Effect.ignore);
-      yield* raiseNeedsYouAlert({
-        id: `swarm-budget:${snap.id}:${exceededBudget.scope}`,
-        priority: "critical",
-        swarmId: snap.id,
-        memberName: member.name as AgySwarmMemberName,
-        threadId,
-        title: `Swarm budget exceeded (${exceededBudget.scope})`,
-        summary: exceededBudget.reason,
-        quickActions: [
-          {
-            id: "extend_budget",
-            label: "Extend Budget & Resume",
-            style: "primary",
-            actionType: "extend_budget_resume",
-          },
-          { id: "dismiss", label: "Dismiss", style: "destructive", actionType: "dismiss" },
-        ],
-      });
-    } else if (exceededBudget.budget.onExceed === "stop") {
-      yield* swarmService
-        .pause(snap.coordinatorThreadId, {
-          name: exceededBudget.scope === "swarm" ? undefined : member.name,
-          reason: `Stopped (budget exceeded): ${exceededBudget.reason}`,
-        })
-        .pipe(Effect.ignore);
-    } else {
-      yield* (
-        swarmService.recordRecoveryEvent?.(threadId, {
-          kind: "recovery",
-          title: `Budget exceeded (${exceededBudget.scope})`,
-          summary: exceededBudget.reason,
-          member: member.name,
-          boardAlertText: `@coordinator [budget] ${exceededBudget.scope} exceeded operational budget: ${exceededBudget.reason}`,
-        }) ?? Effect.void
-      ).pipe(Effect.ignore);
-    }
-  });
-
   if (Option.isSome(eventSinkOpt) && Option.isSome(swarmOpt)) {
     const startAfterSequence = yield* Effect.suspend(() =>
       typeof eventSinkOpt.value.latestSequence === "function"
@@ -574,7 +457,6 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
                 if (status === "completed") {
                   attemptedModelsByThread.delete(threadId);
                   toolFailuresByThread.delete(threadId);
-                  yield* evaluateSwarmBudgets(threadId);
                   yield* checkMessageRepeatLoop(threadId);
                 } else if (status === "failed") {
                   const shell = Option.isSome(threadsOpt)
@@ -587,7 +469,6 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
                     errorClass: shell?.lastErrorClass ?? undefined,
                     errorMessage: shell?.lastError ?? undefined,
                   });
-                  yield* evaluateSwarmBudgets(threadId);
                 }
               }
             }).pipe(Effect.ignoreCause),
@@ -600,7 +481,6 @@ const makeAgySwarmRecoveryService = Effect.fn("AgySwarmRecoveryService.make")(fu
   return {
     evaluateMemberFailure,
     recordToolOutcome,
-    evaluateSwarmBudgets,
     checkMessageRepeatLoop,
   } satisfies AgySwarmRecoveryServiceShape;
 });

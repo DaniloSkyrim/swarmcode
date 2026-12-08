@@ -2,8 +2,6 @@
 import {
   AGY_BOT_PRESENCE_STATES,
   AGY_NEEDS_YOU_KINDS,
-  type AgyBotBudgetStatus,
-  type AgyBotBudgetUsageSnapshot,
   type AgyBotPresenceEntry,
   type AgyBotPresenceState,
   type AgyNeedsYouItem,
@@ -11,7 +9,6 @@ import {
   type AgyNeedsYouPriority,
   type AgyNeedsYouSource,
   type AgyNeedsYouStatus,
-  type AgyOperationalBudget,
   type AgySwarmKind,
   type AgySwarmMember,
   type AgySwarmSnapshot,
@@ -36,7 +33,6 @@ import {
 
 const EPOCH_ISO: IsoDateTime = "1970-01-01T00:00:00.000Z";
 const MAX_DELEGATION_DEPTH = 32;
-const FLOAT_PERCENT_EPSILON = 1e-7;
 
 export type UnifiedBotOwner = Pick<BotSummary, "id" | "mainThreadId"> & {
   readonly environmentId: EnvironmentId;
@@ -316,7 +312,6 @@ export function resolveUnifiedBotPresence(input: UnifiedBotPresenceInput): Unifi
     activeThreadId: selectedThread?.id ?? null,
     paused: false,
     pendingNeedsYouCount: approvals + questions,
-    budgetStatus: "ok",
     activeModelLabel: null,
     failoverActive: false,
     blockedReason: state === "blocked" ? blockedReason : null,
@@ -498,139 +493,6 @@ export function summarizePresenceCounts(
     paused,
     pendingNeedsYouTotal,
     byState,
-  };
-}
-
-export type AgyBudgetDimension =
-  | "dailySpendUsd"
-  | "dailyTokens"
-  | "runTokens"
-  | "runTurns"
-  | "runDurationSec";
-
-export interface AgyBudgetDimensionUtilization {
-  readonly used: number;
-  readonly limit: number | null;
-  readonly percent: number | null;
-  readonly clampedPercent: number | null;
-  readonly status: AgyBotBudgetStatus;
-}
-
-export interface AgyBudgetUtilizationSummary {
-  readonly status: AgyBotBudgetStatus;
-  readonly hasConfiguredLimit: boolean;
-  readonly maxPercent: number | null;
-  readonly clampedMaxPercent: number | null;
-  readonly limitingDimension: AgyBudgetDimension | null;
-  readonly dimensions: Readonly<Record<AgyBudgetDimension, AgyBudgetDimensionUtilization>>;
-}
-
-export type AgyBudgetUsageMetrics = Pick<
-  AgyBotBudgetUsageSnapshot,
-  | "dailyTokensUsed"
-  | "dailySpendUsd"
-  | "activeRunTokensUsed"
-  | "activeRunTurnsUsed"
-  | "activeRunDurationSec"
->;
-
-function sanitizeNonNegative(value: number): number {
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-function evaluateBudgetDimension(
-  rawUsed: number,
-  limit: number | null,
-  warningThresholdPct: number,
-): AgyBudgetDimensionUtilization {
-  const used = sanitizeNonNegative(rawUsed);
-  if (limit === null || !Number.isFinite(limit) || limit <= 0) {
-    return {
-      used,
-      limit: null,
-      percent: null,
-      clampedPercent: null,
-      status: "ok",
-    };
-  }
-  const rawPercent = (used / limit) * 100;
-  const percent = Math.round(rawPercent * 100) / 100;
-  const clampedPercent = Math.min(100, Math.max(0, percent));
-  const status: AgyBotBudgetStatus =
-    rawPercent + FLOAT_PERCENT_EPSILON >= 100
-      ? "exceeded"
-      : rawPercent + FLOAT_PERCENT_EPSILON >= warningThresholdPct
-        ? "warning"
-        : "ok";
-  return {
-    used,
-    limit,
-    percent,
-    clampedPercent,
-    status,
-  };
-}
-
-const BUDGET_DIMENSION_ORDER: ReadonlyArray<AgyBudgetDimension> = [
-  "dailySpendUsd",
-  "dailyTokens",
-  "runTokens",
-  "runTurns",
-  "runDurationSec",
-];
-
-/**
- * Evaluates all operational budget dimensions against current daily & active-run usage.
- * Pure, NaN-safe, and tolerant of floating-point boundary ratios (e.g. `$0.24 / $0.30` = 80%).
- */
-export function computeBudgetUtilization(
-  budget: AgyOperationalBudget,
-  usage: AgyBudgetUsageMetrics,
-): AgyBudgetUtilizationSummary {
-  const threshold = Number.isFinite(budget.warningThresholdPct) ? budget.warningThresholdPct : 80;
-  const dimensions: Record<AgyBudgetDimension, AgyBudgetDimensionUtilization> = {
-    dailySpendUsd: evaluateBudgetDimension(usage.dailySpendUsd, budget.maxDailySpendUsd, threshold),
-    dailyTokens: evaluateBudgetDimension(usage.dailyTokensUsed, budget.maxDailyTokens, threshold),
-    runTokens: evaluateBudgetDimension(
-      usage.activeRunTokensUsed,
-      budget.maxTokensPerRun,
-      threshold,
-    ),
-    runTurns: evaluateBudgetDimension(usage.activeRunTurnsUsed, budget.maxTurnsPerRun, threshold),
-    runDurationSec: evaluateBudgetDimension(
-      usage.activeRunDurationSec,
-      budget.maxDurationSec,
-      threshold,
-    ),
-  };
-
-  let hasConfiguredLimit = false;
-  let maxPercent: number | null = null;
-  let limitingDimension: AgyBudgetDimension | null = null;
-  let status: AgyBotBudgetStatus = "ok";
-
-  for (const key of BUDGET_DIMENSION_ORDER) {
-    const dim = dimensions[key];
-    if (dim.percent === null) continue;
-    hasConfiguredLimit = true;
-    if (maxPercent === null || dim.percent > maxPercent) {
-      maxPercent = dim.percent;
-      limitingDimension = key;
-    }
-    if (dim.status === "exceeded") {
-      status = "exceeded";
-    } else if (dim.status === "warning" && status !== "exceeded") {
-      status = "warning";
-    }
-  }
-
-  return {
-    status,
-    hasConfiguredLimit,
-    maxPercent,
-    clampedMaxPercent: maxPercent === null ? null : Math.min(100, Math.max(0, maxPercent)),
-    limitingDimension,
-    dimensions,
   };
 }
 
@@ -1216,38 +1078,6 @@ const SWARM_STRATEGY_PRESET_BY_MODE: Readonly<
   fanout_fanin: SWARM_STRATEGY_PRESETS[1]!,
   staged_pipeline: SWARM_STRATEGY_PRESETS[2]!,
   adversarial: SWARM_STRATEGY_PRESETS[3]!,
-};
-
-export const AGY_SWARM_BUDGET_PRESETS: Readonly<
-  Record<"light" | "standard" | "deep", AgyOperationalBudget>
-> = {
-  light: {
-    maxTokensPerRun: 200_000,
-    maxTurnsPerRun: 20,
-    maxDurationSec: 900,
-    maxDailyTokens: null,
-    maxDailySpendUsd: 3,
-    warningThresholdPct: 80,
-    onExceed: "pause_and_ask",
-  },
-  standard: {
-    maxTokensPerRun: 1_000_000,
-    maxTurnsPerRun: 60,
-    maxDurationSec: 3_600,
-    maxDailyTokens: null,
-    maxDailySpendUsd: 12,
-    warningThresholdPct: 80,
-    onExceed: "pause_and_ask",
-  },
-  deep: {
-    maxTokensPerRun: 3_000_000,
-    maxTurnsPerRun: 150,
-    maxDurationSec: 10_800,
-    maxDailyTokens: null,
-    maxDailySpendUsd: 35,
-    warningThresholdPct: 85,
-    onExceed: "warn",
-  },
 };
 
 export function getSwarmStrategyPreset(mode: AgySwarmStrategyMode): AgySwarmStrategyPreset {
@@ -2022,163 +1852,5 @@ export function computeSwarmProgress(
     pendingNodes,
     cancelledNodes,
     conflictCount: 0,
-  };
-}
-
-export interface AgySwarmMemberBudgetBurn {
-  readonly name: string;
-  readonly tokens: number;
-  readonly turns: number;
-  readonly estimatedCostUsd: number;
-  readonly durationSec: number;
-  readonly budget: AgyOperationalBudget | null;
-  readonly utilization: AgyBudgetUtilizationSummary | null;
-  readonly status: AgyBotBudgetStatus;
-}
-
-export interface AgySwarmBudgetBurnSummary {
-  readonly overallStatus: AgyBotBudgetStatus;
-  readonly swarmBudget: AgyOperationalBudget | null;
-  readonly swarm: AgyBudgetUtilizationSummary | null;
-  readonly membersByName: Readonly<Record<string, AgySwarmMemberBudgetBurn>>;
-  readonly totalTokens: number;
-  readonly totalTurns: number;
-  readonly totalEstimatedCostUsd: number;
-  readonly durationSec: number;
-}
-
-function budgetStatusSeverity(status: AgyBotBudgetStatus | null | undefined): number {
-  if (status === "exceeded") return 2;
-  if (status === "warning") return 1;
-  return 0;
-}
-
-function maxBudgetStatus(
-  left: AgyBotBudgetStatus | null | undefined,
-  right: AgyBotBudgetStatus | null | undefined,
-): AgyBotBudgetStatus {
-  return budgetStatusSeverity(left) >= budgetStatusSeverity(right)
-    ? (left ?? "ok")
-    : (right ?? "ok");
-}
-
-function elapsedSecondsBetween(
-  startedAtIso: string,
-  endedAtIso: string | null | undefined,
-  nowMs: number | undefined,
-): number {
-  const startMs = Date.parse(startedAtIso);
-  if (!Number.isFinite(startMs)) return 0;
-  const parsedEndMs =
-    endedAtIso !== null && endedAtIso !== undefined ? Date.parse(endedAtIso) : Number.NaN;
-  const endMs = Number.isFinite(parsedEndMs) ? parsedEndMs : (nowMs ?? Number.NaN);
-  if (!Number.isFinite(endMs) || endMs <= startMs) return 0;
-  return Math.floor((endMs - startMs) / 1000);
-}
-
-/**
- * Evaluates swarm-level and per-member operational budget utilization via `computeBudgetUtilization`.
- * Reconciles computed status with server-reported `member.budgetStatus` so exceeded states never downgrade.
- * Pass `nowMs` when evaluating active duration limits on an in-flight swarm.
- */
-export function computeSwarmBudgetBurn(
-  snapshot:
-    | Pick<AgySwarmSnapshot, "createdAt" | "doneAt" | "metrics" | "members" | "plan">
-    | null
-    | undefined,
-  nowMs?: number,
-): AgySwarmBudgetBurnSummary {
-  if (snapshot == null) {
-    return {
-      overallStatus: "ok",
-      swarmBudget: null,
-      swarm: null,
-      membersByName: {},
-      totalTokens: 0,
-      totalTurns: 0,
-      totalEstimatedCostUsd: 0,
-      durationSec: 0,
-    };
-  }
-
-  const defaultWorkerBudget = snapshot.plan?.budgets?.defaultWorker ?? null;
-  const swarmBudget = snapshot.plan?.budgets?.swarm ?? null;
-  const membersByName: Record<string, AgySwarmMemberBudgetBurn> = {};
-
-  let sumMemberTokens = 0;
-  let sumMemberTurns = 0;
-  let sumMemberCostUsd = 0;
-  let overallStatus: AgyBotBudgetStatus = "ok";
-
-  for (const member of snapshot.members) {
-    const tokens = sanitizeNonNegative(member.metrics?.totalTokens ?? 0);
-    const turns = sanitizeNonNegative(member.metrics?.turns ?? 0);
-    const estimatedCostUsd = sanitizeNonNegative(member.estimatedCostUsd ?? 0);
-    const durationSec = elapsedSecondsBetween(
-      member.createdAt,
-      member.killedAt ?? snapshot.doneAt,
-      nowMs,
-    );
-
-    sumMemberTokens += tokens;
-    sumMemberTurns += turns;
-    sumMemberCostUsd += estimatedCostUsd;
-
-    const effectiveBudget = member.budget ?? defaultWorkerBudget;
-    const utilization =
-      effectiveBudget !== null
-        ? computeBudgetUtilization(effectiveBudget, {
-            dailyTokensUsed: tokens,
-            dailySpendUsd: estimatedCostUsd,
-            activeRunTokensUsed: tokens,
-            activeRunTurnsUsed: turns,
-            activeRunDurationSec: durationSec,
-          })
-        : null;
-
-    const status = maxBudgetStatus(utilization?.status, member.budgetStatus);
-    overallStatus = maxBudgetStatus(overallStatus, status);
-
-    membersByName[member.name] = {
-      name: member.name,
-      tokens,
-      turns,
-      estimatedCostUsd: Math.round(estimatedCostUsd * 1_000_000) / 1_000_000,
-      durationSec,
-      budget: effectiveBudget,
-      utilization,
-      status,
-    };
-  }
-
-  const snapshotTokens = sanitizeNonNegative(snapshot.metrics?.totalTokens ?? 0);
-  const snapshotTurns = sanitizeNonNegative(snapshot.metrics?.turns ?? 0);
-  const totalTokens = snapshotTokens > 0 ? snapshotTokens : sumMemberTokens;
-  const totalTurns = snapshotTurns > 0 ? snapshotTurns : sumMemberTurns;
-  const totalEstimatedCostUsd = Math.round(sumMemberCostUsd * 1_000_000) / 1_000_000;
-  const durationSec = elapsedSecondsBetween(snapshot.createdAt, snapshot.doneAt, nowMs);
-
-  const swarm =
-    swarmBudget !== null
-      ? computeBudgetUtilization(swarmBudget, {
-          dailyTokensUsed: totalTokens,
-          dailySpendUsd: totalEstimatedCostUsd,
-          activeRunTokensUsed: totalTokens,
-          activeRunTurnsUsed: totalTurns,
-          activeRunDurationSec: durationSec,
-        })
-      : null;
-
-  overallStatus = maxBudgetStatus(overallStatus, swarm?.status);
-
-  return {
-    overallStatus,
-    swarmBudget,
-    swarm,
-    membersByName,
-    totalTokens,
-    totalTurns,
-    totalEstimatedCostUsd,
-    durationSec,
   };
 }

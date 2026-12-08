@@ -372,10 +372,6 @@ export function createAgySwarmEnvironmentAtoms<R, E>(
       label: "environment-command:agy:swarm:mutate-dag",
       tag: AGY_WS_METHODS.swarmMutateDag,
     }),
-    updateBudgets: createEnvironmentRpcCommand(runtime, {
-      label: "environment-command:agy:swarm:update-budgets",
-      tag: AGY_WS_METHODS.swarmUpdateBudgets,
-    }),
     channel: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:agy:swarm:channel",
       tag: AGY_WS_METHODS.swarmChannel,

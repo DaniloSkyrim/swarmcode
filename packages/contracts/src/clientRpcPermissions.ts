@@ -131,7 +131,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [AGY_WS_METHODS.swarmWorktreePreview]: AuthOrchestrationReadScope,
   [AGY_WS_METHODS.swarmWorktreeDiff]: AuthOrchestrationReadScope,
   [AGY_WS_METHODS.swarmMutateDag]: AuthOrchestrationOperateScope,
-  [AGY_WS_METHODS.swarmUpdateBudgets]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmChannel]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmDistillLearnings]: AuthOrchestrationOperateScope,
   [AGY_WS_METHODS.swarmApplyLearnings]: AuthOrchestrationOperateScope,

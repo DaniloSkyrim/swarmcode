@@ -10,13 +10,11 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
-  ProviderTurnId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  defaultAgyOperationalBudget,
   type AgyActiveSwarmsSnapshot,
   type AgyBotPresenceDelta,
   type AgySwarmSnapshot,
@@ -49,8 +47,6 @@ import * as AgyLayers from "../AgyLayers.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
 import * as AgyBotPresenceService from "./AgyBotPresenceService.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
-import * as AgyBudgetStore from "./AgyBudgetStore.ts";
-import * as AgyBudgetWatchdog from "./AgyBudgetWatchdog.ts";
 import * as AgyModelFailoverService from "./AgyModelFailoverService.ts";
 import { makeUsageLimitFailoverGuard } from "./providerTurnStartHooks.ts";
 
@@ -156,305 +152,6 @@ const makeRun = (
   checkpointId: null,
   contextHandoffId: null,
   ...overrides,
-});
-
-describe("AgyBudgetWatchdog", () => {
-  it.effect(
-    "enforces stop only when activeRunId matches, pauses on pause_and_ask, skips stop on warn, and enforces maxDurationSec",
-    () =>
-      Effect.gen(function* () {
-        const botA = BotId.make("bot:watch-a");
-        const threadA = ThreadId.make("thread:watch-a");
-        const runA1 = RunId.make("run:watch-a1");
-        const runA2 = RunId.make("run:watch-a2");
-        const runA3 = RunId.make("run:watch-a3");
-
-        const dispatched: Array<OrchestrationV2ServerCommand> = [];
-        const shellsRef = yield* Ref.make<Map<ThreadId, OrchestrationV2ThreadShell>>(
-          new Map([[threadA, makeShell(threadA, { activeRunId: runA1, status: "running" })]]),
-        );
-        const botRecord = makeBotRecord(botA, "watcha", threadA);
-        const eventPubSub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
-
-        const baseLayer = Layer.mergeAll(
-          AgyLayers.makeAgyCoreDataLayer(AgyDatabase.layerMemory).pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-          Layer.mock(EventSink.EventSinkV2)({
-            stream: () => Stream.fromPubSub(eventPubSub),
-          }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getThreadShell: (id: ThreadId) =>
-              Ref.get(shellsRef).pipe(Effect.map((m) => m.get(id) ?? null)),
-          }),
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            dispatch: (cmd: OrchestrationV2ServerCommand) =>
-              Effect.sync(() => {
-                dispatched.push(cmd);
-                return {} as never;
-              }),
-          }),
-          Layer.mock(BotService.BotService)({
-            threadOwner: (tid: ThreadId) => Effect.succeed(tid === threadA ? botRecord : null),
-          }),
-        );
-
-        const testLayer = AgyBudgetWatchdog.layer.pipe(Layer.provideMerge(baseLayer));
-
-        yield* Effect.gen(function* () {
-          const profiles = yield* AgyBotProfileService.AgyBotProfileService;
-          const budgets = yield* AgyBudgetStore.AgyBudgetStore;
-          const watchdog = yield* AgyBudgetWatchdog.AgyBudgetWatchdog;
-
-          // 1) onExceed: "pause_and_ask" stops active run and pauses bot.
-          yield* profiles.updateProfile({
-            botId: botA,
-            budget: defaultAgyOperationalBudget({
-              maxTokensPerRun: 1_000,
-              warningThresholdPct: 80,
-              onExceed: "pause_and_ask",
-            }),
-          });
-
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:1"),
-            threadId: threadA,
-            runId: runA1,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA1, threadA, { status: "running", completedAt: null }),
-          });
-
-          // 800 tokens -> warning (no stop).
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:2"),
-            threadId: threadA,
-            runId: runA1,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "provider-turn.updated",
-            payload: {
-              id: ProviderTurnId.make("turn:1"),
-              providerThreadId: ProviderThreadId.make("pt:1"),
-              nodeId: NodeId.make("node:1"),
-              runAttemptId: RunAttemptId.make("att:1"),
-              nativeTurnRef: null,
-              ordinal: 1,
-              status: "running",
-              startedAt: NOW_UTC,
-              completedAt: null,
-              tokenUsage: { usedTokens: 800, updatedAt: NOW },
-            },
-          });
-          assert.equal((yield* budgets.getUsageSnapshot(botA, runA1)).status, "warning");
-          assert.equal(dispatched.length, 0);
-
-          // Cumulative 1200 tokens on same turn -> delta 400 -> exceeded -> stops active run & pauses bot.
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:3"),
-            threadId: threadA,
-            runId: runA1,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "provider-turn.updated",
-            payload: {
-              id: ProviderTurnId.make("turn:1"),
-              providerThreadId: ProviderThreadId.make("pt:1"),
-              nodeId: NodeId.make("node:1"),
-              runAttemptId: RunAttemptId.make("att:1"),
-              nativeTurnRef: null,
-              ordinal: 1,
-              status: "completed",
-              startedAt: NOW_UTC,
-              completedAt: NOW_UTC,
-              tokenUsage: { usedTokens: 1_200, updatedAt: NOW },
-            },
-          });
-          assert.equal(dispatched.length, 1);
-          assert.equal(dispatched[0]?.type, "run.interrupt");
-          if (dispatched[0]?.type === "run.interrupt") {
-            assert.equal(dispatched[0].runId, runA1);
-          }
-          assert.equal(yield* profiles.isPaused(botA), true);
-
-          // Complete runA1 so tracking clears.
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:4"),
-            threadId: threadA,
-            runId: runA1,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA1, threadA, { status: "completed" }),
-          });
-
-          // 2) Race-free guard: if thread.activeRunId is NO LONGER runA2, thread.stop MUST NOT fire!
-          yield* profiles.setPaused(botA, false);
-          yield* profiles.updateProfile({
-            botId: botA,
-            budget: defaultAgyOperationalBudget({
-              maxTokensPerRun: 500,
-              onExceed: "stop",
-            }),
-          });
-          yield* Ref.set(
-            shellsRef,
-            new Map([[threadA, makeShell(threadA, { activeRunId: null, status: "idle" })]]),
-          );
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:5"),
-            threadId: threadA,
-            runId: runA2,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA2, threadA, { status: "running", completedAt: null }),
-          });
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:6"),
-            threadId: threadA,
-            runId: runA2,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "provider-turn.updated",
-            payload: {
-              id: ProviderTurnId.make("turn:2"),
-              providerThreadId: ProviderThreadId.make("pt:1"),
-              nodeId: NodeId.make("node:1"),
-              runAttemptId: RunAttemptId.make("att:1"),
-              nativeTurnRef: null,
-              ordinal: 1,
-              status: "completed",
-              startedAt: NOW_UTC,
-              completedAt: NOW_UTC,
-              tokenUsage: { usedTokens: 600, updatedAt: NOW },
-            },
-          });
-          assert.equal(dispatched.length, 1);
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:6b"),
-            threadId: threadA,
-            runId: runA2,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA2, threadA, { status: "completed" }),
-          });
-
-          // 3) maxDurationSec bounded timer stops active run via TestClock.
-          yield* profiles.updateProfile({
-            botId: botA,
-            budget: defaultAgyOperationalBudget({
-              maxDurationSec: 30,
-              onExceed: "stop",
-            }),
-          });
-          yield* Ref.set(
-            shellsRef,
-            new Map([[threadA, makeShell(threadA, { activeRunId: runA3, status: "running" })]]),
-          );
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:7"),
-            threadId: threadA,
-            runId: runA3,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA3, threadA, { status: "running", completedAt: null }),
-          });
-          yield* TestClock.adjust(Duration.seconds(31));
-          assert.equal(dispatched.length, 2);
-          assert.equal(dispatched[1]?.type, "run.interrupt");
-          if (dispatched[1]?.type === "run.interrupt") {
-            assert.equal(dispatched[1].runId, runA3);
-          }
-
-          // 4) Late trailing provider-turn.updated after terminal run.updated MUST NOT resuscitate tracking.
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:8"),
-            threadId: threadA,
-            runId: runA3,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA3, threadA, { status: "completed" }),
-          });
-          assert.equal(yield* watchdog.getTrackedRunCount(), 0);
-
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:9"),
-            threadId: threadA,
-            runId: runA3,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "provider-turn.updated",
-            payload: {
-              id: ProviderTurnId.make("turn:late"),
-              providerThreadId: ProviderThreadId.make("pt:1"),
-              nodeId: NodeId.make("node:1"),
-              runAttemptId: RunAttemptId.make("att:1"),
-              nativeTurnRef: null,
-              ordinal: 2,
-              status: "completed",
-              startedAt: NOW_UTC,
-              completedAt: NOW_UTC,
-              tokenUsage: { usedTokens: 999, updatedAt: NOW },
-            },
-          });
-          assert.equal(yield* watchdog.getTrackedRunCount(), 0);
-          assert.equal(dispatched.length, 2);
-
-          // 5) Duration timer firing after run completed must NOT pause bot or dispatch stop.
-          const runA4 = RunId.make("run:watch-a4");
-          yield* profiles.updateProfile({
-            botId: botA,
-            paused: false,
-            budget: defaultAgyOperationalBudget({
-              maxDurationSec: 10,
-              onExceed: "pause_and_ask",
-            }),
-          });
-          yield* Ref.set(
-            shellsRef,
-            new Map([[threadA, makeShell(threadA, { activeRunId: runA4, status: "running" })]]),
-          );
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:10"),
-            threadId: threadA,
-            runId: runA4,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA4, threadA, { status: "running", completedAt: null }),
-          });
-          yield* watchdog.handleDomainEvent({
-            id: EventId.make("ev:11"),
-            threadId: threadA,
-            runId: runA4,
-            nodeId: NodeId.make("node:1"),
-            providerInstanceId: primaryClaude.instanceId,
-            occurredAt: NOW_UTC,
-            type: "run.updated",
-            payload: makeRun(runA4, threadA, { status: "completed" }),
-          });
-          yield* TestClock.adjust(Duration.seconds(15));
-          assert.equal(yield* profiles.isPaused(botA), false);
-          assert.equal(dispatched.length, 2);
-        }).pipe(Effect.provide(testLayer), Effect.scoped);
-      }),
-  );
 });
 
 describe("AgyModelFailoverService & UsageLimitRecoveryWorker precedence", () => {
@@ -1206,7 +903,7 @@ describe("AgyBotPresenceService", () => {
           assert.deepEqual(yield* Ref.get(getShellCallsRef), []);
 
           // Sticky blockedReason (Critic B4): blocked when idle, NEVER masks active running state, and clears on new run & unpause!
-          yield* presence.setBlockedReason(botA, "Budget exceeded");
+          yield* presence.setBlockedReason(botA, "Waiting for operator approval");
           assert.equal((yield* presence.getPresence(botA))?.state, "blocked");
 
           // While threadA is actively running, state MUST be "working" (not masked by sticky blockedReason).
@@ -1245,7 +942,7 @@ describe("AgyBotPresenceService", () => {
 
           // Unpausing via profile update also clears sticky blockedReason.
           yield* profiles.setPaused(botA, true);
-          yield* presence.setBlockedReason(botA, "Paused due to budget");
+          yield* presence.setBlockedReason(botA, "Paused by operator");
           assert.equal((yield* presence.getPresence(botA))?.state, "blocked");
           yield* profiles.updateProfile({ botId: botA, paused: false });
           for (let i = 0; i < 8; i += 1) yield* Effect.yieldNow;

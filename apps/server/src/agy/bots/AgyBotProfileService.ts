@@ -265,7 +265,6 @@ const make = Effect.gen(function* () {
       ...(input.failoverCooldownSec === undefined
         ? {}
         : { failoverCooldownSec: input.failoverCooldownSec }),
-      ...(input.budget === undefined ? {} : { budget: input.budget }),
       ...(input.autonomyPolicy === undefined ? {} : { autonomyPolicy: input.autonomyPolicy }),
       updatedAt: now,
     };

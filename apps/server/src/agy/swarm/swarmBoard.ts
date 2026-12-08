@@ -1,9 +1,7 @@
 // Pure swarm board model: membership, posts, mentions, who wakes, and stall detection.
 // Persistence, threads and wakes live in AgySwarm.ts.
 import type {
-  AgyBotBudgetStatus,
   AgyFallbackModelEntry,
-  AgyOperationalBudget,
   AgySwarmKind,
   AgySwarmMemberFailureClass,
   AgySwarmPlan,
@@ -123,9 +121,6 @@ export interface StoredMember {
   fallbackModels?: ReadonlyArray<AgyFallbackModelEntry>;
   failoverCount?: number;
   activeFailoverFrom?: string | null;
-  budget?: AgyOperationalBudget | null;
-  budgetStatus?: AgyBotBudgetStatus;
-  estimatedCostUsd?: number;
 }
 
 export interface StoredPost {

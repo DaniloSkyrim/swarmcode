@@ -6,7 +6,6 @@ import {
   EnvironmentId,
   SpaceId,
   ThreadId,
-  defaultAgyBotBudgetUsageSnapshot,
   defaultAgyBotProfileExtension,
   type AgyBotMemoryQueryInput,
   type AgyBotPresenceDelta,
@@ -93,7 +92,6 @@ const presenceEntry = (
   activeThreadId: null,
   paused: false,
   pendingNeedsYouCount: 0,
-  budgetStatus: "ok",
   activeModelLabel: null,
   failoverActive: false,
   blockedReason: null,
@@ -238,7 +236,6 @@ describe("createAgyBotsV2EnvironmentAtoms", () => {
             profile: defaultAgyBotProfileExtension(id, now, {
               autoFailoverEnabled: profileCalls > 1,
             }),
-            usage: defaultAgyBotBudgetUsageSnapshot(id, "2026-12-07", now),
           });
         });
         const profileUpdate = vi.fn((input: AgyBotProfileUpdateInput) =>
@@ -246,7 +243,6 @@ describe("createAgyBotsV2EnvironmentAtoms", () => {
             profile: defaultAgyBotProfileExtension(input.botId, now, {
               autoFailoverEnabled: input.autoFailoverEnabled ?? false,
             }),
-            usage: defaultAgyBotBudgetUsageSnapshot(input.botId, "2026-12-07", now),
           }),
         );
         const memoryQuery = vi.fn((_input: AgyBotMemoryQueryInput) =>

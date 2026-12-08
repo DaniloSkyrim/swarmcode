@@ -8,10 +8,8 @@ import {
   agyMenuCommands,
   agyNativeCommandNames,
   agyUiCommandRunsOnSelect,
-  applySwarmBudgetPresetToComposerText,
   applySwarmRoleModelsToComposerText,
   applySwarmStrategyToComposerText,
-  extractSwarmBudgetPresetFromComposerText,
   extractSwarmRoleModelsFromComposerText,
   extractSwarmStrategyFromComposerText,
   isSwarmBoardComposerText,
@@ -249,29 +247,19 @@ describe("Swarm v2 composer strategy helpers", () => {
     ).toBe("/plan /teamwork\nLine 1\nLine 2");
   });
 
-  it("round-trips --budget=<light|standard|deep> and repeatable --role-model=<role>=<model> directives", () => {
-    // Stacked `/plan /swarm board` is never mutated and yields empty/null extractions.
-    expect(applySwarmBudgetPresetToComposerText("/plan /swarm board", "light")).toBe(
-      "/plan /swarm board",
-    );
+  it("round-trips repeatable --role-model=<role>=<model> directives alongside --strategy", () => {
+    // Stacked `/plan /swarm board` is never mutated and yields empty extractions.
     expect(
       applySwarmRoleModelsToComposerText("/plan /grill-me /swarm board", {
         architect: "claude-opus-4-6",
       }),
     ).toBe("/plan /grill-me /swarm board");
-    expect(extractSwarmBudgetPresetFromComposerText("/plan /swarm board")).toBeNull();
     expect(extractSwarmRoleModelsFromComposerText("/plan /swarm board")).toEqual({});
 
-    // Compose strategy + budget + multiple role models while preserving stacked commands & multiline task.
+    // Compose strategy + multiple role models while preserving stacked commands & multiline task.
     let text = "/plan /teamwork\nBuild billing\nAdd tests";
     text = applySwarmStrategyToComposerText(text, "staged_pipeline");
     expect(text).toBe("/plan /teamwork --strategy=staged_pipeline\nBuild billing\nAdd tests");
-
-    text = applySwarmBudgetPresetToComposerText(text, "light");
-    expect(text).toBe(
-      "/plan /teamwork --strategy=staged_pipeline --budget=light\nBuild billing\nAdd tests",
-    );
-    expect(extractSwarmBudgetPresetFromComposerText(text)).toBe("light");
     expect(extractSwarmStrategyFromComposerText(text)).toBe("staged_pipeline");
 
     text = applySwarmRoleModelsToComposerText(text, {
@@ -280,39 +268,28 @@ describe("Swarm v2 composer strategy helpers", () => {
       empty: "   ",
     });
     expect(text).toBe(
-      "/plan /teamwork --strategy=staged_pipeline --budget=light --role-model=architect=anthropic/claude-opus-4-6:high --role-model=critic=openai/o3badchars\nBuild billing\nAdd tests",
+      "/plan /teamwork --strategy=staged_pipeline --role-model=architect=anthropic/claude-opus-4-6:high --role-model=critic=openai/o3badchars\nBuild billing\nAdd tests",
     );
     expect(extractSwarmRoleModelsFromComposerText(text)).toEqual({
       architect: "anthropic/claude-opus-4-6:high",
       critic: "openai/o3badchars",
     });
 
-    // Update budget, switch strategy, strip budget, and strip role models cleanly.
-    text = applySwarmBudgetPresetToComposerText(text, "deep");
-    expect(extractSwarmBudgetPresetFromComposerText(text)).toBe("deep");
-    expect(text).toContain("--budget=deep");
-
+    // Switch strategy and strip role models cleanly.
     text = applySwarmStrategyToComposerText(text, "adversarial");
     expect(extractSwarmStrategyFromComposerText(text)).toBe("adversarial");
-    expect(extractSwarmBudgetPresetFromComposerText(text)).toBe("deep");
     expect(extractSwarmRoleModelsFromComposerText(text)).toEqual({
       architect: "anthropic/claude-opus-4-6:high",
       critic: "openai/o3badchars",
     });
-
-    text = applySwarmBudgetPresetToComposerText(text, null);
-    expect(extractSwarmBudgetPresetFromComposerText(text)).toBeNull();
-    expect(text).not.toContain("--budget=");
 
     text = applySwarmRoleModelsToComposerText(text, {});
     expect(extractSwarmRoleModelsFromComposerText(text)).toEqual({});
     expect(text).toBe("/plan /teamwork --strategy=adversarial\nBuild billing\nAdd tests");
 
     // Extracts directives regardless of order.
-    const reordered =
-      "/swarm --role-model=builder=gpt-5.4 --budget=standard --strategy=fanout_fanin Ship";
+    const reordered = "/swarm --role-model=builder=gpt-5.4 --strategy=fanout_fanin Ship";
     expect(extractSwarmStrategyFromComposerText(reordered)).toBe("fanout_fanin");
-    expect(extractSwarmBudgetPresetFromComposerText(reordered)).toBe("standard");
     expect(extractSwarmRoleModelsFromComposerText(reordered)).toEqual({ builder: "gpt-5.4" });
 
     // Strips leading "@" from role names when extracting or serializing role-model directives.
@@ -331,7 +308,6 @@ describe("Swarm v2 composer strategy helpers", () => {
     ).toBe("/swarm --role-model=backend=codex/gpt-5.4 Ship");
 
     // Ignores directives on non-board prompts.
-    expect(extractSwarmBudgetPresetFromComposerText("/plan --budget=deep Build auth")).toBeNull();
     expect(extractSwarmRoleModelsFromComposerText("plain text --role-model=a=b")).toEqual({});
   });
 });

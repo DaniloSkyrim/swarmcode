@@ -35,8 +35,6 @@ export interface AgyBotDeleteCleanupResult {
   readonly deletedMemories: number;
   readonly deletedPlaybookVersions: number;
   readonly deletedSwarmThreads: number;
-  readonly deletedBudgetUsageRows: number;
-  readonly deletedRunUsageRows: number;
 }
 
 export class AgyDatabaseError extends Schema.TaggedError<
@@ -387,7 +385,6 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
       head_seq INTEGER NOT NULL DEFAULT 0,
       dag_json TEXT,
       pending_wakes_json TEXT NOT NULL DEFAULT '[]',
-      budget_usage_json TEXT,
       updated_at TEXT NOT NULL
     )
   `;
@@ -405,43 +402,6 @@ const bootstrapSchema = Effect.fn("AgyDatabase.bootstrapSchema")(function* (
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_agy_swarm_consolidations_swarm
       ON agy_swarm_consolidations (swarm_id, status)
-  `;
-
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS agy_bot_budget_usage (
-      bot_id TEXT NOT NULL,
-      day_key TEXT NOT NULL,
-      daily_tokens_used INTEGER NOT NULL DEFAULT 0,
-      daily_spend_usd REAL NOT NULL DEFAULT 0,
-      daily_runs_count INTEGER NOT NULL DEFAULT 0,
-      active_run_id TEXT,
-      active_run_tokens_used INTEGER NOT NULL DEFAULT 0,
-      active_run_turns_used INTEGER NOT NULL DEFAULT 0,
-      active_run_duration_sec INTEGER NOT NULL DEFAULT 0,
-      active_run_spend_usd REAL NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'ok',
-      exceeded_reason TEXT,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (bot_id, day_key)
-    )
-  `;
-
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS agy_bot_run_usage (
-      run_id TEXT PRIMARY KEY,
-      bot_id TEXT NOT NULL,
-      day_key TEXT NOT NULL,
-      tokens_used INTEGER NOT NULL DEFAULT 0,
-      turns_used INTEGER NOT NULL DEFAULT 0,
-      duration_sec INTEGER NOT NULL DEFAULT 0,
-      spend_usd REAL NOT NULL DEFAULT 0,
-      active INTEGER NOT NULL DEFAULT 1,
-      updated_at TEXT NOT NULL
-    )
-  `;
-  yield* sql`
-    CREATE INDEX IF NOT EXISTS idx_agy_bot_run_usage_bot_active
-      ON agy_bot_run_usage (bot_id, active, updated_at DESC)
   `;
 
   const now = DateTime.formatIso(yield* DateTime.now);
@@ -559,16 +519,6 @@ const make = Effect.fn("AgyDatabase.make")(function* (options: AgyDatabaseOption
               SELECT COUNT(*) AS count FROM agy_swarm_bot_threads WHERE bot_id = ${botId}
             `,
           );
-          const deletedBudgetUsageRows = countOf(
-            yield* sql<{ readonly count: number | bigint }>`
-              SELECT COUNT(*) AS count FROM agy_bot_budget_usage WHERE bot_id = ${botId}
-            `,
-          );
-          const deletedRunUsageRows = countOf(
-            yield* sql<{ readonly count: number | bigint }>`
-              SELECT COUNT(*) AS count FROM agy_bot_run_usage WHERE bot_id = ${botId}
-            `,
-          );
 
           yield* sql`DELETE FROM agy_bot_triggers WHERE bot_id = ${botId}`;
           yield* sql`DELETE FROM agy_space_members WHERE bot_id = ${botId}`;
@@ -580,8 +530,6 @@ const make = Effect.fn("AgyDatabase.make")(function* (options: AgyDatabaseOption
           yield* sql`DELETE FROM agy_bot_memory_entries WHERE bot_id = ${botId}`;
           yield* sql`DELETE FROM agy_playbook_versions WHERE bot_id = ${botId}`;
           yield* sql`DELETE FROM agy_swarm_bot_threads WHERE bot_id = ${botId}`;
-          yield* sql`DELETE FROM agy_bot_budget_usage WHERE bot_id = ${botId}`;
-          yield* sql`DELETE FROM agy_bot_run_usage WHERE bot_id = ${botId}`;
 
           return {
             deletedTriggers,
@@ -591,8 +539,6 @@ const make = Effect.fn("AgyDatabase.make")(function* (options: AgyDatabaseOption
             deletedMemories,
             deletedPlaybookVersions,
             deletedSwarmThreads,
-            deletedBudgetUsageRows,
-            deletedRunUsageRows,
           };
         }),
       )

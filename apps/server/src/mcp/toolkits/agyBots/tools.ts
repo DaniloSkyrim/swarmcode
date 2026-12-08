@@ -250,7 +250,7 @@ const BotHandoffTool = Tool.make("bot_handoff", {
 const BotEscalateToSwarmTool = Tool.make("bot_escalate_to_swarm", {
   ...shared,
   description:
-    "Escalate a persistent bot's conversation into a live multi-agent Swarm, inheriting recent conversation context, structured memory, budget/autonomy constraints, and optional recruited persistent bots.",
+    "Escalate a persistent bot's conversation into a live multi-agent Swarm, inheriting recent conversation context, structured memory, autonomy constraints, and optional recruited persistent bots.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     botId: Schema.optional(BotId),

@@ -9,13 +9,7 @@ import {
   parseAgyPromptCommands,
 } from "@t3tools/contracts";
 
-import {
-  AGY_SWARM_BUDGET_PRESETS,
-  type AgySwarmBudgetPreset,
-  buildSwarmStrategyPromptGuidance,
-} from "./swarm/swarmModes.ts";
-
-export { AGY_SWARM_BUDGET_PRESETS, type AgySwarmBudgetPreset };
+import { buildSwarmStrategyPromptGuidance } from "./swarm/swarmModes.ts";
 
 import {
   BOOST_PROMPT,
@@ -74,17 +68,15 @@ export function detectAgyBoardCommandKind(text: string): AgySwarmKind | null {
 export interface AgyBoardCommandLaunchConfig {
   readonly kind: AgySwarmKind;
   readonly strategy: AgySwarmStrategyMode | null;
-  readonly budgetPreset: AgySwarmBudgetPreset | null;
   readonly roleModelHints: Readonly<Record<string, string>>;
   readonly task: string;
 }
 
 const STRATEGY_FLAG_RE = /^--strategy=([a-z_]+)(?=\s|$)/u;
-const BUDGET_FLAG_RE = /^--budget=(light|standard|deep)(?=\s|$)/iu;
 const ROLE_MODEL_FLAG_RE = /^--role-model=@?([a-z0-9_-]+)=([^\s]+)(?=\s|$)/iu;
 
 /**
- * Parses leading launch directives (`--strategy=<mode>`, `--budget=<light|standard|deep>`,
+ * Parses leading launch directives (`--strategy=<mode>`,
  * repeatable `--role-model=<role>=<model>`) on a `/swarm`, `/teamwork`, or `/boost` message.
  * Returns `null` for non-board text, non-board commands, and `/swarm board` (including stacked
  * prefixes like `/plan /swarm board`).
@@ -106,7 +98,6 @@ export function detectAgyBoardCommandLaunchConfig(
   if (kind === null) return null;
 
   let strategy: AgySwarmStrategyMode | null = null;
-  let budgetPreset: AgySwarmBudgetPreset | null = null;
   const roleModelHints: Record<string, string> = {};
 
   let rest = parsed.task;
@@ -119,12 +110,6 @@ export function detectAgyBoardCommandLaunchConfig(
         rest = rest.slice(stratMatch[0].length).trimStart();
         continue;
       }
-    }
-    const budgetMatch = BUDGET_FLAG_RE.exec(rest);
-    if (budgetMatch !== null) {
-      budgetPreset = budgetMatch[1]!.toLowerCase() as AgySwarmBudgetPreset;
-      rest = rest.slice(budgetMatch[0].length).trimStart();
-      continue;
     }
     const roleMatch = ROLE_MODEL_FLAG_RE.exec(rest);
     if (roleMatch !== null) {
@@ -142,7 +127,6 @@ export function detectAgyBoardCommandLaunchConfig(
   return {
     kind,
     strategy,
-    budgetPreset,
     roleModelHints,
     task: rest.trim(),
   };
@@ -173,17 +157,6 @@ export function expandAgyCommandText(text: string, session: AgyExpansionSession)
   const launchConfig = isBoardCommand ? detectAgyBoardCommandLaunchConfig(text) : null;
   if (launchConfig !== null && launchConfig.strategy !== null) {
     blocks.push(buildSwarmStrategyPromptGuidance(launchConfig.strategy));
-  }
-  if (launchConfig !== null && launchConfig.budgetPreset !== null) {
-    const preset = AGY_SWARM_BUDGET_PRESETS[launchConfig.budgetPreset];
-    blocks.push(
-      [
-        `<swarm_budget preset="${launchConfig.budgetPreset}">`,
-        `Swarm budget cap preset: ${launchConfig.budgetPreset} (max ${preset.maxTokensPerRun?.toLocaleString("en-US") ?? "unlimited"} tokens, ${preset.maxTurnsPerRun ?? "unlimited"} turns, ${preset.maxDurationSec !== null ? `${Math.round(preset.maxDurationSec / 60)}m` : "unlimited"} duration, onExceed=${preset.onExceed}).`,
-        "Stay lean on turns and context so the swarm completes cleanly within budget.",
-        "</swarm_budget>",
-      ].join("\n"),
-    );
   }
   if (launchConfig !== null) {
     const roleEntries = Object.entries(launchConfig.roleModelHints);

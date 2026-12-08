@@ -741,33 +741,6 @@ export const layer: Layer.Layer<
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
-      if (rootNode !== undefined && attempt !== undefined) {
-        const preTurnBudget = yield* agyTurnStartHooks.checkPreTurnBudget(threadId);
-        if (!preTurnBudget.allowed) {
-          yield* settleRunBeforeStart({
-            run,
-            rootNode,
-            attempt,
-            turnItems: projection.turnItems,
-            signal: "agy-budget-exceeded",
-            status: "failed",
-            now: yield* DateTime.now,
-            providerInstanceId: run.providerInstanceId,
-            itemProviderThreadId: run.providerThreadId,
-            item: {
-              type: "error",
-              title: "Bot budget limit reached",
-              failure: {
-                class: "permission_error",
-                message: preTurnBudget.reason ?? "Bot operational budget exceeded.",
-                code: "agy_budget_exceeded",
-                retryable: false,
-              },
-            },
-          });
-          return;
-        }
-      }
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
@@ -1355,7 +1328,6 @@ export const layer: Layer.Layer<
           projection.thread.id,
           pendingLaunchConfig.kind,
           pendingLaunchConfig.strategy,
-          pendingLaunchConfig.budgetPreset,
         );
       }
       const sessionResult = yield* Effect.result(

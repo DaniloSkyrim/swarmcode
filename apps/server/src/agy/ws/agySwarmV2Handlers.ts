@@ -10,7 +10,6 @@ import {
   type AgySwarmResumeInput,
   type AgySwarmSetModelInput,
   type AgySwarmSnapshotInput,
-  type AgySwarmUpdateBudgetsInput,
   type AgySwarmWorktreeDiffInput,
   type AgySwarmWorktreePreviewInput,
 } from "@t3tools/contracts";
@@ -123,18 +122,6 @@ export function makeAgySwarmV2Handlers(deps: {
 
     [AGY_WS_METHODS.swarmMutateDag]: (input: AgySwarmMutateDagInput) =>
       requireSwarm((service) => service.userMutateDag(input.threadId, input.mutation)),
-
-    [AGY_WS_METHODS.swarmUpdateBudgets]: (input: AgySwarmUpdateBudgetsInput) =>
-      requireSwarm((service) =>
-        service
-          .userUpdateBudgets(input.threadId, {
-            ...(input.swarm === undefined ? {} : { swarm: input.swarm }),
-            ...(input.defaultWorker === undefined ? {} : { defaultWorker: input.defaultWorker }),
-            ...(input.memberBudgets === undefined ? {} : { memberBudgets: input.memberBudgets }),
-            ...(input.resetExceeded === undefined ? {} : { resetExceeded: input.resetExceeded }),
-          })
-          .pipe(Effect.map((message) => ({ message }))),
-      ),
 
     [AGY_WS_METHODS.swarmChannel]: (input: AgySwarmChannelInput) =>
       requireSwarm((service) =>

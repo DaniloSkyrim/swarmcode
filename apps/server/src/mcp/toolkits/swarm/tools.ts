@@ -20,16 +20,6 @@ const dependencies = [
 ];
 
 // Flat Antigravity-compatible schemas (no NullOr/Union/Record -> zero anyOf/oneOf).
-const SwarmBudgetSpec = Schema.Struct({
-  maxTokensPerRun: Schema.optional(Schema.Finite),
-  maxTurnsPerRun: Schema.optional(Schema.Finite),
-  maxDurationSec: Schema.optional(Schema.Finite),
-  maxDailyTokens: Schema.optional(Schema.Finite),
-  maxDailySpendUsd: Schema.optional(Schema.Finite),
-  warningThresholdPct: Schema.optional(Schema.Finite),
-  onExceed: Schema.optional(Schema.String),
-});
-
 const SwarmDagNodeSpec = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -55,7 +45,6 @@ const SwarmWorkerSpec = Schema.Struct({
   manager: Schema.optional(Schema.Boolean),
   botId: Schema.optional(Schema.String),
   fallbackModels: Schema.optional(Schema.Array(Schema.String)),
-  budget: Schema.optional(SwarmBudgetSpec),
   taskNodeIds: Schema.optional(Schema.Array(Schema.String)),
 });
 
@@ -66,7 +55,7 @@ const SwarmPlanTaskEntry = Schema.Struct({
 
 const SwarmTool = Tool.make("t3_swarm", {
   description:
-    "Swarm control: status, models, add, kill, land, model, title, plan, channel, dag, pause, resume, redirect, budget, consolidate.",
+    "Swarm control: status, models, add, kill, land, model, title, plan, channel, dag, pause, resume, redirect, consolidate.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "status",
@@ -82,7 +71,6 @@ const SwarmTool = Tool.make("t3_swarm", {
       "pause",
       "resume",
       "redirect",
-      "budget",
       "consolidate",
     ]),
     name: Schema.optional(Schema.String),
@@ -103,7 +91,6 @@ const SwarmTool = Tool.make("t3_swarm", {
     manager: Schema.optional(Schema.Boolean),
     botId: Schema.optional(Schema.String),
     fallbackModels: Schema.optional(Schema.Array(Schema.String)),
-    budget: Schema.optional(SwarmBudgetSpec),
     taskNodeIds: Schema.optional(Schema.Array(Schema.String)),
     wakePolicy: Schema.optional(AgySwarmWakePolicy),
     batchWakeTimeoutSec: Schema.optional(
@@ -115,7 +102,6 @@ const SwarmTool = Tool.make("t3_swarm", {
     stopOnConflict: Schema.optional(Schema.Boolean),
     stopIfWorking: Schema.optional(Schema.Boolean),
     resume: Schema.optional(Schema.Boolean),
-    resetExceeded: Schema.optional(Schema.Boolean),
     message: Schema.optional(Schema.String),
     instruction: Schema.optional(Schema.String),
     all: Schema.optional(Schema.Boolean),

@@ -5214,26 +5214,6 @@ it.effect(
             (yield* swarm.snapshot(coordinatorId))?.members.find((m) => m.name === "worker")
               ?.paused,
           );
-
-          // 3. updateBudgets({ resetExceeded: true }) wakes budget-paused workers cleanly
-          yield* (
-            swarm.updateMemberBudgetState?.(workerId, {
-              name: "worker",
-              budgetStatus: "exceeded",
-              estimatedCostUsd: 1.5,
-            }) ?? Effect.void
-          );
-          yield* swarm.pause(coordinatorId, { name: "worker", reason: "Budget exceeded" });
-          setStatus(workerId, "interrupted");
-          const sentBeforeBudgetReset = sent.length;
-          yield* swarm.updateBudgets(coordinatorId, { resetExceeded: true });
-          assert.strictEqual(sent.length, sentBeforeBudgetReset + 1);
-          assert.strictEqual(sent.at(-1)?.threadId, workerId);
-          const afterResetMember = (yield* swarm.snapshot(coordinatorId))?.members.find(
-            (m) => m.name === "worker",
-          );
-          assert.strictEqual(afterResetMember?.budgetStatus, "ok");
-          assert.isUndefined(afterResetMember?.paused);
         }),
       {
         providers: [

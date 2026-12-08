@@ -17,8 +17,6 @@ import * as AgyBotProfileService from "./bots/AgyBotProfileService.ts";
 import * as AgyBotRunControlService from "./bots/AgyBotRunControlService.ts";
 import * as AgyBotStructuredMemoryService from "./bots/AgyBotStructuredMemoryService.ts";
 import * as AgyBotTriggerEngine from "./bots/AgyBotTriggerEngine.ts";
-import * as AgyBudgetStore from "./bots/AgyBudgetStore.ts";
-import * as AgyBudgetWatchdog from "./bots/AgyBudgetWatchdog.ts";
 import * as AgyModelFailoverService from "./bots/AgyModelFailoverService.ts";
 import * as AgyPlaybookVersionService from "./bots/AgyPlaybookVersionService.ts";
 import * as AgyWorkflowReplayService from "./bots/AgyWorkflowReplayService.ts";
@@ -37,9 +35,6 @@ export const makeAgyCoreDataLayer = <E, R>(
 ) => {
   const layerProfiles = AgyBotProfileService.layer.pipe(Layer.provide(databaseLayer));
   const layerMemory = AgyBotStructuredMemoryService.layer.pipe(Layer.provide(databaseLayer));
-  const layerBudgets = AgyBudgetStore.layer.pipe(
-    Layer.provide(Layer.merge(databaseLayer, layerProfiles)),
-  );
   const layerSpaces = AgySpaceService.layer.pipe(Layer.provide(databaseLayer));
   const layerAudit = AgyBotAuditService.layer.pipe(Layer.provide(databaseLayer));
   const layerThreadRegistry = AgyBotThreadRegistry.layer.pipe(Layer.provide(databaseLayer));
@@ -47,7 +42,6 @@ export const makeAgyCoreDataLayer = <E, R>(
     databaseLayer,
     layerProfiles,
     layerMemory,
-    layerBudgets,
     layerSpaces,
     layerAudit,
     layerThreadRegistry,
@@ -68,8 +62,6 @@ const collectKnownAgyBotIds = Effect.fn("AgyLayers.collectKnownAgyBotIds")(funct
       UNION SELECT bot_id FROM agy_space_members
       UNION SELECT bot_id FROM agy_needs_you_items WHERE bot_id IS NOT NULL AND status IN ('open', 'snoozed')
       UNION SELECT bot_id FROM agy_swarm_bot_threads WHERE bot_id IS NOT NULL
-      UNION SELECT bot_id FROM agy_bot_budget_usage
-      UNION SELECT bot_id FROM agy_bot_run_usage
     )
   `.pipe(Effect.orElseSucceed(() => []));
   return rows.map((row) => row.bot_id as BotId);
@@ -180,7 +172,6 @@ export const AgyRuntimeLayer = Layer.mergeAll(
   layerSwarmUnification,
   AgyBotArchetypeService.layer,
   AgyModelFailoverService.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),
-  AgyBudgetWatchdog.layer.pipe(Layer.provide(Layer.merge(layerPresence, layerNeedsYou))),
   SwarmRecovery.layer.pipe(Layer.provide(layerNeedsYou)),
   layerBotLifecycleSync,
 );

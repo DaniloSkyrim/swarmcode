@@ -83,7 +83,6 @@ import {
   AgyWsSwarmSetModelRpc,
   AgyWsSwarmSnapshotRpc,
   AgyWsSwarmSubscribeRpc,
-  AgyWsSwarmUpdateBudgetsRpc,
   AgyWsSwarmWorktreeDiffRpc,
   AgyWsSwarmWorktreePreviewRpc,
 } from "./agy.ts";
@@ -3309,7 +3308,6 @@ export const WsRpcGroup = RpcGroup.make(
   AgyWsSwarmWorktreePreviewRpc,
   AgyWsSwarmWorktreeDiffRpc,
   AgyWsSwarmMutateDagRpc,
-  AgyWsSwarmUpdateBudgetsRpc,
   AgyWsSwarmChannelRpc,
   AgyWsSwarmDistillLearningsRpc,
   AgyWsSwarmApplyLearningsRpc,

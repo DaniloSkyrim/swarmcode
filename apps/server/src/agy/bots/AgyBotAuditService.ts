@@ -122,6 +122,19 @@ function parseTools(json: string): Array<AgyBotExecutionToolInvocation> {
   }
 }
 
+function normalizeExecutionStatus(raw: string): AgyBotExecutionStatus {
+  switch (raw) {
+    case "running":
+    case "paused":
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return raw;
+    default:
+      return "cancelled";
+  }
+}
+
 function rowToRecord(row: ExecutionRow): AgyBotExecutionRecord {
   return {
     id: row.id,
@@ -131,7 +144,7 @@ function rowToRecord(row: ExecutionRow): AgyBotExecutionRecord {
     triggerKind: row.trigger_kind as AgyBotExecutionTriggerKind,
     triggerLabel: row.trigger_label,
     triggerId: row.trigger_id,
-    status: row.status as AgyBotExecutionStatus,
+    status: normalizeExecutionStatus(row.status),
     modelUsed: row.model_used,
     failoverEvents: parseFailovers(row.failover_json),
     toolsInvoked: parseTools(row.tools_json),

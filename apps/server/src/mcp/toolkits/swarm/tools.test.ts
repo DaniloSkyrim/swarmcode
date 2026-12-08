@@ -328,7 +328,7 @@ it("exposes minimal..xhigh reasoningEffort description and decodes M4 swarm acti
   >;
   assert.include(swarmProps.reasoningEffort?.description ?? "", "minimal");
   assert.include(swarmProps.reasoningEffort?.description ?? "", "xhigh");
-  for (const action of ["dag", "pause", "resume", "redirect", "budget", "consolidate"]) {
+  for (const action of ["dag", "pause", "resume", "redirect", "consolidate"]) {
     assert.include(swarmProps.action?.enum ?? [], action);
   }
 
@@ -340,7 +340,6 @@ it("exposes minimal..xhigh reasoningEffort description and decodes M4 swarm acti
     strategy: "staged_pipeline",
     botId: "bot-1",
     fallbackModels: ["codex/gpt-5.4"],
-    budget: { maxTokensPerRun: 50_000, onExceed: "pause_and_ask" },
     taskNodeIds: ["stage-1-plan"],
   });
   assert.strictEqual(addWithM4.botId, "bot-1");

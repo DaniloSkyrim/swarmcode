@@ -12,36 +12,15 @@ import * as BotService from "../../bots/BotService.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
-import * as AgyBudgetStore from "./AgyBudgetStore.ts";
 import { classifyFailoverError } from "./failoverClassifier.ts";
 
 /**
  * Tier-1 hooks invoked by `ProviderTurnStartService` without introducing any dependency
- * on Tier-2 runtime services (`AgyModelFailoverService`, `AgyBudgetWatchdog`, etc.).
+ * on Tier-2 runtime services (`AgyModelFailoverService`, etc.).
  */
 export const makeAgyTurnStartHooks = Effect.gen(function* () {
   const botServiceOpt = yield* Effect.serviceOption(BotService.BotService);
-  const budgetStoreOpt = yield* Effect.serviceOption(AgyBudgetStore.AgyBudgetStore);
   const profileServiceOpt = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
-
-  const checkPreTurnBudget = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const bots = Option.getOrUndefined(botServiceOpt);
-    const budgets = Option.getOrUndefined(budgetStoreOpt);
-    if (bots === undefined || budgets === undefined) {
-      return { allowed: true as const, reason: null as string | null };
-    }
-    const bot = yield* bots.threadOwner(threadId).pipe(Effect.orElseSucceed(() => null));
-    if (bot === null || bot.archivedAt !== null) {
-      return { allowed: true as const, reason: null as string | null };
-    }
-    const decision = yield* budgets
-      .checkPreTurnBudget(bot.id, threadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (decision === null || decision.allowed) {
-      return { allowed: true as const, reason: null as string | null };
-    }
-    return { allowed: false as const, reason: decision.reason };
-  });
 
   const recordPreLaunchFailure = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
@@ -80,7 +59,7 @@ export const makeAgyTurnStartHooks = Effect.gen(function* () {
     return requiresTurnApproval ? "approval-required" : thread.runtimeMode;
   });
 
-  return { checkPreTurnBudget, recordPreLaunchFailure, resolveEffectiveRuntimeMode };
+  return { recordPreLaunchFailure, resolveEffectiveRuntimeMode };
 });
 
 /**

@@ -1,6 +1,5 @@
 import {
   AgyBotArchetypeSpec,
-  defaultAgyOperationalBudget,
   type AgyBotArchetypeHatchInput,
   type AgyBotArchetypeHatchResult,
   type AgyBotArchetypeId,
@@ -115,15 +114,6 @@ const CURATED_ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
       requireApprovalFor: ["external_write", "browser_submit", "git_push", "bot_factory"],
       allowedToolScopes: {},
     },
-    defaultBudget: defaultAgyOperationalBudget({
-      maxTokensPerRun: 120_000,
-      maxTurnsPerRun: 16,
-      maxDurationSec: 900,
-      maxDailyTokens: 600_000,
-      maxDailySpendUsd: 12,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    }),
     recommendedAppIds: ["slack", "github", "linear", "notion"],
     starterMemories: [
       {
@@ -188,15 +178,6 @@ const CURATED_ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
       requireApprovalFor: ["external_write", "browser_submit", "git_push", "bot_factory"],
       allowedToolScopes: {},
     },
-    defaultBudget: defaultAgyOperationalBudget({
-      maxTokensPerRun: 250_000,
-      maxTurnsPerRun: 28,
-      maxDurationSec: 1800,
-      maxDailyTokens: 1_500_000,
-      maxDailySpendUsd: 25,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    }),
     recommendedAppIds: ["github", "linear"],
     starterMemories: [
       {
@@ -261,15 +242,6 @@ const CURATED_ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
       requireApprovalFor: ["shell", "external_write", "browser_submit", "git_push", "bot_factory"],
       allowedToolScopes: {},
     },
-    defaultBudget: defaultAgyOperationalBudget({
-      maxTokensPerRun: 160_000,
-      maxTurnsPerRun: 18,
-      maxDurationSec: 1200,
-      maxDailyTokens: 800_000,
-      maxDailySpendUsd: 15,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    }),
     recommendedAppIds: ["github", "sentry"],
     starterMemories: [
       {
@@ -334,15 +306,6 @@ const CURATED_ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
       requireApprovalFor: ["external_write", "browser_submit", "git_push", "bot_factory"],
       allowedToolScopes: {},
     },
-    defaultBudget: defaultAgyOperationalBudget({
-      maxTokensPerRun: 180_000,
-      maxTurnsPerRun: 20,
-      maxDurationSec: 1200,
-      maxDailyTokens: 900_000,
-      maxDailySpendUsd: 15,
-      warningThresholdPct: 80,
-      onExceed: "warn",
-    }),
     recommendedAppIds: ["notion", "github"],
     starterMemories: [
       {
@@ -403,15 +366,6 @@ const CURATED_ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
       requireApprovalFor: ["external_write", "browser_submit", "git_push", "bot_factory"],
       allowedToolScopes: {},
     },
-    defaultBudget: defaultAgyOperationalBudget({
-      maxTokensPerRun: 100_000,
-      maxTurnsPerRun: 14,
-      maxDurationSec: 600,
-      maxDailyTokens: 500_000,
-      maxDailySpendUsd: 10,
-      warningThresholdPct: 80,
-      onExceed: "pause_and_ask",
-    }),
     recommendedAppIds: ["github", "linear", "slack"],
     starterMemories: [
       {
@@ -467,15 +421,6 @@ const CURATED_ARCHETYPES: ReadonlyArray<AgyBotArchetypeSpec> = [
       requireApprovalFor: ["shell", "external_write", "browser_submit", "git_push", "bot_factory"],
       allowedToolScopes: {},
     },
-    defaultBudget: defaultAgyOperationalBudget({
-      maxTokensPerRun: 140_000,
-      maxTurnsPerRun: 16,
-      maxDurationSec: 900,
-      maxDailyTokens: 700_000,
-      maxDailySpendUsd: 14,
-      warningThresholdPct: 80,
-      onExceed: "stop",
-    }),
     recommendedAppIds: ["github", "sentry", "slack"],
     starterMemories: [
       {
@@ -600,7 +545,6 @@ const make = Effect.gen(function* () {
           archetypeId: spec.id,
           fallbackModelChain,
           autoFailoverEnabled,
-          budget: input.budget ?? spec.defaultBudget,
           autonomyPolicy: input.autonomyPolicy ?? spec.autonomyPolicy,
         })
         .pipe(

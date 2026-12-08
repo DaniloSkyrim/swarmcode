@@ -39,7 +39,6 @@ import {
   AgySwarmTaskGraph,
   AgySwarmTaskNode,
   AgySwarmTimelineEvent,
-  AgySwarmUpdateBudgetsInput,
   AgySwarmWorktreeDiffInput,
   AgySwarmWorktreeDiffResult,
   AgySwarmWorktreePreviewInput,
@@ -53,14 +52,12 @@ import {
   AgyWsSwarmResumeRpc,
   AgyWsSwarmSetModelRpc,
   AgyWsSwarmSnapshotRpc,
-  AgyWsSwarmUpdateBudgetsRpc,
   AgyWsSwarmWorktreeDiffRpc,
   AgyWsSwarmWorktreePreviewRpc,
   formatAgySwarmStrategyDirective,
   parseAgyPromptCommands,
   parseAgySwarmStrategyDirective,
 } from "./agy.ts";
-import { defaultAgyOperationalBudget } from "./agyBots.ts";
 import { BotId, ThreadId } from "./baseSchemas.ts";
 
 const decodeMember = Schema.decodeSync(AgySwarmMember);
@@ -86,7 +83,6 @@ const decodeWorktreePreviewInput = Schema.decodeSync(AgySwarmWorktreePreviewInpu
 const decodeWorktreePreviewResult = Schema.decodeSync(AgySwarmWorktreePreviewResult);
 const decodeWorktreeDiffInput = Schema.decodeSync(AgySwarmWorktreeDiffInput);
 const decodeWorktreeDiffResult = Schema.decodeSync(AgySwarmWorktreeDiffResult);
-const decodeUpdateBudgetsInput = Schema.decodeSync(AgySwarmUpdateBudgetsInput);
 const decodeChannelInput = Schema.decodeSync(AgySwarmChannelInput);
 const decodeDagMutationUnknown = Schema.decodeUnknownSync(AgySwarmDagMutation);
 const decodeMutateDagInputUnknown = Schema.decodeUnknownSync(AgySwarmMutateDagInput);
@@ -104,14 +100,6 @@ const SAMPLE_FALLBACK_ENTRY = {
   },
   triggerOn: ["usage_limit" as const, "rate_limit" as const],
 };
-
-const SAMPLE_BUDGET = defaultAgyOperationalBudget({
-  maxTokensPerRun: 50_000,
-  maxTurnsPerRun: 20,
-  maxDailySpendUsd: 5.5,
-  warningThresholdPct: 80,
-  onExceed: "pause_and_ask",
-});
 
 const LEGACY_MEMBER = {
   name: "worker-1",
@@ -168,7 +156,6 @@ describe("Swarm v2 backward compatibility", () => {
     const decodedPlan = decodePlan(LEGACY_PLAN);
     expect(decodedPlan.strategy).toBeUndefined();
     expect(decodedPlan.dag).toBeUndefined();
-    expect(decodedPlan.budgets).toBeUndefined();
     expect(decodedPlan.timeline).toBeUndefined();
     expect(decodedPlan.executiveSummary).toBeUndefined();
 
@@ -301,7 +288,7 @@ describe("Swarm v2 strategy modes, Task DAG, timeline, and executive summary sch
       deletions: 24,
       commitsLanded: 1,
       verificationEvidence: ["vp test run passed"],
-      keyDecisions: ["Hoisted shared budget schemas to agy.ts for strict acyclic imports"],
+      keyDecisions: ["Hoisted shared failover schemas to agy.ts for strict acyclic imports"],
       openIssues: [],
       artifacts: [{ label: "Report", path: "shared/m4-a1.md" }],
       generatedAt: SAMPLE_TIME,
@@ -335,10 +322,6 @@ describe("Swarm v2 strategy modes, Task DAG, timeline, and executive summary sch
           ownershipConflicts: [],
           progressPercent: 100,
         },
-        budgets: {
-          swarm: SAMPLE_BUDGET,
-          defaultWorker: SAMPLE_BUDGET,
-        },
         timeline: [
           {
             id: "ev-1",
@@ -362,9 +345,6 @@ describe("Swarm v2 strategy modes, Task DAG, timeline, and executive summary sch
           fallbackModels: [SAMPLE_FALLBACK_ENTRY],
           failoverCount: 1,
           activeFailoverFrom: "gpt-5",
-          budget: SAMPLE_BUDGET,
-          budgetStatus: "warning",
-          estimatedCostUsd: 1.42,
           briefOmitted: true,
         },
       ],
@@ -381,13 +361,6 @@ describe("Swarm v2 strategy modes, Task DAG, timeline, and executive summary sch
       }),
     ).toThrow();
 
-    expect(() =>
-      decodeMember({
-        ...LEGACY_MEMBER,
-        estimatedCostUsd: -0.01,
-      }),
-    ).toThrow();
-
     const addV2 = decodeAddInput({
       threadId: SAMPLE_THREAD_ID,
       name: "worker-2",
@@ -395,7 +368,6 @@ describe("Swarm v2 strategy modes, Task DAG, timeline, and executive summary sch
       botId: SAMPLE_BOT_ID,
       fork: "coordinator",
       fallbackModels: [SAMPLE_FALLBACK_ENTRY],
-      budget: SAMPLE_BUDGET,
       taskNodeIds: ["n1", "n2"],
     });
     expect(addV2.taskNodeIds).toEqual(["n1", "n2"]);
@@ -403,7 +375,7 @@ describe("Swarm v2 strategy modes, Task DAG, timeline, and executive summary sch
 });
 
 describe("Swarm v2 RPC method keys, schemas, and Rpc.make definitions", () => {
-  it("exposes all 12 new M4 RPC method names and matching Rpc tags", () => {
+  it("exposes all M4 RPC method names and matching Rpc tags", () => {
     const expectedPairs = [
       [AGY_WS_METHODS.swarmSnapshot, "agy.swarm.snapshot", AgyWsSwarmSnapshotRpc],
       [AGY_WS_METHODS.swarmSetModel, "agy.swarm.setModel", AgyWsSwarmSetModelRpc],
@@ -419,7 +391,6 @@ describe("Swarm v2 RPC method keys, schemas, and Rpc.make definitions", () => {
       ],
       [AGY_WS_METHODS.swarmWorktreeDiff, "agy.swarm.worktreeDiff", AgyWsSwarmWorktreeDiffRpc],
       [AGY_WS_METHODS.swarmMutateDag, "agy.swarm.mutateDag", AgyWsSwarmMutateDagRpc],
-      [AGY_WS_METHODS.swarmUpdateBudgets, "agy.swarm.updateBudgets", AgyWsSwarmUpdateBudgetsRpc],
       [AGY_WS_METHODS.swarmChannel, "agy.swarm.channel", AgyWsSwarmChannelRpc],
       [
         AGY_WS_METHODS.swarmDistillLearnings,
@@ -440,7 +411,7 @@ describe("Swarm v2 RPC method keys, schemas, and Rpc.make definitions", () => {
     }
   });
 
-  it("validates surgical control, land, worktree preview/diff, budget, and channel RPC payloads", () => {
+  it("validates surgical control, land, worktree preview/diff, and channel RPC payloads", () => {
     expect(decodeSnapshotInput({ threadId: SAMPLE_THREAD_ID }).threadId).toBe(SAMPLE_THREAD_ID);
 
     expect(
@@ -582,16 +553,6 @@ describe("Swarm v2 RPC method keys, schemas, and Rpc.make definitions", () => {
         dirtyFiles: [],
       }).files,
     ).toHaveLength(1);
-
-    expect(
-      decodeUpdateBudgetsInput({
-        threadId: SAMPLE_THREAD_ID,
-        swarm: SAMPLE_BUDGET,
-        defaultWorker: null,
-        memberBudgets: { "worker-1": SAMPLE_BUDGET, "worker-2": null },
-        resetExceeded: true,
-      }).resetExceeded,
-    ).toBe(true);
 
     expect(AGY_SWARM_CHANNEL_OPS).toEqual(["create", "archive"]);
     expect(

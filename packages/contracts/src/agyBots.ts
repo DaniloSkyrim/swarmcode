@@ -1,19 +1,14 @@
 // Fork: Swarmcode Bots v2 & M3 Autonomy wire contracts (presence, profile extensions,
-// budgets, 6-archetype Hatch, structured memory, Needs You, auth handoffs, versionable
+// 6-archetype Hatch, structured memory, Needs You, auth handoffs, versionable
 // playbooks, triggers, audit trail, run control, shared spaces, and Show Me v2 workflows).
 import * as Schema from "effect/Schema";
 
 import {
-  AGY_BUDGET_WARNING_MAX_PCT,
-  AGY_BUDGET_WARNING_MIN_PCT,
   AGY_FAILOVER_TRIGGERS,
   AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
   AGY_SWARM_TITLE_MAX_LENGTH,
-  AgyBotBudgetStatus,
-  AgyBudgetExceedAction,
   AgyFailoverTrigger,
   AgyFallbackModelEntry,
-  AgyOperationalBudget,
   AgySwarmKind,
   AgySwarmMemberName,
   AgySwarmStrategyMode,
@@ -40,18 +35,12 @@ import {
 } from "./providerPolicy.ts";
 
 export {
-  AGY_BUDGET_WARNING_MAX_PCT,
-  AGY_BUDGET_WARNING_MIN_PCT,
   AGY_FAILOVER_TRIGGERS,
   AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH,
-  AgyBotBudgetStatus,
-  AgyBudgetExceedAction,
   AgyFailoverTrigger,
   AgyFallbackModelEntry,
-  AgyOperationalBudget,
 };
 
-const AGY_BUDGET_WARNING_DEFAULT_PCT = 80;
 export const AGY_FAILOVER_COOLDOWN_MIN_SEC = 30;
 export const AGY_FAILOVER_COOLDOWN_MAX_SEC = 3600;
 export const AGY_FAILOVER_COOLDOWN_DEFAULT_SEC = 120;
@@ -104,7 +93,6 @@ export const AgySpaceArtifactPath = TrimmedNonEmptyString.check(
 );
 
 const NonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0));
 const PercentageInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 
 export const AGY_BOTS_V2_WS_METHODS = {
@@ -178,7 +166,6 @@ export const AgyBotPresenceEntry = Schema.Struct({
   activeThreadId: Schema.NullOr(ThreadId),
   paused: Schema.Boolean,
   pendingNeedsYouCount: NonNegativeInt,
-  budgetStatus: AgyBotBudgetStatus,
   activeModelLabel: Schema.NullOr(Schema.String),
   failoverActive: Schema.Boolean,
   blockedReason: Schema.NullOr(Schema.String),
@@ -243,45 +230,12 @@ export const AgyBotProfileExtension = Schema.Struct({
       maximum: AGY_FAILOVER_COOLDOWN_MAX_SEC,
     }),
   ),
-  budget: AgyOperationalBudget,
   autonomyPolicy: AgyBotAutonomyPolicy,
   updatedAt: IsoDateTime,
 });
 export type AgyBotProfileExtension = typeof AgyBotProfileExtension.Type;
 
-export const AgyBotBudgetUsageSnapshot = Schema.Struct({
-  botId: BotId,
-  dayKey: TrimmedNonEmptyString,
-  dailyTokensUsed: NonNegativeInt,
-  dailySpendUsd: NonNegativeFinite,
-  dailyRunsCount: NonNegativeInt,
-  activeRunId: Schema.NullOr(TrimmedNonEmptyString),
-  activeRunTokensUsed: NonNegativeInt,
-  activeRunTurnsUsed: NonNegativeInt,
-  activeRunDurationSec: NonNegativeInt,
-  activeRunSpendUsd: NonNegativeFinite,
-  status: AgyBotBudgetStatus,
-  exceededReason: Schema.NullOr(Schema.String),
-  updatedAt: IsoDateTime,
-});
-export type AgyBotBudgetUsageSnapshot = typeof AgyBotBudgetUsageSnapshot.Type;
-
 const EPOCH_ISO: IsoDateTime = "1970-01-01T00:00:00.000Z";
-
-export function defaultAgyOperationalBudget(
-  overrides?: Partial<AgyOperationalBudget>,
-): AgyOperationalBudget {
-  return {
-    maxTokensPerRun: null,
-    maxTurnsPerRun: null,
-    maxDurationSec: null,
-    maxDailyTokens: null,
-    maxDailySpendUsd: null,
-    warningThresholdPct: AGY_BUDGET_WARNING_DEFAULT_PCT,
-    onExceed: "pause_and_ask",
-    ...overrides,
-  };
-}
 
 export function defaultAgyAutonomyPolicy(
   overrides?: Partial<AgyBotAutonomyPolicy>,
@@ -306,32 +260,9 @@ export function defaultAgyBotProfileExtension(
     fallbackModelChain: [],
     autoFailoverEnabled: false,
     failoverCooldownSec: AGY_FAILOVER_COOLDOWN_DEFAULT_SEC,
-    budget: defaultAgyOperationalBudget(),
     autonomyPolicy: defaultAgyAutonomyPolicy(),
     updatedAt,
     ...overrides,
-  };
-}
-
-export function defaultAgyBotBudgetUsageSnapshot(
-  botId: BotId,
-  dayKey: string,
-  updatedAt: IsoDateTime = EPOCH_ISO,
-): AgyBotBudgetUsageSnapshot {
-  return {
-    botId,
-    dayKey,
-    dailyTokensUsed: 0,
-    dailySpendUsd: 0,
-    dailyRunsCount: 0,
-    activeRunId: null,
-    activeRunTokensUsed: 0,
-    activeRunTurnsUsed: 0,
-    activeRunDurationSec: 0,
-    activeRunSpendUsd: 0,
-    status: "ok",
-    exceededReason: null,
-    updatedAt,
   };
 }
 
@@ -342,7 +273,6 @@ export type AgyBotProfileGetInput = typeof AgyBotProfileGetInput.Type;
 
 export const AgyBotProfileGetResult = Schema.Struct({
   profile: AgyBotProfileExtension,
-  usage: AgyBotBudgetUsageSnapshot,
 });
 export type AgyBotProfileGetResult = typeof AgyBotProfileGetResult.Type;
 
@@ -364,14 +294,12 @@ export const AgyBotProfileUpdateInput = Schema.Struct({
       }),
     ),
   ),
-  budget: Schema.optional(AgyOperationalBudget),
   autonomyPolicy: Schema.optional(AgyBotAutonomyPolicy),
 });
 export type AgyBotProfileUpdateInput = typeof AgyBotProfileUpdateInput.Type;
 
 export const AgyBotProfileUpdateResult = Schema.Struct({
   profile: AgyBotProfileExtension,
-  usage: AgyBotBudgetUsageSnapshot,
 });
 export type AgyBotProfileUpdateResult = typeof AgyBotProfileUpdateResult.Type;
 
@@ -595,7 +523,6 @@ export const AgyBotArchetypeSpec = Schema.Struct({
   defaultRuntimeMode: Schema.NullOr(RuntimeMode),
   rolePrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(32_768)),
   autonomyPolicy: AgyBotAutonomyPolicy,
-  defaultBudget: AgyOperationalBudget,
   recommendedAppIds: Schema.Array(TrimmedNonEmptyString),
   starterMemories: Schema.Array(AgyBotStarterMemory),
   starterPlaybooks: Schema.Array(AgyBotStarterPlaybook),
@@ -625,7 +552,6 @@ export const AgyBotArchetypeHatchInput = Schema.Struct({
     ),
   ),
   autoFailoverEnabled: Schema.optional(Schema.Boolean),
-  budget: Schema.optional(AgyOperationalBudget),
   autonomyPolicy: Schema.optional(AgyBotAutonomyPolicy),
   projectIds: Schema.optional(Schema.Array(ProjectId)),
   connectedAppIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
@@ -675,7 +601,6 @@ export const AgyNeedsYouQuickActionType = Schema.Literals([
   "cancel_handoff",
   "retry",
   "switch_fallback_model",
-  "extend_budget_resume",
   "redirect",
   "land_worktree",
   "apply_learnings",
@@ -768,14 +693,6 @@ export const AgyNeedsYouSubscribeInput = Schema.Struct({
 });
 export type AgyNeedsYouSubscribeInput = typeof AgyNeedsYouSubscribeInput.Type;
 
-const AgyNeedsYouBudgetExtension = Schema.Struct({
-  addTokensPerRun: Schema.optional(PositiveInt),
-  addTurnsPerRun: Schema.optional(PositiveInt),
-  addDurationSec: Schema.optional(PositiveInt),
-  addDailyTokens: Schema.optional(PositiveInt),
-  addDailySpendUsd: Schema.optional(PositiveFinite),
-});
-
 export const AgyNeedsYouResolveInput = Schema.Struct({
   itemId: TrimmedNonEmptyString,
   actionType: AgyNeedsYouQuickActionType,
@@ -784,7 +701,6 @@ export const AgyNeedsYouResolveInput = Schema.Struct({
   answers: Schema.optional(ProviderUserInputAnswers),
   instruction: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8_192))),
   modelSelection: Schema.optional(ModelSelection),
-  budgetExtension: Schema.optional(AgyNeedsYouBudgetExtension),
   handoffNote: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
   payload: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
@@ -1087,7 +1003,6 @@ export const AgyBotExecutionStatus = Schema.Literals([
   "completed",
   "failed",
   "cancelled",
-  "budget_stopped",
 ]);
 export type AgyBotExecutionStatus = typeof AgyBotExecutionStatus.Type;
 

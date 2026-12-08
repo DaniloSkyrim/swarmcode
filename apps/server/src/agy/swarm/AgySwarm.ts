@@ -5,10 +5,8 @@ import {
   AGY_SWARM_TITLE_MAX_LENGTH,
   type AgyActiveSwarm,
   type AgyActiveSwarmsSnapshot,
-  type AgyBotBudgetStatus,
   type AgyFailoverTrigger,
   type AgyFallbackModelEntry,
-  type AgyOperationalBudget,
   type AgySwarmDagMutation,
   type AgySwarmExecutiveSummary,
   type AgySwarmKind,
@@ -91,11 +89,7 @@ import { classifyFailoverError } from "../bots/failoverClassifier.ts";
 import * as Board from "./swarmBoard.ts";
 import type { SwarmConsolidationSourceData } from "./swarmConsolidationCore.ts";
 import { applyDagMutation, detectOwnershipDrift } from "./swarmDag.ts";
-import {
-  AGY_SWARM_BUDGET_PRESETS,
-  type AgySwarmBudgetPreset,
-  createInitialStrategyDagSkeleton,
-} from "./swarmModes.ts";
+import { createInitialStrategyDagSkeleton } from "./swarmModes.ts";
 import {
   buildSwarmCheckpointRecord,
   computeRestartWakePlan,
@@ -134,7 +128,6 @@ export interface AddWorkerSpec {
   readonly manager?: boolean | undefined;
   readonly botId?: BotId | undefined;
   readonly fallbackModels?: ReadonlyArray<AgyFallbackModelEntry> | undefined;
-  readonly budget?: AgyOperationalBudget | undefined;
   readonly taskNodeIds?: ReadonlyArray<string> | undefined;
 }
 
@@ -153,7 +146,6 @@ export interface AddSwarmMetaInput {
   readonly finalAudit?: AgySwarmPlan["finalAudit"] | undefined;
   readonly strategy?: AgySwarmStrategyMode | undefined;
   readonly dag?: AgySwarmPlan["dag"] | undefined;
-  readonly budgets?: AgySwarmPlan["budgets"] | undefined;
   readonly wakePolicy?: AgySwarmWakePolicy | undefined;
   readonly batchWakeTimeoutSec?: number | undefined;
 }
@@ -174,7 +166,6 @@ export type AddInput = (
       readonly manager?: boolean | undefined;
       readonly botId?: BotId | undefined;
       readonly fallbackModels?: ReadonlyArray<AgyFallbackModelEntry> | undefined;
-      readonly budget?: AgyOperationalBudget | undefined;
       readonly taskNodeIds?: ReadonlyArray<string> | undefined;
       readonly workers?: undefined;
     }
@@ -231,13 +222,6 @@ export interface WorktreeDiffInput {
   readonly maxBytes?: number | undefined;
 }
 
-export interface UpdateBudgetsInput {
-  readonly swarm?: AgyOperationalBudget | null | undefined;
-  readonly defaultWorker?: AgyOperationalBudget | null | undefined;
-  readonly memberBudgets?: Readonly<Record<string, AgyOperationalBudget | null>> | undefined;
-  readonly resetExceeded?: boolean | undefined;
-}
-
 export interface ChannelInput {
   readonly op: "create" | "join" | "leave" | "archive" | "list";
   readonly channel?: string | undefined;
@@ -258,7 +242,6 @@ export interface PlanUpdateInput {
   readonly finalAudit?: AgySwarmPlan["finalAudit"] | undefined;
   readonly strategy?: AgySwarmStrategyMode | undefined;
   readonly dag?: AgySwarmPlan["dag"] | undefined;
-  readonly budgets?: AgySwarmPlan["budgets"] | undefined;
   readonly timeline?: AgySwarmPlan["timeline"] | undefined;
   readonly executiveSummary?: AgySwarmPlan["executiveSummary"] | undefined;
 }
@@ -400,10 +383,6 @@ export interface AgySwarmShape {
     callerThreadId: ThreadId,
     mutation: AgySwarmDagMutation,
   ) => Effect.Effect<AgySwarmMutateDagResult, AgySwarmError>;
-  readonly updateBudgets: (
-    callerThreadId: ThreadId,
-    input: UpdateBudgetsInput,
-  ) => Effect.Effect<string, AgySwarmError>;
   readonly userSetModel: (
     threadId: ThreadId,
     input: SetModelInput,
@@ -440,10 +419,6 @@ export interface AgySwarmShape {
     threadId: ThreadId,
     mutation: AgySwarmDagMutation,
   ) => Effect.Effect<AgySwarmMutateDagResult, AgySwarmError>;
-  readonly userUpdateBudgets: (
-    threadId: ThreadId,
-    input: UpdateBudgetsInput,
-  ) => Effect.Effect<string, AgySwarmError>;
   readonly userChannel: (
     threadId: ThreadId,
     input: {
@@ -471,14 +446,6 @@ export interface AgySwarmShape {
       readonly boardAlertText?: string | undefined;
     },
   ) => Effect.Effect<void, AgySwarmError>;
-  readonly updateMemberBudgetState?: (
-    threadId: ThreadId,
-    input: {
-      readonly name: string;
-      readonly budgetStatus: AgyBotBudgetStatus;
-      readonly estimatedCostUsd: number;
-    },
-  ) => Effect.Effect<void, AgySwarmError>;
   readonly memberForThread?: (threadId: ThreadId) => Effect.Effect<{
     readonly swarmId: string;
     readonly memberName: string;
@@ -495,7 +462,6 @@ export interface AgySwarmShape {
     readonly originBotId: BotId;
     readonly originThreadId: ThreadId;
     readonly goal: string;
-    readonly budgets?: AgySwarmPlan["budgets"] | undefined;
   }) => Effect.Effect<{ readonly swarmId: string; readonly title: string }, AgySwarmError>;
   readonly setConsolidationState?: (
     threadId: ThreadId,
@@ -537,7 +503,6 @@ const activeCoordinatorsByStateDir = new Map<string, Map<string, AgySwarmKind>>(
 const activeSwarmThreadsByStateDir = new Map<string, Set<string>>();
 const pendingSwarmKindByStateDir = new Map<string, Map<string, AgySwarmKind>>();
 const pendingSwarmStrategyByStateDir = new Map<string, Map<string, AgySwarmStrategyMode>>();
-const pendingSwarmBudgetByStateDir = new Map<string, Map<string, AgySwarmBudgetPreset>>();
 const pendingSwarmKindListenersByStateDir = new Map<
   string,
   Set<(threadId: ThreadId, kind: AgySwarmKind) => void>
@@ -574,13 +539,12 @@ export const onPendingSwarmKind = (
   };
 };
 
-/** Remembers `/boost`, `/teamwork`, or `/swarm` (plus optional `--strategy=` and `--budget=`) so `ensureSwarm` applies them. */
+/** Remembers `/boost`, `/teamwork`, or `/swarm` (plus optional `--strategy=`) so `ensureSwarm` applies them. */
 export const rememberPendingSwarmKind = (
   stateDir: string,
   threadId: ThreadId,
   kind: AgySwarmKind,
   strategy?: AgySwarmStrategyMode | null,
-  budgetPreset?: AgySwarmBudgetPreset | null,
 ): void => {
   let byThread = pendingSwarmKindByStateDir.get(stateDir);
   if (byThread === undefined) {
@@ -602,18 +566,6 @@ export const rememberPendingSwarmKind = (
     if (stratByThread.size > MAX_PENDING_KIND_ENTRIES) {
       const oldest = stratByThread.keys().next().value;
       if (oldest !== undefined) stratByThread.delete(oldest);
-    }
-  }
-  if (budgetPreset != null) {
-    let budgetByThread = pendingSwarmBudgetByStateDir.get(stateDir);
-    if (budgetByThread === undefined) {
-      budgetByThread = new Map<string, AgySwarmBudgetPreset>();
-      pendingSwarmBudgetByStateDir.set(stateDir, budgetByThread);
-    }
-    budgetByThread.set(threadId, budgetPreset);
-    if (budgetByThread.size > MAX_PENDING_KIND_ENTRIES) {
-      const oldest = budgetByThread.keys().next().value;
-      if (oldest !== undefined) budgetByThread.delete(oldest);
     }
   }
   const listeners = pendingSwarmKindListenersByStateDir.get(stateDir);
@@ -639,16 +591,6 @@ const consumePendingSwarmStrategy = (
   const strategy = byThread?.get(threadId);
   if (strategy !== undefined) byThread?.delete(threadId);
   return strategy;
-};
-
-const consumePendingSwarmBudget = (
-  stateDir: string,
-  threadId: ThreadId,
-): AgySwarmBudgetPreset | undefined => {
-  const byThread = pendingSwarmBudgetByStateDir.get(stateDir);
-  const preset = byThread?.get(threadId);
-  if (preset !== undefined) byThread?.delete(threadId);
-  return preset;
 };
 
 const isServerCompactionRun = (run: { readonly userMessageId?: string | undefined }): boolean =>
@@ -809,9 +751,6 @@ const fingerprint = (snapshot: AgySwarmSnapshot | null) =>
               member.botBeePersonality ? JSON.stringify(member.botBeePersonality) : "",
               member.failoverCount ?? 0,
               member.activeFailoverFrom ?? "",
-              member.budgetStatus ?? "",
-              member.estimatedCostUsd ?? 0,
-              member.budget ? JSON.stringify(member.budget) : "",
               member.fallbackModels ? JSON.stringify(member.fallbackModels) : "",
               member.brief === null ? "" : sha256Text(member.brief),
               member.worktreePath ?? "",
@@ -2111,15 +2050,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     if (pendingStrategy !== undefined) {
       swarm.pendingStrategy = pendingStrategy;
     }
-    const pendingBudgetPreset = consumePendingSwarmBudget(config.stateDir, threadId);
-    if (pendingBudgetPreset !== undefined) {
-      swarm.plan = {
-        goal: { title: swarm.title, line: swarm.title },
-        tasks: {},
-        threads: [],
-        budgets: { swarm: AGY_SWARM_BUDGET_PRESETS[pendingBudgetPreset] },
-      };
-    }
     swarms.set(swarm.id, swarm);
     byThread.set(threadId, swarm.id);
     attachPendingSubscribers(threadId, swarm.id);
@@ -2526,11 +2456,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         ...(member.failoverCount !== undefined ? { failoverCount: member.failoverCount } : {}),
         ...(member.activeFailoverFrom !== undefined
           ? { activeFailoverFrom: member.activeFailoverFrom }
-          : {}),
-        ...(member.budget !== undefined ? { budget: member.budget } : {}),
-        ...(member.budgetStatus !== undefined ? { budgetStatus: member.budgetStatus } : {}),
-        ...(member.estimatedCostUsd !== undefined
-          ? { estimatedCostUsd: member.estimatedCostUsd }
           : {}),
       };
     });
@@ -3596,7 +3521,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           manager: input.manager,
           botId: input.botId,
           fallbackModels: input.fallbackModels,
-          budget: input.budget,
           taskNodeIds: input.taskNodeIds,
         });
       }
@@ -3614,8 +3538,7 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
       input.rounds !== undefined ||
       input.finalAudit !== undefined ||
       input.strategy !== undefined ||
-      input.dag !== undefined ||
-      input.budgets !== undefined;
+      input.dag !== undefined;
 
     // Phase 1: validate and reserve worker names under the swarm lock, then release the lock
     // before performing parallel thread/worktree launches so board I/O stays responsive.
@@ -3682,7 +3605,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           readonly botBeePersonality?: BotBeePersonality | null | undefined;
           readonly supervisedBot?: boolean | undefined;
           readonly fallbackModels?: ReadonlyArray<AgyFallbackModelEntry> | undefined;
-          readonly budget?: AgyOperationalBudget | undefined;
           readonly taskNodeIds?: ReadonlyArray<string> | undefined;
         }> = [];
 
@@ -3731,7 +3653,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                 readonly bee: BotBeePersonality | null;
                 readonly preferredModelSelection: ModelSelection | null;
                 readonly fallbackModels?: ReadonlyArray<AgyFallbackModelEntry> | undefined;
-                readonly budget?: AgyOperationalBudget | undefined;
                 readonly supervised: boolean;
               }
             | undefined;
@@ -3778,7 +3699,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               ...(botProfile !== null && botProfile.fallbackModelChain.length > 0
                 ? { fallbackModels: botProfile.fallbackModelChain }
                 : {}),
-              ...(botProfile !== null ? { budget: botProfile.budget } : {}),
               supervised:
                 botProfile !== null &&
                 (botProfile.autonomyPolicy.level === "supervised" ||
@@ -3799,7 +3719,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
                   yield* getCachedProviders(),
                 );
           const effectiveFallbackModels = raw.fallbackModels ?? recruitedBot?.fallbackModels;
-          const effectiveBudget = raw.budget ?? recruitedBot?.budget;
           const owns = (raw.owns ?? [])
             .map((entry) => entry.trim())
             .filter((entry) => entry.length > 0);
@@ -3830,7 +3749,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             ...(effectiveFallbackModels !== undefined
               ? { fallbackModels: effectiveFallbackModels }
               : {}),
-            ...(effectiveBudget !== undefined ? { budget: effectiveBudget } : {}),
             ...(raw.taskNodeIds !== undefined ? { taskNodeIds: raw.taskNodeIds } : {}),
           });
         }
@@ -3973,7 +3891,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             ...(spec.fallbackModels !== undefined
               ? { fallbackModels: [...spec.fallbackModels] }
               : {}),
-            ...(spec.budget !== undefined ? { budget: spec.budget } : {}),
             scratchDir: null,
             channels: [...spec.channels],
             brief: spec.brief,
@@ -4200,7 +4117,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               ...(spec.fallbackModels !== undefined
                 ? { fallbackModels: [...spec.fallbackModels] }
                 : {}),
-              ...(spec.budget !== undefined ? { budget: spec.budget } : {}),
               scratchDir,
               channels: [...spec.channels],
               brief: spec.brief,
@@ -4281,7 +4197,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               (strategy !== undefined
                 ? createInitialStrategyDagSkeleton(strategy, goal.title)
                 : undefined);
-            const budgets = input.budgets ?? existing?.budgets;
             const timeline = existing?.timeline;
             const executiveSummary = existing?.executiveSummary;
             swarm.plan = {
@@ -4297,7 +4212,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
               ...(finalAudit === undefined ? {} : { finalAudit }),
               ...(strategy === undefined ? {} : { strategy }),
               ...(dag === undefined ? {} : { dag }),
-              ...(budgets === undefined ? {} : { budgets }),
               ...(timeline === undefined ? {} : { timeline }),
               ...(executiveSummary === undefined ? {} : { executiveSummary }),
             };
@@ -5236,7 +5150,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
         const finalAudit = input.finalAudit ?? existing?.finalAudit;
         const strategy = input.strategy ?? existing?.strategy ?? swarm.pendingStrategy;
         const dag = input.dag ?? existing?.dag;
-        const budgets = input.budgets ?? existing?.budgets;
         const timeline = input.timeline ?? existing?.timeline;
         const executiveSummary = input.executiveSummary ?? existing?.executiveSummary;
         swarm.plan = {
@@ -5252,7 +5165,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
           ...(finalAudit === undefined ? {} : { finalAudit }),
           ...(strategy === undefined ? {} : { strategy }),
           ...(dag === undefined ? {} : { dag }),
-          ...(budgets === undefined ? {} : { budgets }),
           ...(timeline === undefined ? {} : { timeline }),
           ...(executiveSummary === undefined ? {} : { executiveSummary }),
         };
@@ -6129,80 +6041,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     },
   );
 
-  const updateBudgets: AgySwarmShape["updateBudgets"] = Effect.fn("AgySwarm.updateBudgets")(
-    function* (callerThreadId, input) {
-      return yield* withEnsuredSwarmLock(callerThreadId, ({ swarm, member: caller }) =>
-        Effect.gen(function* () {
-          if (caller.readOnly === true || !Board.canManageSwarm(caller)) {
-            return yield* refuse("Only the coordinator or a delegated manager may update budgets.");
-          }
-          const plan = ensureSwarmPlan(swarm);
-          const nextPlanBudgets: {
-            swarm?: AgyOperationalBudget;
-            defaultWorker?: AgyOperationalBudget;
-          } = {
-            ...(plan.budgets?.swarm ? { swarm: plan.budgets.swarm } : {}),
-            ...(plan.budgets?.defaultWorker ? { defaultWorker: plan.budgets.defaultWorker } : {}),
-          };
-          if (input.swarm === null) {
-            delete nextPlanBudgets.swarm;
-          } else if (input.swarm !== undefined) {
-            nextPlanBudgets.swarm = input.swarm;
-          }
-          if (input.defaultWorker === null) {
-            delete nextPlanBudgets.defaultWorker;
-          } else if (input.defaultWorker !== undefined) {
-            nextPlanBudgets.defaultWorker = input.defaultWorker;
-          }
-          swarm.plan = { ...plan, budgets: nextPlanBudgets };
-
-          if (input.memberBudgets !== undefined) {
-            for (const [memberName, budget] of Object.entries(input.memberBudgets)) {
-              const target = Board.memberByName(swarm, memberName);
-              if (target === undefined) continue;
-              if (budget === null) {
-                delete target.budget;
-              } else {
-                target.budget = budget;
-              }
-            }
-          }
-          const unpausedTargets: Board.StoredMember[] = [];
-          if (input.resetExceeded === true) {
-            for (const member of swarm.members) {
-              if (member.budgetStatus === "exceeded") {
-                member.budgetStatus = "ok";
-                if (member.paused === true) {
-                  delete member.paused;
-                  quotaAlertedThreads.delete(member.threadId);
-                  if (member.role !== "coordinator" && Board.isLive(member)) {
-                    unpausedTargets.push(member);
-                  }
-                }
-              }
-            }
-          }
-          const now = yield* nowIso;
-          appendTimelineEvent(swarm, {
-            id: `budget:${now}`,
-            kind: "decision",
-            title: "Updated swarm operational budgets",
-            member: caller.name,
-            at: now,
-          });
-          yield* save(swarm);
-          if (unpausedTargets.length > 0) {
-            const nonce = yield* randomUuidV4;
-            for (const target of unpausedTargets) {
-              yield* wakeResumedMember(swarm, caller, target, nonce);
-            }
-          }
-          return "Swarm budgets updated.";
-        }),
-      );
-    },
-  );
-
   const applyMemberFailover: NonNullable<AgySwarmShape["applyMemberFailover"]> = Effect.fn(
     "AgySwarm.applyMemberFailover",
   )(function* (threadId, input) {
@@ -6283,31 +6121,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     );
   });
 
-  const updateMemberBudgetState: NonNullable<AgySwarmShape["updateMemberBudgetState"]> = Effect.fn(
-    "AgySwarm.updateMemberBudgetState",
-  )(function* (threadId, input) {
-    const swarmId = byThread.get(threadId);
-    if (swarmId === undefined) return;
-    yield* withSwarmLock(
-      swarmId,
-      Effect.gen(function* () {
-        const swarm = swarms.get(swarmId);
-        if (swarm === undefined) return;
-        const target = Board.memberByName(swarm, input.name);
-        if (target === undefined) return;
-        if (
-          target.budgetStatus === input.budgetStatus &&
-          target.estimatedCostUsd === input.estimatedCostUsd
-        ) {
-          return;
-        }
-        target.budgetStatus = input.budgetStatus;
-        target.estimatedCostUsd = input.estimatedCostUsd;
-        yield* save(swarm);
-      }),
-    );
-  });
-
   const withCoordinatorOf = <A>(
     threadId: ThreadId,
     run: (coordinatorThreadId: ThreadId) => Effect.Effect<A, AgySwarmError>,
@@ -6334,8 +6147,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     withCoordinatorOf(threadId, (coordId) => worktreeDiff(coordId, input));
   const userMutateDag: AgySwarmShape["userMutateDag"] = (threadId, mutation) =>
     withCoordinatorOf(threadId, (coordId) => mutateDag(coordId, mutation));
-  const userUpdateBudgets: AgySwarmShape["userUpdateBudgets"] = (threadId, input) =>
-    withCoordinatorOf(threadId, (coordId) => updateBudgets(coordId, input));
   const userChannel: AgySwarmShape["userChannel"] = (threadId, input) =>
     withCoordinatorOf(threadId, (coordId) =>
       channel(coordId, { op: input.op, channel: input.channel, topic: input.topic }),
@@ -7393,7 +7204,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
             threads: [],
             strategy: input.strategy,
             dag: createInitialStrategyDagSkeleton(input.strategy, input.goal),
-            ...(input.budgets !== undefined ? { budgets: input.budgets } : {}),
           };
           yield* recordSwarmBotThread({
             threadId: input.coordinatorThreadId,
@@ -7514,7 +7324,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     worktreePreview,
     worktreeDiff,
     mutateDag,
-    updateBudgets,
     userPost,
     userKill,
     userRetry,
@@ -7528,7 +7337,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     userWorktreePreview,
     userWorktreeDiff,
     userMutateDag,
-    userUpdateBudgets,
     userChannel,
     renameFromUi,
     loadPosts,
@@ -7539,7 +7347,6 @@ const make = Effect.fn("AgySwarm.make")(function* (tuning?: AgySwarmTuning) {
     activeChanges,
     applyMemberFailover,
     recordRecoveryEvent,
-    updateMemberBudgetState,
     memberForThread,
     initializeEscalatedSwarm,
     setConsolidationState,

@@ -882,11 +882,9 @@ describe("AgyNeedsYouService", () => {
   );
 
   it.effect(
-    "resolves stateless Swarm Needs You actions (extend_budget_resume, redirect, switch_fallback_model) via AgySwarm and skips auth resource release when dismissing terminal items",
+    "resolves stateless Swarm Needs You actions (redirect, switch_fallback_model) via AgySwarm and skips auth resource release when dismissing terminal items",
     () =>
       Effect.gen(function* () {
-        const budgetUpdates: Array<AgySwarm.UpdateBudgetsInput> = [];
-        const resumed: Array<AgySwarm.ResumeInput> = [];
         const redirected: Array<AgySwarm.RedirectInput> = [];
         const modelSwitched: Array<AgySwarm.SetModelInput> = [];
         let clearGateCalls = 0;
@@ -908,26 +906,6 @@ describe("AgyNeedsYouService", () => {
                 goal: { title: "Ship", line: "M4" },
                 tasks: {},
                 threads: [],
-                budgets: {
-                  swarm: {
-                    maxTokensPerRun: 100_000,
-                    maxTurnsPerRun: 20,
-                    maxDurationSec: 600,
-                    maxDailyTokens: null,
-                    maxDailySpendUsd: null,
-                    warningThresholdPct: 80,
-                    onExceed: "pause_and_ask" as const,
-                  },
-                  defaultWorker: {
-                    maxTokensPerRun: 40_000,
-                    maxTurnsPerRun: 10,
-                    maxDurationSec: 300,
-                    maxDailyTokens: null,
-                    maxDailySpendUsd: null,
-                    warningThresholdPct: 80,
-                    onExceed: "pause_and_ask" as const,
-                  },
-                },
               },
               channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
               members: [
@@ -968,14 +946,6 @@ describe("AgyNeedsYouService", () => {
               posts: [],
               head: 0,
             }),
-          userUpdateBudgets: (_tid: ThreadId, input: AgySwarm.UpdateBudgetsInput) => {
-            budgetUpdates.push(input);
-            return Effect.succeed("updated");
-          },
-          userResume: (_tid: ThreadId, input: AgySwarm.ResumeInput) => {
-            resumed.push(input);
-            return Effect.succeed("resumed");
-          },
           userRedirect: (_tid: ThreadId, input: AgySwarm.RedirectInput) => {
             redirected.push(input);
             return Effect.succeed("redirected");
@@ -1043,30 +1013,7 @@ describe("AgyNeedsYouService", () => {
         yield* Effect.gen(function* () {
           const ny = yield* AgyNeedsYouService.AgyNeedsYouService;
 
-          // 1. extend_budget_resume on stateless swarm item (botId: null)
-          const budgetItem = yield* ny.upsertItem({
-            id: "swarm-budget:swarm-ny-1:builder",
-            kind: "failure_alert",
-            source: "swarm",
-            priority: "critical",
-            swarmId: "swarm-ny-1",
-            memberName,
-            threadId: workerThreadId,
-            title: "Swarm budget exceeded (builder)",
-            summary: "Exceeded 40,000 tokens",
-          });
-          const extended = yield* ny.resolve({
-            itemId: budgetItem.id,
-            actionType: "extend_budget_resume",
-          });
-          expect(extended.resolved).toBe(true);
-          expect(budgetUpdates).toHaveLength(1);
-          expect(budgetUpdates[0]?.resetExceeded).toBe(true);
-          expect(budgetUpdates[0]?.memberBudgets?.builder?.maxTokensPerRun).toBe(90_000);
-          expect(resumed).toHaveLength(1);
-          expect(resumed[0]?.name).toBe("builder");
-
-          // 2. redirect on stateless swarm item (botId: null)
+          // 1. redirect on stateless swarm item (botId: null)
           const loopItem = yield* ny.upsertItem({
             id: "swarm-loop:swarm-ny-1:builder:tool",
             kind: "failure_alert",

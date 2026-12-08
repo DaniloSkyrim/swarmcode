@@ -61,12 +61,10 @@ it.effect("creates agy.sqlite with WAL/FK/busy_timeout pragmas and all tables id
         assert.deepEqual(
           tables.map((row) => row.name),
           [
-            "agy_bot_budget_usage",
             "agy_bot_executions",
             "agy_bot_memory_entries",
             "agy_bot_memory_fts",
             "agy_bot_profiles",
-            "agy_bot_run_usage",
             "agy_bot_triggers",
             "agy_needs_you_items",
             "agy_playbook_versions",
@@ -309,14 +307,6 @@ it.effect(
           VALUES (${`th-${target}`}, ${target}, 'swarm-1', 'worker-1', 0, ${NOW})
         `;
           yield* db.sql`
-          INSERT INTO agy_bot_budget_usage (bot_id, day_key, daily_tokens_used, updated_at)
-          VALUES (${target}, '2026-12-07', 1200, ${NOW})
-        `;
-          yield* db.sql`
-          INSERT INTO agy_bot_run_usage (run_id, bot_id, day_key, tokens_used, turns_used, active, updated_at)
-          VALUES (${`run-${target}`}, ${target}, '2026-12-07', 600, 1, 1, ${NOW})
-        `;
-          yield* db.sql`
           INSERT INTO agy_bot_executions (
             id, bot_id, thread_id, trigger_kind, trigger_label, status, started_at
           ) VALUES (
@@ -345,17 +335,7 @@ it.effect(
           deletedMemories: 1,
           deletedPlaybookVersions: 1,
           deletedSwarmThreads: 1,
-          deletedBudgetUsageRows: 1,
-          deletedRunUsageRows: 1,
         });
-
-        const remainingRunUsage = yield* db.sql<{ readonly bot_id: string }>`
-          SELECT bot_id FROM agy_bot_run_usage
-        `;
-        assert.deepEqual(
-          remainingRunUsage.map((row) => row.bot_id),
-          [botB],
-        );
 
         // Resolved Needs You item and execution audit trail remain preserved.
         const remainingNeedsYou = yield* db.sql<{ readonly id: string }>`

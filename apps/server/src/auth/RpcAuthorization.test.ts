@@ -106,7 +106,6 @@ describe("RPC authorization scopes", () => {
       AGY_WS_METHODS.swarmResume,
       AGY_WS_METHODS.swarmRedirect,
       AGY_WS_METHODS.swarmMutateDag,
-      AGY_WS_METHODS.swarmUpdateBudgets,
       AGY_WS_METHODS.swarmChannel,
     ]) {
       expect(requiredScopeForRpcMethod(operateMethod)).toBe(AuthOrchestrationOperateScope);

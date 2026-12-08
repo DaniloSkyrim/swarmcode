@@ -6,7 +6,6 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-  defaultAgyOperationalBudget,
   type AgyBotPresenceEntry,
   type AgyBotPresenceState,
   type AgyNeedsYouItem,
@@ -20,9 +19,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   SWARM_STRATEGY_PRESETS,
   botThreadOwners,
-  computeBudgetUtilization,
   computeDagLayout,
-  computeSwarmBudgetBurn,
   computeSwarmProgress,
   dedupeNeedsYouNotificationKeys,
   filterNeedsYouItems,
@@ -60,7 +57,6 @@ function makeServerPresence(overrides: Partial<AgyBotPresenceEntry> = {}): AgyBo
     activeThreadId: null,
     paused: false,
     pendingNeedsYouCount: 0,
-    budgetStatus: "ok",
     activeModelLabel: "Claude Sonnet",
     failoverActive: false,
     blockedReason: null,
@@ -121,8 +117,7 @@ describe("resolveUnifiedBotPresence", () => {
         activeRoutineId: state === "running_routine" ? "routine-1" : null,
         activeRoutineName: state === "running_routine" ? "Morning Sweep" : null,
         pendingNeedsYouCount: state === "waiting_approval" ? 3 : 0,
-        blockedReason: state === "blocked" ? "Daily token cap exceeded" : null,
-        budgetStatus: state === "blocked" ? "exceeded" : "ok",
+        blockedReason: state === "blocked" ? "Model usage limit reached" : null,
       });
 
       const resolved = resolveUnifiedBotPresence({
@@ -143,7 +138,7 @@ describe("resolveUnifiedBotPresence", () => {
         expect(resolved.pendingApprovalsCount).toBe(3);
       }
       if (state === "blocked") {
-        expect(resolved.blockedReason).toBe("Daily token cap exceeded");
+        expect(resolved.blockedReason).toBe("Model usage limit reached");
       }
     }
   });
@@ -484,81 +479,6 @@ describe("summarizePresenceCounts", () => {
   });
 });
 
-describe("computeBudgetUtilization", () => {
-  const zeroUsage = {
-    dailyTokensUsed: 0,
-    dailySpendUsd: 0,
-    activeRunTokensUsed: 0,
-    activeRunTurnsUsed: 0,
-    activeRunDurationSec: 0,
-  };
-
-  it("returns ok with null percent when no budget caps are configured", () => {
-    const result = computeBudgetUtilization(defaultAgyOperationalBudget(), {
-      ...zeroUsage,
-      dailyTokensUsed: 250_000,
-      dailySpendUsd: 4.5,
-    });
-    expect(result.status).toBe("ok");
-    expect(result.hasConfiguredLimit).toBe(false);
-    expect(result.maxPercent).toBeNull();
-    expect(result.clampedMaxPercent).toBeNull();
-    expect(result.limitingDimension).toBeNull();
-  });
-
-  it("handles floating-point warning threshold ratios (0.24 / 0.30 = 80%) and below-threshold ok", () => {
-    const budget = defaultAgyOperationalBudget({
-      maxDailySpendUsd: 0.3,
-      warningThresholdPct: 80,
-    });
-
-    const atWarning = computeBudgetUtilization(budget, {
-      ...zeroUsage,
-      dailySpendUsd: 0.24,
-    });
-    expect(atWarning.status).toBe("warning");
-    expect(atWarning.maxPercent).toBe(80);
-    expect(atWarning.limitingDimension).toBe("dailySpendUsd");
-
-    const belowWarning = computeBudgetUtilization(budget, {
-      ...zeroUsage,
-      dailySpendUsd: 0.23,
-    });
-    expect(belowWarning.status).toBe("ok");
-    expect(belowWarning.maxPercent).toBe(76.67);
-  });
-
-  it("detects exceeded overshoot, clamps progress bar to 100, and sanitizes negative/NaN usage", () => {
-    const budget = defaultAgyOperationalBudget({
-      maxTokensPerRun: 10_000,
-      maxTurnsPerRun: 10,
-      maxDurationSec: 300,
-      maxDailyTokens: 100_000,
-      maxDailySpendUsd: 20,
-      warningThresholdPct: 80,
-    });
-
-    const exceeded = computeBudgetUtilization(budget, {
-      dailyTokensUsed: 85_000,
-      dailySpendUsd: Number.NaN,
-      activeRunTokensUsed: 15_000,
-      activeRunTurnsUsed: -5,
-      activeRunDurationSec: 150,
-    });
-
-    expect(exceeded.status).toBe("exceeded");
-    expect(exceeded.hasConfiguredLimit).toBe(true);
-    expect(exceeded.limitingDimension).toBe("runTokens");
-    expect(exceeded.maxPercent).toBe(150);
-    expect(exceeded.clampedMaxPercent).toBe(100);
-    expect(exceeded.dimensions.runTokens.status).toBe("exceeded");
-    expect(exceeded.dimensions.dailyTokens.status).toBe("warning");
-    expect(exceeded.dimensions.dailySpendUsd.used).toBe(0);
-    expect(exceeded.dimensions.runTurns.used).toBe(0);
-    expect(exceeded.dimensions.runDurationSec.percent).toBe(50);
-  });
-});
-
 function makeNeedsYouItem(overrides: Partial<AgyNeedsYouItem> = {}): AgyNeedsYouItem {
   return {
     id: "ny-1",
@@ -717,7 +637,7 @@ describe("filterNeedsYouItems, groupNeedsYouItems, and summarizeNeedsYouCounts",
         status: "open",
         botId: BOT_B,
         swarmId: "swarm-1",
-        title: "Daily budget exceeded",
+        title: "Provider failure alert",
         createdAt: "2026-12-07T01:00:00.000Z",
       }),
     },
@@ -1331,112 +1251,5 @@ describe("computeSwarmProgress", () => {
       reviewNodes: 1,
       blockedNodes: 1,
     });
-  });
-});
-
-describe("computeSwarmBudgetBurn", () => {
-  it("computes swarm and per-member utilization, overrides, totals, and preserves server exceeded status", () => {
-    expect(computeSwarmBudgetBurn(null)).toMatchObject({
-      overallStatus: "ok",
-      totalTokens: 0,
-      totalTurns: 0,
-      totalEstimatedCostUsd: 0,
-    });
-
-    const swarmBudget = defaultAgyOperationalBudget({
-      maxTokensPerRun: 100_000,
-      maxDailySpendUsd: 10,
-      warningThresholdPct: 80,
-    });
-    const defaultWorkerBudget = defaultAgyOperationalBudget({
-      maxTokensPerRun: 20_000,
-      maxTurnsPerRun: 10,
-      warningThresholdPct: 80,
-    });
-    const tightWorkerBudget = defaultAgyOperationalBudget({
-      maxTokensPerRun: 10_000,
-      maxTurnsPerRun: 5,
-      warningThresholdPct: 80,
-    });
-
-    const snapshot = makeSwarmSnapshot({
-      createdAt: "2026-12-07T12:00:00.000Z",
-      plan: {
-        goal: { title: "G", line: "L" },
-        tasks: {},
-        threads: [],
-        budgets: {
-          swarm: swarmBudget,
-          defaultWorker: defaultWorkerBudget,
-        },
-      },
-      members: [
-        makeSwarmMember({
-          name: "coordinator",
-          role: "coordinator",
-          metrics: {
-            turns: 2,
-            inputTokens: 3_000,
-            outputTokens: 1_000,
-            cachedInputTokens: 0,
-            reasoningTokens: 0,
-            totalTokens: 4_000,
-          },
-          estimatedCostUsd: 0.1,
-        }),
-        makeSwarmMember({
-          name: "worker-warn",
-          metrics: {
-            turns: 8,
-            inputTokens: 12_000,
-            outputTokens: 4_000,
-            cachedInputTokens: 0,
-            reasoningTokens: 0,
-            totalTokens: 16_000,
-          },
-          estimatedCostUsd: 0.2,
-        }),
-        makeSwarmMember({
-          name: "worker-override",
-          budget: tightWorkerBudget,
-          metrics: {
-            turns: 6,
-            inputTokens: 9_000,
-            outputTokens: 2_000,
-            cachedInputTokens: 0,
-            reasoningTokens: 0,
-            totalTokens: 11_000,
-          },
-          estimatedCostUsd: 0.35,
-        }),
-        makeSwarmMember({
-          name: "worker-server-flag",
-          budgetStatus: "warning",
-          metrics: {
-            turns: 1,
-            inputTokens: 500,
-            outputTokens: 500,
-            cachedInputTokens: 0,
-            reasoningTokens: 0,
-            totalTokens: 1_000,
-          },
-          estimatedCostUsd: 0.05,
-        }),
-      ],
-    });
-
-    const burn = computeSwarmBudgetBurn(snapshot, Date.parse("2026-12-07T12:05:00.000Z"));
-    expect(burn.totalTokens).toBe(32_000);
-    expect(burn.totalTurns).toBe(17);
-    expect(burn.totalEstimatedCostUsd).toBe(0.7);
-    expect(burn.durationSec).toBe(300);
-    expect(burn.swarm?.status).toBe("ok");
-    expect(burn.swarm?.maxPercent).toBe(32);
-    expect(burn.membersByName["worker-warn"]?.status).toBe("warning");
-    expect(burn.membersByName["worker-warn"]?.utilization?.maxPercent).toBe(80);
-    expect(burn.membersByName["worker-override"]?.status).toBe("exceeded");
-    expect(burn.membersByName["worker-override"]?.utilization?.limitingDimension).toBe("runTurns");
-    expect(burn.membersByName["worker-server-flag"]?.status).toBe("warning");
-    expect(burn.overallStatus).toBe("exceeded");
   });
 });

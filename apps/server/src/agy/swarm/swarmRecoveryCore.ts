@@ -1,12 +1,10 @@
-// Pure Swarm v2 recovery, loop detection, budget evaluation, fallback candidate selection,
+// Pure Swarm v2 recovery, loop detection, fallback candidate selection,
 // durable checkpoint persistence (`agy_swarm_checkpoints`), and restart wake reconciliation.
 // Kept separate from Tier-2 `AgySwarmRecoveryService` (`swarmRecovery.ts`) so `AgySwarm.ts`
 // imports these helpers with zero circular module or DI dependencies.
 import {
-  type AgyBotBudgetStatus,
   type AgyFailoverTrigger,
   type AgyFallbackModelEntry,
-  type AgyOperationalBudget,
   type AgySwarmTaskGraph,
   type ModelSelection,
   ThreadId,
@@ -37,19 +35,11 @@ export interface PendingWakeCheckpoint {
   readonly sinceSeq: number;
 }
 
-export interface MemberBudgetUsageCheckpoint {
-  readonly turns: number;
-  readonly totalTokens: number;
-  readonly estimatedCostUsd: number;
-  readonly budgetStatus: AgyBotBudgetStatus;
-}
-
 export interface SwarmCheckpointRecord {
   readonly swarmId: string;
   readonly headSeq: number;
   readonly dag: AgySwarmTaskGraph | null;
   readonly pendingWakes: ReadonlyArray<PendingWakeCheckpoint>;
-  readonly budgetUsage: Readonly<Record<string, MemberBudgetUsageCheckpoint>>;
   readonly updatedAt: string;
 }
 
@@ -192,59 +182,6 @@ export function detectMessageRepeatLoop(
   };
 }
 
-/** Lightweight deterministic USD cost estimate for Swarm member token usage. */
-export function estimateSwarmMemberCostUsd(
-  metrics:
-    | Pick<
-        Board.StoredMemberMetrics,
-        "inputTokens" | "cachedInputTokens" | "outputTokens" | "reasoningTokens"
-      >
-    | undefined,
-): number {
-  if (metrics === undefined) return 0;
-  const uncachedInput = Math.max(0, metrics.inputTokens - metrics.cachedInputTokens);
-  const cost =
-    (uncachedInput * 3 +
-      metrics.cachedInputTokens * 0.3 +
-      (metrics.outputTokens + metrics.reasoningTokens) * 15) /
-    1_000_000;
-  return Number(Math.max(0, cost).toFixed(4));
-}
-
-export function evaluateOperationalBudget(
-  budget: AgyOperationalBudget | null | undefined,
-  usage: {
-    readonly tokens: number;
-    readonly turns: number;
-    readonly durationSec: number;
-    readonly spendUsd: number;
-  },
-): { readonly status: AgyBotBudgetStatus; readonly reason: string | null } {
-  if (budget == null) return { status: "ok", reason: null };
-  const warnRatio = budget.warningThresholdPct / 100;
-  let status: AgyBotBudgetStatus = "ok";
-  let reason: string | null = null;
-
-  const checkCap = (current: number, cap: number | null, label: string) => {
-    if (cap === null || cap <= 0) return;
-    if (current >= cap) {
-      status = "exceeded";
-      reason ??= `${label} cap reached (${current}/${cap}).`;
-    } else if (status === "ok" && current / cap >= warnRatio) {
-      status = "warning";
-      reason ??= `${label} reached ${Math.round((current / cap) * 100)}% of cap (${current}/${cap}).`;
-    }
-  };
-
-  checkCap(usage.tokens, budget.maxTokensPerRun, "Token");
-  checkCap(usage.turns, budget.maxTurnsPerRun, "Turn");
-  checkCap(usage.durationSec, budget.maxDurationSec, "Duration (sec)");
-  checkCap(usage.tokens, budget.maxDailyTokens, "Daily token");
-  checkCap(usage.spendUsd, budget.maxDailySpendUsd, "Daily spend ($)");
-
-  return { status, reason };
-}
-
 export function modelSelectionKey(selection: Pick<ModelSelection, "instanceId" | "model">): string {
   return `${selection.instanceId}/${selection.model}`.toLowerCase();
 }
@@ -324,7 +261,6 @@ export function buildSwarmCheckpointRecord(
   nowIso: string,
 ): SwarmCheckpointRecord {
   const pendingWakes: PendingWakeCheckpoint[] = [];
-  const budgetUsage: Record<string, MemberBudgetUsageCheckpoint> = {};
 
   for (const member of swarm.members) {
     if (Board.isLive(member) && member.paused !== true && swarm.doneAt === null) {
@@ -338,12 +274,6 @@ export function buildSwarmCheckpointRecord(
         });
       }
     }
-    budgetUsage[member.name] = {
-      turns: member.metrics?.turns ?? 0,
-      totalTokens: member.metrics?.totalTokens ?? 0,
-      estimatedCostUsd: member.estimatedCostUsd ?? estimateSwarmMemberCostUsd(member.metrics),
-      budgetStatus: member.budgetStatus ?? "ok",
-    };
   }
 
   return {
@@ -351,7 +281,6 @@ export function buildSwarmCheckpointRecord(
     headSeq: Board.head(swarm),
     dag: swarm.plan?.dag ?? null,
     pendingWakes,
-    budgetUsage,
     updatedAt: nowIso,
   };
 }
@@ -413,14 +342,12 @@ interface SwarmCheckpointRow {
   readonly head_seq: number;
   readonly dag_json: string | null;
   readonly pending_wakes_json: string;
-  readonly budget_usage_json: string | null;
   readonly updated_at: string;
 }
 
 function decodeCheckpointRow(row: SwarmCheckpointRow): SwarmCheckpointRecord {
   let dag: AgySwarmTaskGraph | null = null;
   let pendingWakes: PendingWakeCheckpoint[] = [];
-  let budgetUsage: Record<string, MemberBudgetUsageCheckpoint> = {};
   try {
     if (row.dag_json) dag = JSON.parse(row.dag_json) as AgySwarmTaskGraph;
   } catch {
@@ -432,22 +359,11 @@ function decodeCheckpointRow(row: SwarmCheckpointRow): SwarmCheckpointRecord {
   } catch {
     pendingWakes = [];
   }
-  try {
-    if (row.budget_usage_json) {
-      budgetUsage = JSON.parse(row.budget_usage_json) as Record<
-        string,
-        MemberBudgetUsageCheckpoint
-      >;
-    }
-  } catch {
-    budgetUsage = {};
-  }
   return {
     swarmId: row.swarm_id,
     headSeq: row.head_seq,
     dag,
     pendingWakes,
-    budgetUsage,
     updatedAt: row.updated_at,
   };
 }
@@ -455,12 +371,10 @@ function decodeCheckpointRow(row: SwarmCheckpointRow): SwarmCheckpointRecord {
 function encodeCheckpointJson(record: SwarmCheckpointRecord): {
   readonly dagJson: string | null;
   readonly pendingWakesJson: string;
-  readonly budgetUsageJson: string;
 } {
   return {
     dagJson: record.dag === null ? null : JSON.stringify(record.dag),
     pendingWakesJson: JSON.stringify(record.pendingWakes),
-    budgetUsageJson: JSON.stringify(record.budgetUsage),
   };
 }
 
@@ -468,23 +382,21 @@ export const saveSwarmCheckpoint = Effect.fn("SwarmRecovery.saveCheckpoint")(fun
   db: AgyDatabase.AgyDatabase["Service"],
   record: SwarmCheckpointRecord,
 ) {
-  const { dagJson, pendingWakesJson, budgetUsageJson } = encodeCheckpointJson(record);
+  const { dagJson, pendingWakesJson } = encodeCheckpointJson(record);
   yield* db.sql`
     INSERT INTO agy_swarm_checkpoints (
-      swarm_id, head_seq, dag_json, pending_wakes_json, budget_usage_json, updated_at
+      swarm_id, head_seq, dag_json, pending_wakes_json, updated_at
     ) VALUES (
       ${record.swarmId},
       ${record.headSeq},
       ${dagJson},
       ${pendingWakesJson},
-      ${budgetUsageJson},
       ${record.updatedAt}
     )
     ON CONFLICT(swarm_id) DO UPDATE SET
       head_seq = excluded.head_seq,
       dag_json = excluded.dag_json,
       pending_wakes_json = excluded.pending_wakes_json,
-      budget_usage_json = excluded.budget_usage_json,
       updated_at = excluded.updated_at
   `;
 });
@@ -494,7 +406,7 @@ export const loadSwarmCheckpoint = Effect.fn("SwarmRecovery.loadCheckpoint")(fun
   swarmId: string,
 ) {
   const rows = yield* db.sql<SwarmCheckpointRow>`
-    SELECT swarm_id, head_seq, dag_json, pending_wakes_json, budget_usage_json, updated_at
+    SELECT swarm_id, head_seq, dag_json, pending_wakes_json, updated_at
     FROM agy_swarm_checkpoints
     WHERE swarm_id = ${swarmId}
     LIMIT 1
@@ -507,7 +419,7 @@ export const loadAllSwarmCheckpoints = Effect.fn("SwarmRecovery.loadAllCheckpoin
   db: AgyDatabase.AgyDatabase["Service"],
 ) {
   const rows = yield* db.sql<SwarmCheckpointRow>`
-    SELECT swarm_id, head_seq, dag_json, pending_wakes_json, budget_usage_json, updated_at
+    SELECT swarm_id, head_seq, dag_json, pending_wakes_json, updated_at
     FROM agy_swarm_checkpoints
   `;
   const map = new Map<string, SwarmCheckpointRecord>();

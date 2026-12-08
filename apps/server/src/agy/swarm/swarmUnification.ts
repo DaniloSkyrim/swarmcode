@@ -435,7 +435,6 @@ const make = Effect.gen(function* () {
         originBotId: bot.id,
         originThreadId: sourceThread.id,
         goal,
-        ...(profile?.budget ? { budgets: { swarm: profile.budget } } : {}),
       })
       .pipe(
         Effect.mapError(
@@ -501,11 +500,6 @@ const make = Effect.gen(function* () {
       if (profile.fallbackModelChain.length > 0) {
         constraintLines.push(
           `- Fallback model chain: ${profile.fallbackModelChain.map((e) => `${e.selection.instanceId}/${e.selection.model}`).join(" -> ")}`,
-        );
-      }
-      if (profile.budget.maxTokensPerRun !== null || profile.budget.maxDailySpendUsd !== null) {
-        constraintLines.push(
-          `- Operational budget: maxTokensPerRun=${profile.budget.maxTokensPerRun ?? "unlimited"}, maxDailySpendUsd=${profile.budget.maxDailySpendUsd ?? "unlimited"}, onExceed=${profile.budget.onExceed}`,
         );
       }
     }

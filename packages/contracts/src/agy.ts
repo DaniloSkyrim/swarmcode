@@ -14,17 +14,9 @@ import {
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
-const NonNegativeFinite = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0));
 const PercentageInt = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 
 export const AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH = 5;
-export const AGY_BUDGET_WARNING_MIN_PCT = 50;
-export const AGY_BUDGET_WARNING_MAX_PCT = 99;
-
-const AGY_BOT_BUDGET_STATUSES = ["ok", "warning", "exceeded"] as const;
-export const AgyBotBudgetStatus = Schema.Literals(AGY_BOT_BUDGET_STATUSES);
-export type AgyBotBudgetStatus = typeof AgyBotBudgetStatus.Type;
 
 export const AGY_FAILOVER_TRIGGERS = ["usage_limit", "rate_limit", "transient_error"] as const;
 export const AgyFailoverTrigger = Schema.Literals(AGY_FAILOVER_TRIGGERS);
@@ -35,25 +27,6 @@ export const AgyFallbackModelEntry = Schema.Struct({
   triggerOn: Schema.Array(AgyFailoverTrigger),
 });
 export type AgyFallbackModelEntry = typeof AgyFallbackModelEntry.Type;
-
-export const AgyBudgetExceedAction = Schema.Literals(["warn", "pause_and_ask", "stop"]);
-export type AgyBudgetExceedAction = typeof AgyBudgetExceedAction.Type;
-
-export const AgyOperationalBudget = Schema.Struct({
-  maxTokensPerRun: Schema.NullOr(PositiveInt),
-  maxTurnsPerRun: Schema.NullOr(PositiveInt),
-  maxDurationSec: Schema.NullOr(PositiveInt),
-  maxDailyTokens: Schema.NullOr(PositiveInt),
-  maxDailySpendUsd: Schema.NullOr(PositiveFinite),
-  warningThresholdPct: Schema.Int.check(
-    Schema.isBetween({
-      minimum: AGY_BUDGET_WARNING_MIN_PCT,
-      maximum: AGY_BUDGET_WARNING_MAX_PCT,
-    }),
-  ),
-  onExceed: AgyBudgetExceedAction,
-});
-export type AgyOperationalBudget = typeof AgyOperationalBudget.Type;
 
 export const AgySwarmMemberName = TrimmedNonEmptyString.check(
   Schema.isMaxLength(40),
@@ -154,9 +127,6 @@ export const AgySwarmMember = Schema.Struct({
   ),
   failoverCount: Schema.optional(NonNegativeInt),
   activeFailoverFrom: Schema.optional(Schema.NullOr(Schema.String)),
-  budget: Schema.optional(Schema.NullOr(AgyOperationalBudget)),
-  budgetStatus: Schema.optional(AgyBotBudgetStatus),
-  estimatedCostUsd: Schema.optional(NonNegativeFinite),
   briefOmitted: Schema.optional(Schema.Boolean),
 });
 export type AgySwarmMember = typeof AgySwarmMember.Type;
@@ -342,12 +312,6 @@ export const AgySwarmExecutiveSummary = Schema.Struct({
 });
 export type AgySwarmExecutiveSummary = typeof AgySwarmExecutiveSummary.Type;
 
-export const AgySwarmPlanBudgets = Schema.Struct({
-  swarm: Schema.optional(AgyOperationalBudget),
-  defaultWorker: Schema.optional(AgyOperationalBudget),
-});
-export type AgySwarmPlanBudgets = typeof AgySwarmPlanBudgets.Type;
-
 export const AgySwarmPlan = Schema.Struct({
   goal: Schema.Struct({ title: Schema.String, line: Schema.String }),
   tasks: Schema.Record(Schema.String, Schema.String),
@@ -368,7 +332,6 @@ export const AgySwarmPlan = Schema.Struct({
   finalAudit: Schema.optional(AgySwarmFinalAudit),
   strategy: Schema.optional(AgySwarmStrategyMode),
   dag: Schema.optional(AgySwarmTaskGraph),
-  budgets: Schema.optional(AgySwarmPlanBudgets),
   timeline: Schema.optional(Schema.Array(AgySwarmTimelineEvent)),
   executiveSummary: Schema.optional(AgySwarmExecutiveSummary),
 });
@@ -466,7 +429,6 @@ export const AgySwarmAddInput = Schema.Struct({
       Schema.isMaxLength(AGY_FALLBACK_MODEL_CHAIN_MAX_LENGTH),
     ),
   ),
-  budget: Schema.optional(AgyOperationalBudget),
   taskNodeIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type AgySwarmAddInput = typeof AgySwarmAddInput.Type;
@@ -738,15 +700,6 @@ export const AgySwarmMutateDagResult = Schema.Struct({
 });
 export type AgySwarmMutateDagResult = typeof AgySwarmMutateDagResult.Type;
 
-export const AgySwarmUpdateBudgetsInput = Schema.Struct({
-  threadId: ThreadId,
-  swarm: Schema.optional(Schema.NullOr(AgyOperationalBudget)),
-  defaultWorker: Schema.optional(Schema.NullOr(AgyOperationalBudget)),
-  memberBudgets: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(AgyOperationalBudget))),
-  resetExceeded: Schema.optional(Schema.Boolean),
-});
-export type AgySwarmUpdateBudgetsInput = typeof AgySwarmUpdateBudgetsInput.Type;
-
 export const AGY_SWARM_CHANNEL_OPS = ["create", "archive"] as const;
 export const AgySwarmChannelOp = Schema.Literals(AGY_SWARM_CHANNEL_OPS);
 export type AgySwarmChannelOp = typeof AgySwarmChannelOp.Type;
@@ -778,7 +731,6 @@ export const AGY_WS_METHODS = {
   swarmWorktreePreview: "agy.swarm.worktreePreview",
   swarmWorktreeDiff: "agy.swarm.worktreeDiff",
   swarmMutateDag: "agy.swarm.mutateDag",
-  swarmUpdateBudgets: "agy.swarm.updateBudgets",
   swarmChannel: "agy.swarm.channel",
   swarmDistillLearnings: "agy.swarm.distillLearnings",
   swarmApplyLearnings: "agy.swarm.applyLearnings",
@@ -895,12 +847,6 @@ export const AgyWsSwarmWorktreeDiffRpc = Rpc.make(AGY_WS_METHODS.swarmWorktreeDi
 export const AgyWsSwarmMutateDagRpc = Rpc.make(AGY_WS_METHODS.swarmMutateDag, {
   payload: AgySwarmMutateDagInput,
   success: AgySwarmMutateDagResult,
-  error: AgySwarmRpcError,
-});
-
-export const AgyWsSwarmUpdateBudgetsRpc = Rpc.make(AGY_WS_METHODS.swarmUpdateBudgets, {
-  payload: AgySwarmUpdateBudgetsInput,
-  success: AgySwarmActionResult,
   error: AgySwarmRpcError,
 });
 

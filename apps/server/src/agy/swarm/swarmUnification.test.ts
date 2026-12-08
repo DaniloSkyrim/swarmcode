@@ -514,18 +514,9 @@ describe("M5 Swarm-Bot Unification Engine", () => {
           const registry = yield* AgyBotThreadRegistry.AgyBotThreadRegistry;
           const bots = yield* BotService.BotService;
 
-          // Configure origin bot profile (budget + fallback chain) and structured memories.
+          // Configure origin bot profile (fallback chain) and structured memories.
           yield* profiles.updateProfile({
             botId: ADA_ID,
-            budget: {
-              maxTokensPerRun: 75_000,
-              maxTurnsPerRun: null,
-              maxDurationSec: null,
-              maxDailyTokens: null,
-              maxDailySpendUsd: 12,
-              warningThresholdPct: 80,
-              onExceed: "pause_and_ask",
-            },
             fallbackModelChain: [{ selection: SCOUT_MODEL, triggerOn: ["usage_limit"] }],
           });
           yield* profiles.updateProfile({
@@ -574,7 +565,6 @@ describe("M5 Swarm-Bot Unification Engine", () => {
           assert.include(coordMessage!.text, "Auth invariant");
           assert.include(coordMessage!.text, "Audit the authentication boundary");
           assert.include(coordMessage!.text, "codex/gpt-5.4");
-          assert.include(coordMessage!.text, "maxTokensPerRun=75000");
 
           // Verify snapshot provenance + recruited bot identity & bee personality + supervised runtimeMode.
           const snap = yield* swarm.snapshot(escalated.coordinatorThreadId);

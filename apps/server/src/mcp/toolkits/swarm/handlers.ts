@@ -2,9 +2,7 @@ import {
   AGY_SWARM_LAND_STRATEGIES,
   AGY_SWARM_STRATEGY_MODES,
   AGY_SWARM_TASK_NODE_STATUSES,
-  type AgyBudgetExceedAction,
   type AgyFallbackModelEntry,
-  type AgyOperationalBudget,
   type AgySwarmDagMutation,
   type AgySwarmDagNodeInput,
   type AgySwarmLandStrategy,
@@ -57,34 +55,6 @@ const asTaskNodeStatus = (value: string | undefined): AgySwarmTaskNodeStatus | u
   value !== undefined && (AGY_SWARM_TASK_NODE_STATUSES as ReadonlyArray<string>).includes(value)
     ? (value as AgySwarmTaskNodeStatus)
     : undefined;
-
-const asBudgetExceedAction = (value: string | undefined): AgyBudgetExceedAction =>
-  value === "warn" || value === "stop" || value === "pause_and_ask" ? value : "pause_and_ask";
-
-interface FlatBudgetSpec {
-  readonly maxTokensPerRun?: number | undefined;
-  readonly maxTurnsPerRun?: number | undefined;
-  readonly maxDurationSec?: number | undefined;
-  readonly maxDailyTokens?: number | undefined;
-  readonly maxDailySpendUsd?: number | undefined;
-  readonly warningThresholdPct?: number | undefined;
-  readonly onExceed?: string | undefined;
-}
-
-function toOperationalBudget(spec: FlatBudgetSpec | undefined): AgyOperationalBudget | undefined {
-  if (spec === undefined) return undefined;
-  const intOrNull = (n: number | undefined) =>
-    n === undefined ? null : Math.max(1, Math.round(n));
-  return {
-    maxTokensPerRun: intOrNull(spec.maxTokensPerRun),
-    maxTurnsPerRun: intOrNull(spec.maxTurnsPerRun),
-    maxDurationSec: intOrNull(spec.maxDurationSec),
-    maxDailyTokens: intOrNull(spec.maxDailyTokens),
-    maxDailySpendUsd: spec.maxDailySpendUsd ?? null,
-    warningThresholdPct: Math.min(99, Math.max(50, Math.round(spec.warningThresholdPct ?? 80))),
-    onExceed: asBudgetExceedAction(spec.onExceed),
-  };
-}
 
 function parseFallbackModelSpec(raw: string): AgyFallbackModelEntry | null {
   const trimmed = raw.trim();
@@ -286,7 +256,6 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                   input.manager !== undefined ||
                   input.botId !== undefined ||
                   input.fallbackModels !== undefined ||
-                  input.budget !== undefined ||
                   input.taskNodeIds !== undefined
                 ) {
                   return yield* invalid(
@@ -308,7 +277,6 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                       manager: w.manager,
                       botId: w.botId === undefined ? undefined : BotId.make(w.botId),
                       fallbackModels: toFallbackEntries(w.fallbackModels),
-                      budget: toOperationalBudget(w.budget),
                       taskNodeIds: w.taskNodeIds,
                     })),
                     ...meta,
@@ -332,7 +300,6 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                   manager: input.manager,
                   botId: input.botId === undefined ? undefined : BotId.make(input.botId),
                   fallbackModels: toFallbackEntries(input.fallbackModels),
-                  budget: toOperationalBudget(input.budget),
                   taskNodeIds: input.taskNodeIds,
                   ...meta,
                 }),
@@ -452,23 +419,6 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, {
                   channel: input.channel,
                 }),
               };
-            case "budget": {
-              const budget = toOperationalBudget(input.budget);
-              return {
-                result: yield* swarm.updateBudgets(threadId, {
-                  ...(input.name === "defaultWorker" && budget !== undefined
-                    ? { defaultWorker: budget }
-                    : input.name !== undefined && budget !== undefined
-                      ? { memberBudgets: { [input.name]: budget } }
-                      : budget !== undefined
-                        ? { swarm: budget }
-                        : {}),
-                  ...(input.resetExceeded !== undefined
-                    ? { resetExceeded: input.resetExceeded }
-                    : {}),
-                }),
-              };
-            }
             case "dag": {
               const op = yield* required(input.op, "op");
               let mutation: AgySwarmDagMutation;

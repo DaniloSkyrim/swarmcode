@@ -310,7 +310,6 @@ const RPC_AGGREGATES = {
   [AGY_WS_METHODS.swarmWorktreePreview]: "agy",
   [AGY_WS_METHODS.swarmWorktreeDiff]: "agy",
   [AGY_WS_METHODS.swarmMutateDag]: "agy",
-  [AGY_WS_METHODS.swarmUpdateBudgets]: "agy",
   [AGY_WS_METHODS.swarmChannel]: "agy",
   [AGY_WS_METHODS.swarmDistillLearnings]: "agy",
   [AGY_WS_METHODS.swarmApplyLearnings]: "agy",

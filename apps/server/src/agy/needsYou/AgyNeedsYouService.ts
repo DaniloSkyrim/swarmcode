@@ -23,7 +23,6 @@ import {
   type AgyNeedsYouSource,
   type AgyNeedsYouStatus,
   type AgyNeedsYouSubscribeInput,
-  type AgyOperationalBudget,
   type AgySwarmMemberName,
   type BotId,
   type ModelSelection,
@@ -59,7 +58,6 @@ import * as AgyBotPresenceService from "../bots/AgyBotPresenceService.ts";
 import * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
 import * as AgyBotRunControlService from "../bots/AgyBotRunControlService.ts";
 import * as AgyBotStructuredMemoryService from "../bots/AgyBotStructuredMemoryService.ts";
-import * as AgyBudgetStore from "../bots/AgyBudgetStore.ts";
 import * as AgyPlaybookVersionService from "../bots/AgyPlaybookVersionService.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
 import {
@@ -236,7 +234,11 @@ function parseRow(row: NeedsYouRow): DecodedNeedsYouRow {
             : [],
       questionOptions: Array.isArray(parsed.questionOptions) ? parsed.questionOptions : [],
       deliverableRef: parsed.deliverableRef ?? null,
-      quickActions: Array.isArray(parsed.quickActions) ? parsed.quickActions : [],
+      quickActions: Array.isArray(parsed.quickActions)
+        ? parsed.quickActions.filter(
+            (action) => (action?.actionType as string | undefined) !== "extend_budget_resume",
+          )
+        : [],
       workflowResume: parsed.workflowResume ?? null,
     };
   } catch {
@@ -440,7 +442,6 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
   const botStore = yield* BotStore.BotStore;
   const bots = yield* BotService.BotService;
   const profiles = yield* AgyBotProfileService.AgyBotProfileService;
-  const budgetsOpt = yield* Effect.serviceOption(AgyBudgetStore.AgyBudgetStore);
   const browserOpt = yield* Effect.serviceOption(ServerBrowser.ServerBrowser);
   const presenceOpt = yield* Effect.serviceOption(AgyBotPresenceService.AgyBotPresenceService);
   const runControlOpt = yield* Effect.serviceOption(
@@ -1661,204 +1662,6 @@ const make = Effect.fn("AgyNeedsYouService.make")(function* (options?: AgyNeedsY
           resolved: true,
           dispatchedCommandId,
           message: `Switched to ${nextSelection.instanceId}/${nextSelection.model} and retried.`,
-        } satisfies AgyNeedsYouResolveResult;
-      }
-
-      case "extend_budget_resume": {
-        const ext = input.budgetExtension;
-        const bump = (current: number | null, delta: number | undefined, fallbackDelta: number) =>
-          current === null
-            ? (delta ?? null)
-            : current + (delta ?? Math.max(fallbackDelta, Math.ceil(current * 0.5)));
-        const buildExtendedBudget = (b: AgyOperationalBudget): AgyOperationalBudget => ({
-          ...b,
-          maxTokensPerRun:
-            ext?.addTokensPerRun !== undefined || (ext === undefined && b.maxTokensPerRun !== null)
-              ? bump(b.maxTokensPerRun, ext?.addTokensPerRun, 50_000)
-              : b.maxTokensPerRun,
-          maxTurnsPerRun:
-            ext?.addTurnsPerRun !== undefined || (ext === undefined && b.maxTurnsPerRun !== null)
-              ? bump(b.maxTurnsPerRun, ext?.addTurnsPerRun, 10)
-              : b.maxTurnsPerRun,
-          maxDurationSec:
-            ext?.addDurationSec !== undefined || (ext === undefined && b.maxDurationSec !== null)
-              ? bump(b.maxDurationSec, ext?.addDurationSec, 300)
-              : b.maxDurationSec,
-          maxDailyTokens:
-            ext?.addDailyTokens !== undefined || (ext === undefined && b.maxDailyTokens !== null)
-              ? bump(b.maxDailyTokens, ext?.addDailyTokens, 100_000)
-              : b.maxDailyTokens,
-          maxDailySpendUsd:
-            ext?.addDailySpendUsd !== undefined ||
-            (ext === undefined && b.maxDailySpendUsd !== null)
-              ? b.maxDailySpendUsd === null
-                ? (ext?.addDailySpendUsd ?? null)
-                : Number(
-                    (
-                      b.maxDailySpendUsd +
-                      (ext?.addDailySpendUsd ?? Math.max(5, b.maxDailySpendUsd * 0.5))
-                    ).toFixed(2),
-                  )
-              : b.maxDailySpendUsd,
-        });
-
-        if (item.botId === null && item.swarmId !== null && item.threadId !== null) {
-          const swarm = Option.getOrUndefined(swarmOpt);
-          if (swarm === undefined) {
-            return yield* new AgyNeedsYouError({
-              operation: "extend_budget_resume",
-              itemId: item.id,
-              message: "Swarm service unavailable for budget extension.",
-            });
-          }
-          const snap = yield* swarm.snapshot(item.threadId).pipe(Effect.orElseSucceed(() => null));
-          if (snap === null) {
-            return yield* new AgyNeedsYouError({
-              operation: "extend_budget_resume",
-              itemId: item.id,
-              message: "Swarm snapshot not found for budget extension.",
-            });
-          }
-          const member =
-            item.memberName !== null
-              ? snap.members.find((m) => m.name === item.memberName)
-              : snap.members.find((m) => m.threadId === item.threadId);
-          const isSwarmWide = item.id.endsWith(":swarm") || member === undefined;
-          const nextSwarmBudget =
-            snap.plan?.budgets?.swarm !== undefined
-              ? buildExtendedBudget(snap.plan.budgets.swarm)
-              : undefined;
-          const memberBaseBudget = member?.budget ?? snap.plan?.budgets?.defaultWorker;
-          const nextMemberBudgets =
-            member !== undefined && memberBaseBudget !== undefined
-              ? { [member.name]: buildExtendedBudget(memberBaseBudget) }
-              : undefined;
-          const fallbackSwarmBudget: AgyOperationalBudget | undefined =
-            nextSwarmBudget === undefined && nextMemberBudgets === undefined
-              ? {
-                  maxTokensPerRun: ext?.addTokensPerRun ?? 500_000,
-                  maxTurnsPerRun: ext?.addTurnsPerRun ?? 60,
-                  maxDurationSec: ext?.addDurationSec ?? 2_700,
-                  maxDailyTokens: ext?.addDailyTokens ?? null,
-                  maxDailySpendUsd: ext?.addDailySpendUsd ?? null,
-                  warningThresholdPct: 80,
-                  onExceed: "pause_and_ask",
-                }
-              : nextSwarmBudget;
-
-          yield* swarm
-            .userUpdateBudgets(item.threadId, {
-              ...(fallbackSwarmBudget === undefined ? {} : { swarm: fallbackSwarmBudget }),
-              ...(nextMemberBudgets === undefined ? {} : { memberBudgets: nextMemberBudgets }),
-              resetExceeded: true,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AgyNeedsYouError({
-                    operation: "extend_budget_resume",
-                    itemId: item.id,
-                    message: cause.message,
-                    cause,
-                  }),
-              ),
-            );
-          yield* swarm
-            .userResume(item.threadId, {
-              ...(!isSwarmWide && member !== undefined ? { name: member.name } : {}),
-              ...(input.instruction === undefined ? {} : { message: input.instruction }),
-            })
-            .pipe(
-              Effect.catch((cause) =>
-                isSwarmWide && cause.message.includes("No paused live workers")
-                  ? Effect.succeed("Already resumed by budget reset.")
-                  : Effect.fail(
-                      new AgyNeedsYouError({
-                        operation: "extend_budget_resume",
-                        itemId: item.id,
-                        message: cause.message,
-                        cause,
-                      }),
-                    ),
-              ),
-            );
-          const updated: AgyNeedsYouItem = {
-            ...item,
-            status: "resolved",
-            snoozedUntil: null,
-            updatedAt: nowIso,
-          };
-          yield* persistRow(updated, decoded.workflowResume);
-          return {
-            item: updated,
-            resolved: true,
-            dispatchedCommandId: null,
-            message: "Swarm budget extended and resumed.",
-          } satisfies AgyNeedsYouResolveResult;
-        }
-
-        if (item.botId === null) {
-          return yield* new AgyNeedsYouError({
-            operation: "extend_budget_resume",
-            itemId: item.id,
-            message: "Cannot extend budget without an owning bot.",
-          });
-        }
-        const profile = yield* profiles.getProfile(item.botId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgyNeedsYouError({
-                operation: "extend_budget_resume",
-                itemId: item.id,
-                message: "Failed to load bot profile for budget extension.",
-                cause,
-              }),
-          ),
-        );
-        const nextBudget = buildExtendedBudget(profile.budget);
-        yield* profiles
-          .updateProfile({
-            botId: item.botId,
-            paused: false,
-            budget: nextBudget,
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new AgyNeedsYouError({
-                  operation: "extend_budget_resume",
-                  itemId: item.id,
-                  message: "Failed to persist extended budget.",
-                  cause,
-                }),
-            ),
-          );
-        if (Option.isSome(budgetsOpt)) {
-          yield* budgetsOpt.value.getUsageSnapshot(item.botId).pipe(Effect.ignore);
-        }
-        let dispatchedCommandId: CommandId | null = null;
-        if (item.threadId !== null) {
-          dispatchedCommandId = yield* dispatchMessageToThread(
-            item.threadId,
-            input.instruction ?? "Budget extended by user. Resume your previous task.",
-            "agy-ny-budget-resume",
-          );
-        }
-        const updated: AgyNeedsYouItem = {
-          ...item,
-          status: "resolved",
-          snoozedUntil: null,
-          updatedAt: nowIso,
-        };
-        yield* persistRow(updated, decoded.workflowResume);
-        if (Option.isSome(presenceOpt)) {
-          yield* presenceOpt.value.setBlockedReason(item.botId, null).pipe(Effect.ignore);
-        }
-        return {
-          item: updated,
-          resolved: true,
-          dispatchedCommandId,
-          message: "Bot budget extended and resumed.",
         } satisfies AgyNeedsYouResolveResult;
       }
 

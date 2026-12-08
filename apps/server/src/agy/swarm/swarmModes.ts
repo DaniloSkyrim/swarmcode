@@ -1,47 +1,8 @@
 // Swarm v2 orchestration strategy modes: coordinator prompt guidance, initial DAG skeletons,
 // and cross-provider diversity hints for the 4 built-in swarm strategies.
-import type {
-  AgyOperationalBudget,
-  AgySwarmStrategyMode,
-  AgySwarmTaskGraph,
-  AgySwarmTaskNode,
-} from "@t3tools/contracts";
+import type { AgySwarmStrategyMode, AgySwarmTaskGraph, AgySwarmTaskNode } from "@t3tools/contracts";
 
 import { buildTaskGraph } from "./swarmDag.ts";
-
-export type AgySwarmBudgetPreset = "light" | "standard" | "deep";
-
-export const AGY_SWARM_BUDGET_PRESETS: Readonly<
-  Record<AgySwarmBudgetPreset, AgyOperationalBudget>
-> = {
-  light: {
-    maxTokensPerRun: 200_000,
-    maxDurationSec: 900,
-    maxTurnsPerRun: 20,
-    maxDailyTokens: null,
-    maxDailySpendUsd: 3,
-    warningThresholdPct: 80,
-    onExceed: "pause_and_ask",
-  },
-  standard: {
-    maxTokensPerRun: 1_000_000,
-    maxDurationSec: 3_600,
-    maxTurnsPerRun: 60,
-    maxDailyTokens: null,
-    maxDailySpendUsd: 12,
-    warningThresholdPct: 80,
-    onExceed: "pause_and_ask",
-  },
-  deep: {
-    maxTokensPerRun: 3_000_000,
-    maxDurationSec: 10_800,
-    maxTurnsPerRun: 150,
-    maxDailyTokens: null,
-    maxDailySpendUsd: 35,
-    warningThresholdPct: 85,
-    onExceed: "warn",
-  },
-};
 
 export interface SwarmStrategyDefinition {
   readonly mode: AgySwarmStrategyMode;

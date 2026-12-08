@@ -176,7 +176,6 @@ import * as AgyBotProfileService from "./agy/bots/AgyBotProfileService.ts";
 import * as AgyBotRunControlService from "./agy/bots/AgyBotRunControlService.ts";
 import * as AgyBotStructuredMemoryService from "./agy/bots/AgyBotStructuredMemoryService.ts";
 import * as AgyBotTriggerEngine from "./agy/bots/AgyBotTriggerEngine.ts";
-import * as AgyBudgetStore from "./agy/bots/AgyBudgetStore.ts";
 import * as AgyPlaybookVersionService from "./agy/bots/AgyPlaybookVersionService.ts";
 import * as AgyWorkflowReplayService from "./agy/bots/AgyWorkflowReplayService.ts";
 import * as AgyNeedsYouService from "./agy/needsYou/AgyNeedsYouService.ts";
@@ -2212,7 +2211,6 @@ export const layerWsRpc = (
         AgyBotPresenceService.AgyBotPresenceService,
       );
       const agyBotProfiles = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
-      const agyBotBudgets = yield* Effect.serviceOption(AgyBudgetStore.AgyBudgetStore);
       const agyBotArchetypes = yield* Effect.serviceOption(
         AgyBotArchetypeService.AgyBotArchetypeService,
       );
@@ -2874,7 +2872,6 @@ export const layerWsRpc = (
         botMemory,
         presence: agyBotPresence,
         profiles: agyBotProfiles,
-        budgets: agyBotBudgets,
         archetypes: agyBotArchetypes,
         structuredMemory: agyBotStructuredMemory,
       });
@@ -3428,7 +3425,6 @@ export const layerWsRpc = (
                 ...(input.fallbackModels === undefined
                   ? {}
                   : { fallbackModels: input.fallbackModels }),
-                ...(input.budget === undefined ? {} : { budget: input.budget }),
                 ...(input.taskNodeIds === undefined ? {} : { taskNodeIds: input.taskNodeIds }),
               })
               .pipe(Effect.map((message) => ({ message }))),
@@ -5059,7 +5055,6 @@ export const layer = Layer.unwrap(
     const agySwarm = yield* Effect.serviceOption(AgySwarm.AgySwarm);
     const agyBotPresence = yield* Effect.serviceOption(AgyBotPresenceService.AgyBotPresenceService);
     const agyBotProfiles = yield* Effect.serviceOption(AgyBotProfileService.AgyBotProfileService);
-    const agyBotBudgets = yield* Effect.serviceOption(AgyBudgetStore.AgyBudgetStore);
     const agyBotArchetypes = yield* Effect.serviceOption(
       AgyBotArchetypeService.AgyBotArchetypeService,
     );
@@ -5217,9 +5212,6 @@ export const layer = Layer.unwrap(
                     : Layer.empty,
                   agyBotProfiles._tag === "Some"
                     ? Layer.succeed(AgyBotProfileService.AgyBotProfileService, agyBotProfiles.value)
-                    : Layer.empty,
-                  agyBotBudgets._tag === "Some"
-                    ? Layer.succeed(AgyBudgetStore.AgyBudgetStore, agyBotBudgets.value)
                     : Layer.empty,
                   agyBotArchetypes._tag === "Some"
                     ? Layer.succeed(

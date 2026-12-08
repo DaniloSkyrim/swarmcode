@@ -8,9 +8,6 @@ import {
   BotHandle,
   BotId,
   ProviderInstanceId,
-  RunId,
-  ThreadId,
-  defaultAgyOperationalBudget,
   type BotRecord,
   type ModelSelection,
 } from "@t3tools/contracts";
@@ -30,15 +27,12 @@ import * as AgyLayers from "../AgyLayers.ts";
 import * as AgyBotArchetypeService from "./AgyBotArchetypeService.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
 import * as AgyBotStructuredMemoryService from "./AgyBotStructuredMemoryService.ts";
-import * as AgyBudgetStore from "./AgyBudgetStore.ts";
 
 const NOW = "2026-12-07T00:30:00.000Z";
 const decodePlaybookCreatedBy = Schema.decodeUnknownEffect(AgyPlaybookVersionCreatedBy);
 const decodeTriggerConfig = Schema.decodeUnknownEffect(AgyBotTriggerConfig);
 const encodeTriggerConfig = Schema.encodeEffect(AgyBotTriggerConfig);
 const botId = (suffix: string) => BotId.make(`bot:${suffix}`);
-const threadId = (suffix: string) => ThreadId.make(`thread:${suffix}`);
-const runId = (suffix: string) => RunId.make(`run:${suffix}`);
 
 const primaryModel: ModelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -74,11 +68,6 @@ describe("AgyBotProfileService", () => {
         fallbackModelChain: [
           { selection: fallbackModel, triggerOn: ["usage_limit", "rate_limit"] },
         ],
-        budget: defaultAgyOperationalBudget({
-          maxDailyTokens: 50_000,
-          warningThresholdPct: 80,
-          onExceed: "stop",
-        }),
         autonomyPolicy: {
           level: "supervised",
           requireApprovalFor: ["shell", "external_write"],
@@ -286,180 +275,6 @@ describe("AgyBotStructuredMemoryService", () => {
         const prefIdx = section!.text.indexOf("Concise PR notes");
         const ctxIdx = section!.text.indexOf("Architecture invariant");
         assert.isTrue(pinnedIdx >= 0 && prefIdx > pinnedIdx && ctxIdx > prefIdx);
-      }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped),
-  );
-});
-
-describe("AgyBudgetStore", () => {
-  it.effect(
-    "tracks daily and per-run budgets, emits warning at threshold, and enforces pre-turn exceed actions",
-    () =>
-      Effect.gen(function* () {
-        const profiles = yield* AgyBotProfileService.AgyBotProfileService;
-        const budgets = yield* AgyBudgetStore.AgyBudgetStore;
-        const id = botId("budget-1");
-        const tid = threadId("budget-1");
-
-        yield* profiles.updateProfile({
-          botId: id,
-          budget: defaultAgyOperationalBudget({
-            maxDailyTokens: 1_000,
-            maxTokensPerRun: 500,
-            warningThresholdPct: 80,
-            onExceed: "stop",
-          }),
-        });
-
-        const before = yield* budgets.checkPreTurnBudget(id, tid);
-        assert.equal(before.allowed, true);
-        assert.equal(before.action, "allow");
-
-        yield* budgets.recordRunStarted({ botId: id, runId: runId("r1") });
-        const warnSnap = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: runId("r1"),
-          tokensDelta: 400,
-          turnsDelta: 1,
-        });
-        assert.equal(warnSnap.status, "warning");
-        assert.equal(warnSnap.activeRunTokensUsed, 400);
-        assert.equal(warnSnap.dailyTokensUsed, 400);
-
-        const exceededRun = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: runId("r1"),
-          tokensDelta: 200,
-          turnsDelta: 1,
-        });
-        assert.equal(exceededRun.status, "exceeded");
-        assert.include(exceededRun.exceededReason ?? "", "Run tokens");
-
-        // Clearing active run resets run counters while preserving daily totals (600 / 1000 -> ok).
-        const afterClear = yield* budgets.clearActiveRun(id, runId("r1"));
-        assert.equal(afterClear.activeRunId, null);
-        assert.equal(afterClear.dailyTokensUsed, 600);
-        assert.equal(afterClear.status, "ok");
-
-        // Push daily total over 1000 and confirm pre-turn gate blocks under `stop` and allows under `warn`.
-        yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: runId("r2"),
-          tokensDelta: 500,
-        });
-        yield* budgets.clearActiveRun(id, runId("r2"));
-
-        const blocked = yield* budgets.checkPreTurnBudget(id, tid);
-        assert.equal(blocked.allowed, false);
-        assert.equal(blocked.action, "stop");
-
-        yield* profiles.updateProfile({
-          botId: id,
-          budget: defaultAgyOperationalBudget({
-            maxDailyTokens: 1_000,
-            warningThresholdPct: 80,
-            onExceed: "warn",
-          }),
-        });
-        const warnOnly = yield* budgets.checkPreTurnBudget(id, tid);
-        assert.equal(warnOnly.allowed, true);
-        assert.equal(warnOnly.action, "warn");
-      }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped),
-  );
-
-  it.effect(
-    "enforces per-run limits across concurrent runs and UTC midnight rollover, and unblocks on unpause",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-12-07T23:59:30.000Z"));
-        const profiles = yield* AgyBotProfileService.AgyBotProfileService;
-        const budgets = yield* AgyBudgetStore.AgyBudgetStore;
-        const id = botId("budget-concurrent");
-        const tid = threadId("budget-concurrent");
-
-        yield* profiles.updateProfile({
-          botId: id,
-          budget: defaultAgyOperationalBudget({
-            maxTokensPerRun: 1_000,
-            maxTurnsPerRun: 2,
-            onExceed: "pause_and_ask",
-          }),
-        });
-
-        // Concurrent interleaved turns on runA and runB must NOT reset each other or inflate dailyRunsCount.
-        const rA = runId("conc-a");
-        const rB = runId("conc-b");
-        const s1 = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: rA,
-          tokensDelta: 600,
-          turnsDelta: 1,
-        });
-        assert.equal(s1.status, "ok");
-        assert.equal(s1.activeRunTokensUsed, 600);
-        assert.equal(s1.dailyRunsCount, 1);
-
-        const s2 = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: rB,
-          tokensDelta: 600,
-          turnsDelta: 1,
-        });
-        assert.equal(s2.status, "ok");
-        assert.equal(s2.activeRunTokensUsed, 600);
-        assert.equal(s2.dailyRunsCount, 2);
-
-        const s3 = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: rA,
-          tokensDelta: 600,
-          turnsDelta: 1,
-        });
-        assert.equal(s3.status, "exceeded");
-        assert.equal(s3.activeRunTokensUsed, 1_200);
-        assert.equal(s3.activeRunTurnsUsed, 2);
-        assert.equal(s3.dailyRunsCount, 2);
-
-        const s4 = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: rB,
-          tokensDelta: 600,
-          turnsDelta: 1,
-        });
-        assert.equal(s4.status, "exceeded");
-        assert.equal(s4.activeRunTokensUsed, 1_200);
-        assert.equal(s4.dailyRunsCount, 2);
-
-        yield* budgets.clearActiveRun(id, rA);
-        yield* budgets.clearActiveRun(id, rB);
-
-        // Run crossing UTC midnight keeps per-run token accumulation intact.
-        const rMidnight = runId("midnight-run");
-        const beforeMidnight = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: rMidnight,
-          tokensDelta: 600,
-          turnsDelta: 1,
-        });
-        assert.equal(beforeMidnight.dayKey, "2026-12-07");
-        assert.equal(beforeMidnight.status, "ok");
-
-        yield* TestClock.adjust(Duration.seconds(60));
-        const afterMidnight = yield* budgets.recordTurnUsage({
-          botId: id,
-          runId: rMidnight,
-          tokensDelta: 600,
-          turnsDelta: 1,
-        });
-        assert.equal(afterMidnight.dayKey, "2026-12-08");
-        assert.equal(afterMidnight.activeRunTokensUsed, 1_200);
-        assert.equal(afterMidnight.status, "exceeded");
-        yield* budgets.clearActiveRun(id, rMidnight);
-
-        // Reversible pause via updateProfile unblocks checkPreTurnBudget.
-        yield* profiles.setPaused(id, true);
-        assert.equal((yield* budgets.checkPreTurnBudget(id, tid)).allowed, false);
-        yield* profiles.updateProfile({ botId: id, paused: false });
-        assert.equal((yield* budgets.checkPreTurnBudget(id, tid)).allowed, true);
       }).pipe(Effect.provide(makeCoreLayer()), Effect.scoped),
   );
 });

@@ -24,7 +24,6 @@ import type * as AgyBotArchetypeService from "../bots/AgyBotArchetypeService.ts"
 import type * as AgyBotPresenceService from "../bots/AgyBotPresenceService.ts";
 import type * as AgyBotProfileService from "../bots/AgyBotProfileService.ts";
 import type * as AgyBotStructuredMemoryService from "../bots/AgyBotStructuredMemoryService.ts";
-import type * as AgyBudgetStore from "../bots/AgyBudgetStore.ts";
 
 const requestError = (message: string, botId?: BotId) =>
   new AgyBotV2RequestError({
@@ -43,13 +42,12 @@ export function makeAgyBotsV2Handlers(deps: {
   readonly botMemory: BotMemoryService.BotMemoryService["Service"];
   readonly presence: Option.Option<AgyBotPresenceService.AgyBotPresenceService["Service"]>;
   readonly profiles: Option.Option<AgyBotProfileService.AgyBotProfileService["Service"]>;
-  readonly budgets: Option.Option<AgyBudgetStore.AgyBudgetStore["Service"]>;
   readonly archetypes: Option.Option<AgyBotArchetypeService.AgyBotArchetypeService["Service"]>;
   readonly structuredMemory: Option.Option<
     AgyBotStructuredMemoryService.AgyBotStructuredMemoryService["Service"]
   >;
 }) {
-  const { botStore, botMemory, presence, profiles, budgets, archetypes, structuredMemory } = deps;
+  const { botStore, botMemory, presence, profiles, archetypes, structuredMemory } = deps;
 
   const requireService = <S>(opt: Option.Option<S>, label: string, botId?: BotId) =>
     Effect.fromOption(opt).pipe(
@@ -78,14 +76,10 @@ export function makeAgyBotsV2Handlers(deps: {
     ) {
       yield* requireBot(input.botId);
       const profileService = yield* requireService(profiles, "Bot profile service", input.botId);
-      const budgetService = yield* requireService(budgets, "Bot budget store", input.botId);
       const profile = yield* profileService
         .getProfile(input.botId)
         .pipe(Effect.mapError(() => requestError("Failed to load bot profile.", input.botId)));
-      const usage = yield* budgetService
-        .getUsageSnapshot(input.botId)
-        .pipe(Effect.mapError(() => requestError("Failed to load bot budget usage.", input.botId)));
-      return { profile, usage };
+      return { profile };
     }),
 
     [AGY_BOTS_V2_WS_METHODS.profileUpdate]: Effect.fn("AgyBotsV2Handlers.profileUpdate")(function* (
@@ -93,25 +87,19 @@ export function makeAgyBotsV2Handlers(deps: {
     ) {
       yield* requireBot(input.botId);
       const profileService = yield* requireService(profiles, "Bot profile service", input.botId);
-      const budgetService = yield* requireService(budgets, "Bot budget store", input.botId);
       const profile = yield* profileService
         .updateProfile(input)
         .pipe(Effect.mapError(() => requestError("Failed to update bot profile.", input.botId)));
-      const usage = yield* budgetService
-        .getUsageSnapshot(input.botId)
-        .pipe(Effect.mapError(() => requestError("Failed to load bot budget usage.", input.botId)));
       if (Option.isSome(presence)) {
         const shouldClearBlocked =
-          input.paused === false ||
-          (!profile.paused &&
-            (input.budget !== undefined || input.fallbackModelChain !== undefined));
+          input.paused === false || (!profile.paused && input.fallbackModelChain !== undefined);
         if (shouldClearBlocked) {
           yield* presence.value.setBlockedReason(input.botId, null).pipe(Effect.ignore);
         } else {
           yield* presence.value.refreshBot(input.botId).pipe(Effect.ignore);
         }
       }
-      return { profile, usage };
+      return { profile };
     }),
 
     [AGY_BOTS_V2_WS_METHODS.archetypesList]: Effect.fn("AgyBotsV2Handlers.archetypesList")(

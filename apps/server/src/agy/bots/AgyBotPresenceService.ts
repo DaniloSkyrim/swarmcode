@@ -1,5 +1,4 @@
 import {
-  type AgyBotBudgetStatus,
   type AgyBotPresenceDelta,
   type AgyBotPresenceEntry,
   type AgyBotPresenceState,
@@ -27,7 +26,6 @@ import { forkParked } from "../../serverActivation.ts";
 import * as AgyDatabase from "../AgyDatabase.ts";
 import * as AgySwarm from "../swarm/AgySwarm.ts";
 import * as AgyBotProfileService from "./AgyBotProfileService.ts";
-import * as AgyBudgetStore from "./AgyBudgetStore.ts";
 
 const AGY_PRESENCE_COALESCE_MS = 250;
 const AGY_PRESENCE_RECOMPUTE_COALESCE_MS = 50;
@@ -86,7 +84,6 @@ function presenceEntriesEqual(left: AgyBotPresenceEntry, right: AgyBotPresenceEn
     left.activeThreadId !== right.activeThreadId ||
     left.paused !== right.paused ||
     left.pendingNeedsYouCount !== right.pendingNeedsYouCount ||
-    left.budgetStatus !== right.budgetStatus ||
     left.activeModelLabel !== right.activeModelLabel ||
     left.failoverActive !== right.failoverActive ||
     left.blockedReason !== right.blockedReason ||
@@ -161,7 +158,6 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const bots = yield* BotService.BotService;
   const profiles = yield* AgyBotProfileService.AgyBotProfileService;
-  const budgets = yield* AgyBudgetStore.AgyBudgetStore;
   const agySwarmOption = yield* Effect.serviceOption(AgySwarm.AgySwarm);
   const agyDbOption = yield* Effect.serviceOption(AgyDatabase.AgyDatabase);
 
@@ -376,12 +372,8 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     boundSwarms: ReadonlySet<string> | undefined,
   ) {
     const profile = yield* profiles.getProfile(bot.id).pipe(Effect.orElseSucceed(() => null));
-    const usage = yield* budgets.getUsageSnapshot(bot.id).pipe(Effect.orElseSucceed(() => null));
 
     const paused = profile?.paused === true;
-    const budgetStatus: AgyBotBudgetStatus = usage?.status ?? "ok";
-    const budgetBlocks =
-      budgetStatus === "exceeded" && profile !== null && profile.budget.onExceed !== "warn";
 
     const liveThreads = ownedThreads.filter(
       (thread) => thread.archivedAt === null && thread.deletedAt === null,
@@ -458,7 +450,6 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     const hasFailureAlert = (needsYouCount?.failureAlert ?? 0) > 0;
     const blockedReason =
       overlay?.blockedReason ??
-      (budgetBlocks ? (usage?.exceededReason ?? "Operational budget exceeded.") : null) ??
       failedThread?.lastError ??
       (hasFailureAlert ? "Action required in Needs You." : null);
 
@@ -483,12 +474,7 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
     } else if (activeSwarmIds.length > 0 && liveThreads.some((t) => t.activeRunId !== null)) {
       state = "working";
       focusThread = liveThreads.find((t) => t.activeRunId !== null) ?? null;
-    } else if (
-      overlay?.blockedReason != null ||
-      budgetBlocks ||
-      failedThread !== null ||
-      hasFailureAlert
-    ) {
+    } else if (overlay?.blockedReason != null || failedThread !== null || hasFailureAlert) {
       state = "blocked";
       focusThread = failedThread ?? liveThreads[0] ?? null;
     }
@@ -510,7 +496,6 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
       activeThreadId: focusThread?.id ?? null,
       paused,
       pendingNeedsYouCount,
-      budgetStatus,
       activeModelLabel,
       failoverActive: overlay?.failoverActive === true,
       blockedReason: state === "blocked" ? blockedReason : null,
@@ -931,14 +916,6 @@ const make = Effect.fn("AgyBotPresenceService.make")(function* (options?: AgyBot
           yield* scheduleBotRecompute(botId);
         }).pipe(Effect.ignoreCause),
       ),
-      Effect.ignoreCause,
-    ),
-  );
-
-  const budgetChangesSub = yield* budgets.subscribeChanges;
-  yield* forkParked(
-    Stream.fromSubscription(budgetChangesSub).pipe(
-      Stream.runForEach((botId) => scheduleBotRecompute(botId).pipe(Effect.ignoreCause)),
       Effect.ignoreCause,
     ),
   );

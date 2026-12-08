@@ -1,7 +1,5 @@
 import { assert, it } from "@effect/vitest";
 import {
-  type AgyOperationalBudget,
-  type AgySwarmMemberName,
   type AgySwarmSnapshot,
   EventId,
   type OrchestrationV2DomainEvent,
@@ -30,7 +28,6 @@ import {
   deleteSwarmCheckpoint,
   detectMessageRepeatLoop,
   detectToolErrorLoop,
-  evaluateOperationalBudget,
   hasEligibleFallbackCandidate,
   loadAllSwarmCheckpoints,
   loadSwarmCheckpoint,
@@ -274,189 +271,148 @@ it.effect("persists, loads, and deletes swarm checkpoints in agy_swarm_checkpoin
   }).pipe(Effect.provide(AgyDatabase.layerMemory)),
 );
 
-it.effect(
-  "bridges failover, tool loops, and budget pause_and_ask to AgySwarm & AgyNeedsYouService",
-  () =>
-    Effect.gen(function* () {
-      const failovers: Array<{ readonly name: string; readonly model: string }> = [];
-      const pausedCalls: Array<{ readonly name?: string; readonly reason?: string }> = [];
-      const upsertedAlerts: Array<{ readonly id?: string; readonly title: string }> = [];
-      const budgetUpdates: Array<{ readonly name: string; readonly budgetStatus: string }> = [];
+it.effect("bridges failover and tool loops to AgySwarm & AgyNeedsYouService", () =>
+  Effect.gen(function* () {
+    const failovers: Array<{ readonly name: string; readonly model: string }> = [];
+    const upsertedAlerts: Array<{ readonly id?: string; readonly title: string }> = [];
 
-      const budget: AgyOperationalBudget = {
-        maxTokensPerRun: 1_000,
-        maxTurnsPerRun: 5,
-        maxDurationSec: null,
-        maxDailyTokens: null,
-        maxDailySpendUsd: null,
-        warningThresholdPct: 80,
-        onExceed: "pause_and_ask",
-      };
-
-      const snap: AgySwarmSnapshot = {
-        id: "swarm-live",
-        kind: "swarm",
-        title: "Live Swarm",
-        coordinatorThreadId: ThreadId.make("coord-1"),
-        createdAt: NOW,
-        doneAt: null,
-        plan: {
-          goal: { title: "Ship", line: "M4" },
-          tasks: {},
-          threads: [],
-          budgets: { defaultWorker: budget },
-        },
-        channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
-        members: [
-          {
-            name: "builder",
-            threadId: ThreadId.make("worker-1"),
-            role: "worker",
-            addedBy: "coordinator",
-            instanceId: "claudeAgent",
-            model: "claude-sonnet-4-6",
-            workspace: "worktree",
-            channels: ["main"],
-            brief: "build",
-            createdAt: NOW,
-            killedAt: null,
-            lastReadSeq: 0,
-            lastPostSeq: null,
-            state: "waiting",
-            activity: null,
-            metrics: {
-              turns: 2,
-              inputTokens: 1_200,
-              outputTokens: 300,
-              cachedInputTokens: 0,
-              reasoningTokens: 0,
-              totalTokens: 1_500,
-            },
-            fallbackModels: [
-              {
-                selection: {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5.4",
-                },
-                triggerOn: ["usage_limit"],
-              },
-            ],
-          },
-        ],
-        posts: [],
-        head: 0,
-      };
-
-      const fakeSwarm = {
-        snapshot: () => Effect.succeed(snap),
-        memberForThread: () =>
-          Effect.succeed({
-            swarmId: "swarm-live",
-            memberName: "builder",
-            role: "worker" as const,
-            readOnly: false,
-            coordinatorThreadId: ThreadId.make("coord-1"),
-          }),
-        applyMemberFailover: (
-          _tid: ThreadId,
-          input: { readonly name: string; readonly model: string },
-        ) => {
-          failovers.push({ name: input.name, model: input.model });
-          return Effect.succeed("switched");
-        },
-        pause: (_tid: ThreadId, input: { readonly name?: string; readonly reason?: string }) => {
-          pausedCalls.push(input);
-          return Effect.succeed("paused");
-        },
-        recordRecoveryEvent: () => Effect.void,
-        updateMemberBudgetState: (
-          _tid: ThreadId,
-          input: { readonly name: string; readonly budgetStatus: string },
-        ) => {
-          budgetUpdates.push({ name: input.name, budgetStatus: input.budgetStatus });
-          return Effect.void;
-        },
-      } as unknown as AgySwarm.AgySwarmShape;
-
-      const fakeNeedsYou = {
-        upsertItem: (input: { readonly id?: string | undefined; readonly title: string }) => {
-          upsertedAlerts.push({
-            ...(input.id === undefined ? {} : { id: input.id }),
-            title: input.title,
-          });
-          return Effect.succeed({} as never);
-        },
-      } as unknown as AgyNeedsYouService.AgyNeedsYouService["Service"];
-
-      const layer = makeSwarmRecoveryLayer({ failoverCooldownMs: 60_000 }).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(AgySwarm.AgySwarm, fakeSwarm),
-            Layer.succeed(AgyNeedsYouService.AgyNeedsYouService, fakeNeedsYou),
-          ),
-        ),
-      );
-
-      yield* Effect.gen(function* () {
-        const recovery = yield* AgySwarmRecoveryService;
-
-        // 1. Failover succeeds to fallback candidate
-        const firstFail = yield* recovery.evaluateMemberFailure({
+    const snap: AgySwarmSnapshot = {
+      id: "swarm-live",
+      kind: "swarm",
+      title: "Live Swarm",
+      coordinatorThreadId: ThreadId.make("coord-1"),
+      createdAt: NOW,
+      doneAt: null,
+      plan: {
+        goal: { title: "Ship", line: "M4" },
+        tasks: {},
+        threads: [],
+      },
+      channels: [{ name: "main", topic: "", createdBy: "coordinator", archived: false }],
+      members: [
+        {
+          name: "builder",
           threadId: ThreadId.make("worker-1"),
-          errorClass: "usage_limit",
-          errorMessage: "5-hour usage limit reached",
-        });
-        assert.strictEqual(firstFail.action, "failover");
-        assert.strictEqual(firstFail.model, "codex/gpt-5.4");
-        assert.lengthOf(failovers, 1);
-
-        // 2. Second failure with all fallbacks attempted -> exhausted Needs You alert
-        const secondFail = yield* recovery.evaluateMemberFailure({
-          threadId: ThreadId.make("worker-1"),
-          errorClass: "usage_limit",
-          errorMessage: "usage limit again",
-        });
-        assert.strictEqual(secondFail.action, "alerted");
-
-        // 3. Tool error loop (3 consecutive failures) -> raises Needs You alert
-        yield* recovery.recordToolOutcome({
-          threadId: ThreadId.make("worker-1"),
-          toolName: "edit_file",
-          failed: true,
-          errorSignature: "target not found",
-        });
-        yield* recovery.recordToolOutcome({
-          threadId: ThreadId.make("worker-1"),
-          toolName: "edit_file",
-          failed: true,
-          errorSignature: "target not found",
-        });
-        const loopAlert = yield* recovery.recordToolOutcome({
-          threadId: ThreadId.make("worker-1"),
-          toolName: "edit_file",
-          failed: true,
-          errorSignature: "target not found",
-        });
-        assert.isNotNull(loopAlert);
-
-        // 4. Budget evaluation -> exceeds 1000 token cap -> pauses worker & raises Needs You alert
-        assert.strictEqual(
-          evaluateOperationalBudget(budget, {
-            tokens: 1_500,
+          role: "worker",
+          addedBy: "coordinator",
+          instanceId: "claudeAgent",
+          model: "claude-sonnet-4-6",
+          workspace: "worktree",
+          channels: ["main"],
+          brief: "build",
+          createdAt: NOW,
+          killedAt: null,
+          lastReadSeq: 0,
+          lastPostSeq: null,
+          state: "waiting",
+          activity: null,
+          metrics: {
             turns: 2,
-            durationSec: 10,
-            spendUsd: 0,
-          }).status,
-          "exceeded",
-        );
-        yield* recovery.evaluateSwarmBudgets(ThreadId.make("worker-1"));
-        assert.lengthOf(budgetUpdates, 1);
-        assert.strictEqual(budgetUpdates[0]?.budgetStatus, "exceeded");
-        assert.lengthOf(pausedCalls, 1);
-        assert.strictEqual(pausedCalls[0]?.name, "builder" as AgySwarmMemberName);
-        assert.isAtLeast(upsertedAlerts.length, 3);
-      }).pipe(Effect.provide(layer));
-    }),
+            inputTokens: 1_200,
+            outputTokens: 300,
+            cachedInputTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 1_500,
+          },
+          fallbackModels: [
+            {
+              selection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-5.4",
+              },
+              triggerOn: ["usage_limit"],
+            },
+          ],
+        },
+      ],
+      posts: [],
+      head: 0,
+    };
+
+    const fakeSwarm = {
+      snapshot: () => Effect.succeed(snap),
+      memberForThread: () =>
+        Effect.succeed({
+          swarmId: "swarm-live",
+          memberName: "builder",
+          role: "worker" as const,
+          readOnly: false,
+          coordinatorThreadId: ThreadId.make("coord-1"),
+        }),
+      applyMemberFailover: (
+        _tid: ThreadId,
+        input: { readonly name: string; readonly model: string },
+      ) => {
+        failovers.push({ name: input.name, model: input.model });
+        return Effect.succeed("switched");
+      },
+      pause: () => Effect.succeed("paused"),
+      recordRecoveryEvent: () => Effect.void,
+    } as unknown as AgySwarm.AgySwarmShape;
+
+    const fakeNeedsYou = {
+      upsertItem: (input: { readonly id?: string | undefined; readonly title: string }) => {
+        upsertedAlerts.push({
+          ...(input.id === undefined ? {} : { id: input.id }),
+          title: input.title,
+        });
+        return Effect.succeed({} as never);
+      },
+    } as unknown as AgyNeedsYouService.AgyNeedsYouService["Service"];
+
+    const layer = makeSwarmRecoveryLayer({ failoverCooldownMs: 60_000 }).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(AgySwarm.AgySwarm, fakeSwarm),
+          Layer.succeed(AgyNeedsYouService.AgyNeedsYouService, fakeNeedsYou),
+        ),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      const recovery = yield* AgySwarmRecoveryService;
+
+      // 1. Failover succeeds to fallback candidate
+      const firstFail = yield* recovery.evaluateMemberFailure({
+        threadId: ThreadId.make("worker-1"),
+        errorClass: "usage_limit",
+        errorMessage: "5-hour usage limit reached",
+      });
+      assert.strictEqual(firstFail.action, "failover");
+      assert.strictEqual(firstFail.model, "codex/gpt-5.4");
+      assert.lengthOf(failovers, 1);
+
+      // 2. Second failure with all fallbacks attempted -> exhausted Needs You alert
+      const secondFail = yield* recovery.evaluateMemberFailure({
+        threadId: ThreadId.make("worker-1"),
+        errorClass: "usage_limit",
+        errorMessage: "usage limit again",
+      });
+      assert.strictEqual(secondFail.action, "alerted");
+
+      // 3. Tool error loop (3 consecutive failures) -> raises Needs You alert
+      yield* recovery.recordToolOutcome({
+        threadId: ThreadId.make("worker-1"),
+        toolName: "edit_file",
+        failed: true,
+        errorSignature: "target not found",
+      });
+      yield* recovery.recordToolOutcome({
+        threadId: ThreadId.make("worker-1"),
+        toolName: "edit_file",
+        failed: true,
+        errorSignature: "target not found",
+      });
+      const loopAlert = yield* recovery.recordToolOutcome({
+        threadId: ThreadId.make("worker-1"),
+        toolName: "edit_file",
+        failed: true,
+        errorSignature: "target not found",
+      });
+      assert.isNotNull(loopAlert);
+      assert.isAtLeast(upsertedAlerts.length, 2);
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 it.effect(

@@ -157,11 +157,7 @@ export function agyHelpCommandNames(
   );
 }
 
-const AGY_SWARM_BUDGET_PRESETS = ["light", "standard", "deep"] as const;
-export type AgySwarmBudgetPreset = (typeof AGY_SWARM_BUDGET_PRESETS)[number];
-
 const SWARM_STRATEGY_TOKEN_PATTERN = /^--strategy=([a-z_]+)(?=\s|$)/u;
-const SWARM_BUDGET_TOKEN_PATTERN = /^--budget=(light|standard|deep)(?=\s|$)/u;
 const SWARM_ROLE_MODEL_TOKEN_PATTERN =
   /^--role-model=([A-Za-z0-9._/@:-]+)=([A-Za-z0-9._/@:-]+)(?=\s|$)/u;
 const SWARM_ROLE_MODEL_TOKEN_SANITIZE_PATTERN = /[^A-Za-z0-9._/@:-]+/gu;
@@ -249,7 +245,6 @@ function splitLeadingPromptCommands(text: string): LeadingCommandSplit | null {
 
 interface SwarmDirectivesState {
   readonly strategy: AgySwarmStrategyMode | null;
-  readonly budget: AgySwarmBudgetPreset | null;
   readonly roleModels: Readonly<Record<string, string>>;
 }
 
@@ -265,7 +260,6 @@ function parseLeadingSwarmDirectives(tail: string): ParsedLeadingSwarmDirectives
   let cursor = leadingWs.length;
   let afterLastDirective = cursor;
   let strategy: AgySwarmStrategyMode | null = null;
-  let budget: AgySwarmBudgetPreset | null = null;
   const roleModels: Record<string, string> = {};
   let matchedAny = false;
 
@@ -281,23 +275,6 @@ function parseLeadingSwarmDirectives(tail: string): ParsedLeadingSwarmDirectives
       strategy = parsedStrategy;
       matchedAny = true;
       cursor += strategyMatch[0].length;
-      afterLastDirective = cursor;
-      while (cursor < tail.length && /\s/u.test(tail[cursor]!)) {
-        cursor += 1;
-      }
-      continue;
-    }
-
-    const budgetMatch = SWARM_BUDGET_TOKEN_PATTERN.exec(slice);
-    const rawBudget = budgetMatch?.[1];
-    const parsedBudget =
-      rawBudget !== undefined
-        ? AGY_SWARM_BUDGET_PRESETS.find((candidate) => candidate === rawBudget)
-        : undefined;
-    if (budgetMatch !== null && parsedBudget !== undefined) {
-      budget = parsedBudget;
-      matchedAny = true;
-      cursor += budgetMatch[0].length;
       afterLastDirective = cursor;
       while (cursor < tail.length && /\s/u.test(tail[cursor]!)) {
         cursor += 1;
@@ -324,7 +301,6 @@ function parseLeadingSwarmDirectives(tail: string): ParsedLeadingSwarmDirectives
 
   return {
     strategy,
-    budget,
     roleModels,
     matchedAny,
     leadingWs,
@@ -349,16 +325,6 @@ export function extractSwarmStrategyFromComposerText(text: string): AgySwarmStra
 }
 
 /**
- * Extracts the active `--budget=<light|standard|deep>` directive from board composer text.
- * Returns null for `/swarm board`, stacked `/plan /swarm board`, non-board prompts, or unknown values.
- */
-export function extractSwarmBudgetPresetFromComposerText(
-  text: string,
-): AgySwarmBudgetPreset | null {
-  return parseBoardDirectivesFromComposerText(text)?.budget ?? null;
-}
-
-/**
  * Extracts repeatable `--role-model=<role>=<model>` directives from board composer text.
  * Returns `{}` for `/swarm board`, stacked `/plan /swarm board`, non-board prompts, or no hints.
  */
@@ -372,9 +338,6 @@ function formatSwarmDirectiveTokens(directives: SwarmDirectivesState): string[] 
   const tokens: string[] = [];
   if (directives.strategy !== null) {
     tokens.push(formatAgySwarmStrategyDirective(directives.strategy));
-  }
-  if (directives.budget !== null) {
-    tokens.push(`--budget=${directives.budget}`);
   }
   for (const [rawRole, rawModel] of Object.entries(directives.roleModels)) {
     const role = sanitizeRoleModelToken(rawRole).replace(/^@+/u, "");
@@ -400,7 +363,7 @@ function updateSwarmDirectivesInComposerText(
     split !== null && split.commands.some((command) => AGY_BOARD_COMMANDS.includes(command));
 
   if (!hasBoardCommand) {
-    const nextDirectives = update({ strategy: null, budget: null, roleModels: {} });
+    const nextDirectives = update({ strategy: null, roleModels: {} });
     const nextTokens = formatSwarmDirectiveTokens(nextDirectives);
     if (nextTokens.length === 0) return text;
     const directiveBlock = nextTokens.join(" ");
@@ -421,7 +384,6 @@ function updateSwarmDirectivesInComposerText(
   const parsed = parseLeadingSwarmDirectives(split.tail);
   const nextDirectives = update({
     strategy: parsed.strategy,
-    budget: parsed.budget,
     roleModels: parsed.roleModels,
   });
   const nextTokens = formatSwarmDirectiveTokens(nextDirectives);
@@ -453,7 +415,7 @@ function updateSwarmDirectivesInComposerText(
 /**
  * Inserts, replaces, or strips `--strategy=<mode>` on composer text for `/swarm`, `/teamwork`, and
  * `/boost` prompts while never modifying `/swarm board` (alone or stacked) and preserving
- * multi-line task formatting and sibling `--budget=` / `--role-model=` directives.
+ * multi-line task formatting and sibling `--role-model=` directives.
  */
 export function applySwarmStrategyToComposerText(
   text: string,
@@ -463,23 +425,6 @@ export function applySwarmStrategyToComposerText(
   return updateSwarmDirectivesInComposerText(
     text,
     (current) => ({ ...current, strategy }),
-    defaultCommand,
-  );
-}
-
-/**
- * Inserts, replaces, or strips `--budget=<light|standard|deep>` on composer text for board
- * commands while leaving `/swarm board` (alone or stacked) untouched and preserving sibling
- * directives and multi-line task formatting.
- */
-export function applySwarmBudgetPresetToComposerText(
-  text: string,
-  budget: AgySwarmBudgetPreset | null,
-  defaultCommand: AgySwarmKind = "swarm",
-): string {
-  return updateSwarmDirectivesInComposerText(
-    text,
-    (current) => ({ ...current, budget }),
     defaultCommand,
   );
 }

@@ -13,7 +13,6 @@ import {
   AgyBotArchetypeSpec,
   AgyBotAuditListInput,
   AgyBotAuditListResult,
-  AgyBotBudgetUsageSnapshot,
   AgyBotEscalateToSwarmInput,
   AgyBotEscalateToSwarmResult,
   AgyBotExecutionRecord,
@@ -41,7 +40,6 @@ import {
   AgyNeedsYouResolveResult,
   AgyNeedsYouSnoozeInput,
   AgyNeedsYouSubscribeInput,
-  AgyOperationalBudget,
   AgyPlaybookRollbackInput,
   AgyPlaybookRollbackResult,
   AgyPlaybookSaveVersionInput,
@@ -73,18 +71,14 @@ import {
   AgyWorkflowUpdateStepsInput,
   SpaceId,
   defaultAgyAutonomyPolicy,
-  defaultAgyBotBudgetUsageSnapshot,
   defaultAgyBotProfileExtension,
-  defaultAgyOperationalBudget,
 } from "./agyBots.ts";
 import { BotId, ProjectId, ThreadId } from "./baseSchemas.ts";
 import { ExecutionEnvironmentCapabilities } from "./environment.ts";
 
 const decodePresence = Schema.decodeUnknownSync(AgyBotPresenceEntry);
 const decodeDelta = Schema.decodeUnknownSync(AgyBotPresenceDelta);
-const decodeBudget = Schema.decodeUnknownSync(AgyOperationalBudget);
 const decodeProfile = Schema.decodeUnknownSync(AgyBotProfileExtension);
-const decodeUsage = Schema.decodeUnknownSync(AgyBotBudgetUsageSnapshot);
 const decodeArchetype = Schema.decodeUnknownSync(AgyBotArchetypeSpec);
 const decodeHatchInput = Schema.decodeUnknownSync(AgyBotArchetypeHatchInput);
 const decodeMemory = Schema.decodeUnknownSync(AgyBotMemoryEntry);
@@ -168,7 +162,6 @@ describe("AgyBotPresenceEntry & AgyBotPresenceDelta", () => {
     activeThreadId: SAMPLE_THREAD_ID,
     paused: false,
     pendingNeedsYouCount: 2,
-    budgetStatus: "ok" as const,
     activeModelLabel: "Claude Sonnet",
     failoverActive: false,
     blockedReason: null,
@@ -199,56 +192,21 @@ describe("AgyBotPresenceEntry & AgyBotPresenceDelta", () => {
     expect(() => decodePresence({ ...baseEntry, progressPercent: 101 })).toThrow();
     expect(() => decodePresence({ ...baseEntry, progressPercent: 42.5 })).toThrow();
     expect(() => decodePresence({ ...baseEntry, pendingNeedsYouCount: -1 })).toThrow();
-    expect(() => decodePresence({ ...baseEntry, budgetStatus: "critical" })).toThrow();
   });
 });
 
-describe("Bot profile extensions, budgets, and default factories", () => {
+describe("Bot profile extensions and default factories", () => {
   it("produces schema-valid defaults", () => {
-    const budget = defaultAgyOperationalBudget();
     const policy = defaultAgyAutonomyPolicy();
     const profile = defaultAgyBotProfileExtension(SAMPLE_BOT_ID, SAMPLE_TIME);
-    const usage = defaultAgyBotBudgetUsageSnapshot(SAMPLE_BOT_ID, "2026-12-07", SAMPLE_TIME);
 
-    expect(decodeBudget(budget)).toEqual(budget);
-    expect(budget.warningThresholdPct).toBe(80);
-    expect(budget.onExceed).toBe("pause_and_ask");
     expect(policy.level).toBe("balanced");
     expect(policy.allowedToolScopes).toEqual({});
     expect(decodeProfile(profile)).toEqual(profile);
     expect(profile.paused).toBe(false);
-    expect(decodeUsage(usage)).toEqual(usage);
   });
 
-  it("validates budget, cooldown, and fallback chain bounds", () => {
-    expect(
-      decodeBudget({
-        ...defaultAgyOperationalBudget(),
-        maxTokensPerRun: 50_000,
-        maxTurnsPerRun: 12,
-        maxDurationSec: 600,
-        maxDailyTokens: 500_000,
-        maxDailySpendUsd: 12.5,
-        warningThresholdPct: 85,
-        onExceed: "stop",
-      }).maxDailySpendUsd,
-    ).toBe(12.5);
-
-    expect(() =>
-      decodeBudget({ ...defaultAgyOperationalBudget(), warningThresholdPct: 49 }),
-    ).toThrow();
-    expect(() =>
-      decodeBudget({ ...defaultAgyOperationalBudget(), warningThresholdPct: 100 }),
-    ).toThrow();
-    expect(() => decodeBudget({ ...defaultAgyOperationalBudget(), maxDailySpendUsd: 0 })).toThrow();
-    expect(() =>
-      decodeBudget({
-        ...defaultAgyOperationalBudget(),
-        maxDailySpendUsd: Number.POSITIVE_INFINITY,
-      }),
-    ).toThrow();
-    expect(() => decodeBudget({ ...defaultAgyOperationalBudget(), maxTokensPerRun: 0 })).toThrow();
-
+  it("validates cooldown and fallback chain bounds", () => {
     const fallbackEntry = {
       selection: SAMPLE_MODEL_SELECTION,
       triggerOn: ["usage_limit", "rate_limit"] as const,
@@ -321,7 +279,6 @@ describe("Hatch 6-archetype catalog schemas", () => {
       defaultRuntimeMode: "auto-accept-edits",
       rolePrompt: "You monitor pull requests and issues continuously.",
       autonomyPolicy: defaultAgyAutonomyPolicy(),
-      defaultBudget: defaultAgyOperationalBudget({ maxDailySpendUsd: 5 }),
       recommendedAppIds: ["github"],
       starterMemories: [
         {
@@ -364,7 +321,6 @@ describe("Hatch 6-archetype catalog schemas", () => {
         { selection: SAMPLE_MODEL_SELECTION, triggerOn: ["usage_limit", "transient_error"] },
       ],
       autoFailoverEnabled: true,
-      budget: defaultAgyOperationalBudget({ maxTurnsPerRun: 20 }),
       autonomyPolicy: defaultAgyAutonomyPolicy({ level: "supervised" }),
       projectIds: [SAMPLE_PROJECT_ID],
       connectedAppIds: ["github"],
@@ -595,17 +551,16 @@ describe("M3 Needs You & Conversational Auth Handoff schemas", () => {
 
     const resolveInput = decodeNeedsYouResolve({
       itemId: "ny-1",
-      actionType: "extend_budget_resume",
+      actionType: "redirect",
       decision: "acceptForSession",
-      feedback: "Extend by 50k tokens",
+      feedback: "Continue with deploy check",
       answers: { confirm: "yes" },
       instruction: "Continue with deploy check",
       modelSelection: SAMPLE_MODEL_SELECTION,
-      budgetExtension: { addTokensPerRun: 50_000, addDailySpendUsd: 2.5 },
       handoffNote: "2FA done",
       payload: { source: "inbox" },
     });
-    expect(resolveInput.budgetExtension?.addTokensPerRun).toBe(50_000);
+    expect(resolveInput.actionType).toBe("redirect");
 
     const resolveResult = decodeNeedsYouResolveResult({
       item: { ...baseNeedsYouItem, status: "resolved" },
