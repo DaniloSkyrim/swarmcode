@@ -99,6 +99,9 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+// Closing antigravity-acp triggers a cold Language Server restart (and a spurious
+// "server restart" notice on session/resume), so keep warm sessions longer while LRU bounds RAM.
+const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 const AntigravityProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
@@ -735,6 +738,7 @@ export function makeAntigravityAcpAdapterFlavor(
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; approvals pause indefinitely while
     // silent open tools/subagents get a bounded 30-minute ceiling matching postSettleCommandHold.
+    idleTimeoutMs: ANTIGRAVITY_IDLE_TIMEOUT_MS,
     promptInactivityTimeout: "15 minutes",
     promptToolInactivityTimeout: "30 minutes",
     reportsPerTurnPromptUsage: true,

@@ -6133,3 +6133,277 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 pins parent session while app_owned delegated subagents are running or awaiting delivery and releases once delivered",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make("thread-delegated-parent-pin");
+        const childThreadId = ThreadId.make("thread-delegated-child-pin");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: parentThreadId,
+        });
+        const parentRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId: parentRunId });
+        const taskId = idAllocator.derive.rootNode({
+          runId: idAllocator.derive.run({ threadId: childThreadId, ordinal: 1 }),
+        });
+        const parentProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: parentThreadId,
+          providerSessionId,
+          nativeThreadId: "native-delegated-parent-pin",
+          now,
+        });
+        const writeTask = (input: {
+          readonly status: "running" | "completed";
+          readonly completionDelivery?: {
+            readonly state: "pending" | "delivered";
+            readonly observedByRunId: null;
+          };
+        }) =>
+          Effect.gen(function* () {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+                  type: "subagent.updated",
+                  threadId: parentThreadId,
+                  nodeId: taskId,
+                  providerInstanceId: modelSelection.instanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: taskId,
+                    threadId: parentThreadId,
+                    runId: parentRunId,
+                    parentNodeId: rootNodeId,
+                    origin: "app_owned",
+                    createdBy: "agent",
+                    driver: CODEX_DRIVER,
+                    providerInstanceId: modelSelection.instanceId,
+                    providerThreadId: null,
+                    childThreadId,
+                    nativeTaskRef: null,
+                    prompt: "Long delegated task",
+                    title: "Delegated child",
+                    model: modelSelection.model,
+                    ...(input.completionDelivery === undefined
+                      ? {}
+                      : { completionDelivery: input.completionDelivery }),
+                    status: input.status,
+                    result: input.status === "completed" ? "Done." : null,
+                    startedAt: now,
+                    completedAt: input.status === "completed" ? now : null,
+                    updatedAt: now,
+                  },
+                } satisfies OrchestrationV2DomainEvent,
+              ],
+            });
+          });
+
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "run.created",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: rootNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: parentRunId,
+                threadId: parentThreadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: parentProviderThread.id,
+                userMessageId: MessageId.make("message:delegated-parent-pin"),
+                rootNodeId,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        yield* writeTask({ status: "running" });
+
+        yield* manager.open({
+          threadId: parentThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        // Stays warm past idleTimeoutMs while delegated child is still running.
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Stays warm while child finished and its completion delivery is still pending.
+        yield* writeTask({
+          status: "completed",
+          completionDelivery: { state: "pending", observedByRunId: null },
+        });
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Releases normally once the completion is delivered.
+        yield* writeTask({
+          status: "completed",
+          completionDelivery: { state: "delivered", observedByRunId: null },
+        });
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 skips LRU warm-session eviction for parent sessions with pending app_owned delegated tasks",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+
+        const parentThreadId = ThreadId.make("thread-lru-delegated-parent");
+        const parentSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: parentThreadId,
+        });
+        const parentRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId: parentRunId });
+        const lruChildThreadId = ThreadId.make("thread-lru-delegated-child");
+        const taskId = idAllocator.derive.rootNode({
+          runId: idAllocator.derive.run({ threadId: lruChildThreadId, ordinal: 1 }),
+        });
+        const parentProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: parentThreadId,
+          providerSessionId: parentSessionId,
+          nativeThreadId: "native-lru-delegated-parent",
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "run.created",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: rootNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: parentRunId,
+                threadId: parentThreadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: parentProviderThread.id,
+                userMessageId: MessageId.make("message:lru-delegated-parent"),
+                rootNodeId,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              nodeId: taskId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: taskId,
+                threadId: parentThreadId,
+                runId: parentRunId,
+                parentNodeId: rootNodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: null,
+                childThreadId: ThreadId.make("thread-lru-delegated-child"),
+                nativeTaskRef: null,
+                prompt: "Active child",
+                title: "Child",
+                model: modelSelection.model,
+                status: "running",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* manager.open({
+          threadId: parentThreadId,
+          providerSessionId: parentSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* TestClock.adjust("1 second");
+
+        const openIdle = Effect.fnUntraced(function* (label: string) {
+          const threadId = ThreadId.make(`thread-lru-idle-${label}`);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return providerSessionId;
+        });
+
+        const idleSessionId = yield* openIdle("first");
+        yield* TestClock.adjust("1 second");
+        const thirdSessionId = yield* openIdle("second");
+
+        // Parent is older than idleSessionId, but must survive LRU eviction while child runs.
+        assert.isTrue(yield* manager.isLive(parentSessionId));
+        assert.isFalse(yield* manager.isLive(idleSessionId));
+        assert.isTrue(yield* manager.isLive(thirdSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            maxWarmSessions: 2,
+          }),
+        ),
+      );
+    }),
+);

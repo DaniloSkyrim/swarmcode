@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -30,6 +31,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/schema";
@@ -1012,5 +1014,498 @@ describe("synthetic prefix-caching ACP server (>=98% steady-state cache hit)", (
           ),
         ),
       ),
+  );
+});
+
+describe("makeAcpAdapterV2 outcome resume backoff and idleTimeoutMs", () => {
+  const makeRetryTestLayer = () =>
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      IdAllocator.layer,
+      McpProviderSessions.layer,
+      Layer.unwrap(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const stateDir = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "acp-outcome-resume-test-",
+          });
+          return Layer.mock(ProviderHost.ProviderHost)({
+            paths: {
+              cwd: process.cwd(),
+              baseDir: stateDir,
+              stateDir,
+              providerStatusCacheDir: stateDir,
+              attachmentsDir: stateDir,
+            },
+            settings: {
+              get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+              changes: Stream.empty,
+              subscribe: Effect.succeed(Stream.empty),
+            },
+            resolveAttachmentPath: () => null,
+          });
+        }),
+      ).pipe(Layer.provide(NodeServices.layer)),
+    );
+
+  const makeNotFoundOutcome = () =>
+    ({
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message: "Requested entity was not found.",
+        code: "NOT_FOUND",
+        retryable: true,
+      }),
+      threadDisposition: "reusable" as const,
+      resumeWith: "continue",
+    }) as const;
+
+  const makeSimpleRuntime = (input: {
+    readonly sessionId: string;
+    readonly sentPrompts: Array<string>;
+    readonly onPrompt?: (attempt: number) => Effect.Effect<void>;
+  }): AcpSessionRuntime.AcpSessionRuntime["Service"] => {
+    let onUpdate:
+      | ((notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>)
+      | undefined;
+    const initResult = {
+      protocolVersion: 2,
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: { resume: {} },
+        mcpCapabilities: { http: true },
+      },
+    };
+    const startResult = {
+      sessionId: input.sessionId,
+      initializeResult: initResult,
+      sessionSetupResult: {
+        sessionId: input.sessionId,
+        configOptions: [],
+        models: null,
+        modes: {
+          currentModeId: "default",
+          availableModes: [{ id: "default", name: "Default" }],
+        },
+      },
+      modelConfigId: undefined,
+    } as unknown as AcpSessionRuntime.AcpSessionRuntimeStartResult;
+    return {
+      start: () => Effect.succeed(startResult),
+      resumeSession: () => Effect.succeed(startResult),
+      getEvents: () => Stream.empty,
+      drainEvents: Effect.void,
+      getModeState: Effect.succeed({
+        currentModeId: "default",
+        availableModes: [{ id: "default", name: "Default" }],
+      }),
+      getConfigOptions: Effect.succeed([]),
+      configOptionChanges: Stream.empty,
+      setConfigOption: () => Effect.succeed([]),
+      setModel: () => Effect.void,
+      setMode: () => Effect.void,
+      cancel: Effect.void,
+      prompt: (payload: { readonly prompt: ReadonlyArray<{ readonly text?: string }> }) =>
+        Effect.gen(function* () {
+          const text = payload.prompt.map((block) => block.text ?? "").join("\n");
+          input.sentPrompts.push(text);
+          const attempt = input.sentPrompts.length;
+          if (input.onPrompt !== undefined) {
+            yield* input.onPrompt(attempt);
+          }
+          if (onUpdate) {
+            yield* onUpdate({
+              sessionId: input.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: `reply-${attempt}` },
+              },
+            });
+          }
+          return { stopReason: "end_turn" as const };
+        }),
+      handleSessionUpdate: (
+        handler: (notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>,
+      ) =>
+        Effect.sync(() => {
+          onUpdate = handler;
+        }),
+      handleRequestPermission: () => Effect.void,
+      handleWriteTextFile: () => Effect.void,
+      handleElicitation: () => Effect.void,
+      handleElicitationComplete: () => Effect.void,
+      handleMcpConnect: () => Effect.void,
+      handleMcpMessage: () => Effect.void,
+      handleMcpDisconnect: () => Effect.void,
+      handleMcpNotification: () => Effect.void,
+      handleReadTextFile: () => Effect.void,
+      handleCreateTerminal: () => Effect.void,
+      handleTerminalOutput: () => Effect.void,
+      handleTerminalWaitForExit: () => Effect.void,
+      handleTerminalKill: () => Effect.void,
+      handleTerminalRelease: () => Effect.void,
+      handleUnknownExtRequest: () => Effect.void,
+      handleUnknownExtNotification: () => Effect.void,
+      handleExtRequest: () => Effect.void,
+      handleExtNotification: () => Effect.void,
+    } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+  };
+
+  it.effect(
+    "retries resumable 404 outcome failures with backoff until recovery and forwards flavor idleTimeoutMs",
+    () =>
+      Effect.gen(function* () {
+        const sentPrompts: Array<string> = [];
+        let outcomeChecks = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId: ProviderInstanceId.make("agy-resume-backoff-test"),
+          selfInvocation: { command: process.execPath, entrypoint: undefined },
+          flavor: {
+            driver: ProviderDriverKind.make("antigravity"),
+            capabilities: AcpProviderCapabilitiesV2,
+            idleTimeoutMs: 30 * 60 * 1000,
+            outcomeResumeBackoffMs: [2_000, 5_000, 10_000],
+            steersWithPrompt: () => true,
+            watchPromptOutcome: () =>
+              Effect.succeed(() =>
+                Effect.sync(() => {
+                  outcomeChecks += 1;
+                  return outcomeChecks <= 2 ? makeNotFoundOutcome() : undefined;
+                }),
+              ),
+            makeRuntime: () =>
+              Effect.succeed(
+                makeSimpleRuntime({ sessionId: "resume-backoff-session", sentPrompts }),
+              ),
+          },
+        });
+
+        const modelSelection = {
+          instanceId: ProviderInstanceId.make("agy-resume-backoff-test"),
+          model: "gemini-4-neon",
+        };
+        const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const threadId = ThreadId.make("thread-resume-backoff");
+        const now = yield* DateTime.now;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("ps-resume-backoff"),
+          modelSelection,
+          runtimePolicy: policy,
+        });
+        expect(session.idleTimeoutMs).toBe(30 * 60 * 1000);
+
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: policy,
+        });
+        const retryNotices: Array<{
+          readonly attempt: number;
+          readonly maxAttempts: number | null;
+          readonly retryDelayMs: number | null;
+          readonly status: string;
+        }> = [];
+        const retry1Seen = yield* Deferred.make<void>();
+        const retry2Seen = yield* Deferred.make<void>();
+        const turnDone = yield* Deferred.make<{
+          readonly status: string;
+          readonly failure: unknown;
+        }>();
+        const eventFiber = yield* session.events.pipe(
+          Stream.runForEach((event) => {
+            if (event.type === "turn_item.updated" && event.turnItem.type === "error") {
+              const retry = event.turnItem.retry;
+              if (retry !== undefined) {
+                retryNotices.push({
+                  attempt: retry.attempt,
+                  maxAttempts: retry.maxAttempts,
+                  retryDelayMs: retry.retryDelayMs,
+                  status: event.turnItem.status,
+                });
+                if (retry.attempt === 1 && event.turnItem.status === "running") {
+                  return Deferred.succeed(retry1Seen, undefined).pipe(Effect.asVoid);
+                }
+                if (retry.attempt === 2 && event.turnItem.status === "running") {
+                  return Deferred.succeed(retry2Seen, undefined).pipe(Effect.asVoid);
+                }
+              }
+            } else if (event.type === "turn.terminal") {
+              return Deferred.succeed(turnDone, {
+                status: event.status,
+                failure: event.failure,
+              }).pipe(Effect.asVoid);
+            }
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+
+        yield* session.startTurn({
+          appThread: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project-resume-backoff"),
+            title: "Resume backoff test",
+            providerInstanceId: modelSelection.instanceId,
+            modelSelection,
+            runtimeMode: policy.runtimeMode,
+            interactionMode: policy.interactionMode,
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: {
+              rootThreadId: threadId,
+              parentThreadId: null,
+              relationshipToParent: null,
+              depth: 0,
+              swarmMember: false,
+            },
+            createdAt: now,
+            updatedAt: now,
+          } as unknown as ProviderAdapter.ProviderAdapterV2TurnInput["appThread"],
+          threadId,
+          runId: RunId.make("run-resume-backoff-1"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("attempt-resume-backoff-1"),
+          rootNodeId: NodeId.make("node-resume-backoff-1"),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-resume-backoff-1"),
+            text: "Finish the task",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy: policy,
+        });
+
+        yield* Deferred.await(retry1Seen);
+        expect(sentPrompts).toHaveLength(1);
+        yield* TestClock.adjust("1 second");
+        expect(sentPrompts).toHaveLength(1);
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(retry2Seen);
+        expect(sentPrompts).toHaveLength(2);
+        expect(sentPrompts[1]).toBe("continue");
+
+        yield* TestClock.adjust("4 seconds");
+        expect(sentPrompts).toHaveLength(2);
+
+        yield* TestClock.adjust("1 second");
+        const terminal = yield* Deferred.await(turnDone);
+        yield* Fiber.interrupt(eventFiber);
+
+        expect(terminal.status).toBe("completed");
+        expect(terminal.failure).toBeNull();
+        expect(sentPrompts).toHaveLength(3);
+        expect(sentPrompts[2]).toBe("continue");
+        expect(retryNotices.filter((entry) => entry.status === "running")).toEqual([
+          { attempt: 1, maxAttempts: 3, retryDelayMs: 2_000, status: "running" },
+          { attempt: 2, maxAttempts: 3, retryDelayMs: 5_000, status: "running" },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(makeRetryTestLayer())),
+  );
+
+  it.effect(
+    "fails cleanly after exhausting outcomeResumeBackoffMs and cancels pending backoff on interrupt",
+    () =>
+      Effect.gen(function* () {
+        const exhaustedPrompts: Array<string> = [];
+        const exhaustedAdapter = yield* makeAcpAdapterV2({
+          instanceId: ProviderInstanceId.make("agy-resume-exhausted-test"),
+          selfInvocation: { command: process.execPath, entrypoint: undefined },
+          flavor: {
+            driver: ProviderDriverKind.make("antigravity"),
+            capabilities: AcpProviderCapabilitiesV2,
+            outcomeResumeBackoffMs: [1_000, 2_000],
+            steersWithPrompt: () => true,
+            watchPromptOutcome: () => Effect.succeed(() => Effect.succeed(makeNotFoundOutcome())),
+            makeRuntime: () =>
+              Effect.succeed(
+                makeSimpleRuntime({
+                  sessionId: "resume-exhausted-session",
+                  sentPrompts: exhaustedPrompts,
+                }),
+              ),
+          },
+        });
+        const modelSelection = {
+          instanceId: ProviderInstanceId.make("agy-resume-exhausted-test"),
+          model: "gemini-4-neon",
+        };
+        const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const now = yield* DateTime.now;
+
+        const runWithSession = (
+          adapter: typeof exhaustedAdapter,
+          suffix: string,
+          onRetry1: (ctx: {
+            readonly session: Effect.Success<ReturnType<typeof exhaustedAdapter.openSession>>;
+            readonly providerThread: OrchestrationV2ProviderThread;
+            readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+            readonly retry2Seen: Deferred.Deferred<void>;
+          }) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>,
+        ) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`thread-resume-${suffix}`);
+            const session = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make(`ps-resume-${suffix}`),
+              modelSelection,
+              runtimePolicy: policy,
+            });
+            const providerThread = yield* session.ensureThread({
+              threadId,
+              modelSelection,
+              runtimePolicy: policy,
+            });
+            const retry1Seen = yield* Deferred.make<void>();
+            const retry2Seen = yield* Deferred.make<void>();
+            const turnDone = yield* Deferred.make<{
+              readonly status: string;
+              readonly failureCode: string | null;
+              readonly threadDisposition: string | undefined;
+            }>();
+            let activeTurnId: OrchestrationV2ProviderTurn["id"] | undefined;
+            const eventFiber = yield* session.events.pipe(
+              Stream.runForEach((event) => {
+                if (event.type === "provider_turn.updated") {
+                  activeTurnId = event.providerTurn.id;
+                } else if (
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "error" &&
+                  event.turnItem.status === "running"
+                ) {
+                  if (event.turnItem.retry?.attempt === 1) {
+                    return Deferred.succeed(retry1Seen, undefined).pipe(Effect.asVoid);
+                  }
+                  if (event.turnItem.retry?.attempt === 2) {
+                    return Deferred.succeed(retry2Seen, undefined).pipe(Effect.asVoid);
+                  }
+                } else if (event.type === "turn.terminal") {
+                  return Deferred.succeed(turnDone, {
+                    status: event.status,
+                    failureCode: event.failure?.code ?? null,
+                    threadDisposition: event.threadDisposition,
+                  }).pipe(Effect.asVoid);
+                }
+                return Effect.void;
+              }),
+              Effect.forkScoped,
+            );
+            yield* session.startTurn({
+              appThread: {
+                createdBy: "user",
+                creationSource: "web",
+                id: threadId,
+                projectId: ProjectId.make(`project-resume-${suffix}`),
+                title: `Resume ${suffix}`,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                runtimeMode: policy.runtimeMode,
+                interactionMode: policy.interactionMode,
+                branch: null,
+                worktreePath: null,
+                activeProviderThreadId: providerThread.id,
+                lineage: {
+                  rootThreadId: threadId,
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  depth: 0,
+                  swarmMember: false,
+                },
+                createdAt: now,
+                updatedAt: now,
+              } as unknown as ProviderAdapter.ProviderAdapterV2TurnInput["appThread"],
+              threadId,
+              runId: RunId.make(`run-resume-${suffix}`),
+              runOrdinal: 1,
+              providerTurnOrdinal: 1,
+              attemptId: RunAttemptId.make(`attempt-resume-${suffix}`),
+              rootNodeId: NodeId.make(`node-resume-${suffix}`),
+              providerThread,
+              message: {
+                createdBy: "user",
+                creationSource: "web",
+                messageId: MessageId.make(`msg-resume-${suffix}`),
+                text: "Run step",
+                attachments: [],
+              },
+              modelSelection,
+              runtimePolicy: policy,
+            });
+            yield* Deferred.await(retry1Seen);
+            yield* onRetry1({
+              session,
+              providerThread,
+              providerTurnId: activeTurnId!,
+              retry2Seen,
+            });
+            const terminal = yield* Deferred.await(turnDone);
+            yield* Fiber.interrupt(eventFiber);
+            return terminal;
+          });
+
+        const exhausted = yield* runWithSession(exhaustedAdapter, "exhausted", ({ retry2Seen }) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            yield* Deferred.await(retry2Seen);
+            yield* TestClock.adjust("2 seconds");
+          }),
+        );
+        expect(exhaustedPrompts).toHaveLength(3);
+        expect(exhausted).toEqual({
+          status: "failed",
+          failureCode: "NOT_FOUND",
+          threadDisposition: "reusable",
+        });
+
+        const interruptedPrompts: Array<string> = [];
+        const interruptAdapter = yield* makeAcpAdapterV2({
+          instanceId: ProviderInstanceId.make("agy-resume-exhausted-test"),
+          selfInvocation: { command: process.execPath, entrypoint: undefined },
+          flavor: {
+            driver: ProviderDriverKind.make("antigravity"),
+            capabilities: AcpProviderCapabilitiesV2,
+            outcomeResumeBackoffMs: [5_000],
+            steersWithPrompt: () => true,
+            watchPromptOutcome: () => Effect.succeed(() => Effect.succeed(makeNotFoundOutcome())),
+            makeRuntime: () =>
+              Effect.succeed(
+                makeSimpleRuntime({
+                  sessionId: "resume-interrupted-session",
+                  sentPrompts: interruptedPrompts,
+                }),
+              ),
+          },
+        });
+        const interrupted = yield* runWithSession(
+          interruptAdapter,
+          "interrupted",
+          ({ session, providerThread, providerTurnId }) =>
+            session.interruptTurn({
+              providerThread,
+              providerTurnId,
+            }),
+        );
+        yield* TestClock.adjust("10 seconds");
+        expect(interrupted.status).toBe("interrupted");
+        expect(interruptedPrompts).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(makeRetryTestLayer())),
   );
 });

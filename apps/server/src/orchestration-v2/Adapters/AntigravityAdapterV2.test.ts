@@ -5051,6 +5051,7 @@ describe("AntigravityAdapterV2 context window cap and auto-compact threshold", (
         });
         assert.isTrue(flavor.enforcePlanModeViaInterceptors);
         assert.isTrue(flavor.acceptsUnadvertisedHttpMcp);
+        assert.strictEqual(flavor.idleTimeoutMs, 30 * 60 * 1000);
 
         const coordinatorThreadId = ThreadId.make("thread-antigravity-fork-coord");
         const forkedWorkerThreadId = ThreadId.make("thread-antigravity-fork-worker");

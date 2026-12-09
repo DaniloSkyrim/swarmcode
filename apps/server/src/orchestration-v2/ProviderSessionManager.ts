@@ -250,6 +250,34 @@ const delegatedTaskWillWake = (records: {
     );
   });
 
+/**
+ * True while an app-owned delegated task can still wake this thread (still running,
+ * or finished and awaiting completion delivery to the parent).
+ */
+const hasPendingDelegatedTask = (records: {
+  readonly thread: Pick<OrchestrationV2AppThread, "archivedAt" | "deletedAt">;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "delegatedCompletion">>;
+  readonly subagents: ReadonlyArray<
+    Pick<OrchestrationV2Subagent, "origin" | "status" | "runId" | "completionDelivery">
+  >;
+}): boolean =>
+  records.thread.archivedAt === null &&
+  records.thread.deletedAt === null &&
+  records.subagents.some((task) => {
+    if (task.origin !== "app_owned") return false;
+    const delivery = task.completionDelivery?.state;
+    if (delivery === "acknowledged" || delivery === "delivered" || delivery === "disposed") {
+      return false;
+    }
+    const run = records.runs.find((candidate) => candidate.id === task.runId);
+    if (run === undefined || (run.delegatedCompletion?.disposition ?? "open") !== "open") {
+      return false;
+    }
+    return (
+      isOrchestrationV2WorkActive(task.status) || delivery === "pending" || delivery === "claimed"
+    );
+  });
+
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
   "runtime_error",
@@ -2262,6 +2290,21 @@ export const layerWithOptions = (
           ),
         );
 
+      const hasPendingDelegatedTaskFor = Effect.fn(
+        "ProviderSessionManager.hasPendingDelegatedTaskFor",
+      )(function* (threadIds: Iterable<ThreadId>) {
+        for (const threadId of threadIds) {
+          const pending = yield* projectionStore
+            .getThreadRecords(threadId, ["runs", "subagents"])
+            .pipe(
+              Effect.map(hasPendingDelegatedTask),
+              Effect.orElseSucceed(() => false),
+            );
+          if (pending) return true;
+        }
+        return false;
+      });
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2292,9 +2335,16 @@ export const layerWithOptions = (
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          // Closing a parent waiting on delegated subagents forces a cold resume (and for ACP
+          // providers like Antigravity, injects a spurious "server restart" notice) when results arrive.
+          const hasPendingDelegated =
+            hasPendingRuntimeWork || hasListeningAgentServer
+              ? false
+              : yield* hasPendingDelegatedTaskFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
+            hasPendingDelegated ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2330,6 +2380,7 @@ export const layerWithOptions = (
                 providerSessionId: input.providerSessionId,
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
+                ...(hasPendingDelegated ? { pendingDelegatedTask: true } : {}),
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
               yield* Effect.sleep(
@@ -2956,7 +3007,8 @@ export const layerWithOptions = (
               if (
                 hasPendingWork ||
                 (input.archiveOnly !== true &&
-                  (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
+                  ((yield* hasListeningAgentServerFor(new Set([input.threadId]))) ||
+                    (yield* hasPendingDelegatedTaskFor([input.threadId]))))
               ) {
                 return { retryAfterMs: idleTimeoutFor(entry.runtime, [input.threadId]) };
               }
@@ -3867,6 +3919,7 @@ export const layerWithOptions = (
                     Effect.catchCause(() => Effect.succeed(true)),
                   );
             if (hasPendingWork) continue;
+            if (yield* hasPendingDelegatedTaskFor(candidate.attachedThreadIds)) continue;
             yield* releaseEntry({
               providerSessionId: candidate.runtime.providerSessionId,
               reason: "idle_timeout",
