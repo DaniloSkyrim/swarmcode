@@ -152,8 +152,7 @@ packages/issue-tracker-jira/
 # Secondary secret provider
 packages/secret-provider-onepassword/
 
-# Non-Windows desktop native crates (keep resource-monitor & libghostty-vt)
-native/apple-speech/
+# Non-Windows desktop native crates (keep resource-monitor, libghostty-vt & apple-speech for mobile fingerprint)
 native/browser-secret/
 native/hyprland-snap-shot/
 native/kde-snap-shot/

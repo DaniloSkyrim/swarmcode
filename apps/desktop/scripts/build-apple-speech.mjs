@@ -23,64 +23,54 @@ if (hostPlatform !== "darwin") {
   ];
   if (targets === undefined) throw new Error(`Unsupported macOS architecture: ${values.arch}`);
   const root = NodeURL.fileURLToPath(new URL("../../../native/apple-speech/", import.meta.url));
-  if (!NodeFS.existsSync(root)) {
-    if (required) throw new Error("native/apple-speech has been pruned from this repository.");
-  } else {
-    const sources = ["AppleSpeech.swift", "AppleSpeechEngine.swift"].map((file) =>
-      NodePath.resolve(root, file),
-    );
-    const output = values.output ?? NodePath.resolve(root, "build", values.arch, "t3-apple-speech");
-    let current = false;
+  const sources = ["AppleSpeech.swift", "AppleSpeechEngine.swift"].map((file) =>
+    NodePath.resolve(root, file),
+  );
+  const output = values.output ?? NodePath.resolve(root, "build", values.arch, "t3-apple-speech");
+  let current = false;
+  try {
+    current =
+      NodeFS.statSync(output).mtimeMs >=
+      Math.max(
+        ...sources.map((source) => NodeFS.statSync(source).mtimeMs),
+        NodeFS.statSync(NodeURL.fileURLToPath(import.meta.url)).mtimeMs,
+      );
+  } catch {}
+  if (!current) {
+    NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
+    const temporary = `${output}.${process.pid}.tmp`;
+    const slices = targets.map((target) => `${temporary}.${target}`);
     try {
-      current =
-        NodeFS.statSync(output).mtimeMs >=
-        Math.max(
-          ...sources.map((source) => NodeFS.statSync(source).mtimeMs),
-          NodeFS.statSync(NodeURL.fileURLToPath(import.meta.url)).mtimeMs,
-        );
-    } catch {}
-    if (!current) {
-      NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
-      const temporary = `${output}.${process.pid}.tmp`;
-      const slices = targets.map((target) => `${temporary}.${target}`);
-      try {
-        targets.forEach((target, index) =>
-          NodeChildProcess.execFileSync(
-            "xcrun",
-            [
-              "swiftc",
-              "-O",
-              "-swift-version",
-              "5",
-              "-parse-as-library",
-              "-target",
-              `${target}-apple-macos26.0`,
-              ...sources,
-              "-o",
-              slices[index],
-            ],
-            { stdio: "inherit" },
-          ),
-        );
+      targets.forEach((target, index) =>
         NodeChildProcess.execFileSync(
           "xcrun",
-          ["lipo", "-create", ...slices, "-output", temporary],
-          {
-            stdio: "inherit",
-          },
-        );
-        NodeFS.renameSync(temporary, output);
-      } catch (cause) {
-        if (required)
-          throw new Error("Building the Apple Speech helper requires Xcode 26 or later.", {
-            cause,
-          });
-        console.warn(
-          "Skipping the Apple Speech helper (needs Xcode 26 or later); on-device Mac dictation is unavailable in this build.",
-        );
-      } finally {
-        for (const file of [temporary, ...slices]) NodeFS.rmSync(file, { force: true });
-      }
+          [
+            "swiftc",
+            "-O",
+            "-swift-version",
+            "5",
+            "-parse-as-library",
+            "-target",
+            `${target}-apple-macos26.0`,
+            ...sources,
+            "-o",
+            slices[index],
+          ],
+          { stdio: "inherit" },
+        ),
+      );
+      NodeChildProcess.execFileSync("xcrun", ["lipo", "-create", ...slices, "-output", temporary], {
+        stdio: "inherit",
+      });
+      NodeFS.renameSync(temporary, output);
+    } catch (cause) {
+      if (required)
+        throw new Error("Building the Apple Speech helper requires Xcode 26 or later.", { cause });
+      console.warn(
+        "Skipping the Apple Speech helper (needs Xcode 26 or later); on-device Mac dictation is unavailable in this build.",
+      );
+    } finally {
+      for (const file of [temporary, ...slices]) NodeFS.rmSync(file, { force: true });
     }
   }
 }
